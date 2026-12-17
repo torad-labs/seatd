@@ -1,4 +1,5 @@
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
+import type { SendNowDecision, SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 
 /*
  * What Desktop's Send now (`update_queued_message`, priority "now") does on an `agy` session, decided by the phase the
@@ -9,68 +10,63 @@ import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
  *
  * Phases:
  * - `idle`: no turn runs;
- * - `busy`: work runs that Send now stops: Desktop's turn, one `agy` began itself, or a prompt it still holds.
+ * - `busy`: a turn is in progress (`isTurnInProgress`, `acp-turn-progress.service.ts`, the one definition a Stop reads
+ *   too): Desktop's turn, one `agy` began itself, a prompt it still holds, or a message given to `agy` until Desktop
+ *   has its result.
  * Positions of the named message, once moved ahead of the messages waiting before it, never past a barrier
  * (`sendNowBarrierOf`: a mode change it waits for, a message a Stop reached):
  * - `free`: it is the next message `agy` is given, and nothing holds it;
  * - `behind-mode`: it is the next message, held only by a mode change the session itself is waiting on;
- * - `behind-mode-then-hooks`: it is the next message, held by a mode change, and its UserPromptSubmit hooks, which run
- *   only once that change is in, still have to admit it;
+ * - `behind-waiting-mode-then-hooks`: it is the next message, held by a mode change still waiting in the queue for the
+ *   running work to end, and its UserPromptSubmit hooks, which run only once that change is in, still have to admit it;
+ * - `behind-sent-mode-then-hooks`: the same, but the change was already sent to `agy`, so it can be in mid-turn and the
+ *   hooks then decide while the work still runs;
  * - `hooks-deciding`: it is the next message, and its UserPromptSubmit hooks are deciding whether it may run;
  * - `behind-message`: a message that will run still waits ahead of it, before the barrier it may not pass, or the
- *   runner has taken a message and is opening `agy` or waiting for it, which goes first;
+ *   runner has taken a message no Stop or withdrawal reached and is opening `agy` or waiting for it, which goes
+ *   first;
  * - `blocked`: its hooks refused it, so it never runs;
- * - `not-waiting`: this session no longer holds it waiting: `agy` was given it, the runner took it, a Stop or a
- *   withdrawal reached it, it is not the person's, or it was never sent here.
+ * - `taken`: the runner took it for `agy` and waits for `agy` to open or for its mode, and no message sent now waits to
+ *   go before it: it is already next, so nothing moves;
+ * - `not-waiting`: this session no longer holds it waiting: `agy` was given it, a Stop or a withdrawal reached it, it
+ *   is not the person's, or it was never sent here.
  * Decisions, and Desktop's answer to each:
  * - `next`: it becomes the next message `agy` is given, and nothing runs to be stopped: `applied`;
  * - `next-stop-running`: it becomes next, and the running work is stopped for it at once: `applied`;
  * - `next-stop-when-admitted`: it becomes next, and the running work is stopped once its hooks admit it, if that work
  *   still runs then; work begun later is not stopped (`stopsFor`): `applied`;
  * - `too-late`: nothing changes: `too_late`.
- * A message held behind a mode change and its hooks cannot stop the work it was pressed during: the hooks run only once
- * the change is in, which needs that work's end.
+ * A message held behind a mode change still waiting in the queue, and its hooks, cannot stop the work it was pressed
+ * during: the hooks run only once the change is in, which needs that work's end.
  */
 
-const PHASES = ["idle", "busy"] as const;
-const POSITIONS = [
-  "free",
-  "behind-mode",
-  "behind-mode-then-hooks",
-  "hooks-deciding",
-  "behind-message",
-  "blocked",
-  "not-waiting",
-] as const;
-
-type SendNowPhase = (typeof PHASES)[number];
-type SendNowPosition = (typeof POSITIONS)[number];
-type SendNowDecision = "next" | "next-stop-running" | "next-stop-when-admitted" | "too-late";
 type Pair = `${SendNowPhase}:${SendNowPosition}`;
 
-const DECISIONS = readerOf<Pair, SendNowDecision>(
-  namingEvery<Pair, SendNowDecision>()([
-    ["idle:free", "next"],
-    ["idle:behind-mode", "next"],
-    ["idle:behind-mode-then-hooks", "next"],
-    ["idle:hooks-deciding", "next"],
-    ["idle:behind-message", "too-late"],
-    ["idle:blocked", "too-late"],
-    ["idle:not-waiting", "too-late"],
+const SEND_NOW_ROWS = namingEvery<Pair, SendNowDecision>()([
+  ["idle:free", "next"],
+  ["idle:behind-mode", "next"],
+  ["idle:behind-waiting-mode-then-hooks", "next"],
+  ["idle:behind-sent-mode-then-hooks", "next"],
+  ["idle:hooks-deciding", "next"],
+  ["idle:behind-message", "too-late"],
+  ["idle:taken", "next"],
+  ["idle:blocked", "too-late"],
+  ["idle:not-waiting", "too-late"],
 
-    ["busy:free", "next-stop-running"],
-    ["busy:behind-mode", "next-stop-running"],
-    ["busy:behind-mode-then-hooks", "too-late"],
-    ["busy:hooks-deciding", "next-stop-when-admitted"],
-    ["busy:behind-message", "too-late"],
-    ["busy:blocked", "too-late"],
-    ["busy:not-waiting", "too-late"],
-  ]),
-);
+  ["busy:free", "next-stop-running"],
+  ["busy:behind-mode", "next-stop-running"],
+  ["busy:behind-waiting-mode-then-hooks", "too-late"],
+  ["busy:behind-sent-mode-then-hooks", "next-stop-when-admitted"],
+  ["busy:hooks-deciding", "next-stop-when-admitted"],
+  ["busy:behind-message", "too-late"],
+  ["busy:taken", "next-stop-running"],
+  ["busy:blocked", "too-late"],
+  ["busy:not-waiting", "too-late"],
+]);
+const DECISIONS = readerOf<Pair, SendNowDecision>(SEND_NOW_ROWS);
 
 function sendNowDecisionOf(phase: SendNowPhase, position: SendNowPosition): SendNowDecision {
   return DECISIONS(`${phase}:${position}`);
 }
 
-export type { SendNowDecision, SendNowPhase, SendNowPosition };
-export { sendNowDecisionOf };
+export { SEND_NOW_ROWS, sendNowDecisionOf };

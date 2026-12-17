@@ -2,11 +2,12 @@ import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
-import { type SendNowPhase, type SendNowPosition, sendNowDecisionOf } from "./acp-send-now.policy.ts";
+import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
+import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { isMessageAhead, isPersonsMessage, priorityNowPlaceOf } from "./acp-stop-unsent.service.ts";
-import { isPromptHeld } from "./acp-turn-end.service.ts";
+import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
@@ -51,11 +52,40 @@ function enqueuePriorityNow(
 /** The person's message `uuid` waiting in the queue, unless a Stop or a withdrawal reached it. */
 function waitingMessageOf(state: AcpSessionState, uuid: string): QueuedUserAction | undefined {
   const found = state.queuedActions.find((action) => action.kind === "user" && action.uuid === uuid);
-  const isReached = state.stoppedMessages?.has(uuid) === true || state.cancellingMessageUuids.has(uuid);
-  if (found?.kind !== "user" || isReached || !isPersonsMessage(found)) {
+  if (found?.kind !== "user" || isReached(state, uuid) || !isPersonsMessage(found)) {
     return undefined;
   }
   return found;
+}
+
+function isReached(state: AcpSessionState, uuid: string): boolean {
+  return state.stoppedMessages?.has(uuid) === true || state.cancellingMessageUuids.has(uuid);
+}
+
+/** The message the runner took and has not given `agy` yet, unless a Stop or a withdrawal reached it. */
+function takenMessageOf(state: AcpSessionState): QueuedUserAction | undefined {
+  const { dispatching } = state;
+  if (dispatching?.phase !== "taken" || isReached(state, dispatching.entry.uuid)) {
+    return undefined;
+  }
+  return dispatching.entry;
+}
+
+/**
+ * Where the message the runner took stands: next, unless a message sent now waits, which it yields to (`taken`, or
+ * `behind-message`).
+ */
+function takenPositionOf(state: AcpSessionState): Extract<SendNowPosition, "behind-message" | "taken"> {
+  const isNowWaiting = state.queuedActions.some(
+    (action) =>
+      action.kind === "user" &&
+      stringField(action.line, "priority") === "now" &&
+      !isReached(state, action.uuid),
+  );
+  if (isNowWaiting) {
+    return "behind-message";
+  }
+  return "taken";
 }
 
 /** Where `waiting` stands for Send now (`SendNowPosition`), were it moved as far as a message sent now goes. */
@@ -63,13 +93,13 @@ function positionOf(
   state: AcpSessionState,
   waiting: QueuedUserAction,
   isBusy: boolean,
-): Exclude<SendNowPosition, "not-waiting"> {
+): Exclude<SendNowPosition, "not-waiting" | "taken"> {
   const sentAt = state.queuedActions.indexOf(waiting);
   const admission = state.hookState.admissions.get(waiting.line);
   const isFree = admission === undefined || admission.verdict?.kind === "allow";
   // The message the runner took goes first: it may be past the point where it yields to one sent now.
   if (
-    state.dispatching?.phase === "taken" ||
+    takenMessageOf(state) !== undefined ||
     isMessageAhead(state, priorityNowPlaceOf(state, isBusy, sentAt))
   ) {
     return "behind-message";
@@ -83,10 +113,16 @@ function positionOf(
   if (!admission.progress.isAwaitingMode) {
     return "hooks-deciding";
   }
-  if (admission.hasPromptHooks) {
-    return "behind-mode-then-hooks";
+  if (!admission.hasPromptHooks) {
+    return "behind-mode";
   }
-  return "behind-mode";
+  const isModeWaiting = state.queuedActions
+    .slice(0, sentAt)
+    .some((action) => action.kind === "control" && action.beginMode !== undefined);
+  if (isModeWaiting) {
+    return "behind-waiting-mode-then-hooks";
+  }
+  return "behind-sent-mode-then-hooks";
 }
 
 /** Queues `waiting` again as a message sent at priority "now", its hooks' admission kept. */
@@ -102,17 +138,26 @@ function sendWaitingNow(state: AcpSessionState, waiting: QueuedUserAction, stop:
   state.kickActions();
 }
 
-/** What Send now on `waiting` does, as the table decides: the stop it makes, or none when it is too late to move it. */
-function sendNowStopOf(state: AcpSessionState, waiting: QueuedUserAction | undefined): Stop | undefined {
+/**
+ * What Send now on the message `uuid` does, as the table decides: the stop it makes, or none when it is too late. The
+ * message is `waiting` in the queue, or the one the runner took (`isTaken`), or neither.
+ */
+function sendNowStopOf(
+  state: AcpSessionState,
+  named: { readonly waiting: QueuedUserAction | undefined; readonly isTaken: boolean },
+): Stop | undefined {
   let phase: SendNowPhase = "idle";
-  if (state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state)) {
+  if (isTurnInProgress(state)) {
     phase = "busy";
   }
   let position: SendNowPosition = "not-waiting";
-  if (waiting !== undefined) {
-    position = positionOf(state, waiting, phase === "busy");
+  if (named.waiting !== undefined) {
+    position = positionOf(state, named.waiting, phase === "busy");
+  } else if (named.isTaken) {
+    position = takenPositionOf(state);
   }
-  const decision = sendNowDecisionOf(phase, position);
+  const decide = state.deps.sendNowDecisionOf ?? sendNowDecisionOf;
+  const decision = decide(phase, position);
   if (decision === "too-late") {
     return undefined;
   }
@@ -145,12 +190,19 @@ function handleSendNowControl(state: AcpSessionState, requestId: string, request
     return;
   }
   const waiting = waitingMessageOf(state, uuid);
-  const stop = sendNowStopOf(state, waiting);
-  if (waiting === undefined || stop === undefined) {
+  const taken = takenMessageOf(state);
+  const isTaken = taken?.uuid === uuid && isPersonsMessage(taken);
+  const stop = sendNowStopOf(state, { waiting, isTaken });
+  if (stop === undefined || !(waiting !== undefined || isTaken)) {
     state.deps.writeLine(controlOk(requestId, { outcome: TOO_LATE }));
     return;
   }
-  sendWaitingNow(state, waiting, stop);
+  if (waiting !== undefined) {
+    sendWaitingNow(state, waiting, stop);
+  } else if (stop === "now") {
+    // The message the runner took is already next: only the work running is stopped for it.
+    interruptAcpTurn(state);
+  }
   state.deps.writeLine(controlOk(requestId, { outcome: APPLIED }));
 }
 

@@ -21,7 +21,7 @@ import {
   startAgyIn,
 } from "./_acp-model-launch.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -68,8 +68,11 @@ function sessionEndOf(
   return { end, session };
 }
 
-/** A session Desktop launched with `flags`. */
-function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS): ModelWorld {
+/** A session Desktop launched with `flags`; `decide` replaces the Send now table, as its own test does. */
+function startModelSession(
+  flags: LaunchFlags = DEFAULT_FLAGS,
+  decide?: AcpSessionDeps["sendNowDecisionOf"],
+): ModelWorld {
   const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true, isOpenSlow: false };
   const logs: string[] = [];
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
@@ -96,6 +99,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS): ModelWorld {
       retryWaitMs: NEVER_MS,
       cancelTimeoutMs: NEVER_MS,
       mcpCallTimeoutMs: NEVER_MS,
+      sendNowDecisionOf: decide,
     },
     stdin.iterable,
   );

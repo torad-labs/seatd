@@ -8,6 +8,8 @@ const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
 /** `agy` holds its opens and changes of settings until delivered, and the person presses Stop. */
 const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
 const STOP: ModelOp = { kind: "interrupt" };
+const DELIVER: ModelOp = { kind: "deliver" };
+const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
 
 /**
  * Sequences with a Send now that showed a defect, run on every check. The message Send now moves goes ahead of the
@@ -16,7 +18,10 @@ const STOP: ModelOp = { kind: "interrupt" };
  * past that change and behind a message sent after it. The third: a steer `agy` refused after a Stop waited for its
  * stopped answer behind a message sent now after the Stop, and held a later message out of that message's turn. The
  * last: the stop Send now owed, kept while the message waited for a mode change, fell on the turn of the message sent
- * before that change, which `agy` then lost and the session told Desktop was stopped instead of giving it again.
+ * before that change, which `agy` then lost and the session told Desktop was stopped instead of giving it again. The
+ * sixth: Send now moved a message past one sent before a mode change it waited for. The seventh: Send now read no turn
+ * in progress while `agy` was opened again to be given a lost turn's prompt, which a Stop counts, and answered
+ * `applied` while stopping nothing.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -90,12 +95,33 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
     name: "Send now on a message behind a mode change and a message sent before it is too late, and moves nothing",
     ops: [
       { kind: "user" },
-      { kind: "user" },
+      SLOW_OPEN,
       { kind: "mode", mode: "default" },
       { kind: "user" },
+      { kind: "mode", mode: "plan" },
+      { kind: "user" },
       { kind: "send_now", pick: 0 },
-      { kind: "finish", end: "end_turn" },
-      { kind: "finish", end: "end_turn" },
+      DELIVER,
+      DELIVER,
+      END_TURN,
+      END_TURN,
+      END_TURN,
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "Send now while agy is opened again to be given a lost turn's prompt stops that turn",
+    ops: [
+      { kind: "user" },
+      SLOW_OPEN,
+      { kind: "mode", mode: "default" },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: true },
+      { kind: "send_now", pick: 0 },
+      DELIVER,
+      DELIVER,
+      END_TURN,
+      END_TURN,
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },

@@ -1,0 +1,32 @@
+id: turn-in-progress-from-one-place
+language: TypeScript
+severity: error
+message: Whether a turn is in progress is `isTurnInProgress(state)` (acp-turn-progress.service.ts); read it instead of writing another.
+note: >-
+  A Stop and Send now once disagreed about whether a turn was in progress while `agy` was opened again to be given a
+  lost turn's prompt: the Stop counted the message the runner had given `agy`, Send now did not, so Send now answered
+  `applied` and stopped nothing. Stop, Send now's phase and a message sent at priority "now" now read the one
+  definition in acp-turn-progress.service.ts. This rule refuses an `||` of the session's `isTurnRunning` with any other
+  part of that definition (a turn `agy` began itself, a prompt it holds, a message given to it) outside that file.
+  Tests and test helpers are not held to it.
+files: ["apps/pipe/src/**/*.ts"]
+ignores:
+  - "apps/pipe/src/**/*.test.ts"
+  - "apps/pipe/src/**/_*.ts"
+  - "apps/pipe/src/acp/acp-turn-progress.service.ts"
+utils:
+  or-expression:
+    kind: binary_expression
+    has: { field: operator, regex: "^[|][|]$" }
+rule:
+  matches: or-expression
+  all:
+    - has: { stopBy: end, kind: property_identifier, regex: "^isTurnRunning$" }
+    - has:
+        stopBy: end
+        any:
+          - { kind: property_identifier, regex: "^isSelfTurnActive$" }
+          - { kind: identifier, regex: "^isPromptHeld$" }
+          - { kind: string_fragment, regex: "^given$" }
+  not:
+    inside: { matches: or-expression }

@@ -27,7 +27,7 @@ import {
 } from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
-import { isPromptHeld } from "./acp-turn-end.service.ts";
+import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { createTurnSteerState, steerQueuedUser } from "./acp-turn-steer.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
@@ -53,8 +53,8 @@ function queuedEntryOf(state: AcpSessionState, line: JsonRecord): QueuedUserActi
 
 /** Whether `queued`, sent now, owes a stop to the work running: the work it was sent during (`stopsFor`), still running. */
 function stopsRunningWork(state: AcpSessionState, queued: QueuedUserAction): boolean {
-  const busy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-  return busy && queued.stopsFor !== undefined && state.dispatching?.entry === queued.stopsFor.work;
+  const isSameWork = queued.stopsFor !== undefined && state.dispatching?.entry === queued.stopsFor.work;
+  return isTurnInProgress(state) && isSameWork;
 }
 
 /** All inputs wait for the same mode. Only a typed message can close a card or interrupt. */
@@ -65,7 +65,7 @@ function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDeli
     } else {
       const queued = queuedEntryOf(state, line);
       if (queued !== undefined && delivery === undefined) {
-        const busy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
+        const busy = isTurnInProgress(state);
         closeOpenCardsForHuman(state, queued.line, busy);
         if (stopsRunningWork(state, queued)) {
           interruptAcpTurn(state);

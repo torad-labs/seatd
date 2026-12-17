@@ -11,7 +11,8 @@ import { stringField } from "./acp-json.policy.ts";
  * - Desktop has not stopped that turn (a Stop is the turn's end), and `agy` is not waiting on a question it asked;
  * - every message Desktop sent before it has reached `agy`, so it goes in the order sent;
  * - no change the person made before writing it is still unanswered: of model, effort, permission mode or MCP servers,
- *   which a message written after it is written for.
+ *   which a message written after it is written for;
+ * - it was not sent "later", which waits for the turn's end.
  * Any other request Desktop sent, answered or not, holds nothing. The model settles after each operation, so a message
  * that can join reaches `agy` before the next one; the rule asks only that it does before the turn's result.
  */
@@ -102,7 +103,7 @@ function onReply(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "re
 
 function onEvent(walk: JoinWalk, event: TraceEvent, at: number): void {
   if (event.kind === "user") {
-    if (walk.open !== undefined && canJoin(walk, walk.open)) {
+    if (event.priority === undefined && walk.open !== undefined && canJoin(walk, walk.open)) {
       walk.joinable.push({ uuid: event.uuid, opener: walk.open.opener, at });
     }
     walk.sent.push(event.uuid);

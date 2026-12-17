@@ -265,6 +265,33 @@ const REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
+  {
+    name: "a model change sent again after agy exited while opening holds no message out of the next turn",
+    ops: [
+      { kind: "user" },
+      SLOW_OPEN,
+      { kind: "set_model", isOffered: false, pick: 0 },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+      { kind: "control_again", pick: 0 },
+      { kind: "deliver" },
+      { kind: "deliver" },
+      { kind: "user" },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "a mode change sent again while agy opened holds no message out of the turn",
+    ops: [
+      { kind: "user" },
+      SLOW_OPEN,
+      { kind: "mode", mode: "default" },
+      { kind: "control_again", pick: 0 },
+      { kind: "deliver" },
+      { kind: "user" },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
 ];
 
 export type { Regression };

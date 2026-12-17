@@ -15,7 +15,7 @@ import {
   startModelSession,
 } from "./_acp-model-world.ts";
 import type { AgentRequestMethod, ModelOp, PromptEnd } from "./_acp-session-model-ops.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -45,8 +45,14 @@ interface ModelRun {
   serial: number;
 }
 
-function startModelRun(flags?: LaunchFlags): ModelRun {
-  return { world: startModelSession(flags), messages: [], controls: [], lastAgentId: undefined, serial: 0 };
+function startModelRun(flags?: LaunchFlags, decide?: AcpSessionDeps["sendNowDecisionOf"]): ModelRun {
+  return {
+    world: startModelSession(flags, decide),
+    messages: [],
+    controls: [],
+    lastAgentId: undefined,
+    serial: 0,
+  };
 }
 
 function nextSerial(run: ModelRun): number {
@@ -120,11 +126,12 @@ function answerCard(run: ModelRun, op: Extract<ModelOp, { readonly kind: "answer
   run.world.stdin.push({ type: "control_response", response: successFor(id, decision) });
 }
 
-function sendMessage(run: ModelRun): void {
+function sendMessage(run: ModelRun, priority: "later" | undefined): void {
   const uuid = `user-${nextSerial(run)}`;
   run.messages.push(uuid);
-  run.world.trace.push({ kind: "user", uuid });
-  run.world.stdin.push({ type: "user", uuid, message: { role: "user", content: messageText(uuid) } });
+  run.world.trace.push({ kind: "user", uuid, priority });
+  const message = { role: "user", content: messageText(uuid) };
+  run.world.stdin.push({ type: "user", uuid, message, ...(priority !== undefined && { priority }) });
 }
 
 /**
@@ -194,7 +201,7 @@ function applyDesktop(run: ModelRun, op: ModelOp): void {
     return;
   }
   if (op.kind === "user") {
-    sendMessage(run);
+    sendMessage(run, op.priority);
   } else if (op.kind === "cancel_message") {
     askAboutMessage(run, op.pick, { subtype: "cancel_async_message" });
   } else if (op.kind === "send_now") {

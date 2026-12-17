@@ -1,0 +1,103 @@
+import { expect, test } from "bun:test";
+import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
+import { answer, result } from "./_acp-model-trace-lines.ts";
+import { sendNowViolations } from "./_acp-session-send-now-checks.ts";
+import { wireObject } from "./acp-json.policy.ts";
+
+/*
+ * The Send now checker's own branches, each held by a hand-built trace that breaks it and one beside it that does not:
+ * a turn open as Desktop was answered `applied` that ends unstopped, followed by the turn and not by the `agy` holding
+ * it; the table's one exception, a turn that ends on its own while the moved message's hooks still decide; and
+ * `too_late` on the message that was next to run.
+ */
+
+const OPENED: TraceEvent = { kind: "opened", launch: 0 };
+const USER_1: TraceEvent = { kind: "user", uuid: "user-1" };
+const LATER_2: TraceEvent = { kind: "user", uuid: "user-2", priority: "later" };
+const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "user-1" };
+const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
+
+function sendNow(outcome: "applied" | "too_late"): readonly TraceEvent[] {
+  const request = wireObject([
+    ["subtype", "update_queued_message"],
+    ["message_uuid", "user-2"],
+    ["priority", "now"],
+  ]);
+  return [{ kind: "control", id: "d-1", request }, answer("d-1", { outcome })];
+}
+
+function hooks(isDeciding: boolean): TraceEvent {
+  return { kind: "hooks", uuid: "user-2", isDeciding };
+}
+
+/** `user-2`, moved by an `applied` Send now while `user-1`'s turn ran, given after that turn ended unstopped. */
+function unstopped(beforeAnswer: readonly TraceEvent[], afterEnd: readonly TraceEvent[]): Trace {
+  return [
+    OPENED,
+    USER_1,
+    PROMPT_1,
+    LATER_2,
+    ...beforeAnswer,
+    ...sendNow("applied"),
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    result("user-1"),
+    ...afterEnd,
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    { kind: "prompt_end", prompt: 2, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+}
+
+function subjectsOf(trace: Trace): readonly string[] {
+  return sendNowViolations(trace).map((violation) => violation.subject);
+}
+
+test("an applied Send now whose turn ends unstopped is reported, unless the moved message's hooks still decide", () => {
+  expect(subjectsOf(unstopped([], []))).toEqual(["the work it was pressed in was not stopped"]);
+  expect(subjectsOf(unstopped([hooks(true)], [hooks(false)]))).toEqual([]);
+});
+
+test("a turn whose prompt agy refused at the door owes no stop: no work ran", () => {
+  const refused = unstopped([], []).map((event): TraceEvent => {
+    if (event.kind === "prompt_end" && event.prompt === 1) {
+      return { ...event, ending: "refused" };
+    }
+    return event;
+  });
+  expect(subjectsOf(refused)).toEqual([]);
+});
+
+test("the stop is owed to the turn, even while agy is opened again to be given that turn's prompt", () => {
+  const reopened: Trace = [
+    OPENED,
+    USER_1,
+    PROMPT_1,
+    LATER_2,
+    { kind: "exited", launch: 0 },
+    { kind: "prompt_end", prompt: 1, ending: "ended" },
+    ...sendNow("applied"),
+    { kind: "opened", launch: 1 },
+    { kind: "prompt", launch: 1, prompt: 2, message: "user-1" },
+    { kind: "prompt_end", prompt: 2, ending: "done" },
+    result("user-1"),
+    { kind: "prompt", launch: 1, prompt: 3, message: "user-2" },
+    { kind: "prompt_end", prompt: 3, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+  const cancelled: Trace = reopened.toSpliced(10, 0, { kind: "cancel", launch: 1 });
+  expect([subjectsOf(reopened), subjectsOf(cancelled)]).toEqual([
+    ["the work it was pressed in was not stopped"],
+    [],
+  ]);
+});
+
+test("too_late on the message next to run is reported, and on one waiting behind another message is not", () => {
+  const next: Trace = [OPENED, USER_1, PROMPT_1, LATER_2, ...sendNow("too_late"), SETTLED];
+  const behind: Trace = [OPENED, USER_1, LATER_2, ...sendNow("too_late"), SETTLED];
+  expect([subjectsOf(next), subjectsOf(behind)]).toEqual([
+    ["it was answered too late while it was the next message to run"],
+    [],
+  ]);
+});

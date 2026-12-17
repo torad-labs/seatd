@@ -14,6 +14,7 @@ import {
   isSteerLostToRelaunch,
 } from "./_acp-session-model-conditions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
+import type { AcpSessionDeps } from "./acp.types.ts";
 
 /*
  * Runs one sequence of operations through the session and names the violations it shows, and the violations known
@@ -156,12 +157,16 @@ function fullNameOf(violation: Violation): string {
   return `${nameOf(violation)} (${violation.about ?? "-"})`;
 }
 
-/** Every violation over `ops`, once each, after every operation and at the end, with the run's trace. */
+/**
+ * Every violation over `ops`, once each, after every operation and at the end, with the run's trace; `decide` replaces
+ * the Send now table.
+ */
 async function runModel(
   ops: readonly ModelOp[],
   flags?: Exception["flags"],
+  decide?: AcpSessionDeps["sendNowDecisionOf"],
 ): Promise<{ readonly violations: readonly Violation[]; readonly trace: Trace }> {
-  const run = startModelRun(flags);
+  const run = startModelRun(flags, decide);
   const seen = new Map<string, Violation>();
   const note = (found: readonly Violation[]): void => {
     for (const violation of found) {

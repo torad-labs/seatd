@@ -35,6 +35,7 @@ import {
 } from "./acp-session-turn-finish.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
+import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import {
   presentUserEntry,
   recordEnqueued,
@@ -246,7 +247,7 @@ function arrivalStopOf(
 function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDelivery?: PeerDelivery): void {
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
   const origin = queuedOriginOf(parsed);
-  const isBusy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
+  const isBusy = isTurnInProgress(state);
   if (!isHeldByHooks(state.hookState, parsed)) {
     closeOpenCardsForHuman(state, parsed, isBusy);
   }

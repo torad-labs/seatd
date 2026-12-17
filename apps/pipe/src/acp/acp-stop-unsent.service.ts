@@ -4,7 +4,7 @@ import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { STOPPED_REASON } from "./acp-stop-reason.policy.ts";
-import { isPromptHeld } from "./acp-turn-end.service.ts";
+import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { wasPresented } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { isTypedTurn } from "./acp-typed-turn.policy.ts";
@@ -27,23 +27,9 @@ function isPersonsMessage(entry: QueuedUserAction): boolean {
   return entry.peerDelivery === undefined && !isInboxEntry(entry) && isTypedTurn(entry);
 }
 
-/**
- * Whether a Stop now is a running turn's: Desktop's, one `agy` began itself, a prompt it still holds, or the message
- * the runner gave `agy` until Desktop has its result (ending it, or giving it again to an `agy` opened in place of one
- * that was lost holding it).
- */
-function isTurnBusy(state: AcpSessionState): boolean {
-  return (
-    state.isTurnRunning ||
-    state.wakeup?.isSelfTurnActive() === true ||
-    isPromptHeld(state) ||
-    state.dispatching?.phase === "given"
-  );
-}
-
 /** Desktop's `interrupt` while no turn runs: marks the person's messages `agy` has not been given as stopped. */
 function stopUnsentMessages(state: AcpSessionState): void {
-  if (isTurnBusy(state)) {
+  if (isTurnInProgress(state)) {
     return;
   }
   const waiting: QueuedUserAction[] = [];

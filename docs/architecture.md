@@ -223,9 +223,24 @@ is a broken line: it is refused at once, like malformed input, with no `error_co
 queued. A control request never waits for a turn to end unless the person expects later messages to
 wait for it: a model, effort, MCP server or mode change still queued keeps its place ahead of later
 messages, and any other control left in the queue lets a later message join the running turn. Send
-now (`update_queued_message`, priority `now`) on a message `agy` has not been given stops the
-running turn and runs that message next, answering `applied`; on a message already given, stopped,
-withdrawn or unknown it answers `too_late`.
+now (`update_queued_message`, priority `now`), and a message sent at priority "now", is decided by
+`acp-send-now.policy.ts` from whether a turn is in progress and where the message stands. Whether a
+turn is in progress is one definition, `isTurnInProgress` (`acp-turn-progress.service.ts`), that a
+Stop reads too: Desktop's turn, one `agy` began itself, a prompt it still holds, or a message given
+to `agy` until Desktop has its result, also while `agy` is opened again to be given a lost turn's
+prompt. The ast-grep rule `turn-in-progress-from-one-place` refuses a second one. The message
+stands free, behind a mode change, behind a mode change and then its UserPromptSubmit hooks (that
+change still queued, or already sent to `agy`), with its hooks deciding, behind a message, taken
+by the runner for `agy`, blocked by its hooks, or not waiting (given, stopped, withdrawn, not the
+person's, or unknown). It
+is answered `applied` only when it becomes the next message `agy` is given, ahead of the messages
+waiting before it but never past a mode change it waits for; during a turn, the turn is stopped for
+it at once, or, while hooks still decide (its own, or those that run once a mode change already
+sent is in), once they admit it and only if that same work still runs. A message the runner has
+taken for `agy` goes first unless a Stop or a withdrawal reached it; Send now on that message itself
+is `applied` and moves nothing, unless a message sent now waits to go before it. A message that would still
+follow another message, that waits on a mode change still queued behind the running work and then
+on its hooks, or that is not waiting is answered `too_late`, keeps its place and stops nothing.
 
 Desktop offers a request that sits behind a feature only to a program whose initialize answer or
 `system/init` lists that feature in `capabilities`, and it keeps every feature a session's process
