@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { nameOf, PREFIX, startTokenOf } from "./_acp-product-build-folder.adapter.ts";
+import { nameOf, oldRecordOf, PREFIX, startTokenOf } from "./_acp-product-build-folder.adapter.ts";
 import {
   claimer,
   claimsAndWaits,
@@ -96,9 +96,17 @@ test("a folder made before the owner was in the name is removed when its record 
   const ownerThere = await oldFolder(root, `${process.pid} ${startTextOf(process.pid)}`);
   const noRecord = await oldFolder(root);
   const garbled = await oldFolder(root, "not an owner");
+  const emptyRecord = await oldFolder(root, "");
+  const truncated = await oldFolder(root, `${dead.pid}`);
   const next = await claimer(root);
   expect([ownerGone, reusedNumber].map(exists)).toEqual([false, false]);
-  expect([ownerThere, noRecord, garbled].map(exists)).toEqual([true, true, true]);
+  expect([ownerThere, noRecord, garbled, emptyRecord, truncated].map(exists)).toEqual([
+    true,
+    true,
+    true,
+    true,
+    true,
+  ]);
   await stopped(next);
 });
 
@@ -119,13 +127,25 @@ test("the start is read in one locale, so an owner and a sweeper under other loc
   await stopped(owner);
 });
 
-/** The names in `root`, apart from `kept`, that a sweep could prove dead: any but a folder from before the names, with no record. */
-function leftBesides(root: string, kept: readonly string[]): string[] {
-  const unprovable = new RegExp(`^${PREFIX}[0-9a-f-]{36}$`, "u");
+/** What a folder's `owner` file says; nothing when it has none. */
+async function recordIn(folder: string): Promise<string> {
+  const file = Bun.file(`${folder}/owner`);
+  if (!(await file.exists())) {
+    return "";
+  }
+  return await file.text();
+}
+
+/**
+ * The names in `root`, apart from `kept`, that a sweep could prove dead: any but a folder from before the names whose
+ * record is not one the adapter can read an owner from (none, empty, cut short), which no sweep can prove dead.
+ */
+async function leftBesides(root: string, kept: readonly string[]): Promise<string[]> {
+  const old = new RegExp(`^${PREFIX}[0-9a-f-]{36}$`, "u");
   const left: string[] = [];
   for (const name of new Bun.Glob("*").scanSync({ cwd: root, onlyFiles: false })) {
-    const isOldWithoutRecord = unprovable.test(name) && !exists(`${root}/${name}/owner`);
-    if (!(kept.includes(name) || isOldWithoutRecord)) {
+    const isUnprovable = old.test(name) && oldRecordOf(await recordIn(`${root}/${name}`)) === undefined;
+    if (!(kept.includes(name) || isUnprovable)) {
       left.push(name);
     }
   }
@@ -139,6 +159,21 @@ function claimerSource(root: string, at: number): string {
   }
   return oldClaimsIn(root);
 }
+
+test("an old-style folder whose record is empty or cut short is one no sweep can prove dead, and is not counted as left", async () => {
+  const root = await madeFolder();
+  const dead = await deadProcess();
+  const emptyRecord = await oldFolder(root, "");
+  const truncated = await oldFolder(root, `${dead.pid}`);
+  const noRecord = await oldFolder(root);
+  const provable = await oldFolder(root, `${dead.pid} ${dead.text}`);
+  const next = await claimer(root);
+  expect(await oldSweep(root)).toBe(0);
+  expect([emptyRecord, truncated, noRecord].map(exists)).toEqual([true, true, true]);
+  expect(exists(provable)).toBe(false);
+  expect(await leftBesides(root, [next.folder.slice(root.length + 1)])).toEqual([]);
+  await stopped(next);
+});
 
 test("claimers of both kinds killed at any moment, one sweep of each kind leaves nothing it can tell is dead and loses no live folder", async () => {
   const root = await madeFolder();
@@ -161,7 +196,7 @@ test("claimers of both kinds killed at any moment, one sweep of each kind leaves
   expect(await oldSweep(root)).toBe(0);
   expect(live.every((claimed) => exists(claimed.folder))).toBe(true);
   const names = [...live, next].map((claimed) => claimed.folder.slice(root.length + 1));
-  expect(leftBesides(root, names)).toEqual([]);
+  expect(await leftBesides(root, names)).toEqual([]);
   expect(await Promise.all([...live, next].map(stopped))).toEqual(
     Array.from({ length: LIVE_EACH * 2 + 1 }, () => 0),
   );

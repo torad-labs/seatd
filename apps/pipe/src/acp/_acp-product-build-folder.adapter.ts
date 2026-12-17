@@ -112,6 +112,15 @@ function nameOf(pid: number, token: string): string {
 
 const NAME = nameOf(process.pid, startTokenOf(process.pid));
 
+/** The process number and start a record from before the owner was put in the name holds; none when it holds no such pair. */
+function oldRecordOf(record: string): { readonly pid: number; readonly start: string } | undefined {
+  const owner = OLD_OWNER_RECORD.exec(record.trim())?.groups;
+  if (owner?.pid === undefined || owner.start === undefined) {
+    return undefined;
+  }
+  return { pid: Number(owner.pid), start: owner.start };
+}
+
 /**
  * For folders made by builds before the owner was put in the name: those hold a record, `<pid> <start>`, inside. One
  * whose record names a process that is gone, or that started at another time, is removed, as those builds removed it.
@@ -131,11 +140,11 @@ async function isOldOwnerGone(folder: string): Promise<boolean> {
     }
     return false;
   }
-  const owner = OLD_OWNER_RECORD.exec(record.trim())?.groups;
-  if (owner?.pid === undefined || owner.start === undefined) {
+  const owner = oldRecordOf(record);
+  if (owner === undefined) {
     return false;
   }
-  const now = startOf(Number(owner.pid));
+  const now = startOf(owner.pid);
   return now.kind === "none" || (now.kind === "at" && now.value !== owner.start);
 }
 
@@ -236,4 +245,4 @@ async function claimBuildFolder(root: string = DEFAULT_ROOT): Promise<string> {
   return folder;
 }
 
-export { claimBuildFolder, nameOf, PREFIX, startTokenOf };
+export { claimBuildFolder, nameOf, oldRecordOf, PREFIX, startTokenOf };
