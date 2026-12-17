@@ -8,6 +8,7 @@ import type {
   WorldLaunch,
 } from "../containment-membership.contract.ts";
 import { containmentMembershipContract } from "../containment-membership.contract.ts";
+import type { Membership } from "../containment-membership.port.ts";
 import { hasUserManager, scopeWorld } from "./_cgroup-scope-world.ts";
 import { createCgroupMembership } from "./cgroup-membership.adapter.ts";
 
@@ -176,11 +177,13 @@ function leaderStat(parent: number): string {
 
 /** The executable `systemd-run` is, as `/proc/<pid>/exe` names it. */
 const WRAPPER = "/usr/bin/systemd-run";
+/** The executable of the process that starts the leader, which a fork of it runs until it runs the wrapper. */
+const LAUNCHER_PROGRAM = "/usr/local/bin/bun";
 
 /**
  * A /proc where the leader, a child of the launcher, has the record `record`, runs `executable` where one is given,
- * and the launcher runs in `LAUNCHER_GROUP`; and what Linux's membership answers of that leader over it, and of the
- * members of its scope.
+ * and the launcher runs `LAUNCHER_PROGRAM` in `LAUNCHER_GROUP`; and what Linux's membership answers of that leader
+ * over it, and of the members of its scope.
  */
 async function startedLeaderOver(
   record: string,
@@ -192,6 +195,7 @@ async function startedLeaderOver(
     Bun.write(`${folder}/proc/${OWN_LEADER}/stat`, leaderStat(LAUNCHER)),
     Bun.write(`${folder}/proc/${LAUNCHER}/cgroup`, LAUNCHER_GROUP),
   ]);
+  await run(["ln", "-s", "--", LAUNCHER_PROGRAM, `${folder}/proc/${LAUNCHER}/exe`]);
   if (executable !== undefined) {
     await run(["ln", "-s", "--", executable, `${folder}/proc/${OWN_LEADER}/exe`]);
   }
@@ -204,7 +208,63 @@ async function startedLeaderOver(
   };
 }
 
+/**
+ * What Linux's membership answers of a leader that runs `startsAs`, the wrapper or its launcher's program as a fork
+ * that has run nothing yet, and is moved into its scope and runs its program while it is read. Its record is a FIFO,
+ * so the move happens at the moment the record is read, written by a process of its own: before the record's line is
+ * given ("first"), or right after it, before the read ends ("after").
+ */
+async function answerAsItMoves(moves: "first" | "after", startsAs: string = WRAPPER): Promise<Membership> {
+  const folder = `/tmp/seatd-cgroup-own-${crypto.randomUUID()}`;
+  const own = `${folder}/proc/${OWN_LEADER}`;
+  await Promise.all([
+    Bun.write(`${own}/stat`, leaderStat(LAUNCHER)),
+    Bun.write(`${folder}/proc/${LAUNCHER}/cgroup`, LAUNCHER_GROUP),
+  ]);
+  await run(["ln", "-s", "--", LAUNCHER_PROGRAM, `${folder}/proc/${LAUNCHER}/exe`]);
+  await run(["ln", "-s", "--", startsAs, `${own}/exe`]);
+  await run(["mkfifo", "--", `${own}/cgroup`]);
+  // systemd moves the wrapper into its scope, and the wrapper then runs the program.
+  const move = `ln -sfn /usr/bin/sleep "${own}/exe"`;
+  let steps = [`printf '%s' "${LAUNCHER_GROUP}" >&3`, move];
+  if (moves === "first") {
+    steps = [move, `printf '0::/${SLICE}/app.slice/${OWN_SCOPE}\\n' >&3`];
+  }
+  const mover = Bun.spawn(["sh", "-c", `exec 3>"${own}/cgroup"; ${steps.join("; ")}; exec 3>&-`]);
+  const membership = createCgroupMembership({ procRoot: `${folder}/proc`, cgroupRoot: `${folder}/cgroup` });
+  const answer = membership.membership({ id: OWN_SCOPE, leader: OWN_LEADER }, OWN_LEADER);
+  await mover.exited;
+  await run(["rm", "-rf", "--", folder]);
+  return answer;
+}
+
 describe("Linux's membership of a leader not yet moved into its scope", () => {
+  test("a leader moved into its scope and running its program while it is read is entering or inside, never outside", async () => {
+    // Moved as its record is read: the record names the scope. Moved just after: the wrapper it still was is entering.
+    expect([await answerAsItMoves("first"), await answerAsItMoves("after")]).toEqual(["inside", "entering"]);
+  });
+
+  test("a launch read before it runs the wrapper, then moved and running its program while it is read, is entering or inside, never outside", async () => {
+    const answers = [
+      await answerAsItMoves("first", LAUNCHER_PROGRAM),
+      await answerAsItMoves("after", LAUNCHER_PROGRAM),
+    ];
+    expect(answers).toEqual(["inside", "entering"]);
+  });
+
+  test("a fork that has not run the wrapper yet, still its launcher's program in its launcher's group, is entering", async () => {
+    // What a launch is between its fork and its running `systemd-run`, which a spawn may answer before.
+    const read = await startedLeaderOver(LAUNCHER_GROUP, LAUNCHER_PROGRAM);
+    await read.end();
+    expect(read.answer).toBe("entering");
+  });
+
+  test("a process running its launcher's program in a group its launcher is not in has left, and is outside", async () => {
+    const read = await startedLeaderOver(`0::/${SLICE}/app.slice/elsewhere.scope\n`, LAUNCHER_PROGRAM);
+    await read.end();
+    expect(read.answer).toBe("outside");
+  });
+
   test("a leader still systemd-run in the group of the process that started it is entering, never outside, and its scope lists no one", async () => {
     // What `systemd-run --scope` is until systemd has made the scope and moved it in.
     const read = await startedLeaderOver(LAUNCHER_GROUP, WRAPPER);

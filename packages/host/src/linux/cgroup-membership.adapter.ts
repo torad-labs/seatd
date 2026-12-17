@@ -20,8 +20,9 @@ import { factOf } from "./stat-line.ts";
  * A seat's leader is the `systemd-run` that starts its scope: it starts where its parent is, asks systemd for the
  * scope, and is moved into it only once systemd has made it, then becomes the program. Until then its record names its
  * parent's cgroup. That alone proves nothing, as almost every process is where its parent is, so a leader is
- * `entering` only while it is also still `systemd-run` by its executable, which a process changes only by running
- * another program, never by naming itself. Any other leader proven outside its scope is `outside`.
+ * `entering` only while it is also still `systemd-run` by its executable, or not yet: the fork its parent made, which
+ * runs its parent's executable until it runs `systemd-run`. A process changes its executable only by running another
+ * program, never by naming itself. Any other leader proven outside its scope is `outside`.
  */
 
 /** The nested cgroups one read of a scope walks at most. */
@@ -144,33 +145,39 @@ function parentAt(procRoot: string, pid: number): number | undefined {
   return fact.value.parent;
 }
 
+/** The program `pid` runs, by its executable's path without the mark of a replaced file; undefined where unreadable. */
+function executableAt(procRoot: string, pid: number): string | undefined {
+  try {
+    return readlinkSync(`${procRoot}/${pid}/exe`).replace(REPLACED_MARK, "");
+  } catch (error) {
+    if (isUnreadableCgroup(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /**
- * Whether `pid`, whose record is `records`, is still in the cgroup it was started in: its parent's, as a process
- * starts where its parent is. A parent that cannot be read, or that is elsewhere, does not show that.
+ * Whether `pid`, which ran `executable` when it was first read and whose record is `records`, is a launch still
+ * entering its scope. It is in the cgroup it was started in, its parent's, as a process starts where its parent is,
+ * and it is the scope wrapper or has not run it yet: a fork of its parent that has run nothing, whose executable is
+ * still its parent's. A parent that cannot be read, or that is elsewhere, shows neither.
  */
-function isWhereItStarted(procRoot: string, pid: number, records: string): boolean {
+function isEntering(procRoot: string, pid: number, executable: string | undefined, records: string): boolean {
+  if (executable === undefined) {
+    return false;
+  }
   const parent = parentAt(procRoot, pid);
   if (parent === undefined) {
     return false;
   }
   const parentRecords = optionalRecordsAt(procRoot, parent);
   const own = unifiedOf(records);
-  return parentRecords !== undefined && own !== undefined && own === unifiedOf(parentRecords);
-}
-
-/** Whether `pid` still runs the scope wrapper, by its executable; one that cannot be read proves nothing. */
-function isScopeWrapper(procRoot: string, pid: number): boolean {
-  let executable: string;
-  try {
-    executable = readlinkSync(`${procRoot}/${pid}/exe`);
-  } catch (error) {
-    if (isUnreadableCgroup(error)) {
-      return false;
-    }
-    throw error;
+  if (parentRecords === undefined || own === undefined || own !== unifiedOf(parentRecords)) {
+    return false;
   }
-  const path = executable.replace(REPLACED_MARK, "");
-  return path.slice(path.lastIndexOf("/") + 1) === SCOPE_WRAPPER;
+  const isWrapper = executable.slice(executable.lastIndexOf("/") + 1) === SCOPE_WRAPPER;
+  return isWrapper || executable === executableAt(procRoot, parent);
 }
 
 function memberPlacement(
@@ -230,6 +237,13 @@ export function createCgroupMembership(
     if (pid <= 0) {
       return "unknown";
     }
+    // The executable is read before the record, and that order is the proof. A launch runs the wrapper, and systemd
+    // moves the wrapper into the scope before the wrapper runs the program, so a leader that was still the wrapper, or
+    // not yet it, when its executable was read and runs the program by the time its record is read was moved before
+    // that read, and its record names the scope. Read the other way, a move and the program between the two reads
+    // would show the program where the wrapper was started: no wrapper in its parent's group, outside, for a leader
+    // that only went in.
+    const executable = executableAt(procRoot, pid);
     let records: string;
     try {
       records = recordsOf(pid);
@@ -245,7 +259,7 @@ export function createCgroupMembership(
     if (!isProvenElsewhere(records, id)) {
       return "unknown";
     }
-    if (isWhereItStarted(procRoot, pid, records) && isScopeWrapper(procRoot, pid)) {
+    if (isEntering(procRoot, pid, executable, records)) {
       return "entering";
     }
     return "outside";
