@@ -1,15 +1,16 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { errorResultFrame, userReplayFrame } from "../acp/acp-frames.policy.ts";
 import { recordField } from "../acp/acp-json.policy.ts";
-import type { CodexState, LiveCodex, QueuedCodexAction } from "./codex.types.ts";
+import type { CodexState, LiveCodex, QueuedCodexAction, StoppedUnrecorded } from "./codex.types.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
-import { ensureHandoffForTurn, executeUserTurn, oweStoppedMessage } from "./codex-turn.service.ts";
+import { stoppedMarkMessage } from "./codex-owed.policy.ts";
+import { ensureHandoffForTurn, executeUserTurn } from "./codex-turn.service.ts";
 
 /*
  * Giving the person's message to Codex, from when the queue takes it until its turn is done: Codex started for it if
  * it has none, the conversation handed to Codex if it is owed, then the message's own turn. A Stop while the message
- * is prepared ends it at once (`codex-stop.policy.ts`); it is then kept for Codex's next turn and given no turn of its
- * own, and nothing more is said to Desktop about it.
+ * is prepared ends it at once (`codex-stop.policy.ts`); it is then recorded as stopped, for Codex's next turn to
+ * carry, and given no turn of its own, and nothing more is said to Desktop about it.
  */
 
 /** Whether the person stopped the message being given to Codex while it was prepared; it was answered then. */
@@ -44,15 +45,55 @@ async function liveForTurn(state: CodexState, uuid: string): Promise<LiveCodex |
   return live;
 }
 
-/** The person stopped `entry` before its turn: it is kept in the transcript Desktop resumes and owed to Codex. */
-function setAsideStopped(
+/**
+ * Records a message the person stopped before Codex was given it, as Claude Code records one: the message, then its
+ * stopped mark. Recorded so, it is the next turn's to carry (`codex-owed.policy.ts`), in this process or one that
+ * resumes the conversation; with no Codex to record it through, it waits to be recorded until one opens.
+ */
+function recordStoppedLines(
+  state: CodexState,
+  live: LiveCodex,
+  stopped: StoppedUnrecorded & { readonly isRecorded: boolean },
+): void {
+  if (!stopped.isRecorded) {
+    live.drawer.recordUser(stopped.uuid, stopped.message, { origin: stopped.origin });
+  }
+  live.drawer.recordUser(state.deps.uuid(), stoppedMarkMessage());
+  state.stoppedAhead.push(stopped.message);
+}
+
+async function recordStopped(
   state: CodexState,
   live: LiveCodex | undefined,
+  stopped: StoppedUnrecorded & { readonly isRecorded: boolean },
+): Promise<void> {
+  if (live === undefined) {
+    state.stoppedUnrecorded.push(stopped);
+    return;
+  }
+  recordStoppedLines(state, live, stopped);
+  // Written before anything else reads the transcript, such as the next Codex opening.
+  await live.drawer.flushTranscript();
+}
+
+/** Messages stopped while no Codex could start are recorded through the one that now has. */
+async function recordUnrecordedStops(state: CodexState, live: LiveCodex): Promise<void> {
+  for (const stopped of state.stoppedUnrecorded.splice(0)) {
+    recordStoppedLines(state, live, { ...stopped, isRecorded: false });
+  }
+  await live.drawer.flushTranscript();
+}
+
+function stoppedOf(
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
-): void {
-  const message = messageOf(entry);
-  live?.drawer.recordUser(entry.uuid, message, { origin: recordField(entry.line, "origin") });
-  oweStoppedMessage(state, message);
+  isRecorded: boolean,
+): StoppedUnrecorded & { readonly isRecorded: boolean } {
+  return {
+    uuid: entry.uuid,
+    message: messageOf(entry),
+    origin: recordField(entry.line, "origin"),
+    isRecorded,
+  };
 }
 
 function messageOf(entry: Extract<QueuedCodexAction, { readonly kind: "user" }>): JsonRecord {
@@ -69,6 +110,9 @@ async function giveCodexUserTurn(
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
 ): Promise<void> {
   const initial = await liveForTurn(state, entry.uuid);
+  if (initial !== undefined) {
+    await recordUnrecordedStops(state, initial);
+  }
   if (entry.isQueued) {
     initial?.drawer.recordQueueOperation({
       operation: "dequeue",
@@ -78,7 +122,7 @@ async function giveCodexUserTurn(
     });
   }
   if (isStoppedBeforeTurn(state)) {
-    setAsideStopped(state, initial, entry);
+    await recordStopped(state, initial, stoppedOf(entry, false));
     return;
   }
   if (initial === undefined) {
@@ -95,7 +139,7 @@ async function giveCodexUserTurn(
     emitError: (reason: string) => emitTurnError(state, entry.uuid, reason),
   });
   if (isStoppedBeforeTurn(state)) {
-    setAsideStopped(state, live ?? initial, entry);
+    await recordStopped(state, live ?? initial, stoppedOf(entry, false));
     return;
   }
   if (live === undefined || state.deps.shutdown?.aborted === true) {
@@ -105,6 +149,10 @@ async function giveCodexUserTurn(
   state.deps.writeLine(userReplayFrame(live.sessionId, entry.line, { uuid: entry.uuid }));
   live.drawer.recordUser(entry.uuid, message, { origin: recordField(entry.line, "origin") });
   await executeUserTurn(state, live, message);
+  if (isStoppedBeforeTurn(state)) {
+    // Stopped after it was recorded, while its turn waited to start.
+    await recordStopped(state, live, stoppedOf(entry, true));
+  }
 }
 
 /**

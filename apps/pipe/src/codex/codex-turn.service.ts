@@ -4,6 +4,7 @@ import { describeError } from "../acp/acp-error.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
 import { detachDeadCodexSession, dropApprovals } from "./codex-events.service.ts";
+import { STOPPED_MARK } from "./codex-owed.policy.ts";
 import {
   approvalPolicyOf,
   type CodexSandboxMode,
@@ -83,20 +84,12 @@ function startOwnTurn(state: CodexState, isSilent: boolean): CodexState["inFligh
   return inFlight;
 }
 
-/** Claude Code's own mark on a message the person stopped, which a model reading the conversation knows. */
-const STOPPED_MARK = "[Request interrupted by user]";
-
 /**
- * The person stopped `message` before Codex was given it: it was answered cancelled then, and Codex is given it at
- * the start of the next message's turn, marked stopped, so Codex's conversation holds what Desktop shows.
+ * The input of a turn: the messages the person stopped before Codex was given them, each followed by Claude Code's
+ * mark of a stopped message, as the transcript records them (`codex-owed.policy.ts`), then the message itself.
  */
-function oweStoppedMessage(state: CodexState, message: JsonRecord): void {
-  state.stoppedUnsent.push(message);
-}
-
-/** The input of a turn: the messages stopped before it, each marked so, then the message itself. */
 function turnInputOf(state: CodexState, message: JsonRecord): JsonRecord[] {
-  const stopped = state.stoppedUnsent
+  const stopped = state.stoppedAhead
     .splice(0)
     .flatMap((owed: JsonRecord): JsonRecord[] => [
       ...userInputBlocksOf(owed.content),
@@ -179,7 +172,7 @@ async function deliverPendingHandoff(state: CodexState, live: LiveCodex): Promis
   let outcome: TurnOutcome | undefined;
   try {
     outcome = await runTurnOnCodex(state, live, {
-      input: [{ type: "text", text: handoff }],
+      input: [{ type: "text", text: handoff.text }],
       isSilent: true,
       turnModel: handoffModel,
     });
@@ -198,6 +191,14 @@ async function deliverPendingHandoff(state: CodexState, live: LiveCodex): Promis
   }
   const end = turnEndOf(outcome);
   if (end.isSuccess) {
+    // The thread now holds the transcript through the handoff's last record, and is handed nothing before it again.
+    await state.deps.sessionMap
+      ?.write(live.sessionId, { agySessionId: live.threadId, lastSyncedUuid: handoff.through })
+      .catch((mapError: unknown) => {
+        state.deps.log(
+          `seatd-pipe --codex: session map write after handoff failed: ${describeError(mapError)}`,
+        );
+      });
     return { isDelivered: true, error: undefined };
   }
   let error = end.error ?? "codex handoff failed";
@@ -210,8 +211,8 @@ async function deliverPendingHandoff(state: CodexState, live: LiveCodex): Promis
 async function executeUserTurn(state: CodexState, live: LiveCodex, message: JsonRecord): Promise<void> {
   await live.sessionRecord.write({ isBusy: true, sessionId: live.sessionId });
   try {
+    // Stopped while it waited to start: its own turn never starts (`codex-user-turn.service.ts` records it).
     if (state.inFlight?.stage === "stopped") {
-      oweStoppedMessage(state, message);
       return;
     }
     const startedAt = state.deps.now();
@@ -286,4 +287,4 @@ async function ensureHandoffForTurn(
   return undefined;
 }
 
-export { ensureHandoffForTurn, executeUserTurn, oweStoppedMessage };
+export { ensureHandoffForTurn, executeUserTurn };

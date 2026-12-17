@@ -112,6 +112,18 @@ interface CodexInFlight {
   readonly sentNowAhead: Set<string>;
 }
 
+interface CodexHandoff {
+  readonly text: string;
+  /** The last transcript record the handoff covers; `null` for an empty transcript. */
+  readonly through: string | null;
+}
+
+interface StoppedUnrecorded {
+  readonly uuid: string;
+  readonly message: JsonRecord;
+  readonly origin: JsonRecord | undefined;
+}
+
 interface CodexState {
   readonly deps: CodexSessionDeps;
   readonly pendingApprovals: Map<string, JsonValue>;
@@ -138,13 +150,20 @@ interface CodexState {
   currentModel: string;
   effort: string | undefined;
   permissionMode: string;
-  pendingHandoff: string | undefined;
+  /**
+   * The conversation Codex's thread is owed, handed in a silent turn before the next message's, and the transcript
+   * record it runs through: once it is delivered, the session map says Codex holds the transcript up to there.
+   */
+  pendingHandoff: CodexHandoff | undefined;
   pendingGuidance: string | undefined;
   /**
-   * Each message the person stopped before Codex was given it, in order. Desktop shows them as sent and stopped, so
-   * Codex is given them, each marked as Claude Code marks a stopped message, at the start of the next message's turn.
+   * The messages the person stopped before Codex was given them, which the next message's turn carries first, each
+   * marked stopped (`codex-owed.policy.ts`). Read from the transcript whenever a Codex opens, and added to as the
+   * person stops one, so it always mirrors the stopped messages at the transcript's end.
    */
-  readonly stoppedUnsent: JsonRecord[];
+  stoppedAhead: JsonRecord[];
+  /** Messages the person stopped while no Codex could be started, so not yet recorded; recorded once one is. */
+  readonly stoppedUnrecorded: StoppedUnrecorded[];
   gatewayModelsNote: string | undefined;
   activeTurnId: NamedTurnId | undefined;
   isInterruptAsked: boolean;
@@ -169,6 +188,7 @@ type CodexLineState = Omit<CodexState, "live">;
 
 export type {
   CodexAsked,
+  CodexHandoff,
   CodexLineState,
   CodexSessionDeps,
   CodexStartOptions,
@@ -176,4 +196,5 @@ export type {
   LiveCodex,
   PendingMcp,
   QueuedCodexAction,
+  StoppedUnrecorded,
 };
