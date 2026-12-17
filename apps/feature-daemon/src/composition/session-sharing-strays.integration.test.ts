@@ -18,6 +18,10 @@ test("a stray of the rival whose descriptors cannot be read leaves no session pr
   expect(await bindableBeside("unreadable stray")).toEqual({ canBindChosen: false, canBindOther: false });
 });
 
+test("a stray of the rival that ends while its descriptors are read holds nothing, so both sessions are bindable", async () => {
+  expect(await bindableBeside("ending stray")).toEqual({ canBindChosen: true, canBindOther: true });
+});
+
 test("a process in no seat's tree whose environment is hidden is no seat's, as it is to a seat's stop", async () => {
   expect(await bindableBeside("hidden outsider")).toEqual({ canBindChosen: true, canBindOther: true });
 });
