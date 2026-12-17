@@ -20,16 +20,21 @@ import { makeSharedFolder } from "./_acp-owned-processes.ts";
 const PREFIX = `seatd-acp-product-build-${process.getuid?.() ?? 0}-`;
 const OWNER_FILE = "owner";
 const OWNER_RECORD = /^(?<pid>\d+) (?<start>.+)$/u;
-const BUILD_FOLDER = `/tmp/${PREFIX}${crypto.randomUUID()}`;
-let isTroubleSaid = false;
+/** Where build folders are made. Only this adapter's tests name another place, to keep what they force to themselves. */
+const ROOT: string = Bun.env.SEATD_PIPE_TEST_BUILD_ROOT ?? "/tmp";
+const BUILD_FOLDER = `${ROOT}/${PREFIX}${crypto.randomUUID()}`;
+
+/** The kinds of trouble this adapter can meet; each is said once. */
+type Trouble = "remover" | "start" | "owner" | "listing";
+const said = new Set<Trouble>();
 
 /**
- * What this process could not do while looking at other runs' folders, said once on stderr. Never an error event: the
- * look is a courtesy, and an event would fail whichever test is running.
+ * What this process could not do, said once for each kind on stderr. Never an error event: the look at other runs'
+ * folders is a courtesy, and an event would fail whichever test is running. One kind said does not hide another.
  */
-function sayTrouble(what: string, error: unknown): void {
-  if (!isTroubleSaid) {
-    isTroubleSaid = true;
+function sayTrouble(kind: Trouble, what: string, error: unknown): void {
+  if (!said.has(kind)) {
+    said.add(kind);
     process.stderr.write(`seatd-pipe test build folder: ${what}: ${String(error)}\n`);
   }
 }
@@ -52,7 +57,7 @@ function startRemover(folder: string): void {
     remover.unref();
     remover.stdin.unref?.();
   } catch (error: unknown) {
-    sayTrouble("the helper that removes this run's folder did not start", error);
+    sayTrouble("remover", "the helper that removes this run's folder did not start", error);
   }
 }
 
@@ -88,7 +93,7 @@ function startOf(pid: number): Start {
       return { kind: "none" };
     }
   } catch (error: unknown) {
-    sayTrouble(`the start of process ${pid} could not be read`, error);
+    sayTrouble("start", `the start of process ${pid} could not be read`, error);
   }
   return { kind: "unknown" };
 }
@@ -100,7 +105,7 @@ async function isOwnerGone(folder: string): Promise<boolean> {
     record = await Bun.file(`${folder}/${OWNER_FILE}`).text();
   } catch (error: unknown) {
     if (!isMissing(error)) {
-      sayTrouble(`the owner of ${folder} could not be read`, error);
+      sayTrouble("owner", `the owner of ${folder} could not be read`, error);
     }
     return false;
   }
@@ -116,10 +121,10 @@ async function isOwnerGone(folder: string): Promise<boolean> {
 async function removeLeftovers(): Promise<void> {
   let found: string[];
   try {
-    found = [...new Bun.Glob(`${PREFIX}*`).scanSync({ cwd: "/tmp", onlyFiles: false, absolute: true })];
+    found = [...new Bun.Glob(`${PREFIX}*`).scanSync({ cwd: ROOT, onlyFiles: false, absolute: true })];
   } catch (error: unknown) {
     if (!isMissing(error)) {
-      sayTrouble("the temporary folder could not be listed", error);
+      sayTrouble("listing", "the temporary folder could not be listed", error);
     }
     return;
   }

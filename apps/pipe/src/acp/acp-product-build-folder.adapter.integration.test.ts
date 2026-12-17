@@ -44,6 +44,7 @@ const CLAIMS_AND_ENDS = `
 import { claimBuildFolder } from "${ADAPTER}";
 await claimBuildFolder();
 `;
+const ROOT_VARIABLE = "SEATD_PIPE_TEST_BUILD_ROOT";
 const BUILDER_COUNT = 2;
 const SWEEPER_COUNT = 6;
 const CLAIMS_EACH = 15;
@@ -179,6 +180,108 @@ async function claimsInTurn(): Promise<string[]> {
 test("claims made while other runs' folders vanish all succeed, and none says anything on stderr", async () => {
   const wrong = (await Promise.all(Array.from({ length: SWEEPER_COUNT }, claimsInTurn))).flat();
   expect(wrong).toEqual([]);
+});
+
+async function madeFolder(): Promise<string> {
+  return (await Bun.$`mktemp -d /tmp/acpt.XXXXXX`.quiet().text()).trim();
+}
+
+/** A folder holding only the named programs, as a `PATH` that lacks every other. */
+async function pathWith(...programs: readonly string[]): Promise<string> {
+  const bin = await madeFolder();
+  for (const program of programs) {
+    const found = Bun.which(program);
+    if (found === null) {
+      throw new Error(`${program} is not on this machine's PATH`);
+    }
+    await Bun.$`ln -s ${found} ${bin}/${program}`.quiet();
+  }
+  return bin;
+}
+
+/** A folder another run left in `root`, whose owner record is there but cannot be read as a file. */
+async function unreadableOwner(root: string): Promise<void> {
+  await Bun.$`mkdir -p ${root}/${PREFIX}left-unreadable-${crypto.randomUUID()}/owner`.quiet();
+}
+
+interface Claimed {
+  readonly isInRoot: boolean;
+  readonly code: number;
+  readonly said: readonly string[];
+}
+
+/** One claim made in `root` by a process started with `path` for its `PATH`, and the lines it said on stderr. */
+async function claimedWith(root: string, path: string): Promise<Claimed> {
+  const claimed = await claimer(
+    Object.fromEntries([
+      [ROOT_VARIABLE, root],
+      ["PATH", path],
+    ]),
+  );
+  claimed.process.stdin.end();
+  const [text, code] = await Promise.all([
+    new Response(claimed.process.stderr).text(),
+    claimed.process.exited,
+  ]);
+  return {
+    isInRoot: claimed.folder.startsWith(`${root}/${PREFIX}`),
+    code,
+    said: text.split("\n").filter((line) => line.length > 0),
+  };
+}
+
+/** Runs `claim` with a root and a `PATH` folder of its own, and removes both after. */
+async function inTrouble(
+  programs: readonly string[],
+  claim: (root: string, path: string) => Promise<void>,
+): Promise<void> {
+  const root = await madeFolder();
+  const bin = await pathWith(...programs);
+  try {
+    await claim(root, bin);
+  } finally {
+    await Bun.$`rm -rf ${root} ${bin}`.quiet();
+  }
+}
+
+test("a helper that cannot start is said once on stderr, and the claim still succeeds", async () => {
+  await inTrouble(["ps", "rm"], async (root, path) => {
+    const claimed = await claimedWith(root, path);
+    expect([claimed.isInRoot, claimed.code]).toEqual([true, 0]);
+    expect(claimed.said).toHaveLength(1);
+    expect(claimed.said[0]).toContain("helper that removes");
+  });
+});
+
+test("a start that cannot be read is said once on stderr, and the claim still succeeds", async () => {
+  await inTrouble(["sh", "cat", "rm"], async (root, path) => {
+    const claimed = await claimedWith(root, path);
+    expect([claimed.isInRoot, claimed.code]).toEqual([true, 0]);
+    expect(claimed.said).toHaveLength(1);
+    expect(claimed.said[0]).toContain("start of process");
+  });
+});
+
+test("owners that cannot be read are said once on stderr, and the claim still succeeds", async () => {
+  await inTrouble(["ps", "sh", "cat", "rm"], async (root, path) => {
+    await unreadableOwner(root);
+    await unreadableOwner(root);
+    const claimed = await claimedWith(root, path);
+    expect([claimed.isInRoot, claimed.code]).toEqual([true, 0]);
+    expect(claimed.said).toHaveLength(1);
+    expect(claimed.said[0]).toContain("owner of");
+  });
+});
+
+test("a trouble of one kind said does not hide one of another kind", async () => {
+  await inTrouble(["ps", "rm"], async (root, path) => {
+    await unreadableOwner(root);
+    const claimed = await claimedWith(root, path);
+    expect([claimed.isInRoot, claimed.code]).toEqual([true, 0]);
+    expect(claimed.said).toHaveLength(2);
+    expect(claimed.said.filter((line) => line.includes("helper that removes"))).toHaveLength(1);
+    expect(claimed.said.filter((line) => line.includes("owner of"))).toHaveLength(1);
+  });
 });
 
 test("a build that failed is said once, with its cause, and the tests after it are told it failed", async () => {
