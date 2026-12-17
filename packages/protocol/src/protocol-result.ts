@@ -1,4 +1,5 @@
 import type { ErrorCode } from "./error-codes.ts";
+import type { SeatEnd } from "./seat-end.ts";
 
 /** A success. `ok` is the discriminant. The same shape as the daemon kernel's Result, so the two interchange. */
 export interface Ok<T> {
@@ -18,6 +19,8 @@ export type Result<T, E> = Ok<T> | Err<E>;
 export interface WireFailure {
   readonly code: ErrorCode;
   readonly reason: string;
+  /** How the seat the refusal names last ended, when the daemon recorded it: sent as optional fields beside `reason`. */
+  readonly ended?: SeatEnd | undefined;
 }
 
 export type ParseResult<T> = Result<T, WireFailure>;

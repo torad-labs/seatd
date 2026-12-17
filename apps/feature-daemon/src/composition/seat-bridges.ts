@@ -53,6 +53,10 @@ function notifyingScreens(inner: SeatScreens, changed: (seat: SeatName) => void)
       inner.close(seat);
       changed(seat);
     },
+    freeze: (seat: SeatName): void => {
+      inner.freeze(seat);
+      changed(seat);
+    },
     checkpoint: (seat: SeatName): ScreenDrawing | undefined => inner.checkpoint(seat),
     restore: (seat: SeatName, replay: TerminalReplay): void => {
       inner.restore(seat, replay);
@@ -116,6 +120,7 @@ export function seatScreensOf(screens: ScreenService): SeatScreens {
     reset: screens.reset,
     markTruncated: screens.markTruncated,
     close: screens.close,
+    freeze: screens.freeze,
     checkpoint: screens.checkpoint,
     restore: screens.restore,
   };

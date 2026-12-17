@@ -3,6 +3,7 @@ import type { ErrorCode } from "./error-codes.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { ProtocolVersion } from "./protocol-version.ts";
 import type { OrUnknown } from "./result-field-readers.ts";
+import type { SeatEnd } from "./seat-end.ts";
 import type { ViewportInput, ViewportPaintPhase } from "./viewport-input.ts";
 
 /* ── what a client sends ─────────────────────────────────────────────────────────────────────── */
@@ -29,11 +30,14 @@ export interface OkResponseFrame {
 /**
  * A refusal. Both fields are always present (`server/SocketServer.kt:445-448`). A client reads a code it does
  * not know as `"unknown"`, with the reason untouched, so a newer daemon may add a code (19-contracts.md section 3.3).
+ * A refusal of a seat that has ended may carry, beside its reason, optional fields that say how (`SeatEnd`).
  */
 export interface ErrorResponseFrame {
   readonly ok: false;
   readonly error: OrUnknown<ErrorCode>;
   readonly reason: string;
+  /** How the seat the refusal names last ended, when the daemon sent it. Absent from a daemon that does not. */
+  readonly ended?: SeatEnd;
 }
 
 export type ResponseFrame = OkResponseFrame | ErrorResponseFrame;
