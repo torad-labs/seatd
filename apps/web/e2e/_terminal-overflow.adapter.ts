@@ -8,6 +8,7 @@ import { TerminalView } from "../src/browser/terminal-view.adapter.ts";
  */
 
 const CHUNK_CHARACTERS = 65_536;
+const WAIT_BEACON = "http://seatd-wait.invalid/entered";
 /** More than a window holds, so a view that never refuses is stopped and the count shows it. */
 const MOST_CHUNKS_TRIED: number = 64;
 const ANIMATION_FRAMES = 2;
@@ -67,6 +68,18 @@ function fillWindow(pane: Pane): number {
   return MOST_CHUNKS_TRIED;
 }
 
+/** A beacon the test intercepts: the page's word on what it waits for, readable after the page is gone. */
+function entering(what: string): void {
+  navigator.sendBeacon(`${WAIT_BEACON}?what=${encodeURIComponent(what)}`);
+}
+
+/** Waits for xterm's write callback, and tells the test what for, so one that never gets it can name it. */
+async function painted(pane: Pane, what: string): Promise<void> {
+  entering(what);
+  await pane.view.painted();
+  entering("none: the scenario was between waits");
+}
+
 /**
  * Waits until xterm has parsed everything accepted so far, then writes one character on a new stream; whether the
  * view accepted it. xterm's own write callback ends each wait and no deadline races it, so a slow machine only
@@ -75,11 +88,11 @@ function fillWindow(pane: Pane): number {
 async function drainThenWriteOne(pane: Pane): Promise<boolean> {
   // An empty write costs nothing and is finished only after every write before it.
   pane.view.write("", META);
-  await pane.view.painted();
+  await painted(pane, "the accepted writes to drain");
   // A new stream has a new first paint, so the probe character is itself waited out.
   pane.view.beginStream();
   const isAccepted = takes(pane, "z", true);
-  await pane.view.painted();
+  await painted(pane, "the probe character to paint");
   return isAccepted;
 }
 
@@ -119,7 +132,7 @@ async function healthyPane(pane: Pane): Promise<unknown> {
   for (const text of ["first screen\r\n", "after reconnect\r\n"]) {
     pane.view.beginStream();
     pane.view.write(text, META);
-    await pane.view.painted();
+    await painted(pane, `the screen "${text.trim()}" to paint`);
   }
   // The DOM renderer draws on the animation frames after xterm has parsed the text.
   for (let frame = 0; frame < ANIMATION_FRAMES; frame += 1) {
