@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
-import { waitUntil } from "./_acp-wait.ts";
 import {
   CHECKS,
   FINDS_FOLDERS,
-  lastFile,
   leavesWait,
   makesFolders,
   nextFile,
@@ -15,8 +13,7 @@ import {
  * What a wait, a process or a folder a test left behind comes to, whatever the test file says. Bun ends a test that
  * outlasts its timeout by moving on, never runs its `finally`, offers a helper no hook it can register from inside a
  * concurrent test, and ends its process without an exit event. So what is registered is owned by the test file that was
- * running, and ended once another file runs, and what is held for the process is ended by the keeper
- * (`_acp-owned-keeper.ts`) when the process is gone.
+ * running, and ended once another file runs.
  *
  * A test that times out fails its run, so each case runs a `bun test` of its own over files written into a folder of
  * their own, as the check runs the suite (a concurrent glob, the files of a worker in one process). None of the files
@@ -61,16 +58,6 @@ async function ranOver(files: Readonly<Record<string, string>>, flags: readonly 
   return { folder, report: `${out}\n${err}`, code };
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    // Signal 0 to a process of another user answers EPERM: it is there. Any other answer says it is not.
-    return error instanceof Error && "code" in error && error.code === "EPERM";
-  }
-}
-
 test("a wait a test left when the runner gave up stops, and its process ends, once another file runs", async () => {
   const { folder, report } = await ranOver(
     { "state.ts": STATE, "a-times-out.test.ts": timesOut(HERE), "b-checks.test.ts": CHECKS },
@@ -96,36 +83,13 @@ test.each([SHORT_FILE_MS, LONG_FILE_MS])(
   },
 );
 
-test("what the last file of a run left, a child, a detached child and a folder, is gone once the run's process is", async () => {
-  const { folder } = await ranOver({ "z-last.test.ts": lastFile(HERE) }, [
-    "--parallel=4",
-    "--no-isolate",
-    "--max-concurrency=4",
-  ]);
-  try {
-    const held: { pids: number[]; folder: string } = await Bun.file(`${folder}/held.json`).json();
-    expect(held.pids).toHaveLength(2);
-    // The keeper ends them when the run's process is gone: an event, waited for as one.
-    await waitUntil(
-      () => held.pids.every((pid) => !isAlive(pid)) && !Bun.spawnSync(["test", "-e", held.folder]).success,
-      "the last file's children and folder to be gone",
-    );
-  } finally {
-    await Bun.$`rm -rf ${folder}`.quiet();
-  }
-});
-
-test("a folder made for the process outlives the file that made it, and a folder made for the file does not", async () => {
+test("a folder made to be shared outlives the file that made it, and a folder made for the file does not", async () => {
   const { folder, report } = await ranOver(
     { "a-makes.test.ts": makesFolders(HERE), "b-finds.test.ts": FINDS_FOLDERS },
     ["--parallel=1", "--no-isolate"],
   );
   try {
     expect(report).toContain("(pass) in the next file, the folder of the first file is gone");
-    await waitUntil(
-      () => !Bun.spawnSync(["test", "-e", `${folder}/for-the-process`]).success,
-      "the process's folder to be removed once the run's process is gone",
-    );
   } finally {
     await Bun.$`rm -rf ${folder}`.quiet();
   }

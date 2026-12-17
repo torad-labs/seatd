@@ -15,6 +15,11 @@ import { type End, own, runningFile } from "./_acp-owned-processes.ts";
  * registered from inside one, and evaluates this module once for all files, so the wait itself looks at which file
  * runs. A wait whose test timed out inside a file therefore goes on polling until that file is over, and no longer.
  *
+ * What is not covered: after a timed-out test in the last file of a worker, there is no later file, so what the test
+ * owned (the wait's polling, a process, a folder) lives until it ends by itself, as it did before waits were owned.
+ * This Bun gives a test no event for the end of a file or of the process, and no helper ends a process by a number it
+ * kept: a process ends only through the handle Bun ties to the child it just started.
+ *
  * The runner's timeout does not say what the test waited for, so a wait that is still going says it on stderr: the
  * clock only decides when to print, never when to give up.
  */

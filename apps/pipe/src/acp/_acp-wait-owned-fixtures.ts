@@ -90,40 +90,15 @@ test("the next file", async () => {
 `;
 }
 
-/** The last file of a run: its test times out with a child that is not detached, one that is, and a folder. */
-function lastFile(here: string): string {
-  return `
-import { test } from "bun:test";
-import { ownChild, ownFolder } from "${here}/_acp-owned-processes.ts";
-import { waitUntil } from "${here}/_acp-wait.ts";
-
-test("the last file times out holding a child, a detached child and a folder", async () => {
-  const plain = Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" });
-  ownChild(plain);
-  const detached = Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore", detached: true });
-  ownChild(detached);
-  const folder = process.cwd() + "/held-folder";
-  ownFolder(folder);
-  await Bun.write(process.cwd() + "/held.json", JSON.stringify({ pids: [plain.pid, detached.pid], folder }));
-  await waitUntil(() => false, "a thing that never comes");
-}, ${GIVEN_UP_AFTER_MS});
-
-// A sibling keeps the file running past the timeout, as the suite's integration files do.
-test("a test beside it", async () => {
-  await Bun.sleep(${SIBLING_MS});
-});
-`;
-}
-
-/** The first of two files: a folder for the file and a folder for the process, made through the helpers. */
+/** The first of two files: a folder for the file and a folder to be shared, made through the helpers. */
 function makesFolders(here: string): string {
   return `
 import { expect, test } from "bun:test";
-import { ownFolder, ownFolderForProcess } from "${here}/_acp-owned-processes.ts";
+import { ownFolder, makeSharedFolder } from "${here}/_acp-owned-processes.ts";
 
-test("a file makes a folder of its own and a folder for the process", () => {
+test("a file makes a folder of its own and a folder to be shared", () => {
   ownFolder(process.cwd() + "/for-the-file");
-  ownFolderForProcess(process.cwd() + "/for-the-process");
+  makeSharedFolder(process.cwd() + "/shared");
   expect(1).toBe(1);
 });
 `;
@@ -134,9 +109,9 @@ const FINDS_FOLDERS = `
 import { existsSync } from "node:fs";
 import { expect, test } from "bun:test";
 
-test("in the next file, the folder of the first file is gone and the process's folder is not", async () => {
+test("in the next file, the folder of the first file is gone and the shared folder is not", async () => {
   const forTheFile = process.cwd() + "/for-the-file";
-  const forTheProcess = process.cwd() + "/for-the-process";
+  const forTheProcess = process.cwd() + "/shared";
   while (existsSync(forTheFile)) {
     await Bun.sleep(1);
   }
@@ -145,4 +120,4 @@ test("in the next file, the folder of the first file is gone and the process's f
 });
 `;
 
-export { CHECKS, FINDS_FOLDERS, lastFile, leavesWait, makesFolders, nextFile, STATE, timesOut };
+export { CHECKS, FINDS_FOLDERS, leavesWait, makesFolders, nextFile, STATE, timesOut };

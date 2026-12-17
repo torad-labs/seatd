@@ -12,14 +12,15 @@
  * removed. Bun offers no event for that (a hook cannot be registered from inside a concurrent test, a module is evaluated
  * once for every file, and a test is handed no context), so the registry looks at which file runs while it holds anything.
  *
- * What a test leaves in the last file, or in any file, when the process ends is ended by the keeper (`_acp-owned-keeper.ts`),
- * which this module starts beside the process, since `bun test` ends without an exit event to hang that on. Children,
- * groups and folders are held there until they end; what is meant to outlive a file, as a build shared by files, is held
- * there alone (`ownFolderForProcess`), so only the process's end removes it.
+ * What is not covered: after a timed-out test in the last file of a worker, what it owned lives until it ends by itself,
+ * as before this registry. This Bun gives a test no event for the end of a file or of the process (`exit`, `beforeExit`,
+ * `unload` and the signals do not fire in `bun test`), and a helper that signalled a process by a number it kept, once
+ * the process may have ended and the number been given to another, would risk a stranger's process; so no one does.
+ * What outlives a file on purpose, as a build the files of a worker share, is made by `makeSharedFolder` and is in
+ * no one's registry.
  */
 
 const POLL_MS = 20;
-const KEEPER = Bun.fileURLToPath(new URL("./_acp-owned-keeper.ts", import.meta.url));
 /** How often the registry looks at which file runs, while it holds anything. */
 const SWEEP_MS = 20;
 type End = () => void;
@@ -34,63 +35,6 @@ interface OwnedChild {
   readonly exitCode: number | null;
   readonly signalCode: number | NodeJS.Signals | null;
   kill(signal: NodeJS.Signals): void;
-}
-
-/** What the keeper ends when the process does: a child, a group or a folder, as `_acp-owned-keeper.ts` reads it. */
-interface Held {
-  readonly kind: "child" | "group" | "folder";
-  readonly target: string;
-  readonly mark?: string;
-}
-
-/**
- * The keeper, started here, when the module is first evaluated and no test is running: Bun ends a process a test
- * started when that test ends, and the keeper must outlive them all.
- */
-function startKeeper(): Bun.Subprocess<"pipe", "ignore", "ignore"> | undefined {
-  try {
-    const keeper = Bun.spawn({
-      cmd: [Bun.argv[0] ?? "bun", KEEPER],
-      stdin: "pipe",
-      stdout: "ignore",
-      stderr: "ignore",
-    });
-    keeper.unref();
-    return keeper;
-  } catch (error: unknown) {
-    reportError(error);
-    return undefined;
-  }
-}
-
-const keeper = startKeeper();
-/** What the keeper is to end, each with how to tell that it already ended by itself. */
-const heldAtExit = new Map<Held, () => boolean>();
-
-function tellKeeper(): void {
-  try {
-    const held = [...heldAtExit].filter(([, isOver]) => !isOver()).map(([entry]) => entry);
-    keeper?.stdin.write(`${JSON.stringify(held)}\n`);
-    keeper?.stdin.flush();
-  } catch (error: unknown) {
-    reportError(error);
-  }
-}
-
-/**
- * Has the keeper end this when the process does, unless the returned release is called first, or `isOver` says it
- * ended by itself by the time what is held changes next (a child that exited is not held: its number is the system's to
- * give to another, and is never signalled).
- */
-function holdAtExit(held: Held, isOver: () => boolean = (): boolean => false): End {
-  const entry = { ...held };
-  heldAtExit.set(entry, isOver);
-  tellKeeper();
-  return (): void => {
-    if (heldAtExit.delete(entry)) {
-      tellKeeper();
-    }
-  };
 }
 
 /** What is registered and not yet ended, in the order it was registered. */
@@ -163,17 +107,12 @@ function startSweeping(): void {
   }
 }
 
-/**
- * Registers `child` to be ended if it is still running when its end runs, or when the process does (the keeper kills
- * it).
- */
+/** Registers `child` to be ended if it is still running when its end runs, through the handle Bun ties to the child. */
 function ownChild(child: OwnedChild): End {
-  const release = holdAtExit({ kind: "child", target: String(child.pid) });
   return own(() => {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGKILL");
     }
-    release();
   });
 }
 
@@ -186,31 +125,24 @@ function makeFolder(root: string): void {
 }
 
 /**
- * Makes a folder of the test's own and registers it to be removed once everything registered after it has ended, or
- * when the process ends (the keeper removes it). The make is exclusive and the registration follows it with no
+ * Makes a folder of the test's own and registers it to be removed once everything registered after it has ended. The make is exclusive and the registration follows it with no
  * suspension between: a folder that already exists is someone else's, so the make fails, nothing is registered and
  * nothing is removed.
  */
 function ownFolder(root: string): End {
   makeFolder(root);
-  const release = holdAtExit({ kind: "folder", target: root });
   return own(() => {
     Bun.spawnSync(["rm", "-rf", root]);
-    release();
   });
 }
 
 /**
- * Makes a folder that outlives the file that made it, as a build the files of a worker share: no file's end and no
- * later file's start removes it, only the end of the process (the keeper removes it), or the returned end.
+ * Makes a folder that outlives the file that made it, as a build the files of a worker share. No file's end and no
+ * later file's start removes it, and nothing removes it when the process ends: the caller names it so that the next
+ * run replaces it (`_acp-product-build.adapter.ts`).
  */
-function ownFolderForProcess(root: string): End {
+function makeSharedFolder(root: string): void {
   makeFolder(root);
-  const release = holdAtExit({ kind: "folder", target: root });
-  return (): void => {
-    Bun.spawnSync(["rm", "-rf", root]);
-    release();
-  };
 }
 
 /**
@@ -241,4 +173,4 @@ async function waitFor(
 }
 
 export type { End, Killer };
-export { endEach, endOwned, holdAtExit, own, ownChild, ownFolder, ownFolderForProcess, runningFile, waitFor };
+export { endEach, endOwned, makeSharedFolder, own, ownChild, ownFolder, runningFile, waitFor };

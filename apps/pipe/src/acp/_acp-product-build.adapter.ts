@@ -1,4 +1,4 @@
-import { ownChild, ownFolderForProcess } from "./_acp-owned-processes.ts";
+import { makeSharedFolder, ownChild } from "./_acp-owned-processes.ts";
 
 /*
  * The packaged `seatd-pipe` a product test runs (`_acp-product-world.adapter.ts`): the binary a release check
@@ -10,8 +10,21 @@ const REPOSITORY = Bun.fileURLToPath(new URL("../../../../", import.meta.url));
 const BUILD_SCRIPT = `${REPOSITORY}scripts/build.ts`;
 /** The packaged launcher a release check hands in; without it the suite builds its own. */
 const PIPE_UNDER_TEST = "SEATD_PIPE_UNDER_TEST";
+const BASE_36 = 36;
 
 let packaged: Promise<string> | undefined;
+
+/**
+ * The folder this process builds into, named by who runs it, which checkout, and which worker of the run. The build
+ * is shared by the files of a worker and nothing can remove it when the worker ends (this Bun gives a test no event
+ * for that), so the name is the same from run to run and the next run's first build replaces it: the folders there
+ * are never more than one per user, checkout and worker slot. Two runs of one checkout at once, on the same slot,
+ * would replace each other's build.
+ */
+function sharedBuildFolder(): string {
+  const slot = Bun.env.BUN_TEST_WORKER_ID ?? "0";
+  return `/tmp/seatd-acp-product-build-${process.getuid?.() ?? 0}-${Bun.hash(REPOSITORY).toString(BASE_36)}-${slot}`;
+}
 
 async function buildPipe(): Promise<string> {
   const given = Bun.env[PIPE_UNDER_TEST];
@@ -21,8 +34,10 @@ async function buildPipe(): Promise<string> {
     }
     return given;
   }
-  const root = `/tmp/seatd-acp-product-build-${crypto.randomUUID()}`;
-  ownFolderForProcess(root);
+  const root = sharedBuildFolder();
+  // The last run's build of this slot, if it left one: nothing removed it, since nothing can at the end of a process.
+  Bun.spawnSync(["rm", "-rf", root]);
+  makeSharedFolder(root);
   const build = Bun.spawn({
     cmd: [process.execPath, BUILD_SCRIPT, "--out", `${root}/out`, "seatd-pipe"],
     cwd: "/",
@@ -52,9 +67,8 @@ async function buildPipe(): Promise<string> {
 }
 
 /**
- * The packaged launcher under test. The build is shared by the files of a worker, so it is owned for the process:
- * no file's end removes it, only the end of the process does (`ownFolderForProcess`). A build that is gone all the
- * same (removed by hand) is made again.
+ * The packaged launcher under test. The build is shared by the files of a worker, so no file's end removes it and no
+ * later file's start does (`sharedBuildFolder` says what does). A build that is gone all the same is made again.
  */
 async function packagedPipe(): Promise<string> {
   packaged ??= buildPipe();
