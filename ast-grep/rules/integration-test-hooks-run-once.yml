@@ -6,8 +6,26 @@ note: >-
   bunfig.toml's concurrentTestGlob runs every case of an integration file concurrently. An afterEach that empties a
   list the file's cases share (servers, folders, processes) runs when the first case finishes and destroys what the
   cases still running are using, which fails them at random and only under load. A case that must clean up its own
-  resource does it in a finally block, with the resource named in that case.
-files: ["apps/**/*.integration.test.ts", "packages/**/*.integration.test.ts", "scripts/**/*.integration.test.ts"]
+  resource does it in a finally block, with the resource named in that case. The rule holds the name wherever it is
+  written as a name: an identifier, a property (t.afterEach), a destructuring key, and a string key (t["afterEach"]).
+  A hook registered in an imported helper is the same defect and is not seen by this rule.
+files: ["**/*.integration.test.ts"]
 rule:
-  kind: identifier
-  regex: "^(beforeEach|afterEach)$"
+  any:
+    - kind: identifier
+      regex: "^(beforeEach|afterEach)$"
+    - kind: property_identifier
+      regex: "^(beforeEach|afterEach)$"
+    - kind: shorthand_property_identifier
+      regex: "^(beforeEach|afterEach)$"
+    - kind: shorthand_property_identifier_pattern
+      regex: "^(beforeEach|afterEach)$"
+    - kind: string_fragment
+      regex: "^(beforeEach|afterEach)$"
+      inside:
+        any:
+          - kind: string
+          - kind: template_string
+        inside:
+          kind: subscript_expression
+          field: index
