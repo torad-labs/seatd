@@ -4,14 +4,16 @@ import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
 import { discardSelfTurnAttempt } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
+import { replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
 import { plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
+import { releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
 import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
+import { pastRecentTurn } from "./acp-wakeup-copies.service.ts";
 import type { TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
   clearAcpIdleTimer,
   closeSelfTurn,
-  isDuplicateRecentPlanner,
   openSelfTurn,
   settleOpenAcpTool,
   type WakeupState,
@@ -31,6 +33,19 @@ const SYNTHETIC_DONE_STEP: Extract<WakeupTranscriptStep, { readonly kind: "tool_
   backgroundDescription: undefined,
 };
 
+/** What of a reply the transcript recorded ACP has not drawn in this turn: none of it, its rest, or all of it. */
+function undrawnOf(drawn: string, content: string): string {
+  const said = drawn.trim();
+  if (said.length === 0) {
+    return content;
+  }
+  const tail = replyTailOf(said, content);
+  if (tail.length > 0 || content.trim() === said || said.endsWith(content.trim())) {
+    return tail;
+  }
+  return content;
+}
+
 /** A planner step of a turn `agy` began on its own over ACP: its reply, a step with no tool calls, ends that turn. */
 function readSelfTurnPlannerStep(
   state: WakeupState,
@@ -45,16 +60,16 @@ function readSelfTurnPlannerStep(
     return;
   }
   if (step.toolCalls.length > 0) {
+    // What ACP said of this step is its own; the turn's reply, which ends it, is what it says after.
+    state.acpStepText = textPastStep(state.acpStepText, step.content);
     return;
   }
   for (const toolCallId of [...state.openAcpTools.keys()]) {
     settleOpenAcpTool(state, live, toolCallId, SYNTHETIC_DONE_STEP);
   }
-  if (!state.hasAcpTextOutput && step.content.trim().length > 0) {
-    live.drawer.onUpdate({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: step.content },
-    });
+  const undrawn = undrawnOf(state.acpTurnText, step.content);
+  if (!state.hasAcpTextOutput && undrawn.trim().length > 0) {
+    live.drawer.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: undrawn } });
     state.acpStepText = step.content;
     state.hasAcpTextOutput = true;
   }
@@ -82,24 +97,35 @@ function handleAcpTranscriptStep(state: WakeupState, reports: TaskReports, step:
     }
     return;
   }
-  if (step.kind === "planner" && !isDuplicateRecentPlanner(state, step)) {
-    readSelfTurnPlannerStep(state, live, step);
+  if (step.kind !== "planner") {
+    return;
+  }
+  const unseen = pastRecentTurn(state, step);
+  if (unseen !== undefined) {
+    readSelfTurnPlannerStep(state, live, unseen);
   }
 }
 
 function handleTranscriptPlanner(
   state: WakeupState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
+  reports: TaskReports,
+  read: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
 ): void {
   // While agy holds or cancels a prompt it streams over ACP; the transcript step would draw it twice.
   if (isPromptHeld(state.session) || state.session.steer.cancellingPrompt !== undefined) {
     return;
   }
-  if (step.isDiscarded === true) {
+  if (read.isDiscarded === true) {
     discardSelfTurnAttempt(state);
     return;
   }
-  if (isDuplicateRecentPlanner(state, step)) {
+  const step = pastRecentTurn(state, read);
+  if (step === undefined) {
+    return;
+  }
+  // A turn begins: nothing ACP owed survives it, and what was withheld as its start opens it over ACP.
+  if (releaseOwedReply(state)) {
+    handleAcpTranscriptStep(state, reports, step);
     return;
   }
   const live = openSelfTurn(state, "transcript");
@@ -140,10 +166,10 @@ function readSelfTurnStep(state: WakeupState, reports: TaskReports, step: Wakeup
     handleAcpTranscriptStep(state, reports, step);
     return;
   }
-  if (step.kind === "user_input") {
-    state.recentTurnDedup = undefined;
-  } else if (step.kind === "planner") {
-    handleTranscriptPlanner(state, step);
+  // A prompt read late may be one already answered: the record of what its turn drew is still awaited, so it is read
+  // past without ending that wait.
+  if (step.kind === "planner") {
+    handleTranscriptPlanner(state, reports, step);
   } else if (step.kind === "tool_result") {
     handleTranscriptToolResult(state, reports, step);
   }

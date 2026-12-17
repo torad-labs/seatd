@@ -33,12 +33,18 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * stops the turn at once. The eleventh (seeds 1141072416, -1282484260, -65263938, -685282721, -1098086430 and
  * 1639332840): `agy` refused a turn's opening message after a steer was sent, which the session then dropped (#89),
  * and the checker took the dropped message for one waiting to be given again, so Send now's `too_late` on it was
- * called wrong; the message now waits for the card that made `agy` refuse it. The twelfth (seed 2076434425): that stop was made as the taken message's turn started, `agy` was then lost
+ * called wrong; the message now waits for the card that made `agy` refuse it. The twelfth (seed 2076434425): that
+ * stop was made as the taken message's turn started, `agy` was then lost
  * holding it, and the turn's result said stopped, which the stop ledger heard only from a Send now pressed while a
  * turn was open; on main that stop was not made at all (seed 1737689556, the same with no effort chosen). The thirteenth (seed 638058072): `too_late` on a turn's opening message `agy` refused, pressed while
  * `agy` was opened again to be given it as that turn, was right, and the checker took the message as waiting. The
  * fourteenth (seed 1859081042): the message on its way as Send now was pressed, given while `agy` asked, was refused at
- * the door and answered as failed, which the checker took for work that went ahead of the moved message.
+ * the door and answered as failed, which the checker took for work that went ahead of the moved message. The
+ * fifteenth: Send now moved a message past an effort change sent before it that `agy` had not been sent yet. The
+ * sixteenth is the eighth with an effort chosen at launch, kept so each answer stays true to what happened. The
+ * seventeenth: a steer `agy` refused while it waited on a question the translator had not read yet waits in the turn
+ * until the question is answered; Send now on it is `applied` and stops the turn, where `too_late` would leave the
+ * person's next message stuck behind a question they never saw.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -231,6 +237,27 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       LATER,
       { kind: "send_now", pick: 0 },
       { kind: "ask", method: "session/request_permission", isIdReused: true },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now on a message sent after an effort change agy has not been sent never moves it past that change",
+    ops: [SLOW_OPEN, USER, { kind: "effort", level: "high" }, USER, { kind: "send_now", pick: 0 }],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now on a message sent later, a failed turn and a message after it: each answer says what happened",
+    ops: [USER, USER, LATER, { kind: "send_now", pick: 0 }, { kind: "finish", end: "failed" }, USER],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now on a steer agy refused while it waited on a question, held in the turn, moves it next",
+    ops: [
+      LATER,
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      USER,
+      DELIVER,
+      { kind: "send_now", pick: 0 },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },

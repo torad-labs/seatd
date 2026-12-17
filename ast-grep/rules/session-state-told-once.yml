@@ -1,0 +1,23 @@
+id: session-state-told-once
+language: TypeScript
+severity: error
+message: In the ACP translator only acp-desktop-state.service.ts tells Desktop the session's state; call tellSessionState.
+note: >-
+  Desktop was left told `running` after a card was answered with no turn open, and `requires_action` after a Stop
+  dropped every card, because each card, turn and Stop decided the state it told by itself, from a literal of its own.
+  The state is now computed from the session in one place (a card open is `requires_action`, a person's turn or a turn
+  `agy` began on its own is `running`, otherwise `idle`), and every site calls tellSessionState. A rule against the
+  literals alone can be passed by building the frame with a variable, so this one forbids naming the frame's builder at
+  all, an import included, anywhere under apps/pipe/src/acp/ but the file that tells it and the one that builds it.
+  Tests and test helpers (`*.test.ts`, `_*.ts`) look at frames and are not held to it.
+files: ["apps/pipe/src/acp/**/*.ts"]
+ignores:
+  - "apps/pipe/src/acp/**/*.test.ts"
+  - "apps/pipe/src/acp/**/_*.ts"
+  - "apps/pipe/src/acp/acp-desktop-state.service.ts"
+  - "apps/pipe/src/acp/acp-frames.policy.ts"
+rule:
+  any:
+    - { kind: identifier, regex: "^sessionStateChangedFrame$" }
+    - { kind: property_identifier, regex: "^sessionStateChangedFrame$" }
+    - { kind: shorthand_property_identifier, regex: "^sessionStateChangedFrame$" }

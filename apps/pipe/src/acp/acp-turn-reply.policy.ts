@@ -52,24 +52,6 @@ function streamedPastAttempt(drawn: string, attempt: string): string {
   return text.slice(at + said.length);
 }
 
-/**
- * True once ACP has streamed the whole of a reply as `agy`'s transcript holds it, counting what `agy` cut from a long
- * one: `drawn` is the turn's text ACP streamed since its last call.
- */
-function isReplyStreamed(drawn: string, content: string): boolean {
-  const said = content.trim();
-  const text = drawn.trimStart();
-  const cut = CUT_MARK.exec(said);
-  if (cut === null) {
-    return text.includes(said);
-  }
-  const head = said.slice(0, cut.index);
-  const at = text.indexOf(head);
-  const length =
-    encoder.encode(head + said.slice(cut.index + cut[0].length)).length + Number(cut.groups?.omitted);
-  return at !== -1 && encoder.encode(text.slice(at)).length >= length;
-}
-
 interface LateReply {
   /** What of the drawn tail ACP has still to repeat. */
   readonly tail: string;
@@ -109,5 +91,18 @@ function lateReplyOf(tail: string, text: string, hasRead: boolean): LateReply {
   return { tail: "", isLate: false };
 }
 
+/**
+ * What the turn's text holds past a step of calls that `agy` wrote `content` in: what ACP said after that step's
+ * text, which may follow text no step holds. All of it where the step's text is not found.
+ */
+function textPastStep(text: string, content: string): string {
+  const said = content.trim();
+  const at = text.indexOf(said);
+  if (said.length === 0 || at === -1) {
+    return text;
+  }
+  return text.slice(at + said.length);
+}
+
 export type { LateReply };
-export { isReplyStreamed, lateReplyOf, replyTailOf, streamedPastAttempt };
+export { lateReplyOf, replyTailOf, streamedPastAttempt, textPastStep };

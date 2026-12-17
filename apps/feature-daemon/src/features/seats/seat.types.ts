@@ -34,6 +34,14 @@ export interface SeatExit {
  */
 export const UNOBSERVED_EXIT: SeatExit = { code: undefined, signal: undefined };
 
+/**
+ * The exit of a killed seat whose end no one saw but which is proven: its leader's life ended and a stop of its scope
+ * answered, `stopped` or `gone`, so the scope holds nothing and no leader is left to make it again, as when its holder
+ * was lost after the kill. It claims no code and no signal, as `UNOBSERVED_EXIT`, but it is not that one, so what the
+ * seat held is released as after any exit.
+ */
+export const PROVEN_UNSEEN_EXIT: SeatExit = { code: undefined, signal: undefined };
+
 /** The cause an episode is stamped `faultTruncated` with when its leader left the scope with no exit delivered. */
 export const LEADER_VANISHED_CAUSE = "leader vanished without an observed process exit";
 
@@ -172,8 +180,11 @@ export type SeatLifecycleEvent =
    * changes.
    */
   | { readonly kind: "leaderReplaced"; readonly pid: number }
-  /** The leader pid is gone, or outside its scope, and no exit was delivered (`pty/Lifecycle.kt:1508-1531`). */
-  | { readonly kind: "leaderVanished" }
+  /**
+   * The leader pid is gone, or outside its scope, and no exit was delivered (`pty/Lifecycle.kt:1508-1531`). `cause`
+   * says why none was, where that is known; `isLifeEnded` that the leader's recorded life is proven ended.
+   */
+  | { readonly kind: "leaderVanished"; readonly cause?: string; readonly isLifeEnded?: boolean }
   /**
    * The screen engine refused a chunk (`events/SeatAttach.kt:652-667`). The name is the legacy's, whose hard cap
    * on unparsed output is gone here: nothing waits ahead of the parser (06-state-machines.md, section 4).

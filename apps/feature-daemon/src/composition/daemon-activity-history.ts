@@ -13,6 +13,7 @@ import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type DaemonSlot, isDaemonReady } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
+import { deferStep } from "./disposal-steps.ts";
 import { createHistoryReadingsBridge, createNamedSeatsBridge } from "./reading-bridges.ts";
 import { DEFAULT_ACTIVITY_HISTORY_ENTRIES } from "./runtime-settings.ts";
 
@@ -96,7 +97,7 @@ function buildActivityHistory(
   const history = activityHistoryOf(deps, deps.base.clock);
   const state: SweepState = { timer: undefined, sweep: undefined, isStopped: false };
   armSweep(deps, history, state);
-  stack.defer(async (): Promise<void> => {
+  deferStep(stack, "the activity sweep", async (): Promise<void> => {
     state.isStopped = true;
     if (state.timer !== undefined) {
       deps.base.clock.clearTimer(state.timer);

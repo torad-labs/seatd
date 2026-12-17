@@ -44,6 +44,8 @@ interface QueuedControlAction {
   readonly request: JsonRecord;
   /** Sent again under the id of the same request while that one was served: it holds no message past its answer. */
   readonly isRepeat?: boolean;
+  /** Set while it is served from its place, until `agy` was sent it; settles as it leaves the queue (`acp-served-change.service.ts`). */
+  serving?: PromiseWithResolvers<void>;
   beginMode?(): void;
 }
 
@@ -153,6 +155,8 @@ interface AcpSessionState {
   contextWindowOverride: number | undefined;
   wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive">) | undefined;
   isTurnRunning: boolean;
+  /** The state Desktop was last told (`acp-desktop-state.service.ts`), so a state is told once per change. */
+  toldSessionState?: "running" | "idle" | "requires_action";
   /** True once the active turn has drawn model output or a tool call, disabling silent dead-`agy` retry. */
   hasTurnDrawnOutput: boolean;
   isClosed: boolean;
@@ -179,7 +183,7 @@ interface AcpSessionState {
 function releaseReadyHead(state: AcpSessionState): void {
   while (state.isTurnRunning && !state.isClosed) {
     const [head] = state.queuedActions;
-    if (head?.kind !== "control") {
+    if (head?.kind !== "control" || head.serving !== undefined) {
       return;
     }
     if (head.beginMode === undefined) {

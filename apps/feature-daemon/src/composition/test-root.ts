@@ -21,6 +21,7 @@ import type { Logger } from "#kernel/logger.port.ts";
 import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseRoleName, type RoleName } from "#kernel/principal.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
+import type { EndingRoot } from "./daemon-finish.ts";
 import { createDaemonRoot, type DaemonRoot, type DaemonRootParts } from "./daemon-root.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
 import { platformHost } from "./platform.ts";
@@ -209,6 +210,7 @@ function partsFor(
     ...(options.extensions !== undefined && { extensions: options.extensions }),
     attemptLimits: options.attemptLimits,
     ...(options.taskSignalStallMs !== undefined && { taskSignalStallMs: options.taskSignalStallMs }),
+    ...(options.inboxListener !== undefined && { inboxListener: options.inboxListener }),
     ...loggerPart(options.logger),
   };
 }
@@ -220,14 +222,14 @@ function testRootOf(
   signals: ShutdownSignalsMemory,
 ): TestRoot {
   return {
+    // The root's own run, deadline, unfinished steps and disposal.
+    ...root,
     config,
     clock,
     signals,
-    run: () => root.run(),
     readHostToken: async () => (await Bun.file(config.hostTokenPath).text()).trim(),
     readRoleToken: async (role: string): Promise<string> =>
       (await Bun.file(joinPath(config.rootDir, `${roleNameOf(role)}.token`)).text()).trim(),
-    [Symbol.asyncDispose]: () => root[Symbol.asyncDispose](),
   };
 }
 
@@ -236,7 +238,7 @@ function testRootOf(
  * swapped or exposed. `run` is the daemon's life; most tests start it, drive the socket, raise
  * a signal and await the exit code.
  */
-export interface TestRoot extends AsyncDisposable {
+export interface TestRoot extends EndingRoot {
   readonly config: DaemonConfig;
   readonly clock: ManualClock;
   readonly signals: ShutdownSignalsMemory;
@@ -320,6 +322,8 @@ export interface TestRootOptions extends Pick<DaemonConfig, "pasteConfirmWindowM
   readonly extensions?: DaemonRootParts["extensions"];
   readonly attemptLimits?: DaemonRootParts["attemptLimits"];
   readonly taskSignalStallMs?: number;
+  /** Where each seat's inbox socket is bound. */
+  readonly inboxListener?: DaemonRootParts["inboxListener"];
 }
 
 /**

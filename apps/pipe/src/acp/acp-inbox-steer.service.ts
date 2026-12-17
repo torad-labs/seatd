@@ -58,7 +58,7 @@ function nextRunnableActionIndex(state: AcpSessionState): number {
   const selfTurn = state.wakeup?.isSelfTurnActive() === true;
   for (const [index, action] of state.queuedActions.entries()) {
     if (action.kind === "control") {
-      if (action.beginMode !== undefined && index > 0) {
+      if ((action.beginMode !== undefined && index > 0) || action.serving !== undefined) {
         return -1;
       }
       return index;

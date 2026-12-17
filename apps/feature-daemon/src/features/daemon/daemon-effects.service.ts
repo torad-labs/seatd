@@ -1,7 +1,6 @@
 import type { HostService } from "@seatd/host/host-service.port";
-import type { TimerId } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
-import type { DaemonEffect } from "./daemon.types.ts";
+import { type DaemonEffect, SHUTDOWN_DEADLINE_MS } from "./daemon.types.ts";
 import type { DaemonCore } from "./daemon-core.types.ts";
 import {
   createDaemonHeartbeat,
@@ -11,6 +10,7 @@ import {
 import { createDaemonLease, type DaemonLease, type DaemonLeaseDeps } from "./daemon-lease.service.ts";
 import { createDaemonRuns, type DaemonRuns, type DaemonRunsDeps } from "./daemon-runs.service.ts";
 import type { EmergencyStop } from "./emergency-stop.port.ts";
+import { createForceDeadline, type ForceDeadline } from "./force-deadline.service.ts";
 import type { ForeignScopes } from "./foreign-scopes.port.ts";
 import type { HostTokenWriter } from "./host-token.port.ts";
 import { createMainLoopWatch, type MainLoopWatch } from "./main-loop-watch.service.ts";
@@ -39,7 +39,6 @@ type StartAndNotifyEffect = EffectOf<
 type DrainAndExitEffect = Exclude<DaemonEffect, AwaitingEffect | StartAndNotifyEffect>;
 
 interface EffectState {
-  forceTimer: TimerId | undefined;
   hasExited: boolean;
 }
 
@@ -52,6 +51,7 @@ interface EffectContext {
   readonly lease: DaemonLease;
   readonly runs: DaemonRuns;
   readonly exit: PromiseWithResolvers<ExitCode>;
+  readonly force: ForceDeadline;
   readonly state: EffectState;
 }
 
@@ -76,15 +76,11 @@ function writeHostToken(context: EffectContext): void {
   context.core.dispatch({ kind: "hostTokenWritten" });
 }
 
-function armForceDeadline(context: EffectContext, deadlineMs: number): void {
-  const { deps, core, state } = context;
-  state.forceTimer = deps.clock.setTimer(deadlineMs, () => {
-    state.forceTimer = undefined;
-    deps.logger.warn("shutdown deadline passed, exiting", { deadlineMs });
-    core.dispatch({ kind: "forceDeadline" });
-  });
-}
-
+/**
+ * The exit resolves the run and leaves the force deadline armed: the root's disposal that follows is under it, so a
+ * step that never finishes cannot keep a stopped daemon alive. An exit with none armed (a signal before the drain, a
+ * refused lease, a crash) arms it here.
+ */
 function exit(context: EffectContext, code: ExitCode): void {
   const { deps, heartbeat, watch, state } = context;
   if (state.hasExited) {
@@ -93,10 +89,7 @@ function exit(context: EffectContext, code: ExitCode): void {
   state.hasExited = true;
   heartbeat.stop();
   watch.stop();
-  if (state.forceTimer !== undefined) {
-    deps.clock.clearTimer(state.forceTimer);
-    state.forceTimer = undefined;
-  }
+  context.force.arm(SHUTDOWN_DEADLINE_MS);
   deps.logger.info("daemon exiting", { code });
   context.exit.resolve(code);
 }
@@ -153,7 +146,7 @@ function executeDrainAndExit(context: EffectContext, effect: DrainAndExitEffect)
       deps.server.closeAdmission();
       return;
     case "armForceDeadline":
-      armForceDeadline(context, effect.deadlineMs);
+      context.force.arm(effect.deadlineMs);
       return;
     case "drainSeats":
       context.runs.drainSeats(effect.deadlineMs);
@@ -266,6 +259,8 @@ export interface DaemonEffects {
   run(effects: readonly DaemonEffect[]): Promise<void>;
   /** Resolves with the exit code once the `exit` effect has run. */
   readonly exited: Promise<ExitCode>;
+  /** The one force deadline, which outlives the run. */
+  readonly force: ForceDeadline;
 }
 
 export function createDaemonEffects(deps: DaemonEffectsDeps, core: DaemonCore): DaemonEffects {
@@ -274,15 +269,17 @@ export function createDaemonEffects(deps: DaemonEffectsDeps, core: DaemonCore): 
     deps,
     core,
     exit: exited,
+    force: createForceDeadline(deps, () => core.dispatch({ kind: "forceDeadline" })),
     heartbeat: createDaemonHeartbeat(deps, core),
     watch: createMainLoopWatch(deps),
     lease: createDaemonLease(deps, core),
     runs: createDaemonRuns(deps, core),
-    state: { forceTimer: undefined, hasExited: false },
+    state: { hasExited: false },
   };
 
   return {
     exited: exited.promise,
+    force: context.force,
     run(effects: readonly DaemonEffect[]): Promise<void> {
       return runEffects(context, effects);
     },

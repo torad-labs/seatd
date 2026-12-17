@@ -81,6 +81,12 @@ export interface ProcessFacts {
    * process too, whose fact it may refuse (macOS keeps that process's run state and CPU time from this user).
    */
   identity(pid: number): Read<ProcessIdentity>;
+  /**
+   * True only where the host shows `pid`'s row exited and left unreaped with every thread of it ended, the row a zombie
+   * leaves: whatever life had the pid, the one before it is over too. False proves nothing: a live process, one with a
+   * thread still running, none, or a row the host would not show. A host that cannot tell leaves this out.
+   */
+  isExitedUnreaped?(pid: number): boolean;
   /** Its threads, each an opaque id, sorted: compared and counted, never read. A read of its own, as it costs more. */
   threads(pid: number): Read<readonly string[]>;
   /** Its direct children, sorted. */

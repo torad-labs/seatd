@@ -251,7 +251,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   // Typed in place of an answer, it closes the open cards as it comes, unless a hook may still block it. One waiting
   // only for a mode change closes them now: that change may wait behind a message an open card holds.
   if (state.hookState.admissions.get(parsed)?.hasPromptHooks !== true) {
-    closeOpenCardsForHuman(state, parsed, isBusy);
+    closeOpenCardsForHuman(state, parsed);
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {

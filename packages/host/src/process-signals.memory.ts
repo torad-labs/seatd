@@ -7,14 +7,18 @@ import { parseProcessStart } from "./process-start.ts";
 /*
  * A host's kill(2) and process table in memory, read through the same rules as the running kernel's
  * (process-signal-rules.ts), so a test of seatd sees the answers a real host gives: a zombie the system still has and
- * the table shows no live row of, a process of another user this user may not signal, a host that stops answering.
+ * the table shows exited, a live process the table shows no row of, a process of another user this user may not
+ * signal, a host that stops answering.
  */
 
-/** One process of the memory host: its life, its group, whether it has exited unreaped, and whose it is. */
+/**
+ * One process of the memory host: its life, its group, whether it runs, has exited unreaped, or runs with no row the
+ * table shows, and whose it is.
+ */
 interface MemoryProcess {
   readonly life: ExactProcess;
   readonly group: number;
-  readonly state: "live" | "zombie";
+  readonly state: "live" | "zombie" | "hidden";
   readonly isForeign: boolean;
 }
 
@@ -34,8 +38,14 @@ interface ProcessSignalsMemory extends ProcessSignals {
   run(pid: number, options?: { readonly group?: number; readonly isForeign?: boolean }): ExactProcess;
   /** The process with `pid` ends and is reaped: the system has no process of the number. */
   end(pid: number): void;
-  /** The process with `pid` exits and is not reaped: the system still has it, and the table shows no live row. */
+  /** The process with `pid` exits and is not reaped: the system still has it, and the table shows its row exited. */
   exit(pid: number): void;
+  /**
+   * The table stops showing a row for the process with `pid`, live or exited, while it runs and takes signals: as
+   * /proc mounted `hidepid` hides a process whose credentials changed, or as Linux shows a process whose first thread
+   * exited while another runs, whose row reads exited with a thread still running.
+   */
+  hide(pid: number): void;
   /** The host stops answering for `pid`: whether a process has it, and which, cannot be read. */
   obscure(pid: number): void;
   /** The host answers for `pid` again. */
@@ -63,13 +73,13 @@ function startOf(count: number): ExactProcess["start"] {
   return start;
 }
 
-/** A process takes a signal: one that ends it ends a live one, and a zombie takes every signal and stays. */
+/** A process takes a signal: one that ends it ends a running one, and a zombie takes every signal and stays. */
 function deliver(
   state: MemoryState,
   delivery: { readonly running: MemoryProcess; readonly signal: string },
 ): void {
   const { running, signal } = delivery;
-  if (running.state === "live" && ENDING_SIGNALS.has(signal)) {
+  if (running.state !== "zombie" && ENDING_SIGNALS.has(signal)) {
     state.processes.delete(running.life.pid);
   }
 }
@@ -121,13 +131,13 @@ function kill(
   return "taken";
 }
 
-/** What the table shows of a pid: a live process's fact, nothing for a zombie or no process. */
+/** What the table shows of a pid: a live process's fact, nothing for a zombie, a hidden process or no process. */
 function factIn(state: MemoryState, pid: number): Read<ProcessFact> {
   if (state.obscured.has(pid)) {
     return UNANSWERED;
   }
   const running = state.processes.get(pid);
-  if (running === undefined || running.state === "zombie") {
+  if (running === undefined || running.state !== "live") {
     return { kind: "absent" };
   }
   return {
@@ -145,10 +155,18 @@ function factIn(state: MemoryState, pid: number): Read<ProcessFact> {
   };
 }
 
-function factsOf(state: MemoryState): Pick<ProcessFacts, "fact" | "identity" | "inGroup"> {
+/** Whether the table shows a pid's row exited and unreaped: a zombie's, which a host that stopped answering hides. */
+function isExitedIn(state: MemoryState, pid: number): boolean {
+  return !state.obscured.has(pid) && state.processes.get(pid)?.state === "zombie";
+}
+
+function factsOf(
+  state: MemoryState,
+): Pick<ProcessFacts, "fact" | "identity" | "inGroup" | "isExitedUnreaped"> {
   return {
     fact: (pid: number): Read<ProcessFact> => factIn(state, pid),
     identity: (pid: number): Read<ProcessIdentity> => factIn(state, pid),
+    isExitedUnreaped: (pid: number): boolean => isExitedIn(state, pid),
     inGroup: (pgid: number): Read<readonly number[]> => {
       if ([...state.processes.keys()].some((pid) => state.obscured.has(pid))) {
         return UNANSWERED;
@@ -194,6 +212,12 @@ export function createProcessSignalsMemory(): ProcessSignalsMemory {
       const running = state.processes.get(pid);
       if (running !== undefined) {
         state.processes.set(pid, { ...running, state: "zombie" });
+      }
+    },
+    hide: (pid: number): void => {
+      const running = state.processes.get(pid);
+      if (running !== undefined) {
+        state.processes.set(pid, { ...running, state: "hidden" });
       }
     },
     obscure: (pid: number): void => {

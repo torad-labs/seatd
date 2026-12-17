@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ELICITATION_PARAMS, PERMISSION_PARAMS } from "./_acp-agent-surface-rows.ts";
 import { announced, answered, answersTo, replied, resultsOf, written } from "./_acp-background-turn-scene.ts";
-import { cardRequests, closeTurn, openTurn, QUIET_MS } from "./_acp-background-turn-world.ts";
+import { cardRequests, closeTurn, openTurn, quiet } from "./_acp-background-turn-world.ts";
 import { updateEnvelope } from "./_acp-fake.ts";
 import { wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -35,13 +35,14 @@ test("a foreground command that runs past any settle wait does not end the turn 
   try {
     written(world, lines.plan([STATUS]));
     await announced(world, "call-fg", STATUS);
-    await Bun.sleep(QUIET_MS);
+    await quiet(world);
     const whileRunning = resultCount(world.harness.emitted);
     answered(world, "call-fg", CLEAN);
     written(world, lines.finish(CLEAN));
-    await Bun.sleep(QUIET_MS);
+    await quiet(world);
     const beforeReply = resultCount(world.harness.emitted);
     await replied(world, lines, "The tree is clean.");
+    await quiet(world);
     await waitUntil(() => resultCount(world.harness.emitted) === 1, "the turn's end at agy's reply");
     expect([whileRunning, beforeReply]).toEqual([0, 0]);
     expect(answersTo(world.harness.emitted, "call-fg")).toEqual([expect.stringContaining(CLEAN)]);
@@ -57,7 +58,7 @@ for (const card of CARDS) {
       world.agy.emit({ jsonrpc: "2.0", id: ASK_ID, method: card.method, params: card.params });
       await waitUntil(() => cardRequests(world.harness.emitted).length === 1, `the ${card.name} card`);
       await replied(world, lines, "Waiting on your answer.");
-      await Bun.sleep(QUIET_MS);
+      await quiet(world);
       const whileOpen = resultCount(world.harness.emitted);
       const [requestId] = cardRequests(world.harness.emitted);
       world.stdin.push({
@@ -68,6 +69,7 @@ for (const card of CARDS) {
           ["response", { behavior: "deny", message: "No." }],
         ]),
       });
+      await quiet(world);
       await waitUntil(
         () => resultCount(world.harness.emitted) === 1,
         "the turn's end once the card is answered",
@@ -88,11 +90,12 @@ test("text agy writes before a call in the same step is not taken for its reply"
     await waitUntil(() => wasDrawn(world, LOOKING), "the text drawn");
     written(world, lines.plan([STATUS], LOOKING));
     await announced(world, "call-fg", STATUS);
-    await Bun.sleep(QUIET_MS);
+    await quiet(world);
     const whileRunning = resultCount(world.harness.emitted);
     answered(world, "call-fg", CLEAN);
     written(world, lines.finish(CLEAN));
     await replied(world, lines, "The tree is clean.");
+    await quiet(world);
     await waitUntil(() => resultCount(world.harness.emitted) === 1, "the turn's end at agy's reply");
     expect(whileRunning).toBe(0);
   } finally {

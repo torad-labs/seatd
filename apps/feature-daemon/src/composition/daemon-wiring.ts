@@ -28,6 +28,7 @@ import type { DaemonSlot, RootBase } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import type { FleetGraph } from "./daemon-fleet.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
+import { adoptStep, deferStep } from "./disposal-steps.ts";
 import type { ResumeDrained } from "./drained-seats.ts";
 import { DAEMON_BUILD } from "./own-build.ts";
 import { finishRecordedDone } from "./seat-done.ts";
@@ -44,7 +45,7 @@ import { workspaceServiceOf } from "./workspaces.ts";
  */
 function createHeldLease(inner: SocketLease, stack: AsyncDisposableStack): SocketLease {
   let heldLease: HeldLease | undefined;
-  stack.defer(async (): Promise<void> => {
+  deferStep(stack, "the held lease", async (): Promise<void> => {
     await heldLease?.[Symbol.asyncDispose]();
   });
   return {
@@ -84,7 +85,9 @@ function seatRenamesOf(deps: ServerWiringDeps, stack: AsyncDisposableStack): Sea
     now: (): number => base.clock.now(),
   });
   if (fleet.seatSessions !== undefined) {
-    stack.use(
+    adoptStep(
+      stack,
+      "the session-name watch",
       watchSessionNames({
         sessions: fleet.seatSessions,
         renaming: names,
@@ -182,7 +185,7 @@ export function signalsOf(given: ShutdownSignals | undefined, stack: AsyncDispos
   if (given !== undefined) {
     return given;
   }
-  return stack.use(createProcessSignalsAdapter());
+  return adoptStep(stack, "the process signal handlers", createProcessSignalsAdapter());
 }
 
 /** What the server is built from. */
@@ -248,7 +251,7 @@ export function buildServer(deps: ServerWiringDeps, stack: AsyncDisposableStack)
     logger: base.logger,
   });
   const lease = createHeldLease(base.host.lease, stack);
-  stack.defer(async (): Promise<void> => {
+  deferStep(stack, "the server", async (): Promise<void> => {
     await server.close();
   });
   return {

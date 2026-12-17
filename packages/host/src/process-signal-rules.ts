@@ -25,7 +25,7 @@ import type {
 /** What the rules ask of a host: kill(2), answered as kill-answers.ts reads it, and its process table. */
 interface SignalKernel {
   kill(target: number, signal: string | 0): KillAnswer;
-  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup">;
+  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup" | "isExitedUnreaped">;
 }
 
 /** Whether a group is the caller's to signal: `ours`, `gone`, or `unknown` when the host does not say. */
@@ -69,6 +69,7 @@ function presenceOf(kernel: SignalKernel, target: ExactProcess | PidOnly): Prese
   return presenceAfter(kernel.kill(target.pid, 0), {
     target,
     identity: (pid: number): Read<ProcessIdentity> => kernel.facts.identity(pid),
+    isExitedUnreaped: (pid: number): boolean => kernel.facts.isExitedUnreaped?.(pid) === true,
   });
 }
 

@@ -1,3 +1,4 @@
+import type { ManualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -64,6 +65,8 @@ interface SteerWorld {
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly running: Promise<void>;
   readonly firstPrompt: PromiseWithResolvers<AcpAnswer>;
+  /** The clock the turn's waits run on, when the test moves it; the system's when none. */
+  readonly turnTimer?: ManualPipeTimer;
 }
 
 function promptCalls(agy: FakeAgy): readonly JsonRecord[] {
@@ -129,6 +132,7 @@ async function startTurn(
     readonly replySettleMs?: number;
     readonly retryWaitMs?: number;
     readonly readSettleMs?: number;
+    readonly turnTimer?: ManualPipeTimer;
     /** False when the first prompt's read is not shown: the test shows it later, or the bridge sees no reads. */
     readonly canSeeReads?: boolean;
   },
@@ -150,6 +154,7 @@ async function startTurn(
     ...(options.log !== undefined && { log: options.log }),
     ...(options.replySettleMs !== undefined && { replySettleMs: options.replySettleMs }),
     ...(options.retryWaitMs !== undefined && { retryWaitMs: options.retryWaitMs }),
+    ...(options.turnTimer !== undefined && { turnTimer: options.turnTimer }),
   };
   const running = runAcpSession(deps, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
@@ -160,7 +165,8 @@ async function startTurn(
     // agy has read the prompt: its transcript shows the turn's USER_INPUT step.
     wakeup.emit(readStepOf(agy, 1));
   }
-  return { agy, harness, wakeup, stdin, running, firstPrompt: options.firstPrompt };
+  const { firstPrompt, turnTimer } = options;
+  return { agy, harness, wakeup, stdin, running, firstPrompt, ...(turnTimer !== undefined && { turnTimer }) };
 }
 
 /** `agy`'s transcript says the suite now runs in the background. */

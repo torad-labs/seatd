@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { OPENER_REGRESSIONS } from "./_acp-session-model-opener-regressions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
+import { QUESTION_REGRESSIONS } from "./_acp-session-model-question-regressions.ts";
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
@@ -20,7 +22,7 @@ import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.
  * property's name, which the runner prints whether the test passes, fails or times out: a unit test may not write
  * output of its own (noConsole, and no `process` or Bun stdio in a unit test).
  *
- * Not generated, because what follows them needs real time to pass and the translator has no timer port to step:
+ * Not generated here, because what follows them needs time to pass and this model steps no clock:
  * - an unsolicited reply ended by quiet (`armAcpIdleTimer`, `unsolicitedIdleMs`);
  * - a reply step settled by quiet (`scheduleReplySettle`, `replySettleMs`);
  * - a discarded attempt `agy` never retries (acp-turn-discard.service.ts, `retryWaitMs`);
@@ -33,7 +35,9 @@ import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.
  * when a reply has not landed. Nor is `agy`'s transcript, which the model has no watcher for (no `wakeupWatch`): the
  * reads of steered prompts, attempts `agy` throws away, and a turn ended at `agy`'s reply while background work holds
  * its prompt (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it. That turn
- * has a generated model of its own, with a transcript, in `acp-turn-background-model.service.test.ts`.
+ * has a generated model of its own, with a transcript, in `acp-turn-background-model.service.test.ts`; and the end of
+ * any turn at a reply that only ACP follows, with a transcript and a manual clock, in
+ * `acp-session-model-quiet.service.test.ts`.
  */
 
 const MAX_OPS = 40;
@@ -151,7 +155,9 @@ test("each named exception still happens, so the table never outlives the behavi
 });
 
 test.each(
-  [...REGRESSIONS, ...RESENT_REGRESSIONS].map((regression) => [regression.name, regression] as const),
+  [...REGRESSIONS, ...RESENT_REGRESSIONS, ...CHANGE_REGRESSIONS, ...QUESTION_REGRESSIONS].map(
+    (regression) => [regression.name, regression] as const,
+  ),
 )("%s: the sequence that showed it holds every invariant", async (_name, regression) => {
   // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
   const { violations } = await runModel(regression.ops, regression.flags);

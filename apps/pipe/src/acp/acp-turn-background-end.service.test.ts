@@ -8,7 +8,13 @@ import {
   scheduleAnnouncement,
   written,
 } from "./_acp-background-turn-scene.ts";
-import { closeTurn, nextMessageGoesIn, openTurn, STILL_RUNNING } from "./_acp-background-turn-world.ts";
+import {
+  closeTurn,
+  nextMessageGoesIn,
+  openTurn,
+  quiet,
+  STILL_RUNNING,
+} from "./_acp-background-turn-world.ts";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -141,6 +147,7 @@ test("a command that went to the background and ends after the turn ended at agy
     written(world, lines.background(SLEEP));
     await announced(world, "call-bg", SLEEP);
     await replied(world, lines, REPLY);
+    await quiet(world);
     await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's reply");
     answered(world, "call-bg", "slept");
     world.wakeup.emit({
@@ -166,6 +173,7 @@ test("a command whose card the turn's end left open is shown to end when agy ans
     await announced(world, "call-bg", SLEEP);
     written(world, lines.detached(SLEEP));
     await replied(world, lines, REPLY);
+    await quiet(world);
     await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's reply");
     answered(world, "call-bg", "slept");
     await waitUntil(() => world.harness.emitted.some(isEndOf("call-bg")), "Desktop told the command ended");
@@ -184,6 +192,7 @@ test("Desktop said a message waits before agy's reply: the turn ends at the repl
       "the waiting answered",
     );
     await replied(world, lines, "Woke the subagent; it reports later.");
+    await quiet(world);
     await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's reply");
     expect(resultsOf(world.harness.emitted)).toHaveLength(1);
   } finally {

@@ -1,0 +1,19 @@
+id: scene-child-is-ended-by-its-owner
+language: TypeScript
+severity: error
+message: A test does not end a process it started with a kill in its own finally, which Bun never runs once the test times out; register the process (ownChild, _acp-owned-processes.ts) and end it through the end that returns.
+note: >-
+  Bun moves on from a test that outlasts its timeout and never runs its finally, so a translator, client or agent a
+  test ends only there is left running when the test times out. The runner's scope for the file (afterAll, endOwned) ends
+  what was registered. The rule holds a kill("SIGKILL") call in a finally clause in the test files and test helpers of
+  apps/pipe/src/acp. A kill that is the thing a test asserts is not in a finally, and a kill with another signal is
+  a test's own act. The rule holds the call, not whether the child was also registered: a process registered and
+  also killed there is still refused, since its registration's end does the same.
+files:
+  - apps/pipe/src/acp/**/*.test.ts
+  - apps/pipe/src/acp/_*.ts
+rule:
+  pattern: $CHILD.kill("SIGKILL")
+  inside:
+    stopBy: end
+    kind: finally_clause
