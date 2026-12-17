@@ -30,7 +30,7 @@ async function controlAnswerOf(options: {
   }
   const child = Bun.spawn({
     cmd: [bun, PIPE, "--acp", ...options.flags],
-    ...(options.cwd !== undefined && { cwd: options.cwd }),
+    cwd: options.cwd ?? process.cwd(),
     env: Object.fromEntries([
       ["HOME", options.home],
       ["PATH", Bun.env.PATH ?? "/usr/bin:/bin"],

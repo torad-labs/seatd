@@ -50,10 +50,11 @@ test("the session's end just after the hook's shell exited and was reaped kills 
   const runner = createHookRunner({ cwd: folder, parentEnv, tempDir: folder });
   const ending = new AbortController();
   // The child keeps the hook's output open, so the run waits out its drain grace once the shell has exited. It runs only
-  // while a file of the test's own exists, so that the folder's removal ends it whatever became of the test.
+  // while a file of the test's own exists and the runner that started it does (`kill -0`), so that the folder's removal
+  // ends it whatever became of the test, and the runner's end does if the runner was killed outright.
   const keep = `${folder}/keep`;
   await Bun.write(keep, "");
-  const command = `(while [ -e ${keep} ]; do sleep 0.05; done) & echo "$$ $!" > ${pids}.tmp && mv ${pids}.tmp ${pids}; exit 0`;
+  const command = `(while [ -e ${keep} ] && kill -0 ${process.pid} 2>/dev/null; do sleep 0.05; done) & echo "$$ $!" > ${pids}.tmp && mv ${pids}.tmp ${pids}; exit 0`;
   const running = runner.run({ command, timeoutMs: TIMEOUT_MS, stdin: "", env: {}, signal: ending.signal });
   try {
     await waitUntil(() => Bun.file(pids).exists(), `the hook's pids written to ${pids}`);

@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { ranOver } from "./_acp-ran-over.ts";
 import {
   CHECKS,
@@ -9,6 +10,8 @@ import {
   STATE,
   timesOut,
 } from "./_acp-wait-owned-fixtures.ts";
+
+afterAll(endOwned);
 
 /*
  * What a wait, a process or a folder a test left behind comes to, whatever the test file says. Bun ends a test that

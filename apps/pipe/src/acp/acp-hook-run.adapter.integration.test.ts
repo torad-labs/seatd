@@ -136,11 +136,12 @@ test("the session's end kills a hook still running with its group, and never a f
   const runner = createHookRunner({ cwd: ROOT, parentEnv: translatorEnv(), tempDir: ROOT });
   const ending = new AbortController();
   // The hook exits at once and leaves a child in its group, which Claude Code leaves alone too. The child runs only
-  // while a file of the test's own exists: the test ends it by that alone, and the folder's removal does if it cannot.
+  // while a file of the test's own exists and the runner that started it does (`kill -0`): the test ends it by the
+  // file, and the runner's end does if the runner was killed outright.
   const keep = `${ROOT}/keep-${crypto.randomUUID()}`;
   await Bun.write(keep, "");
   const finished = await runner.run({
-    command: `(while [ -e ${keep} ]; do sleep 0.05; done) & echo $!; exit 0`,
+    command: `(while [ -e ${keep} ] && kill -0 ${process.pid} 2>/dev/null; do sleep 0.05; done) & echo $!; exit 0`,
     timeoutMs: TIMEOUT_MS,
     stdin: "",
     env: {},

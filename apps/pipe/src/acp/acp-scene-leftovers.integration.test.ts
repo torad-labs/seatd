@@ -1,6 +1,6 @@
-import { afterAll, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
-import { endOwned, waitFor } from "./_acp-owned-processes.ts";
+import { endOwned, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { type Ran, ranOver } from "./_acp-ran-over.ts";
 import { type Ending, type Shape, sceneThat } from "./_acp-scene-leftovers-fixtures.ts";
 
@@ -11,9 +11,11 @@ import { type Ending, type Shape, sceneThat } from "./_acp-scene-leftovers-fixtu
  * parent that never looks (`_acp-launch-witness-scene.ts`, `_acp-earlier-arrival-scene.ts`).
  *
  * Each case runs a `bun test` of its own over a file written into a folder of its own, as the check runs the suite,
- * whose one scene leaves a loop that ignores TERM running (or an agent that does, behind a real connection). The loop says its pid; the case waits for that process to
- * be gone, as the system says. The loop also runs only while a file of the case's exists, which the case removes last,
- * so that a loop the scene left is ended by the case, never left for good.
+ * whose one scene leaves a loop that ignores TERM running (or an agent that does, behind a real connection). The loop
+ * says its pid. Once the run is over the case touches the loop's probe: a loop still running answers on its next round,
+ * and one that was ended is gone, as the system says. The case fails by that assertion, and the folder and the loop
+ * (which ends with the folder, and with the case's own process) are ended by the owner registry (`_acp-owned-processes.ts`)
+ * whatever the case came to.
  */
 
 afterAll(endOwned);
@@ -44,25 +46,39 @@ async function loopSaid(root: string, ran: Ran): Promise<number> {
   return loop;
 }
 
+/** Whether the loop has answered the probe: it was still running when the scene's run was over. */
+function hasAnswered(root: string): Promise<boolean> {
+  return Bun.file(`${root}/answered`).exists();
+}
+
 test.each(CASES)(
   "a scene that started $what and then $ending leaves no process of it running",
   async ({ shape, ending }) => {
-    const root = (await Bun.$`mktemp -d /tmp/acps.XXXXXX`.quiet().text()).trim();
+    // Registered as it is made: the file's scope removes it, and the loop with it, if the case is left suspended.
+    const root = `/tmp/acps-${crypto.randomUUID()}`;
+    const endRoot = ownFolder(root);
     await Bun.write(`${root}/keep`, "");
     try {
       const ran = await ranOver(
-        { "a-scene.test.ts": sceneThat({ here: HERE, folder: root, shape, ending }) },
+        { "a-scene.test.ts": sceneThat({ here: HERE, folder: root, runner: process.pid, shape, ending }) },
         ["--parallel=1", "--no-isolate"],
       );
       await Bun.$`rm -rf ${ran.folder}`.quiet();
       const loop = await loopSaid(root, ran);
+      // The scene's run is over: a loop still running answers the probe on its next round, and one that was ended
+      // never does. Either is an event; neither is waited for by the clock.
+      await Bun.write(`${root}/probe`, "");
       await waitFor(
-        () => !isProcessRunning(loop),
-        `the loop ${loop} the scene left to have ended`,
+        async () => !isProcessRunning(loop) || (await hasAnswered(root)),
+        `the loop ${loop} the scene left to have ended or answered`,
         () => false,
       );
+      expect({ isRunning: isProcessRunning(loop), hasAnswered: await hasAnswered(root) }).toEqual({
+        isRunning: false,
+        hasAnswered: false,
+      });
     } finally {
-      await Bun.$`rm -rf ${root}`.quiet();
+      endRoot();
     }
   },
 );

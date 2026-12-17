@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { endOwned, ownChild } from "./_acp-owned-processes.ts";
+import { endOwned, ownChild, owning } from "./_acp-owned-processes.ts";
 import { PREFIX } from "./_acp-product-build-folder.adapter.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
@@ -146,7 +146,7 @@ test("a process killed outright has its folder removed afterwards", async () => 
 });
 
 test("a folder whose owner is gone is removed by the next build, and one whose owner is there (in any time zone) or cannot be read is not", async () => {
-  const dead = Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" });
+  const dead = owning(Bun.spawn({ cmd: ["sleep", "60"], stdout: "ignore", stderr: "ignore" }));
   const deadStart = startOf(dead.pid);
   dead.kill("SIGKILL");
   await dead.exited;

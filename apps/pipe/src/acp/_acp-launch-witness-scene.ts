@@ -184,21 +184,8 @@ function ownGroup(host: Killer, leader: Leader): End {
 interface Heard {
   /** Everything said so far, once that holds `wanted`. */
   until(wanted: string): Promise<string>;
-  /**
-   * Once the job has gone round its loop twice more, saying `tick` each time: a signal sent to it before is then taken
-   * and said, whatever the machine's speed, and none is waited for by the clock.
-   */
-  settled(): Promise<void>;
   /** Everything said, once no process of the job holds its output open any more. */
   rest(): Promise<string>;
-}
-
-/** Two rounds after a signal was sent: a trap runs when the command it found running ends, before the next round. */
-const TICKS_TO_SETTLE = 2;
-const TICK = "tick";
-
-function ticksIn(text: string): number {
-  return text.split("\n").filter((line) => line === TICK).length;
 }
 
 function heard(child: Launched): Heard {
@@ -221,14 +208,6 @@ function heard(child: Launched): Heard {
         }
       }
       return text;
-    },
-    settled: async (): Promise<void> => {
-      const wanted = ticksIn(text) + TICKS_TO_SETTLE;
-      while (ticksIn(text) < wanted) {
-        if (!(await hasMore())) {
-          throw new Error("the job ended before it settled");
-        }
-      }
     },
     rest: async (): Promise<string> => {
       while (await hasMore()) {

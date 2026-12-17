@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
 import { run } from "./_acp-carried-scene.ts";
+import { countingCommand, probeOf, signalsHeard } from "./_acp-counting-job.ts";
 import { stopNamed, stopsUnder, tokenNamed } from "./_acp-launch-stops-scene.ts";
 import {
   heard,
@@ -30,19 +31,20 @@ const PLAIN = { isScheduleDenied: false };
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
 const OWNER_ONLY = "600";
-/** Says each stop signal it is sent, and goes on, saying a round of its loop each time it has gone round. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; echo tick; done";
 
 interface Stopping {
   readonly child: Launched;
   readonly said: ReturnType<typeof heard>;
+  /** The marker the job answers (`_acp-counting-job.ts`). */
+  readonly probe: string;
   readonly token: string;
   /** Another connection, or another translator, that holds the same folder: it remembers nothing of the first. */
   stops(log?: string[]): WitnessLaunches;
 }
 
 async function counting(scene: Scene, callId: string): Promise<Stopping> {
-  const child = await launchCall(scene, { callId, command: COUNTING });
+  const probe = probeOf(scene);
+  const child = await launchCall(scene, { callId, command: countingCommand(probe) });
   const said = heard(child);
   await said.until("ready");
   const stops = (log: string[] = []): WitnessLaunches =>
@@ -58,17 +60,17 @@ async function counting(scene: Scene, callId: string): Promise<Stopping> {
   if (token === undefined || token === "ambiguous") {
     throw new Error(`no one launch is bound to ${callId}`);
   }
-  return { child, said, token, stops };
+  return { child, said, probe, token, stops };
 }
 
 /**
- * How many stop signals the job said it was sent, over its whole life: once it has gone round its loop twice more,
- * any still on its way has been taken; the job is then ended by the test, and everything it said is read to its end.
+ * How many stop signals the job said it was sent before the test's marker (`signalsHeard`), asked once the last stop
+ * was answered; the job is then ended by the test.
  */
 async function signalsOf(stopping: Stopping): Promise<number> {
-  await stopping.said.settled();
+  const signals = await signalsHeard(stopping.said, stopping.probe);
   ownGroup(process, stopping.child)();
-  return (await stopping.said.rest()).split("\n").filter((line) => line === "term").length;
+  return signals;
 }
 
 test("a stop leaves its mark as sent, and a stop asked of another connection of the same folder sends no second signal", async () => {

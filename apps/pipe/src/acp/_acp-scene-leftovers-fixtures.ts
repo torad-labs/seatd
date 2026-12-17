@@ -3,8 +3,10 @@
  * shell through the scene's own helpers (`inScene`, `scene.launch`), whose command leaves a loop that ignores TERM
  * running, and then fails on purpose or outlasts its timeout. None of them says how anything ends.
  *
- * The loop says its own pid once it runs. It also runs only while the harness's `keep` file exists, which the harness
- * removes after it has looked: a scene that leaves the loop behind cannot leave it for good.
+ * The loop says its own pid once it runs. It runs while the harness's `keep` file exists and the harness's own runner
+ * does (`kill -0`), so a scene that leaves it behind cannot leave it for good, whatever became of the harness; and once
+ * the harness's `probe` file exists it writes its `answered` file each round, so that a loop still running is known by
+ * its answer and not by waiting for it to end.
  */
 
 /** The first test's limit, which it outlasts on purpose. */
@@ -18,22 +20,26 @@ type Shape = "waits" | "exited" | "unreaped" | "agent";
 /** How the scene ends before it can end the job itself. */
 type Ending = "fails" | "times out";
 
-function loopOf(folder: string): string {
+/** What the loop does each round until the harness's file is gone or its runner has: it answers the probe. */
+function roundsOf(folder: string, runner: number): string {
+  return `while [ -e ${folder}/keep ] && kill -0 ${runner} 2>/dev/null; do if [ -e ${folder}/probe ]; then : > ${folder}/answered; fi; sleep 0.05; done`;
+}
+
+function loopOf(folder: string, runner: number): string {
   const pid = `${folder}/pid`;
-  const keep = `${folder}/keep`;
   // The subshell's own number, said by a child of it: `$BASHPID` is empty in the bash 3.2 macOS ships, `$$` is the parent's.
-  return `(trap '' TERM; sh -c 'echo $PPID' > ${pid}.tmp; mv ${pid}.tmp ${pid}; while [ -e ${keep} ]; do sleep 0.05; done)`;
+  return `(trap '' TERM; sh -c 'echo $PPID' > ${pid}.tmp; mv ${pid}.tmp ${pid}; ${roundsOf(folder, runner)})`;
 }
 
 /** The shell's command: it leaves the loop in its group, and waits for it, or ends and leaves it. */
-function commandOf(shape: Shape, folder: string): string {
+function commandOf(shape: Shape, folder: string, runner: number): string {
   if (shape === "agent") {
-    return `trap '' TERM; echo $$ > ${folder}/pid.tmp; mv ${folder}/pid.tmp ${folder}/pid; while [ -e ${folder}/keep ]; do sleep 0.05; done`;
+    return `trap '' TERM; echo $$ > ${folder}/pid.tmp; mv ${folder}/pid.tmp ${folder}/pid; ${roundsOf(folder, runner)}`;
   }
   if (shape === "waits") {
-    return `${loopOf(folder)} & wait`;
+    return `${loopOf(folder, runner)} & wait`;
   }
-  return `${loopOf(folder)} & exit 0`;
+  return `${loopOf(folder, runner)} & exit 0`;
 }
 
 /** What starts the shell: the scene's own `bash`, or a program that never reaps the shell it starts. */
@@ -66,10 +72,12 @@ const ENDS: Readonly<Record<Ending, string>> = {
 function sceneThat(options: {
   readonly here: string;
   readonly folder: string;
+  /** The harness's own process, whose end ends the loop. */
+  readonly runner: number;
   readonly shape: Shape;
   readonly ending: Ending;
 }): string {
-  const { here, folder, shape, ending } = options;
+  const { here, folder, runner, shape, ending } = options;
   let limit = "";
   if (ending === "times out") {
     limit = `, ${GIVEN_UP_AFTER_MS}`;
@@ -85,7 +93,7 @@ import { parseAcpBridgeConfig } from "${here}/acp-bridge-config.policy.ts";
 
 afterAll(endOwned);
 
-const COMMAND = ${JSON.stringify(commandOf(shape, folder))};
+const COMMAND = ${JSON.stringify(commandOf(shape, folder, runner))};
 const LOOP_SAID = "${folder}/pid";
 
 /** The loop runs: it has said its pid. */

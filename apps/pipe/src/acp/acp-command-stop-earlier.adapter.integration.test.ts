@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
+import { countingCommand, probeOf, signalsHeard } from "./_acp-counting-job.ts";
 import { atHelperPath, begun, EARLIER_ARRIVAL, recordIn } from "./_acp-earlier-arrival-scene.ts";
 import { stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
 import {
@@ -31,36 +32,37 @@ afterAll(endOwned);
 const PLAIN = { isScheduleDenied: false };
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
-/** Says each stop signal it is sent, and goes on, saying a round of its loop each time it has gone round. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; echo tick; done";
 const SECOND_MS = 1000;
 const LONG_S = 1000;
 
 interface Counting {
   readonly child: Launched;
   readonly said: ReturnType<typeof heard>;
+  /** The marker the job answers (`_acp-counting-job.ts`). */
+  readonly probe: string;
   /** The file the launch's arrival is recorded in. */
   readonly record: string;
   stops(): WitnessLaunches;
 }
 
 async function counting(scene: Scene, callId: string): Promise<Counting> {
-  const child = await begun(scene, { callId, command: COUNTING });
+  const probe = probeOf(scene);
+  const child = await begun(scene, { callId, command: countingCommand(probe) });
   const said = heard(child);
   await said.until("ready");
   const stops = (): WitnessLaunches =>
     stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
-  return { child, said, record: recordIn(scene, stops(), callId), stops };
+  return { child, said, probe, record: recordIn(scene, stops(), callId), stops };
 }
 
 /**
- * How many stop signals the job said it was sent over its whole life; the test ends it to read that, once the job
- * has gone round its loop twice more, so that a signal still on its way has been taken.
+ * How many stop signals the job said it was sent before the test's marker (`signalsHeard`), asked once the last stop
+ * was answered; the job is then ended by the test.
  */
 async function signalsOf(job: Counting): Promise<number> {
-  await job.said.settled();
+  const signals = await signalsHeard(job.said, job.probe);
   ownGroup(process, job.child)();
-  return (await job.said.rest()).split("\n").filter((line) => line === "term").length;
+  return signals;
 }
 
 /** What a program that is not this build's helper does when a shim runs it. */
