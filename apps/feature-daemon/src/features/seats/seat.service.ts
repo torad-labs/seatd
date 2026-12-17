@@ -27,6 +27,7 @@ import { holdingParts, type SeatDrainOptions } from "./seat-holding-parts.servic
 import { seatWrites } from "./seat-input.service.ts";
 import type { SeatPressure, SeatWriteFailure, WriteOptions } from "./seat-input.types.ts";
 import { isolationControls } from "./seat-isolation-controls.service.ts";
+import { recordLeader } from "./seat-leader-life.service.ts";
 import {
   isNameTaken,
   namesOfSeat,
@@ -103,6 +104,7 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
     onProcessReplaced: (seat: SeatName, pid: number): void => {
       const runtime = core.runtimes.get(seat);
       if (runtime !== undefined) {
+        recordLeader({ core, runtime }, pid);
         dispatch({ core, seat, runtime }, { kind: "leaderReplaced", pid });
       }
     },
