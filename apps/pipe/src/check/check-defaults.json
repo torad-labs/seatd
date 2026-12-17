@@ -1,0 +1,72 @@
+{
+  "antigravity": {
+    "agent": "agy",
+    "onInstall": true,
+    "onAgentChange": true,
+    "launch": [
+      "--acp",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--input-format",
+      "stream-json",
+      "--effort=high",
+      "--model=claude-antigravity--gem-4-carbon",
+      "--permission-prompt-tool=stdio",
+      "--setting-sources=user,project,local",
+      "--permission-mode=bypassPermissions",
+      "--allow-dangerously-skip-permissions",
+      "--include-partial-messages",
+      "--await-initialize",
+      "--replay-user-messages",
+      "--peer-socket=off"
+    ],
+    "transcript": "~/.gemini/antigravity-cli/brain/{session}/.system_generated/logs/transcript.jsonl",
+    "read": { "match": { "type": "USER_INPUT" }, "textField": "content" },
+    "commandStarted": { "match": { "method": "session/update", "params.update.sessionUpdate": "tool_call" } },
+    "backgroundCommand": "sleep 45",
+    "backgroundMs": 45000,
+    "times": { "startMs": 90000, "scenarioMs": 300000, "quietMs": 5000 },
+    "bounds": { "turnEndMs": 10000, "givenMs": 5000, "readMs": 30000, "answerMs": 3000 },
+    "next": { "text": "Seatd check {marker}. Reply right now with exactly the word PONG.", "reply": "PONG" },
+    "steer": {
+      "text": "Seatd check {marker}. Also include the word ALPHA in your final reply.",
+      "reply": "ALPHA"
+    },
+    "scenarios": {
+      "replyEndsTurn": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command (do not wait for it and do not check on it). Right after starting it, reply with exactly the word DONE.",
+        "reply": "DONE"
+      },
+      "parallelCommands": {
+        "prompt": "Seatd check {marker}. In one single step, make three run_command tool calls at the same time: `sleep 2` in the foreground, `sleep 3` in the foreground, and `{background}` as a BACKGROUND command. Once those three calls have returned, do not check on the background command: reply with exactly the word DONE.",
+        "reply": "DONE"
+      },
+      "midTurnForeground": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, run the shell command `sleep 6` in the foreground five times, one after another (five separate tool calls, each waiting for completion). Then reply with exactly the word DONE.",
+        "reply": "DONE",
+        "anchor": "firstCommand",
+        "delayMs": 8000
+      },
+      "midTurnBackground": {
+        "prompt": "Seatd check {marker}. Using your run_command tool: first start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then run `sleep 6` in the foreground five times, one after another (five separate tool calls, each waiting for completion). Then reply with exactly the word DONE.",
+        "reply": "DONE",
+        "anchor": "background",
+        "delayMs": 8000
+      },
+      "midTurnWaiting": {
+        "prompt": "Seatd check {marker}. Using your run_command tool, start the shell command `{background}` as a BACKGROUND command. Then wait for it to finish with ONE single long blocking wait or status call on that task (do not poll repeatedly, do not run other commands while waiting). When it has finished, reply with exactly the word DONE.",
+        "reply": "DONE",
+        "anchor": "background",
+        "delayMs": 10000
+      },
+      "sendNow": {
+        "prompt": "Seatd check {marker}. Using your run_command tool: first start the shell command `{background}` as a BACKGROUND command (do not wait for it). Then run `sleep 6` in the foreground five times, one after another (five separate tool calls, each waiting for completion). Then reply with exactly the word DONE.",
+        "reply": "DONE",
+        "anchor": "background",
+        "delayMs": 3000,
+        "holdMs": 12000
+      }
+    }
+  }
+}

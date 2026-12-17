@@ -1,0 +1,236 @@
+import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import type {
+  AgentCheck,
+  Anchor,
+  CheckMessage,
+  RecordRule,
+  ScenarioName,
+  ScenarioWords,
+} from "./check-data.types.ts";
+import {
+  type FieldReader,
+  millisecondsOf,
+  nestedOf,
+  optionalMillisecondsOf,
+  optionalTextOf,
+  stringMapOf,
+  switchOf,
+  textListOf,
+  textOf,
+  textWithMarkerOf,
+} from "./check-fields.policy.ts";
+
+/*
+ * An agent check's data as `seatd-pipe --check` reads it. The built-in checks (`check-defaults.json`) are keyed by the
+ * harness id the harness map names (`antigravity`). An operator's `harness-profiles.json` overrides one where the
+ * harness is described, in a profile's `pipeHarnessMap.harnesses.<id>.check`, field by field as every profile field
+ * is: objects merge, anything else replaces, and `null` removes the check. The file is read on every run, so a change
+ * needs no reload and no seatd release.
+ */
+
+const SCENARIO_NAMES: readonly ScenarioName[] = [
+  "replyEndsTurn",
+  "parallelCommands",
+  "midTurnForeground",
+  "midTurnBackground",
+  "midTurnWaiting",
+  "sendNow",
+];
+const ANCHORS: readonly Anchor[] = ["firstCommand", "background"];
+const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Every agent check that reads whole, by harness id, and what made any other one unusable. */
+interface AgentChecks {
+  readonly checks: Readonly<Record<string, AgentCheck>>;
+  readonly problems: readonly string[];
+}
+
+/** `patch` laid over `base` as a profiles file overrides a profile: objects merge, anything else replaces. */
+function mergeFields(base: JsonRecord, patch: JsonRecord): JsonRecord {
+  const merged: Record<string, JsonRecord[string]> = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (!UNSAFE_KEYS.has(key)) {
+      const before = merged[key];
+      merged[key] = value;
+      if (isJsonRecord(value) && isJsonRecord(before)) {
+        merged[key] = mergeFields(before, value);
+      }
+    }
+  }
+  return merged;
+}
+
+/** What one profile's harness entry says of its check: a record to merge, null to remove it, or nothing. */
+function overrideOf(harness: unknown): JsonRecord | null | undefined {
+  if (harness === null) {
+    return null;
+  }
+  if (!isJsonRecord(harness)) {
+    return undefined;
+  }
+  const { check } = harness;
+  if (check === null || isJsonRecord(check)) {
+    return check;
+  }
+  return undefined;
+}
+
+/** The check overrides a profiles file names, by harness id, later profiles laid over earlier ones. */
+function overridesIn(profiles: unknown): ReadonlyMap<string, JsonRecord | null> {
+  const found = new Map<string, JsonRecord | null>();
+  if (!Array.isArray(profiles)) {
+    return found;
+  }
+  for (const profile of profiles) {
+    const harnesses = recordField(recordField(profile, "pipeHarnessMap"), "harnesses") ?? {};
+    for (const [id, harness] of Object.entries(harnesses)) {
+      const override = overrideOf(harness);
+      const before = found.get(id);
+      if (isJsonRecord(override) && isJsonRecord(before)) {
+        found.set(id, mergeFields(before, override));
+      } else if (override !== undefined) {
+        found.set(id, override);
+      }
+    }
+  }
+  return found;
+}
+
+function builtInRaws(builtIn: unknown): Map<string, JsonRecord> {
+  const raws = new Map<string, JsonRecord>();
+  if (!isJsonRecord(builtIn)) {
+    return raws;
+  }
+  for (const [harness, raw] of Object.entries(builtIn)) {
+    if (isJsonRecord(raw)) {
+      raws.set(harness, raw);
+    }
+  }
+  return raws;
+}
+
+function ruleOf(reader: FieldReader, key: string): RecordRule {
+  const nested = nestedOf(reader, key);
+  if (nested === undefined) {
+    return { match: {}, textField: undefined };
+  }
+  return { match: stringMapOf(nested, "match"), textField: optionalTextOf(nested, "textField") };
+}
+
+function messageOf(reader: FieldReader, key: string): CheckMessage {
+  const nested = nestedOf(reader, key);
+  if (nested === undefined) {
+    return { text: "", reply: "" };
+  }
+  return { text: textWithMarkerOf(nested, "text"), reply: textOf(nested, "reply") };
+}
+
+function anchorOf(reader: FieldReader): Anchor | undefined {
+  const raw = reader.record.anchor;
+  if (raw === undefined) {
+    return undefined;
+  }
+  const anchor = ANCHORS.find((name) => name === raw);
+  if (anchor === undefined) {
+    reader.problems.push(`${reader.at}.anchor must be one of ${ANCHORS.join(", ")}`);
+  }
+  return anchor;
+}
+
+function scenarioOf(reader: FieldReader, name: ScenarioName): ScenarioWords {
+  const nested = nestedOf(reader, name);
+  if (nested === undefined) {
+    return { prompt: "", reply: "", anchor: undefined, delayMs: 0, holdMs: 0 };
+  }
+  return {
+    prompt: textWithMarkerOf(nested, "prompt"),
+    reply: textOf(nested, "reply"),
+    anchor: anchorOf(nested),
+    delayMs: optionalMillisecondsOf(nested, "delayMs"),
+    holdMs: optionalMillisecondsOf(nested, "holdMs"),
+  };
+}
+
+function scenariosOf(reader: FieldReader): Readonly<Record<ScenarioName, ScenarioWords>> {
+  const nested = nestedOf(reader, "scenarios") ?? { ...reader, record: {} };
+  return {
+    replyEndsTurn: scenarioOf(nested, "replyEndsTurn"),
+    parallelCommands: scenarioOf(nested, "parallelCommands"),
+    midTurnForeground: scenarioOf(nested, "midTurnForeground"),
+    midTurnBackground: scenarioOf(nested, "midTurnBackground"),
+    midTurnWaiting: scenarioOf(nested, "midTurnWaiting"),
+    sendNow: scenarioOf(nested, "sendNow"),
+  };
+}
+
+function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "bounds"> {
+  const times = nestedOf(reader, "times") ?? { ...reader, record: {} };
+  const bounds = nestedOf(reader, "bounds") ?? { ...reader, record: {} };
+  return {
+    times: {
+      startMs: millisecondsOf(times, "startMs"),
+      scenarioMs: millisecondsOf(times, "scenarioMs"),
+      quietMs: millisecondsOf(times, "quietMs"),
+    },
+    bounds: {
+      turnEndMs: millisecondsOf(bounds, "turnEndMs"),
+      givenMs: millisecondsOf(bounds, "givenMs"),
+      readMs: millisecondsOf(bounds, "readMs"),
+      answerMs: millisecondsOf(bounds, "answerMs"),
+    },
+  };
+}
+
+/** One harness's check, or what is wrong with it. */
+function readAgentCheck(
+  harness: string,
+  raw: JsonRecord,
+): { check: AgentCheck; problems: readonly string[] } {
+  const reader: FieldReader = { at: `pipeHarnessMap.harnesses.${harness}.check`, record: raw, problems: [] };
+  const check: AgentCheck = {
+    harness,
+    agent: textOf(reader, "agent"),
+    isOnInstall: switchOf(reader, "onInstall"),
+    isOnAgentChange: switchOf(reader, "onAgentChange"),
+    launch: textListOf(reader, "launch"),
+    transcript: textOf(reader, "transcript"),
+    read: ruleOf(reader, "read"),
+    commandStarted: ruleOf(reader, "commandStarted"),
+    backgroundCommand: textOf(reader, "backgroundCommand"),
+    backgroundMs: millisecondsOf(reader, "backgroundMs"),
+    ...timesAndBoundsOf(reader),
+    next: messageOf(reader, "next"),
+    steer: messageOf(reader, "steer"),
+    scenarios: scenariosOf(reader),
+  };
+  if (!check.transcript.includes("{session}")) {
+    reader.problems.push(`${reader.at}.transcript must hold {session}, the agent's conversation id`);
+  }
+  return { check, problems: reader.problems };
+}
+
+/** The checks the built-in data and a profiles file's overrides give together. */
+function readAgentChecks(input: { readonly builtIn: unknown; readonly profiles: unknown }): AgentChecks {
+  const raws = builtInRaws(input.builtIn);
+  for (const [harness, patch] of overridesIn(input.profiles)) {
+    const before = raws.get(harness);
+    raws.delete(harness);
+    if (patch !== null) {
+      raws.set(harness, mergeFields(before ?? {}, patch));
+    }
+  }
+  const checks: Record<string, AgentCheck> = {};
+  const problems: string[] = [];
+  for (const [harness, raw] of raws) {
+    const read = readAgentCheck(harness, raw);
+    problems.push(...read.problems);
+    if (read.problems.length === 0) {
+      checks[harness] = read.check;
+    }
+  }
+  return { checks, problems };
+}
+
+export type { AgentChecks };
+export { readAgentChecks, SCENARIO_NAMES };

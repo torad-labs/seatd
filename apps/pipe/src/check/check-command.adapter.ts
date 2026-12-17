@@ -1,0 +1,194 @@
+import { placeRoot } from "@seatd/client/root-finder";
+import { readTextSync, removeFolderSync } from "../adapters/host-files/check-files.adapter.ts";
+import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { type CheckArgs, parseCheckArgs } from "./check-args.policy.ts";
+import type { AgentCheck } from "./check-data.types.ts";
+import {
+  agentFileOn,
+  readAttempt,
+  readRecords,
+  runningPipes,
+  thisBuild,
+  writeAttempt,
+} from "./check-host.adapter.ts";
+import { loadChecks, selectedChecks } from "./check-load.adapter.ts";
+import { runOne } from "./check-one.adapter.ts";
+import type { CheckOutcome } from "./check-record.types.ts";
+import { reportJson, reportLines } from "./check-report.policy.ts";
+import { agentCheckLine, pipeBuildsLine, type StatusLine } from "./check-status.policy.ts";
+import { dueAt } from "./check-trigger.policy.ts";
+
+/*
+ * `seatd-pipe --check`: plays the person's questions against the real agent from this build and reports each
+ * (`check-one.adapter.ts`), or, with `--status`, says what the records show for this build without running anything
+ * (what `seatd doctor` prints). The checks are the built-in data laid under the root's `harness-profiles.json`.
+ * One run at a time per check and root: a second waits for nothing, it refuses and names the one running.
+ */
+
+const USAGE_EXIT = 2;
+const FAILED_EXIT = 1;
+const NOT_RUN_EXIT = 3;
+/** Each outcome's exit: every question passed, one failed or went unanswered, or the check could not run. */
+const EXITS: Readonly<Record<CheckOutcome, number>> = {
+  passed: 0,
+  failed: FAILED_EXIT,
+  unanswered: FAILED_EXIT,
+  notRun: NOT_RUN_EXIT,
+};
+
+function write(line: string): void {
+  process.stdout.write(`${line}\n`);
+}
+
+function statusLines(input: {
+  readonly root: string;
+  readonly checks: readonly AgentCheck[];
+}): readonly StatusLine[] {
+  const build = thisBuild();
+  const lines = input.checks.map((check) =>
+    agentCheckLine({
+      harness: check.harness,
+      agent: check.agent,
+      records: readRecords(input.root, check.harness),
+      build,
+      agentFile: agentFileOn(check.agent, Bun.env.PATH),
+    }),
+  );
+  return [...lines, pipeBuildsLine({ installed: build.file, running: runningPipes() })];
+}
+
+function printStatus(lines: readonly StatusLine[], args: CheckArgs): void {
+  if (args.isJson) {
+    write(
+      JSON.stringify({ checks: lines.map((line) => ({ ...line, remediation: line.remediation ?? null })) }),
+    );
+    return;
+  }
+  for (const line of lines) {
+    write(`${line.status} ${line.name}: ${line.detail}`);
+  }
+}
+
+/** Takes the run's lock, or says which process holds it. */
+function lock(root: string, harness: string): string | undefined {
+  const path = `${root}/agent-checks/${harness}.lock`;
+  try {
+    writePrivateFileSync(path, new TextEncoder().encode(String(process.pid)));
+    return undefined;
+  } catch (error: unknown) {
+    const holder = Number(readTextSync(path) ?? "");
+    if (Number.isSafeInteger(holder) && holder > 0 && isRunning(holder)) {
+      return `a check of ${harness} is already running (pid ${holder})`;
+    }
+    removeFolderSync(path);
+    writePrivateFileSync(path, new TextEncoder().encode(String(process.pid)));
+    process.stderr.write(`seatd-pipe --check: took over a lock no running check held (${String(error)})\n`);
+    return undefined;
+  }
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: unknown) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
+}
+
+/** The exit for one run: it could not run or left something running, a question failed, or every one passed. */
+function exitOf(facts: {
+  readonly record: { readonly outcome: CheckOutcome };
+  readonly left: readonly unknown[];
+}): number {
+  if (facts.left.length > 0) {
+    return EXITS.notRun;
+  }
+  return EXITS[facts.record.outcome];
+}
+
+async function runCheck(
+  root: string,
+  input: { readonly args: CheckArgs; readonly check: AgentCheck },
+): Promise<number> {
+  const { args, check } = input;
+  const realAgent = Bun.which(check.agent, Object.fromEntries([["PATH", Bun.env.PATH ?? ""]]));
+  const agentFile = agentFileOn(check.agent, Bun.env.PATH);
+  if (realAgent === null || agentFile === undefined) {
+    write(`check ${check.harness}: not run: ${check.agent} is not on PATH`);
+    return NOT_RUN_EXIT;
+  }
+  const records = readRecords(root, check.harness);
+  const attempted = readAttempt(root, check.harness);
+  const due = dueAt(args.trigger, { check, records, attempted, build: thisBuild(), agentFile });
+  if (!due.isDue) {
+    write(`check ${check.harness}: not run at ${args.trigger}: ${due.why}`);
+    return EXITS.passed;
+  }
+  const busy = lock(root, check.harness);
+  if (busy !== undefined) {
+    write(`check ${check.harness}: not run: ${busy}`);
+    return NOT_RUN_EXIT;
+  }
+  if (args.trigger !== "command") {
+    writeAttempt(root, { harness: check.harness, agentFile });
+  }
+  try {
+    const facts = await runOne(
+      { check, root, env: Bun.env, keep: args.keep, trigger: args.trigger },
+      realAgent,
+    );
+    if (args.isJson) {
+      write(reportJson(facts));
+    } else {
+      reportLines(facts).forEach(write);
+    }
+    return exitOf(facts);
+  } finally {
+    removeFolderSync(`${root}/agent-checks/${check.harness}.lock`);
+  }
+}
+
+/** Runs the checks one after another; the exit is the worst of theirs. */
+async function runChecks(
+  root: string,
+  input: { readonly args: CheckArgs; readonly checks: readonly AgentCheck[] },
+): Promise<number> {
+  const [check, ...rest] = input.checks;
+  if (check === undefined) {
+    return EXITS.passed;
+  }
+  const code = await runCheck(root, { args: input.args, check });
+  const after = await runChecks(root, { args: input.args, checks: rest });
+  return Math.max(code, after);
+}
+
+async function runCheckCommand(argv: readonly string[]): Promise<number> {
+  const parsed = parseCheckArgs(argv);
+  if (!parsed.ok) {
+    process.stderr.write(`${parsed.error}\n`);
+    return USAGE_EXIT;
+  }
+  const { args } = parsed;
+  const placed = await placeRoot({ rootFlag: args.root, env: Bun.env });
+  if (!placed.ok) {
+    process.stderr.write(`seatd-pipe --check: no seatd root: ${JSON.stringify(placed.error)}\n`);
+    return USAGE_EXIT;
+  }
+  const loaded = loadChecks(placed.value);
+  for (const problem of loaded.problems) {
+    process.stderr.write(`seatd-pipe --check: ${problem}\n`);
+  }
+  const checks = selectedChecks(loaded, args.target);
+  if (args.isStatus) {
+    printStatus(statusLines({ root: placed.value, checks }), args);
+    return EXITS.passed;
+  }
+  if (checks.length === 0) {
+    process.stderr.write(`seatd-pipe --check: no check named ${args.target ?? "(any)"}\n`);
+    return USAGE_EXIT;
+  }
+  return await runChecks(placed.value, { args, checks });
+}
+
+export { runCheckCommand };

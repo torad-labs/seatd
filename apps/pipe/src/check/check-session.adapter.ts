@@ -1,0 +1,220 @@
+import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
+import { expandHomePath } from "@seatd/pipe-plan/model-switch";
+import { parseJsonRecordLine, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
+import { makeFolderSync, writeExecutableSync } from "../adapters/host-files/check-files.adapter.ts";
+import type { AgentCheck } from "./check-data.types.ts";
+import { RECORDER_SHIM, type RunFolders, translatorArgvOf, translatorEnvOf } from "./check-launch.policy.ts";
+import { watchProcesses } from "./check-processes.adapter.ts";
+import type { ProcessRow } from "./check-processes.policy.ts";
+import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE } from "./check-recorder.adapter.ts";
+import type { CheckSession } from "./check-session.port.ts";
+import { type Tail, tailFile } from "./check-tail.adapter.ts";
+import type { Observation } from "./check-timeline.types.ts";
+
+/*
+ * A translator from this build, started as Desktop starts it, with the real agent recorded behind it. Desktop's side
+ * is read from the translator's stdout; the agent's side from the recorder's wire record; what the agent read, from
+ * its transcript once the conversation's id is known. Every line goes on one timeline, which is also appended to
+ * the run's `timeline.jsonl`. Requests the translator makes of Desktop (a tool permission, an MCP message) are
+ * answered as Desktop answers them in bypass mode. Closing ends the translator, then everything seen under it.
+ */
+
+const POLL_MS = 200;
+const CLOSE_GRACE_MS = 3000;
+
+interface SessionStart {
+  readonly self: SelfCommand;
+  readonly check: AgentCheck;
+  readonly folder: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly realAgent: string;
+}
+
+interface RunningSession extends CheckSession {
+  readonly exited: Promise<number>;
+  /** The agent's conversation id, once the agent opened one. */
+  conversation(): string | undefined;
+  /** What the agent said its version is when the translator opened it. */
+  agentVersion(): string | undefined;
+  /** Ends everything the run started; answers what is still running after. */
+  close(): Promise<readonly ProcessRow[]>;
+}
+
+interface Timeline {
+  readonly seen: Observation[];
+  readonly listeners: Set<() => void>;
+  observe(observation: Observation): void;
+  conversation(): string | undefined;
+  agentVersion(): string | undefined;
+}
+
+function timelineIn(file: string): Timeline {
+  const seen: Observation[] = [];
+  const listeners = new Set<() => void>();
+  let conversation: string | undefined;
+  let version: string | undefined;
+  return {
+    seen,
+    listeners,
+    observe: (observation: Observation): void => {
+      const { record } = observation;
+      seen.push(observation);
+      appendFileTextSync(file, `${JSON.stringify(observation)}\n`);
+      const result = recordField(record, "result");
+      conversation ??= stringField(result, "sessionId");
+      version ??= stringField(recordField(result, "agentInfo"), "version");
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+    conversation: () => conversation,
+    agentVersion: () => version,
+  };
+}
+
+async function eachLine(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const chunk of stream) {
+    pending += decoder.decode(chunk, { stream: true });
+    const lines = pending.split("\n");
+    pending = lines.pop() ?? "";
+    lines.forEach(onLine);
+  }
+}
+
+/** Desktop's answer to a request the translator makes of it, as Desktop gives it in bypass mode. */
+function desktopAnswerOf(record: JsonRecord): JsonRecord {
+  const request = recordField(record, "request");
+  let response: JsonRecord = {};
+  if (stringField(request, "subtype") === "can_use_tool") {
+    response = { behavior: "allow", updatedInput: recordField(request, "input") ?? {} };
+  }
+  return {
+    type: "control_response",
+    response: { subtype: "success", ...wireObject([["request_id", record.request_id ?? null]]), response },
+  };
+}
+
+function prepareFolders(start: SessionStart): RunFolders {
+  const folders: RunFolders = {
+    bin: `${start.folder}/bin`,
+    work: `${start.folder}/work`,
+    config: `${start.folder}/config`,
+    wire: `${start.folder}/wire.jsonl`,
+  };
+  for (const place of [folders.bin, folders.work, folders.config]) {
+    makeFolderSync(place);
+  }
+  writeExecutableSync(`${folders.bin}/${start.check.agent}`, RECORDER_SHIM);
+  return folders;
+}
+
+function spawnTranslator(start: SessionStart, folders: RunFolders): Bun.Subprocess<"pipe", "pipe", "pipe"> {
+  return Bun.spawn([...translatorArgvOf(start.self, start.check)], {
+    cwd: folders.work,
+    env: translatorEnvOf(start.env, {
+      folders,
+      self: start.self,
+      realAgent: start.realAgent,
+      recordFileVariable: RECORD_FILE_VARIABLE,
+      realAgentVariable: REAL_AGENT_VARIABLE,
+    }),
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+}
+
+/** Follows the agent's side: the wire record, then the transcript once the conversation is known. */
+function followAgent(start: SessionStart, input: { folders: RunFolders; timeline: Timeline }): Tail {
+  const { timeline } = input;
+  const wire = tailFile(input.folders.wire, (line) => {
+    const entry = parseJsonRecordLine(line);
+    const record = parseJsonRecordLine(stringField(entry, "line") ?? "");
+    const source = stringField(entry, "source");
+    const at = entry?.at;
+    if (record !== undefined && (source === "toAgent" || source === "fromAgent") && typeof at === "number") {
+      timeline.observe({ source, record, at });
+    }
+  });
+  let transcript: Tail | undefined;
+  const poll = async (): Promise<void> => {
+    await wire.poll();
+    const conversation = timeline.conversation();
+    if (transcript === undefined && conversation !== undefined) {
+      const path = expandHomePath(
+        start.check.transcript.replace("{session}", conversation),
+        start.env.HOME ?? "",
+      );
+      transcript = tailFile(path, (line) => {
+        const record = parseJsonRecordLine(line);
+        if (record !== undefined) {
+          timeline.observe({ source: "transcript", record, at: Date.now() });
+        }
+      });
+    }
+    await transcript?.poll();
+  };
+  return { poll };
+}
+
+function report(error: unknown): void {
+  process.stderr.write(`seatd-pipe --check: ${String(error)}\n`);
+}
+
+function startSession(start: SessionStart): RunningSession {
+  const folders = prepareFolders(start);
+  const timeline = timelineIn(`${start.folder}/timeline.jsonl`);
+  const child = spawnTranslator(start, folders);
+  const stderrKept = new Response(child.stderr).text().then((text) => {
+    appendFileTextSync(`${start.folder}/translator-stderr.log`, text);
+  }, report);
+  const write = (record: JsonRecord): void => {
+    timeline.observe({ source: "desktopIn", record, at: Date.now() });
+    child.stdin.write(`${JSON.stringify(record)}\n`);
+    child.stdin.flush();
+  };
+  const reading = eachLine(child.stdout, (line) => {
+    const record = parseJsonRecordLine(line);
+    if (record !== undefined) {
+      timeline.observe({ source: "desktopOut", record, at: Date.now() });
+    }
+    if (record?.type === "control_request") {
+      write(desktopAnswerOf(record));
+    }
+  });
+  const agent = followAgent(start, { folders, timeline });
+  const timer = setInterval(() => {
+    agent.poll().then(() => undefined, report);
+  }, POLL_MS);
+  const processes = watchProcesses(child.pid);
+  const close = async (): Promise<readonly ProcessRow[]> => {
+    clearInterval(timer);
+    await Promise.resolve(child.stdin.end());
+    await Promise.race([child.exited, Bun.sleep(CLOSE_GRACE_MS)]);
+    const left = await processes.endAll(child.exited);
+    await Promise.all([reading.then(() => undefined, report), stderrKept, agent.poll()]);
+    return left;
+  };
+  return {
+    exited: child.exited,
+    timeline: () => timeline.seen,
+    write,
+    watch: (listener: () => void): (() => void) => {
+      timeline.listeners.add(listener);
+      return (): void => {
+        timeline.listeners.delete(listener);
+      };
+    },
+    now: () => Date.now(),
+    conversation: timeline.conversation,
+    agentVersion: timeline.agentVersion,
+    close,
+  };
+}
+
+export type { RunningSession, SessionStart };
+export { startSession };
