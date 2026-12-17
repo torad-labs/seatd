@@ -20,7 +20,11 @@ const FIRST_NON_ASCII = 0x80;
 const ROW = /^(?<lead>│ | {2})(?<label>[a-z][a-z ]*?) {2,}(?=\S)/u;
 const SEAT_INFO_ROWS = ["state", "pid", "foreground", "viewers", "kept on exit", "output log"];
 const LAUNCH_ROWS = ["runs", "in", "started by", "started"];
-const NEXT_STEP = /^ +→ start the daemon/u;
+/**
+ * The socket's next step: the start command where the service is installed, or that it is not, which is what a test's
+ * private HOME holds on a Mac and depends on the host's user manager on Linux.
+ */
+const NEXT_STEP = /^ +→ (?:start the daemon|the seatd service is not installed)/u;
 /** The test daemon runs with SEATD_TERMINAL_HOLDER=off, so the holder check warns and the rest pass. */
 const PASSED_VERDICT = /^✓ all 7 checks passed, 1 with a warning$/u;
 const RUNG = /^ {2}(?<mark>[●○▶]) (?<step>[a-z]+)/u;

@@ -1,4 +1,5 @@
 import { isWriteEncoding, type WriteEncoding } from "./capabilities.ts";
+import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { AttachAck, HelloMessage, SubscribeAck, ViewportAck } from "./messages.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
@@ -64,6 +65,22 @@ export function readHelloResult(result: JsonValue): ParseResult<HelloMessage> {
     capabilities,
     writeEncodings: writeEncodingsOf(shape.value),
   });
+}
+
+/**
+ * The protocol version a hello `readHelloResult` refused names, when the reply is seatd's hello in every other way:
+ * an object that confirms authentication and names a version this build does not speak. Undefined for a reply of
+ * any other shape, which is not seatd's hello at all.
+ */
+export function otherHelloVersion(result: JsonValue): number | undefined {
+  if (!isJsonObjectValue(result) || result.authenticated !== true) {
+    return undefined;
+  }
+  const version = result.protocolVersion;
+  if (typeof version !== "number" || version === PROTOCOL_VERSION_1) {
+    return undefined;
+  }
+  return version;
 }
 
 export function readAttachAck(result: JsonValue): ParseResult<AttachAck> {

@@ -36,6 +36,8 @@ const ENDS_AT_ONCE = "echo ready; exec sleep 30";
 const SHORTER_THAN_A_LOOK_MS = 1000;
 /** How long a watch has run once its looks are as far apart as they grow, and its next look is not yet due. */
 const LOOKS_AT_LONGEST_MS = 2700;
+/** That test's own limit: it waits for the watch to age on purpose, which Bun's default leaves little room beside. */
+const LONG_WATCHED_TEST_MS = 15_000;
 
 function launchesOf(scene: Scene): WitnessLaunches {
   return stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
@@ -116,31 +118,35 @@ test("a stop of a command already watched still signals it, once, and both wait 
   });
 });
 
-test("a stop of a command watched for a while sees it end inside its wait, however far apart the watch's looks have grown", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const target = "call-long-watched";
-    const child = await launchCall(scene, { callId: target, command: ENDS_AT_ONCE });
-    const endGroup = ownGroup(process, child);
-    try {
-      await heard(child).until("ready");
-      const launches = stopsUnder({
-        witnessDir: scene.witness.dir,
-        facts: hostProcesses,
-        observeMs: SHORTER_THAN_A_LOOK_MS,
-      });
-      // A row's watch is begun when it is drawn, long before Desktop's Stop: by then it looks only now and then.
-      const watched = watchNamed(launches, target);
-      await Bun.sleep(LOOKS_AT_LONGEST_MS);
-      // The command ends as soon as it is signalled, so its end comes well inside the stop's wait, and is said.
-      expect(await stopNamed(launches, target)).toEqual({ outcome: "stopped" });
-      await child.exited;
-      expect(child.signalCode).toBe("SIGTERM");
-      expect(await watched).toBe(true);
-    } finally {
-      endGroup();
-    }
-  });
-});
+test(
+  "a stop of a command watched for a while sees it end inside its wait, however far apart the watch's looks have grown",
+  async () => {
+    await inScene(PLAIN, async (scene) => {
+      const target = "call-long-watched";
+      const child = await launchCall(scene, { callId: target, command: ENDS_AT_ONCE });
+      const endGroup = ownGroup(process, child);
+      try {
+        await heard(child).until("ready");
+        const launches = stopsUnder({
+          witnessDir: scene.witness.dir,
+          facts: hostProcesses,
+          observeMs: SHORTER_THAN_A_LOOK_MS,
+        });
+        // A carried row's watch is begun when it is drawn, long before Desktop's Stop: by then it looks only now and
+        // then. That the watch still settles once its command is gone is the test before this one's.
+        expect(watchNamed(launches, target)).toBeDefined();
+        await Bun.sleep(LOOKS_AT_LONGEST_MS);
+        // The command ends as soon as it is signalled, so its end comes well inside the stop's wait, and is said.
+        expect(await stopNamed(launches, target)).toEqual({ outcome: "stopped" });
+        await child.exited;
+        expect(child.signalCode).toBe("SIGTERM");
+      } finally {
+        endGroup();
+      }
+    });
+  },
+  LONG_WATCHED_TEST_MS,
+);
 
 test("a command that had ended by itself is seen gone at once, and a launch no hook announced is not watched", async () => {
   await inScene(PLAIN, async (scene) => {

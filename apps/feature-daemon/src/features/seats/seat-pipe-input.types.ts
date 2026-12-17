@@ -97,6 +97,11 @@ interface PipeInputs {
   isReady(seat: SeatName): boolean;
   /** True until the first input poll by this process, never after a previously active launcher goes stale. */
   isStarting(seat: SeatName): boolean;
+  /**
+   * Whether `seat`'s launcher is there for its current process: it holds an ask open under the process's token, or had
+   * one answered moments ago and is asking again. A lost connection ends it at once.
+   */
+  isLauncherPresent(seat: SeatName): boolean;
   /** Whether `seat`'s live launcher is ready and advertises `capability`. */
   hasCapability(seat: SeatName, capability: PipeControlCapabilityName): boolean;
   /** Settle any pending lines or control commands when a pipe seat's process ends. */

@@ -136,23 +136,29 @@ function watch(stops: Stops, group: LaunchGroup): Watch {
 }
 
 /**
- * Whether the system has the group no longer, looked for until a stop's wait runs out or the connection closes. The
- * looks end with the wait: nothing goes on watching once this has answered.
+ * Whether the system has the group no longer, looked for until a stop's wait runs out, the connection closes or the
+ * stop has its answer from elsewhere (`answered`). The looks end with whichever comes first: none is left waiting
+ * once this has answered.
  */
-function goneWithinWait(stops: Stops, pgid: number): Promise<boolean> {
+function goneWithinWait(stops: Stops, pgid: number, answered?: AbortSignal): Promise<boolean> {
   const seen = Promise.withResolvers<boolean>();
+  let next: ReturnType<typeof setTimeout> | undefined;
+  answered?.addEventListener("abort", (): void => {
+    clearTimeout(next);
+    seen.resolve(false);
+  });
   const look = (wait: number, left: number): void => {
     groupStateOf(pgid).then((state: GroupState): void => {
       if (state === "gone") {
         seen.resolve(true);
         return;
       }
-      if (left <= 0 || stops.isClosed) {
+      if (left <= 0 || stops.isClosed || answered?.aborted === true) {
         seen.resolve(false);
         return;
       }
       const pause = Math.min(wait, left);
-      setTimeout(look, pause, Math.min(wait * 2, LONGEST_LOOK_MS), left - pause);
+      next = setTimeout(look, pause, Math.min(wait * 2, LONGEST_LOOK_MS), left - pause);
     }, seen.reject);
   };
   look(FIRST_LOOK_MS, stops.place.observeMs ?? EXACT_STOP_OBSERVE_MS);
@@ -163,17 +169,23 @@ function goneWithinWait(stops: Stops, pgid: number): Promise<boolean> {
  * Whether a stop saw its group end while it waited: by the launch's one watch, or by the stop's own looks, which
  * begin when the stop does and end with a look as its wait runs out. The watch may have been begun long before, when
  * the row was drawn, and by then looks only as often as its longest wait allows, which a stop's wait may not contain:
- * an end inside the wait is seen inside it only by looks of the stop's own.
+ * an end inside the wait is seen inside it only by looks of the stop's own. Whichever answers first ends the stop's
+ * own looks; the watch goes on, as it was begun to.
  */
 async function isSeenWithinWait(stops: Stops, group: GroupOf, ended: Promise<boolean>): Promise<boolean> {
+  const answered = new AbortController();
   // A look that fails ends this wait unseen, as a watch that fails does, and says why.
-  const looked = goneWithinWait(stops, group.pgid).catch((error: unknown): boolean => {
+  const looked = goneWithinWait(stops, group.pgid, answered.signal).catch((error: unknown): boolean => {
     stops.place.log?.(
       `seatd-pipe: stop_task ${group.taskId}: its end could not be looked for (${describeError(error)})`,
     );
     return false;
   });
-  return (await Promise.race([ended, looked])) === true;
+  try {
+    return (await Promise.race([ended, looked])) === true;
+  } finally {
+    answered.abort();
+  }
 }
 
 /**
@@ -207,7 +219,10 @@ async function unsignalledAnswer(
   return { outcome: "unverified" };
 }
 
-/** The answer of a stop whose launch has been signalled: it joins the launch's one watch. */
+/**
+ * The answer of a stop whose launch has been signalled: it joins the launch's one watch, and looks for the end itself
+ * as well while it waits (`isSeenWithinWait`). Unseen when the wait is over, it is `pending` on the watch.
+ */
 async function joinedAnswer(stops: Stops, group: LaunchGroup): Promise<CommandStopResult> {
   const signalled = watch(stops, group);
   signalled.isSignalled = true;

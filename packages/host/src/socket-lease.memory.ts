@@ -38,7 +38,10 @@ export function createSocketLeaseMemory(options: SocketLeaseMemoryOptions = {}):
       return { reason: "held", detail: `another process holds the lease for ${socketPath}` };
     }
     if (files.get(socketPath) === "listening") {
-      return { reason: "livePeer", detail: `a live peer answers at ${socketPath}; nothing was removed` };
+      return {
+        reason: "livePeer",
+        detail: `a live program that is not seatd answers at ${socketPath}, without seatd's lease for it; nothing was removed`,
+      };
     }
     return undefined;
   }

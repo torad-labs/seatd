@@ -11,6 +11,7 @@ import {
 } from "./_acp-launch-session-scene.ts";
 import { heard, isProcessRunning, ownGroup, recorded, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
@@ -227,6 +228,8 @@ test("a stop whose connection closed before the command was seen to end never en
         await waitUntil(() => stopLogs(world, "stop-1").length > 1, "the watch ending with its connection");
         endGroup();
         await shell.exited;
+        // The command has ended, its group gone and not its leader alone, before what its end drew is looked at.
+        await untilGroupGone(process, shell.pid);
         await Bun.sleep(DRAWN_MS);
         expect(world.ends(STEP)).toEqual([]);
         expect(stopLogs(world, "stop-1")[1]).toBe(

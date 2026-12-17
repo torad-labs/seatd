@@ -1696,8 +1696,17 @@ Runs seven checks in order and lists all failures:
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
-carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. `doctor` does
-not reload profiles or start a test program.
+carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. A start command
+is named only for a service that is installed: where the user manager does not know the holder's or the daemon's unit
+(Linux), or its launch agent is not in `~/Library/LaunchAgents` (macOS), the step says the seatd service is not
+installed and points to the install steps in [deployment.md](deployment.md); for the holder it also offers running
+`seatd-holder` by hand. When doctor cannot ask (no user bus or `XDG_RUNTIME_DIR`, no `systemctl`, or a manager that
+does not answer within a few seconds) or there is no absolute `HOME`, it prints the start commands as before. When
+something answers on the socket with a reply that is not seatd's hello, `hello` fails saying a daemon that is not
+seatd answers on this root's socket, naming the root and the socket, and the step is to give seatd a root of its own
+or retire that program, then install or start the seatd service. When a seatd daemon answers with another protocol
+version, `hello` keeps `PROTOCOL: unsupported protocol version: N` and says to install the CLI and the daemon from the
+same release. `doctor` does not reload profiles or start a test program.
 
 ```json
 {"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 7 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}

@@ -31,6 +31,8 @@ interface LeaderWatch {
   readonly identity: Promise<PidIdentity | undefined> | undefined;
   readonly since: number;
   isSeenInScope: boolean;
+  /** Whether a look found the leader running where it belongs: in its scope, or, with none, as the process it was. */
+  isFound: boolean;
 }
 
 function identityOf(pids: PidControl | undefined, pid: number): Promise<PidIdentity | undefined> | undefined {
@@ -82,10 +84,12 @@ async function isLeaderThere(
 async function isLeaderRunning(deps: LeaderObservationDeps, watch: LeaderWatch): Promise<boolean> {
   const { leader } = watch;
   if (leader.scope === undefined) {
-    return await isStillRunning(deps.pids, watch.identity);
+    watch.isFound = await isStillRunning(deps.pids, watch.identity);
+    return watch.isFound;
   }
   if (isInScope(deps.membership, { pid: leader.pid, scope: leader.scope })) {
     watch.isSeenInScope = true;
+    watch.isFound = true;
     return true;
   }
   if (watch.isSeenInScope || deps.clock.monotonicMs() - watch.since >= deps.scopeGraceMs) {
@@ -124,6 +128,7 @@ function watchOf(deps: Pick<LeaderObservationDeps, "clock" | "pids">, leader: Pi
     identity: identityOf(deps.pids, leader.pid),
     since: deps.clock.monotonicMs(),
     isSeenInScope: leader.isSeenInScope,
+    isFound: false,
   };
 }
 

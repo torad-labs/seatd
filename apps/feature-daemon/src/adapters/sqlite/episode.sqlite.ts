@@ -272,6 +272,7 @@ export function createEpisodeRepositorySqlite(options: {
       return written.changes === 1;
     },
     listOpen: (): readonly OpenEpisode[] => sql.selectOpen.all().map(toOpenEpisode),
+    listOpenEpisodes: (): readonly StoredEpisode[] => sql.selectOpen.all().map(toStoredEpisode),
     openOf: (seat: SeatName): readonly StoredEpisode[] => sql.selectOpenOf.all(seat).map(toStoredEpisode),
     hasLabel: (label: string): boolean => sql.selectLabel.get(label) !== null,
     get: (id: EpisodeId): StoredEpisode | undefined => toOptionalEpisode(sql.selectEpisode.get(id)),

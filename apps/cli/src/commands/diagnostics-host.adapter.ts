@@ -1,4 +1,6 @@
+import { isUnitInstalled, systemctlFolders, systemctlIn } from "../adapters/systemd/user-units.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
+import { type InstalledServices, SERVICE_FILES } from "../cli/doctor-remediation.policy.ts";
 import { hostPlatform, hostPlatformName } from "../composition/platform.ts";
 
 /*
@@ -95,6 +97,38 @@ async function busAt(address: string): Promise<UserBus> {
   return { kind: "unreachable", reason: `no session bus answers at ${socket} (DBUS_SESSION_BUS_ADDRESS)` };
 }
 
+/** Where a Mac's per-user launch agents are installed, under the home folder (docs/deployment.md). */
+const LAUNCH_AGENTS = "Library/LaunchAgents";
+
+/** Whether both launch agents are in the home folder's LaunchAgents; undefined without an absolute HOME. */
+async function launchAgentsIn(home: string | undefined): Promise<InstalledServices | undefined> {
+  if (home === undefined || !home.startsWith("/")) {
+    return undefined;
+  }
+  const folder = `${home}/${LAUNCH_AGENTS}`;
+  const [isHolderInstalled, isDaemonInstalled] = await Promise.all([
+    Bun.file(`${folder}/${SERVICE_FILES.darwin.holder}`).exists(),
+    Bun.file(`${folder}/${SERVICE_FILES.darwin.daemon}`).exists(),
+  ]);
+  return { isHolderInstalled, isDaemonInstalled };
+}
+
+/** Whether the user manager knows both units; undefined when there is no systemctl or it could not ask. */
+async function userUnitsOf(env: Environment): Promise<InstalledServices | undefined> {
+  const program = systemctlIn(systemctlFolders({ env }));
+  if (program === undefined) {
+    return undefined;
+  }
+  const [isHolderInstalled, isDaemonInstalled] = await Promise.all([
+    isUnitInstalled(program, { unit: SERVICE_FILES.linux.holder, env }),
+    isUnitInstalled(program, { unit: SERVICE_FILES.linux.daemon, env }),
+  ]);
+  if (isHolderInstalled === undefined || isDaemonInstalled === undefined) {
+    return undefined;
+  }
+  return { isHolderInstalled, isDaemonInstalled };
+}
+
 /** The runtime's names of the host, as `version --json` gives them. */
 interface HostFacts {
   readonly platform: string;
@@ -134,6 +168,21 @@ export function sourceCommit(): string | undefined {
     }
     throw error;
   }
+}
+
+/**
+ * Which of the holder's and the daemon's services are installed for this host's service manager, so doctor names a
+ * start command only for one that is there; undefined where it cannot tell, or on a host with neither manager.
+ */
+export function installedServices(env: Environment): Promise<InstalledServices | undefined> {
+  const platform = hostPlatform();
+  if (platform === "darwin") {
+    return launchAgentsIn(env.HOME);
+  }
+  if (platform === "linux") {
+    return userUnitsOf(env);
+  }
+  return Promise.resolve(undefined);
 }
 
 /**

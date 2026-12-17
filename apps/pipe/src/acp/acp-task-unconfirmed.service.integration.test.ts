@@ -12,6 +12,7 @@ import {
   STEP,
 } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
@@ -126,6 +127,8 @@ test("a Stop of an interrupted command that has ended since signals nothing, say
         await world.interrupt();
         endGroup();
         await shell.exited;
+        // Ended since: the group is gone, and not its leader alone, before the Stop is pressed.
+        await untilGroupGone(process, shell.pid);
 
         await world.stop(row, "stop-1");
         expect(replied(world, "stop-1")).toMatchObject({

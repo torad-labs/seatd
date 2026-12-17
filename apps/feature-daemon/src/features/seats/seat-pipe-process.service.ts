@@ -14,8 +14,11 @@ import {
 /*
  * A pipe seat's process (32-pipe-seats.md): its caller started it and keeps its standard streams, so the daemon
  * holds only its pid, bound to the process's start. Its exit is what the caller reports, or, when no report comes,
- * its leader's absence from its scope once it was seen there, or its pid's end, looked for on a timer. A write is
- * refused, since its input is its caller's; a signal goes to the process the pid named, never to a later one.
+ * its leader's absence from its scope once it was seen there, or its pid's end, looked for on a timer. A look once the
+ * leader was found asks the host nothing while the seat's launcher is there, asking for its input: that launcher
+ * reports its program's exit and then closes its connection, which ends its presence at once, so a leader gone
+ * unreported is looked for again at the next look after the launcher's connection is lost or it stops asking. A
+ * write is refused, since its input is its caller's; a signal goes to the process the pid named, never to a later one.
  */
 
 const VANISHED: SeatExit = { code: undefined, signal: undefined };
@@ -24,6 +27,8 @@ const PIPE_REPLACE_GRACE_MS = 30_000;
 
 interface PipeProcessDeps extends LeaderObservationDeps {
   readonly livenessPollMs: number;
+  /** Whether the seat's launcher is there for the seat's process, asking for its input (`PipeInputs`). */
+  isLauncherPresent(seat: SeatName): boolean;
 }
 
 /** A started pipe process, and the latch that ends it with the exit its caller reports. */
@@ -90,6 +95,10 @@ function watchLeader(
   function look(): void {
     timer = undefined;
     if (!isActive() || latch.isDone()) {
+      return;
+    }
+    if (watch.isFound && deps.isLauncherPresent(leader.seat)) {
+      lookAgain();
       return;
     }
     void isLeaderRunning(deps, watch).then(

@@ -195,7 +195,8 @@ function onResult(
     state.open = undefined;
     return;
   }
-  if (open === undefined && state.stops.isStoppedAnswer({ uuid, isStopped }, isAccounted(state, uuid))) {
+  const isTold = state.withdrawn.has(uuid) || state.reported.has(uuid) || state.stops.stopped.has(uuid);
+  if (open === undefined && state.stops.isStoppedAnswer({ uuid, isStopped }, isTold)) {
     return;
   }
   if (open === undefined && isError && state.sent.includes(uuid) && isResendable(state, uuid)) {
@@ -218,6 +219,8 @@ function onEvent(state: FlowState, event: TraceEvent): void {
   state.stops.note(event, {
     isTurnOpen: state.open !== undefined,
     unsent: (): readonly string[] => state.sent.filter((sent) => !isAccounted(state, sent)),
+    givenBack: (): readonly string[] =>
+      state.sent.filter((sent) => state.prompts.has(sent) && isResendable(state, sent)),
   });
   if (event.kind === "user") {
     state.sent.push(event.uuid);
@@ -245,7 +248,7 @@ function onEvent(state: FlowState, event: TraceEvent): void {
 }
 
 function endViolations(state: FlowState): readonly Violation[] {
-  const told = new Set([...state.withdrawn, ...state.reported]);
+  const told = new Set([...state.withdrawn, ...state.reported, ...state.stops.stopped]);
   const found: Violation[] = [...outcomeViolations({ turns: state.turns, told })];
   if (state.open !== undefined) {
     found.push({
