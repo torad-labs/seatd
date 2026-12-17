@@ -173,10 +173,10 @@ test("a stop of a command that had failed by itself says it is no longer running
 });
 
 test.each([
-  { label: "success", status: "completed", immediate: ["completed"] },
+  { label: "success", status: "completed", immediate: ["stopped"] },
   { label: "failure, once the group is gone", status: "failed", immediate: [] },
 ] as const)(
-  "a command still running after its stop is listed again at once and ends once, as agy reports $label",
+  "a command still running after its stop is listed again at once and ends once, as stopped, when agy reports $label",
   async ({ status, immediate }) => {
     await inSessionScene(
       async (world) => {
@@ -195,11 +195,12 @@ test.each([
           world.endTask(STEP, status);
           expect(world.ends(STEP)).toEqual(immediate);
           expect(isProcessRunning(shell.pid)).toBe(true);
-          // The watch confirms the end after a failure, but never invents a stop or a second end.
+          // The stop signalled it, so its one end is stopped: the watch confirms it after a failure, and never adds a
+          // second end.
           endGroup();
           await waitUntil(() => stopLogs(world, "stop-1").length > 1, "the watch seeing the command gone");
           await Bun.sleep(DRAWN_MS);
-          expect(world.ends(STEP)).toEqual([status]);
+          expect(world.ends(STEP)).toEqual(["stopped"]);
           expect(stopLogs(world, "stop-1")).toEqual([
             logLine({ event: "answered", rest: "outcome=pending reply=error" }),
             logLine({ event: "settled", rest: "outcome=seen_ended" }),

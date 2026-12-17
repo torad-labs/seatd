@@ -24,8 +24,9 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * A command (`CommandStop`, `acp-session-deps.types.ts`), stopped through the witness of the connection that ran it:
  * - `stopped`, every process of the command seen to have ended: the task ends as stopped, and the request succeeds.
  * - `pending`, signalled and not seen to end while the stop waited: the request fails, saying so, and the task stays
- *   listed as running. A failure reported by `agy` waits for the watch to confirm the whole group is gone
- *   (`confirmedEnd`); a reported cancellation or success ends the row directly.
+ *   listed as running. Its one end is stopped, whatever `agy` reports of it (`confirmedEnd`): a failure reported by
+ *   `agy` waits for the watch to confirm the whole group is gone; a reported cancellation or success ends the row
+ *   directly.
  * - `uncertain`, a stop begun before (by a connection or translator since gone) of which nothing says whether its
  *   signal was sent: nothing is sent again, the request fails saying so, and the task is not marked as stopped by
  *   anyone. Its end is what `agy` reports of it.

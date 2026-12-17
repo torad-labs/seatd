@@ -63,7 +63,7 @@ async function reportedAfterStop(
 }
 
 test(
-  "a failed foreground call after a pending Stop stays listed and stoppable until its real group exits",
+  "a failed foreground call after a pending Stop stays listed and stoppable until its real group exits, then reads stopped",
   async () => {
     await reportedAfterStop("failed", async ({ scene, row, shell, started, reply }) => {
       expect(reply).toEqual(PENDING);
@@ -77,7 +77,7 @@ test(
       endEach(started);
       await shell.exited;
       await waitUntil(() => endsOf(scene, row).length > 0, "a confirmed exit");
-      expect(endsOf(scene, row).map((end) => end.status)).toEqual(["failed"]);
+      expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
       expect(listedNow(scene)).not.toContain(row);
       expect(await recordedRows(witnessOf(scene))).not.toContain(row);
     });
