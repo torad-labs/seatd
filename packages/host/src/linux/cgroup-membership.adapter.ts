@@ -41,14 +41,14 @@ function memberPids(folder: string, budget: MemberBudget): number[] {
   const pending = [folder];
   const pids = new Set<number>();
   for (const group of pending) {
-    if (Date.now() > budget.until || pending.length > MAX_GROUPS) {
-      throw new Error("scope scan budget exceeded");
+    if (pending.length > MAX_GROUPS) {
+      throw new Error("the scope holds more cgroups than its budget can read");
     }
     for (const pid of processIds(readFileSync(`${group}/cgroup.procs`, "utf8"))) {
       pids.add(pid);
     }
     if (pids.size > budget.processes) {
-      throw new Error("scope process budget exceeded");
+      throw new Error("the scope holds more than its budget can read");
     }
     for (const entry of readdirSync(group, { withFileTypes: true })) {
       if (entry.isDirectory()) {
