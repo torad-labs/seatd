@@ -1,6 +1,8 @@
+import type { Clock } from "#kernel/clock.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatLifecycleEvent } from "./seat.types.ts";
 import { isCurrent, type SeatGeneration } from "./seat-core.service.ts";
+import type { SeatProcess } from "./seat-launcher.port.ts";
 import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 
@@ -35,30 +37,83 @@ function invokeScopeStop(
   }
 }
 
+/** The seat's leader, while it lives and is still entering the scope: not moved into it, so systemd has no unit yet. */
+function enteringLeaderOf(generation: SeatGeneration, scope: ScopeName): number | undefined {
+  const { core, seat } = generation;
+  const leader = liveLeaderOf(core.deps.registry.get(seat)?.state);
+  if (leader === undefined || core.deps.membership.membership({ id: scope, leader }, leader) !== "entering") {
+    return undefined;
+  }
+  return leader;
+}
+
+/** Sends SIGKILL through the process's own handle: true where delivery is confirmed. */
+async function killedByHandle(process: SeatProcess, clock: Clock): Promise<boolean> {
+  if (process.stopExact === undefined) {
+    process.signal("SIGKILL");
+    return false;
+  }
+  return await process.stopExact(clock);
+}
+
+/**
+ * Ends a leader still entering its scope through its own handle, and answers once it has ended. A stop that finds no
+ * unit does not keep `systemd-run` from making the scope and becoming the program afterwards, so only the leader's end
+ * settles it. The scope's stop is then asked again for whatever the wrapper made; its "gone" counts as stopped only
+ * where the handle confirmed the kill.
+ */
+async function stopEnteringLeader(generation: SeatGeneration, scope: ScopeName): Promise<ScopeStopOutcome> {
+  const { core, runtime } = generation;
+  const { process } = runtime;
+  if (process === undefined) {
+    return "gone";
+  }
+  // A Stop by episode already asking the same handle is the same kill: its answer is this one's.
+  const isDelivered = await (runtime.exactStop ?? killedByHandle(process, core.deps.clock));
+  await process.exited;
+  const after = await invokeScopeStop(generation, scope, undefined);
+  if (after === "gone" && isDelivered) {
+    return "stopped";
+  }
+  return after;
+}
+
 export function runScopeStop(
   generation: SeatGeneration,
   options: { readonly stop: ScopeStop; onEvent(event: SeatLifecycleEvent): void },
 ): Promise<ScopeStopOutcome> {
+  const { stop } = options;
+  const answer = (outcome: ScopeStopOutcome): ScopeStopOutcome => {
+    options.onEvent(scopeStopEvent(outcome, stop));
+    return outcome;
+  };
+  const threw = (error: unknown): "failed" => {
+    generation.core.deps.logger.warn("stopping a seat's scope threw", {
+      seat: generation.seat,
+      scope: stop.scope,
+      attempt: stop.attempt,
+      error: String(error),
+    });
+    options.onEvent({
+      kind: "scopeStopFailed",
+      reason: `the stop of ${stop.scope} threw, attempt ${stop.attempt}: ${String(error)}`,
+    });
+    return "failed";
+  };
   const leader = liveLeaderOf(generation.core.deps.registry.get(generation.seat)?.state);
-  return invokeScopeStop(generation, options.stop.scope, leader).then(
-    (outcome) => {
-      options.onEvent(scopeStopEvent(outcome, options.stop));
-      return outcome;
-    },
-    (error: unknown): "failed" => {
-      generation.core.deps.logger.warn("stopping a seat's scope threw", {
-        seat: generation.seat,
-        scope: options.stop.scope,
-        attempt: options.stop.attempt,
-        error: String(error),
-      });
-      options.onEvent({
-        kind: "scopeStopFailed",
-        reason: `the stop of ${options.stop.scope} threw, attempt ${options.stop.attempt}: ${String(error)}`,
-      });
-      return "failed";
-    },
-  );
+  // Every answer but one is given in the step the stop settles in. A stop that found no scope while the leader is
+  // entering it has not found the scope gone, for the scope is not made yet: the leader's own end answers it.
+  const settle = async (outcome: ScopeStopOutcome): Promise<ScopeStopOutcome> => {
+    if (outcome !== "gone" || enteringLeaderOf(generation, stop.scope) === undefined) {
+      return answer(outcome);
+    }
+    try {
+      return answer(await stopEnteringLeader(generation, stop.scope));
+    } catch (error) {
+      return threw(error);
+    }
+  };
+  return invokeScopeStop(generation, stop.scope, leader).then(settle, threw);
 }
 
 export function scheduleScopeStop(

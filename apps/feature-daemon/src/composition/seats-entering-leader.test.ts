@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
 import { CAPACITY_RECHECK_MS, holdOne } from "./_seats-capacity.ts";
-import { scopeOf } from "./_seats-fixtures.ts";
+import { KILL_EXIT, scopeOf } from "./_seats-fixtures.ts";
 
 /*
  * A seat whose leader has not been moved into its scope yet, over the real seat service wired as the daemon root wires
@@ -61,5 +61,22 @@ describe("a seat whose leader is still entering its scope", () => {
     await until(() => world.scopes.asked.memberships > asked);
     expect(held.answer()).toBeUndefined();
     expect(world.seats.isAlive(seat.seat)).toBe(true);
+  });
+});
+
+describe("a stop that lands while the seat's leader is still entering its scope", () => {
+  test("finds no scope yet, so it ends the leader itself, and the seat ends once, as killed, when the leader has", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const seat = await world.spawned(spawnRequest("eli-1"));
+    world.scopes.holdLeaderEntering(scopeOf(world, seat));
+    const watched = world.watch(seat.seat);
+    await world.seats.kill(seat.seat);
+    // The seat is not reported stopped until its leader's own end, which the stop brings about.
+    await until(() => exitsHeard(watched).length === 1);
+    expect(world.processOf(seat).hasExited).toBe(true);
+    expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
+    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
+    expect(world.journalKinds().filter((kind) => kind === "episode_terminated")).toHaveLength(1);
+    expect(world.seats.list()).toEqual([]);
   });
 });

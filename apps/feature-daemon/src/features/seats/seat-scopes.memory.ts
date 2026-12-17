@@ -294,7 +294,8 @@ function createSeatScopesMemory(options: {
         failures.stops -= 1;
         return Promise.resolve<ScopeStopOutcome>("failed");
       }
-      if (table.running.delete(scope)) {
+      // A scope whose leader is still entering it is not made yet: systemd has no unit of that name to stop.
+      if (table.leaderless.get(scope) !== "entering" && table.running.delete(scope)) {
         return Promise.resolve<ScopeStopOutcome>("stopped");
       }
       return Promise.resolve<ScopeStopOutcome>("gone");

@@ -27,7 +27,7 @@ const OWN_LEADER = 7100;
 /** The process that started the leader, its parent, and the group it runs in. */
 const LAUNCHER = 7050;
 /** Room enough for one read of a written scope's members. */
-const ROOMY = { processes: 8, waitMs: 5000 } as const;
+const ROOMY = { processes: 8 } as const;
 const LAUNCHER_GROUP = `0::/${SLICE}/user-1000.slice/user@1000.service/app.slice/seatd-holder.service\n`;
 
 async function run(command: readonly string[]): Promise<void> {
@@ -191,8 +191,7 @@ async function startedLeaderOver(
   const containment = { id: OWN_SCOPE, leader: OWN_LEADER };
   return {
     answer: membership.membership(containment, OWN_LEADER),
-    members: membership.members(containment, { processes: ROOMY.processes, until: Date.now() + ROOMY.waitMs })
-      .kind,
+    members: membership.members(containment, ROOMY).kind,
     end: () => run(["rm", "-rf", "--", folder]),
   };
 }
