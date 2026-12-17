@@ -130,3 +130,16 @@ test("endpoint validation uses the configured exact and prefix denylist", () => 
     ).harnesses.profileOf("quill")?.endpointEnvKey,
   ).toBe("QUILL_BASE_URL");
 });
+
+describe("an environment denylist the daemon refuses", () => {
+  test("a value that is no JSON list of strings stops the daemon naming the variable", () => {
+    for (const raw of ["not json", "{}", '["LD_*", 1]']) {
+      expect(() => load(["HOME", "/home/tester"], ["SEATD_ENV_DENYLIST", raw])).toThrow(
+        "SEATD_ENV_DENYLIST must be a JSON array of variable names or prefix* patterns",
+      );
+    }
+    expect(() => load(["HOME", "/home/tester"], ["SEATD_EXEC_POLICY", "strict"])).toThrow(
+      "SEATD_EXEC_POLICY must be any or profiles",
+    );
+  });
+});

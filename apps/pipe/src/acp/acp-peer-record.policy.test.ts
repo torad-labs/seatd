@@ -11,12 +11,18 @@ import { canNamePeerSocket, peerRecordFields } from "./acp-peer-record.policy.ts
  */
 
 const SEAT = "seatd-dev-desktop";
+/** A seat's environment as the daemon sets it, under both names. */
+const SEATED = Object.fromEntries([
+  ["SEATD_SEAT", SEAT],
+  ["TORAD_SEAT", SEAT],
+]);
+const UNSEATED = Object.fromEntries([["HOME", "/home/user"]]);
 const SOCKET = "/run/user/1000/cc-socks/41.sock";
 const NAMED_AT = 1_795_975_081_138;
 
 test.each([
-  ["a session no daemon holds", { mode: undefined, seat: undefined }],
-  ["a seat whose launcher says its daemon routes by the record", { mode: "on", seat: SEAT }],
+  ["a session no daemon holds", { mode: undefined, env: UNSEATED }],
+  ["a seat whose launcher says its daemon routes by the record", { mode: "on", env: SEATED }],
 ] as const)("the record of %s names the socket a peer must find", (_what, given) => {
   expect(canNamePeerSocket(given)).toBe(true);
 });
@@ -24,9 +30,18 @@ test.each([
 test.each([
   // A bridge that only inherited a seat's name from the process that started it lands in this first row too:
   // nothing told it which daemon reads its record, so it says no more than one under a daemon from before the rule.
-  ["a seat whose launcher says nothing", { mode: undefined, seat: SEAT }],
-  ["a seat whose launcher keeps the socket out of the record", { mode: "off", seat: SEAT }],
-  ["a session no daemon holds, kept out of the record by hand", { mode: "off", seat: undefined }],
+  ["a seat whose launcher says nothing", { mode: undefined, env: SEATED }],
+  // The launcher's host-session check counts a seat under its former name alone as a seat, and so does this one.
+  [
+    "a seat named by its former name alone",
+    { mode: undefined, env: Object.fromEntries([["TORAD_SEAT", SEAT]]) },
+  ],
+  [
+    "a seat named by its seatd name alone",
+    { mode: undefined, env: Object.fromEntries([["SEATD_SEAT", SEAT]]) },
+  ],
+  ["a seat whose launcher keeps the socket out of the record", { mode: "off", env: SEATED }],
+  ["a session no daemon holds, kept out of the record by hand", { mode: "off", env: UNSEATED }],
 ] as const)("the record of %s names no socket", (_what, given) => {
   expect(canNamePeerSocket(given)).toBe(false);
 });

@@ -1,0 +1,26 @@
+id: seatd-variable-named-once
+language: TypeScript
+severity: error
+message: A seatd environment variable, or a loader prefix of the seats' denylist, is named in packages/protocol/src/seatd-variables.ts alone. Take its names from SEATD_VARIABLE, and ask packages/protocol/src/seatd-environment.ts which keys are identity, authority or denied.
+note: "Which variables carry a seat's identity, which keys are seatd's authority and which loader variables are denied is one contract every process applies: the daemon's spawn, the pipe launcher and its translators, the CLI's ssh path, the holder and the client. A second spelling of a name, a prefix or a pattern anywhere else is a second copy of that contract, and copies drift: a launcher that strips a prefix the daemon keeps, a reader that knows one name of a variable and not its former one. So a string or a property naming a SEATD_ or TORAD_ variable, or a LD_, DYLD_ or BASH_FUNC_ pattern, is refused outside the one table. Tests and their _ helpers are exempt, since a test states the names it checks on its own. The one other place is packages/host/src/scope-variables.ts: @seatd/host imports no workspace package (dependency-cruiser's host-contracts-have-no-io), so the scope placement variables it reads are named there, and only there."
+files: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts", "scripts/**/*.ts"]
+ignores:
+  - "**/*.test.ts"
+  - "**/*.contract.ts"
+  - "**/_*.ts"
+  - "packages/protocol/src/seatd-variables.ts"
+  - "packages/host/src/scope-variables.ts"
+rule:
+  any:
+    # A name as a whole string, or as a piece a template builds a name from.
+    - kind: string_fragment
+      regex: "^(SEATD|TORAD)_[A-Z0-9_]*$"
+    - kind: string_fragment
+      regex: "^(LD|DYLD|BASH_FUNC)_\\*?$"
+    # A name read or written as a property: env.SEATD_SEAT, { TORAD_SEAT: x }, const { SEATD_ROOT } = env.
+    - kind: property_identifier
+      regex: "^(SEATD|TORAD)_"
+    - kind: shorthand_property_identifier
+      regex: "^(SEATD|TORAD)_"
+    - kind: shorthand_property_identifier_pattern
+      regex: "^(SEATD|TORAD)_"

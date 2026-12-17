@@ -43,4 +43,22 @@ describe("pipe seat environment", () => {
       ]),
     );
   });
+
+  test("withholds the attach client's settings under both names, and keeps what is no variable of seatd's", () => {
+    const callerEnv = Object.fromEntries([
+      ["SEATD_ATTACH_PREFIX", "^A"],
+      ["TORAD_ATTACH_PREFIX", "^B"],
+      ["SEATD_ATTACH_SIZE_FILE", "/tmp/size"],
+      ["TORAD_ATTACH_SIZE_FILE", "/tmp/legacy-size"],
+      ["TORAD_ATTACH_OTHER", "another tool's"],
+      ["TORAD_RUN", "1"],
+    ]);
+    expect(seatEnvOf(callerEnv, PLAN)).toEqual({
+      ...Object.fromEntries([
+        ["TORAD_ATTACH_OTHER", "another tool's"],
+        ["TORAD_RUN", "1"],
+      ]),
+      ...PLAN.env,
+    });
+  });
 });

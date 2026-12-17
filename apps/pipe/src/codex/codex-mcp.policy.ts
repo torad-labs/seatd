@@ -1,15 +1,11 @@
+import { isDenied, isInSeatdNamespace } from "@seatd/protocol/seatd-environment";
+import { DEFAULT_ENV_DENYLIST } from "@seatd/protocol/seatd-variables";
 import type { AcpMcpServer } from "../acp/acp.types.ts";
 
 const SAFE_SERVER_NAME = /^[A-Za-z0-9_-]+$/u;
 const SAFE_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-const STRIPPED_STDIO_PREFIXES: readonly string[] = [
-  "LD_",
-  "DYLD_",
-  "BASH_FUNC_",
-  "SEATD_",
-  "TORAD_",
-  "CODEX_MCP_",
-];
+/** The translator's own slots for a connector's secrets (`CODEX_MCP_ENV_<n>`, `CODEX_MCP_HDR_<n>`). */
+const SLOT_PREFIX = "CODEX_MCP_";
 
 function tomlKey(key: string): string {
   if (SAFE_SERVER_NAME.test(key)) {
@@ -26,7 +22,7 @@ function isStrippedStdioEnv(name: string): boolean {
   if (!SAFE_ENV_NAME.test(name)) {
     return true;
   }
-  return STRIPPED_STDIO_PREFIXES.some((prefix) => name.startsWith(prefix));
+  return isDenied(name, DEFAULT_ENV_DENYLIST) || isInSeatdNamespace(name) || name.startsWith(SLOT_PREFIX);
 }
 
 interface CodexMcpLaunch {
@@ -93,7 +89,8 @@ function encodeStdioMcpServer(
  * Encodes normalized MCP servers into `-c mcp_servers.<name>...` CLI args and child environment variables
  * for `codex app-server`. Connector secrets and settings live in synthetic `CODEX_MCP_ENV_<n>` / `CODEX_MCP_HDR_<n>`
  * slots (`0400` in `/proc/<pid>/environ`, never on `argv` and never overriding `codex app-server`'s own environment),
- * and loader/seatd authority variables (`LD_*`, `DYLD_*`, `SEATD_*`) are stripped.
+ * and a server's loader variables (the seats' default denylist, `LD_*`, `DYLD_*`, `BASH_FUNC_*`), every variable in
+ * seatd's namespace (`SEATD_*`, `TORAD_*`) and the slots' own names are stripped, by the environment contract.
  *
  * Codex hands its own environment to every command the model runs, so each slot is given an empty value there
  * (`shell_environment_policy.set.<slot>=""`). A `set` entry is one key added to the user's own policy: their

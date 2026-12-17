@@ -1,12 +1,6 @@
+import { isIsolatedEnvKey } from "@seatd/protocol/seatd-environment";
 import { SEAT_TERMINAL_NAME } from "#kernel/seat-terminal-env.ts";
 import { isSeatEnvKeyDelivered } from "./spawn-env.policy.ts";
-
-const KEY = /^[a-zA-Z_][a-zA-Z_0-9]*$/u;
-const CONTROL =
-  /^(?:(?:HOME|PWD|OLDPWD|PATH|TMPDIR|TEMP|TMP|TERM|COLORTERM|LANG|PTY_SCOPE_ID|__proto__)$|(?:XDG|DBUS|SSH|GPG|SEATD|TORAD|OPENSHELL|LD|DYLD|BASH_FUNC)_)/u;
-function isIsolatedEnvKey(name: string): boolean {
-  return KEY.test(name) && !CONTROL.test(name);
-}
 
 const BASE_PATH = "/usr/local/bin:/usr/bin:/bin";
 export function buildIsolatedEphemeralEnv(

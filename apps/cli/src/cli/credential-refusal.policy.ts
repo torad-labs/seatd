@@ -1,4 +1,5 @@
 import { CLI_VARIABLE } from "@seatd/client/fleet-root";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { readVariable } from "@seatd/protocol/variable-names";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import type { ParsedCommand } from "./command-line.policy.ts";
@@ -38,8 +39,8 @@ export function credentialRefusal(
   if (
     command.name === "isolate" &&
     (hasNonHostCredential(env) ||
-      ["SEATD_ROLE_TOKEN", "TORAD_ROLE_TOKEN", "SEATD_TOKEN", "TORAD_SEATD_TOKEN"].some(
-        (key) => env[key] !== undefined,
+      [SEATD_VARIABLE.roleToken, SEATD_VARIABLE.daemonToken].some(({ current, former }) =>
+        [current, ...former].some((key) => env[key] !== undefined),
       ))
   ) {
     return REFUSAL.isolate;
