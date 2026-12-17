@@ -158,15 +158,15 @@ function fullNameOf(violation: Violation): string {
 }
 
 /**
- * Every violation over `ops`, once each, after every operation and at the end, with the run's trace; `decide` replaces
- * the Send now table.
+ * Every violation over `ops`, once each, after every operation and at the end, with the run's trace; `sendNowRows`, when
+ * given, are the rows the session decides Send now by.
  */
 async function runModel(
   ops: readonly ModelOp[],
   flags?: Exception["flags"],
-  decide?: AcpSessionDeps["sendNowDecisionOf"],
+  sendNowRows?: AcpSessionDeps["sendNowRows"],
 ): Promise<{ readonly violations: readonly Violation[]; readonly trace: Trace }> {
-  const run = startModelRun(flags, decide);
+  const run = startModelRun(flags, sendNowRows);
   const seen = new Map<string, Violation>();
   const note = (found: readonly Violation[]): void => {
     for (const violation of found) {

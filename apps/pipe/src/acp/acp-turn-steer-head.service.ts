@@ -51,6 +51,18 @@ function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserA
 }
 
 /**
+ * Whether `action` is a steer `agy` refused in the running turn, which is tried again only once a step of that turn
+ * ends or a question in it is answered. One refused in an earlier turn is a message like any other in this one, so it
+ * joins it in its place, and never holds a message sent after it out of a turn that message can join.
+ */
+function isRefusedInThisTurn(
+  state: AcpSessionState,
+  action: Extract<QueuedAction, { readonly kind: "user" }>,
+): boolean {
+  return action.steerOrder !== undefined && action.steerOrder > (state.promptStop?.steersFrom ?? 0);
+}
+
+/**
  * What a queued action means for steering the messages from it on: `steer` it now, `hold` it and everything after
  * it, or `pass` it by (a request that only waits for the turn to end, a message being withdrawn, or one whose
  * hooks have not admitted it yet).
@@ -71,7 +83,7 @@ function steerVerdictOf(
   }
   const isIneligible =
     !isSteerablePriority(action.line) ||
-    (isFreshOnly && action.steerOrder !== undefined) ||
+    (isFreshOnly && isRefusedInThisTurn(state, action)) ||
     state.stoppedMessages?.has(action.uuid) === true;
   if (isIneligible) {
     return "hold";

@@ -68,10 +68,10 @@ function sessionEndOf(
   return { end, session };
 }
 
-/** A session Desktop launched with `flags`; `decide` replaces the Send now table, as its own test does. */
+/** A session Desktop launched with `flags`; `sendNowRows` are the Send now table's, as its own test gives them. */
 function startModelSession(
   flags: LaunchFlags = DEFAULT_FLAGS,
-  decide?: AcpSessionDeps["sendNowDecisionOf"],
+  sendNowRows?: AcpSessionDeps["sendNowRows"],
 ): ModelWorld {
   const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true, isOpenSlow: false };
   const logs: string[] = [];
@@ -99,7 +99,7 @@ function startModelSession(
       retryWaitMs: NEVER_MS,
       cancelTimeoutMs: NEVER_MS,
       mcpCallTimeoutMs: NEVER_MS,
-      sendNowDecisionOf: decide,
+      sendNowRows,
     },
     stdin.iterable,
   );

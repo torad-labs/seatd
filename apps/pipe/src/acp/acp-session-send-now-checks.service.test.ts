@@ -16,6 +16,7 @@ const USER_1: TraceEvent = { kind: "user", uuid: "user-1" };
 const LATER_2: TraceEvent = { kind: "user", uuid: "user-2", priority: "later" };
 const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "user-1" };
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
+const CANCEL: TraceEvent = { kind: "cancel", launch: 0 };
 
 function sendNow(outcome: "applied" | "too_late"): readonly TraceEvent[] {
   const request = wireObject([
@@ -68,6 +69,26 @@ test("a turn whose prompt agy refused at the door owes no stop: no work ran", ()
   expect(subjectsOf(refused)).toEqual([]);
 });
 
+test("a turn that ran a steered message owes the stop, though agy refused its opener at the door", () => {
+  const steered: Trace = [
+    OPENED,
+    USER_1,
+    PROMPT_1,
+    { kind: "prompt_end", prompt: 1, ending: "refused" },
+    { kind: "user", uuid: "user-3" },
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-3" },
+    LATER_2,
+    ...sendNow("applied"),
+    { kind: "prompt_end", prompt: 2, ending: "done" },
+    result("user-1", true),
+    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
+    { kind: "prompt_end", prompt: 3, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+  expect(subjectsOf(steered)).toEqual(["the work it was pressed in was not stopped"]);
+});
+
 test("the stop is owed to the turn, even while agy is opened again to be given that turn's prompt", () => {
   const reopened: Trace = [
     OPENED,
@@ -99,5 +120,46 @@ test("too_late on the message next to run is reported, and on one waiting behind
   expect([subjectsOf(next), subjectsOf(behind)]).toEqual([
     ["it was answered too late while it was the next message to run"],
     [],
+  ]);
+});
+
+test("a message given again after agy refused it is followed: moved by Send now, it may be given next", () => {
+  const regiven: Trace = [
+    OPENED,
+    USER_1,
+    PROMPT_1,
+    LATER_2,
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    { kind: "prompt_end", prompt: 2, ending: "refused" },
+    ...sendNow("applied"),
+    CANCEL,
+    { kind: "prompt_end", prompt: 1, ending: "cancelled" },
+    result("user-1"),
+    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
+    { kind: "prompt_end", prompt: 3, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+  expect(subjectsOf(regiven)).toEqual([]);
+});
+
+test("pressed with no turn open, a message on its way may go first only if its turn is stopped", () => {
+  const first = (isStopped: boolean): Trace => [
+    OPENED,
+    USER_1,
+    LATER_2,
+    ...sendNow("applied"),
+    PROMPT_1,
+    ...[CANCEL].filter(() => isStopped),
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    result("user-1"),
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    { kind: "prompt_end", prompt: 2, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+  expect([subjectsOf(first(true)), subjectsOf(first(false))]).toEqual([
+    [],
+    ["a waiting message went ahead of it"],
   ]);
 });

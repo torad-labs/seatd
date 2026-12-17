@@ -45,9 +45,9 @@ interface ModelRun {
   serial: number;
 }
 
-function startModelRun(flags?: LaunchFlags, decide?: AcpSessionDeps["sendNowDecisionOf"]): ModelRun {
+function startModelRun(flags?: LaunchFlags, sendNowRows?: AcpSessionDeps["sendNowRows"]): ModelRun {
   return {
-    world: startModelSession(flags, decide),
+    world: startModelSession(flags, sendNowRows),
     messages: [],
     controls: [],
     lastAgentId: undefined,

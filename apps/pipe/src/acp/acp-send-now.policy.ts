@@ -1,12 +1,21 @@
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
-import type { SendNowDecision, SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
+import type {
+  SendNowDecision,
+  SendNowPair,
+  SendNowPhase,
+  SendNowPosition,
+  SendNowRows,
+} from "./acp-send-now.types.ts";
 
 /*
  * What Desktop's Send now (`update_queued_message`, priority "now") does on an `agy` session, decided by the phase the
  * session is in and where the named message stands. Every pair has one row (`namingEvery`), so a phase or a position
  * added later does not compile until each of its pairs is decided. `applied` is given only where the message goes
  * next and, while work runs, that work is stopped for it in the turn Send now was pressed in; anywhere that cannot be
- * kept, the answer is `too_late` and nothing moves, so the answer and the effect always agree.
+ * kept, the answer is `too_late` and nothing moves, so the answer and the effect always agree. When the person presses
+ * does not change what it does: a message already on its way to `agy` as they press is stopped as its turn starts, as
+ * the turn running a moment later would be stopped at once. The session decides by these rows unless it is given
+ * others (`sendNowRows`), which only the table's own test does.
  *
  * Phases:
  * - `idle`: no turn runs;
@@ -22,9 +31,9 @@ import type { SendNowDecision, SendNowPhase, SendNowPosition } from "./acp-send-
  * - `behind-sent-mode-then-hooks`: the same, but the change was already sent to `agy`, so it can be in mid-turn and the
  *   hooks then decide while the work still runs;
  * - `hooks-deciding`: it is the next message, and its UserPromptSubmit hooks are deciding whether it may run;
- * - `behind-message`: a message that will run still waits ahead of it, before the barrier it may not pass, or the
- *   runner has taken a message no Stop or withdrawal reached and is opening `agy` or waiting for it, which goes
- *   first;
+ * - `behind-message`: a message that will run still waits ahead of it, before the barrier it may not pass;
+ * - `behind-taken`: nothing waits ahead of it, but the runner has taken a message no Stop or withdrawal reached and is
+ *   opening `agy` or waiting for it, and that message may be past the point where it yields to one sent now;
  * - `blocked`: its hooks refused it, so it never runs;
  * - `taken`: the runner took it for `agy` and waits for `agy` to open or for its mode, and no message sent now waits to
  *   go before it: it is already next, so nothing moves;
@@ -33,22 +42,22 @@ import type { SendNowDecision, SendNowPhase, SendNowPosition } from "./acp-send-
  * Decisions, and Desktop's answer to each:
  * - `next`: it becomes the next message `agy` is given, and nothing runs to be stopped: `applied`;
  * - `next-stop-running`: it becomes next, and the running work is stopped for it at once: `applied`;
- * - `next-stop-when-admitted`: it becomes next, and the running work is stopped once its hooks admit it, if that work
- *   still runs then; work begun later is not stopped (`stopsFor`): `applied`;
+ * - `next-stop-when-admitted`: it becomes next, and the work it was pressed during (the running work, or the message
+ *   the runner had taken) is stopped once its hooks admit it and that work runs, if it has not ended; work begun later
+ *   is not stopped (`stopsFor`): `applied`;
  * - `too-late`: nothing changes: `too_late`.
  * A message held behind a mode change still waiting in the queue, and its hooks, cannot stop the work it was pressed
  * during: the hooks run only once the change is in, which needs that work's end.
  */
 
-type Pair = `${SendNowPhase}:${SendNowPosition}`;
-
-const SEND_NOW_ROWS = namingEvery<Pair, SendNowDecision>()([
+const SEND_NOW_ROWS: SendNowRows = namingEvery<SendNowPair, SendNowDecision>()([
   ["idle:free", "next"],
   ["idle:behind-mode", "next"],
   ["idle:behind-waiting-mode-then-hooks", "next"],
   ["idle:behind-sent-mode-then-hooks", "next"],
   ["idle:hooks-deciding", "next"],
   ["idle:behind-message", "too-late"],
+  ["idle:behind-taken", "next-stop-when-admitted"],
   ["idle:taken", "next"],
   ["idle:blocked", "too-late"],
   ["idle:not-waiting", "too-late"],
@@ -59,14 +68,24 @@ const SEND_NOW_ROWS = namingEvery<Pair, SendNowDecision>()([
   ["busy:behind-sent-mode-then-hooks", "next-stop-when-admitted"],
   ["busy:hooks-deciding", "next-stop-when-admitted"],
   ["busy:behind-message", "too-late"],
+  ["busy:behind-taken", "next-stop-when-admitted"],
   ["busy:taken", "next-stop-running"],
   ["busy:blocked", "too-late"],
   ["busy:not-waiting", "too-late"],
 ]);
-const DECISIONS = readerOf<Pair, SendNowDecision>(SEND_NOW_ROWS);
+const DECISIONS = readerOf<SendNowPair, SendNowDecision>(SEND_NOW_ROWS);
 
-function sendNowDecisionOf(phase: SendNowPhase, position: SendNowPosition): SendNowDecision {
-  return DECISIONS(`${phase}:${position}`);
+/** What Send now does at `position` in `phase`, by `rows`: this table's unless the session was given others. */
+function sendNowDecisionOf(
+  phase: SendNowPhase,
+  position: SendNowPosition,
+  rows: SendNowRows = SEND_NOW_ROWS,
+): SendNowDecision {
+  let decide = DECISIONS;
+  if (rows !== SEND_NOW_ROWS) {
+    decide = readerOf<SendNowPair, SendNowDecision>(rows);
+  }
+  return decide(`${phase}:${position}`);
 }
 
 export { SEND_NOW_ROWS, sendNowDecisionOf };

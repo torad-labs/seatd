@@ -4,17 +4,16 @@ import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
 import { namingEvery } from "./acp-every-name.policy.ts";
-import { SEND_NOW_ROWS, sendNowDecisionOf } from "./acp-send-now.policy.ts";
-import type { SendNowDecide, SendNowDecision, SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
+import { SEND_NOW_ROWS } from "./acp-send-now.policy.ts";
+import type { SendNowDecision, SendNowPair, SendNowRows } from "./acp-send-now.types.ts";
 
 /*
- * Each row of the Send now table (`acp-send-now.policy.ts`) is held when, with that row's decision replaced by any
- * other, a named sequence fails: a Send now ordering (`_acp-send-now-orderings.ts`) shows another answer or order, or a
- * named regression breaks an invariant. A row no sequence can tell from a wrong one is listed with why it is not held,
+ * Each row of the Send now table (`acp-send-now.policy.ts`) is held when, given to the session with that row's decision
+ * replaced by any other that acts otherwise, a named sequence fails: a Send now ordering (`_acp-send-now-orderings.ts`)
+ * shows another answer or order, or a named regression breaks an invariant. A row no sequence can tell from a wrong one is listed with why it is not held,
  * so the list says what the generated model and the named sequences do not yet reach.
  */
 
-type Pair = `${SendNowPhase}:${SendNowPosition}`;
 type Holding = { readonly isHeld: true } | { readonly isHeld: false; readonly why: string };
 
 const HELD: Holding = { isHeld: true };
@@ -33,8 +32,8 @@ const ALL_DECISIONS: readonly SendNowDecision[] = [
   "too-late",
 ];
 
-const HOLDING = new Map<Pair, Holding>(
-  namingEvery<Pair, Holding>()([
+const HOLDING = new Map<SendNowPair, Holding>(
+  namingEvery<SendNowPair, Holding>()([
     ["idle:free", HELD],
     [
       "idle:behind-mode",
@@ -48,15 +47,8 @@ const HOLDING = new Map<Pair, Holding>(
     ["idle:behind-waiting-mode-then-hooks", NO_HOOKS],
     ["idle:behind-sent-mode-then-hooks", NO_HOOKS],
     ["idle:hooks-deciding", NO_HOOKS],
-    [
-      "idle:behind-message",
-      {
-        isHeld: false,
-        why:
-          "too_late here is kept because the message the runner took may be past the point where it yields; moving " +
-          "past one that still yields is no failure, and no sequence yet reaches one past that point",
-      },
-    ],
+    ["idle:behind-message", HELD],
+    ["idle:behind-taken", HELD],
     ["idle:taken", HELD],
     ["idle:blocked", NO_HOOKS],
     ["idle:not-waiting", DECIDES_NOTHING],
@@ -66,6 +58,13 @@ const HOLDING = new Map<Pair, Holding>(
     ["busy:behind-sent-mode-then-hooks", NO_HOOKS],
     ["busy:hooks-deciding", NO_HOOKS],
     ["busy:behind-message", HELD],
+    [
+      "busy:behind-taken",
+      {
+        isHeld: false,
+        why: "no sequence has the runner take a message while a turn is in progress (a prompt agy holds, a turn it began)",
+      },
+    ],
     [
       "busy:taken",
       {
@@ -78,19 +77,19 @@ const HOLDING = new Map<Pair, Holding>(
   ]),
 );
 
-/** The table with `pair` decided `wrong`, every other row as written. */
-function tableWith(pair: Pair, wrong: SendNowDecision): SendNowDecide {
-  return (phase: SendNowPhase, position: SendNowPosition): SendNowDecision => {
-    if (`${phase}:${position}` === pair) {
-      return wrong;
+/** A copy of the table with `pair` decided `wrong`, every other row as written. */
+function tableWith(pair: SendNowPair, wrong: SendNowDecision): SendNowRows {
+  return SEND_NOW_ROWS.map(([named, decision]): readonly [SendNowPair, SendNowDecision] => {
+    if (named === pair) {
+      return [named, wrong];
     }
-    return sendNowDecisionOf(phase, position);
-  };
+    return [named, decision];
+  });
 }
 
 interface Witness {
   readonly name: string;
-  fails(decide: SendNowDecide): Promise<boolean>;
+  fails(rows: SendNowRows): Promise<boolean>;
 }
 
 /** The named sequences, Send now's orderings first, as they fail or hold under a table. */
@@ -98,8 +97,8 @@ const WITNESSES: readonly Witness[] = [
   ...SEND_NOW_ORDERINGS.map(
     (ordering): Witness => ({
       name: ordering.name,
-      fails: async (decide: SendNowDecide): Promise<boolean> => {
-        const { trace } = await runModel(ordering.ops, SEND_NOW_ORDERING_FLAGS, decide);
+      fails: async (rows: SendNowRows): Promise<boolean> => {
+        const { trace } = await runModel(ordering.ops, SEND_NOW_ORDERING_FLAGS, rows);
         return !Bun.deepEquals(ordering.seen(trace), ordering.expected);
       },
     }),
@@ -107,31 +106,35 @@ const WITNESSES: readonly Witness[] = [
   ...[...SEND_NOW_REGRESSIONS, ...REGRESSIONS].map(
     (regression): Witness => ({
       name: regression.name,
-      fails: async (decide: SendNowDecide): Promise<boolean> =>
-        unexcused(await runModel(regression.ops, regression.flags, decide)).length > 0,
+      fails: async (rows: SendNowRows): Promise<boolean> =>
+        unexcused(await runModel(regression.ops, regression.flags, rows)).length > 0,
     }),
   ),
 ];
 
-/** The first named sequence from `at` on that fails under `decide`, or none; one at a time, as each owns a session. */
-async function firstFailing(decide: SendNowDecide, at = 0): Promise<string | undefined> {
+/** The first named sequence from `at` on that fails under `rows`, or none; one at a time, as each owns a session. */
+async function firstFailing(rows: SendNowRows, at = 0): Promise<string | undefined> {
   const witness = WITNESSES[at];
   if (witness === undefined) {
     return undefined;
   }
-  if (await witness.fails(decide)) {
+  if (await witness.fails(rows)) {
     return witness.name;
   }
-  return firstFailing(decide, at + 1);
+  return firstFailing(rows, at + 1);
 }
 
 /**
- * The decisions that do otherwise than `right` for `pair`. With no work in progress there is nothing to stop, so the
- * three that move the message do the same, and only `too-late` against them is a wrong decision.
+ * The decisions that act otherwise than `right` for `pair`. With no work in progress a stop now stops nothing, so
+ * `next-stop-running` acts as `next`; so does `next-stop-when-admitted`, except behind a message the runner took,
+ * whose turn it stops as it starts.
  */
-function wrongDecisionsOf(pair: Pair, right: SendNowDecision): readonly SendNowDecision[] {
+function wrongDecisionsOf(pair: SendNowPair, right: SendNowDecision): readonly SendNowDecision[] {
   if (pair.startsWith("busy:")) {
     return ALL_DECISIONS.filter((wrong) => wrong !== right);
+  }
+  if (pair === "idle:behind-taken") {
+    return ["next", "too-late"];
   }
   if (right === "too-late") {
     return ["next"];

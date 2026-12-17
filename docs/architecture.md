@@ -230,17 +230,21 @@ Stop reads too: Desktop's turn, one `agy` began itself, a prompt it still holds,
 to `agy` until Desktop has its result, also while `agy` is opened again to be given a lost turn's
 prompt. The ast-grep rule `turn-in-progress-from-one-place` refuses a second one. The message
 stands free, behind a mode change, behind a mode change and then its UserPromptSubmit hooks (that
-change still queued, or already sent to `agy`), with its hooks deciding, behind a message, taken
-by the runner for `agy`, blocked by its hooks, or not waiting (given, stopped, withdrawn, not the
-person's, or unknown). It
-is answered `applied` only when it becomes the next message `agy` is given, ahead of the messages
-waiting before it but never past a mode change it waits for; during a turn, the turn is stopped for
-it at once, or, while hooks still decide (its own, or those that run once a mode change already
-sent is in), once they admit it and only if that same work still runs. A message the runner has
-taken for `agy` goes first unless a Stop or a withdrawal reached it; Send now on that message itself
-is `applied` and moves nothing, unless a message sent now waits to go before it. A message that would still
-follow another message, that waits on a mode change still queued behind the running work and then
-on its hooks, or that is not waiting is answered `too_late`, keeps its place and stops nothing.
+change still queued, or already sent to `agy`), with its hooks deciding, behind a message, behind
+the message the runner has taken for `agy`, itself taken, blocked by its hooks, or not waiting
+(given, stopped, withdrawn, not the person's, or unknown). It is answered `applied` only when it
+becomes the next message `agy` is given, ahead of the messages waiting before it but never past a
+mode change it waits for; during a turn, the turn is stopped for it at once, or, while hooks still
+decide (its own, or those that run once a mode change already sent is in), once they admit it and
+only if that same work still runs. When the person presses does not change what Send now does: a
+message the runner has taken, no Stop or withdrawal having reached it, yields to the one sent now if
+it can, and its turn is stopped as it starts if it cannot, as the turn running a moment later would
+be stopped at once. Send now on the taken message itself is `applied` and moves nothing, unless it
+yields to a message sent now. A message that would still follow another message, that waits on a
+mode change still queued behind the running work and then on its hooks, or that is not waiting is
+answered `too_late`, keeps its place and stops nothing. A steer `agy` refused goes back in the
+queue in the order sent; one refused in an earlier turn joins the running turn as any message
+does, so it never holds a message typed after it out of a turn that message can join.
 
 Desktop offers a request that sits behind a feature only to a program whose initialize answer or
 `system/init` lists that feature in `capabilities`, and it keeps every feature a session's process

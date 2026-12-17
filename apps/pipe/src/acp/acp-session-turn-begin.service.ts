@@ -1,13 +1,32 @@
 import type { AcpAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { markWaitingEnqueued } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
+import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { writeTurnSessionState } from "./acp-session-turn-finish.service.ts";
 import { beginSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts";
 
 /* The start of a person's or a peer's turn, once `agy` has been given its prompt. */
+
+/**
+ * Whether a message sent now while message `uuid` was on its way to `agy` owes its turn a stop as it starts: one
+ * Send now moved ahead of it (`stopsFor`), admitted and still waiting. One already given went first, and owes nothing.
+ */
+function isStopOwedAtStart(state: AcpSessionState, uuid: string): boolean {
+  const work = state.dispatching?.entry;
+  if (work?.uuid !== uuid) {
+    return false;
+  }
+  return state.queuedActions.some(
+    (action) =>
+      action.kind === "user" &&
+      action.stopsFor?.work === work &&
+      !isHeldByHooks(state.hookState, action.line),
+  );
+}
 
 function beginPromptTurn(
   state: AcpSessionState,
@@ -28,6 +47,9 @@ function beginPromptTurn(
     live.drawer.showCompacting();
   }
   beginSteerableTurn(state, prompt.answered, prompt.uuid);
+  if (!prompt.isResent && isStopOwedAtStart(state, prompt.uuid)) {
+    interruptAcpTurn(state);
+  }
   markWaitingEnqueued(state, live);
   steerQueuedUser(state, { isFreshOnly: true });
   // Save the prompt's place now; output appended after this cursor can still appear in a later delta.

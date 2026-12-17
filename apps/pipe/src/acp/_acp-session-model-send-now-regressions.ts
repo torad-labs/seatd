@@ -8,6 +8,9 @@ const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
 /** `agy` holds its opens and changes of settings until delivered, and the person presses Stop. */
 const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
 const STOP: ModelOp = { kind: "interrupt" };
+const USER: ModelOp = { kind: "user" };
+/** A message sent "later", which waits unsteered for the running turn's end. */
+const LATER: ModelOp = { kind: "user", priority: "later" };
 const DELIVER: ModelOp = { kind: "deliver" };
 const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
 
@@ -21,7 +24,10 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * before that change, which `agy` then lost and the session told Desktop was stopped instead of giving it again. The
  * sixth: Send now moved a message past one sent before a mode change it waited for. The seventh: Send now read no turn
  * in progress while `agy` was opened again to be given a lost turn's prompt, which a Stop counts, and answered
- * `applied` while stopping nothing.
+ * `applied` while stopping nothing. The eighth (hosted seeds -619005974 and -115357261): a steer `agy` refused after
+ * Send now stopped its turn went back in the queue and held a message typed during the next turn out of it, until
+ * the refused one had a turn of its own. The ninth (seed -1727828004): Send now on that refused steer was right, and
+ * the checker, which took the message as given at its first try, said a waiting message went ahead of it.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -122,6 +128,24 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       DELIVER,
       END_TURN,
       END_TURN,
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "a steer agy refused after Send now stopped its turn joins the next turn, and holds no message out of it",
+    ops: [USER, USER, LATER, { kind: "send_now", pick: 0 }, { kind: "finish", end: "failed" }, USER],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "Send now on a steer agy refused, waiting to be given again, moves it ahead of the messages after it",
+    ops: [
+      LATER,
+      USER,
+      LATER,
+      { kind: "send_now", pick: 0 },
+      USER,
+      { kind: "finish", end: "failed" },
+      { kind: "send_now", pick: 299_449_350 },
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },

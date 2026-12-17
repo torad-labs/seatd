@@ -24,13 +24,16 @@ const CASES: readonly SourceLine[] = [
   { code: "go(s.isTurnRunning || isPromptHeld(s));", reports: 1 },
   { code: 'go(s.isTurnRunning || s.d?.phase === "given");', reports: 1 },
   { code: "go(s.isTurnRunning || ok || isPromptHeld(s));", reports: 1 },
+  { code: "const running = s.isTurnRunning;", reports: 1 },
+  { code: "const queued = { isQueued: s.isTurnRunning };" },
 ];
 
-const COVERED = ["apps/pipe/src/acp/sample-cases.service.ts", "apps/pipe/src/codex/sample-cases.service.ts"];
+const COVERED = ["apps/pipe/src/acp/sample-cases.service.ts"];
 const LEFT = [
   "apps/pipe/src/acp/acp-turn-progress.service.ts",
   "apps/pipe/src/acp/sample-cases.service.test.ts",
   "apps/pipe/src/acp/_sample-cases.ts",
+  "apps/pipe/src/codex/sample-cases.service.ts",
   "apps/cli/src/sample-cases.service.ts",
 ];
 

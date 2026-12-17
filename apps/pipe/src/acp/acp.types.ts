@@ -4,7 +4,7 @@ import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
 import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";
 import type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest } from "./acp-sdk-bridge.types.ts";
-import type { SendNowDecide } from "./acp-send-now.types.ts";
+import type { SendNowRows } from "./acp-send-now.types.ts";
 import type { AcpSessionEdges, ConnectionLaunches } from "./acp-session-deps.types.ts";
 import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 import type { SubagentWatchPort } from "./acp-subagent.types.ts";
@@ -252,10 +252,10 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly canSteerTurns?: boolean | undefined;
   readonly yieldedIdleMs?: number | undefined;
   /**
-   * The Send now table (`acp-send-now.policy.ts`) when unset, as in production. The table's own test sets a wrong
-   * decision for one row at a time and shows a named sequence or the session model then fails.
+   * The rows Send now is decided by (`acp-send-now.policy.ts`); its one table, `SEND_NOW_ROWS`, when unset. The table's
+   * own test gives a copy with one row changed, decided by the same code.
    */
-  readonly sendNowDecisionOf?: SendNowDecide | undefined;
+  readonly sendNowRows?: SendNowRows | undefined;
 }
 
 export type { McpRegistration } from "./acp-delivery.types.ts";
