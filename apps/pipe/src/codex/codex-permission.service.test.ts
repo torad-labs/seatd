@@ -1,15 +1,10 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  type FakeAgy,
-  findControlReply,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpConnection, JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -43,7 +38,7 @@ const USER_CONFIG: JsonRecord = JSON.parse(
 );
 
 function fakeCodex(isTurnHeld: boolean): FakeAgy {
-  return createFakeAgy((method, _params, self) => {
+  return createFakeCodex((method, _params, self) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }

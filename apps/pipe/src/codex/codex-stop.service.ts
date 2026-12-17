@@ -2,8 +2,8 @@ import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { resultFrame } from "../acp/acp-frames.policy.ts";
 import type { CodexState } from "./codex.types.ts";
+import { stopRunningTurn } from "./codex-interrupt.service.ts";
 import { codexPhaseOf } from "./codex-send-now.service.ts";
-import { interruptCodexTurn } from "./codex-session-controls.service.ts";
 import {
   type StopDecision,
   stopDecisionOf,
@@ -42,7 +42,7 @@ function endBeforeTurn(state: CodexState): void {
 
 const STOP_EFFECTS = readerOf<StopDecision, (state: CodexState) => void>(
   namingEvery<StopDecision, (state: CodexState) => void>()([
-    ["stop-running", interruptCodexTurn],
+    ["stop-running", stopRunningTurn],
     ["end-before-turn", endBeforeTurn],
     ["nothing-running", (): void => undefined],
   ]),

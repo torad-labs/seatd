@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, type FakeAgy } from "../acp/_acp-fake.ts";
+import type { FakeAgy } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer } from "../acp/acp.types.ts";
 import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 
 /*
  * Nothing a Codex that the session let go of sent reaches the Codex that replaced it. The first Codex is lost while
@@ -17,7 +18,7 @@ const GHOST_APPROVAL_ID = 77;
 
 /** The first Codex: on `turn/start` it reports a compaction, an approval request and text, then is gone. */
 function codexLostMidTurn(): FakeAgy {
-  return createFakeAgy((method, _params, self): AcpAnswer => {
+  return createFakeCodex((method, _params, self): AcpAnswer => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-a" } } };
     }
@@ -49,7 +50,7 @@ function codexLostMidTurn(): FakeAgy {
 
 /** The Codex that replaces it: its turn runs until the test ends it. */
 function codexReplacement(): FakeAgy {
-  return createFakeAgy((method): AcpAnswer => {
+  return createFakeCodex((method): AcpAnswer => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-b" } } };
     }
@@ -97,7 +98,7 @@ test("nothing a lost Codex sent reaches the Codex that replaced it, nor Desktop"
 
 test("a request Codex sends while it is still starting is refused as one from a starting Codex", async () => {
   const startupRequestId = 5;
-  const starting = createFakeAgy(async (method, _params, self): Promise<AcpAnswer> => {
+  const starting = createFakeCodex(async (method, _params, self): Promise<AcpAnswer> => {
     if (method === "thread/start") {
       self.emit({
         jsonrpc: "2.0",

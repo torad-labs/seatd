@@ -1,6 +1,5 @@
 import {
   controlLine,
-  createFakeAgy,
   createLineStream,
   type FakeAgy,
   findControlReply,
@@ -10,6 +9,7 @@ import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -100,7 +100,7 @@ function completion(turnId: string, status: string): JsonRecord {
 /** Codex's app-server: each turn runs until `turn/interrupt` stops it or the test ends it. */
 function fakeCodex(given: string[], ended: Set<string>, edges: Edges): FakeAgy {
   let turns = 0;
-  return createFakeAgy(async (method, params, self) => {
+  return createFakeCodex(async (method, params, self) => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
     }

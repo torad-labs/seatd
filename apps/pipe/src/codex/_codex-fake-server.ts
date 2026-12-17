@@ -1,0 +1,99 @@
+import { createFakeAgy, type FakeAgy } from "../acp/_acp-fake.ts";
+import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
+import { recordField, stringField } from "../acp/acp-json.policy.ts";
+
+/*
+ * Codex's app-server at the test edge, with the turn lifecycle codex-cli 0.170.0 has: a turn `turn/start` names is not
+ * running until Codex says `turn/started`, which it sends after its answer (130-260 ms on a thread's first turn, a few
+ * ms on later ones), and before anything else it says of that turn. Until then, and once the turn has completed,
+ * `turn/interrupt` for it is refused as Codex refuses it. The test's own responder answers every other request, and a
+ * test can hold `turn/started` back and send it when it chooses.
+ */
+
+/** Codex 0.170.0's refusal of `turn/interrupt` for a turn it is not running. */
+const NO_ACTIVE_TURN = { code: -32_600, message: "no active turn to interrupt" } as const;
+
+interface FakeCodex extends FakeAgy {
+  /** Sends `turn/started` for `turnId` now, unless it already started or ended. */
+  startTurn(turnId: string): void;
+  /** Whether Codex has said `turn/started` for `turnId`. */
+  hasStarted(turnId: string): boolean;
+}
+
+type Responder = (method: string, params: JsonRecord, codex: FakeCodex) => Promise<AcpAnswer> | AcpAnswer;
+
+interface FakeCodexOptions {
+  /** `turn/started` is sent only when the test calls `startTurn`; a turn the test ends first never started. */
+  readonly isTurnStartedHeld?: boolean;
+}
+
+/** The turn a notice speaks of, by its `turnId` or its `turn`'s id. */
+function turnNamedBy(message: JsonRecord): string | undefined {
+  const params = recordField(message, "params");
+  return stringField(params, "turnId") ?? stringField(recordField(params, "turn"), "id");
+}
+
+function createFakeCodex(respond: Responder, options?: FakeCodexOptions): FakeCodex {
+  const named = new Map<string, string>();
+  const running = new Set<string>();
+  const over = new Set<string>();
+  let codex: FakeCodex | undefined;
+  const nameTurn = (turnId: string | undefined, threadId: string): void => {
+    if (turnId === undefined) {
+      return;
+    }
+    named.set(turnId, threadId);
+    if (options?.isTurnStartedHeld !== true) {
+      // After the answer has reached the session, as Codex's own `turn/started` comes.
+      setTimeout(() => codex?.startTurn(turnId), 0);
+    }
+  };
+  const agy = createFakeAgy(async (method, params): Promise<AcpAnswer> => {
+    const turnId = stringField(params, "turnId") ?? "";
+    if (method === "turn/interrupt" && !running.has(turnId)) {
+      return { kind: "refused", ...NO_ACTIVE_TURN };
+    }
+    if (codex === undefined) {
+      return { kind: "ended" };
+    }
+    const answer = await respond(method, params, codex);
+    if (method === "turn/start" && answer.kind === "result") {
+      nameTurn(stringField(recordField(answer.result, "turn"), "id"), stringField(params, "threadId") ?? "");
+    }
+    return answer;
+  });
+  const startTurn = (turnId: string, threadId?: string): void => {
+    if (running.has(turnId) || over.has(turnId)) {
+      return;
+    }
+    running.add(turnId);
+    agy.emit({
+      jsonrpc: "2.0",
+      method: "turn/started",
+      params: {
+        threadId: named.get(turnId) ?? threadId ?? "",
+        turn: { id: turnId, status: "inProgress", items: [] },
+      },
+    });
+  };
+  const emit = (message: JsonRecord): void => {
+    const turnId = turnNamedBy(message);
+    if (turnId !== undefined && message.method !== "turn/started" && options?.isTurnStartedHeld !== true) {
+      startTurn(turnId, stringField(recordField(message, "params"), "threadId"));
+    }
+    if (turnId !== undefined && message.method === "turn/started") {
+      running.add(turnId);
+    }
+    if (turnId !== undefined && message.method === "turn/completed") {
+      running.delete(turnId);
+      over.add(turnId);
+    }
+    agy.emit(message);
+  };
+  const hasStarted = (turnId: string): boolean => running.has(turnId) || over.has(turnId);
+  codex = { ...agy, emit, startTurn, hasStarted };
+  return codex;
+}
+
+export type { FakeCodex };
+export { createFakeCodex, NO_ACTIVE_TURN };

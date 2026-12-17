@@ -6,19 +6,14 @@ import {
   REQUIRED_INIT_CAPABILITIES,
   type RunnerTierSets,
 } from "../acp/_acp-conformance-tiers.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  type FakeAgy,
-  findControlReply,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { DESKTOP_REQUEST_NAMES } from "../acp/acp-desktop-request-names.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { parseProtocolContract } from "../pipe/pipe-protocol-corpus.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { CODEX_DECISION_ROWS } from "./codex-request-decisions.policy.ts";
@@ -79,7 +74,7 @@ const NOTHING_TO_DO_ON_CODEX: readonly string[] = CODEX_DECISION_ROWS.filter(
 
 function createConformanceCodex(turnGate?: Promise<void>): FakeAgy {
   let turnCount = 0;
-  return createFakeAgy(async (method, _params, self): Promise<AcpAnswer> => {
+  return createFakeCodex(async (method, _params, self): Promise<AcpAnswer> => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
     }
