@@ -7,6 +7,7 @@ import {
   recordField,
   stringField,
 } from "../acp/acp-json.policy.ts";
+import { isBoundary } from "../acp/acp-transcript-compaction-repair.policy.ts";
 import type { CodexCompactionLog, CodexCompactionSource } from "./codex-compaction.types.ts";
 
 /*
@@ -149,7 +150,7 @@ function transcriptCompactionOf(jsonl: string | undefined): CodexCompactionSourc
   for (const rawLine of (jsonl ?? "").split("\n")) {
     const record = parseJsonRecordLine(rawLine) ?? {};
     const kind = stringField(record, "type");
-    if (stringField(record, "subtype") === "compact_boundary") {
+    if (isBoundary(record)) {
       userMessages = [];
       lastReply = undefined;
     } else if (kind === "user") {
