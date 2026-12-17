@@ -39,7 +39,8 @@ interface QuietRun {
   /**
    * Whether the transcript wrote a person's reply in its own words, ACP having said none of it, and nothing has come
    * since that ends what ACP owes of it. Such a reply is the one copy the translator awaits, and new words said meanwhile
-   * could be that copy's start: no capture shows ACP behind its transcript, so the model says none then.
+   * could be that copy's start, as a thought could be the ended turn's: no capture shows ACP behind its transcript, so
+   * the model says and thinks none then. What the translator does with them is `acp-wakeup-owed-copy.service.test.ts`.
    */
   isReplyOwed: boolean;
   /**

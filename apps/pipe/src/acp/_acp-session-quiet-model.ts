@@ -14,7 +14,7 @@ import {
 import { exceptionFor } from "./_acp-session-quiet-drains.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
 import { isAcpCallOpen, isStopAwaited } from "./_acp-session-quiet-owed.ts";
-import { isOwnTurnOpen, isTextOp, noteOwnTurn, type OwnTurn } from "./_acp-session-quiet-own.ts";
+import { isOwnTurnOpen, isTextOp, isThoughtOp, noteOwnTurn, type OwnTurn } from "./_acp-session-quiet-own.ts";
 import { noteReached } from "./_acp-session-quiet-reached.ts";
 import {
   echoReply,
@@ -205,9 +205,11 @@ async function applyQuietOp(quiet: QuietState, op: QuietOp, at: number): Promise
   if (op.kind === "quiet") {
     await passQuietly(quiet, at);
   } else {
-    quiet.isAfterReply = (quiet.isAfterReply && AFTER_A_REPLY.has(op.kind)) || op.kind === "reply";
-    noteOwnTurn(quiet, op);
-    if (!(quiet.isReplyOwed && isTextOp(op))) {
+    // While ACP owes a reply's copy, `agy` says no words and thinks no thoughts: either could be that copy or the
+    // ended turn's, which `agy`'s answer to the prompt it holds closes (`isReplyOwed`).
+    if (!(quiet.isReplyOwed && (isTextOp(op) || isThoughtOp(op)))) {
+      quiet.isAfterReply = (quiet.isAfterReply && AFTER_A_REPLY.has(op.kind)) || op.kind === "reply";
+      noteOwnTurn(quiet, op);
       applySessionOp(quiet, op);
     }
     await settle(quiet.run.world);

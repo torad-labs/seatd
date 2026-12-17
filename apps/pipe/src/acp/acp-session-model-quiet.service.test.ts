@@ -13,7 +13,6 @@ import {
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
   A_THOUGHT_AFTER_A_DRAWN_REPLY,
   A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
-  A_THOUGHT_THEN_THE_HELD_PROMPT_ANSWERED,
   A_THOUGHT_WITH_NO_PROMPT_HELD,
   AN_EXIT_WITH_A_CARD_OPEN,
   AN_UNRECORDED_CALL_AFTER_THE_REPLY,
@@ -118,7 +117,6 @@ test.each([
     "a person's reply the transcript wrote first, which ACP sends whole after the turn",
     A_REPLY_ACP_SENDS_AFTER_ITS_TURN,
   ],
-  ["a thought of agy's own, then its answer to the prompt it held", A_THOUGHT_THEN_THE_HELD_PROMPT_ANSWERED],
   ["a call of agy's own, then its answer to the prompt it held", A_CALL_THEN_THE_HELD_PROMPT_ANSWERED],
   [
     "a thought after a reply ACP streamed whole, then agy's answer to the prompt it held",

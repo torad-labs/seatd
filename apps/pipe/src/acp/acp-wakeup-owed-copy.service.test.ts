@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { replied, resultsOf, type TranscriptLines, written } from "./_acp-background-turn-scene.ts";
 import { closeTurn, openTurn, quiet, settled } from "./_acp-background-turn-world.ts";
 import { controlLine, updateEnvelope } from "./_acp-fake.ts";
-import { promptCalls, queueFollowUp, type SteerWorld, sessionStates } from "./_acp-steer-scene.ts";
+import { promptCalls, queueFollowUp, type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 
@@ -169,11 +169,12 @@ test("while ACP owes a reply's end, it sends that end's first words and the pers
   }
 });
 
-test("a turn's words past its recorded reply are all a later step is read against: the reply's words, recorded again in a step of agy's own, are drawn again", async () => {
+test("ACP streams more than the reply the transcript then records: only what it streamed past the reply is what a later step is read against, so the reply's words recorded again in a step of agy's own are drawn again", async () => {
   const { world, lines } = await openTurn();
   try {
-    written(world, lines.reply(STREAMED));
     world.agy.emit(said(" Also checked."));
+    await waitUntil(() => wasDrawn(world, " Also checked."), "the words past the reply drawn");
+    written(world, lines.reply(STREAMED));
     await quiet(world);
     await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's reply");
     await answerHeld(world, "end_turn");

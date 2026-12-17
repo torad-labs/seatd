@@ -127,20 +127,10 @@ const A_THOUGHT_AFTER_A_DRAWN_REPLY: readonly QuietOp[] = [
 ];
 
 /**
- * A person's turn ended at its reply while `agy` holds the prompt; `agy` then thinks, and answers the prompt: the
- * thought opened a turn of `agy`'s own, which that answer ends, as ACP sends a prompt's lines before its answer.
+ * A person's turn ended at its reply while `agy` holds the prompt, ACP owing the reply's copy; `agy` then runs a call
+ * and answers the prompt: the call opened a turn of `agy`'s own, which that answer ends, as ACP sends a prompt's lines
+ * before its answer.
  */
-const A_THOUGHT_THEN_THE_HELD_PROMPT_ANSWERED: readonly QuietOp[] = [
-  { kind: "user" },
-  { kind: "read" },
-  { kind: "reply" },
-  { kind: "quiet" },
-  { kind: "update", update: "agent_thought_chunk" },
-  { kind: "finish", end: "end_turn" },
-  { kind: "quiet" },
-];
-
-/** As above, with a call `agy` runs and finishes instead of a thought. */
 const A_CALL_THEN_THE_HELD_PROMPT_ANSWERED: readonly QuietOp[] = [
   { kind: "user" },
   { kind: "read" },
@@ -152,7 +142,7 @@ const A_CALL_THEN_THE_HELD_PROMPT_ANSWERED: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
-/** As above, after a reply ACP streamed whole, so nothing is owed: the thought is drawn, and the answer ends it. */
+/** A thought after a reply ACP streamed whole, so nothing is owed: it opens a turn of `agy`'s own the answer ends. */
 const A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER: readonly QuietOp[] = [
   { kind: "user" },
   { kind: "read" },
@@ -304,7 +294,6 @@ export {
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
   A_THOUGHT_AFTER_A_DRAWN_REPLY,
   A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
-  A_THOUGHT_THEN_THE_HELD_PROMPT_ANSWERED,
   A_THOUGHT_WITH_NO_PROMPT_HELD,
   AN_EXIT_WITH_A_CARD_OPEN,
   AN_UNRECORDED_CALL_AFTER_THE_REPLY,

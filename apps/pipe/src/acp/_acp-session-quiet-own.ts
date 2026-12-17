@@ -45,6 +45,11 @@ function isTextOp(op: QuietOp): boolean {
   return op.kind === "say" || (op.kind === "update" && op.update === "agent_message_chunk");
 }
 
+/** Whether `op` has `agy` think. */
+function isThoughtOp(op: QuietOp): boolean {
+  return op.kind === "update" && op.update === "agent_thought_chunk";
+}
+
 function isOwnTurnLine(op: QuietOp): boolean {
   return op.kind === "say" || (op.kind === "update" && OWN_TURN_UPDATES.has(op.update));
 }
@@ -89,4 +94,4 @@ function noteOwnWords(quiet: OwnTurn, op: QuietOp, isOwnText: boolean): void {
 }
 
 export type { OwnTurn };
-export { isOwnTurnOpen, isTextOp, noteOwnTurn };
+export { isOwnTurnOpen, isTextOp, isThoughtOp, noteOwnTurn };
