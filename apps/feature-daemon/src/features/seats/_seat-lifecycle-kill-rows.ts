@@ -141,26 +141,26 @@ export const killRows: readonly Row[] = [
     ],
   },
   {
-    name: "killing, its lost holder's leader's life ended, the stop answered gone: stamp faultTruncated with the holder's cause, publish the unobserved exit, its scope unproven empty",
+    name: "killing, its lost holder's leader's life ended, the stop answered gone: stamp faultTruncated with the holder's cause, publish the proven unseen exit, as no unit and no leader is left",
     from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true }),
     event: { kind: "leaderVanished", cause: HOLDER_ENDED_CAUSE, isLifeEnded: true },
-    to: { kind: "settled", seat: SEAT, exit: UNOBSERVED_EXIT },
+    to: { kind: "settled", seat: SEAT, exit: PROVEN_UNSEEN_EXIT },
     effects: [
       { kind: "stampEpisode", reason: "faultTruncated", cause: HOLDER_ENDED_CAUSE },
-      { kind: "publishExit", exit: UNOBSERVED_EXIT },
+      { kind: "publishExit", exit: PROVEN_UNSEEN_EXIT },
       { kind: "closeScreen" },
     ],
   },
   {
     name: "killing, its lost holder's leader's life ended after a stop emptied the scope: settled with its killed stamp, publish the proven unseen exit",
-    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true, isScopeEmptied: true }),
+    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
     event: { kind: "leaderVanished", cause: HOLDER_ENDED_CAUSE, isLifeEnded: true },
     to: { kind: "settled", seat: SEAT, exit: PROVEN_UNSEEN_EXIT },
     effects: [{ kind: "publishExit", exit: PROVEN_UNSEEN_EXIT }, { kind: "closeScreen" }],
   },
   {
     name: "killing, leaderVanished by its place after a stop emptied the scope, its life not proven ended: publish the unobserved exit",
-    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true, isScopeEmptied: true }),
+    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
     event: { kind: "leaderVanished" },
     to: { kind: "settled", seat: SEAT, exit: UNOBSERVED_EXIT },
     effects: [{ kind: "publishExit", exit: UNOBSERVED_EXIT }, { kind: "closeScreen" }],
@@ -185,10 +185,10 @@ export const killRows: readonly Row[] = [
     effects: [],
   },
   {
-    name: "killing, scopeStopped before the exit: the stop landed, so stamp killed now, since the exit may never be observed, and the scope is known empty",
+    name: "killing, scopeStopped before the exit: the stop landed, so stamp killed now, since the exit may never be observed",
     from: killing({ scope: SCOPE, attempts: 1, isConfirmed: false }),
     event: STOPPED,
-    to: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true, isScopeEmptied: true }),
+    to: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
     effects: [KILLED_STAMP],
   },
   {
@@ -199,10 +199,10 @@ export const killRows: readonly Row[] = [
     effects: [],
   },
   {
-    name: "killing, scopeStopped after a hard cap stamped it: the hard cap's end stays, nothing is stamped again, and the scope is known empty",
+    name: "killing, scopeStopped after a hard cap stamped it: the hard cap's end stays, nothing is stamped again",
     from: killing({ scope: SCOPE, attempts: 1, isConfirmed: false, isStamped: true }),
     event: STOPPED,
-    to: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true, isScopeEmptied: true }),
+    to: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
     effects: [],
   },
   {

@@ -35,9 +35,10 @@ export interface SeatExit {
 export const UNOBSERVED_EXIT: SeatExit = { code: undefined, signal: undefined };
 
 /**
- * The exit of a killed seat whose end no one saw but which is proven: its leader's life ended and a stop emptied its
- * scope, as when its holder was lost after the kill. It claims no code and no signal, as `UNOBSERVED_EXIT`, but it
- * is not that one, so what the seat held is released as after any exit.
+ * The exit of a killed seat whose end no one saw but which is proven: its leader's life ended and a stop of its scope
+ * answered, `stopped` or `gone`, so the scope holds nothing and no leader is left to make it again, as when its holder
+ * was lost after the kill. It claims no code and no signal, as `UNOBSERVED_EXIT`, but it is not that one, so what the
+ * seat held is released as after any exit.
  */
 export const PROVEN_UNSEEN_EXIT: SeatExit = { code: undefined, signal: undefined };
 
@@ -98,8 +99,7 @@ export type SeatState =
    * A kill was issued. `scopeStopAttempts` is 0 when the seat has no scope and was sent SIGKILL. A request to kill is
    * not a kill that landed, so the episode is stamped only on proof: `isStamped` is whether it already has its end,
    * because a stop that ended the scope, a SIGKILL exit or a Stop its process's own handle confirmed proved the kill, or
-   * because a hard cap truncated it. `isScopeStopConfirmed` is whether a stop answered `stopped` or `gone`, and
-   * `isScopeEmptied` whether it answered `stopped`, which emptied the scope.
+   * because a hard cap truncated it. `isScopeStopConfirmed` is whether a stop answered `stopped` or `gone`.
    */
   | {
       readonly kind: "killing";
@@ -109,7 +109,6 @@ export type SeatState =
       readonly scopeStopAttempts: number;
       readonly isScopeStopConfirmed: boolean;
       readonly isStamped: boolean;
-      readonly isScopeEmptied?: boolean;
       readonly scopeStops: ScopeStopLimits;
     }
   /**

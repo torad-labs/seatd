@@ -220,3 +220,25 @@ describe("a kill in flight through the holder of its seat when that holder stops
     expect(isListed(held)).toBe(false);
   });
 });
+
+describe("a kill in flight through the holder of its seat when that holder stops answering and the number moves on", () => {
+  test("never signals the process its leader's number now belongs to, and counts nothing delivered", async () => {
+    const held = await heldSeat();
+    const { world, lives, seat } = held;
+    const kill = await killThroughStalledHolder(held);
+
+    // The holder dies, its leader's life ends unseen, and the kernel gives the number to another process.
+    world.processOf(seat).loseReports();
+    lives.end(seat.pid);
+    const stranger = lives.run(seat.pid);
+    kill.stalled.resolve(false);
+    await kill.answered;
+
+    expect(lives.presenceOf(stranger)).toBe("alive");
+    expect(lives.sent).toEqual([]);
+    expect(world.stampOf(seat.episode)).toMatchObject({
+      reason: "faultTruncated",
+      cause: HOLDER_ENDED_CAUSE,
+    });
+  });
+});

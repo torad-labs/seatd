@@ -6,9 +6,8 @@ import type {
   ProcessUse,
   Read,
 } from "../process-facts.port.ts";
-import type { ProcessStart } from "../process-start.ts";
 import type { Result } from "../result.ts";
-import { exitedIn, identityIn, KINFO_PROC_BYTES, kinfoMib } from "./kinfo-proc.ts";
+import { identityIn, isExitedIn, KINFO_PROC_BYTES, kinfoMib } from "./kinfo-proc.ts";
 import { checkLayout } from "./layout-canary.ts";
 import {
   type ListPidsRequest,
@@ -91,13 +90,10 @@ function identityAt(pid: number, into: Uint8Array): Read<ProcessIdentity> {
   return identityIn(pid, { bytes: into, length: read.value });
 }
 
-/** `pid`'s start where its `kinfo_proc` shows it exited and unreaped. */
-function exitedAt(pid: number, into: Uint8Array): Read<ProcessStart> {
+/** Whether `pid`'s `kinfo_proc` shows it exited and unreaped; a failed read proves nothing. */
+function isExitedAt(pid: number, into: Uint8Array): boolean {
   const read = sysctlMib(kinfoMib(pid), into);
-  if (!read.ok) {
-    return failed("sysctl KERN_PROC_PID", read.error);
-  }
-  return exitedIn(pid, { bytes: into, length: read.value });
+  return read.ok && isExitedIn(pid, { bytes: into, length: read.value });
 }
 
 /**
@@ -289,7 +285,7 @@ export function createDarwinProcessFacts(): ProcessFacts {
       return factOf(task.value, timebase);
     },
     identity: (pid: number): Read<ProcessIdentity> => identityAt(pid, buffers.kinfo),
-    exited: (pid: number): Read<ProcessStart> => exitedAt(pid, buffers.kinfo),
+    isExitedUnreaped: (pid: number): boolean => isExitedAt(pid, buffers.kinfo),
     threads: (pid: number): Read<readonly string[]> => threadsOf(pid, buffers),
     children: (pid: number): Read<readonly number[]> => childrenOf(pid, buffers),
     // macOS shows no unprivileged process the call or the file another waits on, so nothing is ever proven.

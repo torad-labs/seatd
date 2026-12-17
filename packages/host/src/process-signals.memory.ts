@@ -2,7 +2,7 @@ import type { KillAnswer } from "./kill-answers.ts";
 import type { ProcessFact, ProcessFacts, ProcessIdentity, Read } from "./process-facts.port.ts";
 import { processSignalsOver, type SignalKernel } from "./process-signal-rules.ts";
 import type { ExactProcess, ProcessSignals } from "./process-signals.port.ts";
-import { type ProcessStart, parseProcessStart } from "./process-start.ts";
+import { parseProcessStart } from "./process-start.ts";
 
 /*
  * A host's kill(2) and process table in memory, read through the same rules as the running kernel's
@@ -155,23 +155,18 @@ function factIn(state: MemoryState, pid: number): Read<ProcessFact> {
   };
 }
 
-/** What the table shows of a pid's exited row: a zombie's start, nothing for any other process or none. */
-function exitedIn(state: MemoryState, pid: number): Read<ProcessStart> {
-  if (state.obscured.has(pid)) {
-    return UNANSWERED;
-  }
-  const running = state.processes.get(pid);
-  if (running === undefined || running.state !== "zombie") {
-    return { kind: "absent" };
-  }
-  return { kind: "known", value: running.life.start };
+/** Whether the table shows a pid's row exited and unreaped: a zombie's, which a host that stopped answering hides. */
+function isExitedIn(state: MemoryState, pid: number): boolean {
+  return !state.obscured.has(pid) && state.processes.get(pid)?.state === "zombie";
 }
 
-function factsOf(state: MemoryState): Pick<ProcessFacts, "fact" | "identity" | "inGroup" | "exited"> {
+function factsOf(
+  state: MemoryState,
+): Pick<ProcessFacts, "fact" | "identity" | "inGroup" | "isExitedUnreaped"> {
   return {
     fact: (pid: number): Read<ProcessFact> => factIn(state, pid),
     identity: (pid: number): Read<ProcessIdentity> => factIn(state, pid),
-    exited: (pid: number): Read<ProcessStart> => exitedIn(state, pid),
+    isExitedUnreaped: (pid: number): boolean => isExitedIn(state, pid),
     inGroup: (pgid: number): Read<readonly number[]> => {
       if ([...state.processes.keys()].some((pid) => state.obscured.has(pid))) {
         return UNANSWERED;

@@ -15,7 +15,6 @@ import type {
   ProcessGroup,
   ProcessSignals,
 } from "./process-signals.port.ts";
-import type { ProcessStart } from "./process-start.ts";
 
 /*
  * What every ProcessSignals answers, written once over the two things a host gives it: kill(2) and its process
@@ -26,7 +25,7 @@ import type { ProcessStart } from "./process-start.ts";
 /** What the rules ask of a host: kill(2), answered as kill-answers.ts reads it, and its process table. */
 interface SignalKernel {
   kill(target: number, signal: string | 0): KillAnswer;
-  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup" | "exited">;
+  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup" | "isExitedUnreaped">;
 }
 
 /** Whether a group is the caller's to signal: `ours`, `gone`, or `unknown` when the host does not say. */
@@ -34,10 +33,6 @@ type Reach = "ours" | "gone" | "unknown";
 
 const NOT_A_PROCESS: Read<ExactProcess> = { kind: "unreadable", reason: "the number names no one process" };
 const NOT_SIGNALLABLE: Read<ExactProcess> = { kind: "unreadable", reason: "this user may not signal it" };
-const EXIT_UNSHOWN: Read<ProcessStart> = {
-  kind: "unreadable",
-  reason: "this host does not show the row of a process that exited unreaped",
-};
 const CONTRADICTION: Read<ExactProcess> = {
   kind: "unreadable",
   reason: "the system has a process of the number that the process table shows no live row of",
@@ -67,14 +62,6 @@ function lifeOf(kernel: SignalKernel, pid: number): Read<ExactProcess> {
   return { kind: "known", value: { pid, start: identity.value.start } };
 }
 
-/** The start of the exited, unreaped row the host shows for `pid`, where it shows one. */
-function exitedOf(kernel: SignalKernel, pid: number): Read<ProcessStart> {
-  if (kernel.facts.exited === undefined) {
-    return EXIT_UNSHOWN;
-  }
-  return kernel.facts.exited(pid);
-}
-
 function presenceOf(kernel: SignalKernel, target: ExactProcess | PidOnly): Presence {
   if (!isProcessNumber(target.pid)) {
     return "unknown";
@@ -82,7 +69,7 @@ function presenceOf(kernel: SignalKernel, target: ExactProcess | PidOnly): Prese
   return presenceAfter(kernel.kill(target.pid, 0), {
     target,
     identity: (pid: number): Read<ProcessIdentity> => kernel.facts.identity(pid),
-    exited: (pid: number): Read<ProcessStart> => exitedOf(kernel, pid),
+    isExitedUnreaped: (pid: number): boolean => kernel.facts.isExitedUnreaped?.(pid) === true,
   });
 }
 

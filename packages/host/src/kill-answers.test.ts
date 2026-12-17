@@ -53,39 +53,27 @@ function identityRead(read: Read<string>): (pid: number) => Read<ProcessIdentity
   };
 }
 
-/** What the table shows of a pid's exited, unreaped row: the start it writes there. */
-function exitedRead(read: Read<string>): (pid: number) => Read<ExactProcess["start"]> {
-  return (): Read<ExactProcess["start"]> => {
-    if (read.kind !== "known") {
-      return read;
-    }
-    return { kind: "known", value: start(read.value) };
-  };
-}
-
-const NO_ROW: Read<string> = { kind: "absent" };
-const REFUSED_ROW: Read<string> = { kind: "unreadable", reason: "refused" };
-/** The exited row of the life asked about, and of a later life of the same pid. */
-const OWN_ZOMBIE: Read<string> = { kind: "known", value: "700" };
-const LATER_ZOMBIE: Read<string> = { kind: "known", value: "701" };
-
 function presence(
   answer: KillAnswer,
   target: ExactProcess | { readonly pid: number },
   read: Read<string>,
 ): Presence {
-  return presenceAfter(answer, { target, identity: identityRead(read), exited: exitedRead(NO_ROW) });
+  return presenceAfter(answer, {
+    target,
+    identity: identityRead(read),
+    isExitedUnreaped: (): boolean => false,
+  });
 }
 
-/** Whether `target` is there where the table shows no live row of its pid, and `exited` of an exited one. */
+/** Whether `target` is there where the table shows no live row of its pid, and whether it shows an exited one. */
 function presenceUnlisted(
   answer: KillAnswer,
-  shown: { readonly target: ExactProcess | { readonly pid: number }; readonly exited: Read<string> },
+  shown: { readonly target: ExactProcess | { readonly pid: number }; readonly isExited: boolean },
 ): Presence {
   return presenceAfter(answer, {
     target: shown.target,
-    identity: identityRead(NO_ROW),
-    exited: exitedRead(shown.exited),
+    identity: identityRead({ kind: "absent" }),
+    isExitedUnreaped: (): boolean => shown.isExited,
   });
 }
 
@@ -128,20 +116,18 @@ describe("whether one life of a pid is still there", () => {
 
   test("a process the system has and the table shows no row of, live or exited, is unknown, never gone", () => {
     for (const answer of ["taken", "EPERM"] as const) {
-      expect(presenceUnlisted(answer, { target: LIFE, exited: NO_ROW })).toBe("unknown");
-      expect(presenceUnlisted(answer, { target: LIFE, exited: REFUSED_ROW })).toBe("unknown");
+      expect(presenceUnlisted(answer, { target: LIFE, isExited: false })).toBe("unknown");
     }
   });
 
-  test("a zombie, every thread of it ended, of that life or of a later one, is gone", () => {
+  test("a zombie, every thread of it ended, is gone: whichever life had the number, the one asked about is over", () => {
     for (const answer of ["taken", "EPERM"] as const) {
-      expect(presenceUnlisted(answer, { target: LIFE, exited: OWN_ZOMBIE })).toBe("gone");
-      expect(presenceUnlisted(answer, { target: LIFE, exited: LATER_ZOMBIE })).toBe("gone");
+      expect(presenceUnlisted(answer, { target: LIFE, isExited: true })).toBe("gone");
     }
   });
 
   test("a zombie asked about by its pid alone is unknown, never gone", () => {
-    expect(presenceUnlisted("taken", { target: { pid: PID }, exited: OWN_ZOMBIE })).toBe("unknown");
+    expect(presenceUnlisted("taken", { target: { pid: PID }, isExited: true })).toBe("unknown");
   });
 
   test("a start that cannot be read is unknown, never gone", () => {

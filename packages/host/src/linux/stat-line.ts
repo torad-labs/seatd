@@ -125,28 +125,18 @@ function factOf(pid: number, line: string): Read<ProcessFact> {
 }
 
 /**
- * The start a stat line writes for a process that has exited and is left unreaped, every thread of it ended: state
- * `Z` and one thread. A `Z` row with more threads is a process whose first thread exited while another runs, which is
- * alive, so it is absent here, as a live row is.
+ * Whether a stat line writes a process that has exited and is left unreaped, every thread of it ended: state `Z` and
+ * one thread. A `Z` row with more threads is a process whose first thread exited while another runs, which is alive.
+ * A line that cannot be read proves nothing.
  */
-function exitedOf(line: string): Read<ProcessStart> {
+function isExitedLine(line: string): boolean {
   const read = fieldsOf(line);
   if (read.kind !== "known") {
-    return read;
+    return false;
   }
   const { fields } = read.value;
-  if (fields[0] !== ZOMBIE) {
-    return { kind: "absent" };
-  }
   const [threads] = numbersAt(fields, [THREADS]) ?? [];
-  const start = parseProcessStart(fields[START] ?? "");
-  if (threads === undefined || start === undefined) {
-    return unreadable("its stat line's fields are not the numbers proc(5) gives");
-  }
-  if (threads !== LAST_THREAD) {
-    return { kind: "absent" };
-  }
-  return { kind: "known", value: start };
+  return fields[0] === ZOMBIE && threads === LAST_THREAD;
 }
 
 /** The ticks of user and system CPU time a stat line names, or undefined when it names none. */
@@ -162,4 +152,4 @@ function ticksOf(line: string): { readonly user: number; readonly system: number
   return { user, system };
 }
 
-export { exitedOf, factOf, MAX_STAT_BYTES, ticksOf, USEC_PER_TICK };
+export { factOf, isExitedLine, MAX_STAT_BYTES, ticksOf, USEC_PER_TICK };

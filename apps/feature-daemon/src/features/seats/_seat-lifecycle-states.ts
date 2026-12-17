@@ -65,18 +65,14 @@ export const KILLED_STAMP: SeatEffect = { kind: "stampEpisode", reason: "killed"
 /** The exit a process that ended by SIGKILL reports, as a Linux wait status hands over the signal's number spelling. */
 export const SIG9_EXIT = { code: undefined, signal: "SIG9" };
 
-/**
- * A kill in flight. `isStamped` is whether its episode already has its end; a kill stamps only on proof.
- * `isScopeEmptied` is whether a stop answered `stopped`.
- */
+/** A kill in flight. `isStamped` is whether its episode already has its end; a kill stamps only on proof. */
 export function killing(options: {
   scope: ScopeName | undefined;
   attempts: number;
   isConfirmed: boolean;
   isStamped?: boolean;
-  isScopeEmptied?: boolean;
 }): SeatState {
-  const state: SeatState = {
+  return {
     kind: "killing",
     seat: SEAT,
     pid: 4242,
@@ -86,10 +82,6 @@ export function killing(options: {
     isStamped: options.isStamped ?? false,
     scopeStops: LIMITS,
   };
-  if (options.isScopeEmptied === undefined) {
-    return state;
-  }
-  return { ...state, isScopeEmptied: options.isScopeEmptied };
 }
 
 export function awaiting(options: {
