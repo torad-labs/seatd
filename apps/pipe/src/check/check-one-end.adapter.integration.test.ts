@@ -8,6 +8,7 @@ import {
   inFolder,
   linesOf,
   lockOf,
+  promptedBy,
   startCheck,
   until,
 } from "./_check-run-scene.ts";
@@ -30,6 +31,11 @@ const INTERRUPTED_EXIT = 130;
 const WAIT_MS = 60_000;
 /** A bound of the run's own that the test never reaches: only the stop signal ends the run it is given to. */
 const UNBOUND_MS = 600_000;
+/** The run's start and scenario bounds, far past the test: only a stop signal, or what the test does, ends the run. */
+const UNBOUND: { readonly startMs: number; readonly scenarioMs: number } = {
+  startMs: UNBOUND_MS,
+  scenarioMs: UNBOUND_MS,
+};
 const QUICK = { deleteMs: 100, isHanging: false };
 const RUN_FOLDER = /^seatd-check-/u;
 /** The run's processes the test knows by pid: the agent, its recorder and the translator. */
@@ -153,10 +159,12 @@ test(
         way: STUBBORN,
         forgetMs: HELD_FORGET_MS,
         bun: process.execPath,
+        bounds: UNBOUND,
       });
       const forced = startCheck(folder, scene);
-      const own = `${scene.store}/conversations/${scene.id}.db`;
-      const isOpened = await until(() => readTextSync(own) !== undefined, Date.now() + WAIT_MS);
+      // The first signal is sent once the agent has been sent the first scenario's message, and the run's own bounds
+      // are far away, so the run is in the scenarios however slowly the test goes on, and nothing but the signals ends it.
+      const isPrompted = await promptedBy(scene, Date.now() + WAIT_MS);
       const pids = runPidsOf(scene.pids);
       // The second is sent only once the run said it took the first, so the two are never taken as one. It lands
       // either before the normal end asked the delete or while that delete, which never ends by itself, runs.
@@ -180,14 +188,14 @@ test(
       process.stderr.write(`the second stop signal came ${history?.name ?? "in neither history"}\n`);
 
       expect({
-        isOpened,
+        isPrompted,
         isStopping,
         code,
         pids: pids.length,
         isGone,
         folders: runFoldersIn(folder),
       }).toEqual({
-        isOpened: true,
+        isPrompted: true,
         isStopping: true,
         code: INTERRUPTED_EXIT,
         pids: RUN_PROCESSES,
@@ -212,12 +220,12 @@ test(
         way: QUICK,
         forgetMs: undefined,
         bun: process.execPath,
-        bounds: { startMs: UNBOUND_MS, scenarioMs: UNBOUND_MS },
+        bounds: UNBOUND,
       });
       const check = startCheck(folder, scene);
       // The signal is sent once the agent has been sent the first scenario's message: the run has seen the conversation
       // open and is waiting on the scenario, so it ends through the scenarios' path, not before they began.
-      const isPrompted = await until(() => readTextSync(scene.prompted) !== undefined, Date.now() + WAIT_MS);
+      const isPrompted = await promptedBy(scene, Date.now() + WAIT_MS);
       check.kill("SIGINT");
 
       expect({ isPrompted, code: await exitWithin(check, WAIT_MS) }).toEqual({
@@ -236,16 +244,23 @@ test(
   "a run whose end fails part way still writes its record, its conversation not removed and why",
   () =>
     inFolder("seatd-check-end-fails-test-", async (folder) => {
-      const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined, bun: process.execPath });
+      const scene = await forgetScene(folder, {
+        way: QUICK,
+        forgetMs: undefined,
+        bun: process.execPath,
+        bounds: UNBOUND,
+      });
       try {
         const check = startCheck(folder, scene);
-        const own = `${scene.store}/conversations/${scene.id}.db`;
-        const isOpened = await until(() => readTextSync(own) !== undefined, Date.now() + WAIT_MS);
+        // The run is in the scenarios once the agent has been sent the first message, and its bounds are far away, so
+        // it ends only by the stop signal sent after the folder can no longer be changed, however slowly the test goes.
+        const isPrompted = await promptedBy(scene, Date.now() + WAIT_MS);
         // The run's folder is in this one: once it cannot be changed, removing the run's folder fails.
         await Bun.$`chmod 500 ${folder}`;
+        check.kill("SIGINT");
 
-        expect({ isOpened, hasEnded: (await exitWithin(check, WAIT_MS)) !== undefined }).toEqual({
-          isOpened: true,
+        expect({ isPrompted, hasEnded: (await exitWithin(check, WAIT_MS)) !== undefined }).toEqual({
+          isPrompted: true,
           hasEnded: true,
         });
         expect(linesOf(scene.asked)).toEqual([]);

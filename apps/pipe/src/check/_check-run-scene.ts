@@ -133,6 +133,11 @@ async function until(isDone: () => boolean, deadline: number): Promise<boolean> 
   return until(isDone, deadline);
 }
 
+/** Waits until the scripted agent has been sent the first scenario's message, or `deadline` passes; answers whether it was. */
+function promptedBy(scene: ForgetScene, deadline: number): Promise<boolean> {
+  return until(() => readTextSync(scene.prompted) !== undefined, deadline);
+}
+
 /** Waits for the run's exit for at most `limitMs`; answers its code, or undefined when it did not end. */
 async function exitWithin(check: Bun.Subprocess, limitMs: number): Promise<number | undefined> {
   return await Promise.race([check.exited, Bun.sleep(limitMs).then(() => undefined)]);
@@ -148,4 +153,15 @@ function lockOf(scene: ForgetScene): string | undefined {
 }
 
 export type { ForgetScene };
-export { conversationOf, exitWithin, forgetScene, inFolder, linesOf, lockOf, startCheck, storeOf, until };
+export {
+  conversationOf,
+  exitWithin,
+  forgetScene,
+  inFolder,
+  linesOf,
+  lockOf,
+  promptedBy,
+  startCheck,
+  storeOf,
+  until,
+};
