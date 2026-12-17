@@ -64,22 +64,27 @@ function change(world: World, shown: SessionInspection, sessionId?: string): Ses
   return changed.result;
 }
 
-/** What a person is shown of an inspection that is the real one: its state, and whether the page may still change it. */
-function shownOf(inspection: SessionInspection): {
-  readonly state: SessionInspection["state"];
-  readonly isChangeable: boolean;
-} {
-  return { state: inspection.state, isChangeable: inspection.selection !== null };
+/** The inspection of the seat as a person who reloaded the page would be shown it. */
+function freshOf(world: World): SessionInspection {
+  return world.sessions.inspectSession(seatNamed(SEAT));
+}
+
+function candidateIds(inspection: SessionInspection): readonly string[] {
+  return inspection.candidates.map((candidate) => candidate.sessionId);
 }
 
 test("after Use selected session the inspection returned is the bound one, however long the host took", async () => {
   try {
     await withSeatHolding(["chosen", "other"], (world) => {
-      const shown = world.sessions.inspectSession(seatNamed(SEAT));
+      const shown = freshOf(world);
       expect(shown.state).toBe("ambiguous");
       const bound = change(world, shown, "chosen");
-      expect(shownOf(bound)).toEqual({ state: "bound", isChangeable: true });
+      expect(bound.state).toBe("bound");
+      expect(bound.reason).toBe("explicit live session binding");
       expect(bound.sessionId).toBe("chosen");
+      expect(candidateIds(bound)).toEqual(["chosen", "other"]);
+      // What the change answers is what the seat shows now, so the page and a reload agree.
+      expect(bound).toEqual(freshOf(world));
     });
   } finally {
     setSystemTime();
@@ -89,15 +94,22 @@ test("after Use selected session the inspection returned is the bound one, howev
 test("after Clear saved selection the inspection returned is the real one: ambiguous while both are held, none when nothing is", async () => {
   try {
     await withSeatHolding(["chosen", "other"], (world) => {
-      const bound = change(world, world.sessions.inspectSession(seatNamed(SEAT)), "chosen");
+      const bound = change(world, freshOf(world), "chosen");
       const cleared = change(world, bound);
-      expect(shownOf(cleared)).toEqual({ state: "ambiguous", isChangeable: true });
-      expect(cleared.candidates.map((candidate) => candidate.sessionId)).toEqual(["chosen", "other"]);
+      expect(cleared.state).toBe("ambiguous");
+      expect(cleared.reason).toBe("several writable session files belong to this seat");
+      expect(cleared.sessionId).toBeNull();
+      expect(candidateIds(cleared)).toEqual(["chosen", "other"]);
+      expect(cleared.selection).not.toBe(bound.selection);
+      expect(cleared).toEqual(freshOf(world));
     });
     await withSeatHolding([], (world) => {
-      const cleared = change(world, world.sessions.inspectSession(seatNamed(SEAT)));
-      expect(shownOf(cleared)).toEqual({ state: "none", isChangeable: true });
+      const cleared = change(world, freshOf(world));
+      expect(cleared.state).toBe("none");
       expect(cleared.reason).toBe("no writable session file was observed");
+      expect(cleared.sessionId).toBeNull();
+      expect(cleared.candidates).toEqual([]);
+      expect(cleared).toEqual(freshOf(world));
     });
   } finally {
     setSystemTime();
@@ -107,17 +119,20 @@ test("after Clear saved selection the inspection returned is the real one: ambig
 test("a seat's program that really became another process during the reading is unknown, and the change that follows is refused", async () => {
   try {
     await withSeatHolding(["chosen", "other"], (world) => {
-      const shown = world.sessions.inspectSession(seatNamed(SEAT));
+      const shown = freshOf(world);
       const readsInOneInspection = world.host.readsOf(world.pid);
       // The process reads as one start through the reading and another at its last read, as a reused pid would.
       world.host.restart(world.pid, { afterReads: readsInOneInspection - 1 });
-      const during = world.sessions.inspectSession(seatNamed(SEAT));
+      const during = freshOf(world);
       expect(during.state).toBe("unknown");
       expect(during.selection).toBeNull();
       expect(during.reason).toBe("ownership or transcript root changed during session inspection");
       world.host.restart(world.pid, { afterReads: readsInOneInspection - 1 });
       const refused = world.sessions.bindSession(seatNamed(SEAT), { selection: shown.selection ?? "" });
-      expect(refused.ok).toBe(false);
+      expect(refused).toEqual({
+        ok: false,
+        reason: "session selection is stale or incomplete; inspect the live seat again",
+      });
     });
   } finally {
     setSystemTime();

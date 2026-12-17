@@ -11,7 +11,8 @@ import type { ProcessStart, StartForm } from "@seatd/host/process-start";
 
 /*
  * A host that answers slowly, for the tests that show a reading's answer never depends on the clock
- * (26-session-identity.md). The one place that lists the host's reads, so a read added to ProcessFacts is added here once.
+ * (26-session-identity.md). The tests' own list of the host's reads, so a read added to ProcessFacts is added here once;
+ * the process fixtures (_process-scope-fixtures.ts, alteredFacts) keep the other list, for a test that alters one.
  */
 
 /** How far the clock moves while the host answers one read: far past any time a reading was ever given. */
