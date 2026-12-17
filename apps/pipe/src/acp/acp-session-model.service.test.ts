@@ -34,8 +34,12 @@ import { REGRESSIONS, SEND_NOW_REGRESSIONS } from "./_acp-session-model-regressi
  */
 
 const MAX_OPS = 40;
-/** Ten seconds or so on the build box, depending on its load; a slower runner checks fewer (CONTRIBUTING.md). */
-const RUNS = 5000;
+/**
+ * Twenty to thirty seconds on the build box, depending on its load; a slower runner checks fewer (CONTRIBUTING.md).
+ * Sweeps of a million orderings found defects one ordering in several hundred thousand shows, so each check draws
+ * as many as fit in its time and a fresh seed, and long sweeps find the rarest.
+ */
+const RUNS = 20_000;
 /**
  * Generation and shrinking stop here, so a failure is reported with its replay command well before the test's own
  * timeout; a slow box runs fewer orderings, never fewer than `MIN_RUNS`.
