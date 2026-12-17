@@ -18,6 +18,7 @@ import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { scheduleMode } from "./acp-session-mode.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
+import { stopRefusedSteers } from "./acp-stop-steers.service.ts";
 import { stopUnsentMessages } from "./acp-stop-unsent.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
@@ -227,6 +228,7 @@ function handleImmediateControl(state: AcpSessionState, requestId: string, reque
   const subtype = stringField(request, "subtype");
   if (subtype === "interrupt") {
     stopUnsentMessages(state);
+    stopRefusedSteers(state);
     interruptAcpTurn(state);
     state.deps.writeLine(controlOk(requestId));
     return true;

@@ -115,7 +115,9 @@ async function settlePeerHandoff(
   if (ids.length === 0) {
     return;
   }
-  const hasRead = !state.steer.unreadPrompts.includes(sent.uuid);
+  // A turn whose `agy` was lost tracks no prompt any more (`endSteerableTurn`): nothing says the prompt was read.
+  const isTracked = state.steer.activePrompt !== undefined;
+  const hasRead = isTracked && !state.steer.unreadPrompts.includes(sent.uuid);
   const hasCompleted = state.steer.activePrompt?.answer === sent.original && isNativeEndTurn(sent.answer);
   if (hasRead || hasCompleted) {
     const isAnswered = hasCompleted || hasReplied(sent.answer);

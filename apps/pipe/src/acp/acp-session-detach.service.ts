@@ -49,7 +49,10 @@ function dropPendingPermissions(state: AcpSessionState, isModeChange = false): v
   state.approvedSessionPlaces.clear();
 }
 
-/** Stops the running turn or held background prompt, disarms reply-end, cancels `agy`, and resets wakeup state. */
+/**
+ * Stops the running turn or held background prompt, disarms reply-end, cancels `agy`, notes the Stop for the turn's
+ * prompt, and resets wakeup state.
+ */
 function interruptAcpTurn(state: AcpSessionState): void {
   dropPendingPermissions(state);
   state.steer.replied = undefined;
@@ -62,6 +65,10 @@ function interruptAcpTurn(state: AcpSessionState): void {
       }
     };
     void cancelling.then(clear, clear);
+  }
+  // Kept for when no `agy` holds the prompt to hear the cancel: one lost, or one opened to be given it again.
+  if (state.promptStop !== undefined) {
+    state.promptStop.isStopped = true;
   }
   state.live?.connection.notify("session/cancel", { sessionId: state.live.acpSessionId });
   state.wakeup?.onInterrupt();
