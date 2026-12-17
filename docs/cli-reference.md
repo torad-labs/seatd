@@ -1719,13 +1719,24 @@ comes after the reply or the turn's end passes only when the later message's ans
 result, that is, within the turn.
 
 A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
-runs in a private folder of its own, with its own Claude config folder. When it ends, that folder and the agent
-conversation the run created (only that one, by the id the agent gave it, at the paths the check data's
-`conversationFiles` name, and its rows in the agent's own index of conversations that `conversationRows` names) are
-removed, unless `--keep DIR` keeps them: the timeline, the recorder's wire record, the
-translator's stderr and the scenario runs (`runs.json`), with the agent's conversation left in place. Every line is
-scrubbed of credentials as it is written (a header, field or environment entry named as one, a `Bearer` or `Basic`
-value, a token in a URL); the bytes between the translator and the agent pass unchanged.
+runs in a private folder of its own, with its own Claude config folder. When it ends, that folder, its lock and every
+process it started are removed, unless `--keep DIR` keeps the folder: the timeline, the recorder's wire record, the
+translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
+header, field or environment entry named as one, a `Bearer` or `Basic` value, a token in a URL); the bytes between the
+translator and the agent pass unchanged.
+
+**Each run leaves one conversation in agy's own history** until agy deletes it. The check never writes agy's files or
+its index of conversations; only agy knows which of them a conversation is. A run that is not kept asks agy itself,
+with the command the check data's `forget` names (for agy, `agy conversations clean --yes <id>`, with the id agy gave
+the run's `session/new`), and agy removes the conversation's file, its annotations and its index rows together; agy
+itself keeps the conversation's `brain/<id>` folder and its cached metadata. A kept run asks nothing, so its
+conversation stays. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
+that conversation and say whether agy deleted it; when the delete fails, agy's words go to the run's stderr. Every
+prompt's first line begins `Seatd check`, so the conversation is recognizable in agy's list. To remove one yourself:
+
+```
+agy conversations clean <id>
+```
 
 **A kept run is private.** Only credentials are scrubbed. It holds your home path and folders, the agent's whole
 conversation, and the context the agent loaded (such as its list of skills), and the translator's stderr is kept as
@@ -1744,7 +1755,8 @@ sessions then share, which carries the mark. The outcome is appended
 to `<root>/agent-checks/<harness>.jsonl` with the agent's version and file and this build's version, commit and
 file. One run of a check holds its lock at a time. A lock is put in place already holding its holder's pid, and one
 whose holder has died is taken over by exactly one run; a run that died while taking one over is taken over the same
-way, so no run is refused for good by one that is gone.
+way, so no run is refused for good by one that is gone. A lock is written under a draft named for its writer's
+pid first; a draft whose writer died before putting it in place is removed by the next run.
 
 `--answer KEPT_RUN` starts no agent: it answers a kept run's questions again from its timeline with the check data in
 force now, so a changed bound or rule can be judged against what was once measured. Its exit is a run's.
@@ -1770,7 +1782,8 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
   file changed since its latest check and no run was started for that file yet. A root with no record is left to
   the person or the install, so a session never starts the first check. Its output is appended to
   `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
-  the first's.
+  the first's. Such a run is unseen, so while its errors log holds anything, the check's `doctor` line names that
+  file (such as a conversation agy could not delete); remove the file once read.
 
 | Exit | Meaning |
 |---|---|

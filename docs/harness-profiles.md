@@ -296,8 +296,12 @@ are `turnEndMs` (the turn's end after the reply), `givenMs` (a message given to 
 Desktop sent it), `readMs` (a message read after a turn, from the send), `afterStepMs` (a message
 sent mid-turn read after the step the agent was in ended) and `answerMs` (Send now answered), each
 in milliseconds. The waits are `times`: `startMs` (the agent's start), `scenarioMs` (a scenario's
-turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, to end) and
-`sameMomentMs` (a transcript read counted as the step boundary it was written at). The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
+turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, to end),
+`forgetMs` (the agent's own delete of the run's conversation) and `sameMomentMs` (a transcript read counted as
+the step boundary it was written at). `forget` is the agent's own command that deletes one conversation, as
+arguments after the agent's program with `{session}` as one whole argument, once (for agy,
+`["conversations","clean","--yes","{session}"]`); `[]` asks nothing and leaves the conversation in the agent's
+history. The check never writes the agent's store itself. The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
 is needed. The daemon only accepts the key; it never reads its content.
 
 ## Environment and execution policy
