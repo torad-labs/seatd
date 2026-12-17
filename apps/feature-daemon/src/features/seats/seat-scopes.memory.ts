@@ -17,6 +17,7 @@ import type {
   SeatScopes,
   SurvivorScan,
 } from "./seat-scopes.port.ts";
+import { type Failures, listSurvivors } from "./seat-scopes-scan.memory.ts";
 
 const HEX_RADIX = 16;
 const COUNTER_DIGITS = 8;
@@ -83,6 +84,11 @@ interface SeatScopesMemory extends SeatScopes {
   loseLeader(scope: ScopeName): void;
   /** The scope's leader is still where it was started, not moved into the scope yet: entering until `takeLeader`. */
   holdLeaderEntering(scope: ScopeName): void;
+  /**
+   * The scope's entering leader moves in as the next stop of it answers: that stop finds no unit yet and answers
+   * `gone`, and the scope holds its leader from then on, as a stop that lands just before systemd makes the scope.
+   */
+  enterAtNextStop(scope: ScopeName): void;
   /** The scope holds its leader again. */
   takeLeader(scope: ScopeName): void;
   /**
@@ -105,6 +111,8 @@ interface Held {
 interface Table {
   readonly running: Map<string, Held>;
   readonly leaderless: Map<string, "outside" | "entering">;
+  /** Scopes whose entering leader moves in as their next stop answers. */
+  readonly entersAtStop: Set<string>;
   made: number;
   readonly asked: { scans: number; memberships: number };
 }
@@ -160,34 +168,18 @@ function membershipOf(table: Table, canLeave: boolean): ContainmentMembership {
   };
 }
 
-/** What the next calls are to fail with. */
-interface Failures {
-  stops: number;
-  scans: number;
-  prepare: string | undefined;
-  /** What the next scan waits on before it answers, if it is held. */
-  heldScan: Promise<void> | undefined;
-}
-
-/** What a survivor scan finds as it is asked: unknown while scans are set to fail, else every running scope. */
-function scanNow(table: Table, failures: Failures): SurvivorScan {
-  if (failures.scans > 0) {
-    failures.scans -= 1;
-    return { kind: "unknown" };
+/** What a stop of a running scope finds: no unit while its leader is still entering it, as the scope is not made yet. */
+function stopOutcome(table: Table, scope: ScopeName): Exclude<ScopeStopOutcome, "failed"> {
+  if (table.leaderless.get(scope) === "entering") {
+    if (table.entersAtStop.delete(scope)) {
+      table.leaderless.delete(scope);
+    }
+    return "gone";
   }
-  return { kind: "known", scopes: [...table.running.values()].map((held) => held.scope) };
-}
-
-/** A survivor scan: what is running as it is asked, answered at once unless the scan was held. */
-function listSurvivors(table: Table, failures: Failures): Promise<SurvivorScan> {
-  table.asked.scans += 1;
-  const scan = scanNow(table, failures);
-  const { heldScan } = failures;
-  failures.heldScan = undefined;
-  if (heldScan === undefined) {
-    return Promise.resolve(scan);
+  if (table.running.delete(scope)) {
+    return "stopped";
   }
-  return heldScan.then(() => scan);
+  return "gone";
 }
 
 /** The test-only controls, over the table. */
@@ -222,6 +214,9 @@ function controlsOf(
     holdLeaderEntering: (scope: ScopeName): void => {
       table.leaderless.set(scope, "entering");
     },
+    enterAtNextStop: (scope: ScopeName): void => {
+      table.entersAtStop.add(scope);
+    },
     takeLeader: (scope: ScopeName): void => {
       table.leaderless.delete(scope);
     },
@@ -251,6 +246,7 @@ function createSeatScopesMemory(options: {
   const table: Table = {
     running: new Map(),
     leaderless: new Map(),
+    entersAtStop: new Set(),
     made: 0,
     asked: { scans: 0, memberships: 0 },
   };
@@ -294,11 +290,7 @@ function createSeatScopesMemory(options: {
         failures.stops -= 1;
         return Promise.resolve<ScopeStopOutcome>("failed");
       }
-      // A scope whose leader is still entering it is not made yet: systemd has no unit of that name to stop.
-      if (table.leaderless.get(scope) !== "entering" && table.running.delete(scope)) {
-        return Promise.resolve<ScopeStopOutcome>("stopped");
-      }
-      return Promise.resolve<ScopeStopOutcome>("gone");
+      return Promise.resolve(stopOutcome(table, scope));
     },
     reclaimCommandOf: (scopes: readonly ScopeName[]): string => `seatd-memory-scope stop ${scopes.join(" ")}`,
     listSurvivors: (): Promise<SurvivorScan> => listSurvivors(table, failures),

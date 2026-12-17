@@ -29,11 +29,34 @@ interface GatedSystemd {
   readonly stopRan: string;
 }
 
-/** Gated programs in the empty `folder`, opened by the daemon's first scope stop ("onStop") or only by the test ("byTest"). */
-async function gatedSystemd(folder: string, opens: "onStop" | "byTest"): Promise<GatedSystemd> {
+/**
+ * How the gate opens: by the daemon's first scope stop, once it has answered ("onStop"); by that stop too, which then
+ * answers only once the leader has moved into its scope, so the daemon looks at a leader already inside after a stop
+ * that found no unit ("moved"); or only by the test ("byTest").
+ */
+type GateOpening = "onStop" | "moved" | "byTest";
+
+/**
+ * What `systemctl` runs after a stop: it marks that one ran, which opens a gate that opens on a stop, and where asked it
+ * answers only once the leader's own record names a seat scope.
+ */
+function afterStop(paths: { readonly folder: string; readonly stopRan: string }, opens: GateOpening): string {
+  if (opens !== "moved") {
+    return `: > "${paths.stopRan}"`;
+  }
+  const leader = `$(cat "${paths.folder}/leader-pid")`;
+  return [
+    `: > "${paths.stopRan}"`,
+    `pid=${leader}`,
+    `while [ -e "/proc/$pid" ] && ! grep -q "/seatd-spawn-" "/proc/$pid/cgroup"; do sleep 0.01; done`,
+  ].join("; ");
+}
+
+/** Gated programs in the empty `folder`, opened as `opens` says. */
+async function gatedSystemd(folder: string, opens: GateOpening): Promise<GatedSystemd> {
   const stopRan = `${folder}/stop-ran`;
   let gate = `${folder}/opened`;
-  if (opens === "onStop") {
+  if (opens !== "byTest") {
     gate = stopRan;
   }
   const shell = `${folder}/shell/systemd-run`;
@@ -41,11 +64,11 @@ async function gatedSystemd(folder: string, opens: "onStop" | "byTest"): Promise
   await Bun.spawn(["chmod", "755", shell]).exited;
   await installScript(
     `${folder}/systemctl`,
-    `#!/bin/sh\n"${realProgram("systemctl")}" "$@"\ncode=$?\nif [ "$2" = "stop" ]; then : > "${stopRan}"; fi\nexit $code\n`,
+    `#!/bin/sh\n"${realProgram("systemctl")}" "$@"\ncode=$?\nif [ "$2" = "stop" ]; then ${afterStop({ folder, stopRan }, opens)}; fi\nexit $code\n`,
   );
   await installScript(
     `${folder}/systemd-run`,
-    `#!${shell}\nwhile [ ! -e "${gate}" ]; do sleep 0.02; done\nexec "${realProgram("systemd-run")}" "$@"\n`,
+    `#!${shell}\necho $$ > "${folder}/leader-pid"\nwhile [ ! -e "${gate}" ]; do sleep 0.02; done\nexec "${realProgram("systemd-run")}" "$@"\n`,
   );
   return { folder, gate, stopRan };
 }

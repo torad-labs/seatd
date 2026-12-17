@@ -23,6 +23,8 @@ const SEAT_EXIT = { code: 3, signal: undefined } as const;
 const WRAPPER_EXIT = { code: 1, signal: undefined } as const;
 /** Past the 2 s after its spawn in which a nonzero exit is a failed launch (`seat-exit.policy.ts`). */
 const PAST_LAUNCH_MS = 2500;
+/** How a scope's stop ends the program in it. */
+const SCOPE_STOP_EXIT = { code: undefined, signal: "SIGTERM" } as const;
 /** A process of no seat's, which a caller names as a pipe seat's process in another seat's scope. */
 const UNRELATED_PID = 7300;
 
@@ -103,6 +105,38 @@ describe("a stop that lands while the seat's leader is still entering its scope"
     expect(world.processOf(seat).hasExited).toBe(true);
     expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
     expect(world.stampOf(seat.episode)?.reason).toBe("killed");
+    expect(world.journalKinds().filter((kind) => kind === "episode_terminated")).toHaveLength(1);
+    expect(world.seats.list()).toEqual([]);
+  });
+});
+
+describe("a stop that finds no unit just as the seat's leader moves into its scope", () => {
+  test("asks the scope's stop again once the leader is inside, and the seat ends once, as killed, at its exit", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const seat = await world.spawned(spawnRequest("eli-1"));
+    const scope = scopeOf(world, seat);
+    world.scopes.holdLeaderEntering(scope);
+    world.scopes.enterAtNextStop(scope);
+    const watched = world.watch(seat.seat);
+    await world.seats.kill(seat.seat);
+    // The first stop found no unit, and the leader was inside by the time it answered: the scope it moved into is
+    // stopped, which ends its program as a scope's stop does.
+    expect<readonly unknown[]>(world.scopes.stops).toEqual([scope, scope]);
+    expect<readonly unknown[]>(world.scopes.running).not.toContain(scope);
+    world.processOf(seat).exit(SCOPE_STOP_EXIT);
+    await until(() => exitsHeard(watched).length === 1);
+    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
+    expect(world.seats.list()).toEqual([]);
+  });
+
+  test("two stops at once end a leader that never enters once, through the one kill of its handle", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const seat = await world.spawned(spawnRequest("eli-1"));
+    world.scopes.holdLeaderEntering(scopeOf(world, seat));
+    const watched = world.watch(seat.seat);
+    await Promise.all([world.seats.kill(seat.seat), world.seats.kill(seat.seat)]);
+    await until(() => exitsHeard(watched).length === 1);
+    expect(exitsHeard(watched)).toEqual([KILL_EXIT]);
     expect(world.journalKinds().filter((kind) => kind === "episode_terminated")).toHaveLength(1);
     expect(world.seats.list()).toEqual([]);
   });

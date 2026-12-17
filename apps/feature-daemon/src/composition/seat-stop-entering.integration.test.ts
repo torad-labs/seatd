@@ -136,6 +136,15 @@ testsOn("linux", () => {
       });
     });
 
+    test("stopped as its wrapper moves into the scope, after the stop found no unit and before the daemon looks again, leaves none of its processes running and ends as stopped", async () => {
+      const gated = await gatedSystemd(await scratch.folderWith(), "moved");
+      const mark = `${gated.folder}/program-pid`;
+      await withDaemon({ binaries: gated.folder, maxSeats: 2 }, async (control, watcher) => {
+        const leader = await startSleeper(control, SEAT, mark);
+        expect(await stopOf({ control, watcher }, { leader, mark })).toMatchObject(STOPPED_CLEAN);
+      });
+    });
+
     test("stopped then, with a wrapper that never asks, ends as stopped with its wrapper gone", async () => {
       const gated = await gatedSystemd(await scratch.folderWith(), "byTest");
       const mark = `${gated.folder}/program-pid`;
