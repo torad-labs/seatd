@@ -105,13 +105,20 @@ async function endOnce(
 
 /**
  * Ends every process of a run whose end was forced before its session closed, then removes its folder, or leaves it
- * with a note naming what could not be ended; answers what is still running.
+ * with a note naming what could not be ended, or, when the process table could not be read, what could not be
+ * confirmed ended; answers those.
  */
 function endForced(input: EndInput): readonly ProcessRow[] {
   try {
-    const left = input.session.endNow();
-    if (left.length > 0) {
-      const pids = left.map((row) => String(row.pid)).join(", ");
+    const { left, isConfirmed } = input.session.endNow();
+    const pids = left.map((row) => String(row.pid)).join(", ");
+    if (!isConfirmed) {
+      leaveFolder(
+        input,
+        left,
+        `the process table could not be read, so whether process(es) ${pids} of the run ended is not known`,
+      );
+    } else if (left.length > 0) {
       leaveFolder(input, left, `process(es) ${pids} of the run could not be ended and may still use it`);
     } else if (!input.isKept) {
       removeFolderSync(input.folder);
@@ -151,8 +158,9 @@ function enderOf(input: EndInput): Ender {
       if (!state.isClosed) {
         left = endForced(input);
       }
+      // The agent's delete is asked only once the session closed: a run forced before that never asked it.
       let stopped = STOPPED;
-      if (input.session.conversation() === undefined) {
+      if (!state.isClosed || input.session.conversation() === undefined) {
         stopped = FORCED;
       }
       const reason =

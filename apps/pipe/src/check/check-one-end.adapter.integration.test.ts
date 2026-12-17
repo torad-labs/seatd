@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { folderNamesSync, readTextSync } from "../adapters/host-files/check-files.adapter.ts";
+import type { DeleteWay } from "./_check-agy-scene.ts";
 import {
   conversationOf,
   exitWithin,
@@ -17,8 +18,8 @@ import { readRecords } from "./check-host.adapter.ts";
  * (`_check-run-scene.ts`). This protects that a stop signal ends the run through its own path at every moment the
  * run holds its lock, the moment it takes it included: the run writes its record, gives its lock back, so the next run
  * starts as if none had run, and exits 130, and one that came while the scenarios ran asks the agent's delete once;
- * that a second stop signal ends every process of the run, the agent, its recorder and the translator, removes the
- * run's folder and exits promptly; and that a run whose end fails part way still writes its record, saying why its
+ * that a second stop signal ends every process of the run, the agent, its recorder and the translator, even an agent
+ * that refuses to end, removes the run's folder and exits 130 without going on with the normal end; and that a run whose end fails part way still writes its record, saying why its
  * conversation was not deleted.
  */
 
@@ -26,15 +27,12 @@ const TEST_MS = 90_000;
 const INTERRUPTED_EXIT = 130;
 const WAIT_MS = 60_000;
 const QUICK = { deleteMs: 100, isHanging: false };
-const ENDS_WITHIN_MS = 10_000;
 const SIGNAL_GAP_MS = 200;
 const RUN_FOLDER = /^seatd-check-/u;
 /** The run's processes the test knows by pid: the agent, its recorder and the translator. */
 const RUN_PROCESSES = 3;
-/** How soon a killed process is gone once its parent took it back. */
-const GONE_MS = 2000;
-/** How soon after the second stop signal a forced run must exit, ending its processes included. */
-const PROMPT_MS = 3000;
+/** An agent whose ACP side ignores every stop signal and the end of its input: only a kill ends it. */
+const STUBBORN: DeleteWay = { ...QUICK, isStubborn: true };
 
 /** Waits until `isDone` holds, looking every millisecond, or `deadline` passes; answers whether it held. */
 async function whenSeen(isDone: () => boolean, deadline: number): Promise<boolean> {
@@ -105,24 +103,27 @@ test(
 );
 
 test(
-  "two stop signals end every process of the run, remove its folder and exit at once",
+  "two stop signals end every process of the run, even an agent that refuses to end, and remove its folder",
   () =>
     inFolder("seatd-check-forced-end-test-", async (folder) => {
-      const scene = await forgetScene(folder, { way: QUICK, forgetMs: undefined, bun: process.execPath });
+      const scene = await forgetScene(folder, { way: STUBBORN, forgetMs: undefined, bun: process.execPath });
       const forced = startCheck(folder, scene);
       const own = `${scene.store}/conversations/${scene.id}.db`;
       const isOpened = await until(() => readTextSync(own) !== undefined, Date.now() + WAIT_MS);
       const pids = runPidsOf(scene.pids);
-      // The first ends the scenarios and starts closing the session, which takes seconds; the second lands in it.
+      // The first starts the normal end, which waits on an agent that will not end; the second lands in that wait.
       forced.kill("SIGTERM");
       await Bun.sleep(SIGNAL_GAP_MS);
       const second = performance.now();
       forced.kill("SIGTERM");
-      const code = await exitWithin(forced, ENDS_WITHIN_MS);
-      const endedMs = Math.round(performance.now() - second);
-      process.stderr.write(`the forced run exited ${String(endedMs)} ms after its second stop signal\n`);
-      // A process killed is gone once the system has taken it back from its parent, a moment after.
-      const isGone = await until(() => pids.every((pid) => !isRunning(pid)), Date.now() + GONE_MS);
+      const code = await exitWithin(forced, WAIT_MS);
+      // Measured for the report only: how soon the run exits depends on the machine, what it leaves does not.
+      process.stderr.write(
+        `the forced run exited ${String(Math.round(performance.now() - second))} ms after its second stop signal\n`,
+      );
+      // The agent refuses every stop signal, so its being gone is the forced end's kill; a killed process is gone
+      // once the system has taken it back from its parent.
+      const isGone = await until(() => pids.every((pid) => !isRunning(pid)), Date.now() + WAIT_MS);
 
       expect({ isOpened, code, pids: pids.length, isGone, folders: runFoldersIn(folder) }).toEqual({
         isOpened: true,
@@ -131,7 +132,11 @@ test(
         isGone: true,
         folders: [],
       });
-      expect(endedMs).toBeLessThan(PROMPT_MS);
+      // The normal end asks the agent's delete once its processes are ended; a forced end never got there.
+      expect(linesOf(scene.asked)).toEqual([]);
+      // Whether the agent had named its conversation yet, the reason recorded is the forced end.
+      expect(conversationOf(scene)?.reason).toEndWith("a second stop signal ended the run");
+      expect(lockOf(scene)).toBeUndefined();
     }),
   TEST_MS,
 );

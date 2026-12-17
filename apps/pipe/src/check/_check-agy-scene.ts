@@ -5,10 +5,12 @@ import { makeFolderSync, writeExecutableSync } from "../adapters/host-files/chec
  * (`check-one-forget.adapter.integration.test.ts`): a store of its own, its ACP side, and its own delete.
  */
 
-/** How the scripted agent's delete behaves. */
+/** How the scripted agent's delete behaves, and whether its ACP side refuses to end. */
 interface DeleteWay {
   readonly deleteMs: number;
   readonly isHanging: boolean;
+  /** Its ACP side ignores every stop signal and the end of its input, so only a kill ends it. */
+  readonly isStubborn?: boolean;
 }
 
 /** The lines of the scripted agent's own delete: it removes only what it wrote for conversation `id`. */
@@ -37,11 +39,12 @@ function deleteLines(): readonly string[] {
 
 /**
  * The lines of the scripted agent's ACP side: it notes its pid and its parent's, opens conversation `id` in its store
- * and never answers a prompt.
+ * and never answers a prompt; a stubborn one goes on running whatever it is asked, until it is killed.
  */
 function acpLines(): readonly string[] {
   return [
     'appendFileSync(pids, JSON.stringify([process.pid, process.ppid]) + "\\n");',
+    'if (way.isStubborn === true) for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => undefined);',
     "for await (const line of console) {",
     "  const message = JSON.parse(line);",
     '  if (message.id === undefined || message.method === "session/prompt") continue;',
@@ -55,6 +58,7 @@ function acpLines(): readonly string[] {
     "  }",
     '  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");',
     "}",
+    "if (way.isStubborn === true) setInterval(() => undefined, 1_000_000);",
   ];
 }
 

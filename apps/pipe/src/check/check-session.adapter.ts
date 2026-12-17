@@ -19,7 +19,7 @@ import {
   translatorArgvOf,
   translatorEnvOf,
 } from "./check-launch.policy.ts";
-import { watchProcesses } from "./check-processes.adapter.ts";
+import { type EndedNow, watchProcesses } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
 import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE } from "./check-recorder.adapter.ts";
 import { scrubbedRecord, scrubbedText } from "./check-scrub.policy.ts";
@@ -55,8 +55,8 @@ interface RunningSession extends CheckSession {
   agentVersion(): string | undefined;
   /** Ends everything the run started; answers what is still running after. */
   close(): Promise<readonly ProcessRow[]>;
-  /** Ends every process of the run at once, without waiting on the event loop; answers those still running after. */
-  endNow(): readonly ProcessRow[];
+  /** Ends every process of the run at once, without waiting on the event loop; answers what it left. */
+  endNow(): EndedNow;
   /** The mark every process of the run carries in its environment, as `NAME=value`. */
   readonly mark: string;
 }

@@ -10,13 +10,14 @@ import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
 import { enderOf } from "./check-end.adapter.ts";
 import { checkEnvOf } from "./check-env.policy.ts";
+import type { EndedNow } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
 
 /*
  * How a run that is not kept ends, with its session as the edge: a session whose close reports what outlived it, or
  * fails, and whose processes a forced end does or does not end. This protects that the run's folder is never removed
- * while a process of the run may still use it, and is removed by a forced end that ended them all; that a folder left
- * notes who the run was, so a later check can tell when it is gone; that an end that fails part way still answers,
+ * while a process of the run may still use it, and is removed by a forced end that ended them all and is left by one
+ * that could not read the process table to confirm it; that a folder left notes who the run was, so a later check can tell when it is gone; that an end that fails part way still answers,
  * with the conversation not removed and why, so the run's record is written; and that an end forced before the agent
  * named its conversation says one may remain.
  */
@@ -25,6 +26,8 @@ const CONVERSATION = "conversation-1";
 /** An agent that is never started: nothing here may ask it for a delete. */
 const NO_AGENT = "/nonexistent/agy";
 const OUTLIVER: ProcessRow = { pid: 4242, ppid: 1, args: "agy --acp" };
+/** A forced end that ended every process of the run. */
+const ALL_ENDED: EndedNow = { left: [], isConfirmed: true };
 
 function shippedCheck(): AgentCheck {
   const check = Object.values(readAgentChecks({ builtIn, profiles: undefined }).checks).find(
@@ -56,7 +59,7 @@ function neverClosed(): Promise<readonly ProcessRow[]> {
 function enderFor(
   runFolder: string,
   close: () => Promise<readonly ProcessRow[]>,
-  session: { readonly conversation: string | undefined; readonly unended?: readonly ProcessRow[] },
+  session: { readonly conversation: string | undefined; readonly forced?: EndedNow },
 ): ReturnType<typeof enderOf> {
   return enderOf({
     check: shippedCheck(),
@@ -66,7 +69,7 @@ function enderFor(
     session: {
       close,
       conversation: (): string | undefined => session.conversation,
-      endNow: (): readonly ProcessRow[] => session.unended ?? [],
+      endNow: (): EndedNow => session.forced ?? ALL_ENDED,
       mark: MARK,
     },
     agent: NO_AGENT,
@@ -95,7 +98,10 @@ test("an end forced by a second stop signal that ended every process of the run 
     const ended = enderFor(runFolder, neverClosed, { conversation: CONVERSATION }).force();
 
     expect(fileIdentitySync(runFolder)).toBeUndefined();
-    expect(ended).toMatchObject({ left: [], conversation: { id: CONVERSATION, isRemoved: false } });
+    expect(ended).toEqual({
+      left: [],
+      conversation: { id: CONVERSATION, isRemoved: false, reason: "a second stop signal ended the run" },
+    });
     return Promise.resolve();
   }));
 
@@ -103,7 +109,21 @@ test("an end forced while a process of the run cannot be ended leaves its folder
   withRunFolder((runFolder) => {
     const ended = enderFor(runFolder, neverClosed, {
       conversation: CONVERSATION,
-      unended: [OUTLIVER],
+      forced: { left: [OUTLIVER], isConfirmed: true },
+    }).force();
+
+    expect(fileIdentitySync(runFolder)).toBeDefined();
+    expect(noteOf(runFolder)).toEqual({ pid: process.pid, mark: MARK, rows: [OUTLIVER] });
+    expect(ended.left).toEqual([OUTLIVER]);
+    expect(ended.conversation?.reason).toStartWith("1 process(es) of the run outlived it");
+    return Promise.resolve();
+  }));
+
+test("an end forced while the process table cannot be read leaves its folder, noting what it could not confirm", () =>
+  withRunFolder((runFolder) => {
+    const ended = enderFor(runFolder, neverClosed, {
+      conversation: CONVERSATION,
+      forced: { left: [OUTLIVER], isConfirmed: false },
     }).force();
 
     expect(fileIdentitySync(runFolder)).toBeDefined();
