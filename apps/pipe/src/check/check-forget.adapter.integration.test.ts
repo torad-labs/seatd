@@ -8,6 +8,7 @@ import {
 import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
+import { type CheckEnv, checkEnvOf } from "./check-env.policy.ts";
 import { forgetConversation } from "./check-forget.adapter.ts";
 
 /*
@@ -31,6 +32,7 @@ function shippedCheck(): AgentCheck {
 
 const CHECK: AgentCheck = shippedCheck();
 const ID = crypto.randomUUID();
+const NO_VARIABLES: CheckEnv = checkEnvOf({});
 /** A run nobody stops. */
 const GOING: AbortSignal = new AbortController().signal;
 const SHORT_FORGET_MS = 500;
@@ -59,7 +61,7 @@ test("the agent is asked with its own delete command and the conversation's id a
     const notRemovedBecause = await forgetConversation(CHECK, {
       agent: scriptedAgent(folder, 0),
       id: ID,
-      env: {},
+      env: NO_VARIABLES,
       stop: GOING,
     });
 
@@ -72,13 +74,13 @@ test("a delete that fails, or an agent that cannot start, is answered as not rem
     const failing = await forgetConversation(CHECK, {
       agent: scriptedAgent(folder, 1),
       id: ID,
-      env: {},
+      env: NO_VARIABLES,
       stop: GOING,
     });
     const missing = await forgetConversation(CHECK, {
       agent: `${folder}/no-such-agent`,
       id: ID,
-      env: {},
+      env: NO_VARIABLES,
       stop: GOING,
     });
 
@@ -127,11 +129,16 @@ test(
       const stopper = new AbortController();
       try {
         const started = Date.now();
-        const timedOut = await forgetConversation(short, { agent, id: ID, env: {}, stop: GOING });
+        const timedOut = await forgetConversation(short, { agent, id: ID, env: NO_VARIABLES, stop: GOING });
         const timedMs = Date.now() - started;
         endHolder(folder);
         setTimeout(() => stopper.abort(), SHORT_FORGET_MS);
-        const stopped = await forgetConversation(CHECK, { agent, id: ID, env: {}, stop: stopper.signal });
+        const stopped = await forgetConversation(CHECK, {
+          agent,
+          id: ID,
+          env: NO_VARIABLES,
+          stop: stopper.signal,
+        });
 
         expect(timedOut).toBe(
           `${agent} conversations clean --yes ${ID} did not end within 500 ms and was ended`,

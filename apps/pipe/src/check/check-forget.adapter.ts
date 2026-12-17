@@ -1,6 +1,7 @@
 import { type ChildEnd, runChild } from "./check-child.adapter.ts";
 import { forgetArgsOf } from "./check-conversation.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
+import type { CheckEnv } from "./check-env.policy.ts";
 import { scrubbedText } from "./check-scrub.policy.ts";
 
 /*
@@ -38,7 +39,8 @@ async function forgetConversation(
   input: {
     readonly agent: string;
     readonly id: string;
-    readonly env: Readonly<Record<string, string | undefined>>;
+    /** The run's environment, the translator's own base: nothing of a session or seat the person runs. */
+    readonly env: CheckEnv;
     readonly stop: AbortSignal;
   },
 ): Promise<string | undefined> {

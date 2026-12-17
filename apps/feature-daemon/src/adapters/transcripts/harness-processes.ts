@@ -1,6 +1,6 @@
 import type { ContainmentKey, ContainmentMembership } from "@seatd/host/containment-membership.port";
 import type { ProcessFact, ProcessFacts } from "@seatd/host/process-facts.port";
-import { MAX_PROCESSES, ownReadFrom, SCAN_MS, topologyOf, withChildrenAmong } from "./observed-processes.ts";
+import { MAX_PROCESSES, ownReadFrom, topologyOf, withChildrenAmong } from "./observed-processes.ts";
 import type { ObservedProcess, ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
 import { knownValue, seatScopeOf } from "./process-reads.policy.ts";
 
@@ -82,12 +82,8 @@ function factsOf(facts: ProcessFacts, pids: readonly number[]): ProcessFact[] | 
  * thread's list is read. Undefined when the members cannot all be read within one scan's budget, for the leader's own
  * lists to be read instead.
  */
-function memberHarness(
-  host: Host,
-  containment: ContainmentKey,
-  deadline: number,
-): ObservedProcess[] | undefined {
-  const members = host.membership.members(containment, { processes: MAX_PROCESSES, until: deadline });
+function memberHarness(host: Host, containment: ContainmentKey): ObservedProcess[] | undefined {
+  const members = host.membership.members(containment, { processes: MAX_PROCESSES });
   if (members.kind !== "known") {
     return undefined;
   }
@@ -134,7 +130,7 @@ function harnessScan(host: Host, owner: ProcessOwner): ProcessObservation {
       coverage = coverageOf(host);
     }
     if (containment !== undefined && coverage === "scope") {
-      processes = memberHarness(host, containment, sampledAt + SCAN_MS);
+      processes = memberHarness(host, containment);
     }
     processes ??= listedHarness(host, owner, containment);
     return { kind: "known", sampledAt, coverage, scopeIdentity: undefined, processes };

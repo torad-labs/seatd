@@ -6,13 +6,10 @@ import type { ProcessFacts, Read } from "./process-facts.port.ts";
  * processes. It does no I/O of its own.
  */
 
-/** How much one walk may cost. */
+/** How much one walk may cost, counted in the processes it reads (containment-membership.port.ts's MemberBudget). */
 interface WalkBudget {
   /** Past this many processes the walk is unreadable, never a short list. */
   readonly processes: number;
-  /** A clock time in ms, on `now`'s clock. Past it the walk is unreadable. */
-  readonly until: number;
-  now(): number;
 }
 
 /** One process as a walk read it: what the walker keeps of it, and its direct children. */
@@ -23,8 +20,8 @@ interface Visited<Node> {
 
 /**
  * Every process of the tree under `root`, `root` first, each read once by `visit` and in the order found. A process
- * that ended before it was read is left out, with its tree. A read the host refused, or a walk past its budget, makes
- * the walk unreadable.
+ * that ended before it was read is left out, with its tree. A read the host refused, or a tree with more processes than
+ * its budget, makes the walk unreadable.
  */
 function walkTree<Node>(
   root: number,
@@ -35,8 +32,8 @@ function walkTree<Node>(
   const seen = new Set(pending);
   const nodes: Node[] = [];
   for (const pid of pending) {
-    if (seen.size > budget.processes || budget.now() > budget.until) {
-      return { kind: "unreadable", reason: `the tree under ${root} runs past its budget` };
+    if (seen.size > budget.processes) {
+      return { kind: "unreadable", reason: `the tree under ${root} holds more than its budget can read` };
     }
     const visited = visit(pid);
     if (visited.kind === "unreadable") {
