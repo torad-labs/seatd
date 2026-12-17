@@ -1,19 +1,22 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import { installScript, realProgram } from "#adapters/systemd/_seat-scopes-host.ts";
+import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { createShutdownSignalsMemory } from "#features/daemon/shutdown-signals.memory.ts";
 import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
 import { createDaemonRoot } from "./daemon-root.ts";
 import { platformHost } from "./platform.ts";
 
 /*
- * A daemon of this checkout in this process, on the host's real user manager with no terminal holder, whose seats
- * start through a folder of gated systemd programs, for the tests of a seat whose `systemd-run` has not asked for its
- * scope yet (`seat-stop-entering.integration.test.ts`).
+ * A daemon of this checkout in this process, on the host's real user manager, with no terminal holder or one it starts
+ * itself, whose seats start through a folder of gated systemd programs, for the tests of a seat whose `systemd-run` has
+ * not asked for its scope yet (`seat-stop-entering.integration.test.ts`) and of a seat whose holder is lost
+ * (`seat-stop-holder-lost.integration.test.ts`).
  */
 
 /** Longer than any stop of a scope takes (its 8 s timeout and the daemon's 2 s margin), so only a seat left stopping runs past it. */
@@ -76,7 +79,24 @@ async function gatedSystemd(folder: string, opens: GateOpening): Promise<GatedSy
 /** The variables that reach this user's systemd, as this test's own process has them. */
 const USER_BUS_VARIABLES = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
 
-function configAt(rootDir: string, maxSeats: number): DaemonConfig {
+/** The daemon a test runs: where its seats' systemd programs are, how many seats it takes, and whether a holder holds them. */
+interface DaemonShape {
+  readonly binaries: string;
+  readonly maxSeats: number;
+  /** Whether the seats run in a terminal holder, which this daemon, run by no service manager, starts itself. */
+  readonly isHeld?: boolean;
+}
+
+/** The holder that answered the daemon last, by the pid its welcome gave. */
+interface HolderSeen {
+  holderPid(): number;
+}
+
+function configAt(rootDir: string, shape: DaemonShape): DaemonConfig {
+  let holder = "off";
+  if (shape.isHeld === true) {
+    holder = "on";
+  }
   const userBus = USER_BUS_VARIABLES.flatMap((name) => {
     const value = Bun.env[name];
     if (value === undefined) {
@@ -88,8 +108,8 @@ function configAt(rootDir: string, maxSeats: number): DaemonConfig {
     env: Object.fromEntries([
       ["SEATD_ROOT", rootDir],
       ["HOME", rootDir],
-      ["SEATD_TERMINAL_HOLDER", "off"],
-      ["SEATD_MAX_SEATS", String(maxSeats)],
+      ["SEATD_TERMINAL_HOLDER", holder],
+      ["SEATD_MAX_SEATS", String(shape.maxSeats)],
       ...userBus,
     ]),
     pid: process.pid,
@@ -122,24 +142,60 @@ async function connected(config: DaemonConfig, token: string): Promise<SeatdClie
   return opened.value;
 }
 
+function holderSeenIn(logger: MemoryLogger): HolderSeen {
+  return {
+    holderPid: (): number => {
+      const welcomes = logger
+        .lines()
+        .filter((line) => line.message === "the terminal holder welcomed this daemon");
+      const pid = welcomes.at(-1)?.fields?.holderPid;
+      if (typeof pid !== "number") {
+        throw new Error("no terminal holder welcomed the daemon");
+      }
+      return pid;
+    },
+  };
+}
+
+/** Ends every holder the daemon started on `rootDir` that still runs there: a holder outlives the daemon by design. */
+function endHoldersOf(logger: MemoryLogger, rootDir: string): void {
+  const signals = createProcessSignals({ facts: hostFacts() });
+  const started = logger
+    .lines()
+    .filter((line) => line.message === "no terminal holder answered, so this daemon started one")
+    .map((line) => line.fields?.pid)
+    .filter((pid): pid is number => typeof pid === "number");
+  for (const pid of started) {
+    const life = signals.lifeOf(pid);
+    // proc(5) files read as empty through Bun.file, which trusts their size of 0, so `cat` reads it.
+    const environ = Bun.spawnSync(["cat", "--", `/proc/${pid}/environ`], {
+      stderr: "ignore",
+    }).stdout.toString();
+    if (life.kind === "known" && environ.split("\0").includes(`SEATD_ROOT=${rootDir}`)) {
+      signals.signal(life.value, "SIGKILL");
+    }
+  }
+}
+
 /** Runs `run` against a daemon of this checkout whose seats start through `binaries`, and ends the daemon. */
 async function withDaemon(
-  daemon: { readonly binaries: string; readonly maxSeats: number },
-  run: (control: SeatdClient, watcher: SeatdClient) => Promise<void>,
+  daemon: DaemonShape,
+  run: (control: SeatdClient, watcher: SeatdClient, holder: HolderSeen) => Promise<void>,
 ): Promise<void> {
   const parsed = parseAbsolutePath(`/tmp/seatd-entering-${crypto.randomUUID()}`);
   if (!parsed.ok) {
     throw new Error("the root is not absolute");
   }
-  const config = configAt(parsed.value, daemon.maxSeats);
+  const config = configAt(parsed.value, daemon);
   const signals = createShutdownSignalsMemory();
+  const logger = createMemoryLogger();
   try {
     await using root = await createDaemonRoot(config, {
       host: { ...platformHost(), lease: createSocketLeaseMemory(), service: createHostServiceMemory() },
       screenEngines: createMemoryScreenEngineFactory(),
       storage: "memory",
       signals,
-      logger: createMemoryLogger(),
+      logger,
       systemdBinaryDirectories: [daemon.binaries],
     });
     const exited = root.run();
@@ -147,7 +203,7 @@ async function withDaemon(
     const control = await connected(config, token);
     const watcher = await connected(config, token);
     try {
-      await run(control, watcher);
+      await run(control, watcher, holderSeenIn(logger));
     } finally {
       control.close();
       watcher.close();
@@ -155,12 +211,16 @@ async function withDaemon(
     }
     await exited;
   } finally {
+    endHoldersOf(logger, parsed.value);
     Bun.spawnSync(["rm", "-rf", parsed.value]);
   }
 }
 
-/** The seat's exit as its subscriber hears it, or a failure naming a seat still stopping once `END_WAIT_MS` passed. */
-async function endOf(watcher: SeatdClient, seat: string): Promise<unknown> {
+/**
+ * Subscribes to the seat's exit, then answers the wait for it: the exit as the subscriber hears it, or a failure naming
+ * a seat still stopping once `END_WAIT_MS` passed.
+ */
+async function endHeard(watcher: SeatdClient, seat: string): Promise<{ readonly ended: Promise<unknown> }> {
   const subscribed = await watcher.subscribe(seat, { isExitDetailed: true });
   if (!subscribed.ok) {
     throw new Error(`could not subscribe to ${seat}: ${JSON.stringify(subscribed.error)}`);
@@ -178,12 +238,14 @@ async function endOf(watcher: SeatdClient, seat: string): Promise<unknown> {
     () => reject(new Error(`${seat} was still stopping, its program running`)),
     END_WAIT_MS,
   );
-  try {
-    return await Promise.race([heard, overdue]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return { ended: Promise.race([heard, overdue]).finally(() => clearTimeout(timer)) };
 }
 
-export type { GatedSystemd };
-export { END_WAIT_MS, endOf, gatedSystemd, POLL_MS, withDaemon };
+/** The seat's exit as its subscriber hears it, or a failure naming a seat still stopping once `END_WAIT_MS` passed. */
+async function endOf(watcher: SeatdClient, seat: string): Promise<unknown> {
+  const { ended } = await endHeard(watcher, seat);
+  return await ended;
+}
+
+export type { GatedSystemd, HolderSeen };
+export { END_WAIT_MS, endHeard, endOf, gatedSystemd, POLL_MS, withDaemon };

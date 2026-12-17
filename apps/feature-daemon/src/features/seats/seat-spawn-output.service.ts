@@ -4,6 +4,7 @@ import type { SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import { countOutputGap } from "./seat-pressure.service.ts";
+import { endUnreportedKill } from "./seat-scope-stop.service.ts";
 import type { SpawnFailure } from "./seat-service-deps.port.ts";
 
 /** Open before launch so the requested log receives the process's first output byte. */
@@ -83,6 +84,7 @@ export function listen(generation: SeatGeneration, seatProcess: SeatProcess): vo
       seatProcess.write(replies, "terminalReply");
     }
   });
+  seatProcess.onUnreportable?.(() => endUnreportedKill(generation, (event) => dispatch(generation, event)));
   void seatProcess.exited
     .then(
       async (exit) => {
