@@ -1,5 +1,6 @@
 import { placeRoot } from "@seatd/client/root-finder";
-import { closeFileSync, openToAppendSync } from "../adapters/host-files/check-files.adapter.ts";
+import { openToAppendSync } from "../adapters/host-files/append-file.adapter.ts";
+import { closeFileSync } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { agentFileOn, readAttempt, readRecords, thisBuild, triggerLogsOf } from "./check-host.adapter.ts";
 import { CHECK_RUN_VARIABLE } from "./check-launch.policy.ts";

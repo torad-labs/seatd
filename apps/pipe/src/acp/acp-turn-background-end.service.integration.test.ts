@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
-import {
-  announceLaunchSync,
-  createLaunchWitnessDirSync,
-} from "../adapters/host-files/launch-witness-files.adapter.ts";
+import { announceLaunchSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
+import { createLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-folder.adapter.ts";
 import {
   announced,
   announcement,

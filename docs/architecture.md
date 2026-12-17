@@ -290,7 +290,7 @@ a suggestion into a saved rule or choose a standing ACP grant for a single appro
 | `apps/web/` | Builds `seatd-web`: browser gateway and static xterm frontend. |
 | `packages/client/` | Bun/TypeScript client for wire protocol 1. |
 | `packages/holder-protocol/` | Frames and messages for the private daemon-to-holder socket. |
-| `packages/host/` | Host contracts and Linux/macOS adapters for host and process facts, containment membership, socket leases, and service readiness and watchdogs; also signal-number tables. |
+| `packages/host/` | Host contracts and Linux/macOS adapters for host and process facts, containment membership, socket leases, and service readiness and watchdogs; also signal-number tables, and `files/private-file.ts`, the one whole-file private write and replace every app's host-files adapters use. |
 | `packages/pipe-plan/` | Pure model-switch plan shared by the daemon and `seatd-pipe`. |
 | `packages/protocol/` | Client wire framing, verbs, error codes, capabilities and seatd root resolution. |
 | `packages/screen-engine/` | TypeScript bindings and the Rust rio-vt library for parsing and rendering terminal screens. |

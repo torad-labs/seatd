@@ -1,11 +1,13 @@
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
+import { replacePrivateFile } from "@seatd/host/files/private-file";
+import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
  * Confined `node:fs` for the MCP folder of `seatd-pipe --acp` (`acp/acp-agy-registration.adapter.ts`): one folder of
  * the translator's own, made 0700 under a random name in the user's runtime folder, that `agy` is given as an added
  * directory. It holds the one file `agy` reads its MCP servers from, `.agents/mcp_config.json`, written 0600 and
- * replaced by a rename so `agy`, which reads it again as each turn starts, never reads half of one. Bun's file API
- * takes no creation mode. The folder goes with the translator.
+ * replaced by a rename (`@seatd/host/files/private-file`) so `agy`, which reads it again as each turn starts, never
+ * reads half of one. The folder goes with the translator.
  */
 
 const PRIVATE_FOLDER = 0o700;
@@ -24,8 +26,14 @@ function createAgyMcpFolderSync(root: string, name: string): string {
 /** Replaces the folder's MCP config with `json`, whole. */
 function writeAgyMcpConfigSync(dir: string, json: string): void {
   const path = `${dir}/${CONFIG_FOLDER}/${CONFIG_FILE}`;
-  writeFileSync(`${path}.new`, json, { mode: PRIVATE_FILE });
-  renameSync(`${path}.new`, path);
+  const replaced = replacePrivateFile(path, new TextEncoder().encode(json), {
+    mode: PRIVATE_FILE,
+    unique: crypto.randomUUID(),
+  });
+  if (!replaced.ok) {
+    throw replaced.error.cause;
+  }
+  noteWritten(path, replaced.value);
 }
 
 function removeAgyMcpFolderSync(dir: string): void {
