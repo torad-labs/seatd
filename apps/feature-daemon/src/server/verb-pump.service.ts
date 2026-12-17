@@ -1,12 +1,14 @@
 import { buildErrorFrame, buildOkFrame } from "@seatd/protocol/frame-builders";
 import { guardFrame } from "@seatd/protocol/frame-guard";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { Principal } from "#kernel/principal.ts";
+import { returnUnclaimed } from "#kernel/reply-handover.ts";
 import type { ConnectionContext, PendingEntry } from "./connection-context.types.ts";
 import { releaseAttribution, stampOwnedEpisodes } from "./connection-release.service.ts";
 import { precheckVerb } from "./dispatch.service.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import { textFieldOf } from "./frame-fields.policy.ts";
-import { batchOutbound, enqueueFrame } from "./outbound-queue.service.ts";
+import { batchOutbound, enqueueFrame, enqueueHandedReply } from "./outbound-queue.service.ts";
 import { dropStreamsPast } from "./stream-registry.service.ts";
 import { type StreamOutcome, startStreamFlow } from "./stream-start.service.ts";
 import { isRegisteredVerb } from "./verb-extensions.policy.ts";
@@ -110,6 +112,10 @@ function answerOutcome(ctx: ConnectionContext, outcome: DispatchOutcome, isStrea
       enqueueFrame(ctx, buildOkFrame(outcome.result));
       settleActiveVerb(ctx);
       return;
+    case "handedReply":
+      enqueueHandedReply(ctx, outcome);
+      settleActiveVerb(ctx);
+      return;
     case "refused":
       answerRefusal(ctx, outcome, isStreamVerb);
       return;
@@ -198,6 +204,41 @@ function stepPump(ctx: ConnectionContext): void {
   ctx.steer.feed({ kind: "verbFrame", verb: next.verb, isAuthorized: true });
 }
 
+/** Answers a settled verb in order, or, when its connection ended under it, stamps what it spawned and lets it go. */
+function answerSettled(
+  ctx: ConnectionContext,
+  settledCall: {
+    readonly outcome: DispatchOutcome;
+    readonly self: Principal;
+    readonly isStreamVerb: boolean;
+  },
+): void {
+  const { outcome, self, isStreamVerb } = settledCall;
+  // Ownership is recorded before the ack is queued: an encode-triggered destroy still stamps.
+  if (outcome.kind === "spawned" && outcome.episode !== undefined) {
+    ctx.ownedEpisodes.push(outcome.episode);
+  }
+  if (ctx.isEnded || ctx.hasReleased) {
+    // The verb outlived its connection (a spawn awaiting admission). The release already
+    // stamped the generations it knew, so a late spawn's generation is stamped now, on
+    // completion, first-stamp-wins like the rest (`SocketServer.kt:1193-1206,1629-1641`). A
+    // write that finished after the release left a marker the release could not forget yet.
+    stampOwnedEpisodes(ctx);
+    try {
+      releaseAttribution(ctx, self);
+    } catch (error) {
+      ctx.logger.warn("releasing attribution after late verb threw", { error });
+    }
+    settleActiveVerb(ctx);
+    return;
+  }
+  try {
+    answerOutcome(ctx, outcome, isStreamVerb);
+  } catch (error) {
+    failActiveVerb(ctx, error, isStreamVerb);
+  }
+}
+
 /** Takes one received payload into the queue of verbs: guarded and prechecked now, run in its turn. */
 export function queueVerbFrame(ctx: ConnectionContext, payload: JsonValue): void {
   let entry: PendingEntry;
@@ -261,27 +302,10 @@ export async function runActiveVerb(ctx: ConnectionContext, isStreamVerb: boolea
     failActiveVerb(ctx, error, isStreamVerb);
     return;
   }
-  // Ownership is recorded before the ack is queued: an encode-triggered destroy still stamps.
-  if (outcome.kind === "spawned" && outcome.episode !== undefined) {
-    ctx.ownedEpisodes.push(outcome.episode);
-  }
-  if (ctx.isEnded || ctx.hasReleased) {
-    // The verb outlived its connection (a spawn awaiting admission). The release already
-    // stamped the generations it knew, so a late spawn's generation is stamped now, on
-    // completion, first-stamp-wins like the rest (`SocketServer.kt:1193-1206,1629-1641`). A
-    // write that finished after the release left a marker the release could not forget yet.
-    stampOwnedEpisodes(ctx);
-    try {
-      releaseAttribution(ctx, self);
-    } catch (error) {
-      ctx.logger.warn("releasing attribution after late verb threw", { error });
-    }
-    settleActiveVerb(ctx);
-    return;
-  }
   try {
-    answerOutcome(ctx, outcome, isStreamVerb);
-  } catch (error) {
-    failActiveVerb(ctx, error, isStreamVerb);
+    answerSettled(ctx, { outcome, self, isStreamVerb });
+  } finally {
+    // The connection owns the outcome from here: a handover its frame did not take goes back, whatever happened.
+    returnUnclaimed(outcome);
   }
 }

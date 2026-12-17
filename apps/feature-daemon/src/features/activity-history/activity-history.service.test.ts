@@ -7,6 +7,9 @@ import { type ActivityHistoryService, createActivityHistoryService } from "./act
 import { historyVerbs } from "./activity-history-verbs.handler.ts";
 import { createActivityRecorder } from "./activity-recorder.service.ts";
 
+/** The connection every call here comes on, which the test never drops. */
+const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+
 /*
  * `activityHistory` as a caller sees it, and the sweep that keeps the record: the readings edge stands in for
  * status, noting each seat's state now as status notes every reading it makes, and the seats edge for the daemon's
@@ -68,7 +71,8 @@ function worldOf(names: readonly string[]): HistoryWorld {
     reads,
     history,
     read,
-    call: (args: object): Promise<unknown> => verbs.activityHistory.run({ principal: HOST, args }),
+    call: (args: object): Promise<unknown> =>
+      verbs.activityHistory.run({ connectionLost: KEPT_CONNECTION, principal: HOST, args }),
   };
 }
 

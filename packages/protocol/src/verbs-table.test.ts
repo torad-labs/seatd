@@ -130,6 +130,10 @@ describe("the verbs the table names", () => {
       expect(typeof verbSpecOf(verb).parseArguments).toBe("function");
     }
   });
+
+  test("the verbs whose answer waits are the ones whose rows say so, and only those", () => {
+    expect(VERB_NAMES.filter((verb) => verbSpecOf(verb).waits)).toEqual(["waitFor", "waitCapacity"]);
+  });
 });
 
 describe("the capability each verb is offered behind", () => {

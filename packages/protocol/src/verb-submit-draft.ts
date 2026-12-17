@@ -166,6 +166,7 @@ function readSubmitDraftResult(result: JsonValue): ParseResult<SubmitDraftResult
  */
 const SUBMIT_DRAFT_VERB: VerbSpec<SubmitDraftArguments, SubmitDraftResult> = {
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: "seat",
   capability: SUBMIT_DRAFT_CAPABILITY,
   addedCapabilities: [{ capability: SUBMIT_DRAFT_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
