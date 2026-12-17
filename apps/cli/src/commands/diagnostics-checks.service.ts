@@ -18,12 +18,14 @@ import { failureOf, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
 import { holderAnswers, installedServices, userBus } from "./diagnostics-host.adapter.ts";
+import { agentCheckLines } from "./doctor-agents.adapter.ts";
 import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
 
 /*
  * `seatd doctor`'s checks, in order: socket, token, hello, capabilities and profiles, then the terminal holder and the
- * user's systemd, which a seat needs to start. A check that needs an earlier one that failed is skipped, and each
- * check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
+ * user's systemd, which a seat needs to start, then what the `seatd-pipe` on PATH knows of its agent checks. A check
+ * that needs an earlier one that failed is skipped, and each check that failed or warned carries what a new user does
+ * about it (doctor-remediation.policy.ts).
  */
 
 /** The terminal holder's socket in the root (20-terminal-holder.md section 4). */
@@ -244,6 +246,7 @@ export async function runChecks(input: {
   checks.push(...handshake.checks);
   checks.push(handshake.profiles ?? (await offlineProfilesCheck(root, input.env)));
   checks.push(await holderCheck(root, handshake.isAnswered), await systemdCheck(input.env));
+  checks.push(...(await agentCheckLines(input.env, root)));
   const platform = hostPlatform();
   const installed = await installedFor(input.env, checks);
   return checks.map((entry) => withRemediation(entry, platform, { installed }));
