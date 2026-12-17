@@ -117,6 +117,7 @@ type Handled =
 type NoticeDecision =
   | { readonly kind: Handled }
   | { readonly kind: "logged"; readonly why: string }
+  | { readonly kind: "unknown"; readonly why: string }
   | { readonly kind: "not-shown"; readonly why: string };
 
 const does = (kind: Handled): NoticeDecision => ({ kind });
@@ -240,12 +241,12 @@ function isCodexNotification(method: string): method is CodexNotification {
   return NOTIFICATION_NAMES.has(method);
 }
 
-/** What the session does with Codex's notice `method`; one it does not know is logged. */
+/** What the session does with Codex's notice `method`; one it does not know is logged, once for each Codex. */
 function noticeDecisionOf(method: string): NoticeDecision {
   if (isCodexNotification(method)) {
     return NOTICES(method);
   }
-  return logged(`a notice this session does not know (${method})`);
+  return { kind: "unknown", why: `a notice this session does not know (${method})` };
 }
 
 export type { NoticeDecision };

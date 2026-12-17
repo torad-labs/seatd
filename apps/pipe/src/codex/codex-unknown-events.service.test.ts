@@ -64,3 +64,24 @@ test("a step or notice the session does not know is drawn or logged, and a step'
   expect(JSON.stringify(parkedStep)).toContain("parked");
   expect(world.logs.some((line) => line.includes("turn/hologram/updated"))).toBe(true);
 });
+
+test("a notice the session does not know is logged once for each method, so a streaming one cannot flood the log", async () => {
+  const server = fakeCodex();
+  const world = await openCodexWorld([server]);
+  world.stdin.push(userLine("u-1", "Stream something new"));
+  await waitUntil(() => server.calls.some((call) => call.method === "turn/start"), "the turn started");
+
+  notifyFrom(server, "turn/hologram/updated", { threadId: THREAD, turnId: TURN });
+  notifyFrom(server, "turn/hologram/updated", { threadId: THREAD, turnId: TURN });
+  notifyFrom(server, "turn/echo/updated", { threadId: THREAD, turnId: TURN });
+  notifyFrom(server, "turn/hologram/updated", { threadId: THREAD, turnId: TURN });
+  notifyFrom(server, "turn/completed", { threadId: THREAD, turn: { id: TURN, status: "completed" } });
+  await waitUntil(() => resultsOf(world).length === 1, "the turn's result");
+  world.stdin.end();
+  await world.running;
+
+  const unknownLogs = world.logs.filter((line) => line.includes("a notice this session does not know"));
+  expect(unknownLogs).toHaveLength(2);
+  expect(unknownLogs.filter((line) => line.includes("turn/hologram/updated"))).toHaveLength(1);
+  expect(unknownLogs.filter((line) => line.includes("turn/echo/updated"))).toHaveLength(1);
+});

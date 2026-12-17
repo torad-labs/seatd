@@ -161,6 +161,7 @@ async function finalizeLiveCodex(
     drawer,
     roster: options.roster,
     sandbox: options.sandbox,
+    unknownNoticesLogged: new Set(),
   };
   state.live = live;
   if (!state.hasEmittedSystemInit) {

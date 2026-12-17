@@ -84,6 +84,8 @@ interface LiveCodex {
   readonly roster: AgyRoster;
   /** The sandbox the thread's commands run in now: the one it opened with, or the last a turn moved it to. */
   sandbox: CodexSandboxMode;
+  /** The methods of notices this Codex sent that the session does not know, each already written to the log. */
+  readonly unknownNoticesLogged: Set<string>;
 }
 
 /** A Desktop control request as it was read: its id and its body. */

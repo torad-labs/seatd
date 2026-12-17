@@ -227,6 +227,15 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
         }
       },
     ],
+    [
+      "unknown",
+      (state: CodexState, line: LiveLine, decision: NoticeDecision): undefined => {
+        if (decision.kind === "unknown" && !line.live.unknownNoticesLogged.has(line.method)) {
+          line.live.unknownNoticesLogged.add(line.method);
+          state.deps.log(`seatd-pipe --codex: codex sent ${line.method}: ${decision.why}`);
+        }
+      },
+    ],
     ["not-shown", (): undefined => undefined],
   ]),
 );
