@@ -1,7 +1,15 @@
+import { hostSignals } from "../composition/platform.ts";
 import { run } from "./_acp-carried-scene.ts";
 import { tokenNamed } from "./_acp-launch-stops-scene.ts";
-import { announcedCommand, commandCall, type Launched, type Scene } from "./_acp-launch-witness-scene.ts";
-import { ownFolder } from "./_acp-owned-processes.ts";
+import {
+  announcedCommand,
+  commandCall,
+  type Heard,
+  type Launched,
+  type Scene,
+} from "./_acp-launch-witness-scene.ts";
+import { endLeftGroup } from "./_acp-owned-groups.ts";
+import { type End, own, ownFolder } from "./_acp-owned-processes.ts";
 import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
 
 /*
@@ -55,4 +63,45 @@ function recordIn(scene: Scene, stops: WitnessLaunches, callId: string): string 
   return `${scene.witness.dir}/launches/${token}`;
 }
 
-export { atHelperPath, begun, EARLIER_ARRIVAL, recordIn };
+/**
+ * Stands where `bash` is run: starts bash leading a group of its own, with the words it was given, and never reaps it,
+ * as a parent that has stopped looking after its children does. It says the shell's pid before the shell runs
+ * anything, so that the test owns the shell's group from before the shell can leave anything in it.
+ */
+const NEVER_REAPS = `#!/usr/bin/env perl
+pipe(my $go, my $held) or die;
+my $shell = fork();
+die unless defined $shell;
+if ($shell == 0) { close $held; setpgrp(0, 0); sysread($go, my $byte, 1); exec "bash", @ARGV; die }
+close $go;
+$| = 1;
+print "$shell\n";
+close $held;
+sleep 600;
+`;
+
+/** The program that stands where `bash` is run and never reaps it (`NEVER_REAPS`), in a folder of the test's own. */
+async function neverReapingShell(): Promise<string> {
+  const folder = `/tmp/seatd-earlier-zombie-${crypto.randomUUID()}`;
+  ownFolder(folder);
+  await Bun.write(`${folder}/shell`, NEVER_REAPS);
+  run("chmod", "700", `${folder}/shell`);
+  return `${folder}/shell`;
+}
+
+/**
+ * Takes the group of the shell a never-reaping program started as the test's own, from the pid it said: ended with the
+ * test, by the life of that pid, so that nothing the shell leaves in the group outlasts it. The shell's parent here
+ * holds it unreaped, so its life can be read until the test ends.
+ */
+async function ownedShellGroup(said: Heard): Promise<{ readonly pgid: number; readonly end: End }> {
+  const pgid = Number((await said.until("\n")).split("\n")[0]);
+  const life = hostSignals().lifeOf(pgid);
+  if (life.kind !== "known") {
+    throw new Error(`the shell ${pgid} the program said has no life to read`);
+  }
+  const leader = { pid: pgid, exitCode: null, signalCode: null, start: life.value.start };
+  return { pgid, end: own(() => endLeftGroup(leader)) };
+}
+
+export { atHelperPath, begun, EARLIER_ARRIVAL, neverReapingShell, ownedShellGroup, recordIn };

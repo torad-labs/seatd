@@ -8,10 +8,11 @@ import {
   CONVERSATION,
   commandCall,
   type Launched,
+  ownLaunched,
   recorded,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
-import { type End, endEach, own, ownChild, ownFolder, waitFor } from "./_acp-owned-processes.ts";
+import { type End, endEach, own, ownFolder, waitFor } from "./_acp-owned-processes.ts";
 import { runtimeEnvOf } from "./_acp-reconnect-scene.ts";
 import type { SweepBounds } from "./acp-carried-folders.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
@@ -144,7 +145,7 @@ async function serve(ends: End[], witness: LaunchWitness, served: Served): Promi
     stdout: "pipe",
     stderr: "pipe",
   });
-  ends.push(ownChild(child));
+  ends.push(ownLaunched(child, true));
   await waitReady(child);
   await recorded(witness, served.callId);
   witness.noteRow?.({

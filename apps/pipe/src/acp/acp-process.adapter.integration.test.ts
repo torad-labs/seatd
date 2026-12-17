@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { agyFixturePathOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import {
   arrayField,
@@ -11,6 +12,8 @@ import {
 } from "./acp-json.policy.ts";
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
+
+afterAll(endOwned);
 const CONFIG = "config/mcp_config.json";
 
 /** Runs the real translator once with a single control line and returns its answer's body. */
@@ -37,6 +40,7 @@ async function controlAnswerOf(options: {
     stdout: "pipe",
     stderr: "pipe",
   });
+  const end = ownChild(child);
   child.stdin.write(`${JSON.stringify(options.line)}\n`);
   await child.stdin.end();
   let output: readonly [string, string, number];
@@ -47,8 +51,8 @@ async function controlAnswerOf(options: {
       child.exited,
     ]);
   } finally {
-    // A test that ends early, a timeout among them, never leaves the translator running for the tests after it.
-    child.kill("SIGKILL");
+    // The test ends the translator itself; a test that times out has it ended with the file (`endOwned`).
+    end();
   }
   const [stdout, stderr, code] = output;
   if (code !== 0) {

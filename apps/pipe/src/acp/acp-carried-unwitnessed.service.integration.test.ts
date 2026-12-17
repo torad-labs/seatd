@@ -10,8 +10,8 @@ import {
   TASK,
 } from "./_acp-carried-rows-scene.ts";
 import { taskRowId } from "./_acp-fake.ts";
-import { isProcessRunning, waitReady } from "./_acp-launch-witness-scene.ts";
-import { type End, endEach, endOwned, ownChild } from "./_acp-owned-processes.ts";
+import { isProcessRunning, ownLaunched, waitReady } from "./_acp-launch-witness-scene.ts";
+import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import { COMMAND, inReconnectScene, OPEN_CALL, type ReconnectScene } from "./_acp-reconnect-scene.ts";
 import type { Launched } from "./_acp-reconnect-shells.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -50,7 +50,7 @@ function served(started: End[]): Launched {
     stdout: "pipe",
     stderr: "pipe",
   });
-  started.push(ownChild(child));
+  started.push(ownLaunched(child, true));
   return child;
 }
 

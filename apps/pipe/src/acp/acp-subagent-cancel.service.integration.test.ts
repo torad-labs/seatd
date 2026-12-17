@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { openOwnedConnection } from "./_acp-owned-connection.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { drawerScene, endOverAcp, endsOf, listed, nameOverAcp, spawn } from "./_acp-subagent-drawer-scene.ts";
 import type { AcpConnection } from "./acp.types.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
-import { createBunAcpConnection } from "./acp-channel.adapter.ts";
 
 /*
  * A stop made of a subagent whose `agy` has stopped reading. The child is a real process that never reads its
@@ -12,6 +13,8 @@ import { createBunAcpConnection } from "./acp-channel.adapter.ts";
  * not as a stop that took effect: the row stays, and ends only when ACP says so. What Desktop is told of it, through
  * the session, is in `acp-session-stop-subagent-stalled.service.test.ts`.
  */
+
+afterAll(endOwned);
 
 const CALL = "sub-1";
 const CONVERSATION = "33333333-3333-4333-8333-333333333333";
@@ -27,7 +30,7 @@ const ANSWER_BOUND_MS = 4000;
 
 /** A real child of the channel that never reads what it is written. */
 function unreadingAgy(): AcpConnection {
-  const { connection } = createBunAcpConnection(parseClaudeArgs([]), {
+  const { connection } = openOwnedConnection(parseClaudeArgs([]), {
     bridge: parseAcpBridgeConfig(["--acp-bin=/bin/sh", "--acp-arg=-c", "--acp-arg=exec sleep 120"]),
     cwd: "/tmp",
     env: Object.fromEntries([["PATH", Bun.env.PATH ?? "/usr/bin:/bin"]]),

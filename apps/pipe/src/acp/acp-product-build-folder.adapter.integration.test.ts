@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import { PREFIX } from "./_acp-product-build-folder.adapter.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
@@ -39,6 +40,8 @@ test("times out", async () => {
   await new Promise(() => {});
 }, 200);
 `;
+afterAll(endOwned);
+
 const BUILDER_COUNT = 2;
 const NO_FILE = "/tmp/seatd-acp-no-such-pipe";
 
@@ -68,13 +71,15 @@ function run(
   source: string,
   env: Readonly<Record<string, string>> = {},
 ): Bun.Subprocess<"pipe", "pipe", "pipe"> {
-  return Bun.spawn({
+  const child = Bun.spawn({
     cmd: [RUNTIME, "-e", source],
     env: { ...Bun.env, ...env },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
   });
+  ownChild(child);
+  return child;
 }
 
 async function claimer(env: Readonly<Record<string, string>> = {}): Promise<Claimer> {
@@ -174,6 +179,7 @@ test("the helper is no dangling process and does not keep `bun test` from exitin
       stdout: "pipe",
       stderr: "pipe",
     });
+    ownChild(child);
     const [out, err] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),

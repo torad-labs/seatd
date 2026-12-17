@@ -6,9 +6,10 @@ import {
   commandCall,
   isProcessRunning,
   type Launched,
+  ownLaunched,
   recorded,
 } from "./_acp-launch-witness-scene.ts";
-import { endOwned, own, ownChild } from "./_acp-owned-processes.ts";
+import { endOwned, own } from "./_acp-owned-processes.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import { createBunAcpConnection } from "./acp-channel.adapter.ts";
@@ -78,7 +79,7 @@ async function launchRecorded(world: World, callId: string): Promise<Launched> {
     stdout: "pipe",
     stderr: "pipe",
   });
-  ownChild(child);
+  ownLaunched(child, true);
   await recorded(world.witness, callId);
   return child;
 }

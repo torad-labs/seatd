@@ -1,4 +1,5 @@
-import { type End, ownChild } from "./_acp-owned-processes.ts";
+import { ownLaunched } from "./_acp-launch-witness-scene.ts";
+import type { End } from "./_acp-owned-processes.ts";
 import { CONVERSATION } from "./_acp-reconnect-scene.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
@@ -33,7 +34,7 @@ function startedUnder(
     stdout: "pipe",
     stderr: "pipe",
   });
-  started.push(ownChild(child));
+  started.push(ownLaunched(child, true));
   return child;
 }
 

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ranOver } from "./_acp-ran-over.ts";
 import {
   CHECKS,
   FINDS_FOLDERS,
@@ -25,38 +26,6 @@ const SHORT_FILE_MS = 5;
 const LONG_FILE_MS = 600;
 const FIRST = "a wait in a test the runner gives up on, with a process the scene started";
 const LAST = "in the next file, the waits stopped, the process is gone and no note comes";
-
-interface Ran {
-  readonly folder: string;
-  readonly report: string;
-  readonly code: number;
-}
-
-/** Runs `bun test` over the `.test.ts` among `files`, written into a folder of its own; the folder is the caller's to remove. */
-async function ranOver(files: Readonly<Record<string, string>>, flags: readonly string[]): Promise<Ran> {
-  const folder = (await Bun.$`mktemp -d /tmp/acpw.XXXXXX`.quiet().text()).trim();
-  await Bun.write(`${folder}/bunfig.toml`, '[test]\nconcurrentTestGlob = "**/*.test.ts"\n');
-  const names = Object.keys(files);
-  await Promise.all(names.map((name) => Bun.write(`${folder}/${name}`, files[name] ?? "")));
-  const run = Bun.spawn({
-    cmd: [
-      Bun.argv[0] ?? "bun",
-      "test",
-      ...flags,
-      "--timeout=30000",
-      ...names.filter((name) => name.endsWith(".test.ts")),
-    ],
-    cwd: folder,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [out, err, code] = await Promise.all([
-    new Response(run.stdout).text(),
-    new Response(run.stderr).text(),
-    run.exited,
-  ]);
-  return { folder, report: `${out}\n${err}`, code };
-}
 
 test("a wait a test left when the runner gave up stops, and its process ends, once another file runs", async () => {
   const { folder, report } = await ranOver(

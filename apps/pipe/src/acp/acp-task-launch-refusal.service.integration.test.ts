@@ -7,11 +7,12 @@ import {
   commandCall,
   isProcessRunning,
   type Launched,
+  ownLaunched,
   recorded,
   STEP,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
-import { type End, endEach, endOwned, ownChild } from "./_acp-owned-processes.ts";
+import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import {
   beginCommand,
   rowsOf,
@@ -111,7 +112,7 @@ async function launched(witness: LaunchWitness, started: End[], callId: string):
     stdout: "pipe",
     stderr: "pipe",
   });
-  started.push(ownChild(shell));
+  started.push(ownLaunched(shell, true));
   await waitReady(shell);
   await recorded(witness, callId);
   return shell;
