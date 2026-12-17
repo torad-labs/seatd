@@ -15,16 +15,32 @@ const HELD = "apps/feature-daemon/src/composition/daemon-wiring.ts";
 const MAKER = "apps/feature-daemon/src/composition/disposal-steps.ts";
 const ELSEWHERE = "apps/feature-daemon/src/features/seats/seat.service.ts";
 
+const DOUBLE = '"';
+const SINGLE = "'";
+
 const CASES: readonly SourceLine[] = [
   { code: "stack.defer(() => undefined);", reports: 1 },
   { code: "const opened = stack.use(resource);", reports: 1 },
   { code: "stack.adopt(resource, () => undefined);", reports: 1 },
   { code: "options.stack.defer(() => undefined);", reports: 1 },
   { code: "deps.stack.use(resource);", reports: 1 },
+  // Another name for the stack, a second stack, and the name reached another way.
+  { code: "const alias = stack;", reports: 0 },
+  { code: "alias.defer(() => undefined);", reports: 1 },
+  { code: "disposables.defer(() => undefined);", reports: 1 },
+  { code: "other.use(resource);", reports: 1 },
+  { code: "stack?.defer(() => undefined);", reports: 1 },
+  { code: `stack[${DOUBLE}use${DOUBLE}](resource);`, reports: 1 },
+  { code: `stack[${SINGLE}adopt${SINGLE}](resource);`, reports: 1 },
+  { code: "const add = stack.defer.bind(stack);", reports: 1 },
+  { code: "const take = stack.use;", reports: 1 },
+  { code: "const { defer } = stack;", reports: 1 },
+  { code: "const { use: take } = stack;", reports: 1 },
   // The named forms, and what a stack does besides take steps.
   { code: 'deferStep(stack, "the server", () => undefined);' },
   { code: 'const opened = adoptStep(stack, "the database", resource);' },
   { code: "await stack.disposeAsync();" },
+  { code: "const moved = stack.move();" },
 ];
 
 async function reported(file: string): Promise<number[]> {
@@ -32,7 +48,7 @@ async function reported(file: string): Promise<number[]> {
   return findings.filter((finding) => finding.ruleId === RULE).map((finding) => finding.line);
 }
 
-test("a step put on the stack by its own defer, use or adopt is refused in the composition", async () => {
+test("a step put on a stack by its own defer, use or adopt is refused in the composition, whatever the stack is called", async () => {
   expect(await reported(HELD)).toEqual(expectedLinesOf(CASES));
 });
 

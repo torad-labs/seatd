@@ -32,11 +32,11 @@ import {
   RUSAGE_V4_BYTES,
   TASKALLINFO_BYTES,
   type TaskAllInfo,
-  taskAllInfoOf,
 } from "./proc-info.ts";
 import { environmentIn, MAX_ENVIRONMENT_BYTES } from "./process-args.ts";
 import { failed, unreadable } from "./read-failures.ts";
 import { darwinStartAs } from "./start-forms.ts";
+import { taskIn } from "./task-read.ts";
 
 /*
  * ProcessFacts on macOS, from libproc and sysctl through bun:ffi (.dev/plans/macos-support, milestone 09). Each read
@@ -65,16 +65,19 @@ interface Buffers {
   readonly usage: Uint8Array;
 }
 
-/** One `proc_taskallinfo` of `pid`. A zombie has no task, so its read fails with ESRCH and it is absent. */
+/**
+ * One `proc_taskallinfo` of `pid`, of a live process. A process whose exit has begun loses its task, and from then on,
+ * a zombie too, its read fails with ESRCH and it is absent; one read in the moment before is absent by its mark
+ * (`isEnded`). Its fact, its children and the lists of a terminal's and a user's live processes ask here first, so
+ * they say the same of it at every moment of its exit, as its identity and its group's members do from `kinfo_proc`.
+ * `threads`, `use`, the open files and paths, the environment and the layout check are read without it.
+ */
 function taskOf(pid: number, into: Uint8Array): Read<TaskAllInfo> {
   const read = procPidInfo({ pid, flavor: PROC_PIDTASKALLINFO }, into);
   if (!read.ok) {
     return failed("proc_pidinfo PROC_PIDTASKALLINFO", read.error);
   }
-  if (read.value !== TASKALLINFO_BYTES) {
-    return unreadable(`proc_taskallinfo is ${read.value} bytes, not ${TASKALLINFO_BYTES}`);
-  }
-  return { kind: "known", value: taskAllInfoOf(into) };
+  return taskIn({ bytes: into, length: read.value });
 }
 
 /**
@@ -156,7 +159,10 @@ function pidsListed(request: ListPidsRequest, buffers: Buffers): Read<readonly n
   return { kind: "known", value: [...pids].filter((pid) => pid > 0).toSorted((left, right) => left - right) };
 }
 
-/** The listed pids that are live processes: the kernel's lists also name zombies, which the contract calls absent. */
+/**
+ * The listed pids that are live processes: the kernel's lists also name zombies and processes whose exit has begun,
+ * which the contract calls absent (`taskOf`).
+ */
 function livePidsListed(request: ListPidsRequest, buffers: Buffers): Read<readonly number[]> {
   const pids = pidsListed(request, buffers);
   if (pids.kind !== "known") {
@@ -167,7 +173,8 @@ function livePidsListed(request: ListPidsRequest, buffers: Buffers): Read<readon
 
 /**
  * Every live process in group `pgid`, of any user: the kernel's own filter of every process by its group, each then
- * read from its `kinfo_proc`, which another user's process gives too, so that a zombie the list names is left out.
+ * read from its `kinfo_proc`, which another user's process gives too, so that a zombie the list names is left out,
+ * and so is one whose exit has begun, which `fact` already finds absent.
  */
 function groupMembersOf(pgid: number, buffers: Buffers): Read<readonly number[]> {
   const pids = pidsListed({ type: PROC_PGRP_ONLY, typeinfo: pgid }, buffers);

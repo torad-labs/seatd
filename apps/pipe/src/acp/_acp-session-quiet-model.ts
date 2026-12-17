@@ -275,6 +275,7 @@ async function runQuietModel(
     hasOwnTurnWords: false,
     hasUnrecordedWords: false,
     isAfterUnrecordedWords: false,
+    ownTurnFrom: 0,
     promptsSeen: 0,
   };
   initializeQuiet(quiet);

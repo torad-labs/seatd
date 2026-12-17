@@ -193,6 +193,9 @@ test(
       await waitForTerminal(page, await typeMarker(page));
       expect(await page.locator("#notice").isVisible()).toBe(false);
       const current = receipts.hold({ verb: "watch", seat: failed, shouldPauseRequest: true });
+      // The seat is about to leave the roster. A poll that read that would replace this pane and close the socket
+      // its held request waits to use, so the roster waits until the failure is shown.
+      receipts.holdRoster();
       await page.getByRole("button", { name: failed, exact: true }).click();
       await current.waitForRequest();
       await removeSeat(failed);

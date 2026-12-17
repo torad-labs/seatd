@@ -1,15 +1,12 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
-import { createUnixSocketListener } from "#adapters/unix-socket/socket-listener.adapter.ts";
 import { SHUTDOWN_DEADLINE_MS } from "#features/daemon/daemon.types.ts";
-import type { InboxConnectionHandler, InboxListener } from "#features/messaging/inbox-listener.port.ts";
-import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { err, ok } from "#kernel/result.ts";
 import { finishDaemon } from "../src/composition/daemon-finish.ts";
 import type { ClaudeBox } from "../src/composition/server-world/_claude-box-program.ts";
 import { awaitValue } from "./_awaits.ts";
 import { claudeSeatLauncher } from "./_claude-seat.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { bootDaemon, drive, makeHome, unwrap } from "./_harness.ts";
+import { neverClosing } from "./_never-closing-inbox.ts";
 
 /*
  * A stopped daemon ends at its one force deadline whatever its disposal still waits for (the process, not this
@@ -19,26 +16,6 @@ import { bootDaemon, drive, makeHome, unwrap } from "./_harness.ts";
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
-
-/** The real inbox sockets, whose close never finishes, as a peer that holds its end would leave it. */
-function neverClosing(): InboxListener {
-  const sockets = createUnixSocketListener();
-  return {
-    listen: async (path: string, handler: InboxConnectionHandler): ReturnType<InboxListener["listen"]> => {
-      const socketPath = parseAbsolutePath(path);
-      if (!socketPath.ok) {
-        return err({ path, detail: "the inbox socket path is not absolute" });
-      }
-      const bound = await sockets.listen({ socketPath: socketPath.value, handler });
-      if (!bound.ok) {
-        return err({ path, detail: bound.error.reason });
-      }
-      return ok({
-        stop: (): Promise<void> => bound.value.stop().then(() => new Promise<void>(() => undefined)),
-      });
-    },
-  };
-}
 
 test("a socket that never finishes closing does not keep a stopped daemon alive past its deadline", async () => {
   const home = await makeHome();
