@@ -1,5 +1,4 @@
 import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
-import { basename } from "node:path";
 import type {
   ContainmentKey,
   ContainmentMembership,
@@ -170,7 +169,8 @@ function isScopeWrapper(procRoot: string, pid: number): boolean {
     }
     throw error;
   }
-  return basename(executable.replace(REPLACED_MARK, "")) === SCOPE_WRAPPER;
+  const path = executable.replace(REPLACED_MARK, "");
+  return path.slice(path.lastIndexOf("/") + 1) === SCOPE_WRAPPER;
 }
 
 function memberPlacement(

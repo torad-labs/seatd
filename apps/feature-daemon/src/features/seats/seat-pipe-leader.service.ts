@@ -4,7 +4,7 @@ import type { Logger } from "#kernel/logger.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatSignal } from "./seat.types.ts";
-import { countsAsInScope } from "./seat-membership.policy.ts";
+import { countsAsInScope } from "./seat-membership.service.ts";
 import type { PidControl, PidIdentity } from "./seat-pipe.port.ts";
 
 /*

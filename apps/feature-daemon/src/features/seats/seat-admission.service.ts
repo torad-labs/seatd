@@ -17,7 +17,7 @@ import {
 } from "./seat-core.service.ts";
 import { dispatch, runAdmissionEffects } from "./seat-dispatch.service.ts";
 import { transitionSeat } from "./seat-lifecycle.machine.ts";
-import { provesLeaderGone } from "./seat-membership.policy.ts";
+import { provesLeaderGone } from "./seat-membership.service.ts";
 import { endedSeatCalled, isCalledByAnotherSeat } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
 import { noPressure } from "./seat-pressure.service.ts";
