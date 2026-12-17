@@ -82,13 +82,16 @@ function messageResultOf(
   return { at, isError: resultOf(closing.line)?.isError === true };
 }
 
+/** What `agy` asks that opens a card for the person: a question it waits on, unlike a file read. */
+const CARD_METHODS: ReadonlySet<string> = new Set(["session/request_permission", "elicitation/create"]);
+
 /**
  * When prompt `given` went to launch `launch`, that `agy` had asked a question the translator had not read: neither
  * answered it nor showed Desktop anything it asked since. No card was open, so nothing held the message back.
  */
 function isQuestionUnreadWhenGiven(trace: Trace, given: number, launch: number): boolean {
   return trace.slice(0, given).some((asked, at) => {
-    if (asked.kind !== "ask" || asked.launch !== launch) {
+    if (asked.kind !== "ask" || asked.launch !== launch || !CARD_METHODS.has(asked.method)) {
       return false;
     }
     return !trace
