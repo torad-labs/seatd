@@ -90,7 +90,7 @@ export async function paste(
     // A name can follow a replacement while queued, but a single terminal loop belongs to one episode.
     const episode = ready.recipientEpisode ?? state.submit.liveRun?.(ready.recipient);
     answer = await state.submit.submit(ready.recipient, ready.text, {
-      at: ready.enqueuedAt,
+      session: ready.recipientSession,
       isCurrent: (): boolean => state.submit.liveRun?.(ready.recipient) === episode,
     });
   } catch (error) {
