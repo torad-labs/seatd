@@ -1,0 +1,30 @@
+id: codex-requests-by-table
+language: TypeScript
+severity: error
+message: In the Codex translator only codexRequestNameOf reads a request's name (`subtype`), and only handleCodexControlResponse reads a control response's; everything else works from the name the decision table gives.
+note: >-
+  The Gemini translator lost a person's message four times, each by a new cause, while its requests were decided by a
+  ladder of `subtype === ...` tests whose default queued whatever no rung named. The Codex translator had the same
+  ladder. Its requests are now read once, by codexRequestNameOf in codex-request-decisions.policy.ts, as the name union
+  every Desktop request belongs to, and decided by tables that must name every member: the decision table, one handler
+  table per route, and Send now's table of phases and positions. A rule that forbids comparing the name can be passed
+  by a renamed local, `.includes`, `Set.has`, `Map.get(name) ?? fallback`, `startsWith` or a cast, so this one forbids
+  reading it at all: under apps/pipe/src/codex/, the word `subtype` appears in code (a string, a template, a property,
+  a destructured key) only inside codexRequestNameOf, and inside handleCodexControlResponse, which reads whether
+  Desktop's answer to the session's own question succeeded. A transcript record's subtype is read through the shared
+  transcript helpers. Tests and test helpers (`*.test.ts`, `_*.ts`) look at frames and are not held to it.
+files: ["apps/pipe/src/codex/**/*.ts"]
+ignores: ["apps/pipe/src/codex/**/*.test.ts", "apps/pipe/src/codex/**/_*.ts"]
+rule:
+  all:
+    - any:
+        - { kind: string, regex: "^[\"']subtype[\"']$" }
+        - { kind: template_string, regex: "^`subtype`$" }
+        - { kind: property_identifier, regex: "^subtype$" }
+        - { kind: shorthand_property_identifier_pattern, regex: "^subtype$" }
+        - { kind: shorthand_property_identifier, regex: "^subtype$" }
+    - not:
+        inside:
+          kind: function_declaration
+          has: { field: name, regex: "^(codexRequestNameOf|handleCodexControlResponse)$" }
+          stopBy: end

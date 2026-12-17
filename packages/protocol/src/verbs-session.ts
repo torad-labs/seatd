@@ -25,7 +25,7 @@ export function parseIdentify(args: JsonObject | undefined): ParseResult<Identif
 
 /** Behind `token-identify`: which seat a token names. Any principal but an attach one may ask. */
 export const IDENTIFY_VERB: VerbSpec<IdentifyArguments, IdentifyResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: undefined,
   capability: CAPABILITY.tokenIdentify,
   parseArguments: parseIdentify,

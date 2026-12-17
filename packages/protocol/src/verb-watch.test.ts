@@ -9,7 +9,7 @@ test("watch and watchResize are discoverable without changing existing protocol 
   expect(capabilities.slice(0, PORT_CAPABILITIES.length)).toEqual([...PORT_CAPABILITIES]);
   expect(capabilities[PORT_CAPABILITIES.length + 2]).toBe(WATCH_CAPABILITY);
   for (const verb of ["watch", "watchResize"] as const) {
-    expect(verbSpecOf(verb)).toMatchObject({ verbClass: "selfOnly", targetArgument: "seat" });
+    expect(verbSpecOf(verb).targetArgument).toBe("seat");
     const frame = { verb, args: { seat: "builder-a" } };
     expect(guardFrame(frame).ok).toBe(true);
     // An older daemon's registry still rejects each as an ordinary unknown verb.

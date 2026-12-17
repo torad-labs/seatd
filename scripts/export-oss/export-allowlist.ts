@@ -3,10 +3,14 @@
 // or internal tool: whatever it named would be published, and would flag the export that holds it. Those markers,
 // and the public uses of their words, are read from the private markers file the export leaves out.
 
-/** A kind of finding, and the shape of text that is one. Each pattern is global. */
+/**
+ * A kind of finding, and the shape of text that is one. Each pattern is global. A `literal` is text every match
+ * holds: a text without it holds no match, so the pattern is not run over it.
+ */
 interface Shape {
   readonly kind: string;
   readonly pattern: RegExp;
+  readonly literal?: string;
 }
 
 /**
@@ -67,6 +71,9 @@ const SHAPES: readonly Shape[] = [
   {
     kind: "mailbox",
     pattern: new RegExp(`${LOCAL_PART}@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}${DOMAIN_END}`, "gu"),
+    // Its local part runs over every character it may hold from each start, so a long run of them with no `@`
+    // after it, as a base64 chunk is, takes time in the square of its length.
+    literal: "@",
   },
   // A machine by the name it answers to on a home network or a tailnet.
   { kind: "host", pattern: /\b[A-Za-z0-9-]+\.(?:lan|ts\.net)\b/giu },

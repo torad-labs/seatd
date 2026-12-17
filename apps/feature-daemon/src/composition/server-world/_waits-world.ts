@@ -60,7 +60,7 @@ function screenShows(waits: ExtensionWaits, seat: SeatName, text: string): Promi
 /** A waiting verb on the seat its `seat` argument names: what `wait` makes of its waits is its reply. */
 function seatVerb(wait: (waits: ExtensionWaits, request: SeatRequest) => Promise<JsonObject>): ExtensionVerb {
   return {
-    verbClass: "ordinary",
+    access: { callers: "everyone", attach: "never" },
     targetOf: (_caller: Principal, args: JsonObject | undefined): SeatName | undefined => seatOf(args),
     parse: (args: JsonObject | undefined): Result<ExtensionCall, string> => {
       const seat = seatOf(args);

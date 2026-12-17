@@ -86,13 +86,28 @@ test("a subscriber joining after eviction still sees the final events and the om
 });
 
 test.each([
-  [started, started, "sequence-gap"],
-  [output, started, "sequence-gap"],
-  [started, closed, "sequence-gap"],
-  [exited, { ...closed, seq: closed.seq + 1 }, "sequence-gap"],
-  [started, { ...output, run: OTHER_RUN }, "run-changed"],
-  [closed, output, "after-closed"],
-] as const)("refuse an invalid sequence from $0.seq to $1.seq", (first, next, kind) => {
+  { name: "a second started at seq 1 again", first: started, next: started, kind: "sequence-gap" },
+  { name: "started (seq 1) after output (seq 2)", first: output, next: started, kind: "sequence-gap" },
+  {
+    name: "closed (seq 6) straight after started (seq 1)",
+    first: started,
+    next: closed,
+    kind: "sequence-gap",
+  },
+  {
+    name: "closed at seq 7 after exited (seq 5), which skips seq 6",
+    first: exited,
+    next: { ...closed, seq: closed.seq + 1 },
+    kind: "sequence-gap",
+  },
+  {
+    name: "output of another run after started",
+    first: started,
+    next: { ...output, run: OTHER_RUN },
+    kind: "run-changed",
+  },
+  { name: "output (seq 2) after closed (seq 6)", first: closed, next: output, kind: "after-closed" },
+])("refuses $name as $kind, and stays refused", ({ first, next, kind }) => {
   const decoder = new PipeEventDecoder();
   decoder.push(lineOf(first));
   const refused = decoder.push(lineOf(next));

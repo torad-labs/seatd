@@ -206,7 +206,7 @@ function manage(
 
 function tasksVerb(deps: Deps): ExtensionVerb {
   return {
-    verbClass: "ordinary",
+    access: { callers: "everyone", attach: "never" },
     targetOf: () => undefined,
     parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
       const parsed = parseFleetRequest(args);
