@@ -1712,12 +1712,17 @@ after that one ended, before the turn's reply, and before the turn's end. A read
 fails, saying which came first, whatever its time. The time from the send is printed beside it as information and
 never judged, so a long command of the agent's own never fails a question. A message given while the agent was in
 no step is measured from when it was given. The agent writes its transcript in batches at a step's boundary, so a
-read seen within `times.sameMomentMs` of a step started at that boundary counts as the same moment.
+read seen within `times.sameMomentMs` of a step started at that boundary counts as the same moment. No such allowance
+holds against the reply and the turn's end: an idle agent reads a message handed to it at the turn's end a fraction
+of a second later, so there the transcript cannot tell the two apart. There what Desktop shows decides: a read that
+comes after the reply or the turn's end passes only when the later message's answer was shown before the turn's
+result, that is, within the turn.
 
 A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
 runs in a private folder of its own, with its own Claude config folder. When it ends, that folder and the agent
 conversation the run created (only that one, by the id the agent gave it, at the paths the check data's
-`conversationFiles` name) are removed, unless `--keep DIR` keeps them: the timeline, the recorder's wire record, the
+`conversationFiles` name, and its rows in the agent's own index of conversations that `conversationRows` names) are
+removed, unless `--keep DIR` keeps them: the timeline, the recorder's wire record, the
 translator's stderr and the scenario runs (`runs.json`), with the agent's conversation left in place. Every line is
 scrubbed of credentials as it is written (a header, field or environment entry named as one, a `Bearer` or `Basic`
 value, a token in a URL); the bytes between the translator and the agent pass unchanged.
@@ -1733,9 +1738,13 @@ is ended when it ends: those under the translator by pid and command line, read 
 also those the system gave to another parent, by the run's own environment mark, `SEATD_AGENT_CHECK_RUN`. So on
 Linux only a process that both clears its environment and leaves the translator's tree within two seconds of
 starting can outlive a run. macOS shows no other process's environment, so there any process that leaves the tree
-within two seconds of starting (a background command whose shell exits at once) can. The outcome is appended
+within two seconds of starting (a background command whose shell exits at once) can. A process of the agent's own
+program that the run's recorder did not start is never ended: an agent may start a server of its own that other
+sessions then share, which carries the mark. The outcome is appended
 to `<root>/agent-checks/<harness>.jsonl` with the agent's version and file and this build's version, commit and
-file. One run of a check holds its lock at a time; a lock whose holder has died is taken over by exactly one run.
+file. One run of a check holds its lock at a time. A lock is put in place already holding its holder's pid, and one
+whose holder has died is taken over by exactly one run; a run that died while taking one over is taken over the same
+way, so no run is refused for good by one that is gone.
 
 `--answer KEPT_RUN` starts no agent: it answers a kept run's questions again from its timeline with the check data in
 force now, so a changed bound or rule can be judged against what was once measured. Its exit is a run's.

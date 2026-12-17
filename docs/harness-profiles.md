@@ -288,11 +288,16 @@ profile's `pipeHarnessMap` stays as shipped. This whole file changes one bound:
 `{"check":{"onInstall":false,"onAgentChange":false}}` in the same place turns off both automatic
 starts, and `"check": null` removes the check. An entry with no `provider` and no `executable` is
 refused by the daemon, which then refuses the whole file and does not start; the pipe reads no
-check override from such a file, and `seatd doctor` shows a `check-data` line saying why. The bounds
+check override from such a file, and `seatd doctor` shows a `check-data` line saying why. So is an
+entry that patches a profile without the harness, such as `"provider": "codex"`, unless it gives the
+map whole (its `file`, and the harness's `prefixes` and `translator`): the check data's `profileNames` names the
+profile that ships each harness it checks. The bounds
 are `turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after
 Desktop sent it), `readMs` (a message read after a turn, from the send), `afterStepMs` (a message
 sent mid-turn read after the step the agent was in ended) and `answerMs` (Send now answered), each
-in milliseconds. The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
+in milliseconds. The waits are `times`: `startMs` (the agent's start), `scenarioMs` (a scenario's
+turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, to end) and
+`sameMomentMs` (a transcript read counted as the step boundary it was written at). The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
 is needed. The daemon only accepts the key; it never reads its content.
 
 ## Environment and execution policy
