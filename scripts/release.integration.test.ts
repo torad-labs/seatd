@@ -9,9 +9,16 @@ import {
   withReleaseTree,
 } from "./_release-fixtures.ts";
 import { runToEnd, setUp, withTree } from "./_temp-tree.ts";
-import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
-setDefaultTimeout(TEST_TIMEOUT_MS);
+/**
+ * This file's own limit for a case, not the suite's 30 s: a case runs real processes (the heaviest, four lanes, about 250
+ * starts of git, tar and the scripts' own steps), 8 to 11 s on a hosted macOS runner and 30 s at its worst with four cases
+ * running together, so 120 s is four times the worst seen. Nothing here waits on a clock; the limit only tells a hang
+ * from honest work.
+ */
+const RELEASE_CASE_TIMEOUT_MS = 120_000;
+
+setDefaultTimeout(RELEASE_CASE_TIMEOUT_MS);
 
 // Every lane of every test packs the same archives; they are packed once here, so that no test's own time holds it.
 beforeAll(prepackArchives);
