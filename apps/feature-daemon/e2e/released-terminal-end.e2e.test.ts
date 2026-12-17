@@ -4,6 +4,7 @@ import { readSpawnResult } from "@seatd/protocol/verb-results-spawn";
 import { createCleanups } from "./_cleanups.ts";
 import { seatdAt } from "./_cli.ts";
 import { type DaemonHome, makeHome } from "./_harness.ts";
+import { startOf } from "./_process-reads.ts";
 import { startRealHolder } from "./_real-holder.ts";
 import {
   holdsWithin,
@@ -11,6 +12,7 @@ import {
   isEpisodeOpen,
   isLifeEnded,
   killLife,
+  type Life,
   listedSeats,
   type RunningDaemon,
   type SeatRun,
@@ -24,19 +26,24 @@ import {
  * service. A seat whose episode is still open is taken over by the next daemon. One whose episode its own run already
  * ended, as a seat spawned without `detached` has once its caller's connection closed, has no seat to belong to: the
  * next daemon releases its terminal, a hang-up as it always was, so a program that saves its work on the hang-up
- * still does, and then stops its scope as a seat's stop does: what ignores the hang-up is ended too, proven by its
- * life having ended.
+ * still does, and then stops its scope as a seat's stop does: what ignores the hang-up is ended too, a child its program
+ * left in the scope among it, proven by its life having ended.
  */
 
 const SEAT = "stayer";
+/** A seat the test's own connection owns, whose episode ends when that connection's release has run. */
+const SENTINEL = "sentinel";
 /** A program that ignores the hang-up, as `nohup` or a shell trapping HUP does. */
 const IGNORES_HANGUP: readonly string[] = ["-c", "trap '' HUP; while :; do sleep 1; done"];
 /** A program that saves its work when it is hung up, to the file its first argument names, and exits. */
 const SAVES_ON_HANGUP = `trap 'echo saved > "$0"; exit 0' HUP; while :; do sleep 1; done`;
+/**
+ * A program that leaves a child in its scope, one that ignores the hang-up, writes the child's pid to the file its
+ * first argument names, and ends at the hang-up itself.
+ */
+const LEAVES_A_CHILD = `(trap '' HUP; exec sleep 100000) & echo $! > "$0"; wait`;
 /** What a forced end, at the scope's stop timeout (8 s by default), may take on a loaded host. */
 const FORCED_END_MS = 30_000;
-/** How long a closed caller's connection is given to reach the daemon where nothing records that it has. */
-const CLOSE_SETTLE_MS = 300;
 const TEST_MS = 90_000;
 
 setDefaultTimeout(TEST_MS);
@@ -83,23 +90,30 @@ async function expectTakenOver(next: SeatdClient, run: SeatRun): Promise<void> {
   expect(isLifeEnded(run.life)).toBe(false);
 }
 
+/** A program a seat runs: its executable, its arguments in the test's home, and what to read of it while it runs. */
+interface Program {
+  readonly provider: string;
+  argsIn(home: string): string[];
+  whileRunning?(): Promise<void>;
+}
+
 /**
  * Starts the program on a seat spawned without `detached`, closes its caller's connection, which ends the seat's
  * episode, and restarts the daemon. Answers the seat's run and the next daemon's host.
  */
 async function releasedAtRestart(
-  provider: string,
-  argsIn: (home: string) => string[],
+  program: Program,
 ): Promise<{ readonly run: SeatRun; readonly next: SeatdClient }> {
   const scene = await sceneOverHolder();
   const spawned = await scene.host.spawn({
     seat: SEAT,
-    provider,
-    extraArgs: argsIn(scene.home.dir),
+    provider: program.provider,
+    extraArgs: program.argsIn(scene.home.dir),
     workDir: scene.home.dir,
   });
   expect(spawned.ok).toBe(true);
   const run = runOf(scene);
+  await program.whileRunning?.();
   scene.host.close();
   // The caller's connection closing ends a seat it spawned without `detached`: its episode is stamped.
   expect(await holdsWithin(() => !isEpisodeOpen(scene.home.rootDir, SEAT))).toBe(true);
@@ -123,28 +137,86 @@ async function endOf(released: { readonly run: SeatRun; readonly next: SeatdClie
   };
 }
 
+/**
+ * Spawns a seat this host's connection owns, closes the connection, and answers once that seat's episode has ended:
+ * the connection's release has run by then, and it ends every seat it owns at once.
+ */
+async function closedAfterItsRelease(scene: Scene): Promise<void> {
+  const owned = await scene.host.spawn({ seat: SENTINEL, provider: "/bin/cat", workDir: scene.home.dir });
+  expect(owned.ok).toBe(true);
+  const sentinel = seatRunOf(scene.home.rootDir, SENTINEL);
+  cleanups.add((): void => killLife(sentinel.life));
+  scene.host.close();
+  expect(await holdsWithin(() => !isEpisodeOpen(scene.home.rootDir, SENTINEL))).toBe(true);
+}
+
+/** The file's text, trimmed; empty while it is not there. */
+async function textOf(path: string): Promise<string> {
+  const file = Bun.file(path);
+  if (!(await file.exists())) {
+    return "";
+  }
+  return (await file.text()).trim();
+}
+
+/** The life of the process whose pid the file names, read while it runs, with a cleanup that ends it if left. */
+async function lifeNamedIn(path: string): Promise<Life> {
+  expect(await holdsWithin(async (): Promise<boolean> => (await textOf(path)) !== "")).toBe(true);
+  const pid = Number(await textOf(path));
+  const life = { pid, start: startOf(pid) };
+  cleanups.add((): void => killLife(life));
+  return life;
+}
+
 /** A run whose process and scope have ended, with nothing listed. */
 const ENDED: RunEnd = { isLifeEnded: true, isScopeEnded: true, listed: [] };
 
 describe("a terminal the next daemon releases, its seat's episode having ended", () => {
   test("a program that ignores the hang-up is ended, with its scope, and nothing is listed", async () => {
-    const released = await releasedAtRestart("/bin/sh", (): string[] => [...IGNORES_HANGUP]);
+    const released = await releasedAtRestart({
+      provider: "/bin/sh",
+      argsIn: (): string[] => [...IGNORES_HANGUP],
+    });
     expect(await endOf(released)).toEqual(ENDED);
   });
 
   test("a program that ends at the hang-up ends as it always did", async () => {
-    const released = await releasedAtRestart("/bin/cat", (): string[] => []);
+    const released = await releasedAtRestart({ provider: "/bin/cat", argsIn: (): string[] => [] });
     expect(await endOf(released)).toEqual(ENDED);
   });
 
   test("a program that saves its work on the hang-up has saved it, and has ended", async () => {
     let saved = "";
-    const released = await releasedAtRestart("/bin/sh", (home: string): string[] => {
-      saved = `${home}/saved-on-hang-up`;
-      return ["-c", SAVES_ON_HANGUP, saved];
+    const released = await releasedAtRestart({
+      provider: "/bin/sh",
+      argsIn: (home: string): string[] => {
+        saved = `${home}/saved-on-hang-up`;
+        return ["-c", SAVES_ON_HANGUP, saved];
+      },
     });
     expect(await holdsWithin(() => Bun.file(saved).exists())).toBe(true);
     expect((await Bun.file(saved).text()).trim()).toBe("saved");
+    expect(await endOf(released)).toEqual(ENDED);
+  });
+
+  test("a child that ignores the hang-up, left in the scope by a program that ended at it, is ended", async () => {
+    let pidFile = "";
+    let child: Life | undefined;
+    const released = await releasedAtRestart({
+      provider: "/bin/sh",
+      argsIn: (home: string): string[] => {
+        pidFile = `${home}/child.pid`;
+        return ["-c", LEAVES_A_CHILD, pidFile];
+      },
+      whileRunning: async (): Promise<void> => {
+        child = await lifeNamedIn(pidFile);
+      },
+    });
+    if (child === undefined) {
+      throw new Error("the program wrote no child's pid");
+    }
+    const left = child;
+    expect(await holdsWithin(() => isLifeEnded(left), FORCED_END_MS)).toBe(true);
     expect(await endOf(released)).toEqual(ENDED);
   });
 });
@@ -158,14 +230,13 @@ describe("a seat whose episode is open is taken over by the next daemon, as befo
     });
     expect(spawned.ok).toBe(true);
     const run = runOf(scene);
-    scene.host.close();
-    await Bun.sleep(CLOSE_SETTLE_MS);
+    await closedAfterItsRelease(scene);
+    expect(isEpisodeOpen(scene.home.rootDir, SEAT)).toBe(true);
     await expectTakenOver(await restarted(scene), run);
   });
 
   test("a seat the seatd command started", async () => {
     const scene = await sceneOverHolder();
-    scene.host.close();
     const started = await seatdAt(scene.home.rootDir, [
       "start",
       SEAT,
@@ -176,7 +247,9 @@ describe("a seat whose episode is open is taken over by the next daemon, as befo
     ]);
     expect(started.exitCode).toBe(0);
     const run = runOf(scene);
-    await Bun.sleep(CLOSE_SETTLE_MS);
+    // The command's connection closed as it exited, before this host asked for a seat of its own.
+    await closedAfterItsRelease(scene);
+    expect(isEpisodeOpen(scene.home.rootDir, SEAT)).toBe(true);
     await expectTakenOver(await restarted(scene), run);
   });
 
