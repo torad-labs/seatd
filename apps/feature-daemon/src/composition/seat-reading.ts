@@ -76,7 +76,8 @@ function buildSeatReader(
   deps: {
     readonly logger: Logger;
     readonly transcripts: TranscriptAdapterDeps;
-    readonly seats: SeatsOfTable;
+    /** The seat table the reader is told with each batch that reads a transcript. */
+    tableOf(): SeatTable;
     /** The service manager's variables, which the reader does not inherit. */
     readonly managerVariables: readonly string[];
     /** Containment membership mode matching the daemon's own membership. */
@@ -90,7 +91,7 @@ function buildSeatReader(
     homeDir: transcripts.homeDir,
     containment: deps.containment,
     logger: deps.logger,
-    tableOf: () => seatTableOf(transcripts, deps.seats),
+    tableOf: deps.tableOf,
     recordRunningSession: (
       seat: SeatName,
       sessionId: string,
@@ -120,4 +121,4 @@ function processReadsOf(observer: ProcessObserver | undefined, reader: SeatReade
   };
 }
 
-export { buildSeatReader, processReadsOf };
+export { buildSeatReader, processReadsOf, seatTableOf };
