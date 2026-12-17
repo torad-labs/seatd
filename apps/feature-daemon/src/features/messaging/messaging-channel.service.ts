@@ -46,6 +46,7 @@ export function prepareChannel(state: MessagingState, row: StoredDelivery): Prep
       sender: row.sender,
       messageId: row.messageId,
       text: row.text,
+      session: row.recipientSession,
     },
     pacing.outstanding,
     pacing.receipt,

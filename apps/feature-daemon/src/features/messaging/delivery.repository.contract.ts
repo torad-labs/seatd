@@ -242,6 +242,18 @@ function defineNativeTargetTests(create: CreateRepository): void {
 
     expect(repository.get(row.messageId)?.nativeSessionId).toBe("selected-peer-session");
   });
+
+  test("a delivery keeps the session it was sent to through a state change", () => {
+    const repository = create();
+    const row: StoredDelivery = {
+      ...deliveryFor("msg-session", "builder-a"),
+      recipientSession: parseSeatId("seat_7"),
+    };
+    repository.insert(row);
+    repository.update({ ...row, state: "actuating", updatedAt: 2000 });
+
+    expect(repository.get(row.messageId)?.recipientSession).toBe(parseSeatId("seat_7"));
+  });
 }
 
 /** The behavior every DeliveryRepository adapter must show, SQLite included. */
