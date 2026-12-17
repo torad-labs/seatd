@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import {
   type Bridge,
@@ -36,6 +37,7 @@ const SEATED_TEST_MS = 30_000;
 
 const roots: string[] = [];
 afterAll(async () => {
+  endOwned();
   await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
 });
 
@@ -81,7 +83,7 @@ test.each([
       expect(await modeOf(peer.socketPath)).toBe(OWNER_FILE_MODE);
       expect(await modeOf(peer.keyPath)).toBe(OWNER_FILE_MODE);
 
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         await sendPeerLines(peer.socketPath, [
           peer.auth,
@@ -122,7 +124,7 @@ test(
     const bridge = await start({ identity: SEAT_IDENTITY, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         const wrong = JSON.stringify({ type: "auth", token: WRONG_TOKEN });
         await sendPeerLines(peer.socketPath, [peerMessage(bridge.root, "no-key", PEER_TEXT), ""]);
@@ -173,7 +175,7 @@ test(
     const bridge = await start({ identity: SEAT_IDENTITY, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         const oversized = peerMessage(bridge.root, "too-large", "x".repeat(OVERSIZED_CHARS));
         await sendPeerLines(peer.socketPath, [peer.auth, oversized, ""]);
@@ -199,7 +201,7 @@ test(
     const bridge = await start({ identity: SEAT_IDENTITY, agent: SIGNED_OUT_AGENT, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         await sendPeerLines(peer.socketPath, [
           peer.auth,

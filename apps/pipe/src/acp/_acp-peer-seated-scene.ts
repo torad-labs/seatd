@@ -1,5 +1,6 @@
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { ownChild } from "./_acp-owned-processes.ts";
 import { agentOf } from "./_acp-peer-crash-agent.ts";
 import { peerFolder } from "./_acp-peer-scene.ts";
 import { type Ending, endingOf, waitUntil } from "./_acp-wait.ts";
@@ -148,8 +149,10 @@ async function startBridge(options: {
     stdout: "pipe",
     stderr: "pipe",
   });
+  // Owned in the statement that starts it: a test the runner gives up on still has its bridge ended.
+  ownChild(child);
   const chunks: string[] = [];
-  void (async (): Promise<void> => {
+  const reading = (async (): Promise<void> => {
     for await (const chunk of child.stdout) {
       chunks.push(new TextDecoder().decode(chunk));
     }
@@ -161,7 +164,7 @@ async function startBridge(options: {
     root,
     child,
     recordPath,
-    ending: endingOf(child),
+    ending: endingOf(child, { readers: [reading] }),
     said: (): string => chunks.join(""),
     prompts: async (): Promise<string> => {
       const file = Bun.file(`${root}/prompts`);

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import {
   controlLine,
   createFakeAgy,
@@ -7,6 +7,7 @@ import {
   findControlReply,
   ROSTER_RESULT,
 } from "../acp/_acp-fake.ts";
+import { endOwned, own } from "../acp/_acp-owned-processes.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, JsonRecord, TranscriptStore } from "../acp/acp.types.ts";
 import { createTranscriptStore } from "../acp/acp-files.adapter.ts";
@@ -15,6 +16,9 @@ import { runAcpSession } from "../acp/acp-session.service.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
 import { ownedRecord } from "../codex/codex-process-io.adapter.ts";
 import { runCodexSession } from "../codex/codex-session.service.ts";
+
+// Ends the sessions a test the runner gave up on left, which its own `finally` never reached.
+afterAll(endOwned);
 
 type Harness = "agy" | "codex";
 
@@ -107,6 +111,12 @@ function started(harness: Harness, root: string, resume?: string): Running {
   } else {
     running = runAcpSession({ ...deps, openSessionRecord: () => record }, input.iterable);
   }
+  // Owned as it starts: a test the runner gives up on still has its held turn released and its input ended, so the
+  // session unwinds instead of running on into the next test.
+  own(() => {
+    finishTurn.resolve();
+    input.end();
+  });
   return {
     input,
     emitted: world.emitted,

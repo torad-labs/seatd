@@ -76,3 +76,39 @@ test("a wait still going says what it waits for, in its own words, on stderr by 
   release.resolve(undefined);
   await slow;
 });
+
+test("a process that dies before what it was to send arrives fails that wait at once too, with its exit and stderr", async () => {
+  const child = Bun.spawn({
+    cmd: ["sh", "-c", `echo no receipt for you >&2; exit ${EXIT_CODE}`],
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const started = performance.now();
+  const failure = await awaiting(new Promise<never>(() => undefined), "the peer's receipt", {
+    ending: endingOf(child),
+    noteAfterMs: NO_NOTE_MS,
+  }).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  const message = String(failure);
+  expect(message).toContain("never saw the peer's receipt");
+  expect(message).toContain(`code ${EXIT_CODE}`);
+  expect(message).toContain("no receipt for you");
+  expect(performance.now() - started).toBeLessThan(PAST_THE_OLD_BOUND_MS);
+});
+
+test("the last line a process writes before it exits is read before the wait says it never saw it", async () => {
+  const child = Bun.spawn({ cmd: ["sh", "-c", "echo the last line"], stdout: "pipe", stderr: "pipe" });
+  const chunks: string[] = [];
+  const reading = (async (): Promise<void> => {
+    for await (const chunk of child.stdout) {
+      chunks.push(new TextDecoder().decode(chunk));
+    }
+  })();
+  await waitUntil(() => chunks.join("").includes("the last line"), "the last line", {
+    ending: endingOf(child, { readers: [reading] }),
+    noteAfterMs: NO_NOTE_MS,
+  });
+  expect(chunks.join("")).toContain("the last line");
+});

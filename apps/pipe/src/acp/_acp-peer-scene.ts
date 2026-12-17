@@ -1,4 +1,4 @@
-import { awaiting } from "./_acp-wait.ts";
+import { awaiting, type Ending } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { isJsonRecord, wireObject } from "./acp-json.policy.ts";
 
@@ -58,7 +58,11 @@ function peerMessage(root: string, id: string, content: string): string {
   );
 }
 
-async function receivePeerReceipt(root: string): Promise<{
+/** `ending`: the bridge that is to send the receipt, which fails the wait at once when it dies first. */
+async function receivePeerReceipt(
+  root: string,
+  options?: { readonly ending?: Ending },
+): Promise<{
   readonly receipt: Promise<JsonRecord>;
   readonly received: JsonRecord[];
   close(): void;
@@ -89,9 +93,11 @@ async function receivePeerReceipt(root: string): Promise<{
   });
   await Bun.$`chmod 0600 ${path}`.quiet();
   return {
-    // Waited for as the receipt itself: a sender never answered says so on stderr, and the runner's timeout ends it.
+    // Waited for as the receipt itself: a bridge that dies first fails it at once, and a sender never answered says so on stderr.
     get receipt(): Promise<JsonRecord> {
-      return awaiting(first.promise, "the peer's receipt");
+      return awaiting(first.promise, "the peer's receipt", {
+        ...(options?.ending !== undefined && { ending: options.ending }),
+      });
     },
     received,
     close: (): void => listener.stop(true),

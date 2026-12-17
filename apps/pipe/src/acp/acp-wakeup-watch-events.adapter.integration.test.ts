@@ -19,6 +19,7 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
  */
 
 const LONG_POLL_MS = 60_000;
+const SLEEP_MS = 20;
 /** How long a line written while the watch may not be live yet waits for it before another is written: a cadence. */
 const LIVE_RETRY_MS = 200;
 
@@ -38,17 +39,21 @@ async function untilWatchDelivers(
 ): Promise<string> {
   let written = content;
   let wroteAt = Number.NEGATIVE_INFINITY;
-  await waitUntil(async () => {
-    if (steps.length > 0) {
-      return true;
-    }
-    if (Date.now() - wroteAt >= LIVE_RETRY_MS) {
-      written = `${written}${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Is the watch live?" })}\n`;
-      await Bun.write(path, written);
-      wroteAt = Date.now();
-    }
-    return false;
-  }, "the watch to deliver a line");
+  await waitUntil(
+    async () => {
+      if (steps.length > 0) {
+        return true;
+      }
+      if (Date.now() - wroteAt >= LIVE_RETRY_MS) {
+        written = `${written}${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Is the watch live?" })}\n`;
+        await Bun.write(path, written);
+        wroteAt = Date.now();
+      }
+      return false;
+    },
+    "the watch to deliver a line",
+    { pollMs: SLEEP_MS },
+  );
   return written;
 }
 
@@ -76,7 +81,9 @@ test("delivers appended and atomically replaced lines via fs.watch without waiti
       transcriptPath,
       `${written}${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Pushed via fs.watch" })}\n`,
     );
-    await waitUntil(() => steps.length === seen + 1, "the line appended to the transcript");
+    await waitUntil(() => steps.length === seen + 1, "the line appended to the transcript", {
+      pollMs: SLEEP_MS,
+    });
     expect(steps[seen]).toMatchObject({ kind: "planner", content: "Pushed via fs.watch" });
 
     const tmpPath = `${dir}/transcript.jsonl.tmp`;
@@ -85,7 +92,9 @@ test("delivers appended and atomically replaced lines via fs.watch without waiti
       `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "After atomic rename" })}\n`,
     );
     await Bun.$`mv -f ${tmpPath} ${transcriptPath}`.quiet();
-    await waitUntil(() => steps.length === seen + 2, "the line of the atomic rename");
+    await waitUntil(() => steps.length === seen + 2, "the line of the atomic rename", {
+      pollMs: SLEEP_MS,
+    });
     expect(steps[seen + 1]).toMatchObject({ kind: "planner", content: "After atomic rename" });
   } finally {
     watcher.stop();

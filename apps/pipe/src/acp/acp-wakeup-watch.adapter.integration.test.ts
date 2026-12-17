@@ -16,6 +16,7 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
 const POLL_MS = 20;
 const LONG_POLL_MS = 60_000;
 const SETTLE_MS = 60;
+const SLEEP_MS = 20;
 const EXPECTED_PAUSED_STEPS = 3;
 const READ_STEP = 7;
 const LONG_BRIEF_SENTENCES = 400;
@@ -54,9 +55,9 @@ test("tails newly appended wakeup lines after resumeFromEnd and skips lines writ
     const replyLine = JSON.stringify({ type: "PLANNER_RESPONSE", content: "Background job done!" });
     const half = Math.floor(replyLine.length / 2);
     await appendTo(transcriptPath, `${wakeupLine}\n${replyLine.slice(0, half)}`);
-    await waitUntil(() => steps.length === 1, "the first wakeup line");
+    await waitUntil(() => steps.length === 1, "the first wakeup line", { pollMs: SLEEP_MS });
     await appendTo(transcriptPath, `${replyLine.slice(half)}\n`);
-    await waitUntil(() => steps.length === 2, "the second wakeup line");
+    await waitUntil(() => steps.length === 2, "the second wakeup line", { pollMs: SLEEP_MS });
 
     expect(steps[0]).toMatchObject({
       kind: "wakeup_message",
@@ -95,7 +96,7 @@ test("delivers wakeup [Message] completions during pause and before resumeFromEn
     })}\n`;
     const midMsg = `${JSON.stringify({ type: "SYSTEM_MESSAGE", content: "[Message] sender=sub-mid content=Mid-turn done" })}\n`;
     await appendTo(transcriptPath, `${duringTurn}${bgRunning}${midMsg}`);
-    await waitUntil(() => steps.length === 2, "the second wakeup line");
+    await waitUntil(() => steps.length === 2, "the second wakeup line", { pollMs: SLEEP_MS });
     const gapMsg = `${JSON.stringify({ type: "SYSTEM_MESSAGE", content: "[Message] sender=sub-gap content=Gap done" })}\n`;
     const gapPlanner = `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Turn end" })}\n`;
     await appendTo(transcriptPath, `${gapMsg}${gapPlanner}`);
@@ -164,7 +165,7 @@ test("attaches watcher cleanly when transcript directory appears after initial r
       transcriptPath,
       `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Created late" })}\n`,
     );
-    await waitUntil(() => steps.length === 1, "the first wakeup line");
+    await waitUntil(() => steps.length === 1, "the first wakeup line", { pollMs: SLEEP_MS });
     expect(steps[0]).toMatchObject({ kind: "planner", content: "Created late" });
   } finally {
     watcher.stop();

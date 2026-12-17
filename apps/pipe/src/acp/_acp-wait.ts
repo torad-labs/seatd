@@ -1,10 +1,21 @@
+import { type End, own } from "./_acp-owned-processes.ts";
+
 /*
  * What a test waits for while a real process, a socket, a file or a drain gets there. Nothing here decides from a
  * clock that what is waited for will never come: how long a process takes on a loaded runner is not what a test
  * measures, and a bound of its own, shorter than the test's, failed a case that was only slow. A wait ends when the
  * thing happens, when the thing it waits on is over (`Ending`: a process that exited says so, with what it said last),
- * or when the runner stops waiting for the test. The runner's timeout does not say what the test waited for, so a
- * wait that is still going says it on stderr: the clock only decides when to print, never when to give up.
+ * or when the test is over.
+ *
+ * A test that outlasts the runner's timeout is left suspended, its `finally` never run. So every wait is owned like
+ * a process is (`_acp-owned-processes.ts`): it is registered, and when what owns it ends (`endOwned`, which a file
+ * calls from its `afterAll`, or from an `afterEach` when its tests run one at a time) the wait stops polling and
+ * throws into the scene's own cleanup. Bun names no test that ended among concurrent ones, and refuses a hook
+ * registered from inside one, so in a file whose tests run together that end is the file's. A wait in a file that
+ * calls `endOwned` nowhere stays registered until the next file that does.
+ *
+ * The runner's timeout does not say what the test waited for, so a wait that is still going says it on stderr: the
+ * clock only decides when to print, never when to give up.
  */
 
 const POLL_MS = 1;
@@ -15,14 +26,17 @@ const STDERR_LINES = 12;
 /** How much of a process's stderr is kept for that: the last of it. */
 const STDERR_KEPT_CHARS = 16_384;
 /**
- * How long a reason waits for stderr to finish after the exit, which only decides whether its last lines are in the
- * message: a program the process started may hold the pipe open, and the reason is given all the same.
+ * How long a reason waits for the process's output to finish after the exit, which only decides whether its last
+ * lines are in the message and in what the test reads: a program the process started may hold a pipe open, and the
+ * reason is given all the same.
  */
-const STDERR_GRACE_MS = 250;
+const OUTPUT_GRACE_MS = 250;
 
 /** Whether what a test waits on is over, so that what it waits for can no longer come. */
 interface Ending {
-  /** Why it can no longer come, or undefined while it still can. */
+  /** Settles when it is over. */
+  readonly exited: Promise<unknown>;
+  /** Why it can no longer come, or undefined while it still can; given once its output has been read. */
   reason(): Promise<string | undefined>;
 }
 
@@ -30,12 +44,20 @@ interface Ending {
 interface WatchedProcess {
   readonly exitCode: number | null;
   readonly signalCode: NodeJS.Signals | number | null;
+  readonly exited: Promise<unknown>;
   readonly stderr: ReadableStream<Uint8Array>;
+}
+
+interface EndingOptions {
+  /** What else the test reads of the process (its stdout into `said()`): the reason waits for it to be read too. */
+  readonly readers?: readonly Promise<unknown>[];
 }
 
 interface WaitOptions {
   /** What ends the wait early, with its reason. */
   readonly ending?: Ending;
+  /** How long between two looks at what is waited for; `POLL_MS` when left out. */
+  readonly pollMs?: number;
   /** How long the wait goes on before it says what it waits for; `NOTE_AFTER_MS` when left out. */
   readonly noteAfterMs?: number;
   /** Where it says so; stderr when left out. */
@@ -48,9 +70,10 @@ function lastLines(text: string): string {
 
 /**
  * The ending of a process: it exited, or a signal ended it. Reading its stderr starts here, so a pipe nobody drains
- * never stops it, and the reason carries the last lines it had said by then.
+ * never stops it, and the reason carries the last lines it had said, once stderr and whatever else the test reads
+ * of it (`readers`) have been read to their end, so a last line written just before the exit is not missed.
  */
-function endingOf(child: WatchedProcess): Ending {
+function endingOf(child: WatchedProcess, options?: EndingOptions): Ending {
   let said = "";
   const decoder = new TextDecoder();
   const drained = (async (): Promise<void> => {
@@ -60,12 +83,14 @@ function endingOf(child: WatchedProcess): Ending {
   })().catch((error: unknown) => {
     reportError(error);
   });
+  const everything = Promise.all([drained, ...(options?.readers ?? [])]);
   return {
+    exited: child.exited,
     reason: async (): Promise<string | undefined> => {
       if (child.exitCode === null && child.signalCode === null) {
         return undefined;
       }
-      await Promise.race([drained, Bun.sleep(STDERR_GRACE_MS)]);
+      await Promise.race([everything, Bun.sleep(OUTPUT_GRACE_MS)]);
       let how = `signal ${child.signalCode}`;
       if (child.signalCode === null) {
         how = `code ${child.exitCode}`;
@@ -80,7 +105,7 @@ function endingOf(child: WatchedProcess): Ending {
 }
 
 /** Says what is waited for once the wait has gone on for `afterMs`; the returned end stops it. */
-function noted(what: string, options: WaitOptions | undefined): () => void {
+function noted(what: string, options: WaitOptions | undefined): End {
   const say =
     options?.say ??
     ((line: string): void => {
@@ -95,40 +120,114 @@ function noted(what: string, options: WaitOptions | undefined): () => void {
   return (): void => clearTimeout(timer);
 }
 
+/** A wait's hold on its owner: `stopping` is aborted when the owner ends, and `release` lets go of it. */
+interface Owned {
+  readonly stopping: AbortController;
+  release(): void;
+}
+
+function ownedWait(): Owned {
+  const stopping = new AbortController();
+  let isDone = false;
+  const end = own(() => {
+    if (!isDone) {
+      stopping.abort();
+    }
+  });
+  return {
+    stopping,
+    release: (): void => {
+      isDone = true;
+      end();
+    },
+  };
+}
+
+function endedError(what: string): Error {
+  return new Error(`the test ended while it waited for ${what}`);
+}
+
 /**
  * Waits for `predicate` to hold. A process that is over before it does fails the wait at once with what was
  * awaited and why it cannot come; a predicate that holds as the process ends still counts, since it is read after
- * the ending.
+ * the ending. A wait whose test is over stops looking and throws, so the scene unwinds into its own cleanup.
  */
 async function waitUntil(
   predicate: () => boolean | Promise<boolean>,
   what = "what the test waited for",
   options?: WaitOptions,
 ): Promise<void> {
+  const owned = ownedWait();
   const end = noted(what, options);
   try {
     for (;;) {
-      const reason = await options?.ending?.reason();
-      if (await predicate()) {
+      if (owned.stopping.signal.aborted) {
+        throw endedError(what);
+      }
+      // Nothing is awaited between two looks but the sleep, and a predicate that answers at once is not awaited: a
+      // test resumes in the same turn of the event loop as when this wait was only a loop over a sleep, so what two
+      // pending things do first is left as it was.
+      let reason: string | undefined;
+      if (options?.ending !== undefined) {
+        reason = await options.ending.reason();
+      }
+      const looked = predicate();
+      let isHeld = looked === true;
+      if (typeof looked !== "boolean") {
+        isHeld = await looked;
+      }
+      if (isHeld) {
         return;
       }
       if (reason !== undefined) {
         throw new Error(`never saw ${what}: ${reason}`);
       }
-      await Bun.sleep(POLL_MS);
+      await Bun.sleep(options?.pollMs ?? POLL_MS);
     }
   } finally {
     end();
+    owned.release();
   }
 }
 
-/** What `pending` settles to, saying on stderr what it is waited for if it is still pending after a while. */
+/** Rejects when the owner ends. */
+function interrupted(stopping: AbortSignal, what: string): Promise<never> {
+  return new Promise<never>((_resolve, reject) => {
+    stopping.addEventListener("abort", () => reject(endedError(what)), { once: true });
+  });
+}
+
+/** Rejects when the ending is over and `isSettled` still says what is waited for did not come. */
+async function endedFirst(ending: Ending, what: string, isSettled: () => boolean): Promise<never> {
+  await ending.exited;
+  const reason = (await ending.reason()) ?? "the process is over";
+  // What came while the output was read still counts: the race has been settled by it, and this one is not read.
+  if (isSettled()) {
+    return await new Promise<never>(() => undefined);
+  }
+  throw new Error(`never saw ${what}: ${reason}`);
+}
+
+/**
+ * What `pending` settles to, saying on stderr what it is waited for if it is still pending after a while, failing
+ * at once when its `ending` is over first, and throwing when the test is over.
+ */
 async function awaiting<T>(pending: Promise<T>, what: string, options?: WaitOptions): Promise<T> {
+  const owned = ownedWait();
   const end = noted(what, options);
+  let isSettled = false;
+  const answered = pending.finally(() => {
+    isSettled = true;
+  });
+  const rivals: Promise<never>[] = [interrupted(owned.stopping.signal, what)];
+  if (options?.ending !== undefined) {
+    rivals.push(endedFirst(options.ending, what, () => isSettled));
+  }
   try {
-    return await pending;
+    return await Promise.race([answered, ...rivals]);
   } finally {
     end();
+    owned.release();
   }
 }
 

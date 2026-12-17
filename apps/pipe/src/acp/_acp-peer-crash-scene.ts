@@ -1,6 +1,7 @@
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { ownChild } from "./_acp-owned-processes.ts";
 import { agentOf } from "./_acp-peer-crash-agent.ts";
 import {
   inboxKeyPath,
@@ -36,7 +37,7 @@ const AFTER_STEER = "a-after-steer";
  * script reads no MCP folder, so the bridge is told to keep its servers on ACP and sends no notice to connect them.
  */
 function translator(root: string, args: readonly string[]): Bun.Subprocess<"pipe", "pipe", "pipe"> {
-  return Bun.spawn({
+  const child = Bun.spawn({
     cmd: [RUNTIME, PIPE, "--acp", "--acp-mcp-folder=off", ...args],
     cwd: `${root}/project`,
     env: Object.fromEntries([
@@ -48,19 +49,23 @@ function translator(root: string, args: readonly string[]): Bun.Subprocess<"pipe
     stdout: "pipe",
     stderr: "pipe",
   });
+  // Owned in the statement that starts it: a test the runner gives up on still has its bridge ended.
+  ownChild(child);
+  return child;
 }
 
 /** What the bridge has written to Desktop, and what ends a wait on it: the bridge having exited, with what it said. */
 function said(child: Bun.Subprocess<"pipe", "pipe", "pipe">): { text(): string; readonly ending: Ending } {
   const chunks: string[] = [];
-  void (async (): Promise<void> => {
+  const reading = (async (): Promise<void> => {
     for await (const chunk of child.stdout) {
       chunks.push(new TextDecoder().decode(chunk));
     }
   })().catch((error: unknown) => {
     reportError(error);
   });
-  return { text: (): string => chunks.join(""), ending: endingOf(child) };
+  // A line the bridge wrote just before it exited is in `text()` before the wait says it never saw it.
+  return { text: (): string => chunks.join(""), ending: endingOf(child, { readers: [reading] }) };
 }
 
 async function ended(child: Bun.Subprocess<"pipe", "pipe", "pipe">): Promise<void> {
@@ -88,7 +93,7 @@ async function answeredThenKilled(
   try {
     // The receipt comes back to a socket beside the bridge's own, so it listens once the bridge made that folder.
     await waitUntil(() => peerPathExists(key), "the bridge's key", { ending: out.ending });
-    sender = await receivePeerReceipt(root);
+    sender = await receivePeerReceipt(root, { ending: out.ending });
     first.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
     first.stdin.write(
       `${JSON.stringify({ type: "user", message: { role: "user", content: INSTRUCTION } })}\n`,

@@ -5,6 +5,7 @@ import {
   sealPeerSocket,
   writePeerKey,
 } from "../adapters/host-files/peer-files.adapter.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, sendPeerLines, validPeerAuth } from "./_acp-peer-scene.ts";
 import { awaiting, waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -28,6 +29,7 @@ const PID_SOCKET = 999_002;
 const roots: string[] = [];
 
 afterAll(() => {
+  endOwned();
   const dirs = roots.splice(0);
   if (dirs.length > 0) {
     Bun.spawnSync(["rm", "-rf", ...dirs]);

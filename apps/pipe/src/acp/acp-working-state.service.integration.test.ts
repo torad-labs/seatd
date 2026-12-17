@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -14,6 +15,7 @@ import { isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 const SETTLE_MS = 50;
 const roots: string[] = [];
 afterAll(async () => {
+  endOwned();
   await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
 });
 

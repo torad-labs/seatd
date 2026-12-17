@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import {
   type Bridge,
@@ -34,6 +35,7 @@ const SEATED_TEST_MS = 30_000;
 
 const roots: string[] = [];
 afterAll(async () => {
+  endOwned();
   await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
 });
 
@@ -109,7 +111,7 @@ test(
     const bridge = await start({ identity: SEAT_IDENTITY, agent: "open-turn", peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         // A typed turn opens, and stays open on a foreground tool, so both messages arrive while it runs.
         bridge.child.stdin.write(

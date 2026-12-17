@@ -199,17 +199,21 @@ test("a watcher is called back after a record is written, and no more once it is
   // macOS FSEvents registers asynchronously after `fs.watch` returns, so the write is repeated until the stream attaches.
   let wroteAt = Number.NEGATIVE_INFINITY;
   let writes = 0;
-  await waitUntil(() => {
-    if (seen.count > 0) {
-      return true;
-    }
-    if (Date.now() - wroteAt >= REWRITE_EVERY_MS) {
-      wroteAt = Date.now();
-      store.write(INTENT, `write ${writes}`);
-      writes += 1;
-    }
-    return false;
-  }, "the start-record watch to call back");
+  await waitUntil(
+    () => {
+      if (seen.count > 0) {
+        return true;
+      }
+      if (Date.now() - wroteAt >= REWRITE_EVERY_MS) {
+        wroteAt = Date.now();
+        store.write(INTENT, `write ${writes}`);
+        writes += 1;
+      }
+      return false;
+    },
+    "the start-record watch to call back",
+    { pollMs: POLL_STEP_MS },
+  );
   expect(seen.count).toBeGreaterThan(0);
 
   unwatch?.();

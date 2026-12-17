@@ -11,6 +11,7 @@ import { matchesWatchedFile, readFileIdentity, watchDirectoryFile } from "./file
 
 /** How often the target is written again until the watch is live: a cadence, not a deadline. */
 const REWRITE_EVERY_MS = 100;
+const POLL_STEP_MS = 20;
 const scratchDirs: string[] = [];
 
 afterAll(() => {
@@ -25,17 +26,21 @@ afterAll(() => {
  */
 async function waitForWatchEvent(readCount: () => number, writeTarget: () => Promise<void>): Promise<void> {
   let wroteAt = Number.NEGATIVE_INFINITY;
-  await waitUntil(async () => {
-    if (readCount() >= 1) {
-      return true;
-    }
-    // macOS FSEvents registers asynchronously after `fs.watch` returns, so re-poke until the stream attaches.
-    if (Date.now() - wroteAt >= REWRITE_EVERY_MS) {
-      wroteAt = Date.now();
-      await writeTarget();
-    }
-    return false;
-  }, "the directory watch to deliver an event");
+  await waitUntil(
+    async () => {
+      if (readCount() >= 1) {
+        return true;
+      }
+      // macOS FSEvents registers asynchronously after `fs.watch` returns, so re-poke until the stream attaches.
+      if (Date.now() - wroteAt >= REWRITE_EVERY_MS) {
+        wroteAt = Date.now();
+        await writeTarget();
+      }
+      return false;
+    },
+    "the directory watch to deliver an event",
+    { pollMs: POLL_STEP_MS },
+  );
 }
 
 test("matchesWatchedFile preserves events with null, undefined, empty, or dot filenames and filters siblings", () => {
