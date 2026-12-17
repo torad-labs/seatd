@@ -1,6 +1,11 @@
+import type { Killer } from "./_acp-owned-processes.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import { errorCode } from "./acp-error.policy.ts";
+
 /*
  * What the tests of a process that has exited and is not yet reaped ask of the system about it. A test starts a
- * program of its own that leaves one child so, and reads the child's state from `ps`, never from what is under test.
+ * program of its own that leaves one child so, and reads the child's state from `ps` or asks the system itself,
+ * never what is under test.
  */
 
 const EXITED_STATE = /^Z/u;
@@ -61,6 +66,35 @@ function hasNoneRunning(pgid: number): boolean {
     .every(([, state]) => EXITED_STATE.test(state ?? ""));
 }
 
+/**
+ * Whether the system still has a process group of this number, asked with a signal that is none. It has none only
+ * when it says so (`ESRCH`). A group whose processes have all exited and are not yet reaped is one it still has:
+ * Linux takes the signal for it, and macOS refuses it (`EPERM`). Any other answer is thrown as it came.
+ */
+function isGroupHeld(host: Killer, pgid: number): boolean {
+  try {
+    host.kill(-pgid, 0);
+  } catch (error: unknown) {
+    const code = errorCode(error);
+    if (code === "ESRCH") {
+      return false;
+    }
+    if (code !== "EPERM") {
+      throw error;
+    }
+  }
+  return true;
+}
+
+/**
+ * Waits until the system has no process group of this number: every process of it has exited and been reaped. Its
+ * leader's exit is not that: once the leader is reaped, another process of the group may still be dying. The test
+ * passes its own `process` as `host`, as it does to end the group (`ownGroup`).
+ */
+async function untilGroupGone(host: Killer, pgid: number): Promise<void> {
+  await waitUntil(() => !isGroupHeld(host, pgid), `process group ${pgid} gone`);
+}
+
 /** Whether a child the test started has ended, so that nothing it was to do will happen any more. */
 function isOver(child: Saying): boolean {
   return child.exitCode !== null || child.signalCode !== null;
@@ -89,4 +123,12 @@ async function pidSaidBy(child: Saying): Promise<number> {
   return pid;
 }
 
-export { hasNoneRunning, isExitedUnreaped, isOver, KEEPS_AN_EXITED_CHILD, pidSaidBy, stateOf };
+export {
+  hasNoneRunning,
+  isExitedUnreaped,
+  isOver,
+  KEEPS_AN_EXITED_CHILD,
+  pidSaidBy,
+  stateOf,
+  untilGroupGone,
+};
