@@ -246,8 +246,14 @@ function enqueuePriorityNow(
       at = sentAt;
     }
   }
-  state.queuedActions.splice(at, 0, entry);
-  if (isBusy && !isHeldByHooks(state.hookState, entry.line)) {
+  const isHeld = isBusy && isHeldByHooks(state.hookState, entry.line);
+  let queued = entry;
+  if (isHeld) {
+    // The stop waits for the message's hooks or mode, and then reaches only the work running now (`admitUser`).
+    queued = { ...entry, stopsFor: { work: state.dispatching?.entry } };
+  }
+  state.queuedActions.splice(at, 0, queued);
+  if (isBusy && !isHeld) {
     interruptAcpTurn(state);
   }
 }

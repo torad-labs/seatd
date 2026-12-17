@@ -29,6 +29,7 @@ import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts"
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import { createTurnSteerState, steerQueuedUser } from "./acp-turn-steer.service.ts";
+import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 
 /* One Desktop stream-json session. Keep stdin responsive to control replies and interrupts during turns. */
@@ -37,17 +38,24 @@ import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
  * The queued message `line` was sent as, by the line or its hooks' admission: Send now queues a copy of the line at
  * priority "now" under the same admission (`acp-send-now.service.ts`).
  */
-function queuedLineOf(state: AcpSessionState, line: JsonRecord): JsonRecord | undefined {
+function queuedEntryOf(state: AcpSessionState, line: JsonRecord): QueuedUserAction | undefined {
   const { admissions } = state.hookState;
   const admission = admissions.get(line);
   const isSent = (queued: JsonRecord): boolean =>
     queued === line || (admission !== undefined && admissions.get(queued) === admission);
   for (const action of state.queuedActions) {
     if (action.kind === "user" && isSent(action.line)) {
-      return action.line;
+      return action;
     }
   }
   return undefined;
+}
+
+/** Whether `queued`, sent now, stops the work running: the work it was sent during (`stopsFor`), if it waited. */
+function stopsRunningWork(state: AcpSessionState, queued: QueuedUserAction): boolean {
+  const busy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
+  const isSameWork = queued.stopsFor === undefined || state.dispatching?.entry === queued.stopsFor.work;
+  return busy && isSameWork && stringField(queued.line, "priority") === "now";
 }
 
 /** All inputs wait for the same mode. Only a typed message can close a card or interrupt. */
@@ -56,11 +64,11 @@ function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDeli
     if (verdict.kind === "block") {
       delivery?.drop(verdict.reason);
     } else {
-      const queued = queuedLineOf(state, line);
+      const queued = queuedEntryOf(state, line);
       if (queued !== undefined && delivery === undefined) {
         const busy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-        closeOpenCardsForHuman(state, queued, busy);
-        if (stringField(queued, "priority") === "now" && busy) {
+        closeOpenCardsForHuman(state, queued.line, busy);
+        if (stopsRunningWork(state, queued)) {
           interruptAcpTurn(state);
         }
       }

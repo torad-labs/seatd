@@ -209,8 +209,10 @@ const REGRESSIONS: readonly Regression[] = [
  * Sequences with a Send now that showed a defect, run on every check. The message Send now moves goes ahead of the
  * messages waiting before it, which an exception excuses; nothing else may break an invariant. The first one: Send now
  * moved a message past a mode change sent after it, and the message whose turn was opening `agy` then yielded to it,
- * past that change and behind a message sent after it. The last one: a steer `agy` refused after a Stop waited for its
- * stopped answer behind a message sent now after the Stop, and held a later message out of that message's turn.
+ * past that change and behind a message sent after it. The third: a steer `agy` refused after a Stop waited for its
+ * stopped answer behind a message sent now after the Stop, and held a later message out of that message's turn. The
+ * last: the stop Send now owed, kept while the message waited for a mode change, fell on the turn of the message sent
+ * before that change, which `agy` then lost and the session told Desktop was stopped instead of giving it again.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -251,6 +253,20 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "send_now", pick: 0 },
       { kind: "finish", end: "failed" },
       { kind: "user" },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now on a message behind a mode change stops the turn it was pressed in, not the next message's turn",
+    ops: [
+      { kind: "user" },
+      STOP,
+      { kind: "user" },
+      { kind: "mode", mode: "default" },
+      { kind: "user" },
+      { kind: "send_now", pick: 0 },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "exit", isPromptFirst: false },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
