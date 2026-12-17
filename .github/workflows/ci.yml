@@ -13,13 +13,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: Check (${{ matrix.os }})
+  # Each OS runs the check as four jobs at once: the static checks and parity (`static`), and the tests in three
+  # shards. Bun cuts the shards itself, by the durations in scripts/test-timings.json.
+  parts:
+    name: ${{ matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        part: [static, 1/3, 2/3, 3/3]
     defaults:
       run:
         shell: bash
@@ -75,31 +78,31 @@ jobs:
       # These are the commands from scripts/check.ts. Lint the whole tree here so
       # a shallow checkout or a workflow-only change never limits Biome coverage.
       - name: Biome
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun --bun x --no-install biome ci --colors=off --no-errors-on-unmatched --files-ignore-unknown=true .
 
       - name: ast-grep
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun --bun x --no-install ast-grep scan apps packages scripts
 
       - name: dependency-cruiser
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun --bun x --no-install depcruise --config .dependency-cruiser.mjs apps packages scripts
 
       - name: knip
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun --bun x --no-install knip
 
       - name: Typecheck workspace
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun --bun x --no-install tsc --noEmit -p tsconfig.json
 
       - name: Typecheck package declarations
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 
       - name: Set up Linux test services
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && matrix.part != 'static' && runner.os == 'Linux' }}
         # The real scope and daemon capacity suites need a cgroup-delegated systemd
         # user manager; the runner's non-login shell doesn't set its bus variables.
         run: |
@@ -114,11 +117,11 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Set up macOS test tools
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && matrix.part != 'static' && runner.os == 'macOS' }}
         run: command -v tmux >/dev/null || brew install tmux
 
       - name: Install gitleaks
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != 'static' }}
         # The public export's tests (scripts/export-oss/_export-oss-rig.ts) run the real gitleaks, which no hosted
         # runner ships. Pinned version; each archive is checked against its release's sha256.
         env:
@@ -137,25 +140,61 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
 
       - name: Unit, integration, and end-to-end tests
-        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part != 'static' && steps.native.outcome == 'success' }}
         # Hosted VMs provide PTYs and Chrome. The suite registers platform-specific
         # tests only on their OS. turn-inbox-claude.e2e.test.ts is opt-in and needs
         # an authenticated Claude Code installation, so it is not enabled here.
+        # This job's third of the files, by the recorded durations, on two workers that each keep their own module
+        # registry. A test that fails or is skipped fails the job.
+        env:
+          SHARD: ${{ matrix.part }}
         run: |
           report="$RUNNER_TEMP/seatd-tests.xml"
           test_status=0
-          bun test --timeout=30000 --reporter=junit --reporter-outfile="$report" || test_status=$?
+          started=$SECONDS
+          bun test --shard="$SHARD" --timings=scripts/test-timings.json --parallel=2 --no-isolate --timeout=30000 \
+            --reporter=junit --reporter-outfile="$report" || test_status=$?
           report_status=0
           bun -e '
-            import { describeSkipped, skippedTests } from "./scripts/skipped-tests.ts";
-            const skipped = skippedTests(await Bun.file(process.argv[1]).text());
+            import { describeSkipped, reportedTests, skippedTests } from "./scripts/skipped-tests.ts";
+            import { describeSlowest, fileTimes } from "./scripts/test-file-times.ts";
+            const [report, shard, seconds] = process.argv.slice(1);
+            const text = await Bun.file(report).text();
+            const skipped = skippedTests(text);
+            const files = fileTimes(text);
+            const counts = [files.length + " files", reportedTests(text).length + " tests", skipped.length + " skipped or todo"];
+            const line = "Tests " + shard + ": " + counts.join(", ") + ", " + seconds + "s";
+            console.log(line + "\nSlowest: " + describeSlowest(files, 8));
+            if (process.env.GITHUB_STEP_SUMMARY) await Bun.write(process.env.GITHUB_STEP_SUMMARY, line + "\n");
             if (skipped.length) {
               console.error(describeSkipped(skipped));
               process.exitCode = 1;
             }
-          ' "$report" || report_status=$?
+          ' "$report" "$SHARD" "$((SECONDS - started))" || report_status=$?
           exit "$((test_status != 0 ? test_status : report_status))"
 
       - name: Terminal screen parity
-        if: ${{ !cancelled() && steps.native.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'static' && steps.native.outcome == 'success' }}
         run: bun run parity
+
+  # The two names branch protection requires. A job's `needs` waits for, and reads the result of, the whole matrix of
+  # `parts`, so both are green only when every job of both OSs is, and both wait for the slower OS. Telling the OSs
+  # apart would take a copy of `parts` for each. A skipped or cancelled job counts against them as a failed one does,
+  # and `always()` keeps a skipped aggregator, which branch protection reads as passing, from standing in for one
+  # that ran.
+  check:
+    name: Check (${{ matrix.os }})
+    needs: parts
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Every static check and test shard passed
+        env:
+          RESULT: ${{ needs.parts.result }}
+        run: |
+          echo "static checks and test shards: $RESULT"
+          test "$RESULT" = success

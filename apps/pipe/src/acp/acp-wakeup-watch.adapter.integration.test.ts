@@ -7,7 +7,8 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
 
 /*
  * Integration test for `createWakeupWatchPort`: verifies Bun-native EOF seeking, pause during user turns,
- * and live delivery of newly appended `agy` `transcript.jsonl` wakeup lines across partial writes. That the
+ * and live delivery of newly appended `agy` `transcript.jsonl` wakeup lines across partial writes, appended as
+ * `agy` does (a `Bun.write` truncates first, and a look between reads the shorter file as a rotation). That the
  * directory watch alone delivers them is in acp-wakeup-watch-events.adapter.integration.test.ts.
  */
 
@@ -25,10 +26,15 @@ async function removeTempDir(dir: string): Promise<void> {
 }
 
 async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (!predicate() && Date.now() < deadline) {
+  const deadline = AbortSignal.timeout(WAIT_MS);
+  while (!predicate()) {
+    deadline.throwIfAborted();
     await Bun.sleep(SLEEP_MS);
   }
+}
+
+async function appendTo(path: string, text: string): Promise<void> {
+  await Bun.$`printf %s ${text} >> ${path}`.quiet();
 }
 
 test("tails newly appended wakeup lines after resumeFromEnd and skips lines written while paused", async () => {
@@ -42,9 +48,7 @@ test("tails newly appended wakeup lines after resumeFromEnd and skips lines writ
   const port = createWakeupWatchPort(createTranslatorAgyState(root, "session"), { pollMs: POLL_MS });
   const watcher = port.watch({
     agySessionId: sessionId,
-    onStep: (step: WakeupTranscriptStep): void => {
-      steps.push(step);
-    },
+    onStep: steps.push.bind(steps),
   });
   try {
     await watcher.resumeFromEnd();
@@ -58,9 +62,9 @@ test("tails newly appended wakeup lines after resumeFromEnd and skips lines writ
     });
     const replyLine = JSON.stringify({ type: "PLANNER_RESPONSE", content: "Background job done!" });
     const half = Math.floor(replyLine.length / 2);
-    await Bun.write(transcriptPath, `${initialContent}${wakeupLine}\n${replyLine.slice(0, half)}`);
+    await appendTo(transcriptPath, `${wakeupLine}\n${replyLine.slice(0, half)}`);
     await waitFor(() => steps.length === 1);
-    await Bun.write(transcriptPath, `${initialContent}${wakeupLine}\n${replyLine}\n`);
+    await appendTo(transcriptPath, `${replyLine.slice(half)}\n`);
     await waitFor(() => steps.length === 2);
 
     expect(steps[0]).toMatchObject({
@@ -82,14 +86,11 @@ test("delivers wakeup [Message] completions during pause and before resumeFromEn
   await Bun.write(transcriptPath, base);
 
   const steps: WakeupTranscriptStep[] = [];
-  const watcher = createWakeupWatchPort(createTranslatorAgyState(root, "session"), { pollMs: POLL_MS }).watch(
-    {
-      agySessionId: "conv-paused",
-      onStep: (step: WakeupTranscriptStep): void => {
-        steps.push(step);
-      },
-    },
-  );
+  const port = createWakeupWatchPort(createTranslatorAgyState(root, "session"), { pollMs: POLL_MS });
+  const watcher = port.watch({
+    agySessionId: "conv-paused",
+    onStep: steps.push.bind(steps),
+  });
   try {
     await watcher.resumeFromEnd();
     watcher.pause();
@@ -102,11 +103,11 @@ test("delivers wakeup [Message] completions during pause and before resumeFromEn
         "Tool is running as a background task with task id: conv-paused/task-99\nTask Description: build",
     })}\n`;
     const midMsg = `${JSON.stringify({ type: "SYSTEM_MESSAGE", content: "[Message] sender=sub-mid content=Mid-turn done" })}\n`;
-    await Bun.write(transcriptPath, `${base}${duringTurn}${bgRunning}${midMsg}`);
+    await appendTo(transcriptPath, `${duringTurn}${bgRunning}${midMsg}`);
     await waitFor(() => steps.length === 2);
     const gapMsg = `${JSON.stringify({ type: "SYSTEM_MESSAGE", content: "[Message] sender=sub-gap content=Gap done" })}\n`;
     const gapPlanner = `${JSON.stringify({ type: "PLANNER_RESPONSE", content: "Turn end" })}\n`;
-    await Bun.write(transcriptPath, `${base}${duringTurn}${bgRunning}${midMsg}${gapMsg}${gapPlanner}`);
+    await appendTo(transcriptPath, `${gapMsg}${gapPlanner}`);
     await watcher.resumeFromEnd();
     await Bun.sleep(SETTLE_MS);
     expect(steps).toHaveLength(EXPECTED_PAUSED_STEPS);
