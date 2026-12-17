@@ -1,12 +1,11 @@
-import { readTextSync } from "../adapters/host-files/check-files.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
 import { checkEnvOf, variablesOf } from "./check-env.policy.ts";
 import { type ProcessRow, processRowsOf, stillRunning } from "./check-processes.policy.ts";
 
 /*
  * The process table a check run reads, from `ps`: while the run goes on, without blocking; and at once, for an end
- * that cannot wait on the event loop, where each read is bounded, so that end always comes back. Also when a process
- * started, where the system shows it (Linux's /proc), which tells a process from a later one given the same pid.
+ * that cannot wait on the event loop, where each read is bounded, so that end always comes back. Which life of a pid
+ * a row is, is the host's one process identity's to say (`check-processes.adapter.ts`), never read here.
  */
 
 /** How long killed processes are given to go before what still runs is named. */
@@ -16,9 +15,8 @@ const KILL_LOOK_MS = 20;
 /** How long an end that cannot wait gives one read of the table before it takes the table as unreadable. */
 const TABLE_READ_MS = 3000;
 const PS_COMMAND: readonly string[] = ["ps", "-A", "-ww", "-o", "pid=,ppid=,args="];
-const PROC = "/proc";
-/** Where a process's start time is among the fields of `/proc/<pid>/stat` that follow its command's name. */
-const START_FIELD = 19;
+/** How often the table is read while a run goes on. */
+const SWEEP_MS = 2000;
 
 /** What an end that cannot wait left. */
 interface EndedNow {
@@ -83,12 +81,16 @@ function goneOrLeft(ours: readonly ProcessRow[], read: () => readonly ProcessRow
   return { left, isConfirmed: false, hasReading: true };
 }
 
-/** When the process at `pid` started, from Linux's `/proc/<pid>/stat`; undefined where the system does not show it. */
-function startOf(pid: number): string | undefined {
-  const stat = readTextSync(`${PROC}/${String(pid)}/stat`);
-  // The fields after the command's name, which may hold spaces and parentheses, start at the third.
-  return stat?.slice(stat.lastIndexOf(")") + 2).split(" ")[START_FIELD];
+/** Reads the table with `sweep` every interval until the timer is cleared, saying any reading that fails. */
+function sweepEvery(sweep: () => Promise<unknown>): ReturnType<typeof setInterval> {
+  return setInterval(() => {
+    sweep().then(
+      () => undefined,
+      (error: unknown) =>
+        process.stderr.write(`seatd-pipe --check: reading the process table: ${String(error)}\n`),
+    );
+  }, SWEEP_MS);
 }
 
 export type { EndedNow };
-export { goneOrLeft, KILL_SETTLE_MS, PS_COMMAND, processTable, processTableSync, startOf };
+export { goneOrLeft, KILL_SETTLE_MS, PS_COMMAND, processTable, processTableSync, sweepEvery };

@@ -16,7 +16,7 @@ import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
  * that is not there included: nothing is concluded of its group, neither that it runs nor that it is gone.
  *
  * A group is named by a number alone once its leader is not the witnessed shell. That such a group has ended is said
- * only on the system's own word that it has no group of that number (`groupPresenceOf`), never because the leader
+ * only on the system's own word that it has no group of that number (`ProcessSignals.groupPresenceOf`), never because the leader
  * went, and never from a listing of processes: a listing can leave a process out, and two that leave out the same
  * one agree.
  */
@@ -87,26 +87,5 @@ function witnessedGroupOf(
   return { kind: "live", pgid: launch.pid };
 }
 
-/** What the system says of a process group when asked: it has one of that number, or it has none. */
-type GroupPresence = "known" | "gone";
-
-/**
- * What the system's answer to a signal that is none (`kill(-pgid, 0)`) says of the group: `refusal` is the code it
- * refused with, or nothing when it took the signal. `gone` is said on one answer alone, that there is no such group
- * (`ESRCH`). A group it took the signal for is one it has; so is one it would not let be signalled (`EPERM`), which
- * is how macOS answers for a group whose processes have all exited and are not yet reaped. Either may hold no
- * process that still runs, and neither is called gone: the group is gone when the system has forgotten it. Any other
- * refusal is no answer about the group at all.
- */
-function groupPresenceOf(refusal: string | undefined): GroupPresence | undefined {
-  if (refusal === undefined || refusal === "EPERM") {
-    return "known";
-  }
-  if (refusal === "ESRCH") {
-    return "gone";
-  }
-  return undefined;
-}
-
-export type { GroupPresence, RecordScope, WitnessedGroup, WitnessedLaunch };
-export { groupPresenceOf, witnessedGroupOf };
+export type { RecordScope, WitnessedGroup, WitnessedLaunch };
+export { witnessedGroupOf };

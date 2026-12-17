@@ -1,8 +1,10 @@
+import type { ProcessSignals } from "@seatd/host/process-signals.port";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { InputRefusal } from "#kernel/input-refusal.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err } from "#kernel/result.ts";
+import type { HolderProcess, HolderReading } from "./holder-process.types.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
 import type { HoldingListener } from "./seat-holding.port.ts";
 import type { WriteOutcome } from "./seat-input.types.ts";
@@ -26,15 +28,16 @@ interface Outage {
   readonly since: number;
   readonly loggedWrites: Set<number>;
   hasEndedSeats: boolean;
-  hasLoggedStillAlive: boolean;
+  /** What the host has said of the holder's process during this outage, each logged once. */
+  readonly loggedReadings: Set<HolderReading>;
 }
 
 interface HoldingState {
   link: Link | undefined;
   connection: HolderConnection | undefined;
   instance: string | undefined;
-  /** The connected holder process's OS PID, used to prove death before ending seats past the reconnect window. */
-  pid: number | undefined;
+  /** The connected holder's process, as this daemon named it when the holder answered. */
+  holderProcess: HolderProcess | undefined;
   readonly entries: Map<number, Entry>;
   readonly byProcess: Map<SeatProcess, Entry>;
   /** Terminals this daemon let go while the connection was down, released once it is back. */
@@ -313,8 +316,8 @@ export interface HeldTerminalsDeps {
   readonly logger: Logger;
   readonly limits: HoldingLimits;
   /**
-   * Whether the holder's OS process still exists. Past the reconnect window seats end only once this says it does
-   * not, so every holding must be given it.
+   * The life of the holder's pid, read when the holder answers and again past the reconnect window: seats end only
+   * once the host says no process has the pid, so every holding must be given it.
    */
-  isPidAlive(pid: number): boolean;
+  readonly processes: Pick<ProcessSignals, "lifeOf">;
 }

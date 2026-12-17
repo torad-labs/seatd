@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterAll, expect, test } from "@seatd/host/_linux-tests";
+import { markOwnTable } from "@seatd/host/linux/_own-proc";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { createProcessObserver } from "./process-observation.adapter.ts";
@@ -88,11 +89,12 @@ async function writtenSeat(processes: readonly WrittenProcess[]): Promise<Proces
   folders.push(folder);
   const procRoot = `${folder}/proc`;
   const cgroupRoot = `${folder}/cgroup`;
-  await Bun.write(`${procRoot}/self/stat`, statLine({ pid: 1, parent: 0, threads: 1, group: SCOPE }));
   for (const process of processes) {
     const children = processes.filter((other) => other.parent === process.pid).map((other) => other.pid);
     await writeProcess(procRoot, process, children);
   }
+  // Its `self` names this process, as this process's own /proc does: the observer reads it as the host's table.
+  markOwnTable(procRoot);
   const members = processes.filter((process) => process.group === SCOPE).map((process) => `${process.pid}\n`);
   await Bun.write(`${cgroupRoot}/${SLICE}/${SCOPE}/cgroup.procs`, members.join(""));
   return createProcessObserver({

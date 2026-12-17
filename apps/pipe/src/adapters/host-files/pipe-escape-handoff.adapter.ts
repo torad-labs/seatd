@@ -123,14 +123,12 @@ function writeHandoffSync(path: string, contents: string): boolean {
 }
 
 /**
- * Writes the ready file with the pid of the run inside, so the outer launcher knows where its stops belong
- * before that run's claim can make the launch its own, answering whether it stands written: a run that cannot
- * say where it is must not claim the launch, or the outer launcher cannot answer for it. It is
- * written beside its place and renamed into it, so the file the launcher reads is never read half-written, and
- * a link planted at its place is replaced, never followed.
+ * Publishes `text` at `path` whole, through the host's one whole-file replace: written beside its place and renamed
+ * into it, so a reader never reads it half-written, and a link planted at its place is replaced, never followed.
+ * Answers whether it stands written.
  */
-function writeReadySync(path: string, pid: number): boolean {
-  const replaced = replacePrivateFile(path, new TextEncoder().encode(`${pid}\n`), {
+function publishSync(path: string, text: string): boolean {
+  const replaced = replacePrivateFile(path, new TextEncoder().encode(text), {
     mode: OWNER_ONLY,
     unique: crypto.randomUUID(),
   });
@@ -139,6 +137,24 @@ function writeReadySync(path: string, pid: number): boolean {
     return true;
   }
   return stands(replaced.error);
+}
+
+/**
+ * Writes the ready file with the pid of the run inside, so the outer launcher knows where its stops belong
+ * before that run's claim can make the launch its own, answering whether it stands written: a run that cannot
+ * say where it is must not claim the launch, or the outer launcher cannot answer for it. Its text is the pid and
+ * a newline, as every build has written it and every build's launcher reads it.
+ */
+function writeReadySync(path: string, pid: number): boolean {
+  return publishSync(path, `${pid}\n`);
+}
+
+/**
+ * Writes the start of the run's life in the file beside the ready file named for its pid (`readyStartFileOf`), before
+ * the ready file, answering whether it stands written.
+ */
+function writeReadyStartSync(path: string, start: string): boolean {
+  return publishSync(path, `${start}\n`);
 }
 
 /**
@@ -273,5 +289,6 @@ export {
   readReadySync,
   removeHandoffDirSync,
   writeHandoffSync,
+  writeReadyStartSync,
   writeReadySync,
 };

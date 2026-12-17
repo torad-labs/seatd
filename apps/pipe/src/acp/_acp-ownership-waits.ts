@@ -1,6 +1,8 @@
+import { hostProcesses } from "../composition/platform.ts";
 import { isRunning } from "./_acp-launch-witness-scene.ts";
 import { runningFile } from "./_acp-owned-processes.ts";
 import type { DeskState, Run, Shell } from "./_acp-ownership-run.ts";
+import { errorCode } from "./acp-error.policy.ts";
 
 /*
  * What a run of the ownership model waits for (`_acp-ownership-model.ts`), each a thing that happens and never a
@@ -90,17 +92,42 @@ function turnsOver(desk: DeskState): number {
   return desk.desk.emitted.filter((line) => line.type === "result").length;
 }
 
-/** Whether the command's whole group is gone, by the system's own word: signal 0 finds no such group. */
+/**
+ * Whether the host reads a process of the group that runs, as a stop does before it signals a group
+ * (`ProcessSignals.signalGroup`): the leader first, then the group's members, whoever they run as. A table read in
+ * part, or none at all, may have left one out, so it is read as one that runs.
+ */
+function hasLiveMember(pgid: number): boolean {
+  const facts = hostProcesses();
+  if (facts === undefined) {
+    return true;
+  }
+  const leader = facts.fact(pgid);
+  if (leader.kind === "known" && leader.value.group === pgid) {
+    return true;
+  }
+  const members = facts.inGroup(pgid);
+  return members.kind !== "known" || members.value.length > 0;
+}
+
+/**
+ * Whether no process of the command's group runs any more. Signal 0 finds no such group, or is refused for it: every
+ * process of a command is the test's own, so a refusal is the system's for a group whose processes have all exited
+ * (macOS refuses those). A group it takes the signal for may also be one of exited processes alone (Linux takes it
+ * for those), so then the host's read of the processes that run says.
+ */
 function isGone(run: Run, shell: Shell): boolean {
+  const pgid = shell.child.pid;
   try {
-    run.host.kill(-shell.child.pid, 0);
-    return false;
+    run.host.kill(-pgid, 0);
   } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
+    const code = errorCode(error);
+    if (code === "ESRCH" || code === "EPERM") {
       return true;
     }
     throw error;
   }
+  return !hasLiveMember(pgid);
 }
 
 /**

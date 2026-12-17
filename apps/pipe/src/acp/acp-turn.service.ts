@@ -26,7 +26,7 @@ import {
   isResultOfAnotherCall,
   showTaskOfResult,
 } from "./acp-task-release.service.ts";
-import { endUnconfirmedCommand, settleUnfinishedCall } from "./acp-task-unconfirmed.service.ts";
+import { endCallLate, endUnconfirmedCommand, settleUnfinishedCall } from "./acp-task-unconfirmed.service.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
@@ -130,6 +130,7 @@ function handleToolUpdate(state: DrawerState, update: JsonRecord, source?: "acp"
   }
   if (state.completedTools.has(toolCallId)) {
     stopAwaitedSubagent(state, toolCallId);
+    endCallLate(state, { toolCallId, status, text });
     return;
   }
   // Only `agy` says which call a result is of; one drawn from its transcript for a call it is not of draws nothing.

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { specFor } from "#features/seats/_held-terminals-world.ts";
 import { createHeldTerminals, DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.ts";
 import { createTerminalHolderMemory } from "#features/seats/terminal-holder.memory.ts";
@@ -19,12 +20,14 @@ function makeHolding(
   clock: ReturnType<typeof createManualClock>,
   logger: ReturnType<typeof createMemoryLogger>,
 ): ReturnType<typeof createHeldTerminals> {
+  const processes = createProcessSignalsMemory();
+  processes.run(HOLDER_PID);
   return createHeldTerminals({
     holder,
     clock,
     logger,
     limits: DEFAULT_HOLDING_LIMITS,
-    isPidAlive: (): boolean => true,
+    processes,
   });
 }
 

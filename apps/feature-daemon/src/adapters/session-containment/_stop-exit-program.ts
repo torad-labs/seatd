@@ -1,5 +1,5 @@
 import type { SeatSignal } from "#features/seats/seat.types.ts";
-import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
+import type { PidControl, PidIdentity, PidOnly, PidPresence } from "#features/seats/seat-pipe.port.ts";
 import type { StartedProgram } from "#features/seats/seat-scopes.contract.ts";
 import type { TokenBytes } from "#kernel/id-source.port.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
@@ -26,6 +26,7 @@ const STOP_TIMEOUT_MS = 1000;
 function exitingAfterFreeze(pids: PidControl): PidControl {
   return {
     startOf: (pid: number): Promise<string | undefined> => pids.startOf(pid),
+    presenceOf: (target: PidIdentity | PidOnly): Promise<PidPresence> => pids.presenceOf(target),
     signal: (target: PidIdentity, signal: SeatSignal): Promise<void> => {
       const sent = pids.signal(target, signal);
       if (signal === "SIGSTOP") {

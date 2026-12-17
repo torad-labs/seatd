@@ -3,14 +3,15 @@ import { GONE_SUMMARY } from "./acp-carried-launches.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { STOP_SETTLE_MS } from "./acp-session-stop.policy.ts";
 import { launchOf } from "./acp-task-launch.service.ts";
-import { lifecycleOfName, logLifecycle } from "./acp-task-lifecycle.service.ts";
+import { isOwnRow, lifecycleOfName, logLifecycle, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TurnEnding } from "./acp-task-lifecycle.types.ts";
 import { keepUnfinishedCommand } from "./acp-task-release.service.ts";
-import { keepUnreportedEnd } from "./acp-task-unreported.service.ts";
+import { endCallReportedLate, keepUnreportedEnd, owedUsesOf } from "./acp-task-unreported.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
 import { isDrawerClosed } from "./acp-turn-stop.service.ts";
-import { completeTrackedTask, retireTrackedTask } from "./acp-turn-tasks.service.ts";
+import { completeTrackedTask, retireTrackedTask, taskStatusOf } from "./acp-turn-tasks.service.ts";
+import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
 
 /*
  * The end of a command whose turn ended from under it, at an interrupt or by itself (`keepUnfinishedCommand`,
@@ -172,4 +173,58 @@ function settleUnfinishedCall(
   }
 }
 
-export { endUnconfirmedCommand, settleUnfinishedCall };
+/** How many uses of an ACP call id still have a row shown to Desktop, by the call's id or by its task's name. */
+function usesShownOf(state: DrawerState, callId: string): number {
+  return [...state.lifecycle.byFace.values()].filter(
+    (use) =>
+      use.hasCall &&
+      use.callId === callId &&
+      [use.faceId, use.alias].some((name) => name !== undefined && isOwnRow(state, use, name)),
+  ).length;
+}
+
+/**
+ * `agy`'s word on a call whose row has already ended: the command's own outcome, and its end, whatever its status.
+ * Where a row of the call's invocation ended here with its outcome unreported, as an interrupted command's does, it
+ * is told as that row's one end (`acp-task-unreported.service.ts`). Where `agy` left the command running as a task,
+ * the task's row ends with it now, whatever `agy`'s step is still doing: `agy`'s own notice of the task comes only
+ * once that step has ended. It ends nothing when it only says again that the call was left running, or when the
+ * drawer has closed.
+ *
+ * The word names no task, so which use of a call id `agy` used more than once it is of is decided here. A use owed
+ * an end takes it before any row shown now, as a report of a name does (`acp-task-unreported.service.ts`): that
+ * command ended before anything newer bore its call's id. With two uses owed, or none owed and two shown, it ends
+ * nothing: it cannot say which command ended, and `agy`'s notice of the task, which names it, ends the right row.
+ */
+function endCallLate(
+  state: DrawerState,
+  word: {
+    readonly toolCallId: string;
+    readonly status: "completed" | "failed" | "cancelled";
+    readonly text: string;
+  },
+): void {
+  const record = lifecycleOfName(state, word.toolCallId);
+  const isLeftRunning = backgroundTaskFromText(word.text) !== undefined;
+  if (record === undefined || isDrawerClosed(state) || isLeftRunning) {
+    return;
+  }
+  const end = { status: taskStatusOf(word.status), summary: word.text };
+  const owed = owedUsesOf(state, record.callId);
+  if (owed.length > 1) {
+    return;
+  }
+  const [owing] = owed;
+  if (owing !== undefined) {
+    endCallReportedLate(state, owing, end);
+  }
+  if ((owing !== undefined && owing !== record) || usesShownOf(state, record.callId) > 1) {
+    return;
+  }
+  const task = record.alias;
+  if (task !== undefined && siblingRowOf(state, word.toolCallId) === task) {
+    completeTrackedTask(state, task, end);
+  }
+}
+
+export { endCallLate, endUnconfirmedCommand, settleUnfinishedCall };

@@ -1,4 +1,5 @@
 import { findPeerKey, isPrivatePeerSocket } from "../adapters/host-files/peer-files.adapter.ts";
+import { hostSignals } from "../composition/platform.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { PeerOutcome, PeerWireMessage } from "./acp-peer.types.ts";
 import { encodePeerReceipt } from "./acp-peer-wire.policy.ts";
@@ -50,7 +51,7 @@ function logReceiptWarning(log: ((line: string) => void) | undefined, message: s
 
 function findPeerKeyAcross(sessionsDirs: readonly string[], suffix: string): string | undefined {
   for (const dir of sessionsDirs) {
-    const token = findPeerKey(dir, suffix);
+    const token = findPeerKey(dir, suffix, { processes: hostSignals() });
     if (token !== undefined) {
       return token;
     }
