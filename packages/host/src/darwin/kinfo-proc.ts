@@ -78,32 +78,15 @@ function identityIn(
 }
 
 /**
- * The start a `kinfo_proc` of `pid` says where the process has exited and is left unreaped (`SZOMB`): macOS keeps a
- * zombie's start in it, and a process with a thread still running is never one. A live process, or no process, is
- * absent.
+ * Whether a `kinfo_proc` of `pid` shows the process exited and left unreaped (`SZOMB`): on macOS a process with a thread
+ * still running is never one. A structure of another size, or naming another pid, proves nothing.
  */
-function exitedIn(
-  pid: number,
-  read: { readonly bytes: Uint8Array; readonly length: number },
-): Read<ProcessStart> {
-  if (read.length === 0) {
-    return { kind: "absent" };
-  }
+function isExitedIn(pid: number, read: { readonly bytes: Uint8Array; readonly length: number }): boolean {
   if (read.length !== KINFO_PROC_BYTES) {
-    return { kind: "unreadable", reason: `kinfo_proc is ${read.length} bytes, not ${KINFO_PROC_BYTES}` };
+    return false;
   }
   const view = viewOf(read.bytes);
-  if (view.getUint8(STATUS) !== STATUS_ZOMBIE) {
-    return { kind: "absent" };
-  }
-  const start = startFrom({
-    seconds: view.getBigInt64(START_SECONDS, true),
-    micros: BigInt(view.getInt32(START_MICROS, true)),
-  });
-  if (start === undefined || view.getInt32(PID, true) !== pid) {
-    return { kind: "unreadable", reason: "kinfo_proc names another pid, or no start" };
-  }
-  return { kind: "known", value: start };
+  return view.getUint8(STATUS) === STATUS_ZOMBIE && view.getInt32(PID, true) === pid;
 }
 
 /**
@@ -131,4 +114,4 @@ function kinfoRefusal(
 }
 
 export type { OwnIdentity };
-export { exitedIn, identityIn, KINFO_PROC_BYTES, kinfoMib, kinfoRefusal };
+export { identityIn, isExitedIn, KINFO_PROC_BYTES, kinfoMib, kinfoRefusal };
