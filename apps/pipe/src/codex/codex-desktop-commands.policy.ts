@@ -1,6 +1,7 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { controlOk } from "../acp/acp-control-frames.policy.ts";
-import { NOTHING_TO_DO, unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
+import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
+import { NOTHING_TO_DO } from "../acp/acp-request-decisions.policy.ts";
 
 /*
  * Replies for Desktop `control_request` commands that `seatd-pipe --codex` has no dedicated handler for.

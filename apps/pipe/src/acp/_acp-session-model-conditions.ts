@@ -1,5 +1,5 @@
-import { resultOf, type Trace } from "./_acp-model-trace.ts";
-import { stringField } from "./acp-json.policy.ts";
+import { answeredIdOf, resultOf, type Trace } from "./_acp-model-trace.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The conditions under which a known violation is the known one, each read from a run's trace for the one request or
@@ -102,4 +102,35 @@ function isOpenerRefusedAfterSteer(trace: Trace, uuid: string | undefined): bool
   return refusedAt > given && isSteeredBefore && messageResultOf(trace, uuid)?.isError === false;
 }
 
-export { isCancelledAsSuccess, isOpenerRefusedAfterSteer, isOpenerResentOverSteer, isSteerLostToRelaunch };
+/**
+ * Desktop's Send now on message `uuid` was answered `applied` before `agy` was first given it: the message was waiting,
+ * and goes ahead of the messages still waiting, as one sent at priority "now" does.
+ */
+function isSentNowAhead(trace: Trace, uuid: string | undefined): boolean {
+  const firstGiven = trace.findIndex((event) => event.kind === "prompt" && event.message === uuid);
+  const before = trace.slice(0, Math.max(0, firstGiven));
+  const asked = new Set<string>();
+  for (const event of before) {
+    const isSendNow =
+      event.kind === "control" &&
+      event.request.subtype === "update_queued_message" &&
+      event.request.message_uuid === uuid;
+    if (isSendNow) {
+      asked.add(event.id);
+    }
+  }
+  return before.some(
+    (event) =>
+      event.kind === "frame" &&
+      asked.has(answeredIdOf(event.line) ?? "") &&
+      stringField(recordField(recordField(event.line, "response"), "response"), "outcome") === "applied",
+  );
+}
+
+export {
+  isCancelledAsSuccess,
+  isOpenerRefusedAfterSteer,
+  isOpenerResentOverSteer,
+  isSentNowAhead,
+  isSteerLostToRelaunch,
+};

@@ -16,8 +16,8 @@ import {
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
-import { NOTHING_TO_DO } from "../acp/acp-desktop-commands.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { NOTHING_TO_DO } from "../acp/acp-request-decisions.policy.ts";
 import { parseProtocolContract } from "../pipe/pipe-protocol-corpus.policy.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";

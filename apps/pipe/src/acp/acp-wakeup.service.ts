@@ -5,6 +5,11 @@ import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
 import { forgetContextSize, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import {
+  backgroundedCallOf,
+  observeStepCalls,
+  observeToolBackgrounded,
+} from "./acp-turn-background.service.ts";
 import { awaitRetry, discardSelfTurnAttempt, readRetryNote } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import {
@@ -15,7 +20,7 @@ import {
   onUserTurnAcpUpdate,
   readSelfTurnPlannerStep,
 } from "./acp-turn-reply.service.ts";
-import { observeInputRead, observeToolBackgrounded } from "./acp-turn-steer.service.ts";
+import { observeInputRead } from "./acp-turn-steer.service.ts";
 import { isChatQuestionStep, plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
 import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
@@ -160,17 +165,14 @@ function handleUserTurnStep(
   if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
     let origin: string | undefined;
     if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      origin = backgroundedToolOf(
-        state.session.steer.openForegroundTools,
-        step.backgroundDescription,
-        live.drawer.callOfTask(step.backgroundTaskId),
-      );
+      origin = backgroundedCallOf(state.session, step);
     }
     noteBackgroundTask(reports, live, { step, origin });
     if (isTurnRunning && step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
       observeToolBackgrounded(state.session, step, origin);
     }
   } else if (isTurnRunning && step.kind === "planner") {
+    observeStepCalls(state.session, step);
     flushUserTurnPlannerStep(state, step);
   }
 }
@@ -255,6 +257,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     detachLive: (): void => detachLiveWakeup(state),
     beforeUserTurn: (): void => {
       clearReplySettleTimer(state);
+      state.isMessageWaiting = false;
       state.userTurnText = "";
       state.hasUserTurnTextOutput = false;
       state.recentTurnDedup = undefined;
@@ -262,7 +265,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
       closeSelfTurn(state, "end_turn", { shouldKick: false });
     },
     isSelfTurnActive: (): boolean => state.selfTurnSource !== "none",
-    onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state, false),
+    onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state),
     onHostMessageWaiting: (): void => handleHostMessageWaiting(state),
     onTurnAcpUpdate: (update: JsonRecord): void => onUserTurnAcpUpdate(state, update),
     beforeTurnEnd: async (): Promise<void> => {
@@ -276,6 +279,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     },
     afterUserTurn: async (): Promise<void> => {
       clearReplySettleTimer(state);
+      state.isMessageWaiting = false;
       recordRecentTurnDedup(state, state.userTurnText);
       state.userTurnText = "";
       state.hasUserTurnTextOutput = false;
