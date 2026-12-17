@@ -1,13 +1,4 @@
 import { expect, setSystemTime, test } from "bun:test";
-import type {
-  OpenFiles,
-  ProcessFact,
-  ProcessFacts,
-  ProcessIdentity,
-  ProcessUse,
-  Read,
-} from "@seatd/host/process-facts.port";
-import type { ProcessStart, StartForm } from "@seatd/host/process-start";
 import { SCOPE_VARIABLE } from "@seatd/host/scope-variables";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
@@ -18,6 +9,7 @@ import { createProcessObserver } from "#adapters/transcripts/process-observation
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
 import type { SessionIdentity } from "#features/sessions/session-identity.port.ts";
+import { takingAnHourEach } from "./_slow-host-reads.ts";
 
 /*
  * The inspection a person is shown right after the daemon's own change (26-session-identity.md): Use selected session
@@ -27,36 +19,8 @@ import type { SessionIdentity } from "#features/sessions/session-identity.port.t
  * read of the host takes an hour on the test's clock, with the processes standing still.
  */
 
-/** How far the clock moves while the host answers one read: far past any time a reading was ever given. */
-const HOUR_MS = 3_600_000;
 const SEAT = "writer";
 const SCOPE = `seatd-spawn-${SEAT}-${crypto.randomUUID()}.scope`;
-
-/** The host's reads, each taking an hour on the clock while the processes stand still. */
-function takingAnHourEach(facts: ProcessFacts): ProcessFacts {
-  const later = <Value>(read: () => Value): Value => {
-    setSystemTime(new Date(Date.now() + HOUR_MS));
-    return read();
-  };
-  return {
-    isReadByThread: facts.isReadByThread,
-    fact: (pid: number): Read<ProcessFact> => later(() => facts.fact(pid)),
-    identity: (pid: number): Read<ProcessIdentity> => later(() => facts.identity(pid)),
-    threads: (pid: number): Read<readonly string[]> => later(() => facts.threads(pid)),
-    children: (pid: number): Read<readonly number[]> => later(() => facts.children(pid)),
-    hasTerminalInputWait: (fact: ProcessFact): boolean => facts.hasTerminalInputWait(fact),
-    openFiles: (pid: number, limit: number): Read<OpenFiles> => later(() => facts.openFiles(pid, limit)),
-    openPaths: (pid: number, limit: number): Read<readonly string[]> =>
-      later(() => facts.openPaths(pid, limit)),
-    environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> =>
-      later(() => facts.environment(pid, names)),
-    use: (pid: number): Read<ProcessUse> => later(() => facts.use(pid)),
-    onTerminal: (device: number): Read<readonly number[]> => later(() => facts.onTerminal(device)),
-    ofUser: (): Read<readonly number[]> => later(() => facts.ofUser()),
-    inGroup: (pgid: number): Read<readonly number[]> => later(() => facts.inGroup(pgid)),
-    startAs: (start: ProcessStart, form: StartForm): string | undefined => facts.startAs(start, form),
-  };
-}
 
 /** The seat the daemon serves, and the one process of it the test can make read as another life. */
 interface World {
