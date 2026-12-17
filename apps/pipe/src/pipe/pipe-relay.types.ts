@@ -53,12 +53,15 @@ type SwapResult = RelaySink | { readonly sink: RelaySink; readonly isRolledBack?
  * settles and is then decided again, while the lines after it go on. A swap's line goes on to the replacement unless
  * `shouldSendLine` is false, and is decided again once what `untilAnswered` gives settles, as when the replacement can
  * still refuse it. A failed swap closes the relay, every waiting line said unwritten, before `onFailed` is told, so
- * seatd hears which lines were not written before the launcher stops asking.
+ * seatd hears which lines were not written before the launcher stops asking. A line that answers held lines goes on
+ * once each held line `answersHeld` says it answered, asked in the order they came, is taken out of the hold, never to
+ * be written.
  */
 type ControlDecision =
   | "pass"
   | "consume"
   | { readonly later: Promise<unknown>; readonly inquiry?: Uint8Array }
+  | { answersHeld(held: string): boolean }
   | {
       prepare?(): Promise<void>;
       swap(): Promise<SwapResult>;

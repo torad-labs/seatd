@@ -76,6 +76,8 @@ interface SceneOptions {
   /** `agy` takes a second `session/prompt` into a running turn. */
   readonly canSteer?: boolean;
   readonly wakeupWatch?: WakeupWatchPort;
+  /** The session's edges as the test changes them, such as one that holds a write. */
+  wrapDeps?(deps: AcpSessionDeps): AcpSessionDeps;
 }
 
 const TURN_END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
@@ -176,7 +178,7 @@ function startHooksScene(options: SceneOptions): HooksScene {
     },
   };
   const stdin = createLineStream();
-  const running = runAcpSession(deps, stdin.iterable);
+  const running = runAcpSession(options.wrapDeps?.(deps) ?? deps, stdin.iterable);
   return {
     agy,
     harness,

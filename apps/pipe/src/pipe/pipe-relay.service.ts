@@ -31,6 +31,7 @@ import {
   inTurn,
   type Waiting,
   type WaitingQueue,
+  withdrawHeld,
 } from "./pipe-relay-waiting.service.ts";
 
 // 32-pipe-seats.md: copy caller bytes, buffer control lines across swaps, and insert seatd lines only at boundaries. A
@@ -146,6 +147,7 @@ function controlHostOf(state: RelayState): RelayControlHost {
     putWaiting: (): Promise<void> => putWaiting(state),
     holdUntil: (line: Uint8Array, wait: Promise<unknown>): void =>
       deferUntil(state, line, wait, () => putWaiting(state)),
+    withdrawHeld: (answers: (line: string) => boolean): void => withdrawHeld(state, answers),
   });
 }
 

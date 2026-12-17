@@ -21,8 +21,7 @@ import {
  * What a person sees while the program started for a model switch has not yet answered it (32-pipe-seats.md section
  * 2.1), through the whole launcher with the production translator, whose `agy` answers which model it opens on only
  * when the test lets it. Messages and other switches wait for the answer; Desktop's other requests and answers go on
- * to the new program meanwhile, so a Stop is answered and each turn still gets one result. A Stop does not withdraw a
- * message held for the answer: it runs once the switch is answered, wherever the answer leaves the session. Desktop
+ * to the new program meanwhile. A Stop meanwhile is in `pipe-stop-held-switch.service.integration.test.ts`. Desktop
  * closing its input, a stop signal, a new program that ends before it answers, or a switch whose program before is
  * itself a translator each leave one honest outcome.
  */
@@ -32,7 +31,6 @@ const THIRD = 3;
 const FOURTH = 4;
 const SIGTERM_EXIT = 143;
 const PAUSE_MS = 25;
-const STOP = '{"type":"control_request","request_id":"stop-1","request":{"subtype":"interrupt"}}';
 const CONTEXT_ASK =
   '{"type":"control_request","request_id":"ctx-1","request":{"subtype":"get_context_usage"}}';
 const FABLE_REFUSAL =
@@ -65,48 +63,6 @@ async function claudeAnswersNext(scene: AnswerScene, restarted: FakeProcess | un
   restarted?.say(echoOf("next-1"));
   restarted?.say(resultFor("next-1"));
   await until(() => resultsFor(scene.seen(), "next-1").length > 0, "Desktop read plain Claude's answer");
-}
-
-/** A switch the new program takes runs the next message itself; one it refuses leaves it to plain Claude. */
-const SWITCHES = [
-  { takes: "takes", line: TO_GEMINI, id: "to-gemini", prompts: 1 },
-  { takes: "refuses", line: TO_ARGON, id: "to-argon", prompts: 0 },
-] as const;
-
-for (const asked of SWITCHES) {
-  test(`Stop while a new program that ${asked.takes} the switch has not answered is answered once, and each turn gets one result`, async () => {
-    const gate = Promise.withResolvers<void>();
-    await onClaudeSession(
-      async (scene) => {
-        const { host, seen, translators } = scene;
-        host.send(`${asked.line}\n${NEXT}\n`);
-        const translator = await opening(scene, asked.id);
-        host.send(`${STOP}\n`);
-        await until(
-          () => inputOf(translator.process).includes('"stop-1"'),
-          "Stop went on to the new program",
-        );
-        const hasNextWaited = !inputOf(translator.process).includes(NEXT_WORDS);
-        gate.resolve();
-        await until(() => answersTo(seen(), asked.id).length > 0, "Desktop heard the switch's answer");
-        if (asked.takes === "refuses") {
-          await until(() => host.started.length === THIRD, "plain Claude started again");
-          await claudeAnswersNext(scene, host.started[2]);
-        } else {
-          await until(() => resultsFor(seen(), "next-1").length > 0, "the next message ran on the new model");
-        }
-        expect(hasNextWaited).toBe(true);
-        expect(translators[0]?.prompts).toHaveLength(asked.prompts);
-        expect(answersTo(seen(), "stop-1")).toEqual(["success"]);
-        expect(answersTo(seen(), asked.id)).toHaveLength(1);
-        expect(resultsFor(seen(), "next-1")).toHaveLength(1);
-        await translators.at(-1)?.stop();
-        host.started.at(-1)?.end({ code: 0, signal: undefined });
-        expect(await scene.running).toBe(0);
-      },
-      { gate: gate.promise },
-    );
-  });
 }
 
 test("while the new program has not answered the switch, Desktop's other requests and answers reach it and messages wait", async () => {
