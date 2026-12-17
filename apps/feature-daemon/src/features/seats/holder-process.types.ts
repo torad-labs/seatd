@@ -1,9 +1,13 @@
-import type { ExactProcess } from "@seatd/host/process-signals.port";
-
 /*
  * The terminal holder's own process, as the held terminals name it and read it (20-terminal-holder.md section 6.4,
  * `holder-presence.service.ts`).
  */
+
+/** One life of the holder's pid: the pid, and its start exactly as the host wrote it when the holder answered. */
+interface HolderLife {
+  readonly pid: number;
+  readonly start: string;
+}
 
 /**
  * The holder's process as this daemon named it when the holder answered (`holder-presence.service.ts`): the life the
@@ -11,7 +15,7 @@ import type { ExactProcess } from "@seatd/host/process-signals.port";
  * cannot name a process at all.
  */
 type HolderProcess =
-  | { readonly kind: "life"; readonly life: ExactProcess }
+  | { readonly kind: "life"; readonly life: HolderLife }
   | { readonly kind: "pidOnly"; readonly pid: number }
   | { readonly kind: "brokenWelcome"; readonly pid: number };
 
