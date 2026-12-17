@@ -112,7 +112,7 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
   }
   try {
     if (next.kind === "user") {
-      state.isDispatchingUser = true;
+      state.dispatching = { entry: next, phase: "taken" };
       await runUserTurn(state, next);
     } else if (next.beginMode === undefined) {
       await handleQueuedControl(state, next.requestId, next.request);
@@ -122,7 +122,7 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
   } catch (error: unknown) {
     await recoverFailedAction(state, next, error);
   } finally {
-    state.isDispatchingUser = false;
+    state.dispatching = undefined;
   }
   await runNextAction(state);
 }

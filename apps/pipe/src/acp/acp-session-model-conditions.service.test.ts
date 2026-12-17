@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, result } from "./_acp-model-trace-lines.ts";
+import { answer, result, stoppedResult } from "./_acp-model-trace-lines.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { isExcepted } from "./_acp-session-model-exceptions.ts";
 
@@ -40,6 +40,27 @@ function drainBehindControl(isAnswered: boolean): Trace {
 
 test("#86 excuses a drain that waited behind another control only when that control was answered in agy's turn", () => {
   expect([true, false].map((isAnswered) => isExcepted(DRAIN_HELD, drainBehindControl(isAnswered)))).toEqual([
+    true,
+    false,
+  ]);
+});
+
+/**
+ * A drain behind a control answered in `agy`'s own turn, while a Stop answers `user-1` inside that turn; `isGiven` when
+ * `agy` had been given `user-1` before, so the answer ended a turn of its own.
+ */
+function drainPastStoppedMessage(isGiven: boolean): Trace {
+  const trace: TraceEvent[] = [{ kind: "user", uuid: "user-1" }];
+  if (isGiven) {
+    trace.push({ kind: "prompt", launch: 0, prompt: 1, message: "user-1" });
+  }
+  trace.push(DRAIN, MODE, { kind: "update", launch: 0, update: "agent_thought_chunk" }, answer("d-2"));
+  trace.push(stoppedResult("user-1"), { kind: "input_closed" }, result(null), SETTLED);
+  return trace;
+}
+
+test("#86 reads past a Stop's answer for a message agy was never given, which ends no turn of agy's (#119)", () => {
+  expect([false, true].map((isGiven) => isExcepted(DRAIN_HELD, drainPastStoppedMessage(isGiven)))).toEqual([
     true,
     false,
   ]);

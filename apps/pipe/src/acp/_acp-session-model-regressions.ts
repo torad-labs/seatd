@@ -36,7 +36,71 @@ const MODE_ENDED: readonly ModelOp[] = [
   { kind: "exit", isPromptFirst: false },
 ];
 
+/** `agy` holds its opens and changes of settings until delivered (`OPENS`), and the person presses Stop. */
+const SLOW_OPEN: ModelOp = { kind: "slow_open", isSlow: true };
+const STOP: ModelOp = { kind: "interrupt" };
+const OPENS: ModelOp = { kind: "deliver" };
+
 const REGRESSIONS: readonly Regression[] = [
+  {
+    name: "#119: a message sent while agy opens and stopped before it opened is answered as stopped, never run",
+    ops: [SLOW_OPEN, { kind: "initialize" }, { kind: "user" }, STOP, OPENS],
+  },
+  {
+    name: "#119: a message that started the open of agy itself, stopped before agy opened",
+    ops: [SLOW_OPEN, { kind: "user" }, STOP, OPENS],
+  },
+  {
+    name: "#119: two messages behind the open, both stopped, each answered once",
+    ops: [SLOW_OPEN, { kind: "initialize" }, { kind: "user" }, { kind: "user" }, STOP, OPENS],
+  },
+  {
+    name: "#119: a message sent after the Stop, while agy still opens, runs once agy has opened",
+    ops: [SLOW_OPEN, { kind: "initialize" }, { kind: "user" }, STOP, { kind: "user" }, OPENS],
+  },
+  {
+    name: "#119: an effort sent before the Stop, while agy opens, is still made of the agy that opens",
+    ops: [SLOW_OPEN, { kind: "initialize" }, { kind: "user" }, { kind: "effort", level: "low" }, STOP, OPENS],
+  },
+  {
+    name: "#119: a message waiting behind model changes after a turn, agy open and idle, stopped before agy had it",
+    ops: [
+      SLOW_OPEN,
+      { kind: "set_model", isOffered: true, pick: 0 },
+      { kind: "user" },
+      TO_XENON,
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "finish", end: "end_turn" },
+      STOP,
+    ],
+    flags: { model: UNOFFERED_MODEL, effort: "low" },
+  },
+  {
+    name: "#119: a Stop after agy exited under an MCP server change ahead of the message, its next open held",
+    ops: [
+      { kind: "initialize" },
+      SLOW_OPEN,
+      { kind: "control", subtype: "set_mcp_servers" },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      STOP,
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "#119: a message agy refused, requeued after its steer and stopped while agy was idle, answered as stopped",
+    ops: [
+      SLOW_OPEN,
+      { kind: "user" },
+      { kind: "user" },
+      TO_XENON,
+      { kind: "finish", end: "end_turn" },
+      { kind: "finish", end: "failed" },
+      STOP,
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
   {
     name: "#104: a model sent while agy opens, which the agy that opens refuses, and the settings read after it",
     ops: [...RECONNECT_OPENING, TO_XENON, { kind: "deliver" }, { kind: "get_settings" }],

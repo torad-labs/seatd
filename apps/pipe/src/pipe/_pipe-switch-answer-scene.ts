@@ -43,8 +43,15 @@ interface RunningTranslator {
   stop(): Promise<void>;
 }
 
-/** An `agy` that opens on any model but argon once `gate` opens, and answers a prompt with one line of text. */
-function scriptedAgy(prompts: string[], gate: Promise<void>): ReturnType<typeof createFakeAgy> {
+/**
+ * An `agy` that opens once `opens` lets it, on any model but argon once `gate` opens, and answers a prompt with one
+ * line of text.
+ */
+function scriptedAgy(
+  prompts: string[],
+  gates: { readonly gate: Promise<void>; readonly opens: Promise<void> },
+): ReturnType<typeof createFakeAgy> {
+  const { gate, opens } = gates;
   return createFakeAgy(async (method, params, self): Promise<AcpAnswer> => {
     if (method === "session/set_config_option" && params.configId === "model") {
       await gate;
@@ -53,6 +60,7 @@ function scriptedAgy(prompts: string[], gate: Promise<void>): ReturnType<typeof 
       }
     }
     if (method === "session/new" || method === "session/resume") {
+      await opens;
       return { kind: "result", result: ROSTER_RESULT };
     }
     if (method === "session/prompt") {
@@ -84,13 +92,16 @@ async function readInput(
   await readInput(process, into, isOver);
 }
 
-function runTranslatorAs(process: FakeProcess, gate: Promise<void>): RunningTranslator {
+function runTranslatorAs(
+  process: FakeProcess,
+  gates: { readonly gate: Promise<void>; readonly opens: Promise<void> },
+): RunningTranslator {
   const prompts: string[] = [];
   const stdin = createLineStream();
   const shutdown = Promise.withResolvers<void>();
   const harness = createSessionHarness({
     argv: translatorArgsOf(process.argv),
-    agy: scriptedAgy(prompts, gate),
+    agy: scriptedAgy(prompts, gates),
   });
   let isOver = false;
   const session = runAcpSession(
@@ -156,6 +167,8 @@ interface SceneOptions {
   readonly on?: string;
   /** Opens when `agy` may answer which model it opens on; open from the start unless given. */
   readonly gate?: Promise<void>;
+  /** By the order translators start: when each one's `agy` may answer its open; at once unless given. */
+  readonly opens?: readonly (Promise<void> | undefined)[];
   readonly hasSeatdLines?: boolean;
   readonly hasPipeControl?: boolean;
 }
@@ -218,7 +231,8 @@ async function onClaudeSession(
         }
         process.moveTo(SCOPE);
         if (process.argv.includes("--acp")) {
-          translators.push(runTranslatorAs(process, gate));
+          const opens = options?.opens?.[translators.length] ?? Promise.resolve();
+          translators.push(runTranslatorAs(process, { gate, opens }));
         }
       },
     },

@@ -1,0 +1,99 @@
+import { expect, test } from "bun:test";
+import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
+import { frame, result, stop, stoppedResult } from "./_acp-model-trace-lines.ts";
+import { violationsOf } from "./_acp-session-model-checks.ts";
+
+/*
+ * The session model's checker on what a Stop owes the messages sent before it (`_acp-session-stop-checks.ts`), on
+ * hand-built traces: each invariant's breaking trace is in `acp-session-model-checks.service.test.ts`; these show what
+ * breaks none, and that a stopped answer is one result.
+ */
+
+const USER_1: TraceEvent = { kind: "user", uuid: "user-1" };
+const USER_2: TraceEvent = { kind: "user", uuid: "user-2" };
+const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
+
+function brokenBy(trace: Trace): readonly string[] {
+  return [...new Set(violationsOf(trace, { isEnd: true }).map((violation) => violation.invariant))];
+}
+
+test("a message a Stop reached while agy was idle, answered once as stopped, and one sent after the Stop that runs", () => {
+  expect(
+    brokenBy([
+      USER_1,
+      ...stop("d-2"),
+      USER_2,
+      stoppedResult("user-1"),
+      { kind: "prompt", launch: 0, prompt: 1, message: "user-2" },
+      { kind: "prompt_end", prompt: 1, ending: "done" },
+      result("user-2"),
+      SETTLED,
+    ]),
+  ).toEqual([]);
+});
+
+test("a stopped message answered twice breaks the one-result rule", () => {
+  expect(
+    brokenBy([USER_1, ...stop("d-2"), stoppedResult("user-1"), stoppedResult("user-1"), SETTLED]),
+  ).toEqual(["each Desktop turn ends with one result, naming the message that opened it"]);
+});
+
+/** `agy` begins a turn of its own with a message to Desktop, outside any Desktop turn. */
+const OWN_TURN: TraceEvent = { kind: "update", launch: 0, update: "agent_message_chunk" };
+const OPENED: TraceEvent = { kind: "opened", launch: 0 };
+
+/** `stopped` with the Stop's message answered as stopped, and `ran` with it given to `agy` and answered. */
+function bothWays(before: readonly TraceEvent[]): readonly (readonly string[])[] {
+  const stopped: Trace = [...before, stoppedResult("user-1"), SETTLED];
+  const ran: Trace = [
+    ...before,
+    { kind: "prompt", launch: 0, prompt: 9, message: "user-1" },
+    { kind: "prompt_end", prompt: 9, ending: "done" },
+    result("user-1"),
+    SETTLED,
+  ];
+  return [stopped, ran].map(brokenBy);
+}
+
+test("with agy open and idle, a Stop owes the message it reached a stopped answer, and giving it to agy breaks the rule", () => {
+  expect(bothWays([OPENED, USER_1, ...stop("d-2")])).toEqual([
+    [],
+    ["a message a Stop reached before agy was given it never reaches agy"],
+  ]);
+});
+
+test("a Stop while a turn agy began itself may be open allows the stopped answer and owes none", () => {
+  expect(bothWays([OPENED, OWN_TURN, USER_1, ...stop("d-2")])).toEqual([[], []]);
+});
+
+test("a turn agy began itself ends at its result naming no message; a Stop after it owes the stopped answer", () => {
+  const [, ran] = bothWays([OPENED, OWN_TURN, result(null), USER_1, ...stop("d-2")]);
+  expect(ran).toEqual(["a message a Stop reached before agy was given it never reaches agy"]);
+});
+
+test("a Stop while agy has not answered a prompt whose turn ended allows the stopped answer and owes none", () => {
+  const held: readonly TraceEvent[] = [
+    OPENED,
+    { kind: "user", uuid: "user-0" },
+    { kind: "prompt", launch: 0, prompt: 1, message: "user-0" },
+    result("user-0"),
+    USER_1,
+    ...stop("d-2"),
+    { kind: "prompt_end", prompt: 1, ending: "cancelled" },
+  ];
+  expect(bothWays(held).map((broken) => broken.filter((rule) => rule.includes("Stop")))).toEqual([[], []]);
+});
+
+/** Desktop is shown the session in `state`, as the translator says it (`session_state_changed`). */
+function shown(state: string): TraceEvent {
+  return frame({ type: "system", subtype: "session_state_changed", state });
+}
+
+test("a Stop while Desktop is shown the session running is that turn's and owes none; once shown idle, it owes", () => {
+  const whileRunning = bothWays([OPENED, USER_1, shown("running"), ...stop("d-2")]);
+  const onceIdle = bothWays([OPENED, USER_1, shown("running"), shown("idle"), ...stop("d-2")]);
+  expect([whileRunning, onceIdle]).toEqual([
+    [[], []],
+    [[], ["a message a Stop reached before agy was given it never reaches agy"]],
+  ]);
+});

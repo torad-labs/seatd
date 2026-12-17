@@ -56,7 +56,7 @@ function scheduleMode(state: AcpSessionState, requestId: string, request: JsonRe
   const ordered = (): Promise<void> => previous?.then(apply, apply) ?? apply();
   let pending: Promise<void>;
   if (
-    (state.isDispatchingUser === true && !state.isTurnRunning) ||
+    (state.dispatching !== undefined && !state.isTurnRunning) ||
     state.queuedActions.some((action) => action.kind === "user" || action.beginMode !== undefined)
   ) {
     const ready = Promise.withResolvers<void>();

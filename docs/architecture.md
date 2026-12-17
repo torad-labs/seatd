@@ -193,6 +193,16 @@ waits for its preceding change. If `agy` refuses the mode, the bridge reports th
 of running that message under the previous mode. A later accepted mode admits new messages.
 Approval replies and interrupts are still read while a change is pending.
 
+Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
+after it. A turn lasts from the moment `agy` is given its message until Desktop has its result, and
+covers a turn `agy` began itself and a prompt it still holds. Stop while no turn runs reaches every
+message the person sent that `agy` has not been given, wherever it waits: behind an open of `agy`,
+a `UserPromptSubmit` hook, a change of mode, or the steps before its prompt. Each gets one result in
+its place in the queue, saying it was stopped as a stopped turn's does (stop reason `cancelled`),
+and `agy` is never given it, even when the open fails after the Stop. A message sent after the Stop
+runs. A model, effort or mode change is not a message: one waiting for the open is made of the
+`agy` that opens.
+
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
 does not run the original call. A cancellation, timeout or failed approval is not a user denial.
