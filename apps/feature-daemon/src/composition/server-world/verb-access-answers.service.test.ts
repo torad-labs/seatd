@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { VerbAccess } from "@seatd/protocol/verb-spec";
 import { isVerbName, VERB_NAMES, verbSpecOf } from "@seatd/protocol/verbs";
 import { ATTACH_TOKEN_MINT } from "@seatd/protocol/verbs-session";
 import { stampMessage } from "#features/messaging/delivery.policy.ts";
@@ -12,7 +13,8 @@ import { type Principal, parseRoleName } from "#kernel/principal.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { precheckVerb } from "#server/dispatch.service.ts";
 import type { FeatureServices, VerbExtensionFactory } from "#server/feature-ports.port.ts";
-import type { VerbExtension } from "#server/verb-extension.port.ts";
+import type { ExtensionAccess, VerbExtension } from "#server/verb-extension.port.ts";
+import { extensionVerbOf } from "#server/verb-extensions.policy.ts";
 import { memoryAttemptStore } from "../../extensions/attempt-leases/attempt-lease-store.memory.ts";
 import { createAttemptLeases } from "../../extensions/attempt-leases/attempt-leases.service.ts";
 import { fleetExtension } from "../../extensions/fleet/fleet.service.ts";
@@ -221,4 +223,39 @@ describe("who may call each verb, as the daemon answers before the call runs", (
       expect(answersFor(verb)).toBe(answers);
     },
   );
+});
+
+/** The access a served verb's row gives it: the protocol's table for a core verb, its extension for another. */
+function accessOf(verb: string): VerbAccess | ExtensionAccess {
+  if (isVerbName(verb)) {
+    return verbSpecOf(verb).access;
+  }
+  const served = extensionVerbOf(features.ports.extensions, verb);
+  if (served === undefined) {
+    throw new Error(`no running extension serves ${verb}`);
+  }
+  return served.access;
+}
+
+/** What a row's access says each caller hears, in the columns of `ANSWERS`. */
+function answersOf(access: VerbAccess | ExtensionAccess): string {
+  let roleAndSeat = "-";
+  if (access.callers === "everyone") {
+    roleAndSeat = "+";
+  }
+  let attachOwn = "-";
+  if (access.attach === "ownSeat") {
+    attachOwn = "+";
+  }
+  return `+${roleAndSeat}${roleAndSeat}${attachOwn}-`;
+}
+
+describe("the daemon decides who may call a verb by the verb's own row, and by nothing else", () => {
+  const served = [
+    ...VERB_NAMES,
+    ...features.ports.extensions.flatMap((extension) => [...extension.verbs.keys()]),
+  ];
+  test.each(served)("%s is answered as its row's access says", (verb) => {
+    expect(answersFor(verb)).toBe(answersOf(accessOf(verb)));
+  });
 });

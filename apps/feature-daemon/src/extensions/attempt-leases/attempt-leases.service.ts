@@ -219,8 +219,7 @@ class Runtime implements Disposable {
 export function createAttemptLeases(options: Options): VerbExtension & Disposable {
   const runtime = new Runtime(options);
   const verb: ExtensionVerb = {
-    verbClass: "ordinary",
-    isHostOnly: true,
+    access: { callers: "hostOnly", attach: "never" },
     targetOf: () => undefined,
     parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
       const parsed = parseAttemptLease(args);

@@ -61,13 +61,9 @@ function probeCall(effects: string[], text: string): ExtensionCall {
   };
 }
 
-function probeVerb(
-  effects: string[],
-  verbClass: ExtensionVerb["verbClass"],
-  targetOf: ExtensionVerb["targetOf"],
-): ExtensionVerb {
+function probeVerb(effects: string[], targetOf: ExtensionVerb["targetOf"]): ExtensionVerb {
   return {
-    verbClass,
+    access: { callers: "everyone", attach: "never" },
     targetOf,
     parse: (args: JsonObject | undefined): Result<ExtensionCall, string> => {
       const text = textOf(args);
@@ -80,18 +76,18 @@ function probeVerb(
 }
 
 /**
- * A running extension at the server's edge, with a verb of each class: `note` ordinary, `own` self
- * only, on the seat its `seat` argument names, and `audit` reserved. The class closes none of them to
- * a seat. What each call did lands in `effects`, so a refusal shows that nothing ran.
+ * A running extension at the server's edge, with three verbs open to every caller but an attach one: `note` and
+ * `audit` name no seat, and `own` the seat its `seat` argument names. What each call did lands in `effects`, so a
+ * refusal shows that nothing ran.
  */
 function probeExtension(): Probe {
   const effects: string[] = [];
   const extension: VerbExtension = {
     capabilities: ["probe-notes"],
     verbs: new Map([
-      ["note", probeVerb(effects, "ordinary", noTarget)],
-      ["own", probeVerb(effects, "selfOnly", ownTarget)],
-      ["audit", probeVerb(effects, "reserved", noTarget)],
+      ["note", probeVerb(effects, noTarget)],
+      ["own", probeVerb(effects, ownTarget)],
+      ["audit", probeVerb(effects, noTarget)],
     ]),
   };
   return { extension, effects };
@@ -105,7 +101,7 @@ function probed(): { readonly world: Harness; readonly effects: string[] } {
 /** An extension that names a core verb, which the core's own handler still answers. */
 function shadowExtension(effects: string[]): VerbExtension {
   const shadow: ExtensionVerb = {
-    verbClass: "anyPrincipalSelf",
+    access: { callers: "everyone", attach: "never" },
     targetOf: noTarget,
     parse: (): Result<ExtensionCall, string> =>
       ok({
@@ -170,7 +166,7 @@ describe("an extension's verbs that run", () => {
 });
 
 describe("who may call an extension's verbs", () => {
-  test("an attach principal is PRINCIPAL_DENIED whatever the verb's class and its arguments, and nothing runs", async () => {
+  test("an attach principal is PRINCIPAL_DENIED whatever the verb and its arguments, and nothing runs", async () => {
     const { world, effects } = probed();
     const attempts = await Promise.all(
       ARGUMENT_VARIANTS.map(async (args) => ({
@@ -187,7 +183,7 @@ describe("who may call an extension's verbs", () => {
     expect(effects).toEqual([]);
   });
 
-  test("a seat may call a verb of any class, on another seat as on its own", async () => {
+  test("a seat may call a verb open to everyone, on another seat as on its own", async () => {
     const { world, effects } = probed();
     expect(replyOf(await world.as(asBuilder).run("own", { seat: "reviewer-b", text: "theirs" })).noted).toBe(
       "theirs",

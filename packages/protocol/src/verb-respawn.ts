@@ -87,9 +87,9 @@ export function parseRespawn(args: JsonObject | undefined): ParseResult<RespawnA
   });
 }
 
-/** Of `spawn`'s class. The host, a role and a seat may call it; an attach principal may not. */
+/** As `spawn`: the host, a role and a seat may call it; an attach principal may not. */
 export const RESPAWN_VERB: VerbSpec<RespawnArguments, SpawnResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: "seat",
   capability: SPAWN_OPTIONS_CAPABILITY,
   addedCapabilities: [

@@ -1,0 +1,54 @@
+# Who may call a verb is decided once, on the verb's row of the protocol's table (`access` in
+# packages/protocol/src/verb-spec.ts), and an extension's verb carries its own `access`. Every place that
+# admits a call reads it there: the daemon's authorization and the browser gateway keep no list of verb
+# names of their own, since such a list is a second place access is decided that the table cannot keep in
+# step with it. The rule finds a verb tested for membership in a hand-written list (an array literal, a
+# `new Set([...])`, or a module constant in capitals) inside a function that knows its caller: one that
+# names a Principal, an AuthorizationRequest, a CallAccess or a browser grant's WebAccessMode.
+id: verb-access-from-table
+language: TypeScript
+severity: error
+message: Who may call a verb is its row's `access` in the verb table; read `verbSpecOf(verb).access` instead of testing the verb against a list.
+note: >-
+  A decision that knows its caller reads the verb's access from the protocol's table, or an extension verb's
+  own `access`, and never tests the verb's name against a list of names. A verb decision that does not depend on
+  the caller belongs in a function that does not take one.
+files: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts"]
+ignores: ["**/*.test.ts", "**/_*.ts", "packages/protocol/src/**"]
+utils:
+  verb-probe:
+    any:
+      - { kind: identifier, regex: "^(verb|verbName|name)$" }
+      - kind: member_expression
+        has: { field: property, kind: property_identifier, regex: "^(verb|verbName|name)$" }
+  hand-list:
+    any:
+      - kind: array
+      - { kind: identifier, regex: "^[A-Z][A-Z0-9_]*$" }
+      - kind: new_expression
+        has: { field: constructor, kind: identifier, regex: "^(Set|Map)$" }
+  caller-aware-function:
+    any:
+      - kind: function_declaration
+      - kind: function_expression
+      - kind: arrow_function
+      - kind: method_definition
+    has:
+      stopBy: end
+      kind: type_identifier
+      regex: "^(Principal|AuthorizationRequest|CallAccess|WebAccessMode)$"
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: member_expression
+        all:
+          - has: { field: object, matches: hand-list }
+          - has: { field: property, kind: property_identifier, regex: "^(includes|has)$" }
+    - has:
+        field: arguments
+        has: { matches: verb-probe }
+    - inside:
+        stopBy: end
+        matches: caller-aware-function

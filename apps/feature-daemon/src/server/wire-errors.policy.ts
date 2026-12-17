@@ -27,6 +27,7 @@ export function tokenRefusalFailure(refusal: TokenRefusal): WireFailure {
  */
 export function denialFailure(denial: Denial, reason: string): WireFailure {
   switch (denial) {
+    case "hostOnly":
     case "outsideAttachVerbs":
     case "attachOtherSeat":
       return { code: "PRINCIPAL_DENIED", reason };

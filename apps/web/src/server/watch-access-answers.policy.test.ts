@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { VERB_NAMES } from "@seatd/protocol/verbs";
+import { VERB_NAMES, verbSpecOf } from "@seatd/protocol/verbs";
 import { ATTACH_TOKEN_MINT } from "@seatd/protocol/verbs-session";
 import { canForwardWebFrame } from "./watch-access.policy.ts";
 
@@ -103,5 +103,20 @@ describe("what the gateway forwards for each verb, by grant", () => {
 
   test.each(Object.entries(ANSWERS))("%s is forwarded under watch and control as %s", (verb, answers) => {
     expect(answersFor(verb)).toBe(answers);
+  });
+});
+
+/** What a row's web access says the gateway forwards, under a watch grant and then a control grant. */
+const FORWARDED_BY_ACCESS = { watch: "++", control: "-+", never: "--" } as const;
+
+describe("the gateway forwards a verb by the verb's own row, and by nothing else", () => {
+  test.each(VERB_NAMES)("%s is forwarded as its row's access says", (verb) => {
+    expect(answersFor(verb)).toBe(FORWARDED_BY_ACCESS[verbSpecOf(verb).access.web]);
+  });
+
+  test("a name the table does not hold, an extension's verb or one not yet written, is forwarded under neither grant", () => {
+    for (const verb of [...EXTENSION_VERBS, "futureVerb"]) {
+      expect(answersFor(verb)).toBe("--");
+    }
   });
 });

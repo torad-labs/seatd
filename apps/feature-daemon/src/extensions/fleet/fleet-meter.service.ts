@@ -59,7 +59,7 @@ interface MeterDeps {
 
 export function meterVerb({ features, observer, owner, account }: MeterDeps): ExtensionVerb {
   return {
-    verbClass: "ordinary",
+    access: { callers: "everyone", attach: "never" },
     targetOf: () => undefined,
     parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
       if (args === undefined || !valid(args)) {
