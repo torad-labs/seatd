@@ -33,6 +33,8 @@ import { stopScope } from "./scope-stop.ts";
 const SCOPE_SUFFIX_BYTES = 4;
 /** The stop timeout when the daemon gives none: the setting systemd's scopes run under. */
 const DEFAULT_STOP_TIMEOUT_MS = 8000;
+/** The most of the user's processes the survivor scan reads the placement of, as many as a stop sweeps. */
+const SURVIVOR_PASS_PROCESSES = 4096;
 const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/gu;
 
 /**
@@ -62,7 +64,7 @@ interface SessionScopesDeps {
 /** One pass over the user's processes for every scope id its root started that something still carries. */
 function scanSurvivors(deps: SessionScopesDeps, timeoutMs: number): SurvivorScan {
   const since = performance.now();
-  const placements = userPlacements(deps.facts);
+  const placements = userPlacements(deps.facts, { processes: SURVIVOR_PASS_PROCESSES });
   if (placements.kind !== "known" || performance.now() - since > timeoutMs) {
     deps.logger.error("scope scan failed; the survivors are unknown", { placements: placements.kind });
     return { kind: "unknown" };

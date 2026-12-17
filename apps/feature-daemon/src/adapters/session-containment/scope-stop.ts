@@ -22,9 +22,8 @@ const FREEZE_LOOKS = 10;
 const LOOK_MS = 50;
 /** How long a killed process is given to be gone. */
 const KILL_WAIT_MS = 2000;
-/** A stop's sweep: more processes than one seat holds, and as long as a look may take on a loaded host. */
+/** A stop's sweep: more processes than one seat holds. */
 const SWEEP_PROCESSES = 4096;
-const SWEEP_MS = 2000;
 const HANGUP: readonly SeatSignal[] = ["SIGHUP", "SIGCONT"];
 
 /** What a stop reads, signals and waits through. */
@@ -44,7 +43,7 @@ interface Stop {
 }
 
 function sessionOf(deps: StopDeps): SessionDeps {
-  return { facts: deps.facts, now: (): number => performance.now() };
+  return { facts: deps.facts };
 }
 
 /** Whether `pid` is still the process found under it. */
@@ -59,7 +58,7 @@ function isStillFound(stop: Stop, pid: number): boolean {
  */
 function targetsOf(stop: Stop): Read<readonly number[]> {
   const session = sessionOf(stop.deps);
-  const budget = { processes: SWEEP_PROCESSES, until: performance.now() + SWEEP_MS };
+  const budget = { processes: SWEEP_PROCESSES };
   const swept = sweep(session, { id: stop.scope, leader: stop.leader, budget });
   if (swept.kind !== "known") {
     return swept;
