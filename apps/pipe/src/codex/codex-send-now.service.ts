@@ -24,7 +24,8 @@ const TOO_LATE = "too_late";
 /** What Send now carries besides the request's name. */
 const SEND_NOW_FIELDS: ReadonlySet<string> = new Set(["message_uuid", "priority"]);
 
-function phaseOf(state: CodexState): SendNowPhase {
+/** The phase a Codex session is in, for Send now, Stop and a withdrawal (`codex-send-now.policy.ts`). */
+function codexPhaseOf(state: CodexState): SendNowPhase {
   const { inFlight } = state;
   if (inFlight?.stage === "turn") {
     return "user-turn-running";
@@ -108,9 +109,7 @@ const CARRY_OUT = readerOf<SendNowDecision, (state: CodexState, uuid: string) =>
       "next-stop-when-started",
       (state: CodexState, uuid: string): string => {
         moveAheadOfMessages(state, uuid);
-        if (state.inFlight !== undefined) {
-          state.inFlight.shouldStopOnStart = true;
-        }
+        state.inFlight?.sentNowAhead.add(uuid);
         return APPLIED;
       },
     ],
@@ -120,7 +119,7 @@ const CARRY_OUT = readerOf<SendNowDecision, (state: CodexState, uuid: string) =>
 
 /** Sends waiting message `uuid` now as far as the session's phase and its place allow; returns Desktop's answer. */
 function sendCodexMessageNowByUuid(state: CodexState, uuid: string): string {
-  return CARRY_OUT(sendNowDecisionOf(phaseOf(state), positionOf(state, uuid)))(state, uuid);
+  return CARRY_OUT(sendNowDecisionOf(codexPhaseOf(state), positionOf(state, uuid)))(state, uuid);
 }
 
 function sendCodexMessageNow(state: CodexState, { requestId, request }: CodexAsked): void {
@@ -148,4 +147,4 @@ function sendCodexMessageNow(state: CodexState, { requestId, request }: CodexAsk
   state.deps.writeLine(controlOk(requestId, { outcome: sendCodexMessageNowByUuid(state, uuid) }));
 }
 
-export { sendCodexMessageNow, sendCodexMessageNowByUuid };
+export { codexPhaseOf, sendCodexMessageNow, sendCodexMessageNowByUuid };

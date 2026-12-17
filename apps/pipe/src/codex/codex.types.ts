@@ -103,13 +103,15 @@ type QueuedCodexAction =
 /**
  * The person's message the queue is giving to Codex, from when it is taken off the queue until it is done with:
  * `preparing` while Codex is started for it and its silent handoff runs, `turn` from when its own turn starts until
- * that turn ends, `after-turn` while the ended turn is recorded. `shouldStopOnStart` is Send now's ask that its own
- * turn be stopped as soon as it starts.
+ * that turn ends, `after-turn` while the ended turn is recorded. While it is prepared, a Stop or a Send now cannot stop
+ * a turn that has not started, so they are owed: its own turn is stopped as soon as it starts if the person pressed
+ * Stop (`isStopAsked`) or sent a waiting message now (`sentNowAhead`) that they have not withdrawn since.
  */
 interface CodexInFlight {
   readonly uuid: string;
   stage: "preparing" | "turn" | "after-turn";
-  shouldStopOnStart: boolean;
+  readonly sentNowAhead: Set<string>;
+  isStopAsked: boolean;
 }
 
 interface CodexState {

@@ -70,8 +70,8 @@ async function sandboxMoveOf(
 }
 
 /**
- * The message being given to Codex starts its own turn (a silent handoff is not its own): Send now asked while it was
- * prepared stops it as soon as Codex names the turn, never the handoff before it.
+ * The message being given to Codex starts its own turn (a silent handoff is not its own): a Stop or Send now owed
+ * from while it was prepared stops it as soon as Codex names the turn, never the handoff before it.
  */
 function startOwnTurn(state: CodexState, isSilent: boolean): CodexState["inFlight"] {
   const { inFlight } = state;
@@ -79,7 +79,7 @@ function startOwnTurn(state: CodexState, isSilent: boolean): CodexState["inFligh
     return undefined;
   }
   inFlight.stage = "turn";
-  state.isInterruptAsked ||= inFlight.shouldStopOnStart;
+  state.isInterruptAsked ||= inFlight.isStopAsked || inFlight.sentNowAhead.size > 0;
   return inFlight;
 }
 

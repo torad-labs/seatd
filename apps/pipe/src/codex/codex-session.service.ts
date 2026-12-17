@@ -77,7 +77,7 @@ async function runCodexUserTurn(
   state: CodexState,
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
 ): Promise<void> {
-  state.inFlight = { uuid: entry.uuid, stage: "preparing", shouldStopOnStart: false };
+  state.inFlight = { uuid: entry.uuid, stage: "preparing", sentNowAhead: new Set(), isStopAsked: false };
   try {
     await giveCodexUserTurn(state, entry);
   } finally {

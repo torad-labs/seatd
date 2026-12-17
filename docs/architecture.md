@@ -252,7 +252,11 @@ recorded, idle with or without waiting work) and where the message stands (being
 behind messages only, behind a request, unknown). It is answered `applied` only when the message
 becomes the next one Codex is given; a running turn is stopped for it, and a message still being
 prepared is stopped as soon as its own turn starts, never during its handoff. A message that would
-still follow another message is answered `too_late`, keeps its place and stops nothing. The ast-grep rule
+still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
+decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped at once, a message
+being prepared is stopped as its own turn starts (never its handoff), and it ends cancelled, never
+as an error; with nothing running Stop changes nothing. Withdrawing a message Send now was pressed
+for drops the stop it owed the message being prepared. The ast-grep rule
 `codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
 except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
 
