@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { symlinkSync } from "node:fs";
 import { testsOn } from "../_platform-tests.ts";
 import { createRealProcessWorld } from "../_process-world.ts";
 import { processFactsContract } from "../process-facts.contract.ts";
 import type { ProcessFact, Read } from "../process-facts.port.ts";
 import { type ProcessStart, parseProcessStart } from "../process-start.ts";
+import { writeOwnSelf } from "./_own-proc.ts";
 import { createLinuxProcessFacts } from "./process-facts.adapter.ts";
 
 testsOn("linux", () => {
@@ -85,7 +87,7 @@ async function readFrom(
   try {
     await Bun.write(`${root}/.keep`, "");
     if (stats !== undefined) {
-      await Bun.write(`${root}/self/stat`, "1 (self) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n");
+      await writeOwnSelf(root, "1 (self) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n");
       await Promise.all(Object.entries(stats).map(([key, line]) => Bun.write(`${root}/${key}/stat`, line)));
     }
     return createLinuxProcessFacts({ procRoot: root }).fact(pid);
@@ -105,7 +107,7 @@ const statLine = (
 async function threadsFrom(pid: number, tids: readonly string[]): Promise<Read<readonly string[]>> {
   const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
   try {
-    await Bun.write(`${root}/self/stat`, "");
+    await writeOwnSelf(root, "");
     await Promise.all(tids.map((tid) => Bun.write(`${root}/${pid}/task/${tid}/stat`, "")));
     return createLinuxProcessFacts({ procRoot: root }).threads(pid);
   } finally {
@@ -177,11 +179,45 @@ describe("Linux's /proc reader", () => {
   });
 });
 
+describe("a /proc of another pid namespace", () => {
+  test("a table whose self names another pid numbers processes otherwise: every pid is unreadable and none absent", async () => {
+    // What a daemon in a child pid namespace sees of a /proc never remounted for it: its own process under another pid.
+    const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
+    try {
+      await Bun.write(`${root}/${SLEEPER}/stat`, statLine(SLEEPER, { command: "sleep", state: "S" }));
+      symlinkSync(String(SLEEPER), `${root}/self`);
+      const facts = createLinuxProcessFacts({ procRoot: root });
+      expect(facts.fact(SLEEPER).kind).toBe("unreadable");
+      expect(facts.identity(NOBODY).kind).toBe("unreadable");
+      expect(facts.ofUser().kind).toBe("unreadable");
+    } finally {
+      await Bun.spawn(["rm", "-rf", root]).exited;
+    }
+  });
+});
+
+describe("a /proc that hides other users' processes", () => {
+  test("a table that lists no pid 1 cannot say who is in a group, and the same table listing it can", async () => {
+    // What a /proc mounted hidepid=2 shows a user: its own processes only, so a group of root's alone would read empty.
+    const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
+    try {
+      await writeOwnSelf(root, statLine(process.pid, { command: "self", state: "S" }));
+      await Bun.write(`${root}/${SLEEPER}/stat`, statLine(SLEEPER, { command: "sleep", state: "S" }));
+      const facts = createLinuxProcessFacts({ procRoot: root });
+      expect(facts.inGroup(SLEEPER).kind).toBe("unreadable");
+      await Bun.write(`${root}/1/stat`, statLine(1, { command: "init", state: "S" }));
+      expect(facts.inGroup(SLEEPER)).toEqual({ kind: "known", value: [SLEEPER] });
+    } finally {
+      await Bun.spawn(["rm", "-rf", root]).exited;
+    }
+  });
+});
+
 test("a start's second is the boot's plus its whole seconds of ticks, and no readable boot dates none", async () => {
   const root = `/tmp/seatd-proc-root-${crypto.randomUUID()}`;
   try {
     await Bun.write(`${root}/stat`, `cpu  1 2 3 4\nbtime ${WRITTEN_BOOT_SECOND}\nprocesses 9\n`);
-    await Bun.write(`${root}/self/stat`, "");
+    await writeOwnSelf(root, "");
     const facts = createLinuxProcessFacts({ procRoot: root });
     expect(facts.startAs(WRITTEN_START_TICKS, "utc-ctime-seconds")).toBe("Sat Nov 21 16:22:33 2026");
     const bootless = createLinuxProcessFacts({ procRoot: `${root}/self` });

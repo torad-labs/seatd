@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { peerMessage, readyWithin, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
+import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import {
   type Bridge,
   ended,
@@ -12,6 +13,7 @@ import {
   startBridge,
   transcriptRecords,
 } from "./_acp-peer-seated-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
@@ -33,6 +35,7 @@ const SEATED_TEST_MS = 30_000;
 
 const roots: string[] = [];
 afterAll(async () => {
+  endOwned();
   await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
 });
 
@@ -89,9 +92,10 @@ test(
       expect([record.messagingSocketPath, record.peerProtocol]).toEqual([undefined, undefined]);
 
       bridge.child.stdin.write(`${daemonPipeTurnLine(bridge.child.pid)}\n`);
-      await readyWithin(
+      await waitUntil(
         async () => (await bridge.prompts()).includes(DAEMON_TEXT),
         "the daemon's own line reaching agy",
+        { ending: bridge.ending },
       );
       expect(occurrences(await bridge.prompts(), DAEMON_TEXT)).toBe(1);
     } finally {
@@ -107,25 +111,29 @@ test(
     const bridge = await start({ identity: SEAT_IDENTITY, agent: "open-turn", peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         // A typed turn opens, and stays open on a foreground tool, so both messages arrive while it runs.
         bridge.child.stdin.write(
           `${JSON.stringify({ type: "user", message: { role: "user", content: "run the build" } })}\n`,
         );
-        await readyWithin(() => bridge.said().includes(OPEN_TOOL), "the turn opening on its tool");
-
+        await waitUntil(() => bridge.said().includes(OPEN_TOOL), "the turn opening on its tool", {
+          ending: bridge.ending,
+        });
         bridge.child.stdin.write(`${daemonPipeTurnLine(bridge.child.pid)}\n`);
         await sendPeerLines(peer.socketPath, [
           peer.auth,
           peerMessage(bridge.root, "socket-m1", PEER_TEXT),
           "",
         ]);
-
-        await readyWithin(async () => {
-          const prompts = await bridge.prompts();
-          return prompts.includes(DAEMON_TEXT) && prompts.includes(PEER_TEXT);
-        }, "both doors' messages reaching agy");
+        await waitUntil(
+          async () => {
+            const prompts = await bridge.prompts();
+            return prompts.includes(DAEMON_TEXT) && prompts.includes(PEER_TEXT);
+          },
+          "both doors' messages reaching agy",
+          { ending: bridge.ending },
+        );
         const prompts = await bridge.prompts();
         expect([occurrences(prompts, DAEMON_TEXT), occurrences(prompts, PEER_TEXT)]).toEqual([1, 1]);
         expect(await sender.receipt).toMatchObject({

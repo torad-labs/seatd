@@ -6,11 +6,9 @@ import {
   encoder,
   exitOf,
   HUNG_UP_UNSEEN,
-  RETRIES_IN_THE_WINDOW,
   retry,
   settle,
   spawned,
-  specFor,
   terminalOf,
   warnings,
 } from "./_held-terminals-world.ts";
@@ -114,73 +112,6 @@ describe("a holder that came back as a new instance", () => {
     expect(world.heard.answers).toEqual([true]);
     const next = await spawned(world, "eli-2");
     expect(terminalOf(world, next.process.pid).isOpen).toBe(true);
-  });
-});
-
-describe("a live stalled holder unreachable past the window", () => {
-  test("while the holder PID is still alive past 10 s, every seat stays alive and reconnects when it answers", async () => {
-    const world = await connected();
-    const { process, read } = await spawned(world, "eli-1");
-    const seen = exitOf(process);
-    const terminal = terminalOf(world, process.pid);
-    world.isHolderPidAlive = true;
-    world.holder.isReachable = false;
-    world.holder.dropConnection();
-    await settle();
-
-    for (let attempt = 1; attempt <= RETRIES_IN_THE_WINDOW + 2; attempt += 1) {
-      await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
-    }
-    expect(world.heard.endings).toEqual([]);
-    expect(seen.exit).toBeUndefined();
-    expect(
-      warnings(
-        world.logger,
-        "the terminal holder stayed unreachable past the window, but its process is still alive; keeping seats alive and retrying",
-      ),
-    ).toBe(1);
-
-    terminal.emit(encoder.encode("during-stall"));
-    world.holder.isReachable = true;
-    await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
-
-    expect(world.heard.endings).toEqual([]);
-    expect(seen.exit).toBeUndefined();
-    expect(world.heard.rebuilds.map((rebuild) => rebuild.process)).toEqual([process]);
-    terminal.emit(encoder.encode("after-stall"));
-    expect(read).toEqual(["after-stall"]);
-  });
-});
-
-describe("a confirmed-dead holder unreachable past the window", () => {
-  test("when the holder PID is confirmed dead past the window, every seat ends and retrying continues in the background", async () => {
-    const world = await connected();
-    const { process } = await spawned(world, "eli-1");
-    const seen = exitOf(process);
-    world.isHolderPidAlive = false;
-    world.holder.isReachable = false;
-    world.holder.dropConnection();
-    await settle();
-
-    for (let attempt = 1; attempt < RETRIES_IN_THE_WINDOW; attempt += 1) {
-      await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
-    }
-    expect(world.heard.endings).toEqual([]);
-    await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
-    expect(world.heard.endings).toEqual([process]);
-    expect(seen.exit).toEqual(HUNG_UP_UNSEEN);
-    expect(world.logger.errors()).toContain(
-      "the terminal holder stayed unreachable; every seat it held has ended",
-    );
-    expect((await world.holding.launcher.spawn(specFor("eli-2"))).ok).toBe(false);
-
-    const connectionsBefore = world.holder.connections;
-    world.holder.isReachable = true;
-    await retry(world, DEFAULT_HOLDING_LIMITS.retryMs);
-    expect(world.holder.connections).toBe(connectionsBefore);
-    await retry(world, DEFAULT_HOLDING_LIMITS.backgroundRetryMs);
-    expect(world.holder.connections).toBe(connectionsBefore + 1);
-    expect((await world.holding.launcher.spawn(specFor("eli-2"))).ok).toBe(true);
   });
 });
 

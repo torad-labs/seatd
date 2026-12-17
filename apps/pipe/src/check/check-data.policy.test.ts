@@ -138,7 +138,21 @@ test("an override that adds to the delete command is refused, and its check is n
 
 test("an override that swaps in a flag the built-in command lacks is refused, naming the flag", () => {
   expect(forgetProblemsOf(["conversations", "clean", "--all", "{session}"])).toEqual([
-    `${AT} adds --all, which the built-in delete command does not hold and which could delete more than the run's conversation; give [] or only the built-in command's flags`,
+    `${AT}[2] is --all where the built-in delete command has --yes; only its words may be renamed`,
+  ]);
+});
+
+test("an override that drops --yes, or moves {session}, is refused: only the built-in command's words are renamed", () => {
+  expect(forgetProblemsOf(["conversations", "clean", "now", "{session}"])).toEqual([
+    `${AT}[2] is now where the built-in delete command has --yes; only its words may be renamed`,
+  ]);
+  expect(forgetProblemsOf(["conversations", "clean", "{session}", "--yes"])).toEqual([
+    `${AT}[2] is {session} where the built-in delete command has --yes; only its words may be renamed`,
+    `${AT}[3] is --yes where the built-in delete command has {session}; only its words may be renamed`,
+  ]);
+  expect(forgetProblemsOf(["--yes", "clean", "conversations", "{session}"])).toEqual([
+    `${AT}[0] is --yes where the built-in delete command has the word conversations; a word may only be renamed`,
+    `${AT}[2] is conversations where the built-in delete command has --yes; only its words may be renamed`,
   ]);
 });
 

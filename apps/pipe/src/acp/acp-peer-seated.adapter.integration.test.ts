@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
-import { peerMessage, readyWithin, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
+import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import {
   type Bridge,
   ended,
@@ -13,6 +14,7 @@ import {
   startBridge,
   TOKEN_DIGITS,
 } from "./_acp-peer-seated-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -35,6 +37,7 @@ const SEATED_TEST_MS = 30_000;
 
 const roots: string[] = [];
 afterAll(async () => {
+  endOwned();
   await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
 });
 
@@ -80,7 +83,7 @@ test.each([
       expect(await modeOf(peer.socketPath)).toBe(OWNER_FILE_MODE);
       expect(await modeOf(peer.keyPath)).toBe(OWNER_FILE_MODE);
 
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         await sendPeerLines(peer.socketPath, [
           peer.auth,
@@ -94,7 +97,9 @@ test.each([
       } finally {
         sender.close();
       }
-      await readyWithin(() => bridge.said().includes('"state":"idle"'), "the peer's turn ending");
+      await waitUntil(() => bridge.said().includes('"state":"idle"'), "the peer's turn ending", {
+        ending: bridge.ending,
+      });
       expect(occurrences(await bridge.prompts(), PEER_TEXT)).toBe(1);
       const [replayed, ...others] = replayedTo(bridge.said());
       expect(others).toEqual([]);
@@ -119,7 +124,7 @@ test(
     const bridge = await start({ identity: SEAT_IDENTITY, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         const wrong = JSON.stringify({ type: "auth", token: WRONG_TOKEN });
         await sendPeerLines(peer.socketPath, [peerMessage(bridge.root, "no-key", PEER_TEXT), ""]);
@@ -132,9 +137,10 @@ test(
         const denied = { "no-key": "denied", "wrong-key": "denied", "malformed-key": "denied" };
         const answers = (): Record<string, unknown> =>
           Object.fromEntries(sender.received.map((receipt) => [receipt.orig_msg_id, receipt.status]));
-        await readyWithin(
+        await waitUntil(
           () => Object.keys(answers()).length === Object.keys(denied).length,
           "a receipt for each refused peer",
+          { ending: bridge.ending },
         );
         expect(answers()).toEqual(denied);
         // The right key still opens the same socket afterwards, and only its message is given.
@@ -143,12 +149,16 @@ test(
           peerMessage(bridge.root, "right-key", "now it may"),
           "",
         ]);
-        await readyWithin(() => "right-key" in answers(), "the receipt for the right key");
+        await waitUntil(() => "right-key" in answers(), "the receipt for the right key", {
+          ending: bridge.ending,
+        });
         expect(answers()).toEqual({ ...denied, "right-key": "delivered" });
       } finally {
         sender.close();
       }
-      await readyWithin(() => bridge.said().includes('"state":"idle"'), "the accepted turn ending");
+      await waitUntil(() => bridge.said().includes('"state":"idle"'), "the accepted turn ending", {
+        ending: bridge.ending,
+      });
       const prompts = await bridge.prompts();
       expect(occurrences(prompts, PEER_TEXT)).toBe(0);
       expect(occurrences(prompts, "now it may")).toBe(1);
@@ -165,7 +175,7 @@ test(
     const bridge = await start({ identity: SEAT_IDENTITY, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         const oversized = peerMessage(bridge.root, "too-large", "x".repeat(OVERSIZED_CHARS));
         await sendPeerLines(peer.socketPath, [peer.auth, oversized, ""]);
@@ -191,7 +201,7 @@ test(
     const bridge = await start({ identity: SEAT_IDENTITY, agent: SIGNED_OUT_AGENT, peerSocket: "on" });
     try {
       const peer = await peerViewOf(bridge);
-      const sender = await receivePeerReceipt(bridge.root);
+      const sender = await receivePeerReceipt(bridge.root, { ending: bridge.ending });
       try {
         await sendPeerLines(peer.socketPath, [
           peer.auth,

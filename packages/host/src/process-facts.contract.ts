@@ -1,11 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { OpenFile, ProcessFact, ProcessIdentity, Read } from "./process-facts.port.ts";
-import type {
-  WorldChildKind as ChildKind,
-  ProcessWorld,
-  WorldChild,
-  WorldFile,
-} from "./process-world.types.ts";
+import { inWorld, known, type Run } from "./_process-facts-run.ts";
+import type { OpenFile, ProcessFact, ProcessIdentity } from "./process-facts.port.ts";
+import { listTests } from "./process-facts-lists.contract.ts";
+import type { ProcessWorld, WorldFile } from "./process-world.types.ts";
 
 /*
  * What every ProcessFacts promises (.dev/plans/macos-support, milestone 02), stated once and run against each
@@ -27,41 +24,6 @@ const HELD_BYTES = 67_108_864;
 const ROOMY = 64;
 /** A variable no child of the suite has. */
 const NOT_SET = "SEATD_WORLD_NOT_SET";
-
-/** One test's world, and how it starts the children it ends when the test does. */
-interface Run {
-  readonly world: ProcessWorld;
-  start(kind: ChildKind): Promise<WorldChild>;
-}
-
-/** The fact a read knew, failing the test when it knew none. */
-function known(read: Read<ProcessFact>): ProcessFact {
-  if (read.kind !== "known") {
-    throw new Error(`expected a known fact, read ${JSON.stringify(read)}`);
-  }
-  return read.value;
-}
-
-/**
- * Runs one test in a world of its own and ends every child it started, however the test ends. Integration tests run
- * concurrently (bunfig.toml), so nothing is shared between two tests.
- */
-async function inWorld(makeWorld: () => ProcessWorld, body: (run: Run) => Promise<void>): Promise<void> {
-  const world = makeWorld();
-  const children: WorldChild[] = [];
-  try {
-    await body({
-      world,
-      start: async (kind: ChildKind): Promise<WorldChild> => {
-        const child = await world.child(kind);
-        children.push(child);
-        return child;
-      },
-    });
-  } finally {
-    await Promise.all(children.map((child) => child.end()));
-  }
-}
 
 function lifeTests(makeWorld: () => ProcessWorld): void {
   test("a live child is known, with the same pid, parent and start on a second read", () =>
@@ -241,22 +203,6 @@ function terminalTests(makeWorld: () => ProcessWorld): void {
       }
       expect([listed.value.includes(child.pid), listed.value.includes(elsewhere.pid)]).toEqual([true, false]);
       expect(run.world.facts.onTerminal(0)).toEqual({ kind: "known", value: [] });
-    }));
-}
-
-function listTests(makeWorld: () => ProcessWorld): void {
-  test("every process of the user lists the test's own process and its child, sorted, and not a reaped one", () =>
-    inWorld(makeWorld, async (run: Run) => {
-      const child = await run.start("sleeping");
-      const ended = await run.start("sleeping");
-      await ended.end();
-      const read = run.world.facts.ofUser();
-      if (read.kind !== "known") {
-        throw new Error(`expected the user's processes, read ${JSON.stringify(read)}`);
-      }
-      expect(read.value).toEqual(expect.arrayContaining([child.parent, child.pid]));
-      expect(read.value).not.toContain(ended.pid);
-      expect(read.value).toEqual(read.value.toSorted((left, right) => left - right));
     }));
 }
 
