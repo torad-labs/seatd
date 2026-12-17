@@ -147,6 +147,8 @@ interface AcpSessionState {
   contextWindowOverride: number | undefined;
   wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive">) | undefined;
   isTurnRunning: boolean;
+  /** The state Desktop was last told (`acp-desktop-state.service.ts`), so a state is told once per change. */
+  toldSessionState?: "running" | "idle" | "requires_action";
   /** True once the active turn has drawn model output or a tool call, disabling silent dead-`agy` retry. */
   hasTurnDrawnOutput: boolean;
   isClosed: boolean;

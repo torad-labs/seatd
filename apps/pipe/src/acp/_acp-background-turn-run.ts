@@ -1,16 +1,25 @@
+import {
+  callIdOf,
+  checkCards,
+  checkQuiescence,
+  FIRST_CALL,
+  FIRST_OUTPUT,
+  outputOf,
+  type Play,
+  turnResults,
+} from "./_acp-background-turn-checks.ts";
 import { type CallKind, orderOf, type TurnEvent, type TurnScript } from "./_acp-background-turn-model.ts";
+import { replyDrawings, replyShowingsOf, replyTextOf, streamReply } from "./_acp-background-turn-reply.ts";
 import {
   announcement,
   answer,
-  answersTo,
   commandCall,
-  resultsOf,
   scheduleAnnouncement,
   scheduleCall,
   type TranscriptLines,
   written,
 } from "./_acp-background-turn-scene.ts";
-import { cardRequests, closeTurn, openTurn } from "./_acp-background-turn-world.ts";
+import { cardRequests, closeTurn, openTurn, quiet } from "./_acp-background-turn-world.ts";
 import { controlLine, updateEnvelope } from "./_acp-fake.ts";
 import { promptCalls, queueFollowUp, type SteerWorld, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -19,46 +28,26 @@ import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * Plays one order of the background-turn model (`_acp-background-turn-model.ts`) through the real `runAcpSession`, a
- * scripted `agy` and a transcript the translator reads, and says which of the model's invariants it broke:
- * - the turn does not end before `agy` replies;
- * - once `agy` replied, Desktop is told the turn ended, once, whatever calls are still open and whatever ACP says
- *   after the reply, and the person's next message is given to `agy` though `agy` still holds the turn's prompt;
+ * scripted `agy` and a transcript the translator reads, on a manual clock, and says which of the model's invariants
+ * it broke (`_acp-background-turn-checks.ts`):
+ * - the turn does not end before `agy` replies, however long the clock runs;
+ * - once `agy` replied and nothing further arrives, Desktop was told the turn ended, once, within two settle waits,
+ *   whatever calls are still open and whatever ACP said after the reply, the session rests, and no turn of `agy`'s
+ *   own began; and the person's next message is given to `agy` though `agy` still holds the turn's prompt;
  * - every call's card is answered once, so none spins: a foreground call `agy` answered before the turn ended with its
  *   own output, and never with `agy`'s words for a command it sent to the background.
  */
 
-/** Long enough that what ACP says right after the reply is read inside the settle wait. */
-const MODEL_SETTLE_MS = 25;
-/** Long past the settle wait: a turn the translator would end by now has ended. */
-const MODEL_QUIET_MS = 60;
 const TEXT: string = "Looking first.";
-const REPLY = "Started; I will report when it ends.";
-const BACKGROUND_WORDS = "running as a background task";
 const ASK_ID = 5000;
-/** The call of the step a turn of two steps has first, and what it prints. */
-const FIRST_CALL = "call-first";
 const FIRST_COMMAND = "git status --short";
-const FIRST_OUTPUT = "nothing to commit, working tree clean";
 /** What ACP says after the reply as ACP lagging the transcript, read before the settle wait passes. */
 const LAGGING_KINDS: ReadonlySet<TurnEvent["kind"]> = new Set(["announce", "thought"]);
 
-interface Play {
-  readonly world: SteerWorld;
-  readonly lines: TranscriptLines;
-  readonly script: TurnScript;
-  /** ACP lags the transcript past the reply: its reply's text comes after what it still says of before it. */
-  readonly isAcpLagging: boolean;
-  /** The foreground calls `agy` answered over ACP before Desktop was told the turn ended. */
-  readonly answeredInTurn: Set<number>;
-  readonly broken: string[];
-}
-
-const callIdOf = (call: number): string => `call-${call}`;
 /** Long enough that no command a script runs ends on its own while the turn is played. */
 const SLEEP_SECONDS = 400;
 const commandOf = (call: number): string => `sleep ${SLEEP_SECONDS + call}`;
 const promptOf = (call: number): string => `Check part ${call}`;
-const outputOf = (call: number): string => `output of call ${call}`;
 
 function kindOf(play: Play, event: TurnEvent): CallKind {
   if ("call" in event) {
@@ -102,24 +91,26 @@ function stepTextOf(script: TurnScript): string {
   return "";
 }
 
-function turnResults(play: Play): number {
-  return resultsOf(play.world.harness.emitted).length;
-}
-
 async function say(world: SteerWorld, text: string): Promise<void> {
   world.agy.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
   await waitUntil(() => wasDrawn(world, text), `"${text}" drawn`);
 }
 
 async function reply(play: Play): Promise<void> {
-  await Bun.sleep(MODEL_QUIET_MS);
+  await quiet(play.world);
   if (turnResults(play) > 0) {
     play.broken.push("the turn ended before agy replied");
   }
-  if (!play.isAcpLagging) {
-    await say(play.world, REPLY);
+  const text = replyTextOf(play.script);
+  if (!play.isAcpLagging && text.length > 0) {
+    await say(play.world, text);
   }
-  written(play.world, play.lines.reply(REPLY));
+  // A step with no text still thinks: `agy` writes why it waits, so the step stands and is no thrown-away attempt.
+  if (text.length === 0) {
+    written(play.world, play.lines.planCalls([], ""));
+    return;
+  }
+  written(play.world, play.lines.reply(text));
 }
 
 async function announce(play: Play, kind: CallKind, call: number): Promise<void> {
@@ -211,70 +202,59 @@ async function playFirstStep(play: Play): Promise<void> {
   written(world, lines.finish(FIRST_OUTPUT));
 }
 
-function checkCards(play: Play): void {
-  const { emitted } = play.world.harness;
-  if (
-    play.script.hasFirstStep &&
-    !answersTo(emitted, FIRST_CALL).some((text) => text.includes(FIRST_OUTPUT))
-  ) {
-    play.broken.push("the first step's card does not show its own output");
-  }
-  for (const [call, kind] of play.script.calls.entries()) {
-    const answers = answersTo(emitted, callIdOf(call));
-    if (answers.length !== 1) {
-      play.broken.push(`the card of ${callIdOf(call)} was answered ${answers.length} times`);
-    }
-    if (kind === "foreground" && answers.some((text) => text.includes(BACKGROUND_WORDS))) {
-      play.broken.push(`the foreground card of ${callIdOf(call)} took agy's words for a background command`);
-    }
-    if (play.answeredInTurn.has(call) && !answers.some((text) => text.includes(outputOf(call)))) {
-      play.broken.push(`the foreground card of ${callIdOf(call)} does not show its own output`);
-    }
+/**
+ * Every card is answered once, and the person's next message is given to `agy`. The reply's text was shown once,
+ * never when `agy` ended its step in silence, and ACP's copy of it never (`replyShowingsOf`).
+ */
+async function checkNextMessage(play: Play): Promise<void> {
+  const { world, script } = play;
+  checkCards(play);
+  queueFollowUp(world);
+  await expectThat(play, () => promptCalls(world.agy).length === 2, "the next message was not given to agy");
+  await quiet(world);
+  const drawings = replyDrawings(play);
+  if (drawings !== replyShowingsOf(script)) {
+    play.broken.push(`the reply was shown ${drawings} times`);
   }
 }
 
 /** Plays `script`'s order and the person's next message, and says every invariant it broke. */
 async function playTurn(script: TurnScript): Promise<readonly string[]> {
-  const { world, lines } = await openTurn(MODEL_SETTLE_MS);
+  const { world, lines } = await openTurn();
   const order = orderOf(script);
   const replyAt = order.findIndex((event) => event.kind === "reply");
   const afterReply = order.slice(replyAt + 1);
   const lagging = afterReply.filter((late) => LAGGING_KINDS.has(late.kind));
-  const isAcpLagging = lagging.length > 0;
+  // A reply with no text has none of its own to stream after what ACP still says of its step: ACP says that first.
+  const isAcpLagging = lagging.length > 0 && replyTextOf(script).length > 0;
   const play: Play = { world, lines, script, isAcpLagging, answeredInTurn: new Set(), broken: [] };
   try {
     if (script.hasFirstStep) {
       await playFirstStep(play);
     }
-    for (const event of order.slice(0, replyAt + 1)) {
+    for (const event of order.slice(0, replyAt)) {
       await playEvent(play, event);
     }
-    for (const event of lagging) {
+    const beforeReply = lagging.filter(() => !isAcpLagging);
+    const pastReply = lagging.filter(() => isAcpLagging);
+    for (const event of [...beforeReply, ...order.slice(replyAt, replyAt + 1), ...pastReply]) {
       await playEvent(play, event);
     }
     if (isAcpLagging) {
-      world.agy.emit(
-        updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: REPLY } }),
-      );
+      streamReply(play);
     }
     if (script.isEndAwaited) {
-      await expectThat(play, () => turnResults(play) === 1, "the turn did not end at agy's reply");
+      await quiet(world);
+      if (turnResults(play) !== 1) {
+        play.broken.push("the turn did not end at agy's reply");
+      }
     }
     for (const event of afterReply.filter((late) => !LAGGING_KINDS.has(late.kind))) {
       await playEvent(play, event);
     }
-    await expectThat(play, () => turnResults(play) === 1, "the turn did not end at agy's reply");
-    await Bun.sleep(MODEL_QUIET_MS);
-    if (turnResults(play) !== 1) {
-      play.broken.push(`Desktop was told ${turnResults(play)} results for the turn`);
-    }
-    checkCards(play);
-    queueFollowUp(world);
-    await expectThat(
-      play,
-      () => promptCalls(world.agy).length === 2,
-      "the next message was not given to agy",
-    );
+    await quiet(world);
+    checkQuiescence(play);
+    await checkNextMessage(play);
   } finally {
     await closeTurn(world);
   }

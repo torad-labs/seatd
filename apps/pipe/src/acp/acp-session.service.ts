@@ -54,7 +54,7 @@ function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDeli
       const queued = queuedLineOf(state, line);
       if (queued !== undefined && delivery === undefined) {
         const busy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-        closeOpenCardsForHuman(state, queued, busy);
+        closeOpenCardsForHuman(state, queued);
         if (stringField(queued, "priority") === "now" && busy) {
           interruptAcpTurn(state);
         }
@@ -77,6 +77,7 @@ function dispatchInputLine(state: AcpSessionState, rawLine: string, sealInbox: (
   } else if (kind === "control_request") {
     dispatchControlRequest(state, parsed, sealInbox);
   } else if (kind === "user") {
+    state.wakeup?.onHostMessage(parsed);
     admitUser(state, parsed);
   }
 }

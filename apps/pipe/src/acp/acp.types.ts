@@ -1,3 +1,4 @@
+import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { CheckpointStep } from "./acp-compaction.types.ts";
 import type { DeliveryEdges } from "./acp-delivery.types.ts";
 import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
@@ -245,6 +246,11 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly subagentWatch?: SubagentWatchPort | undefined;
   readonly wakeupWatch?: WakeupWatchPort | undefined;
   readonly unsolicitedIdleMs?: number | undefined;
+  /**
+   * The clock a turn's waits run on: the reply's settle wait, the quiet that ends a turn `agy` began over ACP, and the
+   * wait for `agy` to try again. The system's when none is given; tests move a manual one.
+   */
+  readonly turnTimer?: PipeTimer | undefined;
   /** How long (ms) a turn waits for `agy` to try again after it threw an attempt at its reply away. */
   readonly retryWaitMs?: number | undefined;
   /** A second `session/prompt` steers a running one (`agy`); `yieldedIdleMs` is the quiet that means waiting. */
