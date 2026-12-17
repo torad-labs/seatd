@@ -1,0 +1,112 @@
+import { makeSharedFolder } from "./_acp-owned-processes.ts";
+
+/*
+ * The folder a test process builds the packaged launcher into (`_acp-product-build.adapter.ts`): its own, made
+ * exclusively under a name no other process has, so no two runs, of one checkout or of many, ever share or replace one.
+ *
+ * Its removal belongs to a helper that outlives the tests and is tied to the process by a pipe, never by a number: a
+ * `sh` started when this module is evaluated (no test is running then, so Bun does not count it a dangling process
+ * and end it), whose standard input is a pipe from this process. When that pipe closes, however this process ended, a
+ * kill included, the helper removes exactly the folder it was given and exits. It signals nothing, so a number the
+ * system has given to another process is never at risk. It is unreferenced, so it keeps `bun test` from exiting no more
+ * than the pipe does.
+ *
+ * Were the helper itself killed, the folder stays, and the next build of any process of this user removes it: the folder
+ * records its owner's process number and start time, and one whose owner is no longer that process is removed. A folder
+ * whose owner cannot be read is never removed.
+ */
+
+const PREFIX = `seatd-acp-product-build-${process.getuid?.() ?? 0}-`;
+const OWNER_FILE = "owner";
+const OWNER_RECORD = /^(?<pid>\d+) (?<start>.+)$/u;
+const BUILD_FOLDER = `/tmp/${PREFIX}${crypto.randomUUID()}`;
+
+/** Removes `folder` once its standard input closes, and nothing else. */
+function startRemover(folder: string): void {
+  try {
+    const remover = Bun.spawn({
+      cmd: ["sh", "-c", 'cat >/dev/null; rm -rf -- "$1"', "sh", folder],
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "ignore",
+      detached: true,
+    });
+    remover.unref();
+    remover.stdin.unref?.();
+  } catch (error: unknown) {
+    reportError(error);
+  }
+}
+
+startRemover(BUILD_FOLDER);
+
+type Start =
+  | { readonly kind: "at"; readonly value: string }
+  | { readonly kind: "none" }
+  | { readonly kind: "unknown" };
+
+/** When process `pid` started, as the system says; `none` when it says there is no such process. */
+function startOf(pid: number): Start {
+  try {
+    const looked = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], {
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const value = looked.stdout.toString().trim();
+    if (looked.exitCode === 0 && value.length > 0) {
+      return { kind: "at", value };
+    }
+    if (looked.exitCode === 1 && value.length === 0) {
+      return { kind: "none" };
+    }
+  } catch (error: unknown) {
+    reportError(error);
+  }
+  return { kind: "unknown" };
+}
+
+/** Whether the folder's recorded owner is no longer that process. Unreadable, or unsure, is not gone. */
+async function isOwnerGone(folder: string): Promise<boolean> {
+  const file = Bun.file(`${folder}/${OWNER_FILE}`);
+  if (!(await file.exists())) {
+    return false;
+  }
+  let record: string;
+  try {
+    record = await file.text();
+  } catch (error: unknown) {
+    reportError(error);
+    return false;
+  }
+  const owner = OWNER_RECORD.exec(record.trim())?.groups;
+  if (owner?.pid === undefined || owner.start === undefined) {
+    return false;
+  }
+  const now = startOf(Number(owner.pid));
+  return now.kind === "none" || (now.kind === "at" && now.value !== owner.start);
+}
+
+/** Removes the build folders of this user whose owner is gone: what a killed helper left. */
+async function removeLeftovers(): Promise<void> {
+  const found = new Bun.Glob(`${PREFIX}*`).scanSync({ cwd: "/tmp", onlyFiles: false, absolute: true });
+  for (const folder of found) {
+    if (folder !== BUILD_FOLDER && (await isOwnerGone(folder))) {
+      Bun.spawnSync(["rm", "-rf", "--", folder]);
+    }
+  }
+}
+
+/** This process's build folder, made now and exclusively, with its owner recorded. */
+async function claimBuildFolder(): Promise<string> {
+  await removeLeftovers();
+  // A folder of this name is this process's own earlier build, made again after it was lost.
+  Bun.spawnSync(["rm", "-rf", "--", BUILD_FOLDER]);
+  makeSharedFolder(BUILD_FOLDER);
+  const mine = startOf(process.pid);
+  if (mine.kind === "at") {
+    await Bun.write(`${BUILD_FOLDER}/${OWNER_FILE}`, `${process.pid} ${mine.value}`);
+  }
+  return BUILD_FOLDER;
+}
+
+export { claimBuildFolder, PREFIX };
