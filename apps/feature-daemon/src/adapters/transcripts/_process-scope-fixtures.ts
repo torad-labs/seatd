@@ -22,8 +22,6 @@ import type { SeatProcess } from "./transcript-locator.adapter.ts";
 
 /** The form Claude Code records its start in on each platform (default-profiles.json's procStartForms). */
 const CLAUDE_START_FORM = { linux: "start", darwin: "utc-ctime-seconds" } as const;
-/** How often a process killed while it is read is looked at again until the host shows it gone. */
-const GONE_LOOK_MS = 1;
 
 /*
  * Real processes read through the host's own facts, with a seat's scope scripted in a memory containment: the scope is
@@ -45,11 +43,6 @@ interface AlteredFacts extends ProcessFacts {
   readsOf(pid: number): number;
   /** From now on this read of `pid` is unreadable, as a hidden or racing entry is; `fact` refuses its identity too. */
   refuse(pid: number, read: Refusable): void;
-  /**
-   * The next read of `pid`'s descriptors ends it: the table is read, the process is killed, and the read answers once
-   * the host shows no live process under the pid, as a process that exits while its table is read.
-   */
-  endWhenRead(pid: number): void;
 }
 
 interface ScopeFixture {
@@ -70,18 +63,9 @@ function anotherStart<Life extends ProcessIdentity>(fact: Life): Life {
   return { ...fact, start };
 }
 
-/** Kills `pid` and returns once the host shows no live process under it, a zombie or none. */
-function endNow(facts: ProcessFacts, pid: number): void {
-  process.kill(pid, "SIGKILL");
-  while (facts.identity(pid).kind !== "absent") {
-    Bun.sleepSync(GONE_LOOK_MS);
-  }
-}
-
 function alteredFacts(facts: ProcessFacts): AlteredFacts {
   /** For each restarted pid, the count of reads of its fact after which it reads restarted. */
   const restarted = new Map<number, number>();
-  const ending = new Set<number>();
   const reads = new Map<number, number>();
   const readsOf = (pid: number): number => reads.get(pid) ?? 0;
   const refused = new Map<number, Set<Refusable>>();
@@ -111,11 +95,7 @@ function alteredFacts(facts: ProcessFacts): AlteredFacts {
       if (isRefused(pid, "openFiles")) {
         return refusal;
       }
-      const read = facts.openFiles(pid, limit);
-      if (ending.delete(pid)) {
-        endNow(facts, pid);
-      }
-      return read;
+      return facts.openFiles(pid, limit);
     },
     openPaths: (pid: number, limit: number): Read<readonly string[]> => facts.openPaths(pid, limit),
     environment: (pid: number, names: readonly string[]): Read<ReadonlyMap<string, string | undefined>> => {
@@ -133,9 +113,6 @@ function alteredFacts(facts: ProcessFacts): AlteredFacts {
     readsOf,
     refuse: (pid: number, read: Refusable): void => {
       refused.set(pid, new Set([...(refused.get(pid) ?? []), read]));
-    },
-    endWhenRead: (pid: number): void => {
-      ending.add(pid);
     },
   };
 }

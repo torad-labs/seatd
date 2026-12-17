@@ -16,7 +16,7 @@ import { createSessionBindingRepositoryMemory } from "#features/sessions/session
  */
 
 /** Who else runs beside the seat that writes both sessions. */
-type Beside = "rival only" | "stray" | "unreadable stray" | "ending stray" | "hidden outsider";
+type Beside = "rival only" | "stray" | "unreadable stray" | "hidden outsider";
 
 /** Whether the writer seat can bind each of its two sessions, with `beside` running too. */
 interface Bindable {
@@ -62,7 +62,7 @@ async function holdBeside(request: {
   return await holdRollouts([request.held], [], placed(request.rivalScope));
 }
 
-/** What the host refuses or ends of the process beside the seats, by who it is. */
+/** What the host refuses of the process beside the seats, by who it is. */
 function alterBeside(
   facts: ReturnType<typeof alterableFacts>,
   besides: { readonly beside: Beside; readonly pid: number | undefined },
@@ -76,9 +76,6 @@ function alterBeside(
   }
   if (beside === "unreadable stray") {
     facts.refuse(pid, "openFiles");
-  }
-  if (beside === "ending stray") {
-    facts.endWhenRead(pid);
   }
 }
 

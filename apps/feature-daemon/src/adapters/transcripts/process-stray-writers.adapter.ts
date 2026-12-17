@@ -50,10 +50,7 @@ function straysOf(
     .map(([pid]) => pid);
 }
 
-/**
- * One stray's writable regular files, or undefined when it could not be read or changed. None when it has ended, at
- * any read of it: a process the host has no live one under the pid of holds nothing, whatever its table showed.
- */
+/** One stray's writable regular files, none when it has ended, or undefined when it could not be read or changed. */
 function filesOfStray(
   facts: ProcessFacts,
   request: { readonly pid: number; readonly limit: number },
@@ -62,7 +59,7 @@ function filesOfStray(
   const before = facts.identity(pid);
   const table = facts.openFiles(pid, request.limit);
   const after = facts.identity(pid);
-  if (before.kind === "absent" || table.kind === "absent" || after.kind === "absent") {
+  if (before.kind === "absent" || table.kind === "absent") {
     return { files: [], descriptors: 0 };
   }
   if (
