@@ -35,7 +35,7 @@ function killAnswer(target: number, signal: string | 0): KillAnswer {
 
 /** Presence and signals over kill(2) and the host's facts, which name each life of a pid by its start. */
 export function createProcessSignals(deps: {
-  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup">;
+  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup" | "exited">;
 }): ProcessSignals {
   return processSignalsOver({ kill: killAnswer, facts: deps.facts });
 }

@@ -6,8 +6,8 @@ import { parseProcessStart } from "./process-start.ts";
 /*
  * What every ProcessSignals answers for the same situation, stated once and run against the running kernel
  * (posix/process-signals.adapter.integration.test.ts) and the memory host (process-signals.memory.test.ts): a life is
- * alive only while that very life runs; a zombie, which the system still has and the table shows no live row of, is
- * never alive and never gone; a process this user may not signal is refused after it is found; and a group is reached
+ * alive only while that very life runs; a zombie of it, which the system still has and the table shows exited, is
+ * gone, as that life has ended, though by its pid alone it is never gone; a process this user may not signal is refused after it is found; and a group is reached
  * through any live member, whatever became of the process that led it and whoever that member runs as, and is gone only
  * when none is left.
  */
@@ -112,13 +112,13 @@ function lifeTests(makeWorld: () => SignalWorld): void {
       expect(await child.hasEnded(UNTOUCHED_MS)).toBe(false);
     }));
 
-  test("a zombie is never alive and never gone: the system has it and the table shows no live row", () =>
+  test("a zombie of the life asked about is gone, its life over, and sent nothing; by its pid alone never gone", () =>
     inWorld(makeWorld, async (world: SignalWorld) => {
       const life = await world.zombie();
       expect(world.signals.lifeOf(life.pid).kind).toBe("unreadable");
-      expect(world.signals.presenceOf(life)).toBe("unknown");
+      expect(world.signals.presenceOf(life)).toBe("gone");
       expect(world.signals.presenceOf({ pid: life.pid })).toBe("unknown");
-      expect(world.signals.signal(life, "SIGTERM")).toBe("unknown");
+      expect(world.signals.signal(life, "SIGTERM")).toBe("gone");
     }));
 
   test("a process of another user's is alive by its start and refuses the signal, and has no life to act on", () =>
