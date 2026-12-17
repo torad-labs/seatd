@@ -1,5 +1,6 @@
-import { type PromptEnding, resultOf, type TraceEvent } from "./_acp-model-trace.ts";
+import { answeredIdOf, type PromptEnding, resultOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * What Desktop's Stop owes the turn it came in, read from a run's trace for the stop ledger
@@ -11,6 +12,9 @@ import type { Invariant, Violation } from "./_acp-session-invariants.ts";
  *   judge. A stopped result tells Desktop the turn's messages `agy` was lost holding were stopped, steered ones too;
  * - each message steered into the turn before the Stop that `agy` refused is the person's, shown inside the turn: it
  *   gets one result of its own saying it was stopped and is never given to `agy` again, wherever its refusal came.
+ * Send now answered `applied` while a turn is open stops that turn too, to run its message next: when `agy` was lost
+ * holding the turn's last prompt, a result saying stopped tells Desktop of the messages it was lost holding, as a
+ * Stop's does. A steer `agy` refused in that turn is not stopped by it, and is given again.
  */
 
 const TURN_STOP: Invariant =
@@ -29,6 +33,9 @@ interface TurnStops {
   /** Steered messages `agy` refused in a turn a Stop ended, each owed a stopped answer of its own. */
   readonly owedSteers: Set<string>;
   readonly stopped: Set<string>;
+  /** The ids of Desktop's Send now requests, and the openers of the turns one answered `applied` stopped. */
+  readonly sendNows: Set<string>;
+  readonly stoppedForNow: Set<string>;
 }
 
 function createTurnStops(stopped: Set<string>): TurnStops {
@@ -41,6 +48,8 @@ function createTurnStops(stopped: Set<string>): TurnStops {
     endings: new Map(),
     owedSteers: new Set(),
     stopped,
+    sendNows: new Set(),
+    stoppedForNow: new Set(),
   };
 }
 
@@ -85,10 +94,7 @@ function onResult(turns: TurnStops, event: TraceEvent, opener: string): void {
     return;
   }
   if (result.isStopped && !result.isError) {
-    const isLost = (message: string): boolean => endingOf(turns, turns.lastPrompt.get(message)) === "ended";
-    for (const message of [opener, ...[...(turns.members.get(opener) ?? [])].filter(isLost)]) {
-      turns.stopped.add(message);
-    }
+    tellLost(turns, opener);
     return;
   }
   turns.found.push({
@@ -98,7 +104,38 @@ function onResult(turns: TurnStops, event: TraceEvent, opener: string): void {
   });
 }
 
+/** The messages of `opener`'s turn `agy` was lost holding, told stopped by a result saying so. */
+function tellLost(turns: TurnStops, opener: string): void {
+  const isLost = (message: string): boolean => endingOf(turns, turns.lastPrompt.get(message)) === "ended";
+  for (const message of [opener, ...[...(turns.members.get(opener) ?? [])].filter(isLost)]) {
+    turns.stopped.add(message);
+  }
+}
+
+/** Send now stopping the open turn, and that turn's result, which says stopped when `agy` was lost holding it. */
+function noteSendNow(turns: TurnStops, event: TraceEvent, opener: string | undefined): void {
+  if (event.kind === "control" && event.request.subtype === "update_queued_message") {
+    turns.sendNows.add(event.id);
+  }
+  if (event.kind !== "frame" || opener === undefined) {
+    return;
+  }
+  const outcome = stringField(recordField(recordField(event.line, "response"), "response"), "outcome");
+  if (turns.sendNows.has(answeredIdOf(event.line) ?? "") && outcome === "applied") {
+    turns.stoppedForNow.add(opener);
+  }
+  const result = resultOf(event.line);
+  if (result?.uuid !== opener || !turns.stoppedForNow.delete(opener)) {
+    return;
+  }
+  const isLost = endingOf(turns, turns.lastOfTurn.get(opener)) === "ended";
+  if (isLost && result.isStopped && !result.isError) {
+    tellLost(turns, opener);
+  }
+}
+
 function noteTurnStop(turns: TurnStops, event: TraceEvent, opener: string | undefined): void {
+  noteSendNow(turns, event, opener);
   if (event.kind === "prompt") {
     onPrompt(turns, event, opener);
   } else if (event.kind === "prompt_end") {

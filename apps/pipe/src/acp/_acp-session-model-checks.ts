@@ -4,6 +4,7 @@ import { answeredIdOf, frameKeyOf, framesOf, type Trace } from "./_acp-model-tra
 import { configViolations } from "./_acp-session-config-checks.ts";
 import { flowViolations } from "./_acp-session-flow-checks.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
+import { joinViolations } from "./_acp-session-join-checks.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -176,6 +177,7 @@ function violationsOf(trace: Trace, options: { readonly isEnd: boolean }): reado
     ...frameViolations(trace),
     ...settleViolations(trace, options.isEnd),
     ...flowViolations(trace, options),
+    ...joinViolations(trace),
     ...configViolations(trace),
   ];
 }

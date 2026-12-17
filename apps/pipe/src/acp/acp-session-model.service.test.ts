@@ -3,7 +3,7 @@ import fc from "fast-check";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
-import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
+import { REGRESSIONS, SEND_NOW_REGRESSIONS } from "./_acp-session-model-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
@@ -128,6 +128,13 @@ test.each(REGRESSIONS.map((regression) => [regression.name, regression] as const
     // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
     const { violations } = await runModel(regression.ops, regression.flags);
     expect(violations.map(nameOf)).toEqual([]);
+  },
+);
+
+test.each(SEND_NOW_REGRESSIONS.map((regression) => [regression.name, regression] as const))(
+  "%s: the sequence that showed it breaks no invariant but the Send now it excuses",
+  async (_name, regression) => {
+    expect(unexcused(await runModel(regression.ops, regression.flags))).toEqual([]);
   },
 );
 

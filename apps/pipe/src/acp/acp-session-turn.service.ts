@@ -227,13 +227,23 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
   forgetStop(state, entry);
 }
 
-function enqueuePriorityNow(state: AcpSessionState, entry: QueuedUserAction, isBusy: boolean): void {
-  const barrier = sendNowBarrierOf(state);
+/**
+ * Queues `entry` as a message sent at priority "now" at `sentAt` in the queue (its end for a line just sent, its
+ * place for one Send now moves): ahead of the messages waiting before it, never past a barrier among them
+ * (`sendNowBarrierOf`), and never behind anything queued after it.
+ */
+function enqueuePriorityNow(
+  state: AcpSessionState,
+  entry: QueuedUserAction,
+  options: { readonly isBusy: boolean; readonly sentAt?: number },
+): void {
+  const { isBusy, sentAt = state.queuedActions.length } = options;
+  const barrier = sendNowBarrierOf(state, sentAt);
   let at = barrier + 1;
   if (!isBusy && barrier < 0) {
     at = state.queuedActions.findIndex((action) => action.kind === "user");
-    if (at < 0) {
-      at = state.queuedActions.length;
+    if (at < 0 || at > sentAt) {
+      at = sentAt;
     }
   }
   state.queuedActions.splice(at, 0, entry);
@@ -251,7 +261,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
-    enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, isBusy);
+    enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, { isBusy });
     state.kickActions();
     return;
   }
@@ -278,4 +288,4 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   state.kickActions();
 }
 
-export { enqueueUserLine, runUserTurn };
+export { enqueuePriorityNow, enqueueUserLine, runUserTurn };
