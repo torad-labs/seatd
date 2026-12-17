@@ -1,7 +1,7 @@
 import type { ProcessIdentity, Read } from "../process-facts.port.ts";
 import type { ProcessStart } from "../process-start.ts";
 import { viewOf } from "./proc-info.ts";
-import { STATUS_ZOMBIE, startFrom, terminalDeviceOf } from "./proc-values.ts";
+import { isEnded, startFrom, terminalDeviceOf } from "./proc-values.ts";
 
 /*
  * The layout of `struct kinfo_proc` (sys/sysctl.h), which `sysctl {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid}` fills
@@ -21,12 +21,15 @@ const KINFO_PROC_BYTES = 648;
 /** `kp_proc.p_un.__p_starttime`, a `timeval`: `tv_sec` (64 bits) at 0, `tv_usec` (32 bits) at 8. */
 const START_SECONDS = 0;
 const START_MICROS = 8;
-/** `kp_proc.p_stat`, one byte, and `kp_proc.p_pid`. */
+/** `kp_proc.p_flag`, `kp_proc.p_stat`, one byte, and `kp_proc.p_pid`. */
+const FLAGS = 32;
 const STATUS = 36;
 const PID = 40;
 /** `kp_eproc.e_ppid` and `kp_eproc.e_tdev`, from the structure's start. */
 const PARENT = 560;
 const DEVICE = 572;
+/** `P_WEXIT` (sys/proc.h), which the kernel sets in the `p_flag` it gives of a process whose exit has begun. */
+const EXIT_BEGUN = 0x20_00;
 
 /** What the reading process knows of itself, which its own `kinfo_proc` must agree with. */
 interface OwnIdentity {
@@ -43,7 +46,7 @@ function kinfoMib(pid: number): readonly number[] {
 
 /**
  * The identity a `kinfo_proc` of `pid` says. The kernel answers a pid no process has with no bytes and no error, so
- * an empty answer is absent, as a zombie is.
+ * an empty answer is absent, as a zombie is, and as a process whose exit has begun is (`isEnded`).
  */
 function identityIn(
   pid: number,
@@ -56,7 +59,7 @@ function identityIn(
     return { kind: "unreadable", reason: `kinfo_proc is ${read.length} bytes, not ${KINFO_PROC_BYTES}` };
   }
   const view = viewOf(read.bytes);
-  if (view.getUint8(STATUS) === STATUS_ZOMBIE) {
+  if (isEnded({ status: view.getUint8(STATUS), flags: view.getUint32(FLAGS, true), exitBegun: EXIT_BEGUN })) {
     return { kind: "absent" };
   }
   const start = startFrom({

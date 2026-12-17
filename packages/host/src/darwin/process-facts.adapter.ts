@@ -65,7 +65,10 @@ interface Buffers {
   readonly usage: Uint8Array;
 }
 
-/** One `proc_taskallinfo` of `pid`. A zombie has no task, so its read fails with ESRCH and it is absent. */
+/**
+ * One `proc_taskallinfo` of `pid`. A process whose exit has begun loses its task, and from then on, a zombie too, its
+ * read fails with ESRCH and it is absent; one read in the moment before is absent by its mark (`isEnded`).
+ */
 function taskOf(pid: number, into: Uint8Array): Read<TaskAllInfo> {
   const read = procPidInfo({ pid, flavor: PROC_PIDTASKALLINFO }, into);
   if (!read.ok) {
@@ -161,7 +164,8 @@ function livePidsListed(request: ListPidsRequest, buffers: Buffers): Read<readon
 
 /**
  * Every live process in group `pgid`, of any user: the kernel's own filter of every process by its group, each then
- * read from its `kinfo_proc`, which another user's process gives too, so that a zombie the list names is left out.
+ * read from its `kinfo_proc`, which another user's process gives too, so that a zombie the list names is left out,
+ * and so is one whose exit has begun, which `fact` already finds absent.
  */
 function groupMembersOf(pgid: number, buffers: Buffers): Read<readonly number[]> {
   const pids = pidsListed({ type: PROC_PGRP_ONLY, typeinfo: pgid }, buffers);

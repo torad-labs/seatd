@@ -12,7 +12,10 @@ export type Read<Value> =
   | { readonly kind: "absent" }
   | { readonly kind: "unreadable"; readonly reason: string };
 
-/** `blocked` is a wait no signal interrupts, usually disk. A dead or zombie process is `absent`, not a state. */
+/**
+ * `blocked` is a wait no signal interrupts, usually disk. A dead or zombie process is `absent`, not a state, and so is
+ * one whose exit the host shows has begun: every read of a process says the same of it once one has found it ended.
+ */
 export type RunState = "running" | "sleeping" | "blocked" | "stopped";
 
 /**

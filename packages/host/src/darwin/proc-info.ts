@@ -1,7 +1,7 @@
 import type { ProcessFact, ProcessUse, Read, RunState } from "../process-facts.port.ts";
 import type { ProcessStart } from "../process-start.ts";
 import type { Timebase } from "./libsystem.ts";
-import { STATUS_ZOMBIE, startFrom, terminalDeviceOf } from "./proc-values.ts";
+import { isEnded, startFrom, terminalDeviceOf } from "./proc-values.ts";
 
 /*
  * The layout of libproc's structures on macOS, in one file (.dev/plans/macos-support, milestone 09): the flavors seatd
@@ -24,6 +24,7 @@ const PROC_PPID_ONLY = 6;
 
 /** `struct proc_taskallinfo`: a `proc_bsdinfo` of 136 bytes, then a `proc_taskinfo` of 96. */
 const TASKALLINFO_BYTES = 232;
+const BSD_FLAGS = 0;
 const BSD_STATUS = 4;
 const BSD_PID = 12;
 const BSD_PPID = 16;
@@ -69,6 +70,8 @@ const PATH_BYTES = 1024;
 
 /** `pbi_status` (sys/proc.h) of a stopped process. */
 const STATUS_STOPPED = 4;
+/** `PROC_FLAG_INEXIT` (sys/proc_info.h), which libproc sets in `pbi_flags` of a process whose exit has begun. */
+const PROC_FLAG_INEXIT = 4;
 /**
  * `fi_openflags`' write bit, FWRITE (2), as a place value; and `vst_mode`'s file type, the bits S_IFMT (0o170000)
  * holds, read as the mode's quotient by 0o10000, which is 0o10 for S_IFREG.
@@ -87,6 +90,8 @@ interface TaskAllInfo {
   readonly pid: number;
   readonly parent: number;
   readonly status: number;
+  /** `pbi_flags`, read unsigned. */
+  readonly flags: number;
   readonly group: number;
   /** `e_tdev` as the kernel gives it, NO_DEVICE when it has no terminal. */
   readonly device: number;
@@ -143,6 +148,7 @@ function taskAllInfoOf(bytes: Uint8Array): TaskAllInfo {
     pid: view.getInt32(BSD_PID, true),
     parent: view.getInt32(BSD_PPID, true),
     status: view.getUint32(BSD_STATUS, true),
+    flags: view.getUint32(BSD_FLAGS, true),
     group: view.getInt32(BSD_PGID, true),
     device: view.getUint32(BSD_TDEV, true),
     foregroundGroup: view.getInt32(BSD_TPGID, true),
@@ -188,7 +194,7 @@ function startOf(task: TaskAllInfo): ProcessStart | undefined {
  * clock's units (measured on Apple silicon: 125/3 ns each), turned into the contract's 10 ms.
  */
 function factOf(task: TaskAllInfo, timebase: Timebase): Read<ProcessFact> {
-  if (task.status === STATUS_ZOMBIE) {
+  if (isEnded({ status: task.status, flags: task.flags, exitBegun: PROC_FLAG_INEXIT })) {
     return { kind: "absent" };
   }
   const start = startOf(task);
