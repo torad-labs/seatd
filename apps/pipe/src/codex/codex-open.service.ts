@@ -16,7 +16,8 @@ import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
-import { drainCodexIncoming, forwardSdkToDesktop } from "./codex-events.service.ts";
+import { forwardSdkToDesktop } from "./codex-events.service.ts";
+import { drainCodexIncoming } from "./codex-incoming.service.ts";
 import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
 import { approvalPolicyOf, type CodexSandboxMode, sandboxModeOf } from "./codex-permission.policy.ts";
 import {

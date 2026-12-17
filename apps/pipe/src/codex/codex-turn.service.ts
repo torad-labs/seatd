@@ -12,6 +12,8 @@ import {
 } from "./codex-permission.policy.ts";
 import { upstreamCodexModelOf } from "./codex-protocol.policy.ts";
 import { interruptCodexTurn } from "./codex-session-controls.service.ts";
+import { beginTurnReports, nameStartedTurn } from "./codex-turn-completion.service.ts";
+import { turnEndOf } from "./codex-turn-outcomes.policy.ts";
 import { contextTokensOf } from "./codex-usage.policy.ts";
 
 /*
@@ -77,6 +79,7 @@ async function runTurnOnCodex(
   }
   const done = Promise.withResolvers<TurnOutcome>();
   state.activeTurnDone = done;
+  beginTurnReports(state);
   state.isTurnRunning = true;
   try {
     live.drawer.beginTurn({ model: options.turnModel, isSilent: options.isSilent });
@@ -103,7 +106,7 @@ async function runTurnOnCodex(
     }
     live.sandbox = sandbox;
     if (state.activeTurnDone === done) {
-      state.activeTurnId = stringField(recordField(started.result, "turn"), "id");
+      nameStartedTurn(state, stringField(recordField(started.result, "turn"), "id"));
       if (state.isInterruptAsked) {
         interruptCodexTurn(state);
       }
@@ -146,15 +149,16 @@ async function deliverPendingHandoff(state: CodexState, live: LiveCodex): Promis
       window: state.contextWindow,
     });
   } finally {
-    if (outcome?.status !== "completed" || outcome.error !== undefined) {
+    if (outcome === undefined || !turnEndOf(outcome).isSuccess) {
       state.pendingHandoff = handoff;
     }
   }
-  if (outcome.status === "completed" && outcome.error === undefined) {
+  const end = turnEndOf(outcome);
+  if (end.isSuccess) {
     return { isDelivered: true, error: undefined };
   }
-  let error = outcome.error ?? "codex handoff failed";
-  if (outcome.status === "interrupted" && outcome.error === undefined) {
+  let error = end.error ?? "codex handoff failed";
+  if (end.stopReason === "cancelled" && end.error === undefined) {
     error = "codex handoff interrupted";
   }
   return { isDelivered: false, error };
@@ -172,13 +176,10 @@ async function executeUserTurn(state: CodexState, live: LiveCodex, message: Json
     });
     dropApprovals(state);
     const durationMs = Math.max(0, state.deps.now() - startedAt);
-    let stopReason = "end_turn";
-    if (outcome.status === "interrupted") {
-      stopReason = "cancelled";
-    }
+    const end = turnEndOf(outcome);
     live.drawer.endTurn({
-      stopReason,
-      error: outcome.error,
+      stopReason: end.stopReason,
+      error: end.error,
       durationMs,
       usage: state.lastUsage,
       contextTokens: contextTokensOf(state.lastUsage),

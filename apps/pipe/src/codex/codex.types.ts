@@ -67,6 +67,12 @@ interface TurnOutcome {
   readonly error: string | undefined;
 }
 
+/** What Codex said of turns the session has not named yet: completions by turn id, and error notices' reasons. */
+interface TurnReports {
+  readonly early: Map<string, TurnOutcome>;
+  readonly errors: Map<string, string>;
+}
+
 interface LiveCodex {
   readonly connection: AcpConnection;
   readonly threadId: string;
@@ -114,6 +120,7 @@ interface CodexState {
   activeTurnId: string | undefined;
   isInterruptAsked: boolean;
   activeTurnDone: PromiseWithResolvers<TurnOutcome> | undefined;
+  turnReports?: TurnReports | undefined;
   lastUsage: TurnUsage;
   /** What the thread held before Codex last reported it shrank, until that compaction is written. */
   preCompactionTokens: number | undefined;

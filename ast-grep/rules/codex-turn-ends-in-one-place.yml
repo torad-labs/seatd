@@ -1,0 +1,23 @@
+id: codex-turn-ends-in-one-place
+language: TypeScript
+severity: error
+message: A Codex turn is named and ended only in codex-turn-completion.service.ts.
+note: >-
+  A completion Codex sent for another turn, or for none, ended the person's running turn, because any handler could
+  resolve the running turn and the turn's id was known only after `turn/start` was answered. Naming the running turn
+  (`activeTurnId`) and ending it (`activeTurnDone.resolve`) now happen in codex-turn-completion.service.ts alone,
+  which ends a turn only on the completion that names it, decides the window before `turn/start` is answered, and
+  ends nothing on a completion that names no turn. Clearing them (`= undefined`) when a turn's own code finishes is
+  not ending a turn and is allowed anywhere. Tests and test helpers are not held to it.
+files: ["apps/pipe/src/codex/**/*.ts"]
+ignores:
+  - "apps/pipe/src/codex/**/*.test.ts"
+  - "apps/pipe/src/codex/**/_*.ts"
+  - "apps/pipe/src/codex/codex-turn-completion.service.ts"
+rule:
+  any:
+    - pattern: $STATE.activeTurnDone?.resolve($$$ARGS)
+    - pattern: $STATE.activeTurnDone.resolve($$$ARGS)
+    - all:
+        - pattern: $STATE.activeTurnId = $VALUE
+        - not: { pattern: $STATE.activeTurnId = undefined }
