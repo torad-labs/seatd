@@ -6,18 +6,22 @@ import type { ProcessFacts, Read } from "./process-facts.port.ts";
 
 /*
  * A process read through this platform's ProcessFacts while it ends by itself, as a command does in the moment a stop
- * reaches it: its fact, its identity, its children, and whether its group, its user's processes and its terminal's
- * list it, read in turn, each order in its turn, until every read has found it ended or no list holds it. Once one
- * read has found it ended, no read finds it live again and no list holds it, and none fails to say: a process in its
- * last moment has a definite answer, which a stop gives the person who pressed it. A list that no longer holds it says
- * nothing of its end: a session's leader leaves its terminal as it exits, and is not ended for that. A parent's list of
- * its children is not among the reads: it names a child until the child is reaped, which is the parent's to do.
+ * reaches it, read in turn, each order in its turn, until the child's own handle reports its exit. Once one read has
+ * found it ended, no read finds it live again and no list holds it, and none fails to say; once its exit is reported,
+ * every read finds it ended or does not hold it. A process in its last moment has a definite answer, which a stop gives
+ * the person who pressed it. The reading ends at the first read that contradicts an earlier one.
  *
- * On Linux every read is of the process's stat line, where it is running until it is a zombie. On macOS the fact is
- * libproc's and the identity and the group are sysctl's `kinfo_proc`, and the kernel takes the task away, so libproc
- * fails with ESRCH, a while before it makes the process a zombie. The reads are made in one turn of the event loop, so
- * the runtime reaps nothing while they are made, and the process is read through its whole exit up to the zombie the
- * system keeps until it is reaped.
+ * What is read is what the port promises of each platform (`process-facts.port.ts`). On macOS, its fact, identity and
+ * children, and whether its group, its user's processes and its terminal's list it: the fact and the lists are
+ * libproc's and the identity and the group sysctl's `kinfo_proc`, and the kernel takes the task away, so libproc fails
+ * with ESRCH, a while before it makes the process a zombie. On Linux, its fact, identity and group, each of its stat
+ * line, where it is running until it is a zombie; Linux's other lists name an exited process until it is reaped, and
+ * say nothing of its own life there. A list that no longer holds it says nothing of its end either: a session's leader
+ * leaves its terminal as it exits, and is not ended for that.
+ *
+ * Each round of reads is made in one turn of the event loop, and the turn is then given back, so that the end of the
+ * reading is the exit's own report and no clock: the kernel's exit goes on between the rounds whatever the test does,
+ * and the runtime reaps the process, and reports its exit, only once the system has made it a zombie.
  */
 
 const factsOfThisPlatform: () => ProcessFacts = ofThisPlatform<() => ProcessFacts>({
@@ -28,8 +32,6 @@ const facts = factsOfThisPlatform();
 
 /** Exits read: enough that a Mac's reads, before both said one thing, disagreed in most runs of this test. */
 const EXITS = 160;
-/** The longest one stage of a child is read for: far past the few milliseconds a shell takes to start or to end. */
-const READ_FOR_MS = 2000;
 /** Spins until it is sent the signal the test ends it with, then ends by itself: its exit begins when the test says. */
 const ENDS_ON_ITS_SIGNAL = "trap 'exit 0' USR1; while :; do :; done";
 const COLUMNS = 80;
@@ -65,15 +67,27 @@ function listSaid(list: Read<readonly number[]>, pid: number): Exclude<Said, "en
   return "unlisted";
 }
 
-/** Each read, named, of the watched process. */
-const READS: readonly (readonly [string, (watched: Watched) => Said])[] = [
+/** One read, named, of the watched process. */
+type NamedRead = readonly [string, (watched: Watched) => Said];
+
+/** What every platform promises of a process through its exit. */
+const PROCESS_READS: readonly NamedRead[] = [
   ["fact", ({ pid }: Watched): Said => saidOf(facts.fact(pid))],
   ["identity", ({ pid }: Watched): Said => saidOf(facts.identity(pid))],
-  ["children", ({ pid }: Watched): Said => saidOf(facts.children(pid))],
   ["group", ({ pid }: Watched): Said => listSaid(facts.inGroup(pid), pid)],
+];
+
+/** What macOS promises besides: its children, and the lists of live processes. */
+const DARWIN_READS: readonly NamedRead[] = [
+  ["children", ({ pid }: Watched): Said => saidOf(facts.children(pid))],
   ["user's processes", ({ pid }: Watched): Said => listSaid(facts.ofUser(), pid)],
   ["terminal's processes", ({ pid, device }: Watched): Said => listSaid(facts.onTerminal(device), pid)],
 ];
+
+const READS: readonly NamedRead[] = ofThisPlatform<readonly NamedRead[]>({
+  linux: PROCESS_READS,
+  darwin: [...PROCESS_READS, ...DARWIN_READS],
+});
 
 /** The reads in the order of `turn`: each read comes first in its turn. */
 function inTurn(turn: number): typeof READS {
@@ -81,80 +95,106 @@ function inTurn(turn: number): typeof READS {
   return [...READS.slice(first), ...READS.slice(0, first)];
 }
 
-/** Reads `pid` until every read finds it live on the terminal it was started on; that terminal's device. */
-function untilLive(pid: number): Watched {
-  const until = performance.now() + READ_FOR_MS;
+/** A child of the test's, and whether its own handle has reported its exit yet. */
+interface Released {
+  readonly child: Bun.Subprocess;
+  isExited: boolean;
+}
+
+/** Gives the turn back to the event loop, so that what is due, the child's exit among it, is handled. */
+function nextTurn(): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setImmediate(resolve);
+  return promise;
+}
+
+/** The watched process once every read finds it live on the terminal it was started on. */
+function liveNow(pid: number): Watched | undefined {
+  const identity = facts.identity(pid);
+  if (identity.kind !== "known" || identity.value.terminal === 0) {
+    return undefined;
+  }
+  const watched = { pid, device: identity.value.terminal };
+  if (!READS.every(([, read]) => read(watched) === "live")) {
+    return undefined;
+  }
+  return watched;
+}
+
+/** Reads the child until every read finds it live: it runs, on its terminal, leading its group. */
+async function untilLive(released: Released): Promise<Watched> {
   for (;;) {
-    const identity = facts.identity(pid);
-    if (identity.kind === "known" && identity.value.terminal !== 0) {
-      const watched = { pid, device: identity.value.terminal };
-      if (READS.every(([, read]) => read(watched) === "live")) {
-        return watched;
-      }
+    const watched = liveNow(released.child.pid);
+    if (watched !== undefined) {
+      return watched;
     }
-    if (performance.now() > until) {
-      throw new Error(`process ${pid} was not read live by every read in ${READ_FOR_MS} ms`);
+    if (released.isExited) {
+      throw new Error(`process ${released.child.pid} ended before every read found it live`);
     }
+    await nextTurn();
   }
 }
 
-/** What the reads have said so far: the reads that found the process ended, or ended or not listed, and contradictions. */
-interface Reading {
-  readonly contradictions: string[];
-  readonly ended: Set<string>;
-  readonly over: Set<string>;
-}
-
-/** Notes what the read `name` said, against what the reads before it said. */
-function note(reading: Reading, name: string, said: Said): void {
-  if (said === "unsaid" || (said === "live" && reading.ended.size > 0)) {
-    reading.contradictions.push(
-      `${name} said ${said} once ${[...reading.ended].join(" and ")} had said ended`,
-    );
+/** What the read `name` said against the reads that found the process ended before it, when it contradicts them. */
+function contradictionOf(ended: Set<string>, name: string, said: Said): string | undefined {
+  if (said === "unsaid" || (said === "live" && ended.size > 0)) {
+    return `${name} said ${said} once ${[...ended].join(" and ")} had said ended`;
   }
   if (said === "ended") {
-    reading.ended.add(name);
+    ended.add(name);
   }
-  if (said === "ended" || said === "unlisted") {
-    reading.over.add(name);
-  }
+  return undefined;
 }
 
 /**
- * Reads the process in turn until every read has found it ended or no longer holds it; each read against an earlier
- * one, as it was read.
+ * Reads the process in turn, each read against an earlier one as it was read, until one contradicts them or the
+ * child's own handle reports its exit, however long that takes; then every read once more, each of which must find it
+ * ended or not hold it. The first contradiction, or nothing.
  */
-function contradictionsReading(watched: Watched): readonly string[] {
-  const reading: Reading = { contradictions: [], ended: new Set(), over: new Set() };
-  const until = performance.now() + READ_FOR_MS;
-  for (let turn = 0; reading.over.size < READS.length && performance.now() < until; turn += 1) {
+async function contradictionReading(watched: Watched, released: Released): Promise<string | undefined> {
+  const ended = new Set<string>();
+  for (let turn = 0; !released.isExited; turn += 1) {
     for (const [name, read] of inTurn(turn)) {
-      note(reading, name, read(watched));
+      const contradiction = contradictionOf(ended, name, read(watched));
+      if (contradiction !== undefined) {
+        return contradiction;
+      }
+    }
+    await nextTurn();
+  }
+  for (const [name, read] of READS) {
+    const said = read(watched);
+    if (said === "live" || said === "unsaid") {
+      return `${name} said ${said} once the child's exit was reported`;
     }
   }
-  if (reading.over.size < READS.length) {
-    reading.contradictions.push(`only ${[...reading.over].join(" and ")} found it over in ${READ_FOR_MS} ms`);
-  }
-  return reading.contradictions;
+  return undefined;
 }
 
 test("a process ending by itself is never read live, nor held by a list, once a read has found it ended", async () => {
-  const contradictions: string[] = [];
-  for (let exit = 0; exit < EXITS; exit += 1) {
+  let contradiction: string | undefined;
+  for (let exit = 0; exit < EXITS && contradiction === undefined; exit += 1) {
     // On a terminal of its own, which makes it the leader of a session and of a group of its own.
     const child = Bun.spawn(["bash", "-c", ENDS_ON_ITS_SIGNAL], {
       terminal: { cols: COLUMNS, rows: ROWS, data: (): void => undefined },
     });
+    const released: Released = { child, isExited: false };
+    const exited = child.exited.then((): void => {
+      released.isExited = true;
+    });
     try {
-      const watched = untilLive(child.pid);
-      // Sent in the turn that reads: the exit is read from its start, with nothing reaped meanwhile.
+      const watched = await untilLive(released);
+      // Sent in the turn that reads: the exit is read from its start.
       child.kill("SIGUSR1");
-      contradictions.push(...contradictionsReading(watched).map((said) => `exit ${exit}: ${said}`));
+      const said = await contradictionReading(watched, released);
+      if (said !== undefined) {
+        contradiction = `exit ${exit}: ${said}`;
+      }
     } finally {
       child.kill("SIGKILL");
-      await child.exited;
+      await exited;
       child.terminal?.close();
     }
   }
-  expect(contradictions).toEqual([]);
+  expect(contradiction).toBeUndefined();
 });

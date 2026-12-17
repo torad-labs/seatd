@@ -31,10 +31,6 @@ const TOO_FEW = 2;
 const WRITE_FLAGS = "02001";
 const READ_FLAGS = "0100000";
 const SELF_STAT = "1 (self) S 0 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n";
-/** The stat line of the process whose children are read, as it runs and as a zombie, which keeps its task folder. */
-function parentStat(state: string): string {
-  return `${PID} (sh) ${state} 1 ${PID} ${PID} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0\n`;
-}
 /** Long enough for a child to block in its first read of its terminal. */
 const SETTLE_MS = 300;
 const COLUMNS = 80;
@@ -81,7 +77,6 @@ function childrenTests(): void {
   test("children are every thread's own, together and sorted; a thread's list that cannot be read is unreadable", async () => {
     const write = (root: string): Promise<unknown> =>
       Promise.all([
-        Bun.write(`${root}/${PID}/stat`, parentStat("S")),
         Bun.write(`${root}/${PID}/task/${PID}/children`, `${THIRD_CHILD} ${FIRST_CHILD}\n`),
         Bun.write(`${root}/${PID}/task/${OTHER_THREAD}/children`, `${SECOND_CHILD}\n`),
       ]);
@@ -93,7 +88,6 @@ function childrenTests(): void {
     });
     const torn = (root: string): Promise<unknown> =>
       Promise.all([
-        Bun.write(`${root}/${PID}/stat`, parentStat("S")),
         Bun.write(`${root}/${PID}/task/${PID}/children`, `${FIRST_CHILD}\n`),
         Bun.write(`${root}/${PID}/task/${OTHER_THREAD}/stat`, ""),
       ]);
@@ -104,19 +98,6 @@ function childrenTests(): void {
       (root) => createLinuxProcessFacts({ procRoot: root }).children(NOBODY),
     );
     expect(gone.kind).toBe("absent");
-  });
-
-  test("a zombie, which keeps its task folder until it is reaped, has no children: it is absent, as its fact is", async () => {
-    const write = (root: string): Promise<unknown> =>
-      Promise.all([
-        Bun.write(`${root}/${PID}/stat`, parentStat("Z")),
-        Bun.write(`${root}/${PID}/task/${PID}/children`, ""),
-      ]);
-    const facts = (root: string): readonly string[] => {
-      const read = createLinuxProcessFacts({ procRoot: root });
-      return [read.fact(PID).kind, read.children(PID).kind];
-    };
-    expect(await withProc(write, facts)).toEqual(["absent", "absent"]);
   });
 }
 

@@ -14,9 +14,9 @@ export type Read<Value> =
 
 /**
  * `blocked` is a wait no signal interrupts, usually disk. A dead or zombie process is `absent`, not a state, and so is
- * one whose exit the host shows has begun. Every read of whether a process lives says the same of it once one has
- * found it ended: its fact, its identity, its children, and the lists of live processes (`onTerminal`, `ofUser`,
- * `inGroup`). A parent's own list of its children names a child until the child is reaped.
+ * one whose exit the host shows has begun. Once one read has found a process ended, the others say the same of it: on
+ * macOS its fact, identity and children, and `onTerminal`, `ofUser` and `inGroup`; on Linux its fact, identity and
+ * `inGroup`. Linux's known gap: a thread-group leader that has exited while other threads run reads as ended.
  */
 export type RunState = "running" | "sleeping" | "blocked" | "stopped";
 

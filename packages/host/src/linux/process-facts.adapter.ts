@@ -59,11 +59,7 @@ function childrenOfTask(task: string): number[] {
   }
 }
 
-/**
- * The direct children of `pid`: each thread's own list (proc(5), task/<tid>/children), together. A zombie keeps its
- * task folder until it is reaped, so the process's own stat line is read after the lists, and a process it says has
- * ended, or that is gone, is absent, as its fact is.
- */
+/** The direct children of `pid`: each thread's own list (proc(5), task/<tid>/children), together. */
 function childrenOf(proc: ProcRoot, pid: number): Read<readonly number[]> {
   const path = `${proc.root}/${pid}/task`;
   let tasks: string[];
@@ -72,16 +68,12 @@ function childrenOf(proc: ProcRoot, pid: number): Read<readonly number[]> {
   } catch (error) {
     return failedRead(error, { proc, path });
   }
-  let children: ReadonlySet<number>;
   try {
-    children = new Set(tasks.flatMap((task) => childrenOfTask(`${path}/${task}`)));
+    const children = new Set(tasks.flatMap((task) => childrenOfTask(`${path}/${task}`)));
+    return { kind: "known", value: [...children].sort((left, right) => left - right) };
   } catch (error) {
     return unreadable(`${path} cannot be read: ${String(error)}`);
   }
-  if (factAt(proc, pid).kind === "absent") {
-    return { kind: "absent" };
-  }
-  return { kind: "known", value: [...children].sort((left, right) => left - right) };
 }
 
 /**
@@ -230,7 +222,7 @@ export function createLinuxProcessFacts(options: { readonly procRoot?: string } 
       if (user === undefined) {
         return unreadable("this runtime names no user it runs as");
       }
-      return listed(proc, (pid) => isOfUser(proc, { pid, user }) && factAt(proc, pid).kind !== "absent");
+      return listed(proc, (pid) => isOfUser(proc, { pid, user }));
     },
     inGroup: (pgid: number): Read<readonly number[]> => groupMembersOf(proc, pgid),
     // Linux's start is clock ticks since boot, as proc(5) writes it, and that is the form Claude Code records; its

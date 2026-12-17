@@ -10,7 +10,7 @@ import {
   launchCall,
   ownGroup,
 } from "./_acp-launch-witness-scene.ts";
-import { endOwned } from "./_acp-owned-processes.ts";
+import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import type { CommandStopResult } from "./acp-session-deps.types.ts";
 
 /*
@@ -28,12 +28,16 @@ const PLAIN = { isScheduleDenied: false };
 const UNTIL_SEEN_MS = 60_000;
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
-/** Long enough for a signal that was sent to have been said by the job. */
-const SETTLE_MS = 300;
 const RACES = 8;
 const SERVE = "echo ready; exec sleep 600";
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
+/**
+ * Says each stop signal it is sent, and goes on until the file `go` is there; then says it is done and ends by itself.
+ * A signal sent before `go` was made is said before `done`: the shell runs its trap as the command it waits on ends,
+ * before it looks for the file again.
+ */
+function countingUntil(go: string): string {
+  return `trap 'echo term' TERM; echo ready; while [ ! -e ${go} ]; do sleep 0.05; done; echo done`;
+}
 const UNREAD: Read<never> = { kind: "unreadable", reason: "the host did not answer for this process" };
 
 /** The host's own process reads, but for the ones given, which the host is taken not to answer. */
@@ -78,32 +82,42 @@ test.each([
 ])(
   "a command whose shell's $read the host does not answer for is answered unverified, sent nothing, and runs on",
   async ({ unread }) => {
-    await inScene(PLAIN, async (scene) => {
-      const child = await launchCall(scene, { callId: "call-unanswered", command: COUNTING });
-      const endGroup = ownGroup(process, child);
-      try {
-        const said = heard(child);
-        await said.until("ready");
-        const stops = stopsUnder({
-          witnessDir: scene.witness.dir,
-          facts: hostReadsBut(unread),
-          observeMs: AT_ONCE_MS,
-        });
-        const { outcome } = await stopNamed(stops, "call-unanswered");
-        await Bun.sleep(SETTLE_MS);
-        const isStillRunning = isProcessRunning(child.pid);
-        endGroup();
-        const signals = (await said.rest()).split("\n").filter((line) => line === "term").length;
-        stops.close();
-        expect({ outcome, isStillRunning, signals }).toEqual({
-          outcome: "unverified",
-          isStillRunning: true,
-          signals: 0,
-        });
-      } finally {
-        endGroup();
-      }
-    });
+    const folder = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-stop-unanswered-${crypto.randomUUID()}`;
+    const endFolder = ownFolder(folder);
+    try {
+      await inScene(PLAIN, async (scene) => {
+        const go = `${folder}/go`;
+        const child = await launchCall(scene, { callId: "call-unanswered", command: countingUntil(go) });
+        const endGroup = ownGroup(process, child);
+        try {
+          const said = heard(child);
+          await said.until("ready");
+          const stops = stopsUnder({
+            witnessDir: scene.witness.dir,
+            facts: hostReadsBut(unread),
+            observeMs: AT_ONCE_MS,
+          });
+          const { outcome } = await stopNamed(stops, "call-unanswered");
+          const isStillRunning = isProcessRunning(child.pid);
+          stops.close();
+          // The job is let end by itself: what it said by then holds every signal sent to it before.
+          await Bun.write(go, "");
+          const lines = (await said.rest()).split("\n");
+          await child.exited;
+          expect({
+            outcome,
+            isStillRunning,
+            signals: lines.filter((line) => line === "term").length,
+            isDone: lines.includes("done"),
+            exitCode: child.exitCode,
+          }).toEqual({ outcome: "unverified", isStillRunning: true, signals: 0, isDone: true, exitCode: 0 });
+        } finally {
+          endGroup();
+        }
+      });
+    } finally {
+      endFolder();
+    }
   },
 );
 

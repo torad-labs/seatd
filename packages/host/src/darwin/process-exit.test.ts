@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { identityIn, KINFO_PROC_BYTES } from "./kinfo-proc.ts";
 import { factOf, TASKALLINFO_BYTES, taskAllInfoOf } from "./proc-info.ts";
+import { taskIn } from "./task-read.ts";
 
 /*
  * What macOS's two structures say of one process at each moment of its own exit, over bytes this test writes at the
@@ -74,8 +75,16 @@ const MOMENTS: readonly (Moment & { readonly label: string; readonly kind: "know
   { label: "a zombie is absent", status: ZOMBIE, isExitBegun: true, kind: "absent" },
 ];
 
-test.each(MOMENTS)("$label, in kinfo_proc and in proc_taskallinfo alike", (moment) => {
-  const identity = identityIn(PID, { bytes: kinfoAt(moment), length: KINFO_PROC_BYTES });
-  const fact = factOf(taskAllInfoOf(taskAt(moment)), APPLE_SILICON);
-  expect({ identity: identity.kind, fact: fact.kind }).toEqual({ identity: moment.kind, fact: moment.kind });
-});
+test.each(MOMENTS)(
+  "$label, in kinfo_proc, in the task every libproc read asks for, and in its fact alike",
+  (moment) => {
+    const identity = identityIn(PID, { bytes: kinfoAt(moment), length: KINFO_PROC_BYTES });
+    const task = taskIn({ bytes: taskAt(moment), length: TASKALLINFO_BYTES });
+    const fact = factOf(taskAllInfoOf(taskAt(moment)), APPLE_SILICON);
+    expect({ identity: identity.kind, task: task.kind, fact: fact.kind }).toEqual({
+      identity: moment.kind,
+      task: moment.kind,
+      fact: moment.kind,
+    });
+  },
+);

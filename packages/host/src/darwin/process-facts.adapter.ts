@@ -21,7 +21,6 @@ import {
 import { descriptorBuffers, openFilesOf, openPathsOf } from "./open-files.ts";
 import {
   factOf,
-  isTaskEnded,
   PROC_PGRP_ONLY,
   PROC_PIDLISTTHREADS,
   PROC_PIDTASKALLINFO,
@@ -33,11 +32,11 @@ import {
   RUSAGE_V4_BYTES,
   TASKALLINFO_BYTES,
   type TaskAllInfo,
-  taskAllInfoOf,
 } from "./proc-info.ts";
 import { environmentIn, MAX_ENVIRONMENT_BYTES } from "./process-args.ts";
 import { failed, unreadable } from "./read-failures.ts";
 import { darwinStartAs } from "./start-forms.ts";
+import { taskIn } from "./task-read.ts";
 
 /*
  * ProcessFacts on macOS, from libproc and sysctl through bun:ffi (.dev/plans/macos-support, milestone 09). Each read
@@ -77,14 +76,7 @@ function taskOf(pid: number, into: Uint8Array): Read<TaskAllInfo> {
   if (!read.ok) {
     return failed("proc_pidinfo PROC_PIDTASKALLINFO", read.error);
   }
-  if (read.value !== TASKALLINFO_BYTES) {
-    return unreadable(`proc_taskallinfo is ${read.value} bytes, not ${TASKALLINFO_BYTES}`);
-  }
-  const task = taskAllInfoOf(into);
-  if (isTaskEnded(task)) {
-    return { kind: "absent" };
-  }
-  return { kind: "known", value: task };
+  return taskIn({ bytes: into, length: read.value });
 }
 
 /**
