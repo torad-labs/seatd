@@ -2,8 +2,23 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createDaemonRunRepositorySqlite } from "#adapters/sqlite/daemon-run.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "#adapters/sqlite/episode.sqlite.ts";
 import { openSeatdDatabase, type SeatdDatabase } from "#adapters/sqlite/seatd-database.ts";
+import { hostObserver } from "#adapters/transcripts/_process-scope-fixtures.ts";
+import type { SeatTable } from "#adapters/transcripts/seat-reader.types.ts";
+import { createDeclarationRepositoryMemory } from "#features/declarations/declaration.repository.memory.ts";
+import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { CODEX_IN_SHARED, FIRST_START_MS, type Rig, rig } from "./_seat-process-log-rig.ts";
+import {
+  CODEX_IN_SHARED,
+  FIRST_START_MS,
+  harnessesOf,
+  REACH_MS,
+  type Rig,
+  rig,
+} from "./_seat-process-log-rig.ts";
+import { createSeatWorld, spawnRequest } from "./_seat-world.ts";
+import { seatStoresOver } from "./_seatd-file.ts";
+import { fleetTranscriptsOf } from "./fleet-transcripts.ts";
+import { createSeatProcessLog } from "./seat-process-log.ts";
 import { createTableReads, type TableReads } from "./seat-table-reads.ts";
 
 /*
@@ -151,5 +166,60 @@ describe("the seat table's reads", () => {
     const later = await world.log.start(seat, { launch: CODEX_IN_SHARED, startedAt: FIRST_START_MS + SEATS });
     const ids = world.reads.once(() => world.reads.episodes.openOf(seat).map((episode) => episode.id));
     expect(ids.at(-1)).toBe(later.id);
+  });
+});
+
+/** The fleet's transcripts over SEATS running seats whose episodes the counted database holds. */
+async function fleetOf(
+  executions: Executions,
+  stack: AsyncDisposableStack,
+): Promise<{ tableOf(): SeatTable }> {
+  const world = createSeatWorld({
+    maxSeats: SEATS,
+    stores: seatStoresOver({ database: countedDatabase(openMemoryDatabase(), executions) }),
+  });
+  for (let index = 0; index < SEATS; index += 1) {
+    await world.spawned(spawnRequest(`seat-${index}`));
+  }
+  const harnesses = harnessesOf([]);
+  const seatProcesses = createSeatProcessLog({
+    episodes: world.episodes,
+    launcher: world.launcher,
+    harnesses,
+    reachMs: REACH_MS,
+    now: () => world.clock.now(),
+  });
+  const sources = {
+    config: { harnesses, seatEnv: {}, managerVariables: [], trustSettings: { homeDir: "/nonexistent" } },
+    base: {
+      seatProcesses,
+      leaderStart: (): undefined => undefined,
+      processObserver: hostObserver(),
+      clock: world.clock,
+      logger: world.logger,
+      storage: {
+        declarations: createDeclarationRepositoryMemory(),
+        sessionBindings: createSessionBindingRepositoryMemory(),
+      },
+      host: { membership: { canLeave: false } },
+    },
+    seatsGraph: { seats: world.seats },
+    transcriptHomeDir: undefined,
+    stack,
+  };
+  return fleetTranscriptsOf(sources, { readDeclaration: () => undefined, record: (): void => undefined });
+}
+
+describe("the seat table the fleet hands its reader", () => {
+  test("reads the episode store once for every seat it describes", async () => {
+    await using stack = new AsyncDisposableStack();
+    const executions: Executions = { count: 0 };
+    const fleet = await fleetOf(executions, stack);
+    const before = executions.count;
+    const table = fleet.tableOf();
+    expect(executions.count - before).toBe(1);
+    const rows = Object.values(table.seats);
+    expect(rows).toHaveLength(SEATS);
+    expect(rows.every((row) => row.process !== undefined)).toBe(true);
   });
 });

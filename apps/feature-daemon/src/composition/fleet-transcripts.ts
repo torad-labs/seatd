@@ -1,4 +1,8 @@
-import type { SeatReader, SeatReaderContainment } from "#adapters/transcripts/seat-reader.types.ts";
+import type {
+  SeatReader,
+  SeatReaderContainment,
+  SeatTable,
+} from "#adapters/transcripts/seat-reader.types.ts";
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import type { SeatProcess } from "#adapters/transcripts/transcript-locator.adapter.ts";
 import type {
@@ -14,7 +18,7 @@ import type { RootBase } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import type { SeatsGraph } from "./daemon-seats.ts";
 import { createSeatProcessReader, type TranscriptLookup } from "./fleet-bridges.ts";
-import { buildSeatReader } from "./seat-reading.ts";
+import { buildSeatReader, seatTableOf } from "./seat-reading.ts";
 import { createTableReads, type TableReads } from "./seat-table-reads.ts";
 
 /*
@@ -22,11 +26,16 @@ import { createTableReads, type TableReads } from "./seat-table-reads.ts";
  * the seat reader that reads status's activity and assistant text off the main loop from the same deps.
  */
 
-/** What the fleet's transcripts are built from. */
+/** What the fleet's transcripts are built from: the parts of the root they read. */
 interface TranscriptSources {
-  readonly config: DaemonConfig;
-  readonly base: RootBase;
-  readonly seatsGraph: SeatsGraph;
+  readonly config: Pick<DaemonConfig, "harnesses" | "seatEnv" | "managerVariables"> & {
+    readonly trustSettings: Pick<DaemonConfig["trustSettings"], "homeDir">;
+  };
+  readonly base: Pick<RootBase, "seatProcesses" | "leaderStart" | "processObserver" | "clock" | "logger"> & {
+    readonly storage: Pick<RootBase["storage"], "declarations" | "sessionBindings">;
+    readonly host: { readonly membership: Pick<RootBase["host"]["membership"], "canLeave"> };
+  };
+  readonly seatsGraph: { readonly seats: Pick<SeatsGraph["seats"], "summary" | "executableOf" | "list"> };
   readonly transcriptHomeDir: string | undefined;
   readonly stack: AsyncDisposableStack;
 }
@@ -194,29 +203,33 @@ function readerContainmentOf(canLeave: boolean): SeatReaderContainment {
   return "cgroup";
 }
 
-/** The deps, the daemon's own lookup over them, and the seat reader, whose seat table is read from them. */
+/**
+ * The deps, the daemon's own lookup over them, the seat reader, and the seat table it is sent, read from the deps with
+ * one read of the stores each table (seat-table-reads.ts).
+ */
 function fleetTranscriptsOf(
   sources: TranscriptSources,
   options: { readonly readDeclaration: ReadDeclaration; readonly record: Recorder },
-): { readonly lookup: TranscriptLookup; readonly reader: SeatReader } {
+): { readonly lookup: TranscriptLookup; readonly reader: SeatReader; tableOf(): SeatTable } {
   const { base, seatsGraph } = sources;
   const reads = createTableReads(base.seatProcesses);
   const deps = transcriptDepsOf(sources, options.readDeclaration, { record: options.record, reads });
+  const seats = (): SeatName[] => [
+    ...seatsGraph.seats.list().map((row) => row.seat),
+    ...reads.knownProcesses().map((known) => known.seat),
+  ];
+  const tableOf = (): SeatTable => reads.once(() => seatTableOf(deps, seats));
   const reader = buildSeatReader(
     {
       logger: base.logger,
       transcripts: deps,
-      seats: (): SeatName[] => [
-        ...seatsGraph.seats.list().map((row) => row.seat),
-        ...reads.knownProcesses().map((known) => known.seat),
-      ],
-      inOneRead: reads.once,
+      tableOf,
       managerVariables: sources.config.managerVariables,
       containment: readerContainmentOf(base.host.membership.canLeave),
     },
     sources.stack,
   );
-  return { lookup: createTranscriptAdapter(deps), reader };
+  return { lookup: createTranscriptAdapter(deps), reader, tableOf };
 }
 
 export { fleetTranscriptsOf, recorderOf };
