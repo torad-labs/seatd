@@ -16,6 +16,7 @@ function beginPromptTurn(
 ): void {
   state.isTurnRunning = true;
   state.hasTurnDrawnOutput = false;
+  state.promptStop = { uuid: prompt.uuid, isStopped: false };
   writeTurnSessionState(state, live, "running");
   live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
   if (compactsBeforeAnswering(state)) {

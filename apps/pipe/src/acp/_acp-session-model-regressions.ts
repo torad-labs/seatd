@@ -102,6 +102,23 @@ const REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON_NAME, effort: undefined },
   },
   {
+    name: "a Stop while agy, lost holding the turn's prompt, is reopened to be given it again ends the turn as stopped",
+    ops: [{ kind: "user" }, SLOW_OPEN, { kind: "exit" }, STOP, OPENS],
+  },
+  {
+    name: "a Stop while agy is reopened to be given again a prompt sent to it after it exited behind an MCP reconnect",
+    ops: [
+      { kind: "initialize" },
+      SLOW_OPEN,
+      { kind: "control", subtype: "mcp_reconnect" },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      STOP,
+      OPENS,
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
     name: "#104: a model sent while agy opens, which the agy that opens refuses, and the settings read after it",
     ops: [...RECONNECT_OPENING, TO_XENON, { kind: "deliver" }, { kind: "get_settings" }],
   },

@@ -30,6 +30,7 @@ import {
   reportUnavailableTurn,
   reviveAndResendPrompt,
   savedPromptContextOf,
+  stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
 import { forgetStop, isAnsweredAsStopped, sendNowBarrierOf } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
@@ -158,6 +159,7 @@ async function executePromptTurn(
         entry,
         pending,
         saved,
+        answered,
         beginTurn: (
           revived: LiveSession,
           prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
@@ -167,6 +169,7 @@ async function executePromptTurn(
         ({ live: currentLive, answered, answer } = retried);
       }
     }
+    answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
     if (inboxAnswered !== undefined) {
       forwardInboxSettlement(state, inboxAnswered, answered);
       inboxAnswered = undefined;

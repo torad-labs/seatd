@@ -97,3 +97,54 @@ test("a Stop while Desktop is shown the session running is that turn's and owes 
     [[], ["a message a Stop reached before agy was given it never reaches agy"]],
   ]);
 });
+
+const TURN_STOP =
+  "a Stop during a turn ends it: its message is not given to agy again, and its result says stopped if agy was lost";
+
+const LOST_AS_SUCCESS =
+  "a message agy refused or lost is given to it again, or its turn's result is an error";
+
+/** A turn whose `agy` was lost holding its prompt, then Stopped, then ended with `end`. */
+function lostThenStopped(end: TraceEvent): Trace {
+  return [
+    USER_1,
+    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+    { kind: "prompt_end", prompt: 1, ending: "ended" },
+    ...stop("d-2"),
+    end,
+    SETTLED,
+  ];
+}
+
+test("a turn a Stop ended after agy was lost holding it says stopped; an error or a success that is not stopped breaks", () => {
+  expect(
+    [stoppedResult("user-1"), result("user-1", true), result("user-1")].map(lostThenStopped).map(brokenBy),
+  ).toEqual([[], [TURN_STOP], [TURN_STOP, LOST_AS_SUCCESS]]);
+});
+
+test("a stopped result of a turn a Stop ended tells Desktop of the steered message agy was lost holding too", () => {
+  const trace: Trace = [
+    USER_1,
+    USER_2,
+    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    ...stop("d-3"),
+    { kind: "prompt_end", prompt: 2, ending: "ended" },
+    stoppedResult("user-1"),
+    SETTLED,
+  ];
+  expect(brokenBy(trace)).toEqual([]);
+});
+
+test("a turn a Stop reached while agy still held its prompt ends as agy answered it", () => {
+  const trace: Trace = [
+    USER_1,
+    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+    ...stop("d-2"),
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    result("user-1"),
+    SETTLED,
+  ];
+  expect(brokenBy(trace)).toEqual([]);
+});

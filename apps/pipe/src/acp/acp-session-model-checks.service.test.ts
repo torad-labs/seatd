@@ -80,6 +80,19 @@ const BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
     [USER_1, ...stop("d-2"), SETTLED],
   ],
   [
+    "a Stop during a turn ends it: its message is not given to agy again, and its result says stopped if agy was lost",
+    [
+      USER_1,
+      PROMPT_1,
+      { kind: "prompt_end", prompt: 1, ending: "ended" },
+      ...stop("d-2"),
+      { kind: "prompt", launch: 1, prompt: 2, message: "user-1" },
+      { kind: "prompt_end", prompt: 2, ending: "done" },
+      result("user-1"),
+      SETTLED,
+    ],
+  ],
+  [
     "a message reaches agy again only after agy refused or lost it",
     [
       USER_1,

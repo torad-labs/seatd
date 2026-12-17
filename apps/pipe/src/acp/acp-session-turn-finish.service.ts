@@ -14,6 +14,12 @@ import { sendUserPrompt, waitForRosterSettle } from "./acp-turn-prompt.service.t
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
+/**
+ * The answer `agy` gives a prompt it was told to cancel (ACP's stop reason `cancelled`): a turn the person stopped
+ * ends with it when no `agy` was left to give it, so its result says it was stopped as any stopped turn's does.
+ */
+const CANCELLED_ANSWER: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+
 interface SavedPromptContext {
   readonly guidance: string | undefined;
   readonly handoff: AcpSessionState["pendingHandoff"];
@@ -137,6 +143,7 @@ async function reviveAndResendPrompt(
     readonly entry: QueuedUserAction;
     readonly pending: InboxPrompt | undefined;
     readonly saved: SavedPromptContext;
+    readonly answered: Promise<AcpAnswer>;
     beginTurn(
       live: LiveSession,
       prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
@@ -155,6 +162,11 @@ async function reviveAndResendPrompt(
   if (revived === undefined || state.isClosed) {
     return undefined;
   }
+  // The open is not undone by a Stop that came while it ran: the `agy` it gave stays, idle, for the next message.
+  const stopped = { live: revived, answered: options.answered, answer: CANCELLED_ANSWER };
+  if (isPromptStopped(state, options.entry.uuid)) {
+    return stopped;
+  }
   if (options.pending !== undefined) {
     options.pending.onTaken = (): void => recordInboxOutcome(revived, options.entry.uuid, "inbox_entered");
   }
@@ -164,6 +176,10 @@ async function reviveAndResendPrompt(
     if (state.isClosed) {
       return undefined;
     }
+  }
+  // In the same tick as the prompt: a Stop is either this turn's before `agy` has the prompt, or the new `agy`'s.
+  if (isPromptStopped(state, options.entry.uuid)) {
+    return stopped;
   }
   const answered = sendUserPrompt(state, revived, options.entry);
   options.beginTurn(revived, { answered, uuid: options.entry.uuid });
@@ -212,6 +228,33 @@ function savedPromptContextOf(state: AcpSessionState): SavedPromptContext {
   };
 }
 
+/** Whether a Stop came for the turn's prompt `uuid` since `agy` was given it. */
+function isPromptStopped(state: AcpSessionState, uuid: string): boolean {
+  return state.promptStop?.uuid === uuid && state.promptStop.isStopped;
+}
+
+/**
+ * A Desktop turn the person stopped, whose `agy` was lost before answering, ends as stopped: the lost `agy` is let go,
+ * and the prompt is not given again. Any other answer is the turn's own.
+ */
+function stoppedAnswerOf(
+  state: AcpSessionState,
+  live: LiveSession,
+  options: {
+    readonly answer: AcpAnswer;
+    readonly entry: QueuedUserAction;
+    readonly pending: InboxPrompt | undefined;
+  },
+): AcpAnswer {
+  const { answer, entry, pending } = options;
+  const isDesktopTurn = pending === undefined && entry.peerDelivery === undefined;
+  if (answer.kind !== "ended" || !isDesktopTurn || !isPromptStopped(state, entry.uuid)) {
+    return answer;
+  }
+  detachDeadAcpSession(state, live.connection);
+  return CANCELLED_ANSWER;
+}
+
 function canReviveEndedPrompt(
   state: AcpSessionState,
   answer: AcpAnswer,
@@ -221,7 +264,7 @@ function canReviveEndedPrompt(
     answer.kind === "ended" &&
     options.pending === undefined &&
     options.entry.peerDelivery === undefined &&
-    !(state.hasTurnDrawnOutput || state.isClosed)
+    !(state.hasTurnDrawnOutput || state.isClosed || isPromptStopped(state, options.entry.uuid))
   );
 }
 
@@ -234,5 +277,6 @@ export {
   reportUnavailableTurn,
   reviveAndResendPrompt,
   savedPromptContextOf,
+  stoppedAnswerOf,
   writeTurnSessionState,
 };

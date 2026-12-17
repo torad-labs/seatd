@@ -15,7 +15,8 @@ import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } 
  *   waits in that channel until the model delivers it, so the translator may act before it sees an answer already
  *   given; `finish` decides the running prompt and delivers everything written;
  * - a launch that exits first delivers what it wrote and then ends the running prompt; one the session closes ends
- *   everything, as a closed channel ends the requests it still holds.
+ *   everything, as a closed channel ends the requests it still holds. A prompt sent to a launch that exited or was
+ *   closed is given and ends at once, unanswered: the translator gave it, and no `agy` was there to take it.
  * While the model holds starting down, a start fails as it does when `agy` cannot run, with no connection and its
  * reason (`openLiveAcpSession`). A change of model or thinking level is taken or refused as `_acp-model-config.ts`
  * says, and a session opened or resumed answers with that roster. While the model holds `agy` slow, its answer to an
@@ -162,6 +163,14 @@ function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Pro
   return open.answer.promise;
 }
 
+/** A prompt sent to a launch that ended: given, and ended at once by the closed channel. */
+function losePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): void {
+  world.promptCount += 1;
+  const prompt = world.promptCount;
+  world.trace.push({ kind: "prompt", launch: launch.index, prompt, message: messageOfPrompt(params) });
+  world.trace.push({ kind: "prompt_end", prompt, ending: "ended" });
+}
+
 function openAnswer(world: LaunchWorld, launch: Launch): Promise<AcpAnswer> | AcpAnswer {
   if (!world.isOpenSlow) {
     world.trace.push({ kind: "opened", launch: launch.index });
@@ -190,6 +199,9 @@ function respondTo(
 ): Promise<AcpAnswer> | AcpAnswer {
   const self = launch();
   if (self.isClosed || self.hasExited) {
+    if (request.method === "session/prompt") {
+      losePrompt(world, self, request.params);
+    }
     return ENDED;
   }
   if (request.method === "session/new" || request.method === "session/resume") {
