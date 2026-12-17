@@ -224,8 +224,8 @@ function asJoined(entry: QueuedUserAction): QueuedUserAction {
 
 /**
  * The person's messages to give with the turn's message (`entry`) to the `agy` opened in place of the lost one: those
- * its prompt gave after it (`joined`), and those steered into the turn and not read. Read only from the copy the lost
- * one kept, a message is not acted on (agy 1.5.32).
+ * its prompt gave after it (`joined`) whose read in that prompt has not shown, and those steered into the turn and not
+ * read. Read only from the copy the lost one kept, a message is not acted on (agy 1.5.32); read in that prompt, it was.
  */
 function joinUnreadSteers(
   state: AcpSessionState,
@@ -240,7 +240,11 @@ function joinUnreadSteers(
       unshown[at] = asJoined(entry);
     }
   }
-  const again = lost.joined.filter((given) => !unread.some((entry) => entry.uuid === given.uuid));
+  const isUnreadSteer = (given: QueuedUserAction): boolean =>
+    unread.some((entry) => entry.uuid === given.uuid);
+  const again = lost.joined.filter(
+    (given) => isAwaitingRead(state.steer.reads, given.uuid) && !isUnreadSteer(given),
+  );
   return [...again, ...unread];
 }
 

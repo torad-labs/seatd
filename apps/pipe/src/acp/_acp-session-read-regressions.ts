@@ -1,3 +1,4 @@
+import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
 /*
@@ -117,6 +118,24 @@ const HELD_REGRESSIONS: readonly Regression[] = [
       { kind: "read", isCut: false },
       { kind: "read", isCut: false },
       { kind: "finish", end: "end_turn" },
+    ],
+  },
+  {
+    name:
+      "a message given again with another, read in that prompt, is not given again when agy exits holding a later " +
+      "steer (seed -1512908564, shrunk)",
+    flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: "low" },
+    ops: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: true },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
     ],
   },
 ];
