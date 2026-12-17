@@ -1,7 +1,5 @@
-import {
-  announceLaunchSync,
-  createLaunchWitnessDirSync,
-} from "../adapters/host-files/launch-witness-files.adapter.ts";
+import { announceLaunchSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
+import { createLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-folder.adapter.ts";
 import { hostProcesses } from "../composition/platform.ts";
 import { here } from "./_acp-launch-stops-scene.ts";
 import { own, ownFolder } from "./_acp-owned-processes.ts";

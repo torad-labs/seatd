@@ -38,6 +38,7 @@ function parseWatchResize(args: JsonObject | undefined): ParseResult<WatchResize
 
 const WATCH_VERB: VerbSpec<AttachArguments, AttachAck> = {
   access: { callers: "everyone", attach: "ownSeat", web: "watch" },
+  waits: false,
   targetArgument: "seat",
   capability: WATCH_CAPABILITY,
   addedCapabilities: [{ capability: WATCH_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
@@ -47,6 +48,7 @@ const WATCH_VERB: VerbSpec<AttachArguments, AttachAck> = {
 
 const WATCH_RESIZE_VERB: VerbSpec<WatchResizeArguments, ResizeResult> = {
   access: { callers: "everyone", attach: "ownSeat", web: "watch" },
+  waits: false,
   targetArgument: "seat",
   capability: WATCH_CAPABILITY,
   parseArguments: parseWatchResize,

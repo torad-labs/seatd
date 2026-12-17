@@ -7,12 +7,14 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { commonDirOf, gitdirOf } from "@seatd/client/git-files-policy";
+import { writePrivateFile } from "@seatd/host/files/private-file";
 import { startGit } from "../../commands/fleet-review.adapter.ts";
 
 const MAX_DIFF_BYTES = 32_768;
+/** The scratch reader's own files, read only by the git it starts as this user. */
+const OWNER_ONLY = 0o600;
 const MAX_LIST_BYTES = 131_072;
 const OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const SHA1_DIGITS = 40;
@@ -88,19 +90,27 @@ function commonFolder(repo: string): string {
   return realpathSync(folder);
 }
 
+/** Writes a file of the scratch reader this call just made; throws when it cannot. */
+function writeNew(path: string, text: string): void {
+  const written = writePrivateFile(path, new TextEncoder().encode(text), { mode: OWNER_ONLY });
+  if (!written.ok) {
+    throw written.error.cause;
+  }
+}
+
 // Only the object store is shared. No caller refs, index, grafts, attributes, hooks,
 // remotes or diff configuration participate.
 function newReader(parent: string): string {
   const root = mkdtempSync(`${parent}/reader-`);
   const dir = `${root}/.git`;
   mkdirSync(`${dir}/refs`, { recursive: true });
-  writeFileSync(`${dir}/HEAD`, "ref: refs/heads/unused\n");
+  writeNew(`${dir}/HEAD`, "ref: refs/heads/unused\n");
   return root;
 }
 
 function configureSha256(root: string): void {
   const config = ["[core]", "repositoryFormatVersion = 1", "[extensions]", "objectFormat = sha256", ""];
-  writeFileSync(`${root}/.git/config`, config.join("\n"));
+  writeNew(`${root}/.git/config`, config.join("\n"));
 }
 
 // Read only the format, without includes.

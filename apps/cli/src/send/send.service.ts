@@ -24,6 +24,7 @@ import { inboxSocketPathIn, sendInboxTurn } from "@seatd/client/inbox";
 import { placeRoot } from "@seatd/client/root-finder";
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { describeRootRefusal, pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { CliEnvironment, Output } from "../cli/cli-environment.types.ts";
 import { noTokenFailure } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
@@ -44,8 +45,8 @@ instead so drafts and dialogs hold safely without overwriting the prompt.
 Options go before <seat>; after -- the next word is the seat even when it
 starts with a dash. Every word after <seat> is text.
 
-The daemon is found at $SEATD_ROOT/seatd.sock, or its old name
-$TORAD_FLEET_ROOT; else ~/.torad/seatd.sock where a daemon has run
+The daemon is found at $${SEATD_VARIABLE.root.current}/seatd.sock, or its old name
+$${SEATD_VARIABLE.root.former.join(", $")}; else ~/.torad/seatd.sock where a daemon has run
 there; else $XDG_STATE_HOME/seatd/seatd.sock (default
 ~/.local/state/seatd/seatd.sock). Direct PTY writes authenticate with
 host.token beside the socket; --inbox uses the seat's inbox socket.

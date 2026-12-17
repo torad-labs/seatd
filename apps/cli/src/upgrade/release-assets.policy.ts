@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 
 /*
  * What a published release holds and how `seatd upgrade` finds it: the release's place, its archive for this host and
@@ -8,7 +9,7 @@ import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 
 /** Where releases are published: `<base>/latest` redirects to `<base>/tag/v<version>`, files are under `download/`. */
 const DEFAULT_RELEASE_URL = "https://github.com/torad-labs/seatd/releases";
-const RELEASE_URL_VARIABLE = "SEATD_RELEASE_URL";
+const RELEASE_URL_VARIABLE: string = SEATD_VARIABLE.releaseUrl.current;
 const CHECKSUMS_FILE = "sha256sums.txt";
 const SHA256_LINE = /^(?<digest>[0-9a-f]{64}) [ *](?<name>.+)$/u;
 const TRAILING_SLASHES = /\/+$/u;
