@@ -417,6 +417,15 @@ that command before the test's own timeout. The number of orderings checked
 therefore depends on the runner's speed: a slow runner checks fewer, and the
 test fails if it checks fewer than 1,000.
 
+**Sweeping before merge.** One check draws a few thousand orderings, and the
+defects the model has found showed up about once in several hundred thousand.
+A change to the session model, or to anything under `apps/pipe/src/acp` that
+it drives, is swept before it merges: `bun run sweep:acp-model` runs 20 fresh
+seeds of 50,000 orderings each (`ACP_SWEEP_SEEDS` and `ACP_SWEEP_RUNS` change
+them), about twenty minutes on the build box, prints each failing seed with the
+command that replays it in the property test, and exits non-zero on any
+failure. It is not part of `bun run check`.
+
 **A violation.** Decide from the code whether it is intended. Either fix the
 translator, or add the violation to `EXCEPTIONS` in
 `_acp-session-model-exceptions.ts` with its condition
