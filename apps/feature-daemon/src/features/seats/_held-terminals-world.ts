@@ -1,4 +1,5 @@
 import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
@@ -40,6 +41,14 @@ interface Heard {
 }
 
 /** The pid the memory holder's first life names itself by. */
+/** What a world's memory holder says in its welcome. */
+interface WorldOptions {
+  /** The pid its welcome names it by, `HOLDER_PID` unless a test names another. */
+  readonly holderPid?: number;
+  /** The build its welcome names, or none, as an older holder's. */
+  readonly build?: BuildIdentity;
+}
+
 export const HOLDER_PID = 500;
 export const encoder = new TextEncoder();
 export const decoder = new TextDecoder();
@@ -77,8 +86,8 @@ export interface World {
   readonly processes: ProcessSignalsMemory;
 }
 
-/** `holderPid`: the pid the memory holder's welcome names it by, `HOLDER_PID` unless a test names another. */
-export function createWorld(options: { readonly holderPid?: number } = {}): World {
+/** A daemon's held terminals over a memory holder, whose welcome names `options.holderPid` and `options.build`. */
+export function createWorld(options: WorldOptions = {}): World {
   const { holderPid = HOLDER_PID } = options;
   const clock = createManualClock();
   const logger = createMemoryLogger();
@@ -87,6 +96,7 @@ export function createWorld(options: { readonly holderPid?: number } = {}): Worl
     holderPid,
     replayBytes: 1024,
     now: () => clock.now(),
+    build: options.build,
   });
   const processes = createProcessSignalsMemory();
   processes.run(holderPid);
@@ -123,7 +133,7 @@ export async function settle(): Promise<void> {
   }
 }
 
-export async function connected(options: { readonly holderPid?: number } = {}): Promise<World> {
+export async function connected(options: WorldOptions = {}): Promise<World> {
   const world = createWorld(options);
   const taken = await world.holding.takeOver();
   if (!taken.ok) {

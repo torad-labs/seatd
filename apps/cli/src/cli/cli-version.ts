@@ -1,15 +1,16 @@
+import { type BuildIdentity, ownBuildIdentity, shortCommit } from "@seatd/protocol/build-identity";
 import manifest from "../../package.json" with { type: "json" };
-
-/** The commit a release was built from, which scripts/build.ts gives `bun build --define`; absent from source. */
-declare const SEATD_BUILD_COMMIT: string | undefined;
 
 /** This build's version: the attach app's package version, which is what both bins are built from. */
 export const CLI_VERSION: string = manifest.version;
 
-/** The commit scripts/build.ts compiled this program from, or undefined when it runs from source. */
+/** Which build this program is: the one scripts/build.ts wrote in, or a run from source. */
+export const CLI_BUILD: BuildIdentity = ownBuildIdentity(Bun.version);
+
+/** The commit scripts/build.ts compiled this program from, as shown, or undefined from source or with no git. */
 export function buildCommit(): string | undefined {
-  if (typeof SEATD_BUILD_COMMIT === "string" && SEATD_BUILD_COMMIT !== "") {
-    return SEATD_BUILD_COMMIT;
+  if (CLI_BUILD.kind === "source" || CLI_BUILD.commit === null) {
+    return undefined;
   }
-  return undefined;
+  return shortCommit(CLI_BUILD.commit);
 }

@@ -8,10 +8,11 @@ import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
 import { dropApprovals, settlePendingMcp } from "./codex-events.service.ts";
+import { stopRunningTurn } from "./codex-interrupt.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
 import { dispatchCodexControl, serveQueuedCodexControl } from "./codex-request-dispatch.service.ts";
 import { sendCodexMessageNowByUuid } from "./codex-send-now.service.ts";
-import { handleCodexControlResponse, requestCodexInterrupt } from "./codex-session-controls.service.ts";
+import { handleCodexControlResponse } from "./codex-session-controls.service.ts";
 import { emitTurnError, runCodexUserTurn } from "./codex-user-turn.service.ts";
 
 /*
@@ -72,6 +73,7 @@ async function runQueuedCodexAction(state: CodexState, next: QueuedCodexAction):
     state.deps.log(`seatd-pipe --codex: queued ${next.kind} action failed: ${message}`);
     state.isTurnRunning = false;
     state.activeTurnId = undefined;
+    state.activeTurnStarted = undefined;
     state.activeTurnDone = undefined;
     state.isInterruptAsked = false;
     dropApprovals(state);
@@ -128,6 +130,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     stoppedUnrecorded: [],
     gatewayModelsNote: undefined,
     activeTurnId: undefined,
+    activeTurnStarted: undefined,
     isInterruptAsked: false,
     activeTurnDone: undefined,
     lastUsage: EMPTY_USAGE,
@@ -153,7 +156,7 @@ function closeDesktop(state: CodexState): void {
 function stopOnSignal(state: CodexState): void {
   closeDesktop(state);
   state.queued.length = 0;
-  requestCodexInterrupt(state);
+  stopRunningTurn(state);
 }
 
 async function closeCodexSession(state: CodexState, drainTask: Promise<void> | undefined): Promise<void> {

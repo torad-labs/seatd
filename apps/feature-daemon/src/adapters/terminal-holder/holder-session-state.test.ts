@@ -33,6 +33,7 @@ describe("holder session socket write failure", () => {
         holder: { pid: 100, instance: "i1", startedAt: 1 },
         capabilities: [EXACT_STOP_CAPABILITY],
         replayBytes: 1024,
+        build: undefined,
       },
       held: [],
     });
@@ -70,6 +71,7 @@ describe("holder session detach drain", () => {
         holder: { pid: 100, instance: "i1", startedAt: 1 },
         capabilities: [OUTPUT_GAP_CAPABILITY],
         replayBytes: 1024,
+        build: undefined,
       },
       held: [],
     });
@@ -102,6 +104,7 @@ describe("holder session after its detach frame", () => {
         holder: { pid: 100, instance: "i1", startedAt: 1 },
         capabilities: [OUTPUT_GAP_CAPABILITY],
         replayBytes: 1024,
+        build: undefined,
       },
       held: [],
     });

@@ -1,3 +1,4 @@
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { SEAT_TERMINAL_NAME, seatTerminalEnv } from "#kernel/seat-terminal-env.ts";
 import { claim, dropUnclaimed, replayOffset } from "./held-terminal-claims.service.ts";
@@ -214,6 +215,8 @@ export const DEFAULT_HOLDING_LIMITS: HoldingLimits = Object.freeze({
 
 export interface HeldTerminals extends SeatHolding {
   readonly instance: string | undefined;
+  /** The connected holder's build: null for a holder too old to name it, undefined while none is connected. */
+  readonly holderBuild: BuildIdentity | null | undefined;
   observeInput(
     pid: number,
     startIdentity: string,
@@ -248,6 +251,13 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
   return {
     get instance(): string | undefined {
       return holding.state.instance;
+    },
+    get holderBuild(): BuildIdentity | null | undefined {
+      const { connection } = holding.state;
+      if (connection === undefined) {
+        return undefined;
+      }
+      return connection.identity.build ?? null;
     },
     observeInput: (pid: number, identity: string, options: { readonly cpuTicks: number }) =>
       observeInput(holding, pid, identity, options.cpuTicks),

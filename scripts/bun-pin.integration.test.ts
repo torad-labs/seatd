@@ -1,12 +1,15 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { runToEnd, withTree } from "./_temp-tree.ts";
+import { bunPinOf, UNPINNED_EXIT } from "./bun-pin.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 /*
  * The Bun pin is the bun line of the root .tool-versions, and every script that fetches or chooses a Bun reads it
  * through scripts/bun-pin.sh: the release build, the check machine and the real-Claude turn-inbox run. A tree whose
  * file names no bun is refused by each of them, never built or run under whatever bun is first on PATH, and the line
- * reads as asdf and mise read it.
+ * reads as asdf and mise read it. The build, which a Bun already runs, reads it through bun-pin.ts, held to the same
+ * table, and refuses to run on any Bun but the one it names. `bun run check` reads no pin yet and runs on any Bun: its
+ * refusal lands in its own change.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -27,7 +30,7 @@ function pinOf(toolVersions: string | undefined): Promise<{ stdout: string; stde
   return withTree(files, (tree) => runToEnd(["sh", READER, tree], { cwd: tree }));
 }
 
-describe("bun-pin.sh reads the bun line as asdf and mise do", () => {
+describe("bun-pin.sh and bun-pin.ts read the bun line as asdf and mise do", () => {
   const read: ReadonlyArray<readonly [string, string]> = [
     ["a plain line", "bun 1.4.5\n"],
     ["tabs and spaces around the version, and no newline at the end", "\tbun \t 1.4.5  "],
@@ -43,6 +46,7 @@ describe("bun-pin.sh reads the bun line as asdf and mise do", () => {
   for (const [what, text] of read) {
     test(`${what}: the first version`, async () => {
       expect(await pinOf(text)).toEqual({ stdout: "1.4.5\n", stderr: "", exit: 0 });
+      expect(bunPinOf(text)).toBe("1.4.5");
     });
   }
 
@@ -60,6 +64,7 @@ describe("bun-pin.sh reads the bun line as asdf and mise do", () => {
       expect(exit).toBe(NO_PIN);
       expect(stdout).toBe("");
       expect(stderr).toMatch(NO_PIN_SAID);
+      expect(bunPinOf(text ?? "")).toBeUndefined();
     });
   }
 });
@@ -92,4 +97,60 @@ describe("a tree with no bun pin is refused by every script that picks a Bun", (
       });
     });
   }
+});
+
+/** A version no Bun has, so the tree pins a Bun other than the one running the test. */
+const OTHER_PIN = "0.0.1";
+const REPOSITORY = Bun.fileURLToPath(new URL("..", import.meta.url));
+/** What the build loads before it reads the pin: its scripts and the files those import. */
+const SCRIPT_SOURCES = [
+  "scripts/*.ts",
+  "apps/{cli,pipe,web}/package.json",
+  "packages/screen-engine/src/rio-screen*.ts",
+  "packages/protocol/src/seatd-variables.ts",
+];
+
+/** How a refusal says to install the pin: with the version manager that reads the file, never over the person's Bun. */
+const INSTALL_PIN = `install Bun ${OTHER_PIN} with the version manager that reads it (mise install, or asdf install bun ${OTHER_PIN})`;
+
+/** This checkout's build, with a .tool-versions that pins another Bun than the one running the test. */
+async function treePinningAnotherBun(): Promise<Record<string, string>> {
+  const files: Record<string, string> = { ".tool-versions": `bun ${OTHER_PIN}\n` };
+  for (const pattern of SCRIPT_SOURCES) {
+    for await (const path of new Bun.Glob(pattern).scan({ cwd: REPOSITORY, onlyFiles: true })) {
+      if (!path.endsWith(".test.ts")) {
+        files[path] = await Bun.file(`${REPOSITORY}${path}`).text();
+      }
+    }
+  }
+  return files;
+}
+
+describe("the build runs on the pinned Bun or not at all", () => {
+  test("a build on another Bun builds nothing, names both Buns and the pin file, and gives the same command back", async () => {
+    await withTree(await treePinningAnotherBun(), async (tree) => {
+      const run = await runToEnd([process.execPath, "scripts/build.ts", "--out", `${tree}/out`], {
+        cwd: tree,
+      });
+
+      expect(run.exit).toBe(UNPINNED_EXIT);
+      expect(run.stderr).toContain(`build refused: this is Bun ${Bun.version}`);
+      expect(run.stderr).toContain(`pins Bun ${OTHER_PIN}`);
+      expect(run.stderr).toContain("the pin is the bun line of ");
+      expect(run.stderr).toContain(`/.tool-versions: ${INSTALL_PIN}`);
+      expect(run.stderr).toContain(`then run the same command on it: bun scripts/build.ts --out ${tree}/out`);
+      expect(run.stderr).not.toContain("curl");
+      expect(await Bun.file(`${tree}/out/seatd`).exists()).toBe(false);
+    });
+  });
+});
+
+describe("the Bun's types are the pinned Bun's", () => {
+  test("package.json's @types/bun is the version .tool-versions pins, so the types describe the Bun that runs", async () => {
+    const manifest: unknown = await Bun.file(`${REPOSITORY}package.json`).json();
+    const pin = bunPinOf(await Bun.file(`${REPOSITORY}.tool-versions`).text());
+
+    expect(pin).toBeString();
+    expect(manifest).toMatchObject({ devDependencies: { "@types/bun": pin } });
+  });
 });

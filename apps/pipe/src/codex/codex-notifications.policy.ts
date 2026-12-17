@@ -1,4 +1,6 @@
+import type { JsonRecord } from "../acp/acp.types.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
+import { stringField } from "../acp/acp-json.policy.ts";
 
 /*
  * What the session does with each notice `codex app-server` sends it, by method. The methods are codex-cli 0.170.0's
@@ -101,9 +103,9 @@ const NOTIFICATIONS = [
 type CodexNotification = (typeof NOTIFICATIONS)[number];
 
 /**
- * What a notice does: Codex's text or thinking, a step starting or finishing, the thread's usage, the end of a turn,
- * Codex's error for a turn, a compaction; or, for the rest, logged for whoever reads the pipe's log, or not shown with
- * why (the session learns it another way, or it is not part of a conversation).
+ * What a notice does: Codex's text or thinking, a step starting or finishing, the thread's usage, the start or end of a
+ * turn, Codex's error for a turn, a compaction; or, for the rest, logged with what Codex said for whoever reads the
+ * pipe's log, or not shown with why (the session learns it another way, or it is not part of a conversation).
  */
 type Handled =
   | "text"
@@ -111,6 +113,7 @@ type Handled =
   | "item-started"
   | "item-completed"
   | "usage"
+  | "turn-started"
   | "turn-completed"
   | "turn-error"
   | "compacted";
@@ -142,11 +145,12 @@ const NOTICES = readerOf<CodexNotification, NoticeDecision>(
     ["item/started", does("item-started")],
     ["item/completed", does("item-completed")],
     ["thread/tokenUsage/updated", does("usage")],
+    // Codex takes `turn/interrupt` for a turn only once it has said this, after `turn/start`'s answer.
+    ["turn/started", does("turn-started")],
     ["turn/completed", does("turn-completed")],
     ["error", does("turn-error")],
     ["thread/compacted", does("compacted")],
 
-    ["turn/started", notShown("the session names its turn from turn/start's answer")],
     ["turn/diff/updated", notShown("each file change is drawn from its own step")],
     ["turn/plan/updated", notShown("Codex's plan; its steps are drawn as Codex takes them (no evidence)")],
     ["item/plan/delta", notShown("Codex's plan; its steps are drawn as Codex takes them (no evidence)")],
@@ -241,6 +245,24 @@ function isCodexNotification(method: string): method is CodexNotification {
   return NOTIFICATION_NAMES.has(method);
 }
 
+/**
+ * The log line for Codex's notice `method`, logged for `why`, with what Codex said in it: a warning's `message`, or a
+ * notice's `summary` and its `details`.
+ */
+function loggedNoticeLineOf(method: string, why: string, params: JsonRecord): string {
+  const said = [
+    stringField(params, "message") ?? stringField(params, "summary"),
+    stringField(params, "details"),
+  ]
+    .filter((part): part is string => part !== undefined && part.length > 0)
+    .join(" ");
+  const line = `seatd-pipe --codex: codex sent ${method}: ${why}`;
+  if (said.length === 0) {
+    return line;
+  }
+  return `${line}: ${said}`;
+}
+
 /** What the session does with Codex's notice `method`; one it does not know is logged, once for each Codex. */
 function noticeDecisionOf(method: string): NoticeDecision {
   if (isCodexNotification(method)) {
@@ -250,4 +272,4 @@ function noticeDecisionOf(method: string): NoticeDecision {
 }
 
 export type { NoticeDecision };
-export { noticeDecisionOf };
+export { loggedNoticeLineOf, noticeDecisionOf };

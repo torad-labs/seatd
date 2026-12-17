@@ -165,6 +165,39 @@ test("agy's own report within that moment is the released command's one end, and
   expect(scene.logs.some((line) => line.includes(RELEASED_SEEN_BY_STOP))).toBe(false);
 });
 
+test("agy's late report ends the row of the command it was made for, after a newer call's result has named its task", async () => {
+  const scene = sceneOf({ stopSettleMs: SETTLE_MS });
+  const rows = releasedBesideForeground(scene);
+  expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
+  await waitUntil(() => toldGone(scene, rows.released) === 1, "the released row's retirement");
+  // A newer call's own result names the ended command's task: the name is tied to that call now, and no row opens.
+  beginCommand(scene, { id: "call-c", step: STEP_LATER, command: SLEEP });
+  answerCall(scene, { id: "call-c", text: leftRunningText(STEP_A, SLEEP) });
+  expect(rowsOf(scene, taskName(STEP_A))).toEqual([rows.released]);
+
+  // The report is the ended command's own outcome: it is that row's one end, told once.
+  const late = { status: "failed", summary: "exit 2" } as const;
+  expect(scene.drawer.completeExternalTask(taskName(STEP_A), late)).toBe(true);
+  expect(endsOf(scene, rows.released)).toEqual(["failed"]);
+  const again = { status: "completed", summary: "exit 0" } as const;
+  expect(scene.drawer.completeExternalTask(taskName(STEP_A), again)).toBe(false);
+  expect(endsOf(scene, rows.released)).toEqual(["failed"]);
+});
+
+test("a released command a stop of this session signalled, then found gone, ends once as stopped: agy's report after adds no second end", async () => {
+  const scene = sceneOf({ stopSettleMs: SETTLE_MS });
+  const rows = releasedBesideForeground(scene);
+  scene.drawer.noteStopPending(taskName(STEP_A));
+  expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
+  await waitUntil(() => listedRows(scene).length === 0, "the released row's retirement");
+  expect(endsOf(scene, rows.released)).toEqual(["stopped"]);
+
+  const late = { status: "failed", summary: "exit 143" } as const;
+  expect(scene.drawer.completeExternalTask(taskName(STEP_A), late)).toBe(false);
+  expect(endsOf(scene, rows.released)).toEqual(["stopped"]);
+  expect(toldGone(scene, rows.released)).toBe(0);
+});
+
 test("a released command found gone by a stop draws nothing once its drawer has closed", async () => {
   const scene = sceneOf({ stopSettleMs: SETTLE_MS });
   const rows = releasedBesideForeground(scene);

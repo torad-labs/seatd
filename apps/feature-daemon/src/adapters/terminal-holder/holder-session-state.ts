@@ -4,7 +4,7 @@ import type {
   HolderExit,
   StopAnsweredFields,
   TerminalFields,
-  WelcomeFields,
+  WelcomeHeard,
 } from "@seatd/holder-protocol/holder-messages.types";
 import { MAX_FRAME_DATA_BYTES, MAX_HOLDER_FRAME_BYTES } from "@seatd/holder-protocol/holder-protocol";
 import type { SeatExit } from "#features/seats/seat.types.ts";
@@ -32,7 +32,7 @@ import type { HolderWaits } from "./holder-waits.ts";
 /** What the connection is doing: being handed the terminals, or carrying the live exchange. */
 type Phase =
   | { readonly kind: "greeting" }
-  | { readonly kind: "handing"; readonly welcome: WelcomeFields; readonly held: HeldTerminal[] }
+  | { readonly kind: "handing"; readonly welcome: WelcomeHeard; readonly held: HeldTerminal[] }
   | { readonly kind: "live" }
   | { readonly kind: "ended" };
 

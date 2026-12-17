@@ -60,6 +60,23 @@ export const HOLDER_FIXTURES: readonly HolderMessage[] = [
     capabilities: [],
     holder: { pid: 4242, instance: "holder-instance-one", startedAt: 1_760_900_000_000 },
     replayBytes: 1_048_576,
+    build: {
+      kind: "built",
+      version: "0.2.0",
+      commit: "a054e54",
+      dirty: true,
+      bun: "1.4.5",
+      id: "one",
+    },
+  },
+  // A holder built before welcomes named a build.
+  {
+    kind: "welcome",
+    protocol: 1,
+    capabilities: [],
+    holder: { pid: 4243, instance: "holder-instance-two", startedAt: 1_760_900_000_001 },
+    replayBytes: 1_048_576,
+    build: undefined,
   },
   { kind: "refused", reason: "the token does not match holder.token" },
   { kind: "superseded" },

@@ -37,8 +37,9 @@ type SeenBy = "watch" | "stop";
  */
 function endUnreported(state: DrawerState, taskId: string, outcome: string): boolean {
   const record = lifecycleOfName(state, taskId);
-  keepUnreportedEnd(state, taskId);
-  if (!completeTrackedTask(state, taskId, { status: "unreported", summary: GONE_SUMMARY })) {
+  const end = { status: "unreported", summary: GONE_SUMMARY } as const;
+  keepUnreportedEnd(state, taskId, end);
+  if (!completeTrackedTask(state, taskId, end)) {
     return false;
   }
   logLifecycle(state, { record, outcome });

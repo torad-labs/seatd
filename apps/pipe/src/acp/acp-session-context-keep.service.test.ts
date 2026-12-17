@@ -112,7 +112,6 @@ test("a dead conversation's size never answers for the one that replaced it", as
 function slowTranscript(): WakeupWatchPort {
   return {
     watch: (options: Parameters<WakeupWatchPort["watch"]>[0]) => ({
-      pause: (): void => undefined,
       resumeFromEnd: (): Promise<void> => Promise.resolve(),
       pollNow: async (): Promise<void> => {
         await Bun.sleep(READ_MS);
