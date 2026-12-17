@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
+import { waitUntil } from "../../acp/_acp-wait.ts";
 import { matchesWatchedFile, readFileIdentity, watchDirectoryFile } from "./file-watch.adapter.ts";
 
 /*
@@ -8,9 +9,9 @@ import { matchesWatchedFile, readFileIdentity, watchDirectoryFile } from "./file
  * verifies real directory watch delivery on create/write and atomic rename.
  */
 
-const EVENT_WAIT_MS = 2000;
+/** How often the target is written again until the watch is live: a cadence, not a deadline. */
+const REWRITE_EVERY_MS = 100;
 const POLL_STEP_MS = 20;
-const REWRITE_EVERY_TICKS = 5;
 const scratchDirs: string[] = [];
 
 afterAll(() => {
@@ -19,24 +20,27 @@ afterAll(() => {
   }
 });
 
-async function waitForWatchEvent(
-  readCount: () => number,
-  writeTarget: () => Promise<void>,
-): Promise<boolean> {
-  const deadline = Date.now() + EVENT_WAIT_MS;
-  let tick = 0;
-  while (Date.now() < deadline) {
-    if (readCount() >= 1) {
-      return true;
-    }
-    // macOS FSEvents registers asynchronously after `fs.watch` returns, so re-poke until the stream attaches.
-    if (tick % REWRITE_EVERY_TICKS === 0) {
-      await writeTarget();
-    }
-    tick += 1;
-    await Bun.sleep(POLL_STEP_MS);
-  }
-  return readCount() >= 1;
+/**
+ * Writes the target now and every `REWRITE_EVERY_MS` until the watch has delivered an event. There is no deadline in
+ * it: a watch that never delivers is ended by the test's own timeout, which this wait names first.
+ */
+async function waitForWatchEvent(readCount: () => number, writeTarget: () => Promise<void>): Promise<void> {
+  let wroteAt = Number.NEGATIVE_INFINITY;
+  await waitUntil(
+    async () => {
+      if (readCount() >= 1) {
+        return true;
+      }
+      // macOS FSEvents registers asynchronously after `fs.watch` returns, so re-poke until the stream attaches.
+      if (Date.now() - wroteAt >= REWRITE_EVERY_MS) {
+        wroteAt = Date.now();
+        await writeTarget();
+      }
+      return false;
+    },
+    "the directory watch to deliver an event",
+    { pollMs: POLL_STEP_MS },
+  );
 }
 
 test("matchesWatchedFile preserves events with null, undefined, empty, or dot filenames and filters siblings", () => {
@@ -75,13 +79,12 @@ test("watchDirectoryFile delivers events on target write and ignores unrelated f
   });
   expect(watcher).toBeDefined();
   try {
-    const delivered = await waitForWatchEvent(
+    await waitForWatchEvent(
       () => events,
       async (): Promise<void> => {
         await Bun.write(`${dir}/transcript.jsonl`, "hello\n");
       },
     );
-    expect(delivered).toBe(true);
     expect(readFileIdentity(`${dir}/transcript.jsonl`)?.size).toBe("hello\n".length);
   } finally {
     watcher?.close();

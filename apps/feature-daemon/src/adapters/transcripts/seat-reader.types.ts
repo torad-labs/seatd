@@ -1,7 +1,7 @@
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
 import type { ActivityRecord, ActivityRecordRules } from "#kernel/activity-record.ts";
-import type { ChildLaunch } from "#kernel/child-launch.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
@@ -88,10 +88,30 @@ type ReaderAnswer =
       readonly process: { readonly pid: number; readonly startedAtMs: number };
     };
 
+/** What a started reader's channel and end are handed to. */
+interface ReaderHandlers {
+  onAnswer(answer: ReaderAnswer): void;
+  onExit(): void;
+}
+
+/** One running seat reader as the daemon holds it: a channel to send it requests, and an end the daemon can force. */
+interface ReaderProcess {
+  send(request: ReaderRequest): void;
+  kill(signal: "SIGKILL"): void;
+  readonly exitCode: number | null;
+  readonly signalCode: number | string | null;
+  readonly exited: Promise<unknown>;
+}
+
 /** What the daemon's seat reader is built with (seat-reader.adapter.ts). */
 interface SeatReaderDeps {
-  /** How to start a reader: the daemon's own build with the reader's flag. */
-  readonly launch: ChildLaunch;
+  /**
+   * Starts a reader, the daemon's own build with the reader's flag (seat-reader-launch.adapter.ts), which answers
+   * through the handlers. The process is an edge: a test gives its own.
+   */
+  start(handlers: ReaderHandlers): ReaderProcess;
+  /** The time the daemon's side keeps: how long an order has been on a reader, and when to look again. */
+  readonly clock: Clock;
   readonly homeDir: string;
   /** Containment membership mode the reader should match; absent uses the host platform's default. */
   readonly containment?: SeatReaderContainment | undefined;
@@ -120,6 +140,8 @@ interface SeatReader {
 
 export type {
   ReaderAnswer,
+  ReaderHandlers,
+  ReaderProcess,
   ReaderRequest,
   SeatOrder,
   SeatReader,
