@@ -223,6 +223,9 @@ seatd inbox cancel worker-1 review-1  # take it back
 seatd inbox stop worker-1             # interrupt the running turn (the seat keeps running)
 ```
 
+On a pipe seat on an `agy` model with no turn running, `inbox stop` is a Desktop Stop: the person's messages `agy`
+has not been given yet are each answered as stopped and do not run. Inbox and peer messages still run.
+
 `inbox now` can itself be refused; the message stays queued. `--wait` waits until the turn is entered, not until
 the agent replies. Use a turn-specific completion signal if you need to know when that prompt finished. Programs can
 also talk to `<root>/inbox/<seat>.sock` directly: one JSON object per line, described in [Agent
