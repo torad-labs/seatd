@@ -2,13 +2,13 @@ import type { ContainmentMembership } from "@seatd/host/containment-membership.p
 import type { HostFacts } from "@seatd/host/host-facts.port";
 import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { HeldLease, LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
 import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
 import { prepareRootFolder } from "#adapters/host-files/root-folder.adapter.ts";
 import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
-import { isPidAlive } from "#adapters/process-signals/pid-control.adapter.ts";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
@@ -92,7 +92,8 @@ function seatTerminalsOf(
     clock: parts.clock,
     logger: parts.logger,
     limits: DEFAULT_HOLDING_LIMITS,
-    isPidAlive,
+    // The holder is a real process whatever a test scripts of the seats', so the host's own facts name it.
+    processes: createProcessSignals({ facts: edges.host.facts }),
   });
   return { launcher: holding.launcher, holding };
 }

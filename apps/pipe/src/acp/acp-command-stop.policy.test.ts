@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import type { ProcessFact, Read } from "@seatd/host/process-facts.port";
 import { type ProcessStart, parseProcessStart } from "@seatd/host/process-start";
 import {
-  groupPresenceOf,
   type RecordScope,
   type WitnessedGroup,
   type WitnessedLaunch,
@@ -13,7 +12,7 @@ import type { ArrivalForm } from "./acp-launch-identity.policy.ts";
 /*
  * What a stop may conclude about a witnessed launch's process group, row by row: every reading of the recorded pid
  * and what it allows. Only `live` is ever signalled, and no reading of the pid ever says a command has ended: that
- * is the system's to say of the group, in one answer alone (`groupPresenceOf`).
+ * is the system's to say of the group, in one answer alone (`ProcessSignals.groupPresenceOf`, @seatd/host).
  */
 
 const PID = 4242;
@@ -174,20 +173,3 @@ const ROWS: readonly {
 test.each(ROWS)("a stop finds $label", ({ launch, fact, ownForm, scope, expected }) => {
   expect(witnessedGroupOf(launch, { fact, ownForm, scope: scope ?? "same" })).toEqual(expected);
 });
-
-test.each([
-  { label: "took the signal", refusal: undefined, says: "known" },
-  // A group it would not let be signalled is still a group it has: macOS answers so for one all of whose processes
-  // have exited and wait to be reaped.
-  { label: "would not let the group be signalled (EPERM)", refusal: "EPERM", says: "known" },
-  { label: "has no group of the number (ESRCH)", refusal: "ESRCH", says: "gone" },
-] as const)("a system that $label says the group is $says", ({ refusal, says }) => {
-  expect(groupPresenceOf(refusal)).toBe(says);
-});
-
-test.each(["EINVAL", "ERR_INVALID_ARG_TYPE", "ENOENT", ""])(
-  "a refusal that says nothing of the group (%s) is no answer: the group is called neither known nor gone",
-  (refusal) => {
-    expect(groupPresenceOf(refusal)).toBeUndefined();
-  },
-);

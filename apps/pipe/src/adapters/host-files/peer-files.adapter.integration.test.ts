@@ -1,18 +1,29 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { ofThisPlatform } from "@seatd/host/_platform-tests";
+import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
+import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { findPeerKey, peerPathExists, preparePeerFolder, writePeerKey } from "./peer-files.adapter.ts";
 
 /*
  * Integration tests for `peer-files.adapter.ts` and `peer-key-files.adapter.ts`:
  * - `writePeerKey` atomically replaces private `0600` key files via exclusive temp + rename with zero leftover `.tmp`
  *   files, while refusing symlinks planted at the key path;
- * - `findPeerKey` prefers live-PID key files and reaps confirmed-dead-PID (`ESRCH`) stale key files.
+ * - `findPeerKey` prefers live-PID key files and reaps confirmed-dead-PID (`ESRCH`) stale key files, asking the host's
+ *   own process signals whether a key's pid has any process.
  */
 
 const PERMISSIONS_RANGE = 0o1000;
 const PRIVATE_FILE = 0o600;
 const PRIVATE_DIR = 0o700;
 const scratchDirs: string[] = [];
+
+/** The host's answer about a key file's pid, as the translator asks it. */
+function host(): { readonly processes: ReturnType<typeof createProcessSignals> } {
+  const facts = ofThisPlatform({ linux: createLinuxProcessFacts, darwin: createDarwinProcessFacts })();
+  return { processes: createProcessSignals({ facts }) };
+}
 
 afterAll(() => {
   for (const dir of scratchDirs.splice(0)) {
@@ -77,7 +88,7 @@ test("findPeerKey prefers the live PID key and reaps confirmed dead PID key file
   writePeerKey(deadKeyPath, "stale-dead-token");
   writePeerKey(liveKeyPath, "fresh-live-token");
 
-  expect(findPeerKey(dir, suffix)).toBe("fresh-live-token");
+  expect(findPeerKey(dir, suffix, host())).toBe("fresh-live-token");
   expect(peerPathExists(deadKeyPath)).toBe(false);
   expect(peerPathExists(liveKeyPath)).toBe(true);
 });
@@ -90,6 +101,6 @@ test("findPeerKey reaps a sole dead PID key file and returns undefined instead o
 
   writePeerKey(deadKeyPath, "orphan-dead-token");
 
-  expect(findPeerKey(dir, suffix)).toBeUndefined();
+  expect(findPeerKey(dir, suffix, host())).toBeUndefined();
   expect(peerPathExists(deadKeyPath)).toBe(false);
 });

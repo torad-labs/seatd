@@ -1,13 +1,9 @@
-import { type Recording, recordingOf } from "./_pipe-escape-recording.ts";
+import type { Presence } from "@seatd/host/process-signals.port";
+import { type Recording, readyRunIn, recordingOf, writeReadyFiles } from "./_pipe-escape-recording.ts";
 import { ESCAPE_MARKER, type EscapeEnv, type SelfCommand } from "./pipe-escape.policy.ts";
 import type { PipeEscapeDeps } from "./pipe-escape.service.ts";
-import {
-  type HandoffClaim,
-  type HandoffRead,
-  handoffFileOf,
-  readyPidOf,
-} from "./pipe-escape-handoff.policy.ts";
-import type { EscapeSpawnEnd } from "./pipe-escape-watch.service.ts";
+import { type HandoffClaim, type HandoffRead, handoffFileOf } from "./pipe-escape-handoff.policy.ts";
+import type { EscapedRun, EscapeSpawnEnd } from "./pipe-escape-watch.service.ts";
 
 /*
  * The escape's edges, faked for its service tests: the status text, the PATH look, the bus sockets, the hand-off
@@ -32,6 +28,8 @@ const SIGINT_EXIT = 130;
 const SIGHUP_EXIT = 129;
 const SIGQUIT_EXIT = 131;
 const UNCLAIMED_EXIT = 1;
+/** The start of the life a ready file this edge writes names beside its pid. */
+const READY_START = 5_550_002;
 const RUNTIME_DIR = "/run/user/1000";
 const BUS_SOCKET = `${RUNTIME_DIR}/bus`;
 const MANAGER_SOCKET = `${RUNTIME_DIR}/systemd/private`;
@@ -103,13 +101,13 @@ type WatchDeps = Pick<
   PipeEscapeDeps,
   | "clearEscapeMarker"
   | "guardStops"
-  | "isPidAlive"
-  | "killPid"
   | "onSignal"
-  | "readyPid"
+  | "presenceOf"
+  | "readyRun"
   | "removeHandoffDir"
   | "restoreEnv"
   | "signalExit"
+  | "signalRun"
   | "waitTick"
 >;
 
@@ -228,7 +226,7 @@ function folderDepsOf(options: EdgeOptions, recording: Recording): FolderDeps {
         return false;
       }
       recording.readyWrites.push({ path, pid });
-      recording.files.set(path, `${pid}\n`);
+      writeReadyFiles(recording, { path, pid, start: READY_START });
       return true;
     },
   };
@@ -237,10 +235,13 @@ function folderDepsOf(options: EdgeOptions, recording: Recording): FolderDeps {
 function watchDepsOf(recording: Recording): WatchDeps {
   return {
     onSignal: recording.capture,
-    killPid: (pid: number, signal: string): void => {
-      recording.killed.push({ pid, signal });
+    signalRun: (run: EscapedRun, signal: string): void => {
+      // As the adapter does: a run named by its pid alone is sent nothing.
+      if (run.start !== undefined) {
+        recording.killed.push({ pid: run.pid, signal });
+      }
     },
-    isPidAlive: (pid: number): boolean => recording.livePids.has(pid),
+    presenceOf: (run: EscapedRun): Presence => recording.presenceOf(run.pid),
     signalExit: (signal: string): number => SIGNAL_EXITS.get(signal) ?? SIGKILL_EXIT,
     waitTick: (): Promise<void> => recording.gate.parkTick(),
     guardStops: (): void => {
@@ -252,7 +253,7 @@ function watchDepsOf(recording: Recording): WatchDeps {
     clearEscapeMarker: (): void => {
       recording.markerClears.push(ESCAPE_MARKER);
     },
-    readyPid: (path: string): number | undefined => readyPidOf(recording.files.get(path)),
+    readyRun: (path: string): EscapedRun | undefined => readyRunIn(recording, path),
     removeHandoffDir: (dir: string): void => {
       recording.removedDirs.push(dir);
       for (const path of [...recording.files.keys()]) {

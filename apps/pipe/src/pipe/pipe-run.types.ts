@@ -8,6 +8,7 @@ import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import type { DesktopOutput } from "./pipe-desktop.port.ts";
 import type { RelayOptions, RelaySink } from "./pipe-relay.service.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
+import type { PipeTimer } from "./pipe-timer.service.ts";
 
 /** How the program ended: its exit code, or the name of the signal that ended it. */
 export interface ChildExit {
@@ -94,6 +95,8 @@ export interface PipeRunDeps {
   appendRecordLine?(filePath: string, text: string): void;
   /** Wall-clock milliseconds for protocol recording timestamps (defaults to `Date.now`). */
   now?(): number;
+  /** The clock the launcher counts its waits on after a child it observes has died (`pipe-child-capture.adapter.ts`). */
+  readonly timer: PipeTimer;
   /** The launcher's own standard input, its caller's bytes as they come, read only for a relayed program. */
   callerInput(): AsyncIterable<Uint8Array>;
   /** The command's absolute path, from the folder for a path and the PATH for a bare name; undefined when none. */

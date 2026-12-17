@@ -1,11 +1,23 @@
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readlinkSync, readSync, statSync } from "node:fs";
 import type { Read } from "../process-facts.port.ts";
 import { MAX_STAT_BYTES } from "./stat-line.ts";
 
 /*
  * Where Linux's process reads are made, /proc (proc(5)), and what a failed read of it means: no process only while
- * the table is the one the adapter started with.
+ * the table is the one the adapter started with. A table is this process's own only when its `self` names this
+ * process's own pid: a /proc mounted for another pid namespace (one this process's namespace is a child of, never
+ * remounted) numbers every process otherwise, so a pid kill(2) takes names another process there, or none.
  */
+
+/** Expected /proc read errors when a process exits mid-scan or is restricted by permissions. */
+const IGNORABLE_PROC_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ESRCH",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "ELOOP",
+]);
 
 const UNREADABLE_FOLDER_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
@@ -14,6 +26,14 @@ const UNREADABLE_FOLDER_CODES: ReadonlySet<string> = new Set([
   "ENOTDIR",
   "ELOOP",
 ]);
+
+/** What names a process in /proc, and in a `children` file. */
+export const POSITIVE_ID: RegExp = /^[1-9]\d*$/u;
+
+export function isIgnorableProcError(error: unknown): boolean {
+  const code = codeOf(error);
+  return code !== undefined && IGNORABLE_PROC_CODES.has(code);
+}
 
 export function codeOf(error: unknown): string | undefined {
   if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
@@ -36,6 +56,19 @@ export function boundedRead(path: string): string {
 
 export function unreadable<Value>(reason: string): Read<Value> {
   return { kind: "unreadable", reason };
+}
+
+/** Whether the table at `root` numbers processes as this process does: its `self` names this process's own pid. */
+export function isOwnTable(root: string): boolean {
+  try {
+    return readlinkSync(`${root}/self`) === String(process.pid);
+  } catch (error) {
+    const code = codeOf(error);
+    if (code === "EINVAL" || (code !== undefined && UNREADABLE_FOLDER_CODES.has(code))) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** A folder's device and inode, or undefined when it cannot be read. */
@@ -69,8 +102,8 @@ export function failedRead<Value>(
   const { proc, path } = paths;
   const code = codeOf(error);
   if (code === "ENOENT" || code === "ESRCH") {
-    if (!existsSync(`${proc.root}/self`)) {
-      return unreadable(`${proc.root} holds no process table`);
+    if (!isOwnTable(proc.root)) {
+      return unreadable(`${proc.root} holds no process table of this process's own`);
     }
     if (proc.identity === undefined || identityOf(proc.root) !== proc.identity) {
       return unreadable(`${proc.root} is no longer the process table it was`);

@@ -8,11 +8,11 @@ import type { Pending, ReaderState } from "./seat-reader-state.types.ts";
  */
 
 function isPaused(state: ReaderState, seat: string): boolean {
-  return isPausedAt(state.pauses.get(seat), performance.now());
+  return isPausedAt(state.pauses.get(seat), state.deps.clock.monotonicMs());
 }
 
 function pauseSeat(state: ReaderState, order: SeatOrder, waitedMs: number): void {
-  const pause = nextPause(state.pauses.get(order.seat), performance.now());
+  const pause = nextPause(state.pauses.get(order.seat), state.deps.clock.monotonicMs());
   state.pauses.set(order.seat, pause);
   state.deps.logger.warn(
     "a seat's files did not answer the seat reader in time; it is not read for a while",
