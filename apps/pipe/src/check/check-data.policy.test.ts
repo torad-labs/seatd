@@ -8,7 +8,8 @@ import builtIn from "./check-defaults.json" with { type: "json" };
  * `harness-profiles.json` gives for it. This protects that the shipped check reads whole, that an override changes
  * only what it names, that `null` removes a check, and that a check with a value it cannot run on is refused with
  * the path to the bad value rather than run with a guess. And that an override of the agent's delete command may
- * rename its words or ask nothing, but never add a flag that could delete more than the run's own conversation.
+ * rename its words or ask nothing, but never add an argument or a flag that could delete more than the run's own
+ * conversation.
  */
 
 function readCheck(check: AgentCheck | undefined): AgentCheck {
@@ -99,7 +100,7 @@ test("a transcript path that cannot name the conversation is refused", () => {
 });
 
 test("a profile can add a check for a harness the built-in data has none for, given whole", () => {
-  // No built-in delete command exists to hold its flags, so the whole check asks no delete.
+  // A harness with no built-in delete command may give only [].
   const whole = { ...builtIn.antigravity, agent: "other-agent", forget: [] };
   const profiles = [{ provider: "claude", pipeHarnessMap: { harnesses: { other: { check: whole } } } }];
 
@@ -110,16 +111,42 @@ test("a profile can add a check for a harness the built-in data has none for, gi
   expect(readCheck(checks.other).harness).toBe("other");
 });
 
-test("an override that adds a flag to the delete command is refused, naming the flag, and its check is not run", () => {
-  const { checks, problems } = readAgentChecks({
+/** The problems an override of the delete command gives, for `harness`. */
+function forgetProblemsOf(forget: readonly string[], harness = "antigravity"): readonly string[] {
+  const check = { ...builtIn.antigravity, forget };
+  const profiles = [{ provider: "claude", pipeHarnessMap: { harnesses: { [harness]: { check } } } }];
+  return readAgentChecks({ builtIn, profiles }).problems;
+}
+
+const AT = "pipeHarnessMap.harnesses.antigravity.check.forget";
+const COUNT_PROBLEM = `${AT} must have the built-in delete command's 4 arguments (conversations clean --yes {session}), renamed at most, so nothing can be added; or give []`;
+
+test("an override that adds to the delete command is refused, and its check is not run", () => {
+  const { checks } = readAgentChecks({
     builtIn,
     profiles: overriding({ forget: ["conversations", "clean", "--yes", "--older-than", "1s", "{session}"] }),
   });
 
   expect(checks.antigravity).toBeUndefined();
-  expect(problems).toEqual([
-    "pipeHarnessMap.harnesses.antigravity.check.forget adds --older-than, which the built-in delete command does not hold and which could delete more than the run's conversation; give [] or only the built-in command's flags",
+  expect(forgetProblemsOf(["conversations", "clean", "--yes", "--older-than", "1s", "{session}"])).toEqual([
+    COUNT_PROBLEM,
   ]);
+  expect(forgetProblemsOf(["conversations", "clean", "--yes", "{session}", "another-id"])).toEqual([
+    COUNT_PROBLEM,
+  ]);
+});
+
+test("an override that swaps in a flag the built-in command lacks is refused, naming the flag", () => {
+  expect(forgetProblemsOf(["conversations", "clean", "--all", "{session}"])).toEqual([
+    `${AT} adds --all, which the built-in delete command does not hold and which could delete more than the run's conversation; give [] or only the built-in command's flags`,
+  ]);
+});
+
+test("a harness with no built-in check may give only [] as its delete command", () => {
+  expect(forgetProblemsOf(["conversations", "clean", "{session}"], "other")).toEqual([
+    "pipeHarnessMap.harnesses.other.check.forget must be [] for a harness with no built-in delete command",
+  ]);
+  expect(forgetProblemsOf([], "other")).toEqual([]);
 });
 
 test("an override may ask no delete, or rename the delete command's words", () => {

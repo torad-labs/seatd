@@ -1,6 +1,6 @@
 import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { isForgetCommand, wideningFlagsOf } from "./check-conversation.policy.ts";
+import { forgetProblems } from "./check-conversation.policy.ts";
 import type {
   AgentCheck,
   Anchor,
@@ -201,25 +201,6 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       answerMs: millisecondsOf(bounds, "answerMs"),
     },
   };
-}
-
-/** What is wrong with a check's delete command: not one conversation by its id, or a flag the built-in one lacks. */
-function forgetProblems(
-  at: string,
-  input: { readonly forget: readonly string[]; readonly shipped: readonly string[] },
-): readonly string[] {
-  if (input.forget.length === 0) {
-    return [];
-  }
-  if (!isForgetCommand(input.forget)) {
-    return [
-      `${at}.forget must be empty, or give the agent's delete command with {session} as one whole argument, once`,
-    ];
-  }
-  return wideningFlagsOf(input.forget, input.shipped).map(
-    (flag) =>
-      `${at}.forget adds ${flag}, which the built-in delete command does not hold and which could delete more than the run's conversation; give [] or only the built-in command's flags`,
-  );
 }
 
 /** The delete command the built-in data gives `harness`, which an override may not widen. */

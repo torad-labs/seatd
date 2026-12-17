@@ -4,8 +4,9 @@
  * change together. A run asks the agent's own delete command (`forget` in the check data, such as `agy conversations
  * clean --yes {session}`) for the one conversation it created, by the id the agent gave its own `session/new`. The
  * id is one argument, never shell source, and only a plain id is ever given; anything else asks nothing. A person's
- * override may rename the command's words but add no flag the built-in command lacks: a flag such as `--older-than`
- * could turn a delete of one conversation into a delete of many, on a run a session starts unseen.
+ * override is `[]`, or the built-in command with its words renamed at most: as many arguments, `{session}` once, and
+ * no flag the built-in command lacks. An added flag such as `--older-than`, or an added word, could turn a delete of
+ * one conversation into a delete of many, on a run a session starts unseen.
  */
 
 const SESSION = "{session}";
@@ -39,6 +40,33 @@ function wideningFlagsOf(args: readonly string[], shipped: readonly string[]): r
   return args.filter((arg) => arg.startsWith(FLAG_START) && !shipped.includes(arg));
 }
 
+/** What is wrong with a check's delete command: not one conversation by its id, or a flag the built-in one lacks. */
+function forgetProblems(
+  at: string,
+  input: { readonly forget: readonly string[]; readonly shipped: readonly string[] },
+): readonly string[] {
+  if (input.forget.length === 0) {
+    return [];
+  }
+  if (!isForgetCommand(input.forget)) {
+    return [
+      `${at}.forget must be empty, or give the agent's delete command with {session} as one whole argument, once`,
+    ];
+  }
+  if (input.shipped.length === 0) {
+    return [`${at}.forget must be [] for a harness with no built-in delete command`];
+  }
+  if (input.forget.length !== input.shipped.length) {
+    return [
+      `${at}.forget must have the built-in delete command's ${String(input.shipped.length)} arguments (${input.shipped.join(" ")}), renamed at most, so nothing can be added; or give []`,
+    ];
+  }
+  return wideningFlagsOf(input.forget, input.shipped).map(
+    (flag) =>
+      `${at}.forget adds ${flag}, which the built-in delete command does not hold and which could delete more than the run's conversation; give [] or only the built-in command's flags`,
+  );
+}
+
 /**
  * Why a run must not ask the agent to delete its conversation, or undefined when it asks: a kept run keeps it, and
  * while a process of the run outlived its end the agent may still be writing that conversation.
@@ -57,4 +85,4 @@ function heldBackBy(input: {
   return undefined;
 }
 
-export { forgetArgsOf, heldBackBy, isForgetCommand, wideningFlagsOf };
+export { forgetArgsOf, forgetProblems, heldBackBy, isForgetCommand, wideningFlagsOf };
