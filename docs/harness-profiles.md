@@ -268,7 +268,10 @@ A target may also carry `check`, the data `seatd-pipe --check` plays against the
 ([cli-reference.md](cli-reference.md#agent-checks-seatd-pipe---check)). The built-in check for
 `antigravity` ships with the pipe; a profile's `check` is laid over it field by field (objects
 merge, anything else replaces), so `{"check":{"bounds":{"givenMs":8000}}}` changes one bound and
-`{"check":{"onInstall":false,"onAgentChange":false}}` turns off both automatic starts. `"check": null`
+`{"check":{"onInstall":false,"onAgentChange":false}}` turns off both automatic starts. The bounds are
+`turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after Desktop sent it),
+`readMs` (a message read after a turn, from the send), `afterStepMs` (a message sent mid-turn read after the
+step the agent was in ended) and `answerMs` (Send now answered), each in milliseconds. `"check": null`
 removes the check. The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
 is needed. The daemon only accepts the key; it never reads its content.
 

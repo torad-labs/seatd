@@ -1629,7 +1629,7 @@ plan can wrap the command or add arguments.
 | 127 | Program not found, or could not be spawned unseated |
 
 A leading `--acp` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
-transcripts without launching a pipe seat. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
+transcripts without launching a pipe seat, leaving out conversations held in an agent check's own folder. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
 
 ### set-model and answer
 
@@ -1683,6 +1683,7 @@ result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat
 ```
 seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] [--trigger install|agentChange]
 seatd-pipe --check --status [--json] [--root DIR]
+seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]
 ```
 
 Plays the person's questions about a Desktop bridge against the real agent, through this build's own translator,
@@ -1701,12 +1702,28 @@ them. The questions, for `antigravity` (`agy`):
 
 Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
 question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
-waiting behind when its bound ran out. `--json` prints the same as one JSON line. A run takes one agent conversation,
-about eleven prompts and ten minutes; the agent runs only `sleep` commands. It runs in a private folder of its own,
-with its own Claude config folder, and is removed when it ends unless `--keep DIR` keeps the timeline, the
-recorder's wire record and the translator's stderr there. Every process the run started is ended by pid and command
-line, however the run ends. The outcome is appended to `<root>/agent-checks/<harness>.jsonl` with the agent's
-version and file and this build's version, commit and file.
+waiting behind when its bound ran out. `--json` prints the same as one JSON line.
+
+Giving a message to the agent is seatd's part, measured from Desktop sending it. Reading it is the agent's: an agent
+reads a message that arrives mid-turn when the step it is in ends, so a mid-turn read is measured from the end of
+the step the agent was in when the message was given (`read after the agent's "sleep 45" ended`), against
+`afterStepMs`. The time from the send is printed beside it as information and never judged, so a long command
+of the agent's own never fails a question; a read that does not follow the step's end within its bound does. A
+message given while the agent was in no step, or read before that step ended, is measured from when it was given.
+
+A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
+runs in a private folder of its own, with its own Claude config folder, and is removed when it ends unless
+`--keep DIR` keeps it there: the timeline, the recorder's wire record, the translator's stderr and the scenario runs
+(`runs.json`). Every line is scrubbed of credentials as it is written (a header, field or environment entry named
+as one, a `Bearer` or `Basic` value, a token in a URL), so no kept run holds one; the bytes between the translator
+and the agent pass unchanged. The folder the agent works in holds a `.seatd-agent-check` mark, and
+`seatd-pipe --sync-agy` copies no conversation from a marked folder, so a check's conversation never joins the
+person's project list. Every process the run started is ended by pid and command line, however the run ends. The
+outcome is appended to `<root>/agent-checks/<harness>.jsonl` with the agent's version and file and this build's
+version, commit and file.
+
+`--answer KEPT_RUN` starts no agent: it answers a kept run's questions again from its timeline with the check data in
+force now, so a changed bound or rule can be judged against what was once measured. Its exit is a run's.
 
 The scenarios, prompts, what counts as read (a transcript record rule) and every bound are data: the built-in check
 in the pipe, overridden by `pipeHarnessMap.harnesses.<id>.check` in `<root>/harness-profiles.json`
