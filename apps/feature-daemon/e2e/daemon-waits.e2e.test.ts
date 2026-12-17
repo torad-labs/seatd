@@ -80,7 +80,7 @@ function seatVerb(
   ) => Promise<JsonObject>,
 ): ExtensionVerb {
   return {
-    verbClass: "ordinary",
+    access: { callers: "everyone", attach: "never" },
     targetOf: (_caller: Principal, args: JsonObject | undefined): SeatName | undefined => seatOf(args),
     parse: (args: JsonObject | undefined): Result<ExtensionCall, string> => {
       const seat = seatOf(args);

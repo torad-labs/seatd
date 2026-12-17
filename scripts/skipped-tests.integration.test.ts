@@ -1,11 +1,18 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { runToEnd, withTree } from "./_temp-tree.ts";
-import { describeFailed, describeSkipped, failedTests, skippedTests } from "./skipped-tests.ts";
+import {
+  describeFailed,
+  describeSkipped,
+  failedTests,
+  reportedTests,
+  skippedTests,
+} from "./skipped-tests.ts";
+import { testCommand } from "./test-command.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 /**
- * The check fails a green `bun test` that left tests out. These tests run bun test for real over a tree
- * written under /tmp, read the JUnit report it wrote, and judge what the check would see in it.
+ * The check fails a green `bun test` that left tests out. These tests run the check's own test command, the parallel
+ * one, for real over a tree written under /tmp, read the JUnit report it wrote, and judge what the check would see in it.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -80,15 +87,19 @@ interface Place {
   readonly reason: "skipped" | "todo";
 }
 
-/** Runs bun test over `files` in a tree of their own and returns the JUnit report and the exit code. */
+/**
+ * Runs the check's test command over `files` in a tree of their own and returns the JUnit report and the exit code.
+ * The tree holds no scripts/test-timings.json, so the run also shows the command does without the durations file.
+ */
 function bunTestReport(files: Readonly<Record<string, string>>): Promise<BunTestRun> {
   return withTree(files, async (tree) => {
-    const run = await runToEnd(["bun", "test", "--reporter=junit", "--reporter-outfile=report.xml"], {
-      cwd: tree,
-    });
-    return { report: await Bun.file(`${tree}/report.xml`).text(), exit: run.exit };
+    const report = `${tree}/report.xml`;
+    const run = await runToEnd(testCommand(report), { cwd: tree });
+    return { report: await Bun.file(report).text(), exit: run.exit };
   });
 }
+
+const alphabetical = (a: string, b: string): number => a.localeCompare(b);
 
 /** Where each skipped test of the report is, and why it was left out. */
 const placesOf = (report: string): Place[] =>
@@ -156,5 +167,59 @@ describe("tests a red bun test failed", () => {
 
     expect(exit).toBe(0);
     expect(failedTests(report)).toEqual([]);
+  });
+});
+
+describe("tests spread over several files by the parallel workers", () => {
+  test("every file's failed and left-out tests are named with their own file, and the run is red", async () => {
+    const { report, exit } = await bunTestReport({
+      "ran.test.ts": ALL_RAN_TEST,
+      "seat.test.ts": SEAT_TEST,
+      "scope.test.ts": SCOPE_TEST,
+      "failing.test.ts": FAILING_TEST,
+    });
+
+    expect(exit).not.toBe(0);
+    expect(
+      failedTests(report)
+        .map((failure) => `${failure.file}:${failure.line}`)
+        .toSorted(alphabetical),
+    ).toEqual(["failing.test.ts:3", "failing.test.ts:5"]);
+    expect(
+      placesOf(report).toSorted((a, b) => `${a.file}:${a.line}`.localeCompare(`${b.file}:${b.line}`)),
+    ).toEqual([
+      { file: "scope.test.ts", line: 5, reason: "skipped" },
+      { file: "scope.test.ts", line: 6, reason: "skipped" },
+      { file: "seat.test.ts", line: 4, reason: "skipped" },
+      { file: "seat.test.ts", line: 6, reason: "skipped" },
+      { file: "seat.test.ts", line: 9, reason: "todo" },
+    ]);
+    // Every file's tests reach the report: none lost by a worker, and the ones that ran are listed beside the rest.
+    expect(
+      [...new Set(reportedTests(report).map((reported) => reported.file))].toSorted(alphabetical),
+    ).toEqual(["failing.test.ts", "ran.test.ts", "scope.test.ts", "seat.test.ts"]);
+    expect(reportedTests(report).filter((reported) => reported.file === "ran.test.ts")).toHaveLength(2);
+  });
+
+  test("files that all pass leave nothing failed or left out and the run is green", async () => {
+    const { report, exit } = await bunTestReport({
+      "one.test.ts": ALL_RAN_TEST,
+      "two.test.ts": ALL_RAN_TEST,
+      "three.test.ts": ALL_RAN_TEST,
+    });
+
+    expect(exit).toBe(0);
+    expect(failedTests(report)).toEqual([]);
+    expect(skippedTests(report)).toEqual([]);
+    // Each file reports both of its tests once: a file the workers lost or ran twice changes this list.
+    expect(
+      reportedTests(report)
+        .map((reported) => `${reported.file} ${reported.name}`)
+        .toSorted(alphabetical),
+    ).toEqual(
+      ["one", "two", "three"]
+        .flatMap((file) => [`${file}.test.ts runs`, `${file}.test.ts runs on its condition`])
+        .toSorted(alphabetical),
+    );
   });
 });

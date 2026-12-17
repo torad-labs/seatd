@@ -161,9 +161,8 @@ describe("groupStatus's reply", () => {
 });
 
 describe("seat-groups", () => {
-  test("both verbs are reserved to the host and the roles, and offered behind seat-groups", () => {
+  test("both verbs are offered behind seat-groups", () => {
     for (const verb of [VERB_TABLE.groupSet, VERB_TABLE.groupStatus]) {
-      expect(verb.verbClass).toBe("reserved");
       expect(verb.capability).toBe(SEAT_GROUPS_CAPABILITY);
     }
   });

@@ -1,55 +1,75 @@
-import { formatPrincipal } from "#kernel/principal.ts";
+import { formatPrincipal, type Principal } from "#kernel/principal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { AuthorizationDecision, AuthorizationRequest, Denial } from "./authorization.types.ts";
+import type {
+  AuthorizationDecision,
+  AuthorizationRequest,
+  CallAccess,
+  Denial,
+} from "./authorization.types.ts";
 
-/**
- * What an attach principal may do, on its own seat only. `submit` is left out on purpose, and so is
- * `attach_token_mint`, so a minted capability cannot mint more (`server/auth/PrincipalGuard.kt:28-39`).
- * `activityHistory` reads its own seat's record of activity, named as its one target seat, and `result` its own seat's
- * runs' results, as every inspection verb is read.
- */
-const ATTACH_VERBS: ReadonlySet<string> = new Set<string>([
-  "attach",
-  "readScreen",
-  "write",
-  "resize",
-  "watch",
-  "watchResize",
-  "activityHistory",
-  "result",
-]);
+function outsideAttachVerbs(verb: string): AuthorizationDecision {
+  return denied(
+    "outsideAttachVerbs",
+    `attach: principal is seat-scoped interactive — ${verb} is outside its verb set`,
+  );
+}
 
-function authorizeKind(request: AuthorizationRequest, isAttachVerb: boolean): AuthorizationDecision {
-  const { principal, verb, target } = request;
-  switch (principal.kind) {
-    case "attach":
-      return authorizeAttach(principal.seat, { verb, target, isAttachVerb });
-    case "host":
-    case "role":
-    case "seat":
-      return allowed(`${formatPrincipal(principal)} principal is unrestricted`);
+function authorizeAttachOpen(
+  seat: SeatName,
+  request: {
+    readonly verb: string;
+    readonly target: SeatName | undefined;
+    readonly attach: "ownSeat" | "never";
+  },
+): AuthorizationDecision {
+  const { verb, target, attach } = request;
+  switch (attach) {
+    case "never":
+      return outsideAttachVerbs(verb);
+    case "ownSeat":
+      if (target !== seat) {
+        return denied("attachOtherSeat", "attach: principal may only address its own seat");
+      }
+      return allowed(`${verb} on its own seat is the attach: principal's whole scope`);
     default: {
-      const unreachable: never = principal;
-      throw new Error(`unknown principal ${JSON.stringify(unreachable)}`);
+      const unjudged: never = attach;
+      throw new Error(`unjudged attach access ${JSON.stringify(unjudged)}`);
     }
   }
 }
 
 function authorizeAttach(
   seat: SeatName,
-  request: { readonly verb: string; readonly target: SeatName | undefined; readonly isAttachVerb: boolean },
+  request: { readonly verb: string; readonly target: SeatName | undefined; readonly access: CallAccess },
 ): AuthorizationDecision {
-  const { verb, target, isAttachVerb } = request;
-  if (!isAttachVerb) {
-    return denied(
-      "outsideAttachVerbs",
-      `attach: principal is seat-scoped interactive — ${verb} is outside its verb set`,
-    );
+  const { verb, target, access } = request;
+  switch (access.callers) {
+    case "hostOnly":
+      return outsideAttachVerbs(verb);
+    case "everyone":
+      return authorizeAttachOpen(seat, { verb, target, attach: access.attach });
+    default: {
+      const unjudged: never = access;
+      throw new Error(`unjudged callers access ${JSON.stringify(unjudged)}`);
+    }
   }
-  if (target !== seat) {
-    return denied("attachOtherSeat", "attach: principal may only address its own seat");
+}
+
+function authorizeHostRights(
+  principal: Principal,
+  request: { readonly verb: string; readonly access: CallAccess },
+): AuthorizationDecision {
+  const { verb, access } = request;
+  switch (access.callers) {
+    case "hostOnly":
+      return denied("hostOnly", `${verb} is open to the local host only`);
+    case "everyone":
+      return allowed(`${formatPrincipal(principal)} principal is unrestricted`);
+    default: {
+      const unjudged: never = access;
+      throw new Error(`unjudged callers access ${JSON.stringify(unjudged)}`);
+    }
   }
-  return allowed(`${verb} on its own seat is the attach: principal's whole scope`);
 }
 
 function allowed(reason: string): AuthorizationDecision {
@@ -61,23 +81,27 @@ function denied(denial: Denial, reason: string): AuthorizationDecision {
 }
 
 /**
- * Whether a principal may call a core verb on a target. The attach principal is narrow: its own
- * verbs, on its own seat (`server/auth/PrincipalGuard.kt:179-206`). The host, every configured role
- * and every seat are unrestricted, on any seat. Until November 11, 2026 a seat was judged by the
- * verb's class and reached its own seat only; that day seatd came to refuse a seat
- * nothing (`hasHostRights` in `kernel/principal.ts`), so the class the request carries from the
- * protocol's verb table no longer decides any verdict. A verb the table does not name never reaches
- * this: the server answers it as unknown first. A reason names a role by its bare spelling and a
- * seat as `seat:<name>`.
+ * Whether a principal may call a verb on a target, by the access the verb's own row gives it: the protocol's
+ * verb table for a core verb, the extension that serves it for an extension's. Access keeps no list of verbs.
+ * The host may call every verb. A role and a seat may call every verb whose row is open to everyone, on any
+ * seat (`hasHostRights` in `kernel/principal.ts`). The attach principal is narrow: a verb its row opens to it,
+ * on its own seat (`server/auth/PrincipalGuard.kt:179-206`), so a minted capability cannot mint more. A verb
+ * no row names never reaches this: the server answers it as unknown first. A reason names a role by its bare
+ * spelling and a seat as `seat:<name>`.
  */
 export function authorize(request: AuthorizationRequest): AuthorizationDecision {
-  return authorizeKind(request, ATTACH_VERBS.has(request.verb));
-}
-
-/**
- * Whether a principal may call an extension's verb. An attach principal is refused, as it is refused
- * a core verb outside its set, and every other principal is allowed.
- */
-export function authorizeExtension(request: AuthorizationRequest): AuthorizationDecision {
-  return authorizeKind(request, false);
+  const { principal, verb, access, target } = request;
+  switch (principal.kind) {
+    case "attach":
+      return authorizeAttach(principal.seat, { verb, target, access });
+    case "role":
+    case "seat":
+      return authorizeHostRights(principal, { verb, access });
+    case "host":
+      return allowed(`${formatPrincipal(principal)} principal is unrestricted`);
+    default: {
+      const unreachable: never = principal;
+      throw new Error(`unknown principal ${JSON.stringify(unreachable)}`);
+    }
+  }
 }
