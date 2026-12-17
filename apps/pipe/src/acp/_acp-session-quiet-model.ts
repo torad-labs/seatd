@@ -14,7 +14,14 @@ import {
 import { exceptionFor } from "./_acp-session-quiet-drains.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
 import { isAcpCallOpen, isStopAwaited } from "./_acp-session-quiet-owed.ts";
-import { isOwnTurnOpen, isTextOp, isThoughtOp, noteOwnTurn, type OwnTurn } from "./_acp-session-quiet-own.ts";
+import {
+  isNewestPromptAnswered,
+  isOwnTurnOpen,
+  isTextOp,
+  isThoughtOp,
+  noteOwnTurn,
+  type OwnTurn,
+} from "./_acp-session-quiet-own.ts";
 import { noteReached } from "./_acp-session-quiet-reached.ts";
 import {
   echoReply,
@@ -166,18 +173,13 @@ function applyAgentSide(quiet: QuietState, op: QuietOp): void {
   }
 }
 
-/** How many of its prompts' answers the translator has read. */
-function answeredCount(quiet: QuietState): number {
-  return quiet.run.world.trace.filter((entry) => entry.kind === "prompt_end").length;
-}
-
 function applySessionOp(quiet: QuietState, op: QuietOp): void {
   if (!isModelOp(op)) {
     applyAgentSide(quiet, op);
     return;
   }
   const exiting = liveIndex(quiet);
-  const answered = answeredCount(quiet);
+  const wasAnswered = isNewestPromptAnswered(quiet.run.world.trace);
   applyOp(quiet.run, op);
   if (op.kind === "exit" && exiting !== undefined) {
     hangUpStartSessions(quiet.bridge, exiting);
@@ -192,9 +194,9 @@ function applySessionOp(quiet: QuietState, op: QuietOp): void {
       quiet.streamed.length = 0;
     }
   }
-  // ACP sends a prompt's lines before its answer: once an answer was read a reply's late copy cannot come, and a turn of
-  // `agy`'s own begun since was that prompt's work, and is over.
-  if (answeredCount(quiet) > answered) {
+  // ACP sends a prompt's lines before its answer: once the held prompt's answer was read a reply's late copy cannot come,
+  // and a turn of `agy`'s own begun since was that prompt's work, and is over. An older prompt's answer closes neither.
+  if (!wasAnswered && isNewestPromptAnswered(quiet.run.world.trace)) {
     quiet.isEchoable = false;
     quiet.isReplyOwed = false;
     quiet.isOwnTurnSaid = false;
@@ -266,6 +268,8 @@ async function runQuietModel(ops: readonly QuietOp[], hasTranscript = true): Pro
     isOwnTurnSaid: false,
     hasOwnTurnText: false,
     hasOwnTurnWords: false,
+    hasUnrecordedWords: false,
+    isAfterUnrecordedWords: false,
     promptsSeen: 0,
   };
   initializeQuiet(quiet);

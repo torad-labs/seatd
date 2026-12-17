@@ -8,6 +8,7 @@ import {
   A_REPLY_PAST_A_STEP_OF_CALLS,
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
+  A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
@@ -15,6 +16,7 @@ import {
   A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
   A_THOUGHT_WITH_NO_PROMPT_HELD,
   AN_EXIT_WITH_A_CARD_OPEN,
+  AN_OLDER_ANSWER_WHILE_A_COPY_IS_OWED,
   AN_UNRECORDED_CALL_AFTER_THE_REPLY,
   MORE_TEXT_AFTER_A_RECORDED_REPLY,
   ONE_THOUGHT_AFTER_THE_REPLY,
@@ -96,6 +98,11 @@ test.each([
   ["more text after a reply the transcript recorded in the turn", MORE_TEXT_AFTER_A_RECORDED_REPLY, true],
   ["the reviewer's seeds 1601757251 and -1598450967, shrunk", THE_REVIEWERS_SEEDS, true],
   [
+    "an older prompt's answer while a copy is owed (seed -1598450967, shrunk)",
+    AN_OLDER_ANSWER_WHILE_A_COPY_IS_OWED,
+    true,
+  ],
+  [
     "a Stop between words said while a copy is owed (seed -49158804, shrunk)",
     A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
     true,
@@ -170,6 +177,15 @@ test("a thought of agy's own with no prompt held stays running until agy's next 
   const endedOpsEnd = ended.trace.findIndex((event) => event.kind === "ops_end");
   expect(ended.broken).toEqual([]);
   expect(desktopViewOf(ended.trace.slice(0, endedOpsEnd)).told).toBe("idle");
+});
+
+test("agy's own reply that repeats an ended turn's unrecorded words, while its call runs, is read as their record: the turn stays running until a person's message", async () => {
+  const open = await runQuietModel(A_REPLY_THAT_REPEATS_UNRECORDED_WORDS);
+  const opsEnd = open.trace.findIndex((event) => event.kind === "ops_end");
+  expect(open.broken).toEqual([]);
+  expect(desktopViewOf(open.trace.slice(0, opsEnd)).told).toBe("running");
+  const ended = await runQuietModel([...A_REPLY_THAT_REPEATS_UNRECORDED_WORDS, { kind: "user" }]);
+  expect(ended.broken).toEqual([]);
 });
 
 test.each([

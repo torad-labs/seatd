@@ -189,6 +189,40 @@ const A_THOUGHT_WITH_NO_PROMPT_HELD: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
+/**
+ * The reviewer's seed `ACP_QUIET_SEED=-1598450967`, as this model shrinks it: two messages, the second steering the
+ * first; a reply ACP owes; the first prompt's answer, which closes nothing, as `agy` holds the second; words, then the
+ * held prompt's answer. The words may be the owed copy's start, and go with that answer.
+ */
+const AN_OLDER_ANSWER_WHILE_A_COPY_IS_OWED: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "deliver" },
+  { kind: "say", word: 0 },
+  { kind: "finish", end: "end_turn" },
+];
+
+/**
+ * The model's find (`ACP_QUIET_SEED=-2071641368`): a person's turn says words and ends at `agy`'s answer before any step
+ * records them; `agy` then begins a call over ACP it never finishes, says the same words, and the transcript records
+ * a reply of them. That reply is read as the record of the ended turn's words and passed over, so the turn of `agy`'s
+ * own stays open while its call does: Desktop shows it running until `agy`'s next reply, a person's message, a Stop or
+ * an exit.
+ */
+const A_REPLY_THAT_REPEATS_UNRECORDED_WORDS: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "say", word: 0 },
+  { kind: "finish", end: "end_turn" },
+  { kind: "update", update: "tool_call" },
+  { kind: "say", word: 0 },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
 /** The model's find: a reply the transcript drew in the turn, more text ACP said after it, then that text recorded. */
 const MORE_TEXT_AFTER_A_RECORDED_REPLY: readonly QuietOp[] = [
   { kind: "user" },
@@ -289,6 +323,7 @@ export {
   A_REPLY_PAST_A_STEP_OF_CALLS,
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
+  A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
@@ -296,6 +331,7 @@ export {
   A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
   A_THOUGHT_WITH_NO_PROMPT_HELD,
   AN_EXIT_WITH_A_CARD_OPEN,
+  AN_OLDER_ANSWER_WHILE_A_COPY_IS_OWED,
   AN_UNRECORDED_CALL_AFTER_THE_REPLY,
   MORE_TEXT_AFTER_A_RECORDED_REPLY,
   ONE_THOUGHT_AFTER_THE_REPLY,

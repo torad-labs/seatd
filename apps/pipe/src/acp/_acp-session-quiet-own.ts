@@ -1,3 +1,4 @@
+import type { Trace } from "./_acp-model-trace.ts";
 import { isHolding } from "./_acp-model-world.ts";
 import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
@@ -32,6 +33,13 @@ interface OwnTurn {
    * this turn's own words is sure to end it.
    */
   hasOwnTurnWords: boolean;
+  /** Whether words were said that no step has recorded yet. */
+  hasUnrecordedWords: boolean;
+  /**
+   * Whether the turn began with words of an ended turn still unrecorded: its reply may then repeat them and be read as
+   * their record, which the translator passes over, so the reply is not sure to end it.
+   */
+  isAfterUnrecordedWords: boolean;
 }
 
 /** Whether a turn of `agy`'s own is still open that quiet does not end: thoughts or calls alone, or a call running. */
@@ -72,7 +80,8 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
   const view = desktopViewOf(quiet.run.world.trace);
   noteCopy(quiet, op, view.personTurn === undefined && isHolding(quiet.run.world));
   // A person's message, a Stop, `agy` gone or the transcript's reply of the turn's words ends a turn of `agy`'s own.
-  if (OWN_TURN_ENDS.has(op.kind) || (op.kind === "reply" && quiet.hasOwnTurnWords)) {
+  const isOwnReply = op.kind === "reply" && quiet.hasOwnTurnWords && !quiet.isAfterUnrecordedWords;
+  if (OWN_TURN_ENDS.has(op.kind) || isOwnReply) {
     quiet.isOwnTurnSaid = false;
   }
   const isOwnLine = isOwnTurnLine(op) && view.personTurn === undefined;
@@ -81,8 +90,11 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
     quiet.isOwnTurnSaid = true;
     quiet.hasOwnTurnText = false;
     quiet.hasOwnTurnWords = false;
+    quiet.isAfterUnrecordedWords = quiet.hasUnrecordedWords;
   }
   noteOwnWords(quiet, op, isOwnLine && isTextOp(op));
+  quiet.hasUnrecordedWords =
+    (quiet.hasUnrecordedWords && op.kind !== "work" && op.kind !== "reply") || isTextOp(op);
 }
 
 /** Whether the turn of `agy`'s own said text since its last call, and words a step will record. */
@@ -93,5 +105,14 @@ function noteOwnWords(quiet: OwnTurn, op: QuietOp, isOwnText: boolean): void {
   quiet.hasOwnTurnWords = (quiet.hasOwnTurnWords && !isCallBegun && op.kind !== "work") || isOwnText;
 }
 
+/** Whether `agy` answered the newest prompt it was given: the one a turn ended on and `agy` holds, if any. */
+function isNewestPromptAnswered(trace: Trace): boolean {
+  const newest = trace.findLast((event) => event.kind === "prompt");
+  return (
+    newest?.kind === "prompt" &&
+    trace.some((event) => event.kind === "prompt_end" && event.prompt === newest.prompt)
+  );
+}
+
 export type { OwnTurn };
-export { isOwnTurnOpen, isTextOp, isThoughtOp, noteOwnTurn };
+export { isNewestPromptAnswered, isOwnTurnOpen, isTextOp, isThoughtOp, noteOwnTurn };
