@@ -126,9 +126,9 @@ async function endedThroughHandle(generation: SeatGeneration, scope: ScopeName):
  * only that none was there when it looked: `systemd-run` asks for the scope after it starts, and makes it even after
  * such a stop. So the "gone" counts only once the leader is proven ended, and each step follows the answer before it,
  * the leader's placement read after the stop answered. A leader whose life has ended, or that is proven gone from its
- * scope (the one table every seat question uses), leaves the "gone" as it is. A leader now inside its scope had it made since, so the scope's stop is
- * asked again. Any other leader, still entering or one the host cannot place, or one a second stop still finds no
- * unit for, is ended through its own handle, and the stop is answered at its exit.
+ * scope (the one table every seat question uses), leaves the "gone" as it is. A leader now inside its scope had it
+ * made since, so the scope's stop is asked again. Any other leader, still entering or one the host cannot place, or
+ * one a second stop still finds no unit for, is ended through its own handle, and the stop is answered at its exit.
  */
 async function answerOfGone(
   generation: SeatGeneration,
