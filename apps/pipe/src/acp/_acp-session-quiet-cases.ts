@@ -95,6 +95,18 @@ const A_REPLY_RECORDED_LONG_AFTER_ITS_TURN: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
+/**
+ * `agy`'s own turn, begun over ACP with no step read yet: it says something, writes a step of calls holding it, says
+ * its reply and rests; the transcript then records the reply, which is only what came after that step.
+ */
+const A_REPLY_PAST_A_STEP_OF_CALLS: readonly QuietOp[] = [
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "work" },
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "quiet" },
+  { kind: "reply" },
+];
+
 /** The model's find: ACP's own turn, stopped, whose text the transcript records after a late read of the prompt. */
 const A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ: readonly QuietOp[] = [
   { kind: "user" },
@@ -138,10 +150,22 @@ const MORE_TEXT_AFTER_A_RECORDED_REPLY: readonly QuietOp[] = [
   { kind: "reply" },
 ];
 
+/** The model's find: a person's reply drawn from the transcript, which ACP sends late inside their next turn. */
+const A_REPLY_ACP_SENDS_INTO_THE_NEXT_TURN: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "user" },
+  { kind: "echo" },
+];
+
 export {
   A_CARD_ANSWERED_AT_REST,
   A_REPLY_ACP_LAGS_BEHIND,
+  A_REPLY_ACP_SENDS_INTO_THE_NEXT_TURN,
   A_REPLY_AFTER_A_CARD_AT_REST,
+  A_REPLY_PAST_A_STEP_OF_CALLS,
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THE_TRANSCRIPT_RECORDED_FIRST,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,

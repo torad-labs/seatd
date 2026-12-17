@@ -51,6 +51,11 @@ interface TurnScript {
    * it is shown, and its cards answered, inside the person's next turn.
    */
   readonly isLagPastTheEnd: boolean;
+  /**
+   * `agy` ends its last step with no text while its background work runs, waiting for that work to wake it (as a
+   * real `agy` did with a background `sleep`): the reply is empty.
+   */
+  readonly isReplyEmpty: boolean;
   /** What comes after the reply comes once Desktop saw the turn end, or at once. */
   readonly isEndAwaited: boolean;
   /** What ACP says last, after everything else, with the transcript silent. */
@@ -67,6 +72,7 @@ const turnScriptArb: fc.Arbitrary<TurnScript> = fc.record({
   hasThought: fc.boolean(),
   hasFirstStep: fc.boolean(),
   isLagPastTheEnd: fc.boolean(),
+  isReplyEmpty: fc.boolean(),
   isEndAwaited: fc.boolean(),
   lateLines: fc.array(fc.constantFrom(...LATE_LINES), { maxLength: MAX_LATE_LINES }),
   ranks: fc.array(fc.nat(), { minLength: RANKS, maxLength: RANKS }),

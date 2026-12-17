@@ -11,9 +11,10 @@ import {
   isReplyReadyToEnd,
   isReplyTheTurnsEnd,
 } from "./acp-turn-end.service.ts";
-import { lateReplyOf, replyTailOf } from "./acp-turn-reply.policy.ts";
+import { isStreamedWhole, lateReplyOf, replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
 import { steerAtStepEnd } from "./acp-turn-steer.service.ts";
 import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
+import { awaitReplyCopy } from "./acp-wakeup-copies.service.ts";
 import {
   clearAcpIdleTimer,
   clearReplySettleTimer,
@@ -40,25 +41,46 @@ import {
 
 const DEFAULT_REPLY_SETTLE_MS = 2000;
 /** What ACP may still tell, and is shown, before its late copy of a reply. */
-const SHOWN_BEFORE_THE_COPY: ReadonlySet<string> = new Set([
-  "agent_thought_chunk",
-  "tool_call",
-  "tool_call_update",
-]);
+const SHOWN_BEFORE_THE_COPY: ReadonlySet<string> = new Set(["agent_thought_chunk", "tool_call"]);
 
 /** Draws the end of the reply ACP has not streamed yet, and remembers it so ACP's late repeat of it is known. */
+/**
+ * ACP may still send the reply after the transcript recorded it: the tail the transcript drew, or, when ACP streamed
+ * all of it, the whole reply again. A reply ACP drew none of in this step's place is awaited as nothing. Says the tail.
+ */
+function expectReplyCopy(
+  state: WakeupState,
+  step: { readonly content: string; readonly drawn: string },
+): string {
+  const tail = replyTailOf(step.drawn, step.content);
+  let awaited = tail;
+  if (tail.length === 0 && isStreamedWhole(step)) {
+    awaited = step.content.trim();
+  }
+  awaitReplyCopy(state, awaited, { prompt: state.session.steer.activePrompt, isThoughtDrawn: false });
+  return tail;
+}
+
+/** ACP has now streamed all of the reply the turn settles on: a copy it sends again is a repeat. */
+function expectCopyOfSettlingReply(state: WakeupState): void {
+  const content = state.pendingReplyContent;
+  if (content === undefined || state.lateReplyTail.length > 0) {
+    return;
+  }
+  const step = { content, drawn: state.userTurnText };
+  if (isStreamedWhole(step)) {
+    expectReplyCopy(state, step);
+  }
+}
+
 function drawReplyTail(state: WakeupState, live: LiveSession, content: string, drawn: string): void {
-  const tail = replyTailOf(drawn, content);
+  const tail = expectReplyCopy(state, { content, drawn });
   if (tail.length === 0) {
     return;
   }
   live.drawer.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: tail } });
   state.userTurnText = drawn + tail;
   state.hasUserTurnTextOutput = true;
-  state.lateReplyTail = tail;
-  state.hasReadLateReply = false;
-  state.isLateThoughtRepeat = false;
-  state.isOwnReplyCopy = false;
 }
 
 function persistFlushedTurn(state: WakeupState, live: LiveSession): void {
@@ -180,6 +202,7 @@ function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
     if (text.length > 0) {
       state.userTurnText = continuedTurnText(state) + text;
       state.hasUserTurnTextOutput = true;
+      expectCopyOfSettlingReply(state);
       if (state.replySettleTimer !== undefined) {
         state.pendingReplyDrawn += text;
       }
@@ -203,6 +226,9 @@ function flushUserTurnPlannerStep(
     noteStepUsage(state.session, step.usage);
   }
   clearAcpIdleTimer(state);
+  if (step.isDiscarded !== true) {
+    state.turnStepText = step.content;
+  }
   if (step.isDiscarded === true) {
     // A reply that stood before this attempt no longer ends the turn: `agy` went on past it.
     clearReplySettleTimer(state);
@@ -214,11 +240,17 @@ function flushUserTurnPlannerStep(
   }
   if (step.toolCalls.length > 0) {
     clearReplySettleTimer(state);
+    // What ACP said of this step is its own; the turn's reply is a later step's.
+    state.userTurnText = textPastStep(state.userTurnText, step.content);
     return;
   }
   clearReplySettleTimer(state);
   steerAtStepEnd(state.session);
   const drawnSoFar = continuedTurnText(state);
+  // A reply ACP streamed whole is drawn: a copy ACP sends while it settles is a repeat.
+  if (isStreamedWhole({ content: step.content, drawn: drawnSoFar })) {
+    expectReplyCopy(state, { content: step.content, drawn: drawnSoFar });
+  }
   const isTurnsEnd = isReplyTheTurnsEnd(state.session);
   if (isTurnsEnd) {
     drawReplyTail(state, live, step.content, drawnSoFar);
@@ -249,12 +281,20 @@ function isLateReplyRepeat(state: WakeupState, update: JsonRecord): boolean {
   if (state.lateReplyTail.length === 0) {
     return false;
   }
+  const { activePrompt, heldPrompt } = state.session.steer;
+  const asked = state.lateReplyPrompt;
+  const isAnotherTurn = state.session.isTurnRunning && asked !== activePrompt && asked !== heldPrompt;
+  if (asked !== undefined && isAnotherTurn) {
+    state.lateReplyTail = "";
+    return false;
+  }
   const kind = stringField(update, "sessionUpdate");
   if (kind === "agent_thought_chunk" && state.isLateThoughtRepeat && !state.hasReadLateReply) {
     return true;
   }
-  // What ACP still tells before its copy of the reply, a thought or a call, is shown, and the copy still awaited.
-  if (!state.hasReadLateReply && SHOWN_BEFORE_THE_COPY.has(kind ?? "")) {
+  // What ACP still tells before its copy of the reply, a thought or a call, is shown, and the copy still awaited. An
+  // answer to a call is shown and is nothing new: the call came before the reply.
+  if (kind === "tool_call_update" || (!state.hasReadLateReply && SHOWN_BEFORE_THE_COPY.has(kind ?? ""))) {
     return false;
   }
   if (kind !== "agent_message_chunk") {
@@ -266,6 +306,11 @@ function isLateReplyRepeat(state: WakeupState, update: JsonRecord): boolean {
   const late = lateReplyOf(before, text, state.hasReadLateReply);
   state.lateReplyTail = late.tail;
   state.hasReadLateReply = state.hasReadLateReply || late.tail !== before;
+  if (late.isLate && late.tail.length === 0) {
+    // That copy is whole: ACP may send another, which is a repeat too.
+    state.lateReplyTail = state.lateReplyWhole;
+    state.isLateThoughtRepeat = false;
+  }
   return late.isLate;
 }
 

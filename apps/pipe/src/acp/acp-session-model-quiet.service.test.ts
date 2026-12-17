@@ -3,7 +3,9 @@ import fc from "fast-check";
 import {
   A_CARD_ANSWERED_AT_REST,
   A_REPLY_ACP_LAGS_BEHIND,
+  A_REPLY_ACP_SENDS_INTO_THE_NEXT_TURN,
   A_REPLY_AFTER_A_CARD_AT_REST,
+  A_REPLY_PAST_A_STEP_OF_CALLS,
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THE_TRANSCRIPT_RECORDED_FIRST,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
@@ -83,6 +85,7 @@ test.each([
     true,
   ],
   ["more text after a reply the transcript recorded in the turn", MORE_TEXT_AFTER_A_RECORDED_REPLY, true],
+  ["a person's reply ACP sends late into their next turn", A_REPLY_ACP_SENDS_INTO_THE_NEXT_TURN, true],
 ] satisfies [string, readonly QuietOp[], boolean][])(
   "%s: every invariant holds",
   async (_name, ops, hasTranscript) => {
@@ -106,6 +109,10 @@ test.each([
   ["more message chunks than the hold, said on agy's own", PAST_THE_HOLD_ON_ITS_OWN],
   ["agy's own reply, which ACP sends again after the transcript recorded it", A_REPLY_ACP_LAGS_BEHIND],
   ["a person's reply the transcript records long after the turn ended", A_REPLY_RECORDED_LONG_AFTER_ITS_TURN],
+  [
+    "agy's own reply, recorded after a step of calls that holds what it said first",
+    A_REPLY_PAST_A_STEP_OF_CALLS,
+  ],
 ])("%s: every text is drawn exactly once, and the turn ends", async (_name, ops) => {
   const found = await runQuietModel(ops);
   expect(found.broken).toEqual([]);

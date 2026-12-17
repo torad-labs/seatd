@@ -11,6 +11,7 @@ import {
   observeToolBackgrounded,
 } from "./acp-turn-background.service.ts";
 import { awaitRetry, readRetryNote } from "./acp-turn-discard.service.ts";
+import { textPastStep } from "./acp-turn-reply.policy.ts";
 import {
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
@@ -22,6 +23,7 @@ import {
 import { observeInputRead } from "./acp-turn-steer.service.ts";
 import { isChatQuestionStep } from "./acp-wakeup.policy.ts";
 import { noteBackgroundTask } from "./acp-wakeup-background.service.ts";
+import { awaitReplyCopy } from "./acp-wakeup-copies.service.ts";
 import {
   drawAcpLine,
   drawHeldAcp,
@@ -188,34 +190,46 @@ function endSelfTurnForUser(state: WakeupState): void {
   state.hasUserTurnTextOutput = false;
   state.recentTurnDedup = undefined;
   state.isTranscriptAhead = false;
-  if (!state.isOwnReplyCopy) {
-    state.lateReplyTail = "";
-  }
+  state.turnStepText = "";
   closeSelfTurn(state, "end_turn", { shouldKick: false });
 }
 
 /**
- * ACP may send the reply it streamed in the person's turn again once the turn ended: that copy is a repeat. A tail the
- * transcript drew of this reply is already what is awaited.
+ * ACP may send the reply it streamed in the person's turn again once the turn ended, while `agy` still holds its
+ * prompt: that copy is a repeat. What the transcript drew of this reply is already what is awaited.
  */
 function expectTurnReplyCopy(state: WakeupState): void {
   const reply = state.userTurnText;
-  const isTailAwaited = state.lateReplyTail.length > 0 && reply.endsWith(state.lateReplyTail);
-  if (isTailAwaited || reply.trim().length === 0) {
+  const { heldPrompt } = state.session.steer;
+  const isAwaited = state.lateReplyTail.length > 0 && state.lateReplyPrompt === heldPrompt;
+  if (isAwaited || heldPrompt === undefined || reply.trim().length === 0) {
     return;
   }
-  state.lateReplyTail = reply;
-  state.hasReadLateReply = false;
-  state.isLateThoughtRepeat = false;
-  state.isOwnReplyCopy = false;
+  awaitReplyCopy(state, reply, { prompt: heldPrompt, isThoughtDrawn: false });
+}
+
+/**
+ * In a person's turn, ACP's copy of an earlier turn's reply comes before this turn's own text; once the turn drew its
+ * text, only the copy of the reply it is settling on is a repeat.
+ */
+function isCopyAwaitedInTurn(state: WakeupState): boolean {
+  const asked = state.lateReplyPrompt;
+  const isThisTurns = asked !== undefined && asked === state.session.steer.activePrompt;
+  return !state.hasUserTurnTextOutput || (isThisTurns && state.pendingReplyContent !== undefined);
 }
 
 /** A person's turn ended, or `agy` was opened: the watcher looks on from the transcript's end. */
 async function finishUserTurn(state: WakeupState): Promise<void> {
   clearReplySettleTimer(state);
   state.isMessageWaiting = false;
-  // The transcript's record of the reply, read later, however late, is passed over.
-  recordRecentTurnDedup(state, state.userTurnText);
+  // The transcript's record of what ACP said past its last step, or of the reply, is passed over however late.
+  const past = textPastStep(state.userTurnText, state.turnStepText);
+  if (past.trim().length > 0) {
+    recordRecentTurnDedup(state, past);
+  } else {
+    recordRecentTurnDedup(state, state.userTurnText);
+  }
+  state.turnStepText = "";
   expectTurnReplyCopy(state);
   state.userTurnText = "";
   state.hasUserTurnTextOutput = false;
@@ -260,7 +274,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     onHostMessage: (line: JsonRecord): void => handleHostMessage(state, line),
     onTurnAcpUpdate: (update: JsonRecord): void => onUserTurnAcpUpdate(state, update),
     isLateRepeat: (update: JsonRecord): boolean =>
-      !state.hasUserTurnTextOutput && isLateReplyRepeat(state, update),
+      isCopyAwaitedInTurn(state) && isLateReplyRepeat(state, update),
     beforeTurnEnd: async (): Promise<void> => {
       clearReplySettleTimer(state);
       state.isResumingTurn = true;

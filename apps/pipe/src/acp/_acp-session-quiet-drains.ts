@@ -5,14 +5,15 @@ import type { QuietOp } from "./_acp-session-quiet-ops.ts";
 import { stringField } from "./acp-json.policy.ts";
 
 /*
- * The quiet model's one known violation, issue #86 (CONTRIBUTING.md, known defects): the launcher's
+ * The quiet model's known violations. Issue #86 (CONTRIBUTING.md, known defects): the launcher's
  * `seatd_drain_before_replace`, sent while a turn `agy` began itself is open, is held until that turn ends, and when
  * the session's close or `agy`'s exit ends it, nothing answers the drain. Read from the trace for the one drain the
  * violation is about, from what Desktop was shown: Desktop was shown `agy` at work (`running`, or a card over it)
  * with no person's turn open when the drain came, no turn ended until that turn did, its result (naming no message)
  * is the run's last, and the session's close, or `agy`'s exit with nothing done between, came just before it. The
- * same unanswered drain anywhere else, or any other unanswered request, still fails. A test runs each minimal
- * sequence to show the exception still happens.
+ * same unanswered drain anywhere else, or any other unanswered request, still fails. And by design, as on main: what
+ * `agy` says while a Stop given with no person's turn open cancels the prompt it still holds is not drawn. A test runs
+ * each minimal sequence to show the exception still happens.
  */
 
 interface QuietException {
@@ -20,7 +21,7 @@ interface QuietException {
   readonly name: string;
   readonly invariant: QuietViolation["invariant"];
   readonly subject: string;
-  readonly verdict: "defect";
+  readonly verdict: "defect" | "by design";
   readonly why: string;
   readonly cite: string;
   holdsFor(trace: Trace, about: string | undefined): boolean;
@@ -48,8 +49,9 @@ function resultsOf(trace: Trace): readonly { readonly at: number; readonly uuid:
 }
 
 /**
- * Where the turn `agy` began itself that held drain `id` ended: the drain came while Desktop was shown that turn
- * running, and the first result after it, which names no message, is the run's last. Undefined when it is not so.
+ * Where the turns `agy` began itself that held drain `id` ended: the drain came while Desktop was shown such a turn
+ * running, and every result after it names no message (one turn of `agy`'s own may hand over to the next, as when ACP
+ * speaks in a turn the transcript opened), the last being the run's last. Undefined when it is not so.
  */
 function heldUntil(trace: Trace, id: string | undefined): number | undefined {
   const sentAt = trace.findIndex(
@@ -65,8 +67,8 @@ function heldUntil(trace: Trace, id: string | undefined): number | undefined {
   // A card `agy` asked shows over the turn: Desktop then shows `requires_action` while the turn runs beneath it.
   const isSelfTurnShown = SHOWN_AT_WORK.has(view.told ?? "idle") && view.personTurn === undefined;
   const after = resultsOf(trace).filter((result) => result.at > sentAt);
-  const [ending] = after;
-  if (!isSelfTurnShown || ending === undefined || ending.uuid !== null || after.length > 1) {
+  const ending = after.at(-1);
+  if (!isSelfTurnShown || ending === undefined || after.some((result) => result.uuid !== null)) {
     return undefined;
   }
   return ending.at;
@@ -91,6 +93,23 @@ function isDrainHeldAtQuietExit(trace: Trace, id: string | undefined): boolean {
   return exitAt >= 0 && isQuietBetween && (closedAt < 0 || closedAt > exitAt);
 }
 
+/**
+ * Text `about` was said after a Stop given with no person's turn open, and before `agy` answered any prompt: the Stop
+ * cancelled the prompt `agy` held after its reply, and the cancel was still in flight.
+ */
+function isSaidWhileStopCancels(trace: Trace, about: string | undefined): boolean {
+  const saidAt = trace.findIndex((event) => event.kind === "said" && event.text === about);
+  const stopAt = trace
+    .slice(0, Math.max(0, saidAt))
+    .findLastIndex(
+      (event) => event.kind === "control" && stringField(event.request, "subtype") === "interrupt",
+    );
+  if (saidAt < 0 || stopAt < 0 || desktopViewOf(trace, stopAt).personTurn !== undefined) {
+    return false;
+  }
+  return !trace.slice(stopAt, saidAt).some((event) => event.kind === "prompt_end");
+}
+
 const QUIET_EXCEPTIONS: readonly QuietException[] = [
   {
     name: "#86, a drain held by a turn agy began itself, at close",
@@ -100,7 +119,8 @@ const QUIET_EXCEPTIONS: readonly QuietException[] = [
     why:
       "A drain is held while a turn agy began itself is open (createActionDrain answers drains only when none is). " +
       "When Desktop's input closes with such a turn open, closeAcpSession ends the turn but never answers or " +
-      "refuses the held drain. #86.",
+      "refuses the held drain; nor does a turn that hands over to the next one agy begins (closeSelfTurn with " +
+      "shouldKick false). #86.",
     cite: "createActionDrain, answerDrains, closeAcpSession",
     holdsFor: isDrainHeldAtQuietClose,
     minimal: [
@@ -122,6 +142,26 @@ const QUIET_EXCEPTIONS: readonly QuietException[] = [
       { kind: "update", update: "agent_message_chunk" },
       { kind: "drain", canInterrupt: false },
       { kind: "exit", isPromptFirst: false },
+    ],
+  },
+  {
+    name: "what agy says while a Stop cancels the prompt it holds",
+    invariant: QUIET_INVARIANTS.text,
+    subject: "a text Desktop never saw",
+    verdict: "by design",
+    why:
+      "A Stop with no person's turn open cancels the prompt agy still holds after its reply; until agy answers the " +
+      "cancel, what it says is not drawn, as on main: the person asked it to stop. A real agy answers at once; the " +
+      "model's agy may never answer.",
+    cite: "handleUnsolicitedAcpUpdate (steer.cancellingPrompt), interruptAcpTurn",
+    holdsFor: isSaidWhileStopCancels,
+    minimal: [
+      { kind: "user" },
+      { kind: "read" },
+      { kind: "reply" },
+      { kind: "quiet" },
+      { kind: "interrupt" },
+      { kind: "update", update: "agent_message_chunk" },
     ],
   },
 ];

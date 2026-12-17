@@ -15,6 +15,7 @@ import {
   type TurnEvent,
   type TurnScript,
 } from "./_acp-background-turn-model.ts";
+import { replyDrawings, replyShowingsOf, replyTextOf, streamReply } from "./_acp-background-turn-reply.ts";
 import {
   announcement,
   answer,
@@ -44,7 +45,6 @@ import { wireObject } from "./acp-json.policy.ts";
  */
 
 const TEXT: string = "Looking first.";
-const REPLY = "Started; I will report when it ends.";
 const ASK_ID = 5000;
 const FIRST_COMMAND = "git status --short";
 /** What ACP says after the reply as ACP lagging the transcript, read before the settle wait passes. */
@@ -109,10 +109,16 @@ async function reply(play: Play): Promise<void> {
   if (turnResults(play) > 0) {
     play.broken.push("the turn ended before agy replied");
   }
-  if (!play.isAcpLagging) {
-    await say(play.world, REPLY);
+  const text = replyTextOf(play.script);
+  if (!play.isAcpLagging && text.length > 0) {
+    await say(play.world, text);
   }
-  written(play.world, play.lines.reply(REPLY));
+  // A step with no text still thinks: `agy` writes why it waits, so the step stands and is no thrown-away attempt.
+  if (text.length === 0) {
+    written(play.world, play.lines.planCalls([], ""));
+    return;
+  }
+  written(play.world, play.lines.reply(text));
 }
 
 async function announce(play: Play, kind: CallKind, call: number): Promise<void> {
@@ -200,15 +206,14 @@ async function expectThat(play: Play, isTrue: () => boolean, broken: string): Pr
 }
 
 /** What ACP says after all else, the transcript silent. */
-function sayLate(world: SteerWorld, line: LateLine): void {
+function sayLate(play: Play, line: LateLine): void {
+  const { world } = play;
   if (line === "thought") {
     world.agy.emit(
       updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm." } }),
     );
   } else if (line === "repeat") {
-    world.agy.emit(
-      updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: REPLY } }),
-    );
+    streamReply(play);
   } else if (line === "unrecorded") {
     world.agy.emit(announcement(UNRECORDED_CALL, "true"));
   } else {
@@ -226,17 +231,11 @@ async function playFirstStep(play: Play): Promise<void> {
   written(world, lines.finish(FIRST_OUTPUT));
 }
 
-/** How many times Desktop was shown the reply's text in a message of `agy`'s. */
-function replyDrawings(play: Play): number {
-  return play.world.harness.emitted.filter(
-    (line) => line.type === "assistant" && JSON.stringify(line).includes(REPLY),
-  ).length;
-}
-
 /**
  * The person's next message is given to `agy`. Every card is answered once: by then, or, when ACP told the turn's
  * calls only after the turn ended, once the next message's turn, in which they are shown, has ended. The reply's
- * text was shown once.
+ * text was shown once, never when `agy` ended its step in silence, and ACP's copies of it never
+ * (`replyShowingsOf`).
  */
 async function checkNextMessage(play: Play): Promise<void> {
   const { world, script } = play;
@@ -250,8 +249,10 @@ async function checkNextMessage(play: Play): Promise<void> {
   if (isShownNext) {
     checkCards(play);
   }
-  if (replyDrawings(play) !== 1) {
-    play.broken.push(`the reply was shown ${replyDrawings(play)} times`);
+  const showings = replyShowingsOf(script);
+  const drawings = replyDrawings(play);
+  if (drawings < showings.least || drawings > showings.most) {
+    play.broken.push(`the reply was shown ${drawings} times`);
   }
 }
 
@@ -278,9 +279,7 @@ async function playTurn(script: TurnScript): Promise<readonly string[]> {
       await playEvent(play, event);
     }
     if (isAcpLagging) {
-      world.agy.emit(
-        updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: REPLY } }),
-      );
+      streamReply(play);
     }
     if (script.isEndAwaited) {
       await quiet(world);
@@ -292,7 +291,7 @@ async function playTurn(script: TurnScript): Promise<readonly string[]> {
       await playEvent(play, event);
     }
     for (const line of script.lateLines) {
-      sayLate(world, line);
+      sayLate(play, line);
       await settled(world);
     }
     await quiet(world);

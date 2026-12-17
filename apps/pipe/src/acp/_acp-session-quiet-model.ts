@@ -153,12 +153,18 @@ function applyAgentSide(quiet: QuietState, op: QuietOp): void {
   }
 }
 
+/** How many of its prompts' answers the translator has read. */
+function answeredCount(quiet: QuietState): number {
+  return quiet.run.world.trace.filter((entry) => entry.kind === "prompt_end").length;
+}
+
 function applySessionOp(quiet: QuietState, op: QuietOp): void {
   if (!isModelOp(op)) {
     applyAgentSide(quiet, op);
     return;
   }
   const exiting = liveIndex(quiet);
+  const answered = answeredCount(quiet);
   applyOp(quiet.run, op);
   if (op.kind === "exit" && exiting !== undefined) {
     hangUpStartSessions(quiet.bridge, exiting);
@@ -169,6 +175,15 @@ function applySessionOp(quiet: QuietState, op: QuietOp): void {
     if (op.update === "agent_message_chunk" && said?.kind === "said") {
       quiet.streamed.push(said.text);
     }
+    // What ACP said before a call is the call's step's: a later step records only what came after it.
+    if (op.update === "tool_call") {
+      quiet.streamed.length = 0;
+    }
+  }
+  // ACP sends a prompt's lines before its answer: a reply's late copy cannot come once an answer was read, nor from
+  // an `agy` that exited.
+  if (op.kind === "exit" || answeredCount(quiet) > answered) {
+    quiet.echoable = undefined;
   }
 }
 

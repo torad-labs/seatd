@@ -4,16 +4,16 @@ import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
 import { discardSelfTurnAttempt } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
-import { replyTailOf } from "./acp-turn-reply.policy.ts";
+import { replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
 import { plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
+import { awaitReplyCopy, pastRecentTurn } from "./acp-wakeup-copies.service.ts";
 import { drawHeldAcp } from "./acp-wakeup-held-acp.service.ts";
 import type { TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
   clearAcpIdleTimer,
   closeSelfTurn,
-  isDuplicateRecentPlanner,
   openSelfTurn,
   settleOpenAcpTool,
   type WakeupState,
@@ -60,6 +60,8 @@ function readSelfTurnPlannerStep(
     return;
   }
   if (step.toolCalls.length > 0) {
+    // What ACP said of this step is its own; the turn's reply, which ends it, is what it says after.
+    state.acpStepText = textPastStep(state.acpStepText, step.content);
     return;
   }
   for (const toolCallId of [...state.openAcpTools.keys()]) {
@@ -97,8 +99,12 @@ function handleAcpTranscriptStep(state: WakeupState, reports: TaskReports, step:
     }
     return;
   }
-  if (step.kind === "planner" && !isDuplicateRecentPlanner(state, step)) {
-    readSelfTurnPlannerStep(state, live, step);
+  if (step.kind !== "planner") {
+    return;
+  }
+  const unseen = pastRecentTurn(state, step);
+  if (unseen !== undefined) {
+    readSelfTurnPlannerStep(state, live, unseen);
   }
 }
 
@@ -107,10 +113,7 @@ function expectLateReply(
   state: WakeupState,
   step: { readonly content: string; readonly thinking: string },
 ): void {
-  state.lateReplyTail = step.content;
-  state.hasReadLateReply = false;
-  state.isLateThoughtRepeat = step.thinking.trim().length > 0;
-  state.isOwnReplyCopy = true;
+  awaitReplyCopy(state, step.content, { prompt: undefined, isThoughtDrawn: step.thinking.trim().length > 0 });
 }
 
 /**
@@ -134,13 +137,13 @@ function isLeftToAcp(
 function handleTranscriptPlanner(
   state: WakeupState,
   reports: TaskReports,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
+  read: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
 ): void {
   if (state.session.steer.cancellingPrompt !== undefined) {
     return;
   }
   const isHeld = isPromptHeld(state.session);
-  if (step.isDiscarded === true) {
+  if (read.isDiscarded === true) {
     // An attempt ACP streamed first is `agy` at work: the turn shows what it said and waits for the next try.
     const isDrawn = drawHeldAcp(state);
     if (!isHeld || isDrawn) {
@@ -148,7 +151,8 @@ function handleTranscriptPlanner(
     }
     return;
   }
-  if (isDuplicateRecentPlanner(state, step)) {
+  const step = pastRecentTurn(state, read);
+  if (step === undefined) {
     return;
   }
   // `agy` is at work on its own, and ACP said something of it first: the turn is drawn from that, live.

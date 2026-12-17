@@ -3,9 +3,9 @@ import type { JsonRecord, WakeupTranscriptStep, WakeupWatcher } from "./acp.type
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
+import { contextUsedOf } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import type { OpenTool } from "./acp-turn-steer.types.ts";
+import type { ActivePrompt, OpenTool } from "./acp-turn-steer.types.ts";
 import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 /*
@@ -40,6 +40,8 @@ interface WakeupState {
    * reply, recorded late or written again. That step ends the wait, not a clock: the transcript may lag by any time.
    */
   recentTurnDedup: string | undefined;
+  /** The text of the last step of the person's turn the transcript recorded; what ACP said past it is yet to be. */
+  turnStepText: string;
   readonly pendingTranscriptTools: string[];
   readonly openAcpTools: Map<string, OpenTool>;
   /** What ACP said while no turn was open, held until the transcript says `agy` is at work (`acp-wakeup-held-acp`). */
@@ -72,14 +74,16 @@ interface WakeupState {
   isMessageWaiting: boolean;
   /** The end of a reply drawn from `agy`'s transcript, which ACP may still repeat after the turn ended. */
   lateReplyTail: string;
+  /** The whole of what was awaited: ACP may send its copy more than once, and each is a repeat. */
+  lateReplyWhole: string;
   hasReadLateReply: boolean;
   /** The transcript drew that reply's thinking too, so ACP's late copy of the thought is a repeat; else it is new. */
   isLateThoughtRepeat: boolean;
   /**
-   * The awaited copy is of a reply of `agy`'s own turn, which ACP may still send inside the person's next turn. A
-   * person's reply's copy is awaited only until their next message: a reply then that begins the same way is new.
+   * The person's prompt whose reply's copy is awaited; none for a reply of `agy`'s own turn. ACP sends a prompt's lines
+   * before its answer, so in a later person's turn, once `agy` answered that prompt, text is that turn's own.
    */
-  isOwnReplyCopy: boolean;
+  lateReplyPrompt: ActivePrompt | undefined;
 }
 
 /** The clock the turn's waits run on (`AcpSessionDeps.turnTimer`). */
@@ -116,24 +120,6 @@ function recordRecentTurnDedup(state: WakeupState, text: string): void {
     return;
   }
   state.recentTurnDedup = trimmed;
-}
-
-function isDuplicateRecentPlanner(
-  state: WakeupState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
-): boolean {
-  const dedup = state.recentTurnDedup;
-  state.recentTurnDedup = undefined;
-  if (dedup === undefined) {
-    return false;
-  }
-  if (step.toolCalls.length === 0 && step.content.trim() === dedup) {
-    if (step.usage !== undefined) {
-      noteStepUsage(state.session, step.usage);
-    }
-    return true;
-  }
-  return false;
 }
 
 function registerBackgroundTask(
@@ -278,6 +264,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     lastSeenStepIndex: undefined,
     watchedConversation: undefined,
     recentTurnDedup: undefined,
+    turnStepText: "",
     pendingTranscriptTools: [],
     openAcpTools: new Map(),
     heldAcp: [],
@@ -291,8 +278,9 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     isReplyDelayed: false,
     isMessageWaiting: false,
     lateReplyTail: "",
+    lateReplyWhole: "",
     isLateThoughtRepeat: false,
-    isOwnReplyCopy: false,
+    lateReplyPrompt: undefined,
     hasReadLateReply: false,
   };
 }
@@ -305,7 +293,6 @@ export {
   closeSelfTurn,
   continuedTurnText,
   createWakeupState,
-  isDuplicateRecentPlanner,
   openSelfTurn,
   recordRecentTurnDedup,
   registerBackgroundTask,

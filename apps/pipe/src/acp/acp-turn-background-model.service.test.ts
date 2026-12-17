@@ -13,7 +13,7 @@ import { playTurn } from "./_acp-background-turn-run.ts";
  * no end before `agy` replies; once it replied and nothing further arrives, one end within two settle waits, whatever
  * calls are still open and whatever ACP said after, the session at rest with no turn of `agy`'s own begun, and the
  * person's next message given to `agy`; every card answered once, a foreground one with its own output, a card ACP
- * tells only after the turn ended shown and answered in the next message's turn; the reply's text shown once. What this
+ * tells only after the turn ended shown and answered in the next message's turn; the reply's text shown once, ACP's copies never. What this
  * model leaves out is in its header. `ACP_BACKGROUND_MODEL_SEED` replays a seed, which is in the property's name.
  */
 
@@ -104,6 +104,8 @@ const SITUATIONS: Readonly<Record<string, Situation>> = {
     script.lateLines.includes("unrecorded"),
   "ACP after all else once Desktop saw the turn end": (script: TurnScript): boolean =>
     script.isEndAwaited && script.lateLines.length > 0,
+  "agy ends its step in silence while its background work runs": (script: TurnScript): boolean =>
+    script.isReplyEmpty && script.calls.some((kind) => kind !== "foreground"),
   "ACP tells the turn's calls only after the reply's settle wait ended the turn": (
     script: TurnScript,
     order: readonly TurnEvent[],
@@ -157,6 +159,7 @@ const CALLS_TOLD_AFTER_THE_END: TurnScript = {
   hasThought: false,
   hasFirstStep: true,
   isLagPastTheEnd: true,
+  isReplyEmpty: false,
   isEndAwaited: false,
   lateLines: [],
   ranks: ranksOf(CI_RANKS),
@@ -164,6 +167,51 @@ const CALLS_TOLD_AFTER_THE_END: TurnScript = {
 
 test("calls ACP tells only after the turn ended are shown and answered in the next message's turn, once", async () => {
   expect(await playTurn(CALLS_TOLD_AFTER_THE_END)).toEqual([]);
+});
+
+/**
+ * What a real `agy` did with a background `sleep`: it ended its step with no text, waiting for the command to wake it.
+ * The turn ends there, with no reply to show, and the person's next message goes in at once.
+ */
+const A_SILENT_STEP_OVER_BACKGROUND_WORK: TurnScript = {
+  calls: ["background"],
+  hasText: false,
+  isAskingLeave: false,
+  hasWaiting: false,
+  hasThought: false,
+  hasFirstStep: false,
+  isLagPastTheEnd: false,
+  isReplyEmpty: true,
+  isEndAwaited: true,
+  lateLines: [],
+  ranks: [],
+};
+
+test("a silent step while a background command runs ends the turn once, and the next message goes in", async () => {
+  expect(await playTurn(A_SILENT_STEP_OVER_BACKGROUND_WORK)).toEqual([]);
+});
+
+/**
+ * A reply recorded after a step whose text follows text no step holds, ACP telling the call and streaming the reply
+ * only after the turn ended, and then sending it again. The reply is drawn from the transcript in its own turn, and
+ * ACP's stream and copy of it are never shown.
+ */
+const A_REPLY_AFTER_TEXT_NO_STEP_HOLDS: TurnScript = {
+  calls: ["foreground"],
+  hasText: true,
+  isAskingLeave: false,
+  hasWaiting: false,
+  hasThought: false,
+  hasFirstStep: false,
+  isLagPastTheEnd: true,
+  isReplyEmpty: false,
+  isEndAwaited: false,
+  lateLines: ["repeat"],
+  ranks: ranksOf("[0, 0, 20]"),
+};
+
+test("a reply after text no step holds is drawn in its turn, and ACP's late stream and copy of it never", async () => {
+  expect(await playTurn(A_REPLY_AFTER_TEXT_NO_STEP_HOLDS)).toEqual([]);
 });
 
 test("a fixed draw of the model reaches every situation it names", () => {

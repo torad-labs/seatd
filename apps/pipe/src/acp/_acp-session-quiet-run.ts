@@ -110,8 +110,8 @@ function readPrompts(quiet: QuietRun): void {
 }
 
 /**
- * The live `agy` writes a step; one that is gone writes nothing. A reply holds what ACP streamed of it, as `agy`'s
- * do, or words of its own if ACP said none, which ACP may then send late.
+ * The live `agy` writes a step; one that is gone writes nothing. A step holds what ACP streamed of it, as `agy`'s do;
+ * a reply ACP said none of holds words of its own, which ACP may then send late.
  */
 function writeStep(quiet: QuietRun, isReply: boolean): void {
   if (liveLaunch(quiet.run.world) === undefined) {
@@ -131,8 +131,12 @@ function writeStep(quiet: QuietRun, isReply: boolean): void {
     quiet.transcript.emit({ kind: "planner", thinking: "", content, toolCalls: [], usage: undefined });
     return;
   }
+  // A step of calls holds what ACP streamed before them, as `agy`'s do.
+  if (chunks.length > 1) {
+    quiet.replies.set(content, chunks);
+  }
   const call = { name: "run_command", input: wireObject([["CommandLine", `make step-${quiet.serial}`]]) };
-  quiet.transcript.emit({ kind: "planner", thinking: "", content: "", toolCalls: [call], usage: undefined });
+  quiet.transcript.emit({ kind: "planner", thinking: "", content, toolCalls: [call], usage: undefined });
   quiet.transcript.emit({
     kind: "tool_result",
     status: "DONE",
