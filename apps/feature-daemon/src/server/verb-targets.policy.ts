@@ -46,9 +46,9 @@ export function targetOf(verb: VerbName, parsed: unknown): SeatName | undefined 
 }
 
 /**
- * What authorization is asked about a core verb: the caller, the verb with the class the protocol's
+ * What authorization is asked about a core verb: the caller, the verb with the access the protocol's
  * table gives it, and the seat the call addresses. Access keeps no list of verbs of its own, so the
- * table is the one place a verb's class is written.
+ * table is the one place who may call a verb is written.
  */
 export function coreAuthorizationOf(call: {
   readonly principal: Principal;
@@ -56,5 +56,5 @@ export function coreAuthorizationOf(call: {
   readonly target: SeatName | undefined;
 }): AuthorizationRequest {
   const { principal, verb, target } = call;
-  return { principal, verb, verbClass: verbSpecOf(verb).verbClass, target };
+  return { principal, verb, access: verbSpecOf(verb).access, target };
 }

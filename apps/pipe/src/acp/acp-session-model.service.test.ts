@@ -3,7 +3,8 @@ import fc from "fast-check";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
-import { REGRESSIONS, SEND_NOW_REGRESSIONS } from "./_acp-session-model-regressions.ts";
+import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
+import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven

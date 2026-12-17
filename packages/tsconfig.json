@@ -1,5 +1,9 @@
 {
   "extends": "../tsconfig.base.json",
-  "compilerOptions": { "isolatedDeclarations": true, "declaration": true },
+  "compilerOptions": {
+    "isolatedDeclarations": true,
+    "declaration": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/packages.tsbuildinfo"
+  },
   "include": ["*/src/**/*.ts"]
 }

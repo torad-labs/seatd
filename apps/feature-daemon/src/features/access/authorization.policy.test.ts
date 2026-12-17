@@ -1,103 +1,93 @@
 import { describe, expect, test } from "bun:test";
+import type { Principal } from "#kernel/principal.ts";
 import {
   attach,
-  type MatrixRow,
+  HOST_ONLY,
+  OPEN,
+  OWN_SEAT,
   other,
   own,
+  roleOf,
+  seat,
   targets,
-  unrestricted,
+  type Verdict,
   verdictOf,
 } from "./_authorization-fixtures.ts";
 import { authorize } from "./authorization.policy.ts";
-import type { VerbClass } from "./authorization.types.ts";
+import type { CallAccess } from "./authorization.types.ts";
 
-/** A core verb of a class, and the attach principal's verdict on each target. */
-type ClassRow = MatrixRow & { readonly verbClass: VerbClass };
+/**
+ * One kind of access a verb's row can give, and each principal's verdict under it: the host's, a role's and a
+ * seat's on any target, and an attach principal's on its own seat, on another seat and on no target.
+ */
+interface AccessRow {
+  readonly name: string;
+  readonly access: CallAccess;
+  readonly host: Verdict;
+  readonly roleAndSeat: Verdict;
+  readonly attachSelf: Verdict;
+  readonly attachOther: Verdict;
+  readonly attachNone: Verdict;
+}
 
-/** A verb outside the attach principal's set, which it is refused whatever the target. */
-function outsideAttachSet(verb: string, verbClass: VerbClass): ClassRow {
-  return {
-    verb,
-    verbClass,
+const matrix: readonly AccessRow[] = [
+  {
+    name: "open to everyone but an attach principal",
+    access: OPEN,
+    host: "allowed",
+    roleAndSeat: "allowed",
     attachSelf: "outsideAttachVerbs",
     attachOther: "outsideAttachVerbs",
     attachNone: "outsideAttachVerbs",
-  };
-}
-
-/**
- * Each class, judged for a verb outside the attach principal's set, and the attach principal's own
- * verbs, which it may call on its own seat whatever their class.
- */
-const matrix: readonly ClassRow[] = [
-  outsideAttachSet("spawn", "reserved"),
-  outsideAttachSet("submit", "ordinary"),
-  outsideAttachSet("kill", "selfOnly"),
-  outsideAttachSet("alive", "anyPrincipalAnyTarget"),
-  outsideAttachSet("whoami", "anyPrincipalSelf"),
-  ...(["write", "readScreen"] as const).map(
-    (verb): ClassRow => ({
-      verb,
-      verbClass: "ordinary",
-      attachSelf: "allowed",
-      attachOther: "attachOtherSeat",
-      attachNone: "attachOtherSeat",
-    }),
-  ),
-  ...(["resize", "attach", "watch", "watchResize"] as const).map(
-    (verb): ClassRow => ({
-      verb,
-      verbClass: "selfOnly",
-      attachSelf: "allowed",
-      attachOther: "attachOtherSeat",
-      attachNone: "attachOtherSeat",
-    }),
-  ),
+  },
+  {
+    name: "open to everyone, an attach principal on its own seat",
+    access: OWN_SEAT,
+    host: "allowed",
+    roleAndSeat: "allowed",
+    attachSelf: "allowed",
+    attachOther: "attachOtherSeat",
+    attachNone: "attachOtherSeat",
+  },
+  {
+    name: "open to the host alone",
+    access: HOST_ONLY,
+    host: "allowed",
+    roleAndSeat: "hostOnly",
+    attachSelf: "outsideAttachVerbs",
+    attachOther: "outsideAttachVerbs",
+    attachNone: "outsideAttachVerbs",
+  },
 ];
 
-describe("authorization over every class and principal", () => {
+const ROLES_AND_SEATS: readonly Principal[] = [roleOf("gym"), roleOf("orchestrator"), seat];
+
+describe("authorization by the access a verb's row gives it", () => {
   for (const row of matrix) {
-    test(`${row.verb}, ${row.verbClass}`, () => {
-      const { verb, verbClass } = row;
-      // The host, a role and a seat may call every verb, on the seat's own seat, on another and on none.
-      for (const principal of unrestricted) {
-        for (const target of targets) {
-          expect(verdictOf(authorize({ principal, verb, verbClass, target }))).toBe("allowed");
+    test(`a verb ${row.name}`, () => {
+      const { access } = row;
+      const verb = "probe";
+      for (const target of targets) {
+        expect(verdictOf(authorize({ principal: { kind: "host" }, verb, access, target }))).toBe(row.host);
+        for (const principal of ROLES_AND_SEATS) {
+          expect(verdictOf(authorize({ principal, verb, access, target }))).toBe(row.roleAndSeat);
         }
       }
-      expect(verdictOf(authorize({ principal: attach, verb, verbClass, target: own }))).toBe(row.attachSelf);
-      expect(verdictOf(authorize({ principal: attach, verb, verbClass, target: other }))).toBe(
-        row.attachOther,
-      );
-      expect(verdictOf(authorize({ principal: attach, verb, verbClass, target: undefined }))).toBe(
+      expect(verdictOf(authorize({ principal: attach, verb, access, target: own }))).toBe(row.attachSelf);
+      expect(verdictOf(authorize({ principal: attach, verb, access, target: other }))).toBe(row.attachOther);
+      expect(verdictOf(authorize({ principal: attach, verb, access, target: undefined }))).toBe(
         row.attachNone,
       );
     });
   }
-
-  test("the matrix judges every class", () => {
-    expect(new Set(matrix.map((row) => row.verbClass))).toEqual(
-      new Set<VerbClass>(["ordinary", "selfOnly", "reserved", "anyPrincipalAnyTarget", "anyPrincipalSelf"]),
-    );
-  });
 });
 
-describe("the attach principal's verb set", () => {
-  test("adds only read-only watch verbs to its existing seat-scoped interactive verbs", () => {
-    const callable = [
-      "spawn",
-      "write",
-      "submit",
-      "readScreen",
-      "resize",
-      "signal",
-      "kill",
-      "attach",
-      "watch",
-      "watchResize",
-    ].filter(
-      (verb) => authorize({ principal: attach, verb, verbClass: "ordinary", target: own }).kind === "allowed",
-    );
-    expect(callable).toEqual(["write", "readScreen", "resize", "attach", "watch", "watchResize"]);
+describe("the verb's name decides nothing", () => {
+  test("an attach principal is refused a verb its row closes to it, even one named like its own", () => {
+    expect(authorize({ principal: attach, verb: "write", access: OPEN, target: own })).toEqual({
+      kind: "denied",
+      denial: "outsideAttachVerbs",
+      reason: "attach: principal is seat-scoped interactive — write is outside its verb set",
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { VerbName } from "@seatd/protocol/verb-set.types";
-import { VERB_NAMES, verbSpecOf } from "@seatd/protocol/verbs";
+import { VERB_NAMES } from "@seatd/protocol/verbs";
 import { authorize } from "#features/access/authorization.policy.ts";
 import type { AuthorizationDecision, Denial } from "#features/access/authorization.types.ts";
 import { type Principal, parseRoleName } from "#kernel/principal.ts";
@@ -26,8 +26,8 @@ function roleOf(raw: string): Principal {
 type Verdict = "allowed" | Denial;
 
 /**
- * Every core verb the port shipped, plus the fleet verbs and `identify`, judged by access with each
- * verb's class from the protocol's table. The host, a role and a seat are allowed every one of them,
+ * Every core verb the port shipped, plus the fleet verbs and `identify`, judged by authorization with each
+ * verb's access from the protocol's table. The host, a role and a seat are allowed every one of them,
  * on the seat's own seat, on another and on none, so a row holds only the attach principal's
  * verdicts: on its own seat, on another seat, on no target.
  */
@@ -111,7 +111,7 @@ const matrix: readonly MatrixRow[] = [
   outsideAttachSet("identify"),
 ];
 
-describe("authorization over every core verb and principal, by the protocol table's class", () => {
+describe("authorization over every core verb and principal, by the protocol table's access", () => {
   for (const row of matrix) {
     test(`${row.verb}`, () => {
       const { verb } = row;
@@ -130,13 +130,6 @@ describe("authorization over every core verb and principal, by the protocol tabl
     expect<readonly string[]>(matrix.map((row) => row.verb).sort()).toEqual(
       VERB_NAMES.slice(0, matrix.length).sort(),
     );
-  });
-
-  test("every verb in the table, a later one too, has a class the matrix judges", () => {
-    const judged = new Set(matrix.map((row) => verbSpecOf(row.verb).verbClass));
-    for (const verb of VERB_NAMES) {
-      expect(judged).toContain(verbSpecOf(verb).verbClass);
-    }
   });
 });
 

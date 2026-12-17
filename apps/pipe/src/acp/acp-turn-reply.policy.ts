@@ -52,6 +52,24 @@ function streamedPastAttempt(drawn: string, attempt: string): string {
   return text.slice(at + said.length);
 }
 
+/**
+ * True once ACP has streamed the whole of a reply as `agy`'s transcript holds it, counting what `agy` cut from a long
+ * one: `drawn` is the turn's text ACP streamed since its last call.
+ */
+function isReplyStreamed(drawn: string, content: string): boolean {
+  const said = content.trim();
+  const text = drawn.trimStart();
+  const cut = CUT_MARK.exec(said);
+  if (cut === null) {
+    return text.includes(said);
+  }
+  const head = said.slice(0, cut.index);
+  const at = text.indexOf(head);
+  const length =
+    encoder.encode(head + said.slice(cut.index + cut[0].length)).length + Number(cut.groups?.omitted);
+  return at !== -1 && encoder.encode(text.slice(at)).length >= length;
+}
+
 interface LateReply {
   /** What of the drawn tail ACP has still to repeat. */
   readonly tail: string;
@@ -92,4 +110,4 @@ function lateReplyOf(tail: string, text: string, hasRead: boolean): LateReply {
 }
 
 export type { LateReply };
-export { lateReplyOf, replyTailOf, streamedPastAttempt };
+export { isReplyStreamed, lateReplyOf, replyTailOf, streamedPastAttempt };
