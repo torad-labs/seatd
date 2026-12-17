@@ -1,4 +1,5 @@
-import { setUp, setUpGit, withTree } from "./_temp-tree.ts";
+import { setUp, setUpGit } from "./_temp-tree.ts";
+import { TEMP_FOLDER } from "./environment.ts";
 
 const SCRIPTS = ["release.sh", "rig-build.sh", "pack-release.sh", "bun-pin.sh"] as const;
 const PLATFORMS = ["linux-x86_64", "linux-aarch64", "darwin-arm64", "darwin-x86_64"] as const;
@@ -171,9 +172,10 @@ const EXECUTABLES: readonly string[] = [
   ...PLATFORMS.map((p) => `edge/runner-${p}`),
 ];
 
-async function withReleaseTree(
-  use: (tree: string, commit: string, options: { cwd: string; env: Record<string, string> }) => Promise<void>,
-): Promise<void> {
+/** The committed release input, built once for a test file: each test copies it rather than building its own. */
+const template = { folder: "", commit: "" };
+
+async function populate(tree: string): Promise<string> {
   const scripts = await Promise.all(
     SCRIPTS.map(
       async (name) => [`scripts/${name}`, await Bun.file(new URL(name, import.meta.url)).text()] as const,
@@ -194,34 +196,70 @@ async function withReleaseTree(
     selected: "selected commit\n",
     [PIPE_MANIFEST]: pipeManifestAt(RELEASED_VERSION),
   };
-  await withTree(fixture, async (tree) => {
-    const options = { cwd: tree, env: environmentOf(tree) };
-    await setUp(["chmod", "+x", ...EXECUTABLES, ...SCRIPTS.map((name) => `scripts/${name}`)], options);
-    await setUpGit(tree, "init", "--initial-branch=main");
-    await Bun.write(`${tree}/private`, "private ancestor content\n");
-    await setUpGit(tree, "add", "private");
-    await setUpGit(tree, "commit", "-m", "private ancestor");
-    await setUpGit(tree, "rm", "private");
-    await setUpGit(
-      tree,
-      "add",
-      ".tool-versions",
-      "scripts",
-      "LICENSE",
-      "THIRD_PARTY_NOTICES.md",
-      "selected",
-      "apps",
-    );
-    await setUpGit(tree, "commit", "-m", "release input");
-    const commit = (await setUpGit(tree, "rev-parse", "HEAD")).trim();
-    await Bun.write(`${tree}/selected`, "later commit\n");
-    await Bun.write(`${tree}/${PIPE_MANIFEST}`, pipeManifestAt(LATER_VERSION));
-    await setUpGit(tree, "commit", "-am", "later code");
-    await Bun.write(`${tree}/selected`, "dirty edit\n");
-    await Bun.write(`${tree}/${PIPE_MANIFEST}`, pipeManifestAt(DIRTY_VERSION));
-    await Bun.write(`${tree}/dirty`, "dirty untracked file\n");
-    await use(tree, commit, options);
-  });
+  await Promise.all(Object.entries(fixture).map(([path, text]) => Bun.write(`${tree}/${path}`, text)));
+  const options = { cwd: tree, env: environmentOf(tree) };
+  await setUp(["chmod", "+x", ...EXECUTABLES, ...SCRIPTS.map((name) => `scripts/${name}`)], options);
+  await setUpGit(tree, "init", "--initial-branch=main");
+  await Bun.write(`${tree}/private`, "private ancestor content\n");
+  await setUpGit(tree, "add", "private");
+  await setUpGit(tree, "commit", "-m", "private ancestor");
+  await setUpGit(tree, "rm", "private");
+  await setUpGit(
+    tree,
+    "add",
+    ".tool-versions",
+    "scripts",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "selected",
+    "apps",
+  );
+  await setUpGit(tree, "commit", "-m", "release input");
+  const commit = (await setUpGit(tree, "rev-parse", "HEAD")).trim();
+  await Bun.write(`${tree}/selected`, "later commit\n");
+  await Bun.write(`${tree}/${PIPE_MANIFEST}`, pipeManifestAt(LATER_VERSION));
+  await setUpGit(tree, "commit", "-am", "later code");
+  await Bun.write(`${tree}/selected`, "dirty edit\n");
+  await Bun.write(`${tree}/${PIPE_MANIFEST}`, pipeManifestAt(DIRTY_VERSION));
+  await Bun.write(`${tree}/dirty`, "dirty untracked file\n");
+  return commit;
 }
 
-export { environmentOf, PLATFORMS, RELEASED_VERSION, runnerSetting, withReleaseTree };
+/**
+ * Builds the release input once, for a test file's `beforeAll`. Building it takes some twenty processes, and every test
+ * needs the same tree: a repository holding a commit to release, a later commit, and a dirty edit and file on top.
+ */
+async function prepareReleaseTemplate(): Promise<void> {
+  // The real path, as the kernel gives it: /tmp is a link to /private/tmp on macOS.
+  const base = (await setUp(["realpath", "--", TEMP_FOLDER], { cwd: "/" })).trim();
+  template.folder = `${base}/seatd-release-template-${crypto.randomUUID()}`;
+  await setUp(["mkdir", template.folder], { cwd: "/" });
+  template.commit = await populate(`${template.folder}/tree`);
+}
+
+/** Removes what `prepareReleaseTemplate` built, for a test file's `afterAll`. */
+async function discardReleaseTemplate(): Promise<void> {
+  await Bun.spawn(["rm", "-rf", template.folder]).exited;
+}
+
+async function withReleaseTree(
+  use: (tree: string, commit: string, options: { cwd: string; env: Record<string, string> }) => Promise<void>,
+): Promise<void> {
+  const tree = `${template.folder}/${crypto.randomUUID()}`;
+  try {
+    await setUp(["cp", "-pR", `${template.folder}/tree`, tree], { cwd: "/" });
+    await use(tree, template.commit, { cwd: tree, env: environmentOf(tree) });
+  } finally {
+    await Bun.spawn(["rm", "-rf", tree]).exited;
+  }
+}
+
+export {
+  discardReleaseTemplate,
+  environmentOf,
+  PLATFORMS,
+  prepareReleaseTemplate,
+  RELEASED_VERSION,
+  runnerSetting,
+  withReleaseTree,
+};

@@ -1,7 +1,9 @@
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import {
+  discardReleaseTemplate,
   environmentOf,
   PLATFORMS,
+  prepareReleaseTemplate,
   RELEASED_VERSION,
   runnerSetting,
   withReleaseTree,
@@ -10,6 +12,8 @@ import { runToEnd, setUp, withTree } from "./_temp-tree.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
+beforeAll(prepareReleaseTemplate, TEST_TIMEOUT_MS);
+afterAll(discardReleaseTemplate);
 
 const PINNED_BUILD = Bun.fileURLToPath(new URL("build-pinned.sh", import.meta.url));
 const USAGE_REFUSED = 64;
@@ -173,9 +177,11 @@ test("a received library for the wrong architecture fails before finalizing", as
   });
 });
 
+// The second lane refuses, so a lane has already been received and sits in the folder being prepared when the
+// release stops: the case that could leave a half release behind. Refusing a later lane adds only lanes to run.
 test("a lane that cannot start leaves no finalized directory or manifest", async () => {
   await withReleaseTree(async (tree, commit, options) => {
-    options.env.REFUSE_LANE = "darwin-x86_64";
+    options.env.REFUSE_LANE = "linux-aarch64";
     const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
     expect(run.exit, run.stderr).toBe(RUNNER_UNAVAILABLE);
     expect(run.stderr).toContain("runner unavailable");
