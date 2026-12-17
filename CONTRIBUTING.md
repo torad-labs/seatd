@@ -198,6 +198,12 @@ over the whole tree, `tsc --noEmit` over the packages alone (for
 the tmux parity corpus. It reports every failure rather than stopping at the
 first. Run it before opening a pull request.
 
+The check and `bun run build` run only on the Bun `.tool-versions` pins: on
+any other they stop before doing anything and name both versions, since a
+check proves only what it ran on and a compiled program carries the Bun that
+compiled it. Every bun they start is the one running them, never another
+found on `PATH`.
+
 CI (`.github/workflows/ci.yml`) does not invoke `bun run check` itself. It
 runs the same tools as named steps on `ubuntu-latest` and `macos-latest`:
 the install, the native build, Biome in CI mode over the whole tree,

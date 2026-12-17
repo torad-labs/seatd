@@ -14,6 +14,7 @@ import { buildArchive } from "./build-archive.ts";
 import { buildCommitDefines } from "./build-commit.ts";
 import { INTEL_MAC_ARCH, INTEL_MAC_LIBRARY_PATH } from "./build-native-target.ts";
 import { type BuildRequest, buildRequestOf, type Executable, INTEL_MAC_BUN_TARGET } from "./build-request.ts";
+import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
 
 const WEB_APP_DIR = Bun.fileURLToPath(new URL("../apps/web/", import.meta.url));
 
@@ -107,15 +108,11 @@ const buildLibraryIfStale = async (path: string, target: BuildRequest["target"])
     console.log(`the screen engine library is current: ${path}`);
     return true;
   }
-  const command = ["bun", "scripts/build-native.ts"];
+  const command = [RUNNING_BUN, "scripts/build-native.ts"];
   if (target === INTEL_MAC_BUN_TARGET) {
     command.push("--arch", INTEL_MAC_ARCH);
   }
-  const native = Bun.spawn(command, {
-    cwd: ROOT,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
+  const native = Bun.spawn(command, { cwd: ROOT, stdout: "inherit", stderr: "inherit" });
   return (await native.exited) === 0;
 };
 
@@ -125,7 +122,8 @@ const compile = async (
   { stage, target, defines }: { stage: string; target: BuildRequest["target"]; defines: readonly string[] },
 ): Promise<boolean> => {
   const outfile = `${stage}/${executable.name}`;
-  const command = ["bun", "build", ...COMPILE_FLAGS, ...defines, executable.entry, "--outfile", outfile];
+  const command = [RUNNING_BUN, "build", ...COMPILE_FLAGS, ...defines, executable.entry];
+  command.push("--outfile", outfile);
   if (target !== undefined) {
     command.push(`--target=${target}`);
   }
@@ -272,6 +270,9 @@ const build = async (request: BuildRequest): Promise<boolean> => {
 };
 
 const main = async (): Promise<number> => {
+  if (!(await isOnPinnedBun(ROOT, "build"))) {
+    return UNPINNED_EXIT;
+  }
   const programs = executables();
   const request = buildRequestOf(Bun.argv.slice(2), { defaultOut: DEFAULT_OUT, programs });
   if (request === undefined) {

@@ -2,6 +2,7 @@
 // check's install step, since the scope reads files with TypeScript from node_modules. This file loads no
 // TypeScript, so the check that imports it loads none before its install.
 
+import { RUNNING_BUN } from "../bun-pin.ts";
 import { type Environment, TEMP_FOLDER } from "../environment.ts";
 import { programRun } from "../program-run.ts";
 import type { BiomeScope } from "./lint-scope.ts";
@@ -153,8 +154,8 @@ export type DrawnScope = BiomeScope | { readonly kind: "undrawn"; readonly why: 
 /**
  * The scope `scripts/lint-scope/biome-scope.ts` draws for the tree at `root`, or why it drew none: it could not start,
  * exited non-zero, crashed, or printed what is no scope. A run the host ends, past its time or by a signal the host
- * ends processes with, is the whole tree, which holds every path the scope would. `bun` on PATH runs it, as every tool
- * here runs, with `--no-install`, so a tree with no node_modules fails here rather than draw the scope with a
+ * ends processes with, is the whole tree, which holds every path the scope would. The Bun running the check runs it, as
+ * every tool here runs, with `--no-install`, so a tree with no node_modules fails here rather than draw the scope with a
  * TypeScript Bun installed, which `bun.lock` does not pin. Its scratch files, as its copy of the index, go in a folder
  * of this run's under /tmp, which it is given as its argument, whatever TMPDIR says. That folder is removed here after
  * the run, since a scope ended past its time runs no cleanup of its own. A folder that cannot be made, as on a full
@@ -173,7 +174,7 @@ export async function drawnScope(
     }
     let run: ScopeRun;
     try {
-      run = await scopeRun(["bun", "--no-install", "scripts/lint-scope/biome-scope.ts", scratch], {
+      run = await scopeRun([RUNNING_BUN, "--no-install", "scripts/lint-scope/biome-scope.ts", scratch], {
         cwd: root,
         env,
         timeoutMs,

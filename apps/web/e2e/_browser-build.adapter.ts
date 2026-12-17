@@ -34,7 +34,7 @@ async function buildOnce(run: RunCommand): Promise<string> {
   const folder = await ownedBrowserFolder(() => []);
   programs.folder = folder;
   await run({
-    command: ["bun", BUILD_SCRIPT, "--out", folder, ...WORLD_PROGRAMS],
+    command: [process.execPath, BUILD_SCRIPT, "--out", folder, ...WORLD_PROGRAMS],
     cwd: REPOSITORY,
     timeout: BUILD_TIMEOUT_MS,
   });

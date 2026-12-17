@@ -5,6 +5,7 @@
 // shebang runs on Bun, and a tool node_modules lacks fails rather than being fetched unpinned.
 // See CONTRIBUTING.md.
 
+import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
 import { TEMP_FOLDER, withVariable } from "./environment.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
@@ -130,7 +131,7 @@ const hasTests = async (): Promise<boolean> => {
 // The tools come from node_modules, and a fresh checkout has none.
 // Installing first keeps Bun from auto-installing underneath a tool that is already running.
 const steps: StepPlan[] = [
-  { name: "install", command: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"] },
+  { name: "install", command: [RUNNING_BUN, "install", "--frozen-lockfile", "--ignore-scripts"] },
   biomeStep,
   {
     name: "dependency-cruiser",
@@ -152,7 +153,7 @@ const steps: StepPlan[] = [
 
 // The integration tests and parity load the screen engine's native library, so it is built before they run.
 if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
-  steps.push({ name: "build-native", command: ["bun", "scripts/build-native.ts"] });
+  steps.push({ name: "build-native", command: [RUNNING_BUN, "scripts/build-native.ts"] });
 }
 // bun test exits 0 when a test is skipped or marked todo, and a test that did not run checks nothing.
 // Its JUnit report names each one, so the step fails on them as it fails on a failing test. Each failed test's
@@ -162,7 +163,7 @@ if (await hasTests()) {
   steps.push({
     name: "bun test",
     command: [
-      "bun",
+      RUNNING_BUN,
       "test",
       `--timeout=${TEST_TIMEOUT_MS}`,
       "--reporter=junit",
@@ -195,7 +196,7 @@ if (await hasTests()) {
   });
 }
 if (await Bun.file(`${root}scripts/parity.ts`).exists()) {
-  steps.push({ name: "parity", command: ["bun", "scripts/parity.ts"] });
+  steps.push({ name: "parity", command: [RUNNING_BUN, "scripts/parity.ts"] });
 }
 
 const clean = (text: string): string =>
@@ -263,17 +264,26 @@ async function stepOf(planned: StepPlan): Promise<Step> {
   return planned;
 }
 
-const failed: string[] = [];
-for (const planned of steps) {
-  const failure = await runStep(await stepOf(planned));
-  if (failure !== undefined) {
-    failed.push(failure);
+/** Runs every step, reporting each, and says whether the check passed. */
+async function runSteps(): Promise<void> {
+  const failed: string[] = [];
+  for (const planned of steps) {
+    const failure = await runStep(await stepOf(planned));
+    if (failure !== undefined) {
+      failed.push(failure);
+    }
+  }
+  if (failed.length === 0) {
+    console.log("\ncheck passed");
+  } else {
+    console.log(`\ncheck failed: ${failed.join(", ")}`);
+    process.exitCode = 1;
   }
 }
 
-if (failed.length === 0) {
-  console.log("\ncheck passed");
+// A check proves only what it ran on, so it runs on the pinned Bun or not at all, and every step runs that Bun.
+if (await isOnPinnedBun(root, "check")) {
+  await runSteps();
 } else {
-  console.log(`\ncheck failed: ${failed.join(", ")}`);
-  process.exitCode = 1;
+  process.exitCode = UNPINNED_EXIT;
 }
