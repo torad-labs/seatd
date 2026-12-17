@@ -232,6 +232,23 @@ const REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },
+  {
+    name: "an effort change sent again after agy exited with a permission card open holds no message out of the next turn",
+    ops: [
+      SLOW_OPEN,
+      { kind: "user" },
+      { kind: "effort", level: "low" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      { kind: "exit", isPromptFirst: false },
+      // The effort change again, under its own id (the first request Desktop sent).
+      { kind: "control_again", pick: 0 },
+      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
 ];
 
 export type { Regression };
