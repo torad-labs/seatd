@@ -10,8 +10,9 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
 
 /*
  * Stop while the agent holds two messages it has not read. This protects what the person sees come of them: each one's
- * command run once, each shown once, and one result for both that is neither an error nor empty. A message run twice
- * or never, shown twice, or answered twice or empty fails; a Stop the agent had read them before asks nothing.
+ * command run once, each shown once, and one result for both, not an error, after the agent's answer was shown. A
+ * message run twice or never, shown twice, or answered twice or with nothing shown fails; a Stop the agent had read them
+ * before asks nothing.
  */
 
 const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
@@ -30,6 +31,7 @@ const AT = {
   twoShown: 15_020,
   oneRan: 17_000,
   twoRan: 19_000,
+  answered: 20_500,
   result: 21_000,
   late: 45_000,
   end: 60_000,
@@ -72,18 +74,23 @@ function echo(at: number, message: SentMessage): Observation {
   return seen(at, "desktopOut", { type: "user", isReplay: true, uuid: message.uuid });
 }
 
+/** The agent's answer as Desktop is shown it, streamed before the turn's result. */
+function answerShown(at: number, text: string): Observation {
+  return seen(at, "desktopOut", { type: "assistant", message: { content: [{ type: "text", text }] } });
+}
+
 interface Answered {
   readonly uuid: string;
-  readonly text: string;
   readonly isError?: boolean;
 }
 
+/** A turn's result, which carries no text of its own, as the translator writes it. */
 function result(at: number, fields: Answered): Observation {
   const record = wireObject([
     ["type", "result"],
     ["user_message_uuid", fields.uuid],
     ["is_error", fields.isError ?? false],
-    ["result", fields.text],
+    ["result", ""],
   ]);
   return seen(at, "desktopOut", record);
 }
@@ -95,13 +102,14 @@ function clean(): Observation[] {
     sent(AT.oneSent, ONE),
     sent(AT.twoSent, TWO),
     stop(AT.stop),
-    result(AT.stopped, { uuid: FIRST.uuid, text: "", isError: true }),
+    result(AT.stopped, { uuid: FIRST.uuid, isError: true }),
     read(AT.read, ONE),
     echo(AT.oneShown, ONE),
     echo(AT.twoShown, TWO),
     command(AT.oneRan, ONE),
     command(AT.twoRan, TWO),
-    result(AT.result, { uuid: ONE.uuid, text: "ACTED\n\nACTED" }),
+    answerShown(AT.answered, "ACTED\nACTED"),
+    result(AT.result, { uuid: ONE.uuid }),
   ];
 }
 
@@ -158,7 +166,7 @@ test("a held message shown twice fails", () => {
   expect(failures(answer)).toEqual([["the second held message shown to Desktop as taken in", "2 times"]]);
 });
 
-test("the held messages answered twice, empty, as an error or under the second fail", () => {
+test("the held messages answered twice, with nothing shown, as an error or under the second fail", () => {
   const withResult = (fields: Answered): Observation[] =>
     clean().map((one) => {
       if (one.record.user_message_uuid === ONE.uuid) {
@@ -166,17 +174,16 @@ test("the held messages answered twice, empty, as an error or under the second f
       }
       return one;
     });
-  const twice = [...clean(), result(AT.late, { uuid: TWO.uuid, text: "ACTED" })];
+  const twice = [...clean(), result(AT.late, { uuid: TWO.uuid })];
+  const unshown = clean().filter((one) => one.record.type !== "assistant");
 
   const name = "one result for the held messages";
   expect(failures(answerOf(twice))).toEqual([[name, "2 results named the held messages"]]);
-  expect(failures(answerOf(withResult({ uuid: ONE.uuid, text: " " })))).toEqual([
-    [name, "the result was empty"],
-  ]);
-  expect(failures(answerOf(withResult({ uuid: ONE.uuid, text: "stopped", isError: true })))).toEqual([
+  expect(failures(answerOf(unshown))).toEqual([[name, "Desktop was shown no answer before it"]]);
+  expect(failures(answerOf(withResult({ uuid: ONE.uuid, isError: true })))).toEqual([
     [name, "the result was an error"],
   ]);
-  expect(failures(answerOf(withResult({ uuid: TWO.uuid, text: "ACTED" })))).toEqual([
+  expect(failures(answerOf(withResult({ uuid: TWO.uuid })))).toEqual([
     [name, "the result named the second held message, not the first"],
   ]);
 });

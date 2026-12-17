@@ -1729,8 +1729,8 @@ send to the read is printed as information, with the step it waited behind.
 `held-at-stop` sends two messages 4 s into the same thought, each asking the agent to run `echo` with the message's own
 marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
 time: each message's command started exactly once, Desktop shown each message as taken in exactly once, and one result
-for the turn they make, naming the first of them, neither an error nor empty. A run in which the agent read either
-message before the Stop asks nothing and is unanswered.
+for the turn they make, naming the first of them, not an error, with the agent's answer shown to Desktop before it. A
+run in which the agent read either message before the Stop asks nothing and is unanswered.
 
 A run takes one agent conversation, about fourteen prompts and twelve minutes; the agent runs only `sleep` and `echo`
 commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every

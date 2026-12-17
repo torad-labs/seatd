@@ -1,4 +1,4 @@
-import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { firstSeen, isRuleRecord } from "./check-events.policy.ts";
 import { type Judging, sentOf, unanswered } from "./check-measure.policy.ts";
@@ -12,7 +12,8 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  * them, by count and never by time:
  * - each message's command, which holds its marker, was started by the agent exactly once;
  * - Desktop was shown each message as taken in (its echo) exactly once;
- * - the turn they make has one result, naming the first of them, neither an error nor empty.
+ * - the turn they make has one result, naming the first of them, not an error, and Desktop was shown the agent's
+ *   answer in it: text it streamed after the result before (a result carries no text of its own).
  * Counts are taken over the whole run, so a command the agent ran twice, or an echo shown twice, is seen however late.
  * A Stop the agent had read the messages before asks nothing.
  */
@@ -68,22 +69,46 @@ function heldMeasures(judging: Judging, message: SentMessage): readonly Measure[
   ];
 }
 
-function namedResults(timeline: readonly Observation[], held: readonly SentMessage[]): readonly JsonRecord[] {
-  return timeline
-    .filter(
-      (seen) =>
-        seen.source === "desktopOut" &&
-        seen.record.type === "result" &&
-        held.some((message) => message.uuid === seen.record.user_message_uuid),
-    )
-    .map((seen) => seen.record);
+function namedResults(
+  timeline: readonly Observation[],
+  held: readonly SentMessage[],
+): readonly Observation[] {
+  return timeline.filter(
+    (seen) =>
+      seen.source === "desktopOut" &&
+      seen.record.type === "result" &&
+      held.some((message) => message.uuid === seen.record.user_message_uuid),
+  );
 }
 
-/** The held messages' turn ends once, with a result naming the first of them that is neither an error nor empty. */
+function shownText(record: JsonRecord): string {
+  return arrayField(recordField(record, "message"), "content")
+    .filter(isJsonRecord)
+    .map((block) => stringField(block, "text") ?? "")
+    .join("");
+}
+
+/** Whether Desktop was shown text of the agent's in the turn `result` ends, after the result before it. */
+function isAnswerShown(timeline: readonly Observation[], result: Observation): boolean {
+  const before = timeline.findLast(
+    (seen) => seen.source === "desktopOut" && seen.record.type === "result" && seen.at < result.at,
+  );
+  return timeline.some(
+    (seen) =>
+      seen.source === "desktopOut" &&
+      seen.record.type === "assistant" &&
+      seen.at > (before?.at ?? Number.NEGATIVE_INFINITY) &&
+      seen.at <= result.at &&
+      shownText(seen.record).trim() !== "",
+  );
+}
+
+/** The held messages' turn ends once, with a result naming the first of them, not an error, after an answer shown. */
 function oneResult(judging: Judging, held: readonly [SentMessage, SentMessage]): Measure {
   const results = namedResults(judging.timeline, held);
-  const [result] = results;
-  if (result === undefined) {
+  const [ended] = results;
+  const result = ended?.record;
+  if (ended === undefined || result === undefined) {
     return counted(RESULT, { verdict: "failed", note: "no result named either held message" });
   }
   if (results.length > 1) {
@@ -98,8 +123,8 @@ function oneResult(judging: Judging, held: readonly [SentMessage, SentMessage]):
   if (result.is_error === true) {
     return counted(RESULT, { verdict: "failed", note: "the result was an error" });
   }
-  if ((stringField(result, "result") ?? "").trim() === "") {
-    return counted(RESULT, { verdict: "failed", note: "the result was empty" });
+  if (!isAnswerShown(judging.timeline, ended)) {
+    return counted(RESULT, { verdict: "failed", note: "Desktop was shown no answer before it" });
   }
   return counted(RESULT, { verdict: "passed", note: "naming the first, with its reply" });
 }
