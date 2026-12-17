@@ -16,6 +16,7 @@ import { reloadSkills } from "./acp-session-commands.service.ts";
 import { contextWindowOf, writeContextUsage } from "./acp-session-context.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { handleSendNowControl } from "./acp-send-now.service.ts";
 import { scheduleMode } from "./acp-session-mode.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
 import { stopUnsentMessages } from "./acp-stop-unsent.service.ts";
@@ -23,9 +24,10 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
  * Immediate (non-queued) control-plane handlers for `seatd-pipe --acp`: `get_binary_version`, `get_usage`,
- * `get_context_usage`, `mcp_status`, `interrupt`, `cancel_async_message`, `stop_task`, `background_tasks`,
- * `set_permission_mode` and `reload_skills`. These answer immediately even before `initialize` finishes or
- * mid-turn.
+ * `get_context_usage`, `mcp_status`, `interrupt`, `cancel_async_message`, `update_queued_message` (Send now),
+ * `stop_task`, `background_tasks`, `set_permission_mode` and `reload_skills`. These answer immediately even before
+ * `initialize` finishes or mid-turn. Requests the session does not serve are answered at once too
+ * (`acp-queued-controls.policy.ts`).
  */
 
 /** How long shutdown lingers for an immediate reply still being prepared, once the session is fully withdrawn. */
@@ -233,6 +235,10 @@ function handleImmediateControl(state: AcpSessionState, requestId: string, reque
   }
   if (subtype === "cancel_async_message") {
     trackImmediate(state, cancelQueuedMessage(state, requestId, request), { requestId });
+    return true;
+  }
+  if (subtype === "update_queued_message") {
+    handleSendNowControl(state, requestId, request);
     return true;
   }
   if (subtype === "stop_task") {

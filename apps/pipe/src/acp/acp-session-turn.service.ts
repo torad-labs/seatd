@@ -274,4 +274,4 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   state.kickActions();
 }
 
-export { enqueueUserLine, runUserTurn };
+export { enqueuePriorityNow, enqueueUserLine, runUserTurn };

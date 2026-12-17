@@ -1,4 +1,5 @@
 import type { AcpAnswer, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
+import { holdDrain } from "./acp-action-drain.service.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
 import { initializedResponse } from "./acp-control-frames.policy.ts";
 import { settleElicitationResponse } from "./acp-elicitation.service.ts";
@@ -19,15 +20,30 @@ import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { answersNow } from "./acp-queued-controls.policy.ts";
 import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { handleDesktopCommand } from "./acp-session-commands.service.ts";
 import { configureSession } from "./acp-session-configuration.service.ts";
 import { writeContextUsage } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
+import { handleImmediateControl } from "./acp-session-immediate.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
-import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, storeManifests, trackImmediate } from "./acp-session-mcp.service.ts";
 import { settleToolPermission } from "./acp-session-settle.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
+
+/**
+ * Controls a native session applies at once, mid-turn included, from its next model call: `agy` takes model, effort,
+ * and MCP server refreshes (`session/resume`) during a turn too, and an `agy` turn can stay open for many minutes.
+ */
+const MID_TURN_CONTROLS: ReadonlySet<string> = new Set([
+  "set_model",
+  "apply_flag_settings",
+  "get_settings",
+  "mcp_set_servers",
+  "set_mcp_servers",
+  "mcp_reconnect",
+]);
 
 function persistParsedMcp(state: AcpSessionState, parsed: ParsedMcpServers): void {
   pruneRemovedManifests(state, parsed.sdkNames);
@@ -129,6 +145,42 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
   }
 }
 
+/**
+ * A Desktop `control_request`, in the order it is decided: answered at once when its answer depends on nothing a turn
+ * changes (`handleImmediateControl`, then any request `answersNow` names), applied at once when `agy` takes it mid-turn,
+ * held for the launcher's drain, or queued in its turn (`acp-queued-controls.policy.ts`).
+ */
+function dispatchControlRequest(state: AcpSessionState, line: JsonRecord, sealInbox: () => void): void {
+  const requestId = stringField(line, "request_id");
+  const request = recordField(line, "request");
+  if (requestId === undefined || request === undefined || handleImmediateControl(state, requestId, request)) {
+    return;
+  }
+  const subtype = stringField(request, "subtype");
+  if (state.live !== undefined && MID_TURN_CONTROLS.has(subtype ?? "")) {
+    trackImmediate(state, handleQueuedControl(state, requestId, request), { requestId });
+    return;
+  }
+  const isDrain = holdDrain(state, requestId, request, {
+    canInterrupt: () =>
+      state.isTurnRunning &&
+      state.queuedActions.length === 0 &&
+      state.steer.unshown.length === 0 &&
+      state.steer.activePrompt?.previous === undefined,
+    sealInbox,
+  });
+  if (isDrain) {
+    state.kickActions();
+    return;
+  }
+  if (answersNow(subtype)) {
+    trackImmediate(state, handleDesktopCommand(state, requestId, request), { requestId });
+    return;
+  }
+  state.queuedActions.push({ kind: "control", requestId, request });
+  state.kickActions();
+}
+
 async function handleQueuedControl(
   state: AcpSessionState,
   requestId: string,
@@ -152,4 +204,4 @@ async function handleQueuedControl(
   }
 }
 
-export { handleControlResponse, handleQueuedControl };
+export { dispatchControlRequest, handleControlResponse, handleQueuedControl };
