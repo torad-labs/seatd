@@ -70,6 +70,30 @@ function refusalForRawVerb(request: {
 }
 
 /**
+ * The refusal a declaration verb gets for an isolated seat, which runs outside the declarations, whoever calls it.
+ */
+function isolationRefusalOf(
+  features: FeaturePorts,
+  call: { readonly verb: VerbName; readonly named: SeatName | undefined },
+): WireFailure | undefined {
+  const { verb, named } = call;
+  if (
+    named !== undefined &&
+    ["declare", "start", "resume", "restart"].includes(verb) &&
+    features.seats.isIsolated?.(named) === true
+  ) {
+    return { code: "BACKEND_DENIED", reason: "isolated seats cannot use declarations" };
+  }
+  if (
+    verb === "recover" &&
+    features.seats.list().some((row) => features.seats.isIsolated?.(row.seat) === true)
+  ) {
+    return { code: "BACKEND_DENIED", reason: "end isolated seats before declaration recovery" };
+  }
+  return undefined;
+}
+
+/**
  * The pre-check once a core verb's arguments parsed: the seat-name validity and the authorization
  * the dispatch re-runs before executing.
  */
@@ -85,18 +109,9 @@ function refusalForParsedVerb(request: {
     return invalidSeatNameFailure(seatTextOf(verb, parsed));
   }
   const target = reachedSeatOf(features, { verb, seat: named });
-  if (
-    named !== undefined &&
-    ["declare", "start", "resume", "restart"].includes(verb) &&
-    features.seats.isIsolated?.(named) === true
-  ) {
-    return { code: "BACKEND_DENIED", reason: "isolated seats cannot use declarations" };
-  }
-  if (
-    verb === "recover" &&
-    features.seats.list().some((row) => features.seats.isIsolated?.(row.seat) === true)
-  ) {
-    return { code: "BACKEND_DENIED", reason: "end isolated seats before declaration recovery" };
+  const isolation = isolationRefusalOf(features, { verb, named });
+  if (isolation !== undefined) {
+    return isolation;
   }
   const authorization = features.access.authorize(coreAuthorizationOf({ principal, verb, target }));
   if (authorization.kind === "denied") {
@@ -115,9 +130,9 @@ export type CheckedExtensionCall =
   | { readonly kind: "waiting"; readonly call: WaitingExtensionCall; readonly timeoutMs: number };
 
 /**
- * An extension verb's authorization, on the target its extension reads from the raw arguments, then
- * its parse. An attach caller, which every extension verb is closed to, and any caller but the host on a
- * host-only verb hear PRINCIPAL_DENIED before any MALFORMED, as for a core verb, and the target does not depend on the parse, so one check covers both. A waiting call's
+ * An extension verb's authorization, by the access the verb declares and on the target its extension reads from
+ * the raw arguments, then its parse. A caller the verb is closed to hears PRINCIPAL_DENIED before any MALFORMED,
+ * as for a core verb, and the target does not depend on the parse, so one check covers both. A waiting call's
  * deadline is read from its `timeoutMs` after the extension's own parse, and a bad one is MALFORMED
  * too (09-wire-protocol.md, Waiting verbs).
  */
@@ -129,17 +144,14 @@ export function checkExtensionVerb(request: {
   readonly args: JsonObject | undefined;
 }): Result<CheckedExtensionCall, WireFailure> {
   const { features, principal, verb, extensionVerb, args } = request;
-  const authorization = features.access.authorizeExtension({
+  const authorization = features.access.authorize({
     principal,
     verb,
-    verbClass: extensionVerb.verbClass,
+    access: extensionVerb.access,
     target: extensionVerb.targetOf(principal, args),
   });
   if (authorization.kind === "denied") {
     return err(denialFailure(authorization.denial, authorization.reason));
-  }
-  if (extensionVerb.isHostOnly === true && principal.kind !== "host") {
-    return err({ code: "PRINCIPAL_DENIED", reason: `${verb} is open to the local host only` });
   }
   const parsed = extensionVerb.parse(args);
   if (!parsed.ok) {
@@ -172,12 +184,6 @@ export function parseCoreVerb<Name extends VerbName>(request: {
   const { features, principal, verb, args } = request;
   // Authorization runs before the parse, so a caller the verb is closed to hears PRINCIPAL_DENIED
   // whatever its arguments, never the MALFORMED that would teach it their shape.
-  if (
-    principal.kind !== "host" &&
-    ["spawnIsolated", "isolationStatus", "isolationReconcile"].includes(verb)
-  ) {
-    return err({ code: "PRINCIPAL_DENIED", reason: `${verb} is open to the local host only` });
-  }
   const denial = refusalForRawVerb({ features, principal, verb, args });
   if (denial !== undefined) {
     return err(denial);

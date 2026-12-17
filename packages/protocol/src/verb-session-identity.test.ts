@@ -32,9 +32,6 @@ test("session readers retain candidates and uncertainty while ignoring additive 
     ok: true,
     value: { state: "ambiguous", candidates: [{ sessionId: "safe", path: "/transcript/safe.jsonl" }] },
   });
-  expect(VERB_TABLE.sessionBind.verbClass).toBe("reserved");
-  expect(VERB_TABLE.sessionClear.verbClass).toBe("reserved");
-  expect(VERB_TABLE.sessionInspect.verbClass).toBe("ordinary");
   expect(
     VERB_TABLE.sessionInspect.readResult({ ...reply, state: "future-state", coverage: "future-coverage" }),
   ).toMatchObject({ ok: true, value: { state: "unknown", coverage: "unknown" } });

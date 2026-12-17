@@ -14,7 +14,7 @@ import {
 import { control, type Scene } from "./_pipe-drain-scene.ts";
 import { PROGRAM_EXIT, until } from "./_pipe-scene.ts";
 
-const AFTER_CLEAR = control("barrier", "interrupt");
+const AFTER_CLEAR = control("barrier", "get_context_usage");
 const REAL_REPLY = '{"type":"control_response","response":{"subtype":"success","request_id":"barrier"}}';
 const LATER = "later-message";
 const DRAIN_ID = /"request_id":"(?<id>[^"]+)"/u;

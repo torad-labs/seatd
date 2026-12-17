@@ -79,17 +79,19 @@ socket access.
 A token resolves to one of four principals, and authorization is decided
 per verb and per target seat:
 
-- The **host** (the token in `host.token`) and each configured **role** may
-  call every core verb on any seat.
+- The **host** (the token in `host.token`) may call every core verb on any
+  seat. Each configured **role** may call every core verb on any seat but
+  the host-only verbs (`spawnIsolated`, `isolationStatus`,
+  `isolationReconcile`).
 - A **seat token** names the seat whose process holds it. A seat token also
-  may call every core verb on any seat, so that one agent
+  may call every core verb but the host-only ones on any seat, so that one agent
   session can drive another, the way tmux allows. A program running in a
   seat is therefore fully trusted with the daemon, as it already runs
   arbitrary code as the same user.
 - An **attach token** is the one narrow credential. It is minted for one
   seat, is single-use, and may call only the interactive attach verbs
   (`attach`, `readScreen`, `write`, `resize`, `watch`, `watchResize`,
-  `activityHistory`), and only on its own seat. It cannot spawn, submit,
+  `activityHistory`, `result`), and only on its own seat. It cannot spawn, submit,
   stop or inspect other seats, and it cannot mint further attach tokens.
   Mint an attach token when something needs to look at one seat and nothing
   more.

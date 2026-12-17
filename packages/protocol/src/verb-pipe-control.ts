@@ -181,7 +181,7 @@ function pipeControlArgumentsOf(args: PipeControlArguments): JsonObject {
 }
 
 const PIPE_CONTROL_VERB: VerbSpec<PipeControlArguments, PipeControlResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: "seat",
   capability: PIPE_CONTROL_CAPABILITY,
   addedCapabilities: [{ capability: PIPE_CONTROL_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
