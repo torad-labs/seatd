@@ -1,3 +1,5 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+
 /*
  * The pure half of the Linux no-new-privileges escape but the hand-off (37-splice-bundled-seatd.md section 6.2):
  * after Claude Desktop's in-app restart, a launch can carry `NoNewPrivs: 1`, which no process can clear for
@@ -16,7 +18,7 @@
  * The variable the escape adds. In the run inside the service it holds the hand-off folder's path, whose files
  * that run settles before anything else; its presence alone is what stops a second escape.
  */
-const ESCAPE_MARKER = "SEATD_PIPE_ESCAPED";
+const ESCAPE_MARKER: string = SEATD_VARIABLE.pipeEscaped.current;
 
 const STATUS_NAME = "NoNewPrivs:";
 const PERCENT_ESCAPE = /%(?<hex>[0-9A-Fa-f]{2})/gu;

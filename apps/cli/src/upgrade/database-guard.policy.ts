@@ -1,3 +1,5 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+
 /*
  * Whether a build may be put in place over the database it would open. A daemon migrates seatd.db forward when it
  * starts and refuses one at a higher schema than its own, so a build whose schema is lower than the database's would
@@ -84,7 +86,7 @@ function databaseRefusal(input: {
     return {
       code: "DATABASE_UNKNOWN",
       reason: `${path} cannot be read (${database.reason}), so whether seatd ${version} can open it is not known`,
-      hint: "seatd doctor says whether this shell reaches the daemon's root; SEATD_ROOT or --root names it",
+      hint: `seatd doctor says whether this shell reaches the daemon's root; ${SEATD_VARIABLE.root.current} or --root names it`,
     };
   }
   if (opens === undefined) {

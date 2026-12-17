@@ -122,6 +122,41 @@ test("what hooks add never carries a preload variable, by the seats' default den
   ).toEqual(["BASH_FUNC_evil", "DYLD_INSERT_LIBRARIES", "LD_LIBRARY_PATH", "LD_PRELOAD", "SPLICE_PEER_NAME"]);
 });
 
+test("under the profiles policy what hooks add never carries an interpreter preload variable, as no seat does", () => {
+  const exported = envFileExportsOf(
+    [
+      "export NODE_OPTIONS=--require=/tmp/x.js",
+      "export PYTHONPATH=/tmp",
+      "export SPLICE_PEER_NAME=agy-s1",
+    ].join("\n"),
+  );
+  const profiles = Object.fromEntries([
+    ["PATH", "/usr/bin"],
+    ["SEATD_EXEC_POLICY", "profiles"],
+  ]);
+  expect(credentialFreeEnvOf(exported, profiles)).toEqual(PEER_ONLY);
+  // An operator's own list replaces the default under any policy, as the daemon reads it.
+  const configured = { ...profiles, ...Object.fromEntries([["SEATD_ENV_DENYLIST", '["CUSTOM_*"]']]) };
+  expect(Object.keys(credentialFreeEnvOf(exported, configured))).toContain("NODE_OPTIONS");
+});
+
+test("a denylist or policy the daemon would refuse leaves the default in force", () => {
+  const exported = envFileExportsOf(
+    "export LD_PRELOAD=/tmp/x.so\nexport NODE_OPTIONS=-r\nexport SPLICE_PEER_NAME=agy-s1",
+  );
+  for (const parent of [
+    Object.fromEntries([["SEATD_ENV_DENYLIST", "not json"]]),
+    Object.fromEntries([["SEATD_EXEC_POLICY", "strict"]]),
+  ]) {
+    expect(credentialFreeEnvOf(exported, parent)).toEqual(
+      Object.fromEntries([
+        ["NODE_OPTIONS", "-r"],
+        ["SPLICE_PEER_NAME", "agy-s1"],
+      ]),
+    );
+  }
+});
+
 test("the bridge's own hook variables are never taken back from what a hook exports", () => {
   const text = "export CLAUDE_ENV_FILE=/tmp/other\nexport CLAUDE_PROJECT_DIR=/elsewhere\nexport KEPT=1";
   expect(hookExportsOf(text, {})).toEqual(Object.fromEntries([["KEPT", "1"]]));

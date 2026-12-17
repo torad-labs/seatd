@@ -15,6 +15,9 @@ import {
   WAIT_MS,
 } from "./_draft-submit-world.ts";
 
+/** The connection every call here comes on, which the test never drops. */
+const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+
 /*
  * `submitDraft` given the id of the draft a look reported, as a caller sees it, over the real service and machine, the
  * in-memory screen and keyboard, and a seat whose program is played by the world: each outcome's reply, and exactly
@@ -132,7 +135,11 @@ describe("refusals, each with nothing sent", () => {
     const world = draftWorld({ box: DRAFT });
     const reply = await settle(
       world.clock,
-      world.verbs.submitDraft.run({ principal: HOST, args: { seat: "Not A Seat", draft: idOf(DRAFT) } }),
+      world.verbs.submitDraft.run({
+        connectionLost: KEPT_CONNECTION,
+        principal: HOST,
+        args: { seat: "Not A Seat", draft: idOf(DRAFT) },
+      }),
     );
     expect(reply).toMatchObject({ kind: "refused" });
     expect(world.received()).toEqual([]);
@@ -160,7 +167,11 @@ describe("the seat's input turn", () => {
       release = resolve;
     });
     const earlier = world.gate.exclusive(seat, () => held);
-    const pending = world.verbs.submitDraft.run({ principal: HOST, args: { seat, draft: idOf(DRAFT) } });
+    const pending = world.verbs.submitDraft.run({
+      connectionLost: KEPT_CONNECTION,
+      principal: HOST,
+      args: { seat, draft: idOf(DRAFT) },
+    });
     await Promise.resolve();
     expect(world.received()).toEqual([]);
     world.setBox("");
@@ -173,7 +184,11 @@ describe("the seat's input turn", () => {
 
   test("a writer that asks after it starts lands only once it has ended", async () => {
     const world = draftWorld({ box: DRAFT, onEnter: { kind: "takesAfter", ms: SLOW_MS } });
-    const pending = world.verbs.submitDraft.run({ principal: HOST, args: { seat, draft: idOf(DRAFT) } });
+    const pending = world.verbs.submitDraft.run({
+      connectionLost: KEPT_CONNECTION,
+      principal: HOST,
+      args: { seat, draft: idOf(DRAFT) },
+    });
     const later = world.gate.exclusive(seat, () => {
       world.keyboard.sendBytes(seat, new TextEncoder().encode("x"));
       return Promise.resolve();

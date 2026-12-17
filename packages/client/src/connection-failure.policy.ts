@@ -1,4 +1,5 @@
 import { describeRootRefusal, type RootRefusal } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { describeVariableConflict, type VariableConflict } from "@seatd/protocol/variable-names";
 import type { ClientFailure } from "./client-failure.ts";
 
@@ -27,7 +28,7 @@ function rootRefusalReason(refusal: RootRefusal): string {
     case "conflict":
       return describeVariableConflict(refusal.conflict);
     case "noHome":
-      return "the daemon root cannot be placed: --root, SEATD_ROOT and HOME are all unset";
+      return `the daemon root cannot be placed: --root, ${SEATD_VARIABLE.root.current} and HOME are all unset`;
     default:
       return describeRootRefusal(refusal);
   }

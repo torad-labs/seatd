@@ -10,6 +10,9 @@ import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
 import { CALLER_PID, SEAT, scopeNamed } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, seatNamed } from "./_seat-world.ts";
 
+/** The connection every call here comes on, which the test never drops. */
+const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+
 /*
  * A pipe seat's launcher registering its running program again after a restart of seatd, while a session's one-shot
  * bypass waits (32-pipe-seats.md sections 3 and 4). The registration launches nothing, since its program runs already
@@ -42,6 +45,7 @@ async function answerOf(
 ): Promise<JsonObject> {
   const verb = pipeVerbs({ seats: world.seats, firstLaunchBypass: bypass }).pipeSpawn;
   const answer = await verb.run({
+    connectionLost: KEPT_CONNECTION,
     principal: { kind: "host" },
     args: { provider: PROVIDER, workDir: WORK_DIR, ...args },
   });

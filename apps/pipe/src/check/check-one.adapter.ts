@@ -1,0 +1,169 @@
+import { makeFolderSync, makePrivateFolderSync } from "../adapters/host-files/check-files.adapter.ts";
+import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
+import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { SCENARIO_NAMES } from "./check-data.policy.ts";
+import type { AgentCheck } from "./check-data.types.ts";
+import { type Ended, enderOf, onStopSignals } from "./check-end.adapter.ts";
+import { agentFileOn, appendRecord, thisBuild } from "./check-host.adapter.ts";
+import { KEPT_RUNS_FILE, keptRunsText } from "./check-kept.policy.ts";
+import { verdictOf } from "./check-measure.policy.ts";
+import type { CheckOutcome, CheckRecord, CheckTrigger, ConversationMark } from "./check-record.types.ts";
+import type { ReportFacts } from "./check-report.policy.ts";
+import type { QuestionResult } from "./check-result.types.ts";
+import { type RunResult, runScenarios } from "./check-run.service.ts";
+import { type RunningSession, startSession } from "./check-session.adapter.ts";
+
+/*
+ * One check run, from its folder to its record: a private folder of the run's own (or the one `--keep` names),
+ * the translator started from this build with the real agent recorded behind it, every scenario played, every
+ * process it started ended, its folder removed unless kept, the agent asked with its own delete command to delete
+ * the conversation the run created (the check never writes the agent's store), and the outcome appended to the
+ * records under the seatd root, naming that conversation. Whatever fails part way, and a Ctrl-C or SIGTERM to the
+ * check, still ends what it started and writes the record (`check-end.adapter.ts`).
+ */
+
+const RUN_ID_LENGTH = 8;
+
+interface OneRun {
+  readonly check: AgentCheck;
+  readonly root: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly keep: string | undefined;
+  readonly trigger: CheckTrigger;
+}
+
+function outcomeOf(result: RunResult): CheckOutcome {
+  if (result.notRun !== undefined) {
+    return "notRun";
+  }
+  return verdictOf(result.questions.map((question) => question.verdict));
+}
+
+function folderFor(run: OneRun, runId: string): string {
+  if (run.keep === undefined) {
+    return makePrivateFolderSync(run.env.TMPDIR ?? "/tmp", "seatd-check-");
+  }
+  const folder = `${run.keep}/${run.check.harness}-${new Date().toISOString().replaceAll(":", "-")}-${runId}`;
+  makeFolderSync(folder);
+  return folder;
+}
+
+function recordOf(
+  run: OneRun,
+  input: {
+    readonly result: RunResult;
+    readonly version: string | undefined;
+    readonly at: Date;
+    readonly conversation: ConversationMark | undefined;
+  },
+): CheckRecord {
+  return {
+    harness: run.check.harness,
+    agent: {
+      name: run.check.agent,
+      version: input.version,
+      file: agentFileOn(run.check.agent, run.env.PATH),
+    },
+    build: thisBuild(),
+    checkedAt: input.at.toISOString(),
+    trigger: run.trigger,
+    outcome: outcomeOf(input.result),
+    reason: input.result.notRun,
+    questions: input.result.questions.map((question: QuestionResult) => ({
+      id: question.id,
+      verdict: question.verdict,
+    })),
+    conversation: input.conversation,
+  };
+}
+
+const NOT_BEGUN: RunResult = { questions: [], notRun: "the run ended before it began", runs: [] };
+const INTERRUPTED: RunResult = { questions: [], notRun: "a stop signal ended the run", runs: [] };
+
+/** What a run's record is written from, besides how it ended. */
+interface RecordInput {
+  readonly folder: string;
+  readonly session: RunningSession;
+  readonly at: Date;
+}
+
+/** Writes the run's kept runs and its record, and answers what the report says. */
+function recordRun(
+  run: OneRun,
+  input: RecordInput & { readonly result: RunResult; readonly ended: Ended },
+): ReportFacts {
+  const { result, ended, session } = input;
+  let kept: string | undefined;
+  if (run.keep !== undefined) {
+    kept = input.folder;
+    const runs = keptRunsText({ harness: run.check.harness, runs: result.runs });
+    writePrivateFileSync(`${input.folder}/${KEPT_RUNS_FILE}`, new TextEncoder().encode(runs));
+  }
+  const record = recordOf(run, {
+    result,
+    version: session.agentVersion(),
+    at: input.at,
+    conversation: ended.conversation,
+  });
+  const recordFile = appendRecord(run.root, record);
+  return {
+    record,
+    conversation: session.conversation(),
+    questions: result.questions,
+    left: ended.left,
+    recordFile,
+    kept,
+  };
+}
+
+/** Writes the record once, whoever ends the run first: its own end, or a stop signal. */
+function recorderOf(run: OneRun, input: RecordInput): (result: RunResult, ended: Ended) => ReportFacts {
+  let facts: ReportFacts | undefined;
+  return (result: RunResult, ended: Ended): ReportFacts => {
+    facts ??= recordRun(run, { ...input, result, ended });
+    return facts;
+  };
+}
+
+/** Runs one agent check whose agent is at `realAgent`, and answers what the report says of it. */
+async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
+  const runId = crypto.randomUUID().slice(0, RUN_ID_LENGTH);
+  const folder = folderFor(run, runId);
+  const at = new Date();
+  const session = startSession({
+    self: ownSelfCommand(undefined),
+    check: run.check,
+    folder,
+    env: run.env,
+    realAgent,
+  });
+  const ender = enderOf({
+    check: run.check,
+    env: run.env,
+    isKept: run.keep !== undefined,
+    folder,
+    session,
+    agent: realAgent,
+  });
+  const recorder = recorderOf(run, { folder, session, at });
+  const release = onStopSignals({
+    first: async (): Promise<ReportFacts> => recorder(INTERRUPTED, await ender.end()),
+    forced: (): void => {
+      recorder(INTERRUPTED, ender.force());
+    },
+  });
+  try {
+    const result = await runScenarios(session, {
+      check: run.check,
+      names: SCENARIO_NAMES,
+      runId: `sc-${runId}`,
+      newId: () => crypto.randomUUID(),
+    }).catch((error: unknown): RunResult => ({ ...NOT_BEGUN, notRun: `the run failed: ${String(error)}` }));
+    return recorder(result, await ender.end());
+  } finally {
+    release();
+  }
+}
+
+export type { OneRun };
+export { runOne };

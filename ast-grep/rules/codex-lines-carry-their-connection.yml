@@ -1,0 +1,31 @@
+id: codex-lines-carry-their-connection
+language: TypeScript
+severity: error
+message: A line from Codex is handled with the Codex it came from (LiveLine's `live`), never with whichever Codex the session holds now.
+note: >-
+  After Codex was restarted, lines the old Codex had written were handled as the new one's: Desktop was asked to
+  approve a command the dead Codex wanted, and its text was drawn into the new turn, because every handler read
+  `state.live`. Lines now reach handlers as a `LiveLine` that only liveLineOf makes, after checking the line's
+  connection is the session's, and it carries that Codex. A handler, in whichever file, is given the session as a
+  `CodexLineState`, which has no `live`, so the type keeps every handler and what it calls off the current Codex. This
+  rule keeps the files that take lines in on it too: in codex-live-line.service.ts, codex-incoming.service.ts and
+  codex-events.service.ts, the session's current Codex (`state.live`, or `live` taken out of the state) is read only in
+  liveLineOf, which makes the check, detachDeadCodexSession, which lets that Codex go, and dropApprovals, which
+  declines the open questions of the Codex being let go.
+files:
+  - "apps/pipe/src/codex/codex-live-line.service.ts"
+  - "apps/pipe/src/codex/codex-incoming.service.ts"
+  - "apps/pipe/src/codex/codex-events.service.ts"
+rule:
+  all:
+    - any:
+        - pattern: state.live
+        - { kind: shorthand_property_identifier_pattern, regex: "^live$" }
+        - kind: property_identifier
+          regex: "^live$"
+          inside: { kind: pair_pattern }
+    - not:
+        inside:
+          kind: function_declaration
+          has: { field: name, regex: "^(liveLineOf|detachDeadCodexSession|dropApprovals)$" }
+          stopBy: end

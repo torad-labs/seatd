@@ -1,0 +1,21 @@
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import type { Observation } from "./check-timeline.types.ts";
+
+/*
+ * One running translator, as the check's driver sees it: the timeline so far, a way to write a line to it as
+ * Desktop, and word when anything new is seen. `check-session.adapter.ts` is the real one, a translator started from
+ * this build with the real agent behind it; a test can stand in a timeline of its own.
+ */
+
+interface CheckSession {
+  /** Everything seen so far, in the order it was seen. */
+  timeline(): readonly Observation[];
+  /** Writes one line to the translator as Desktop and puts it on the timeline. */
+  write(record: JsonRecord): void;
+  /** Calls `listener` whenever something new is seen, until the returned function is called. */
+  watch(listener: () => void): () => void;
+  /** The time now, in milliseconds since the epoch. */
+  now(): number;
+}
+
+export type { CheckSession };
