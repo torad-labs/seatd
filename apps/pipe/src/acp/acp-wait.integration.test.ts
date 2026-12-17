@@ -1,5 +1,8 @@
-import { expect, setSystemTime, test } from "bun:test";
+import { afterAll, expect, setSystemTime, test } from "bun:test";
+import { endOwned, owning } from "./_acp-owned-processes.ts";
 import { awaiting, endingOf, waitUntil } from "./_acp-wait.ts";
+
+afterAll(endOwned);
 
 /*
  * The wait every real-process scene uses (`_acp-wait.ts`): it ends when the thing happens or when the thing it waits on
@@ -33,11 +36,13 @@ test("a wait goes on past the time an old bound allowed, and ends when the thing
 });
 
 test("a process that exits before the thing happens fails the wait at once, with what was awaited, its exit code and its last stderr lines", async () => {
-  const child = Bun.spawn({
-    cmd: ["sh", "-c", `echo first >&2; echo the key was never made >&2; exit ${EXIT_CODE}`],
-    stdout: "ignore",
-    stderr: "pipe",
-  });
+  const child = owning(
+    Bun.spawn({
+      cmd: ["sh", "-c", `echo first >&2; echo the key was never made >&2; exit ${EXIT_CODE}`],
+      stdout: "ignore",
+      stderr: "pipe",
+    }),
+  );
   const started = performance.now();
   const failure = await waitUntil(() => false, "the bridge's key", {
     ending: endingOf(child),
@@ -56,7 +61,7 @@ test("a process that exits before the thing happens fails the wait at once, with
 });
 
 test("a thing that happens as the process exits still counts", async () => {
-  const child = Bun.spawn({ cmd: ["sh", "-c", "exit 0"], stdout: "ignore", stderr: "pipe" });
+  const child = owning(Bun.spawn({ cmd: ["sh", "-c", "exit 0"], stdout: "ignore", stderr: "pipe" }));
   await child.exited;
   await expect(
     waitUntil(() => true, "what the process left", { ending: endingOf(child), noteAfterMs: NO_NOTE_MS }),
@@ -78,11 +83,13 @@ test("a wait still going says what it waits for, in its own words, on stderr by 
 });
 
 test("a process that dies before what it was to send arrives fails that wait at once too, with its exit and stderr", async () => {
-  const child = Bun.spawn({
-    cmd: ["sh", "-c", `echo no receipt for you >&2; exit ${EXIT_CODE}`],
-    stdout: "ignore",
-    stderr: "pipe",
-  });
+  const child = owning(
+    Bun.spawn({
+      cmd: ["sh", "-c", `echo no receipt for you >&2; exit ${EXIT_CODE}`],
+      stdout: "ignore",
+      stderr: "pipe",
+    }),
+  );
   const started = performance.now();
   const failure = await awaiting(new Promise<never>(() => undefined), "the peer's receipt", {
     ending: endingOf(child),
@@ -99,7 +106,9 @@ test("a process that dies before what it was to send arrives fails that wait at 
 });
 
 test("the last line a process writes before it exits is read before the wait says it never saw it", async () => {
-  const child = Bun.spawn({ cmd: ["sh", "-c", "echo the last line"], stdout: "pipe", stderr: "pipe" });
+  const child = owning(
+    Bun.spawn({ cmd: ["sh", "-c", "echo the last line"], stdout: "pipe", stderr: "pipe" }),
+  );
   const chunks: string[] = [];
   const reading = (async (): Promise<void> => {
     for await (const chunk of child.stdout) {

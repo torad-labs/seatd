@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { hostProcesses } from "../composition/platform.ts";
+import { countingCommand, probeOf, signalsHeard } from "./_acp-counting-job.ts";
 import { here, stopNamed, stopsUnder, tokenNamed, watchNamed } from "./_acp-launch-stops-scene.ts";
 import { heard, inScene, isProcessRunning, launchCall, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
@@ -16,12 +17,8 @@ import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 afterAll(endOwned);
 
 const PLAIN = { isScheduleDenied: false };
-/** Says each stop signal it is sent, and goes on. */
-const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
 /** Says the stop signal it is sent, and ends. */
 const YIELDING = "trap 'echo term; exit 0' TERM; echo ready; while :; do sleep 0.05; done";
-/** Long enough for a signal that was sent to have been said by the job. */
-const SETTLE_MS = 300;
 const HERE = here();
 
 const UNANSWERABLE: readonly {
@@ -75,7 +72,7 @@ test.each(UNANSWERABLE)(
   "when $label, a Stop of a command that runs is refused as unverified, sends no signal, and watches nothing",
   async ({ origin, host }) => {
     await inScene(PLAIN, async (scene) => {
-      const shell = await launchCall(scene, { callId: "call-a", command: COUNTING });
+      const shell = await launchCall(scene, { callId: "call-a", command: countingCommand(probeOf(scene)) });
       const said = heard(shell);
       await said.until("ready");
       const lines: string[] = [];
@@ -95,11 +92,11 @@ test.each(UNANSWERABLE)(
       const token = tokenNamed(stops, "call-a");
       expect(typeof token).toBe("string");
       expect(await Bun.file(`${scene.witness.dir}/signalled/${token}`).exists()).toBe(false);
-      await Bun.sleep(SETTLE_MS);
       expect(isProcessRunning(shell.pid)).toBe(true);
-      // Ended by the test, and everything it said read to its end: it was sent no signal.
+      // It said no signal before the test's marker, which it answers on its next round: it was sent none.
+      const signals = await signalsHeard(said, probeOf(scene));
       ownGroup(process, shell)();
-      expect((await said.rest()).split("\n").filter((line) => line === "term")).toEqual([]);
+      expect(signals).toBe(0);
       stops.close();
     });
   },

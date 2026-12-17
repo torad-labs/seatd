@@ -1,3 +1,4 @@
+import { owning } from "./_acp-owned-processes.ts";
 import { PREFIX } from "./_acp-product-build-folder.adapter.ts";
 import { type Ending, waitUntil } from "./_acp-wait.ts";
 
@@ -54,13 +55,15 @@ function run(
   source: string,
   env: Readonly<Record<string, string>> = {},
 ): Bun.Subprocess<"pipe", "pipe", "pipe"> {
-  return Bun.spawn({
-    cmd: [RUNTIME, "-e", source],
-    env: { ...Bun.env, ...env },
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  return owning(
+    Bun.spawn({
+      cmd: [RUNTIME, "-e", source],
+      env: { ...Bun.env, ...env },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    }),
+  );
 }
 
 /** The helper `pid` has started and still keeps, which is the only child a claimer has once it has claimed. */
