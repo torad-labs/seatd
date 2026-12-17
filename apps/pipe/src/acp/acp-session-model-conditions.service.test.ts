@@ -19,11 +19,12 @@ const OPENER_REFUSED: Violation = {
 
 /**
  * `user-1` opens a turn `agy` refuses at the door while a question it asked waits, with `user-2` steered over it before
- * the refusal is read; `before` is what came between the question and `user-1`'s prompt, and `isError` the result.
+ * the refusal is read; `before` is what came between the question and `user-1`'s prompt, `isError` the result, and
+ * `question` what `agy` asked.
  */
-function refusedOverQuestion(before: readonly TraceEvent[], isError: boolean): Trace {
+function refusedOverQuestion(before: readonly TraceEvent[], isError: boolean, question = QUESTION): Trace {
   return [
-    QUESTION,
+    question,
     ...before,
     { kind: "user", uuid: "user-1" },
     { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
@@ -51,4 +52,9 @@ test("#89 excuses nothing once the question was answered before the opener was g
 
 test("#89 excuses nothing when the turn's result says it failed", () => {
   expect(isExcepted(OPENER_REFUSED, refusedOverQuestion([], true))).toBe(false);
+});
+
+test("#89 excuses nothing when what agy asked opens no card, as a file read does not", () => {
+  const read: TraceEvent = { kind: "ask", launch: 0, id: 1002, method: "fs/read_text_file" };
+  expect(isExcepted(OPENER_REFUSED, refusedOverQuestion([], false, read))).toBe(false);
 });
