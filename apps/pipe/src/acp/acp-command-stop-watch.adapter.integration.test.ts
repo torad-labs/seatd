@@ -30,6 +30,12 @@ const AT_ONCE_MS = 20;
 const SEVERAL_LOOKS_MS = 150;
 /** Says each stop signal it is sent, and goes on. */
 const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
+/** Ends at the first stop signal it is sent. */
+const ENDS_AT_ONCE = "echo ready; exec sleep 30";
+/** A stop's wait shorter than the longest a watch leaves between two looks. */
+const SHORTER_THAN_A_LOOK_MS = 1000;
+/** How long a watch has run once its looks are as far apart as they grow, and its next look is not yet due. */
+const LOOKS_AT_LONGEST_MS = 2700;
 
 function launchesOf(scene: Scene): WitnessLaunches {
   return stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
@@ -104,6 +110,32 @@ test("a stop of a command already watched still signals it, once, and both wait 
       endGroup();
       expect(await watched).toBe(true);
       expect(signalsIn(await said.rest())).toHaveLength(1);
+    } finally {
+      endGroup();
+    }
+  });
+});
+
+test("a stop of a command watched for a while sees it end inside its wait, however far apart the watch's looks have grown", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const target = "call-long-watched";
+    const child = await launchCall(scene, { callId: target, command: ENDS_AT_ONCE });
+    const endGroup = ownGroup(process, child);
+    try {
+      await heard(child).until("ready");
+      const launches = stopsUnder({
+        witnessDir: scene.witness.dir,
+        facts: hostProcesses,
+        observeMs: SHORTER_THAN_A_LOOK_MS,
+      });
+      // A row's watch is begun when it is drawn, long before Desktop's Stop: by then it looks only now and then.
+      const watched = watchNamed(launches, target);
+      await Bun.sleep(LOOKS_AT_LONGEST_MS);
+      // The command ends as soon as it is signalled, so its end comes well inside the stop's wait, and is said.
+      expect(await stopNamed(launches, target)).toEqual({ outcome: "stopped" });
+      await child.exited;
+      expect(child.signalCode).toBe("SIGTERM");
+      expect(await watched).toBe(true);
     } finally {
       endGroup();
     }

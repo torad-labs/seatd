@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
 import { runEpisodeRepositoryContract } from "#features/seats/episode.repository.contract.ts";
 import type { EpisodeRepository, NewEpisode } from "#features/seats/episode.repository.ts";
+import { runOpenEpisodesContract } from "#features/seats/episode-open.contract.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createDaemonRunRepositorySqlite } from "./daemon-run.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "./episode.sqlite.ts";
@@ -30,12 +31,15 @@ function openMemoryDatabase(): Database {
   return openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database;
 }
 
-runEpisodeRepositoryContract("the SQLite episode repository", () => {
+function sqliteEpisodes(): EpisodeRepository {
   const database = openMemoryDatabase();
   const runs = createDaemonRunRepositorySqlite({ database });
   const daemonRun = runs.start(RUN_STARTED_AT, DAEMON_PID);
   return createEpisodeRepositorySqlite({ database, daemonRun: () => daemonRun });
-});
+}
+
+runEpisodeRepositoryContract("the SQLite episode repository", sqliteEpisodes);
+runOpenEpisodesContract("the SQLite episode repository", sqliteEpisodes);
 
 /** File-backed: the upgrade tests write an older schema's file, then open it as this seatd does. */
 const EPISODE_TEMPORARY_ROOT = "/tmp/sqlite-adapter";
