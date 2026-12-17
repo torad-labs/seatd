@@ -64,20 +64,14 @@ function groupReadsOfOnePass(): GroupReads {
 }
 
 /**
- * Whether a process of the group is seen running, among this user's own processes as the host reads them now. `true`
- * is evidence that the group has not ended. `false` is evidence of nothing: a member may be another user's, may not
- * have been readable, or may have exited and wait to be reaped, which only the system's own answer tells from a
- * group that is gone (`groupStateOf`).
+ * Whether a process of the group is seen running, whoever it runs as, as the host reads the group now. `true` is
+ * evidence that the group has not ended. `false` is evidence of nothing: a member may not have been readable, or may
+ * have exited and wait to be reaped, which only the system's own answer tells from a group that is gone
+ * (`groupStateOf`).
  */
 function isMemberSeenRunning(facts: ProcessFacts, pgid: number): boolean {
-  const mine = facts.ofUser();
-  if (mine.kind !== "known") {
-    return false;
-  }
-  return mine.value.some((pid: number): boolean => {
-    const fact = facts.fact(pid);
-    return fact.kind === "known" && fact.value.group === pgid;
-  });
+  const members = facts.inGroup(pgid);
+  return members.kind === "known" && members.value.length > 0;
 }
 
 export type { GroupReads, GroupState };

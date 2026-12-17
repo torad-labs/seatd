@@ -20,6 +20,24 @@ const ZOMBIE = `$|=1; my $c = fork; if (!$c) { select(undef, undef, undef, ${ZOM
 const ZOMBIE_LED = `$|=1; my $l = fork; if (!$l) { setpgrp(0, 0); my $m = fork; if (!$m) { exec "sleep", "600" } print "$$ $m\\n"; exit 0 } sleep 600`;
 /** A shell in a session of its own that leaves a member running in its group and exits, to be reaped by Bun. */
 const REAPED_LED = "sleep 600 >/dev/null 2>&1 & echo $!";
+/**
+ * The same, its member sudo running a command as root, without a password. It ends by itself soon, as a SIGKILL of
+ * sudo would leave its command running.
+ */
+const RUN_AS_ANOTHER_LED = "sudo -n sleep 30 >/dev/null 2>&1 & echo $!";
+
+/** Whether this user may run a command as root here without a password, asked once. */
+const sudoHere: { isAllowed?: boolean } = {};
+
+function canSudoHere(): boolean {
+  if (sudoHere.isAllowed === undefined) {
+    const sudo = Bun.which("sudo");
+    sudoHere.isAllowed =
+      sudo !== null &&
+      Bun.spawnSync([sudo, "-n", "true"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
+  }
+  return sudoHere.isAllowed;
+}
 
 type Piped = Bun.Subprocess<"ignore", "pipe", "ignore">;
 
@@ -64,7 +82,7 @@ function watched(signals: ProcessSignals, life: ExactProcess): SignalChild {
 /** What one world started, and what it reads them with. */
 interface Lab {
   readonly signals: ProcessSignals;
-  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "ofUser">;
+  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup">;
   readonly owned: Bun.Subprocess[];
   readonly members: ExactProcess[];
 }
@@ -125,8 +143,8 @@ async function zombieLedIn(lab: Lab): Promise<LeftGroup> {
   return { pgid, member: watching };
 }
 
-async function reapedLedIn(lab: Lab): Promise<LeftGroup> {
-  const shell = spawnIn(lab, { argv: ["sh", "-c", REAPED_LED], isDetached: true });
+async function reapedLedIn(lab: Lab, script: string): Promise<LeftGroup> {
+  const shell = spawnIn(lab, { argv: ["sh", "-c", script], isDetached: true });
   const watching = memberIn(lab, Number(await firstLine(shell)));
   await shell.exited;
   return { pgid: shell.pid, member: watching };
@@ -145,7 +163,7 @@ async function endLab(lab: Lab): Promise<void> {
 
 /** The running kernel's world over `facts`; everything it starts is ended by `end`. */
 export function createRealSignalWorld(
-  facts: Pick<ProcessFacts, "fact" | "identity" | "ofUser">,
+  facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup">,
 ): SignalWorld {
   const lab: Lab = { signals: createProcessSignals({ facts }), facts, owned: [], members: [] };
   return {
@@ -154,7 +172,9 @@ export function createRealSignalWorld(
     reaped: (): Promise<number> => reapedIn(lab),
     zombie: (): Promise<ExactProcess> => zombieIn(lab),
     zombieLed: (): Promise<LeftGroup> => zombieLedIn(lab),
-    reapedLed: (): Promise<LeftGroup> => reapedLedIn(lab),
+    reapedLed: (): Promise<LeftGroup> => reapedLedIn(lab, REAPED_LED),
+    canRunAsAnother: canSudoHere(),
+    runAsAnotherLed: (): Promise<LeftGroup> => reapedLedIn(lab, RUN_AS_ANOTHER_LED),
     foreign: (): ExactProcess => {
       const { pid, start } = known(facts.identity(INIT_PID));
       return { pid, start };

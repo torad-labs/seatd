@@ -89,8 +89,8 @@ function turnsOver(desk: DeskState): number {
 
 /**
  * Whether the host reads a process of the group that runs, as a stop does before it signals a group
- * (`ProcessSignals.signalGroup`): the leader first, then every process of this user. A table read in part, or none at
- * all, may have left one out, so it is read as one that runs.
+ * (`ProcessSignals.signalGroup`): the leader first, then the group's members, whoever they run as. A table read in
+ * part, or none at all, may have left one out, so it is read as one that runs.
  */
 function hasLiveMember(pgid: number): boolean {
   const facts = hostProcesses();
@@ -101,14 +101,8 @@ function hasLiveMember(pgid: number): boolean {
   if (leader.kind === "known" && leader.value.group === pgid) {
     return true;
   }
-  const mine = facts.ofUser();
-  if (mine.kind !== "known") {
-    return true;
-  }
-  return mine.value.some((pid: number): boolean => {
-    const fact = facts.fact(pid);
-    return fact.kind === "unreadable" || (fact.kind === "known" && fact.value.group === pgid);
-  });
+  const members = facts.inGroup(pgid);
+  return members.kind !== "known" || members.value.length > 0;
 }
 
 /**

@@ -78,6 +78,7 @@ function countedTable(): CountedTable {
     use: (pid: number): Read<ProcessUse> => readable(pid, () => table.use(pid)),
     onTerminal: (device: number): Read<readonly number[]> => table.onTerminal(device),
     ofUser: (): Read<readonly number[]> => table.ofUser(),
+    inGroup: (pgid: number): Read<readonly number[]> => table.inGroup(pgid),
     startAs: (start: ProcessStart, form: StartForm): string | undefined => table.startAs(start, form),
   };
   return {

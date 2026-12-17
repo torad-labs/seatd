@@ -145,17 +145,22 @@ function factIn(state: MemoryState, pid: number): Read<ProcessFact> {
   };
 }
 
-function factsOf(state: MemoryState): Pick<ProcessFacts, "fact" | "identity" | "ofUser"> {
+function factsOf(state: MemoryState): Pick<ProcessFacts, "fact" | "identity" | "inGroup"> {
   return {
     fact: (pid: number): Read<ProcessFact> => factIn(state, pid),
     identity: (pid: number): Read<ProcessIdentity> => factIn(state, pid),
-    ofUser: (): Read<readonly number[]> => ({
-      kind: "known",
-      value: [...state.processes.values()]
-        .filter((running) => !running.isForeign)
-        .map((running) => running.life.pid)
-        .sort((left, right) => left - right),
-    }),
+    inGroup: (pgid: number): Read<readonly number[]> => {
+      if ([...state.processes.keys()].some((pid) => state.obscured.has(pid))) {
+        return UNANSWERED;
+      }
+      return {
+        kind: "known",
+        value: [...state.processes.values()]
+          .filter((running) => running.group === pgid && running.state === "live")
+          .map((running) => running.life.pid)
+          .sort((left, right) => left - right),
+      };
+    },
   };
 }
 

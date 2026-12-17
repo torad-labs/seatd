@@ -9,6 +9,16 @@ import { MAX_STAT_BYTES } from "./stat-line.ts";
  * remounted) numbers every process otherwise, so a pid kill(2) takes names another process there, or none.
  */
 
+/** Expected /proc read errors when a process exits mid-scan or is restricted by permissions. */
+const IGNORABLE_PROC_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ESRCH",
+  "EACCES",
+  "EPERM",
+  "ENOTDIR",
+  "ELOOP",
+]);
+
 const UNREADABLE_FOLDER_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
   "EACCES",
@@ -16,6 +26,14 @@ const UNREADABLE_FOLDER_CODES: ReadonlySet<string> = new Set([
   "ENOTDIR",
   "ELOOP",
 ]);
+
+/** What names a process in /proc, and in a `children` file. */
+export const POSITIVE_ID: RegExp = /^[1-9]\d*$/u;
+
+export function isIgnorableProcError(error: unknown): boolean {
+  const code = codeOf(error);
+  return code !== undefined && IGNORABLE_PROC_CODES.has(code);
+}
 
 export function codeOf(error: unknown): string | undefined {
   if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {

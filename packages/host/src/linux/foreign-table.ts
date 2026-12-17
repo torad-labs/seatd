@@ -29,6 +29,7 @@ export function foreignTableOf(root: string): ProcessFacts | undefined {
     use: notOurs,
     onTerminal: notOurs,
     ofUser: notOurs,
+    inGroup: notOurs,
     startAs: linuxStartsAs(root),
   };
 }

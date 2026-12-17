@@ -115,10 +115,10 @@ const NOT_READ: Read<never> = {
   reason: "seatd does not read processes on this platform",
 };
 
-const NO_FACTS: Pick<ProcessFacts, "fact" | "identity" | "ofUser"> = {
+const NO_FACTS: Pick<ProcessFacts, "fact" | "identity" | "inGroup"> = {
   fact: (): Read<never> => NOT_READ,
   identity: (): Read<never> => NOT_READ,
-  ofUser: (): Read<never> => NOT_READ,
+  inGroup: (): Read<never> => NOT_READ,
 };
 
 let cachedSignals: ProcessSignals | undefined;
@@ -137,7 +137,7 @@ function hostSignals(): ProcessSignals {
  * Presence and signals over the facts a caller already reads a process by, so the life it verified and the life a
  * signal is checked against are read the same way (a command stop's, `acp-command-stop.adapter.ts`).
  */
-function signalsOver(facts: Pick<ProcessFacts, "fact" | "identity" | "ofUser">): ProcessSignals {
+function signalsOver(facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup">): ProcessSignals {
   return createProcessSignals({ facts });
 }
 

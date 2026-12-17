@@ -8,7 +8,8 @@ import { parseProcessStart } from "./process-start.ts";
  * (posix/process-signals.adapter.integration.test.ts) and the memory host (process-signals.memory.test.ts): a life is
  * alive only while that very life runs; a zombie, which the system still has and the table shows no live row of, is
  * never alive and never gone; a process this user may not signal is refused after it is found; and a group is reached
- * through any live member, whatever became of the process that led it, and is gone only when none is left.
+ * through any live member, whatever became of the process that led it and whoever that member runs as, and is gone only
+ * when none is left.
  */
 
 /** How long a process that was sent an ending signal is given to end, and one sent nothing is watched for an end. */
@@ -42,6 +43,13 @@ interface SignalWorld {
   zombieLed(): Promise<LeftGroup>;
   /** A group whose leader exited and was reaped, with one member still running. */
   reapedLed(): Promise<LeftGroup>;
+  /** Whether this user may run a command as another user here without a password, as `sudo -n` does. */
+  readonly canRunAsAnother: boolean;
+  /**
+   * A group whose leader exited and was reaped, its one live member a command this user ran as another user: sudo,
+   * which runs as root and which this user may still signal, as it started it.
+   */
+  runAsAnotherLed(): Promise<LeftGroup>;
   /** The life of a process of another user's, which this user may not signal. */
   foreign(): ExactProcess;
   /** Ends whatever the world started. */
@@ -186,6 +194,17 @@ function memberTests(makeWorld: () => SignalWorld): void {
       expect(await member.hasEnded(ENDS_WITHIN_MS)).toBe(true);
       expect(world.signals.signalGroup(group, "SIGTERM")).toBe("gone");
     }));
+
+  describe.skipIf(!makeWorld().canRunAsAnother)("where this user may run a command as another user", () => {
+    test("a child's group whose one live member this user ran as another user is sent the signal, then is gone", () =>
+      inWorld(makeWorld, async (world: SignalWorld) => {
+        const { pgid, member } = await world.runAsAnotherLed();
+        const group = { pgid, leader: { kind: "child", isReaped: true } } as const;
+        expect(world.signals.signalGroup(group, "SIGTERM")).toBe("sent");
+        expect(await member.hasEnded(ENDS_WITHIN_MS)).toBe(true);
+        expect(world.signals.signalGroup(group, "SIGTERM")).toBe("gone");
+      }));
+  });
 }
 
 /** Registers the suite for one ProcessSignals, given a world that makes the situations it asks about. */

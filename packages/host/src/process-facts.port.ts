@@ -111,6 +111,11 @@ export interface ProcessFacts {
   /** Every live process of the user this process runs as, sorted. */
   ofUser(): Read<readonly number[]>;
   /**
+   * Every live process in group `pgid`, of any user, sorted: a process this user started under another effective
+   * user, as under sudo, is one. A process whose group cannot be read makes the list unreadable, as it may be one.
+   */
+  inGroup(pgid: number): Read<readonly number[]>;
+  /**
    * One of this host's starts as a program writes it in `form`, so a record another program wrote can be compared
    * with it: undefined for a form this host does not write its starts in. The `start` form is the start itself.
    */

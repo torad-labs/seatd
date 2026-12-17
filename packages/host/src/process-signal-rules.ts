@@ -25,7 +25,7 @@ import type {
 /** What the rules ask of a host: kill(2), answered as kill-answers.ts reads it, and its process table. */
 interface SignalKernel {
   kill(target: number, signal: string | 0): KillAnswer;
-  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "ofUser">;
+  readonly facts: Pick<ProcessFacts, "fact" | "identity" | "inGroup">;
 }
 
 /** Whether a group is the caller's to signal: `ours`, `gone`, or `unknown` when the host does not say. */
@@ -111,31 +111,23 @@ function leaderReach(kernel: SignalKernel, group: ProcessGroup): Reach {
 }
 
 /**
- * Whether the group still has a live member: `gone` only when every process of this user was read and none is in it.
- * A process this user cannot read may be one, so a table read only in part is never `gone`. A leader that runs in its
- * group is such a member, read first, so that the common stop reads one process and not the whole table.
+ * Whether the group still has a live member: `gone` only when every process, whoever it runs as, was read and none
+ * is in it. A member this user started under another effective user, as under sudo, is still the caller's to signal,
+ * so no list of this user's processes can say the group is empty. A process whose group cannot be read may be one, so
+ * a table read only in part is never `gone`. A leader that runs in its group is such a member, read first, so that the
+ * common stop reads one process and not the whole table.
  */
 function memberReach(kernel: SignalKernel, pgid: number): Reach {
   const leader = kernel.facts.fact(pgid);
   if (leader.kind === "known" && leader.value.group === pgid) {
     return "ours";
   }
-  const listed = kernel.facts.ofUser();
-  if (listed.kind !== "known") {
+  const members = kernel.facts.inGroup(pgid);
+  if (members.kind !== "known") {
     return "unknown";
   }
-  let isPartial = false;
-  for (const pid of listed.value) {
-    const fact = kernel.facts.fact(pid);
-    if (fact.kind === "known" && fact.value.group === pgid) {
-      return "ours";
-    }
-    if (fact.kind === "unreadable") {
-      isPartial = true;
-    }
-  }
-  if (isPartial) {
-    return "unknown";
+  if (members.value.length > 0) {
+    return "ours";
   }
   return "gone";
 }

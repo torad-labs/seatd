@@ -54,6 +54,10 @@ function memoryWorld(): SignalWorld {
     },
     zombieLed: (): ReturnType<SignalWorld["zombieLed"]> => left((leader: number) => host.exit(leader)),
     reapedLed: (): ReturnType<SignalWorld["reapedLed"]> => left((leader: number) => host.end(leader)),
+    // The memory host holds no users but this one and another it may not signal: a member run as another user that
+    // this user may signal is any member it may signal.
+    canRunAsAnother: true,
+    runAsAnotherLed: (): ReturnType<SignalWorld["reapedLed"]> => left((leader: number) => host.end(leader)),
     foreign: (): ReturnType<SignalWorld["foreign"]> => host.run(INIT_PID, { isForeign: true }),
     end: (): Promise<void> => Promise.resolve(),
   };
@@ -73,6 +77,17 @@ describe("what only the memory host can stage", () => {
     host.reveal(FIRST_PID);
     expect(host.presenceOf(life)).toBe("alive");
     expect(host.sent).toEqual([]);
+  });
+
+  test("a reaped child's group whose live member's group cannot be read is sent the signal, never called gone", () => {
+    const host = createProcessSignalsMemory();
+    host.run(FIRST_PID);
+    host.run(FIRST_PID + 1, { group: FIRST_PID });
+    host.end(FIRST_PID);
+    host.obscure(FIRST_PID + 1);
+    const group = { pgid: FIRST_PID, leader: { kind: "child", isReaped: true } } as const;
+    expect(host.signalGroup(group, "SIGTERM")).toBe("sent");
+    expect(host.sent).toEqual([{ target: "group", id: FIRST_PID, signal: "SIGTERM" }]);
   });
 
   test("an unreaped child's group is sent the signal though the host does not answer for its leader", () => {

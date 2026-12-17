@@ -80,7 +80,7 @@ const LEAVES_AN_EXITED_MEMBER = [
 ].join(" ");
 
 /**
- * The host's own reads, which let what the test holds go once a stop has read this user's processes through them:
+ * The host's own reads, which let what the test holds go once a stop has read the group's members through them:
  * every process the stop read there, it read while the test still held it.
  */
 function readsThenLetting(release: () => void): () => ProcessFacts | undefined {
@@ -89,12 +89,12 @@ function readsThenLetting(release: () => void): () => ProcessFacts | undefined {
     if (facts === undefined) {
       return undefined;
     }
-    const ofUser = (): Read<readonly number[]> => {
-      const mine = facts.ofUser();
+    const inGroup = (pgid: number): Read<readonly number[]> => {
+      const members = facts.inGroup(pgid);
       queueMicrotask(release);
-      return mine;
+      return members;
     };
-    return { ...facts, ofUser };
+    return { ...facts, inGroup };
   };
 }
 
