@@ -1,8 +1,12 @@
+import { hostSignals } from "../composition/platform.ts";
+import { type CheckEnv, variablesOf } from "./check-env.policy.ts";
+
 /*
  * Runs one short command the check asks of the agent (its own delete) with an end the check controls. The command
  * runs in a process group of its own; when its time runs out, or the run is stopped, the group is killed and the
  * answer is decided at once. Once the command exited, what it wrote is read for only a moment more: a process it
- * left behind that holds its output never holds the run.
+ * left behind that holds its output never holds the run. It starts from the run's environment, never the person's
+ * whole one, so it is handed no more than the translator.
  */
 
 /** Once the command exited, how long a pipe a process it left still holds may take to hand over what it wrote. */
@@ -73,16 +77,18 @@ function captureOf(stream: ReadableStream<Uint8Array>): Capture {
   };
 }
 
-/** Kills the command's process group; a group already gone is fine. */
-function killGroup(pid: number): void {
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch (error: unknown) {
-    if (codeOf(error) !== "ESRCH") {
-      process.stderr.write(
-        `seatd-pipe --check: could not end process group ${String(pid)}: ${String(error)}\n`,
-      );
-    }
+/**
+ * Kills the command's process group, led by the check's own child: reached through any process of it still running,
+ * and never once the child is reaped and its number may be another's. A group already gone is fine.
+ */
+function killGroup(child: Bun.Subprocess<"ignore", "pipe", "pipe">): void {
+  const isReaped = child.exitCode !== null || child.signalCode !== null;
+  const group = { pgid: child.pid, leader: { kind: "child", isReaped } } as const;
+  const delivery = hostSignals().signalGroup(group, "SIGKILL");
+  if (delivery === "refused" || delivery === "unknown") {
+    process.stderr.write(
+      `seatd-pipe --check: could not end process group ${String(child.pid)}: the signal was ${delivery}\n`,
+    );
   }
 }
 
@@ -94,7 +100,7 @@ async function firstEnd(
   const cut = Promise.withResolvers<ChildEnd["how"]>();
   const timer = setTimeout(() => cut.resolve("timedOut"), input.limitMs);
   const onStop = (): void => {
-    killGroup(child.pid);
+    killGroup(child);
     cut.resolve("stopped");
   };
   input.stop.addEventListener("abort", onStop, { once: true });
@@ -113,15 +119,19 @@ async function firstEnd(
 async function runChild(
   command: readonly string[],
   input: {
-    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly env: CheckEnv;
     readonly limitMs: number;
     readonly stop: AbortSignal;
   },
 ): Promise<ChildEnd> {
+  // A run already stopped starts nothing: a command started now could only be killed before it did its work.
+  if (input.stop.aborted) {
+    return { how: "stopped", code: undefined, said: "" };
+  }
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
     child = Bun.spawn([...command], {
-      env: { ...input.env },
+      env: { ...variablesOf(input.env) },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -137,7 +147,7 @@ async function runChild(
     code = await child.exited;
     await Promise.race([Promise.all(pipes.map((pipe) => pipe.ended)), Bun.sleep(DRAIN_MS)]);
   } else {
-    killGroup(child.pid);
+    killGroup(child);
   }
   for (const pipe of pipes) {
     pipe.stop();

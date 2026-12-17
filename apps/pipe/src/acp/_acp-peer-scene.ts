@@ -1,3 +1,4 @@
+import { awaiting, type Ending } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { isJsonRecord, wireObject } from "./acp-json.policy.ts";
 
@@ -57,7 +58,11 @@ function peerMessage(root: string, id: string, content: string): string {
   );
 }
 
-async function receivePeerReceipt(root: string): Promise<{
+/** `ending`: the bridge that is to send the receipt, which fails the wait at once when it dies first. */
+async function receivePeerReceipt(
+  root: string,
+  options?: { readonly ending?: Ending },
+): Promise<{
   readonly receipt: Promise<JsonRecord>;
   readonly received: JsonRecord[];
   close(): void;
@@ -87,15 +92,16 @@ async function receivePeerReceipt(root: string): Promise<{
     },
   });
   await Bun.$`chmod 0600 ${path}`.quiet();
-  // A receipt that never comes is a regression, not a reason to hang: the wait ends and says so, and the test's
-  // own cleanup still runs.
-  const receipt = Promise.race([
-    first.promise,
-    Bun.sleep(RECEIPT_BOUND_MS).then((): never => {
-      throw new Error(`no peer receipt within ${RECEIPT_BOUND_MS} ms`);
-    }),
-  ]);
-  return { receipt, received, close: (): void => listener.stop(true) };
+  return {
+    // Waited for as the receipt itself: a bridge that dies first fails it at once, and a sender never answered says so on stderr.
+    get receipt(): Promise<JsonRecord> {
+      return awaiting(first.promise, "the peer's receipt", {
+        ...(options?.ending !== undefined && { ending: options.ending }),
+      });
+    },
+    received,
+    close: (): void => listener.stop(true),
+  };
 }
 
 function inboxKeyPath(root: string, pid: number, socketPath: string): string {
@@ -111,31 +117,4 @@ async function validPeerAuth(path: string): Promise<string> {
   return JSON.stringify({ type: "auth", token: key.peerToken });
 }
 
-/** How long a real process gets to show what a test waits for, well under the test's own timeout. */
-const READY_BOUND_MS = 3000;
-/** A receipt crosses a Unix socket in milliseconds; past this the sender was never answered. */
-const RECEIPT_BOUND_MS = 10_000;
-
-/**
- * Waits for `predicate`, and fails once `READY_BOUND_MS` passed, so a real-process test whose process never shows it
- * unwinds into its own cleanup (a runner's timeout would leave it suspended, its process running).
- */
-async function readyWithin(predicate: () => boolean | Promise<boolean>, what: string): Promise<void> {
-  const until = Date.now() + READY_BOUND_MS;
-  while (!(await predicate())) {
-    if (Date.now() > until) {
-      throw new Error(`never saw ${what}`);
-    }
-    await Bun.sleep(1);
-  }
-}
-
-export {
-  inboxKeyPath,
-  peerFolder,
-  peerMessage,
-  readyWithin,
-  receivePeerReceipt,
-  sendPeerLines,
-  validPeerAuth,
-};
+export { inboxKeyPath, peerFolder, peerMessage, receivePeerReceipt, sendPeerLines, validPeerAuth };

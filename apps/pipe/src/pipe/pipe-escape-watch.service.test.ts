@@ -57,6 +57,13 @@ async function lateRunOf(parent: Edge): Promise<LateRun> {
   };
 }
 
+async function wakeTicks(edge: Edge, count: number): Promise<void> {
+  for (let tick = 0; tick < count; tick += 1) {
+    edge.gate.wakeTicks();
+    await Promise.resolve();
+  }
+}
+
 function startChild(edge: Edge): void {
   edge.childStarts();
   edge.childPublishesReady();
@@ -257,10 +264,7 @@ describe("a claimed run's normal exit", () => {
     await nextTurn();
     expect(edge.killed).toEqual([TERM_TO_CHILD]);
 
-    for (let tick = 0; tick < TERM_ESCALATE_TICKS; tick += 1) {
-      edge.gate.wakeTicks();
-      await Promise.resolve();
-    }
+    await wakeTicks(edge, TERM_ESCALATE_TICKS);
     expect(edge.killed).toEqual([TERM_TO_CHILD, { pid: CHILD_PID, signal: "SIGKILL" }]);
     edge.childEnds();
     expect(await running).toBe(SIGKILL_EXIT);
@@ -274,11 +278,23 @@ describe("a claimed run's normal exit", () => {
     edge.gate.releaseSpawn();
     await nextTurn();
 
-    for (let tick = 0; tick < TERM_ESCALATE_TICKS + KILL_GIVE_UP_TICKS; tick += 1) {
-      edge.gate.wakeTicks();
-      await Promise.resolve();
-    }
+    await wakeTicks(edge, TERM_ESCALATE_TICKS + KILL_GIVE_UP_TICKS);
     expect(await running).toBe(CHILD_FAILURE_EXIT);
     expect(edge.lines.some((line) => line.includes("SIGKILL"))).toBe(true);
+  });
+});
+
+describe("a claimed run the host cannot answer for", () => {
+  test("is sent no signal, is waited for to the same bound, and the launch then ends", async () => {
+    const edge = edgeOf({ isSpawnHeld: true, exitCode: SIGKILL_EXIT, spawnSignal: "SIGKILL" });
+    const running = createPipeEscape(edge.deps).run(ARGS);
+    await edge.gate.whenSpawned;
+    startChild(edge);
+    edge.obscuredPids.add(CHILD_PID);
+    edge.gate.releaseSpawn();
+    expect(await Promise.race([running, nextTurn()])).toBe("waiting");
+    await wakeTicks(edge, TERM_ESCALATE_TICKS + KILL_GIVE_UP_TICKS);
+    expect(await running).toBe(SIGKILL_EXIT);
+    expect(edge.killed).toEqual([]);
   });
 });

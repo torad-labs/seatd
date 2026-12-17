@@ -3,11 +3,14 @@ import { linesUntilReady, STRAY_PROGRAM, SYSTEM_SHELL_PROGRAM } from "@seatd/hos
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
+import type { ExactProcess, PidOnly } from "@seatd/host/process-signals.port";
+import { parseProcessStart } from "@seatd/host/process-start";
 import { SCOPE_VARIABLES } from "@seatd/host/scope-variables";
 import { createSessionMembership, sweep } from "@seatd/host/session-membership";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
-import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
+import type { PidControl, PidIdentity, PidPresence } from "#features/seats/seat-pipe.port.ts";
 import type { Program, ScopeWorld, StartedProgram } from "#features/seats/seat-scopes.contract.ts";
 import type { ScopeLaunch, SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { IdSource, TokenBytes } from "#kernel/id-source.port.ts";
@@ -40,7 +43,6 @@ const GONE_POLL_MS = 25;
 const HOST_ACTS_MS = 1500;
 /** A world's last sweep of what it started, past any one test's processes. */
 const SWEEP_PROCESSES = 4096;
-const SWEEP_MS = 2000;
 
 const ids: IdSource = {
   uuid: () => crypto.randomUUID(),
@@ -73,38 +75,32 @@ function errorCodeOf(error: unknown): string | undefined {
   return undefined;
 }
 
-/** The start of `pid`, where this user may signal it and the host says it lives. */
-function startIfLive(facts: ProcessFacts, pid: number): string | undefined {
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    const code = errorCodeOf(error);
-    if (code === "ESRCH" || code === "EPERM") {
-      return undefined;
-    }
-    throw error;
+/** One life of a pid as the host's signals name it, or its pid alone where the start is not one the host gives. */
+function lifeNamed(target: PidIdentity | PidOnly): ExactProcess | PidOnly {
+  const start = parseProcessStart(target.start ?? "");
+  if (start === undefined) {
+    return { pid: target.pid };
   }
-  const fact = facts.fact(pid);
-  if (fact.kind !== "known") {
-    return undefined;
-  }
-  return fact.value.start;
+  return { pid: target.pid, start };
 }
 
-/** Signals by pid, bound to the start read just before, over the host's own facts and `process.kill`. */
+/** Signals by pid, bound to the start read when the seat began, over the host's own process signals. */
 function pidsOver(facts: ProcessFacts): PidControl {
+  const signals = createProcessSignals({ facts });
   return {
-    startOf: (pid: number): Promise<string | undefined> => Promise.resolve(startIfLive(facts, pid)),
+    startOf: (pid: number): Promise<string | undefined> => {
+      const life = signals.lifeOf(pid);
+      if (life.kind !== "known") {
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(life.value.start);
+    },
+    presenceOf: (target: PidIdentity | PidOnly): Promise<PidPresence> =>
+      Promise.resolve(signals.presenceOf(lifeNamed(target))),
     signal: (target: PidIdentity, signal: SeatSignal): Promise<void> => {
-      if (startIfLive(facts, target.pid) === target.start) {
-        try {
-          process.kill(target.pid, signal);
-        } catch (error) {
-          if (errorCodeOf(error) !== "ESRCH") {
-            return Promise.reject(error);
-          }
-          // Gone between the read and the signal.
-        }
+      const life = lifeNamed(target);
+      if (life.start !== undefined) {
+        signals.signal(life, signal);
       }
       return Promise.resolve();
     },
@@ -225,7 +221,7 @@ function killQuietly(pid: number): void {
 /** Ends everything the world started: its programs, what they wrote, and whatever still carries one of its scopes. */
 async function endAll(started: Started): Promise<void> {
   for (const scope of started.scopes) {
-    const budget = { processes: SWEEP_PROCESSES, until: Date.now() + SWEEP_MS };
+    const budget = { processes: SWEEP_PROCESSES };
     const left = sweep({ facts: hostFacts }, { id: scope, budget });
     if (left.kind === "known") {
       started.pids.push(...left.value);
@@ -296,4 +292,4 @@ function sessionScopeWorld(): ScopeWorld {
 }
 
 export type { Started };
-export { endAll, hostFacts, programArgv, sessionScopesOf, sessionScopeWorld, startIn };
+export { endAll, hostFacts, pidsOver, programArgv, sessionScopesOf, sessionScopeWorld, startIn };

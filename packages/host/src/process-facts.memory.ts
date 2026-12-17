@@ -28,6 +28,18 @@ function pidsWhere(table: Table, isListed: (entry: Entry) => boolean): Read<read
   return { kind: "known", value: pids };
 }
 
+/**
+ * The pids of group `pgid`, whoever they run as. A process whose identity is refused is one whose group no host can
+ * read, so the list is unreadable: it may be in the group.
+ */
+function groupOf(table: Table, pgid: number): Read<readonly number[]> {
+  const hidden = [...table.values()].find((entry) => entry.holds.unreadable?.includes("identity") === true);
+  if (hidden !== undefined) {
+    return { kind: "unreadable", reason: `the table refuses the group of ${hidden.fact.pid}` };
+  }
+  return pidsWhere(table, (entry) => entry.fact.group === pgid);
+}
+
 /** What a read of `read` of `pid` answers: absent or refused, or what `answer` makes of its entry. */
 function readOf<Value>(
   table: Table,
@@ -138,6 +150,7 @@ export function createProcessFactsMemory(
     onTerminal: (device: number): Read<readonly number[]> =>
       pidsWhere(table, (entry) => device !== 0 && entry.fact.terminal === device),
     ofUser: (): Read<readonly number[]> => pidsWhere(table, (entry) => entry.holds.isOtherUser !== true),
+    inGroup: (pgid: number): Read<readonly number[]> => groupOf(table, pgid),
     startAs: startAsItself,
     put: (fact: ProcessFact, holds: MemoryProcess = {}): void => {
       table.set(fact.pid, { fact, holds });

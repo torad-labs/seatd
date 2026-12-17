@@ -1,17 +1,17 @@
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, rmSync } from "node:fs";
+import { createOwnedSync } from "./append-file.adapter.ts";
 
 /*
  * Confined `node:fs` for a SessionStart hook's `CLAUDE_ENV_FILE` (`seatd-pipe --acp`). What a hook writes there becomes
  * `agy`'s environment, so the file is the owner's alone and is never taken from anywhere else. It lives in a new
  * folder of its own, made 0700 under a random name directly in the user's runtime folder (`XDG_RUNTIME_DIR`, else the
  * temporary folder), where no other user can enter it or, in a sticky shared folder, rename it. The file is created
- * 0600 with `O_EXCL` and `O_NOFOLLOW` and read back with `O_NOFOLLOW` as a regular file owned by this user, so a hook
+ * 0600 whatever the umask, with `O_EXCL` and `O_NOFOLLOW` (`createOwnedSync`), and read back with `O_NOFOLLOW` as a regular file owned by this user, so a hook
  * that swapped in a symlink or a FIFO exported nothing. The folder goes with it. Bun's file API takes no creation mode
  * and no open flags; `11-bun-native-policy.md` lists the exception.
  */
 
 const PRIVATE_FOLDER = 0o700;
-const PRIVATE_FILE = 0o600;
 /** Far more than any hook exports; a larger file is not read past it. */
 const MAX_ENV_FILE_BYTES = 1_048_576;
 const READ_CHUNK_BYTES = 16_384;
@@ -29,8 +29,7 @@ function createHookEnvFileSync(root: string, name: string): string {
   const folder = `${root}/${name}`;
   mkdirSync(folder, { mode: PRIVATE_FOLDER });
   const path = `${folder}/env`;
-  const { O_WRONLY, O_CREAT, O_EXCL, O_NOFOLLOW } = constants;
-  closeSync(openSync(path, O_WRONLY + O_CREAT + O_EXCL + O_NOFOLLOW, PRIVATE_FILE));
+  closeSync(createOwnedSync(path, constants.O_WRONLY + constants.O_NOFOLLOW));
   return path;
 }
 

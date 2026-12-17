@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { runSeatd } from "./seatd-run.service.ts";
 
 /**
@@ -9,13 +9,27 @@ const SEARCH_PATH = [Bun.which("tmux")?.replace(/\/[^/]+$/u, ""), "/usr/bin", "/
   .filter((folder) => folder !== undefined)
   .join(":");
 
+/** The environment the command gives tmux here, so a server of this file is found and stopped as it was started. */
+const TMUX_ENVIRONMENT = Object.fromEntries([["PATH", SEARCH_PATH]]);
+
+function tmuxOn(socket: string, command: readonly string[]): Bun.SyncSubprocess<"pipe", "pipe"> {
+  return Bun.spawnSync(["tmux", "-L", socket, ...command], { env: TMUX_ENVIRONMENT });
+}
+
+/** Stops a server this file started, then removes its socket file, which tmux leaves in its folder when it exits. */
+function stopServer(socket: string): void {
+  const socketFile = tmuxOn(socket, ["display-message", "-p", "#{socket_path}"]).stdout.toString().trim();
+  const stopped = tmuxOn(socket, ["kill-server"]);
+  if (stopped.exitCode !== 0) {
+    throw new Error(stopped.stderr.toString());
+  }
+  Bun.spawnSync(["rm", "-f", socketFile]);
+}
+
 const ownedServers = new Set<string>();
-afterEach(() => {
+afterAll(() => {
   for (const socket of ownedServers) {
-    const stopped = Bun.spawnSync(["tmux", "-L", socket, "kill-server"]);
-    if (stopped.exitCode !== 0) {
-      throw new Error(stopped.stderr.toString());
-    }
+    stopServer(socket);
     ownedServers.delete(socket);
   }
 });

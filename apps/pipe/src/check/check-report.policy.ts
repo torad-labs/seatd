@@ -22,6 +22,8 @@ interface ReportFacts {
   readonly left: readonly { readonly pid: number; readonly args: string }[];
   readonly recordFile: string | undefined;
   readonly kept: string | undefined;
+  /** A stop signal ended the run before it finished. */
+  readonly isInterrupted: boolean;
 }
 
 function secondsOf(ms: number): string {
@@ -81,6 +83,9 @@ function conversationClause(record: CheckRecord): string {
     return "";
   }
   const { name } = record.agent;
+  if (conversation.id === undefined) {
+    return `; a ${name} conversation it may have opened is not known by id and may still be in ${name}'s history: ${conversation.reason ?? "no reason recorded"}`;
+  }
   if (conversation.isRemoved) {
     return `; its ${name} conversation ${conversation.id} was deleted by ${name}'s own delete command`;
   }

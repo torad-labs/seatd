@@ -1,4 +1,5 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
 import { createExecutableLookup } from "#adapters/host-files/executable-lookup.adapter.ts";
 import { createOutputLogs } from "#adapters/host-files/output-log.adapter.ts";
@@ -114,7 +115,7 @@ function createSeats(parts: SeatServiceParts): SeatService {
       observer: base.processObserver,
       facts: base.processFacts,
     }),
-    pids: createPidControl({ facts: base.processFacts }),
+    pids: createPidControl({ signals: createProcessSignals({ facts: base.processFacts }) }),
     pipeUsageOf: (executable: AbsolutePath): "turn" | undefined =>
       config.harnesses.profileOfLaunch({ executable, isShell: false })?.pipeUsage,
     pipeModelSwitchOf: (executable: AbsolutePath): PipeModelSwitch | undefined =>

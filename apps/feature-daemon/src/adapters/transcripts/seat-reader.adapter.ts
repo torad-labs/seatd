@@ -2,6 +2,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
 import type {
   ReaderAnswer,
+  ReaderProcess,
   SeatOrder,
   SeatReader,
   SeatReaderDeps,
@@ -10,13 +11,13 @@ import type {
 } from "./seat-reader.types.ts";
 import {
   armReaderCheck,
+  clearTimer,
   closeReaders,
   recordStartupFailure,
   retireReader,
   sendBatch,
 } from "./seat-reader-batch.adapter.ts";
 import { busySeats, freeReader } from "./seat-reader-handoff.adapter.ts";
-import { launchSeatReader } from "./seat-reader-launch.adapter.ts";
 import { isPaused, pauseSeat, withoutPaused } from "./seat-reader-pauses.adapter.ts";
 import type { Reader, ReaderState } from "./seat-reader-state.types.ts";
 import { queueOrJoin } from "./seat-reader-waiting.adapter.ts";
@@ -51,7 +52,7 @@ function afterAnswer(state: ReaderState, reader: Reader): void {
     scheduleFlush(state);
   }
   if (reader.sent.length === 0 && reader.idle === undefined && state.readers.length > 1) {
-    reader.idle = setTimeout(() => {
+    reader.idle = state.deps.clock.setTimer(IDLE_MS, () => {
       reader.idle = undefined;
       try {
         if (reader.sent.length === 0 && state.readers.length > 1) {
@@ -60,14 +61,14 @@ function afterAnswer(state: ReaderState, reader: Reader): void {
       } catch (error) {
         state.deps.logger.error("seat reader idle retirement threw", { error });
       }
-    }, IDLE_MS);
+    });
   }
 }
 
 /** The answer to the reader's oldest order, which counts only when the reader still owes it. */
 function onOrderAnswer(state: ReaderState, reader: Reader, answer: ReaderAnswer): void {
   const head = reader.sent.shift();
-  reader.headSince = performance.now();
+  reader.headSince = state.deps.clock.monotonicMs();
   afterAnswer(state, reader);
   if (head?.owner !== reader || answer.kind === "ready" || answer.kind === "runningSession") {
     return;
@@ -94,7 +95,7 @@ function onAnswer(state: ReaderState, reader: Reader, answer: ReaderAnswer): voi
   }
   if (answer.kind === "ready") {
     reader.isReady = true;
-    reader.headSince = performance.now();
+    reader.headSince = state.deps.clock.monotonicMs();
     state.startupFailures = 0;
     state.nextStartAt = 0;
     scheduleFlush(state);
@@ -122,17 +123,17 @@ function onExit(state: ReaderState, reader: Reader): void {
   }
   // A reader that died on an order would die on it again: its seat waits out a pause, as a stuck one does.
   if (head !== undefined) {
-    pauseSeat(state, head.order, performance.now() - reader.headSince);
+    pauseSeat(state, head.order, state.deps.clock.monotonicMs() - reader.headSince);
   }
   retire(state, reader);
 }
 
 function startReader(state: ReaderState): void {
-  const now = performance.now();
+  const now = state.deps.clock.monotonicMs();
   let reader: Reader | undefined;
-  let child: Bun.Subprocess;
+  let child: ReaderProcess;
   try {
-    child = launchSeatReader(state.deps.launch, {
+    child = state.deps.start({
       onAnswer: (answer: ReaderAnswer): void => {
         if (reader === undefined) {
           return;
@@ -193,7 +194,7 @@ function flush(state: ReaderState): void {
   const batch = waiting.filter((pending) => !busy.has(pending.order.seat));
   let reader: Reader | undefined;
   if (batch.length > 0) {
-    reader = freeReader(state, performance.now());
+    reader = freeReader(state, state.deps.clock.monotonicMs());
   }
   if (reader === undefined) {
     state.queued.push(...waiting);
@@ -202,7 +203,7 @@ function flush(state: ReaderState): void {
       state.readers.every((each) => each.isReady) &&
       state.readers.length < MOST_READERS
     ) {
-      const waitMs = state.nextStartAt - performance.now();
+      const waitMs = state.nextStartAt - state.deps.clock.monotonicMs();
       if (waitMs > 0) {
         scheduleFlush(state, waitMs);
       } else {
@@ -232,21 +233,21 @@ function scheduleFlush(state: ReaderState, delayMs = 0): void {
     return;
   }
   const waitMs = Math.max(0, delayMs);
-  const dueAt = performance.now() + waitMs;
+  const dueAt = state.deps.clock.monotonicMs() + waitMs;
   if (state.flush !== undefined) {
     if (state.flushDueAt <= dueAt) {
       return;
     }
-    clearTimeout(state.flush);
+    clearTimer(state, state.flush);
   }
   state.flushDueAt = dueAt;
-  state.flush = setTimeout(() => {
+  state.flush = state.deps.clock.setTimer(waitMs, () => {
     try {
       flush(state);
     } catch (error) {
       state.deps.logger.error("flushing seat reader orders threw", { error });
     }
-  }, waitMs);
+  });
 }
 
 function ask(state: ReaderState, order: SeatOrder): Promise<ReaderAnswer | undefined> {
