@@ -189,6 +189,20 @@ const REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },
+  {
+    name: "a mode change Desktop sent again under its id during a turn holds no message past its first answer",
+    ops: [
+      { kind: "initialize" },
+      SLOW_OPEN,
+      { kind: "user" },
+      { kind: "mode", mode: "default" },
+      // The mode change again, under its own id (the second request Desktop sent).
+      { kind: "control_again", pick: 1 },
+      { kind: "deliver" },
+      { kind: "user" },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
 ];
 
 /**

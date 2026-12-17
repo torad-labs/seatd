@@ -105,6 +105,8 @@ interface AcpSessionState {
   permissionMode: string;
   /** Ordered Desktop mode changes that must settle before admitting the next Desktop or peer prompt. */
   pendingMode?: Promise<void> | undefined;
+  /** Each mode change not answered yet, by request id: one Desktop sends again under that id is answered with it. */
+  unansweredModes?: Map<string, { readonly mode: string; readonly answered: Promise<void> }>;
   pendingConfig?: Promise<void> | undefined;
   /**
    * The message the action runner has taken, until it is done with it: `taken` until `agy` is given it, `given` until

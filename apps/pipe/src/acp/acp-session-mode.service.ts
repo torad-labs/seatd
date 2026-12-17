@@ -49,8 +49,48 @@ async function handleSetPermissionMode(
   }
 }
 
+/**
+ * A mode change Desktop sends again under the id of one not answered yet is the same request: it is answered as that
+ * one is, once it is, and neither asks `agy` again nor holds a message the first one's answer frees. True when
+ * `requestId` was such a repeat.
+ */
+function answerRepeat(state: AcpSessionState, requestId: string, request: JsonRecord): boolean {
+  const first = state.unansweredModes?.get(requestId);
+  if (first === undefined || first.mode !== stringField(request, "mode")) {
+    return false;
+  }
+  const answered = first.answered.then((): void => {
+    if (!state.isClosed) {
+      state.deps.writeLine(controlOk(requestId));
+    }
+  });
+  trackImmediate(state, answered, { requestId });
+  return true;
+}
+
+/** Notes `requestId`'s mode change as unanswered until `answered` settles, either way. */
+function noteUnanswered(
+  state: AcpSessionState,
+  requestId: string,
+  request: JsonRecord,
+  answered: Promise<void>,
+): void {
+  const unanswered: NonNullable<AcpSessionState["unansweredModes"]> = state.unansweredModes ?? new Map();
+  state.unansweredModes = unanswered;
+  unanswered.set(requestId, { mode: stringField(request, "mode") ?? "", answered });
+  const forget = (): void => {
+    if (unanswered.get(requestId)?.answered === answered) {
+      unanswered.delete(requestId);
+    }
+  };
+  void answered.then(forget, forget);
+}
+
 /** Keep control replies responsive, but never change mode ahead of an earlier, unsent prompt. */
 function scheduleMode(state: AcpSessionState, requestId: string, request: JsonRecord): void {
+  if (answerRepeat(state, requestId, request)) {
+    return;
+  }
   const previous = state.pendingMode;
   const apply = (): Promise<void> => handleSetPermissionMode(state, requestId, request);
   const ordered = (): Promise<void> => previous?.then(apply, apply) ?? apply();
@@ -67,6 +107,7 @@ function scheduleMode(state: AcpSessionState, requestId: string, request: JsonRe
     pending = ordered();
   }
   state.pendingMode = pending;
+  noteUnanswered(state, requestId, request, pending);
   // A refused restriction holds subsequent prompts until Desktop sets a mode agy accepts.
   const done = pending.then(() => {
     if (state.pendingMode === pending) {
