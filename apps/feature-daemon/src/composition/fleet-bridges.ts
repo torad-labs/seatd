@@ -277,6 +277,7 @@ export function createSeatProcessReader(deps: {
     return dated(seat, {
       pid,
       startedAtMs: opened.startedAt,
+      leaderStart: row.leaderStart,
       scope: opened.scope,
       episode: String(opened.id),
     });
