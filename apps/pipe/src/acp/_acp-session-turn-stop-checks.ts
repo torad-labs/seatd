@@ -1,5 +1,6 @@
 import { answeredIdOf, type PromptEnding, resultOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
+import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -12,9 +13,10 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   judge. A stopped result tells Desktop the turn's messages `agy` was lost holding were stopped, steered ones too;
  * - each message steered into the turn before the Stop that `agy` refused is the person's, shown inside the turn: it
  *   gets one result of its own saying it was stopped and is never given to `agy` again, wherever its refusal came.
- * Send now answered `applied` while a turn is open stops that turn too, to run its message next: when `agy` was lost
- * holding the turn's last prompt, a result saying stopped tells Desktop of the messages it was lost holding, as a
- * Stop's does. A steer `agy` refused in that turn is not stopped by it, and is given again.
+ * Send now answered `applied` while a turn is open stops that turn too, to run its message next, and one answered with
+ * no turn open stops the turn of the message on its way to `agy` as it starts (the `session/cancel` that turn gets
+ * first): when `agy` was lost holding the turn's last prompt, a result saying stopped tells Desktop of the messages it
+ * was lost holding, as a Stop's does. A steer `agy` refused in that turn is not stopped by it, and is given again.
  */
 
 const TURN_STOP: Invariant =
@@ -36,6 +38,8 @@ interface TurnStops {
   /** The ids of Desktop's Send now requests, and the openers of the turns one answered `applied` stopped. */
   readonly sendNows: Set<string>;
   readonly stoppedForNow: Set<string>;
+  /** A Send now answered `applied` with no turn open, owing the next turn's start a stop, until a turn ends. */
+  isNowBeforeTurn: boolean;
 }
 
 function createTurnStops(stopped: Set<string>): TurnStops {
@@ -50,6 +54,7 @@ function createTurnStops(stopped: Set<string>): TurnStops {
     stopped,
     sendNows: new Set(),
     stoppedForNow: new Set(),
+    isNowBeforeTurn: false,
   };
 }
 
@@ -112,20 +117,38 @@ function tellLost(turns: TurnStops, opener: string): void {
   }
 }
 
-/** Send now stopping the open turn, and that turn's result, which says stopped when `agy` was lost holding it. */
+/** A Send now answered `applied`: it stops the open turn, or, with none open, the next one as it starts. */
+function onSendNowAnswer(turns: TurnStops, line: JsonRecord, opener: string | undefined): void {
+  const outcome = stringField(recordField(recordField(line, "response"), "response"), "outcome");
+  if (!turns.sendNows.has(answeredIdOf(line) ?? "") || outcome !== "applied") {
+    return;
+  }
+  if (opener === undefined) {
+    turns.isNowBeforeTurn = true;
+  } else {
+    turns.stoppedForNow.add(opener);
+  }
+}
+
+/** Send now stopping a turn, and that turn's result, which says stopped when `agy` was lost holding it. */
 function noteSendNow(turns: TurnStops, event: TraceEvent, opener: string | undefined): void {
   if (event.kind === "control" && event.request.subtype === "update_queued_message") {
     turns.sendNows.add(event.id);
   }
-  if (event.kind !== "frame" || opener === undefined) {
-    return;
-  }
-  const outcome = stringField(recordField(recordField(event.line, "response"), "response"), "outcome");
-  if (turns.sendNows.has(answeredIdOf(event.line) ?? "") && outcome === "applied") {
+  if (event.kind === "cancel" && opener !== undefined && turns.isNowBeforeTurn) {
+    turns.isNowBeforeTurn = false;
     turns.stoppedForNow.add(opener);
   }
+  if (event.kind !== "frame") {
+    return;
+  }
+  onSendNowAnswer(turns, event.line, opener);
   const result = resultOf(event.line);
-  if (result?.uuid !== opener || !turns.stoppedForNow.delete(opener)) {
+  if (opener === undefined || result?.uuid !== opener) {
+    return;
+  }
+  turns.isNowBeforeTurn = false;
+  if (!turns.stoppedForNow.delete(opener)) {
     return;
   }
   const isLost = endingOf(turns, turns.lastOfTurn.get(opener)) === "ended";

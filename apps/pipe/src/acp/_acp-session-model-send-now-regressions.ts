@@ -32,7 +32,9 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * message sent before that change opened `agy`, was `applied` and stopped nothing, where a moment later it stops the
  * turn at once. The eleventh (seeds 1141072416, -1282484260, -65263938, -685282721, -1098086430 and 1639332840): `agy`
  * refused a turn's opening message after a steer was sent, which the session drops (#89), and the checker took the
- * dropped message for one waiting to be given again, so Send now's `too_late` on it was called wrong.
+ * dropped message for one waiting to be given again, so Send now's `too_late` on it was called wrong. The twelfth
+ * (seed 2076434425): that stop, made as the taken message's turn started, and `agy` then lost holding it, the turn's
+ * result said stopped, which the stop ledger heard only from a Send now pressed while a turn was open.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -170,6 +172,19 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "send_now", pick: 1_816_013_091 },
     ],
     flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "Send now as the message before it opens agy, which agy then loses: its stopped turn's result tells Desktop",
+    ops: [
+      SLOW_OPEN,
+      USER,
+      { kind: "mode", mode: "default" },
+      USER,
+      { kind: "send_now", pick: 0 },
+      END_TURN,
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
   },
 ];
 
