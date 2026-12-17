@@ -1,6 +1,6 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
-import type { VerbClass } from "#features/access/authorization.types.ts";
+import type { VerbAccess } from "@seatd/protocol/verb-spec";
 import type { ScreenHash } from "#features/screen/screen.types.ts";
 import type { SeatExit } from "#features/seats/seat.types.ts";
 import type { Principal } from "#kernel/principal.ts";
@@ -21,11 +21,19 @@ export interface VerbExtension {
   readonly verbs: ReadonlyMap<string, ExtensionVerb>;
 }
 
+/**
+ * Who may call an extension's verb, written on the verb as a core verb's is on its row of the protocol's table.
+ * `callers` opens it to the host, every role and every seat, or to the host alone. No extension verb is open to an
+ * attach token, and the browser gateway, which forwards only verbs of the protocol's table, never forwards one.
+ */
+export interface ExtensionAccess {
+  readonly callers: VerbAccess["callers"];
+  readonly attach: "never";
+}
+
 export interface ExtensionVerb {
-  /** The class it carries, as a core verb does. No verdict depends on it: every principal but an attach one may call it. */
-  readonly verbClass: VerbClass;
-  /** Open to the local host alone: any other principal hears PRINCIPAL_DENIED before its arguments are parsed. */
-  readonly isHostOnly?: boolean;
+  /** Who may call it. A caller it is closed to hears PRINCIPAL_DENIED before its arguments are parsed. */
+  readonly access: ExtensionAccess;
   /** The seat the call addresses; undefined when it names none. */
   targetOf(caller: Principal, args: JsonObject | undefined): SeatName | undefined;
   /** Parses the arguments. The reason is answered MALFORMED. */

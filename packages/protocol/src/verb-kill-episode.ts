@@ -83,7 +83,7 @@ export const KILL_EPISODE_CAPABILITY = "kill-episode";
 
 /** No seat-name target: the dispatcher must pass the roster ID through without resolving aliases. */
 export const KILL_EPISODE_VERB: VerbSpec<KillEpisodeArguments, KillEpisodeResult> = {
-  verbClass: "selfOnly",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: undefined,
   capability: KILL_EPISODE_CAPABILITY,
   addedCapabilities: [{ capability: KILL_EPISODE_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],

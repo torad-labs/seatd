@@ -10,43 +10,43 @@ import {
 } from "./verbs.ts";
 
 /**
- * The verbs the port shipped, with their classes, in the table's order. A later verb is appended after
- * them, and its own file's test pins its facts, so these rows stay as they are.
+ * The verbs the port shipped, in the table's order. A later verb is appended after them, and its own file's
+ * test pins its facts, so these rows stay as they are.
  */
-const expectedClasses: ReadonlyMap<string, string> = new Map([
-  ["spawn", "reserved"],
-  ["write", "ordinary"],
-  ["submit", "ordinary"],
-  ["readScreen", "ordinary"],
-  ["resize", "selfOnly"],
-  ["signal", "selfOnly"],
-  ["kill", "selfOnly"],
-  ["attach", "selfOnly"],
-  ["subscribe", "selfOnly"],
-  ["list", "reserved"],
-  ["alive", "anyPrincipalAnyTarget"],
-  ["quiesce", "reserved"],
-  ["whoami", "anyPrincipalSelf"],
-  ["attach_token_mint", "reserved"],
-  ["declare", "reserved"],
-  ["undeclare", "reserved"],
-  ["start", "reserved"],
-  ["stop", "reserved"],
-  ["resume", "reserved"],
-  ["restart", "reserved"],
-  ["recover", "reserved"],
-  ["sendMessage", "reserved"],
-  ["deliveryStatus", "reserved"],
-  ["status", "ordinary"],
-  ["identify", "reserved"],
-]);
+const SHIPPED_ORDER: readonly string[] = [
+  "spawn",
+  "write",
+  "submit",
+  "readScreen",
+  "resize",
+  "signal",
+  "kill",
+  "attach",
+  "subscribe",
+  "list",
+  "alive",
+  "quiesce",
+  "whoami",
+  "attach_token_mint",
+  "declare",
+  "undeclare",
+  "start",
+  "stop",
+  "resume",
+  "restart",
+  "recover",
+  "sendMessage",
+  "deliveryStatus",
+  "status",
+  "identify",
+];
 
 /** The shipped verbs, as the table holds them: its first lines. */
-const shipped = VERB_NAMES.slice(0, expectedClasses.size);
+const shipped = VERB_NAMES.slice(0, SHIPPED_ORDER.length);
 
 describe("the order of the table", () => {
   test("the verb names are the legacy registry's, in its order, with the port's additions after", () => {
-    expect<unknown>(shipped).toEqual([...expectedClasses.keys()]);
+    expect<unknown>(shipped).toEqual(SHIPPED_ORDER);
   });
 
   test("the verbs that shipped before the fleet verbs come first, in their order", () => {
@@ -82,19 +82,6 @@ describe("the order of the table", () => {
       "status",
       "identify",
     ]);
-  });
-});
-
-describe("the authorization classes of the table", () => {
-  test("a seat never drives lifecycle or messaging, never asks who a token is, and only status is open to it", () => {
-    const fleet = shipped.slice(shipped.indexOf("declare"));
-    expect<unknown>(fleet.filter((verb) => verbSpecOf(verb).verbClass !== "reserved")).toEqual(["status"]);
-  });
-
-  test("each verb carries the authorization class the legacy registry gives it", () => {
-    for (const verb of shipped) {
-      expect<unknown>(verbSpecOf(verb).verbClass).toBe(expectedClasses.get(verb));
-    }
   });
 });
 

@@ -117,7 +117,7 @@ function coverageOf(coverage: string): SessionInspection["coverage"] {
 }
 
 const SESSION_INSPECT_VERB: VerbSpec<SeatArguments, SessionInspection> = {
-  verbClass: "ordinary",
+  access: { callers: "everyone", attach: "never", web: "watch" },
   targetArgument: "seat",
   capability: SESSION_IDENTITY_CAPABILITY,
   addedCapabilities: [{ capability: SESSION_IDENTITY_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
@@ -125,14 +125,14 @@ const SESSION_INSPECT_VERB: VerbSpec<SeatArguments, SessionInspection> = {
   readResult: readSessionInspection,
 };
 const SESSION_BIND_VERB: VerbSpec<SessionBindArguments, SessionInspection> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: "seat",
   capability: SESSION_IDENTITY_CAPABILITY,
   parseArguments: parseSessionBind,
   readResult: readSessionInspection,
 };
 const SESSION_CLEAR_VERB: VerbSpec<SessionClearArguments, SessionInspection> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: "seat",
   capability: SESSION_IDENTITY_CAPABILITY,
   parseArguments: parseSessionClear,

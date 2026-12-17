@@ -59,7 +59,7 @@ export function readScreenStateResult(result: JsonValue): ParseResult<ScreenStat
 }
 
 export const SCREEN_STATE_VERB: VerbSpec<ScreenStateArguments, ScreenStateResult> = {
-  verbClass: "ordinary",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: "seat",
   isTargetOptional: true,
   capability: "screen-state",

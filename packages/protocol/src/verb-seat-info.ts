@@ -173,9 +173,9 @@ export function readSeatInfoResult(result: JsonValue): ParseResult<SeatInfoResul
   });
 }
 
-/** Ordinary: the host and roles ask about any seat, a seat about itself. */
+/** The host, a role and a seat ask about any seat; an attach principal may not. */
 export const SEAT_INFO_VERB: VerbSpec<SeatArguments, SeatInfoResult> = {
-  verbClass: "ordinary",
+  access: { callers: "everyone", attach: "never", web: "control" },
   targetArgument: "seat",
   capability: SEAT_INFO_CAPABILITY,
   addedCapabilities: [{ capability: SEAT_INFO_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],

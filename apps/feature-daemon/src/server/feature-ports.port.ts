@@ -94,9 +94,8 @@ import type { VerbExtension } from "./verb-extension.port.ts";
  */
 export interface ServerAccess {
   authenticate(token: string): Result<Principal, AuthenticationFailure>;
+  /** Whether a principal may call a core verb or a running extension's verb, by the access its row gives it. */
   authorize(request: AuthorizationRequest): AuthorizationDecision;
-  /** Whether a principal may call a running extension's verb, by the class the extension declares. */
-  authorizeExtension(request: AuthorizationRequest): AuthorizationDecision;
   /** The live seat a token names, without spending it, or undefined (17-evaluation-layer.md section 3). */
   identify(token: string): SeatName | undefined;
   mintAttachToken(command: AttachMintCommand): Result<MintedToken, MintRefusal>;
