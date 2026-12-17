@@ -1,4 +1,5 @@
 import { socketPathBytesOf } from "@seatd/host/host-platform";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { findLegacyProof } from "#adapters/host-files/root-folder.adapter.ts";
 import { findUserRuntimeDir } from "#adapters/host-files/user-runtime-dir.adapter.ts";
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
@@ -70,9 +71,9 @@ const HELP_EXIT = 0;
 const HELP_WORDS: ReadonlySet<string> = new Set(["--help", "-h"]);
 const USAGE = `usage: seatd-daemon
   the seatd daemon, which the service manager runs: seatd.service on Linux, the launchd job ai.torad.seatd on a Mac. It
-  takes no arguments: its environment configures it, SEATD_ROOT naming its root folder (default: ~/.torad where a daemon
-  has run, else $XDG_STATE_HOME/seatd). Started with no SEATD_ROOT it serves that default root, so a daemon of its own,
-  as a test's, is started with SEATD_ROOT set to a folder of its own.
+  takes no arguments: its environment configures it, ${SEATD_VARIABLE.root.current} naming its root folder (default: ~/.torad where a daemon
+  has run, else $XDG_STATE_HOME/seatd). Started with no ${SEATD_VARIABLE.root.current} it serves that default root, so a daemon of its own,
+  as a test's, is started with ${SEATD_VARIABLE.root.current} set to a folder of its own.
   The seatd command talks to a running daemon: seatd --help.`;
 
 function usageExitOf(words: readonly string[]): typeof HELP_EXIT | typeof USAGE_EXIT {

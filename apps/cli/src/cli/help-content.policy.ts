@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { CommandName } from "./command-spec.policy.ts";
 import { DONE_SUMMARIES } from "./done-help.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
@@ -114,7 +115,7 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "A plain shell seat is --provider bash.",
   resume: "resume continues the session the seat's declaration records. start begins fresh.",
   attach:
-    "Detach with Ctrl-A then d; SEATD_ATTACH_PREFIX changes the prefix. " +
+    `Detach with Ctrl-A then d; ${SEATD_VARIABLE.attachPrefix.current} changes the prefix. ` +
     "--json cannot be combined with an attached terminal.",
   sendMessage:
     "The answer queued means seatd accepted the message, not that the seat got it: it can still fail at the seat. " +

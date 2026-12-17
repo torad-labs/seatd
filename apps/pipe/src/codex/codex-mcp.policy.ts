@@ -1,15 +1,12 @@
+import { configuredEnvDenylistOf, isDenied, isInSeatdNamespace } from "@seatd/protocol/seatd-environment";
+import { DEFAULT_ENV_DENYLIST } from "@seatd/protocol/seatd-variables";
+import type { Environment } from "@seatd/protocol/variable-names";
 import type { AcpMcpServer } from "../acp/acp.types.ts";
 
 const SAFE_SERVER_NAME = /^[A-Za-z0-9_-]+$/u;
 const SAFE_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
-const STRIPPED_STDIO_PREFIXES: readonly string[] = [
-  "LD_",
-  "DYLD_",
-  "BASH_FUNC_",
-  "SEATD_",
-  "TORAD_",
-  "CODEX_MCP_",
-];
+/** The translator's own slots for a connector's secrets (`CODEX_MCP_ENV_<n>`, `CODEX_MCP_HDR_<n>`). */
+const SLOT_PREFIX = "CODEX_MCP_";
 
 function tomlKey(key: string): string {
   if (SAFE_SERVER_NAME.test(key)) {
@@ -22,11 +19,25 @@ function tomlTable(pairs: readonly { readonly name: string; readonly value: stri
   return `{${pairs.map((pair) => `${tomlKey(pair.name)}=${JSON.stringify(pair.value)}`).join(",")}}`;
 }
 
-function isStrippedStdioEnv(name: string): boolean {
+/**
+ * The patterns a stdio server's variables pass: the default loader patterns always, and what the operator's
+ * `SEATD_ENV_DENYLIST` in the translator's environment adds to them. Never the interpreter variables
+ * `SEATD_EXEC_POLICY=profiles` adds for a seat: a server's interpreter settings come from the person's own MCP
+ * configuration. A list the daemon would refuse leaves the default alone.
+ */
+function stdioDenylistOf(env: Environment): readonly string[] {
+  const configured = configuredEnvDenylistOf(env);
+  if (!configured.ok || configured.value === undefined) {
+    return DEFAULT_ENV_DENYLIST;
+  }
+  return [...DEFAULT_ENV_DENYLIST, ...configured.value];
+}
+
+function isStrippedStdioEnv(name: string, denylist: readonly string[]): boolean {
   if (!SAFE_ENV_NAME.test(name)) {
     return true;
   }
-  return STRIPPED_STDIO_PREFIXES.some((prefix) => name.startsWith(prefix));
+  return isDenied(name, denylist) || isInSeatdNamespace(name) || name.startsWith(SLOT_PREFIX);
 }
 
 interface CodexMcpLaunch {
@@ -35,6 +46,7 @@ interface CodexMcpLaunch {
 }
 
 interface McpEncodeState {
+  readonly denylist: readonly string[];
   readonly args: string[];
   readonly envEntries: [string, string][];
   headerSlot: number;
@@ -65,7 +77,7 @@ function encodeStdioMcpServer(
   server: Extract<AcpMcpServer, { readonly command: string }>,
   state: McpEncodeState,
 ): void {
-  const kept = server.env.filter((pair) => !isStrippedStdioEnv(pair.name));
+  const kept = server.env.filter((pair) => !isStrippedStdioEnv(pair.name, state.denylist));
   if (kept.length === 0) {
     state.args.push("-c", `${base}.command=${JSON.stringify(server.command)}`);
     if (server.args.length > 0) {
@@ -93,15 +105,18 @@ function encodeStdioMcpServer(
  * Encodes normalized MCP servers into `-c mcp_servers.<name>...` CLI args and child environment variables
  * for `codex app-server`. Connector secrets and settings live in synthetic `CODEX_MCP_ENV_<n>` / `CODEX_MCP_HDR_<n>`
  * slots (`0400` in `/proc/<pid>/environ`, never on `argv` and never overriding `codex app-server`'s own environment),
- * and loader/seatd authority variables (`LD_*`, `DYLD_*`, `SEATD_*`) are stripped.
+ * and a server's loader variables (the seats' default denylist, `LD_*`, `DYLD_*`, `BASH_FUNC_*`, with what `env`'s
+ * configured denylist adds), every variable in seatd's namespace (`SEATD_*`, `TORAD_*`) and the slots' own names are
+ * stripped, by the environment contract.
  *
  * Codex hands its own environment to every command the model runs, so each slot is given an empty value there
  * (`shell_environment_policy.set.<slot>=""`). A `set` entry is one key added to the user's own policy: their
  * `exclude` and `set`, from whichever config layer, stay as they wrote them, where an `exclude` override would
  * replace their list. Codex itself still reads the slots from its own environment.
  */
-function codexMcpLaunchOf(servers: readonly AcpMcpServer[]): CodexMcpLaunch {
+function codexMcpLaunchOf(servers: readonly AcpMcpServer[], env: Environment = {}): CodexMcpLaunch {
   const state: McpEncodeState = {
+    denylist: stdioDenylistOf(env),
     args: [],
     envEntries: [],
     headerSlot: 0,

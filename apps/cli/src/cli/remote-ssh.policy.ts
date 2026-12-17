@@ -1,3 +1,4 @@
+import { withoutSeatdOwn } from "@seatd/protocol/seatd-environment";
 import { INBOX_VALUE_OPTIONS } from "../inbox/inbox-command.policy.ts";
 import { SEAT_SWITCH_OPTIONS, SEAT_VALUE_OPTIONS } from "../launch/launch-options.policy.ts";
 import { parseWorkspaceCommand, WORKSPACE_VALUE_OPTIONS } from "../workspace/workspace-command.policy.ts";
@@ -287,16 +288,12 @@ function sshCommandOf(invocation: RemoteInvocation): readonly string[] {
   return ["ssh", tty, "--", invocation.destination, `exec ${words.join(" ")}`];
 }
 
-/** The prefixes of seatd's own credentials and settings, under their current and legacy names. */
-const SEATD_AUTHORITY_PREFIXES: readonly string[] = ["SEATD_", "TORAD_FLEET_", "TORAD_SEAT", "TORAD_ATTACH_"];
-
-/** Keep seatd credentials and settings out of SSH's SendEnv and every pane a tmux server creates. */
+/**
+ * Keep seatd credentials and settings out of SSH's SendEnv and every pane a tmux server creates: seatd's own variables
+ * under every name, as the environment contract names them for any program a client starts (`isSeatdOwnKey`).
+ */
 function withoutSeatdAuthority(environment: Environment): Environment {
-  return Object.fromEntries(
-    Object.entries(environment).filter(
-      ([key]) => !SEATD_AUTHORITY_PREFIXES.some((prefix) => key.startsWith(prefix)),
-    ),
-  );
+  return withoutSeatdOwn(environment);
 }
 
 export type { RemoteInvocation, RemoteProgram };

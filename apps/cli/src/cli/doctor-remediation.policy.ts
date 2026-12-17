@@ -1,5 +1,6 @@
 import type { HostPlatform } from "@seatd/host/host-platform";
 import { PROTOCOL_VERSION_1 } from "@seatd/protocol/protocol-version";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { DoctorCheck } from "./doctor.policy.ts";
 
 /*
@@ -105,7 +106,7 @@ function failRemediation(
     case "socket":
       return `start the daemon, holder first: ${start.both ?? "run seatd-holder, then seatd-daemon"}; or pass --root the folder it runs in`;
     case "token":
-      return "start the daemon, which writes host.token; run as the user it runs as, or set SEATD_SEAT_TOKEN to a seat's token";
+      return `start the daemon, which writes host.token; run as the user it runs as, or set ${SEATD_VARIABLE.seatToken.current} to a seat's token`;
     case "hello":
       return `check that the socket belongs to a seatd daemon, and read its log: ${start.log}`;
     case "capabilities":
@@ -124,20 +125,19 @@ const USER_BUS_REMEDIATION =
   "the daemon starts seats in systemd user scopes from its own environment, so this matters only if `seatd start` " +
   "fails: run seatd from a login session or its user unit; on a host nobody logs in to, run " +
   "`loginctl enable-linger $USER` and set XDG_RUNTIME_DIR=/run/user/$(id -u), or run the daemon with " +
-  "SEATD_ALLOW_UNCAPPED=1 for seats without caps";
+  `${SEATD_VARIABLE.allowUncapped.current}=1 for seats without caps`;
 
 /** What to do about a check that passed with a warning. Only the holder and systemd warn. */
 function warnRemediation(check: DoctorCheck, start: StartCommands, missing: readonly string[]): string {
   if (check.name === "holder") {
-    const unstarted =
-      "without its holder the daemon stops within 10 s unless it runs with SEATD_TERMINAL_HOLDER=off; ";
+    const unstarted = `without its holder the daemon stops within 10 s unless it runs with ${SEATD_VARIABLE.terminalHolder.current}=off; `;
     if (missing.includes("seatd-holder")) {
       return `${unstarted}start it so seats survive a daemon restart; ${HOLDER_NOT_INSTALLED}`;
     }
     return `${unstarted}start it so seats survive a daemon restart: ${start.holder}`;
   }
   if (check.detail.startsWith("systemd-run is not installed")) {
-    return "install systemd-run (the systemd package), or run the daemon with SEATD_ALLOW_UNCAPPED=1 for seats without caps";
+    return `install systemd-run (the systemd package), or run the daemon with ${SEATD_VARIABLE.allowUncapped.current}=1 for seats without caps`;
   }
   return USER_BUS_REMEDIATION;
 }
@@ -179,7 +179,7 @@ export function notSeatdHello(input: {
     detail: `a daemon that is not seatd answers on this root's socket, ${input.socketPath} in ${input.root}: ${input.reason}`,
     remediation:
       "seatd cannot use this root while another program answers on its socket: give seatd a root of its own " +
-      "(set SEATD_ROOT alike for the services and your shell), or retire that program; then install or start the " +
+      `(set ${SEATD_VARIABLE.root.current} alike for the services and your shell), or retire that program; then install or start the ` +
       "seatd service as docs/deployment.md says",
   };
 }

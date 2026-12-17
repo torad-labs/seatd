@@ -164,6 +164,35 @@ test("SSH keeps its native authentication environment while local seat authority
   expect(withoutSeatdAuthority({ ...native, ...local })).toEqual(native);
 });
 
+test("SSH withholds every seatd variable under every name, as a pipe seat's program is withheld them", () => {
+  const seatd = Object.fromEntries(
+    [
+      "SEATD_SEAT",
+      "TORAD_SEAT",
+      "TORAD_SEAT_MODEL",
+      "SEATD_ATTACH_TOKEN",
+      "TORAD_ATTACH_TOKEN",
+      "TORAD_ATTACH_PREFIX",
+      "TORAD_ATTACH_SIZE_FILE",
+      "TORAD_FLEET_ROOT",
+      "TORAD_SEATD_MAX_SEATS",
+      "TORAD_SEAT_MEMORY_MAX",
+    ].map((name) => [name, "local"]),
+  );
+  // The former seat and attach families stay withheld whole, a name seatd never defined included.
+  const families = Object.fromEntries([
+    ["TORAD_SEATS_X", "local"],
+    ["TORAD_ATTACH_X", "local"],
+  ]);
+  // The role token's former name passes, as it always has here.
+  const others = Object.fromEntries([
+    ["TORAD_ROLE_TOKEN", "local"],
+    ["TORAD_RUN", "1"],
+    ["PATH", "/client/bin"],
+  ]);
+  expect(withoutSeatdAuthority({ ...seatd, ...families, ...others })).toEqual(others);
+});
+
 test("SSH single-pass quoting keeps backslashes and single quotes outside quoted spans for POSIX and fish", () => {
   expect(
     sshCommandOf({

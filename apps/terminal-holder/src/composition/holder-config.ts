@@ -6,6 +6,7 @@ import {
   pathInRoot,
   settleRoot,
 } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import {
   describeVariableConflict,
   type Environment,
@@ -21,10 +22,7 @@ import { err, ok, type Result } from "#kernel/result.ts";
  */
 
 /** The replay's size under its seatd name and the `TORAD_*` name 18-names.md's rule gives it. */
-const REPLAY_BYTES_VARIABLE: VariableNames = Object.freeze({
-  current: "SEATD_HOLDER_REPLAY_BYTES",
-  former: Object.freeze(["TORAD_SEATD_HOLDER_REPLAY_BYTES"]),
-});
+const REPLAY_BYTES_VARIABLE: VariableNames = SEATD_VARIABLE.holderReplayBytes;
 const DEFAULT_REPLAY_BYTES = 1_048_576;
 /** A GiB per terminal is far past any screen's worth of output, and keeps a typo from filling the machine. */
 const MAX_REPLAY_BYTES = 1_073_741_824;
