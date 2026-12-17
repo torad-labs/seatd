@@ -1,7 +1,8 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { keepsOrderWithMessages } from "./acp-request-decisions.policy.ts";
+import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /* Which queued message may be steered into the running `agy` turn (`steerQueuedUser`). */
@@ -13,8 +14,18 @@ function isSteerablePriority(line: JsonRecord): boolean {
 }
 
 /**
+ * Whether a queued request holds the messages behind it out of the running turn: a change the person made before them
+ * that they are written for (`shouldKeepOrder` in `acp-request-decisions.policy.ts`, and a mode change). Any other only
+ * waits for the turn to end, and holds nothing.
+ */
+function holdsLaterMessages(action: Extract<QueuedAction, { readonly kind: "control" }>): boolean {
+  return action.beginMode !== undefined || keepsOrderWithMessages(action.request);
+}
+
+/**
  * The first queued message that may join the running turn now, if any: none past one that may not, keeping the
- * order Desktop sent them in, nor past one a Stop reached (`acp-stop-unsent.service.ts`), whose result comes first.
+ * order Desktop sent them in, nor past one a Stop reached (`acp-stop-unsent.service.ts`), whose result comes first,
+ * nor past a request that keeps its order with the messages after it.
  */
 function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserAction | undefined {
   const canSteer =
@@ -28,21 +39,47 @@ function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserA
     return undefined;
   }
   for (const action of state.queuedActions) {
-    if (action.kind !== "user" || !state.cancellingMessageUuids.has(action.uuid)) {
-      const isIneligible =
-        action.kind !== "user" ||
-        !isSteerablePriority(action.line) ||
-        (isFreshOnly && action.steerOrder !== undefined) ||
-        state.stoppedMessages?.has(action.uuid) === true;
-      if (isIneligible) {
-        return undefined;
-      }
-      if (!isHeldByHooks(state.hookState, action.line)) {
-        return action;
-      }
+    const verdict = steerVerdictOf(state, action, isFreshOnly);
+    if (verdict === "steer" && action.kind === "user") {
+      return action;
+    }
+    if (verdict === "hold") {
+      return undefined;
     }
   }
   return undefined;
+}
+
+/**
+ * What a queued action means for steering the messages from it on: `steer` it now, `hold` it and everything after
+ * it, or `pass` it by (a request that only waits for the turn to end, a message being withdrawn, or one whose
+ * hooks have not admitted it yet).
+ */
+function steerVerdictOf(
+  state: AcpSessionState,
+  action: QueuedAction,
+  isFreshOnly: boolean,
+): "steer" | "hold" | "pass" {
+  if (action.kind === "control") {
+    if (holdsLaterMessages(action)) {
+      return "hold";
+    }
+    return "pass";
+  }
+  if (state.cancellingMessageUuids.has(action.uuid)) {
+    return "pass";
+  }
+  const isIneligible =
+    !isSteerablePriority(action.line) ||
+    (isFreshOnly && action.steerOrder !== undefined) ||
+    state.stoppedMessages?.has(action.uuid) === true;
+  if (isIneligible) {
+    return "hold";
+  }
+  if (isHeldByHooks(state.hookState, action.line)) {
+    return "pass";
+  }
+  return "steer";
 }
 
 export { steerableHead };

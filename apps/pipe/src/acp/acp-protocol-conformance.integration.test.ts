@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import type { RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
+import recorded from "../../../../fixtures/desktop-cli-protocol/desktop-requests.json" with { type: "json" };
 import { checkCorpusContract } from "../pipe/pipe-protocol-conformance.policy.ts";
 import {
   diffFrameStreams,
@@ -30,15 +31,17 @@ import {
 import { endOwned } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
-import { NOTHING_TO_DO } from "./acp-desktop-commands.policy.ts";
+import { DESKTOP_REQUEST_NAMES } from "./acp-desktop-request-names.policy.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { DECLARED_FEATURE_NAMES, decisionOf, NOTHING_TO_DO } from "./acp-request-decisions.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Desktop <-> CLI protocol conformance suite for `seatd-pipe --acp`:
- * - partitions all 62 mapped app->CLI `control_request` subtypes into explicit capability tiers
- *   (`supported`, `rewind_files` partial, `noop`, `unsupported_request`) and verifies both response
- *   shapes and real side effects;
+ * - sends every `control_request` the installed Desktop can send (`desktop-requests.json`) and one it never sends, and
+ *   checks each is answered in the tier the decision table gives it (`supported`, `rewind_files` partial, `noop`,
+ *   `unsupported_request`, and `broken_line` for the name no Desktop sends), verifying response shapes and real side
+ *   effects;
  * - replays the recorded corpus lifecycle with a clean structural frame diff.
  *
  * The sweep's `stop_task` is the real one (`_acp-conformance-sweep.ts`): a real shell runs the swept task's command
@@ -53,38 +56,15 @@ const CONTRACT_PATH = "fixtures/desktop-cli-protocol/protocol-contract.json";
 const CORPUS_PATH = "fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl";
 const EXPECTED_APP_SUBTYPES = 62;
 const EXPECTED_RESULT_COUNT = 2;
+const INSTALLED_REQUESTS: readonly string[] = [...recorded.requests, ...recorded.named_by_variable_requests];
 
+/** The tiers the decision table gives: served (`rewind_files` answers in a tier of its own), done, else refused. */
 const ACP_TIERS: RunnerTierSets = {
-  supported: new Set([
-    "initialize",
-    "interrupt",
-    "stop_task",
-    "cancel_async_message",
-    "background_tasks",
-    "set_message_waiting",
-    "set_model",
-    "set_permission_mode",
-    "apply_flag_settings",
-    "get_settings",
-    "mcp_status",
-    "mcp_reconnect",
-    "mcp_set_servers",
-    "get_context_usage",
-    "get_usage",
-    "get_binary_version",
-    "rename_session",
-    "reload_skills",
-  ]),
-  noop: new Set([
-    "end_session",
-    "seed_read_state",
-    "prompt_draft_activity",
-    "set_prompt_suggestions_paused",
-    "set_chrome_browser_hints",
-    "submit_feedback",
-    "submit_survey_feedback",
-    "message_rated",
-  ]),
+  supported: new Set(
+    DESKTOP_REQUEST_NAMES.filter((name) => name !== "rewind_files" && decisionOf(name).kind === "served"),
+  ),
+  noop: NOTHING_TO_DO,
+  known: new Set(DESKTOP_REQUEST_NAMES),
 };
 
 async function replayCorpusThroughAcp(
@@ -145,19 +125,19 @@ async function replayCorpusThroughAcp(
   return harness.emitted;
 }
 
-test("ACP classifies all 62 contract subtypes into exact support tiers with verified side effects", async () => {
+test("ACP answers every request the installed Desktop can send in the tier its decision gives", async () => {
   const contract = parseProtocolContract(await Bun.file(CONTRACT_PATH).json());
   expect(contract.appToCliControlRequests).toHaveLength(EXPECTED_APP_SUBTYPES);
-  expect([...NOTHING_TO_DO].sort()).toEqual([...ACP_TIERS.noop].sort());
-  const knownSubtypes = [...ACP_TIERS.supported, "rewind_files", ...ACP_TIERS.noop];
-  expect(knownSubtypes.every((name) => contract.appToCliControlRequests.includes(name))).toBe(true);
+  expect(contract.appToCliControlRequests.every((name) => INSTALLED_REQUESTS.includes(name))).toBe(true);
 
-  const sweep = await runAcpTierSweep(contract.appToCliControlRequests);
+  const sweep = await runAcpTierSweep(INSTALLED_REQUESTS);
   expect(
     REQUIRED_INIT_CAPABILITIES.every(
       (field) => sweep.initPayload !== undefined && field in sweep.initPayload,
     ),
   ).toBe(true);
+  // Desktop offers a request behind a feature only when the program declares it: exactly the ones served here.
+  expect(sweep.initPayload?.capabilities).toEqual([...DECLARED_FEATURE_NAMES]);
 
   const actual = sweep.sent.map((entry) => ({
     subtype: entry.subtype,

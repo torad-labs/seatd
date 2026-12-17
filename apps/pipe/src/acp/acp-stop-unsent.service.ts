@@ -2,7 +2,7 @@ import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { resultFrame } from "./acp-frames.policy.ts";
 import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { STOPPED_REASON } from "./acp-stop-reason.policy.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import { wasPresented } from "./acp-turn-prompt.service.ts";
@@ -104,16 +104,21 @@ function forgetStop(state: AcpSessionState, entry: QueuedUserAction): void {
   }
 }
 
-/**
- * How far forward a Send Now may go in the queue, -1 for all the way: never past the mode change it waits for, nor
- * past a message a Stop reached, whose result comes first.
- */
-function sendNowBarrierOf(state: AcpSessionState): number {
-  return state.queuedActions.findLastIndex(
-    (action) =>
-      (action.kind === "control" && action.beginMode !== undefined) ||
-      (action.kind === "user" && state.stoppedMessages?.has(action.uuid) === true),
+/** A queued action no message at priority "now" goes past: a mode change, or a message a Stop reached. */
+function isSendNowBarrier(state: AcpSessionState, action: QueuedAction): boolean {
+  return (
+    (action.kind === "control" && action.beginMode !== undefined) ||
+    (action.kind === "user" && state.stoppedMessages?.has(action.uuid) === true)
   );
+}
+
+/**
+ * How far forward a message at priority "now" sent at `sentAt` in the queue may go, -1 for all the way: never past
+ * the mode change it waits for, nor past a message a Stop reached, whose result comes first. Only what was queued
+ * before it counts: a mode change sent after the message is not one the message waits for.
+ */
+function sendNowBarrierOf(state: AcpSessionState, sentAt: number): number {
+  return state.queuedActions.slice(0, sentAt).findLastIndex((action) => isSendNowBarrier(state, action));
 }
 
 export { forgetStop, isAnsweredAsStopped, isPersonsMessage, sendNowBarrierOf, stopUnsentMessages };
