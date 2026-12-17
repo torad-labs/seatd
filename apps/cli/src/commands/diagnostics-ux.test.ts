@@ -19,7 +19,9 @@ const REFUSED_EXIT = 4;
 const SHORT_COMMIT = /^[0-9a-f]{7,40}$/u;
 const SEMVER = /^\d+\.\d+\.\d+/u;
 const VERSION_LINE = /^seatd \d+\.\d+\.\d+$/u;
-const FAILED_VERDICT = /^✗ \d+ of 7 checks failed$/u;
+/** The human version's lines with no daemon: the version, the build, and the daemon unreachable. */
+const VERSION_LINES = 3;
+const FAILED_VERDICT = /^✗ \d+ of 8 checks failed$/u;
 
 interface Run {
   readonly code: number;
@@ -104,7 +106,15 @@ describe("version --json with no daemon", () => {
         capabilities: [...BUILD_HELLO_CAPABILITIES],
         schema: DATABASE_SCHEMA,
         screenLibrary: { loads: true, path: expect.stringContaining("libseatd_screen.") },
-        daemon: { reachable: false, version: null, protocol: null, hint: START_HINT },
+        build: { kind: "source", bun: Bun.version },
+        daemon: {
+          reachable: false,
+          version: null,
+          protocol: null,
+          build: null,
+          holderBuild: null,
+          hint: START_HINT,
+        },
       },
     });
     // The build's list is the hello's whole list, from the four protocol 1 names on, with no daemon to ask.
@@ -115,13 +125,14 @@ describe("version --json with no daemon", () => {
     expect(reply.result.daemon?.reason).toContain("no host token");
   });
 
-  test("the human version stays two lines: the build, and the daemon unreachable", async () => {
+  test("the human version is three lines: the version, the build, and the daemon unreachable", async () => {
     const result = await run(["version", "--root", nowhere()]);
 
     expect(result.code).toBe(0);
-    expect(result.out).toHaveLength(2);
+    expect(result.out).toHaveLength(VERSION_LINES);
     expect(result.out[0]).toMatch(VERSION_LINE);
-    expect(result.out[1]).toStartWith("  daemon  unreachable: no host token at ");
+    expect(result.out[1]).toBe(`  build   from source (Bun ${Bun.version})`);
+    expect(result.out[2]).toStartWith("  daemon  unreachable: no host token at ");
   });
 });
 
@@ -142,6 +153,7 @@ describe("doctor with no daemon", () => {
       "profiles",
       "holder",
       "systemd",
+      "build",
     ]);
     for (const check of checks) {
       expect(["ok", "fail", "warn", "skipped"]).toContain(check.status);

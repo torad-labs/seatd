@@ -1,3 +1,4 @@
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { HolderSignal } from "./holder-protocol.ts";
 
@@ -91,6 +92,16 @@ export interface WelcomeFields {
   readonly holder: HolderIdentity;
   /** `SEATD_HOLDER_REPLAY_BYTES`: the most output a replay keeps after its checkpoint. */
   readonly replayBytes: number;
+  /**
+   * The holder's build. A holder keeps the build it started with across daemon upgrades on purpose, so its daemon
+   * names it beside its own rather than assume they match.
+   */
+  readonly build: BuildIdentity;
+}
+
+/** `welcome` as a controller reads it: a holder built before welcomes named a build names none. */
+export interface WelcomeHeard extends Omit<WelcomeFields, "build"> {
+  readonly build: BuildIdentity | undefined;
 }
 
 /** The fields of `refused`: why the holder will not take this controller. */
@@ -229,7 +240,7 @@ export type ControllerMessage =
   | StopExactMessage
   | DetachMessage;
 
-export interface WelcomeMessage extends WelcomeFields {
+export interface WelcomeMessage extends WelcomeHeard {
   readonly kind: "welcome";
 }
 export interface RefusedMessage extends RefusedFields {

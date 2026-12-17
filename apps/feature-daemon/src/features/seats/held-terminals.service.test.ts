@@ -81,6 +81,20 @@ describe("the terminal a held seat is told it has", () => {
 });
 
 describe("a spawn the terminal holder does not start", () => {
+  test("the daemon names its holder's build: the one its welcome named, null from an older holder, none unreached", async () => {
+    const build = {
+      kind: "built",
+      version: "0.1.1",
+      commit: "74dc550",
+      dirty: false,
+      bun: "1.4.5",
+      id: "h",
+    } as const;
+    expect((await connected({ build })).holding.holderBuild).toEqual(build);
+    expect((await connected()).holding.holderBuild).toBeNull();
+    expect(createWorld({ build }).holding.holderBuild).toBeUndefined();
+  });
+
   test("a spawn before the holder is reached fails launchFailed, and nothing starts", async () => {
     const world = createWorld();
     expect(await world.holding.launcher.spawn(specFor("eli-1"))).toEqual({

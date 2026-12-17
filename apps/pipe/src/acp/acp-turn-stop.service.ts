@@ -15,6 +15,7 @@ import { abandonAwaitedStops, awaitSubagentStop, closeEndWatches } from "./acp-s
 import { type LaunchBinding, launchOf } from "./acp-task-launch.service.ts";
 import { isOwnRow, lifecycleOfName, lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
+import { endReportedLate } from "./acp-task-unreported.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import { type ExternalTaskRegistration, registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
@@ -258,7 +259,7 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     progressExternalTask: (taskId: string, summary: string): boolean =>
       progressTrackedTask(state, taskId, summary),
     completeExternalTask: (taskId: string, completion: ExternalTaskCompletion): boolean =>
-      completeReportedTask(state, taskId, completion),
+      endReportedLate(state, taskId, completion) || completeReportedTask(state, taskId, completion),
     close: (): void => closeTasks(state),
   };
 }

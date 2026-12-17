@@ -1,3 +1,4 @@
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
@@ -66,6 +67,17 @@ export function live(state: HolderState): Controller | undefined {
     return controller;
   }
   return undefined;
+}
+
+/** The holder's identity in its life `life`, as its welcome gives it. */
+export function identityOf(options: TerminalHolderMemoryOptions, life: number): HolderIdentity {
+  return {
+    instance: `memory-holder-${life}`,
+    pid: options.holderPid + life - 1,
+    startedAt: options.now(),
+    replayBytes: options.replayBytes,
+    build: options.build,
+  };
 }
 
 export function heldOf(terminal: TerminalState): HeldTerminal {
@@ -211,4 +223,6 @@ export interface TerminalHolderMemoryOptions {
   readonly replayBytes: number;
   /** Wall time in ms. */
   now(): number;
+  /** The build its welcome names; absent, a holder too old to name one. */
+  readonly build?: BuildIdentity | undefined;
 }

@@ -7,16 +7,20 @@ import { err, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE, type RootRefusal } from "@seatd/protocol/root-folder";
 import { describeVariableConflict } from "@seatd/protocol/variable-names";
 import type { Environment } from "../cli/cli-environment.types.ts";
+import { CLI_BUILD } from "../cli/cli-version.ts";
 import { type DoctorCheck, type DoctorStatus, missingCapabilities } from "../cli/doctor.policy.ts";
+import { buildCheck, type HeardBuilds } from "../cli/doctor-build.policy.ts";
 import {
   type InstalledServices,
   notSeatdHello,
   otherVersionHello,
+  restartDaemonCommand,
   withRemediation,
 } from "../cli/doctor-remediation.policy.ts";
 import { failureOf, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
+import { daemonBuildsOf } from "./daemon-builds.service.ts";
 import { holderAnswers, installedServices, userBus } from "./diagnostics-host.adapter.ts";
 import { agentCheckLines } from "./doctor-agents.adapter.ts";
 import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
@@ -24,8 +28,8 @@ import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.ser
 /*
  * `seatd doctor`'s checks, in order: socket, token, hello, capabilities and profiles, then the terminal holder and the
  * user's systemd, which a seat needs to start, then what the `seatd-pipe` installed beside `seatd` knows of its agent
- * checks. A check that needs an earlier one that failed is skipped, and each check that failed or warned carries what
- * a new user does about it (doctor-remediation.policy.ts).
+ * checks. Whether the daemon is this seatd's build comes before the agent lines. A check that needs an earlier one that failed is skipped, and
+ * each check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
  */
 
 /** The terminal holder's socket in the root (20-terminal-holder.md section 4). */
@@ -108,11 +112,15 @@ function capabilitiesCheck(advertised: readonly string[]): DoctorCheck {
   return check("capabilities", "fail", `missing ${missing.join(", ")}`);
 }
 
-/** The handshake, the capabilities it advertised, and the daemon's verdict on its profiles when it gives one. */
+/**
+ * The handshake, the capabilities it advertised, the daemon's verdict on its profiles when it gives one, and the builds
+ * its hello named, undefined where there was no hello.
+ */
 interface Handshake {
   readonly checks: readonly DoctorCheck[];
   readonly profiles: DoctorCheck | undefined;
   readonly isAnswered: boolean;
+  readonly builds: HeardBuilds | undefined;
 }
 
 async function handshakeChecks(input: { readonly root: string; readonly token: string }): Promise<Handshake> {
@@ -136,6 +144,7 @@ async function handshakeChecks(input: { readonly root: string; readonly token: s
       checks: [hello, check("capabilities", "skipped", "needs the hello")],
       profiles: undefined,
       isAnswered: false,
+      builds: undefined,
     };
   }
   const client = connected.value;
@@ -147,6 +156,7 @@ async function handshakeChecks(input: { readonly root: string; readonly token: s
       ],
       profiles: await daemonProfilesCheck(client),
       isAnswered: true,
+      builds: await daemonBuildsOf(client),
     };
   } finally {
     client.close();
@@ -239,6 +249,7 @@ export async function runChecks(input: {
     ],
     profiles: undefined,
     isAnswered: false,
+    builds: undefined,
   };
   if (root.ok && socket.status === "ok" && reading.token !== undefined) {
     handshake = await handshakeChecks({ root: root.value, token: reading.token });
@@ -246,8 +257,11 @@ export async function runChecks(input: {
   checks.push(...handshake.checks);
   checks.push(handshake.profiles ?? (await offlineProfilesCheck(root, input.env)));
   checks.push(await holderCheck(root, handshake.isAnswered), await systemdCheck(input.env));
-  checks.push(...(await agentCheckLines(input.env, root)));
   const platform = hostPlatform();
+  checks.push(
+    buildCheck({ own: CLI_BUILD, builds: handshake.builds, restart: restartDaemonCommand(platform) }),
+  );
+  checks.push(...(await agentCheckLines(input.env, root)));
   const installed = await installedFor(input.env, checks);
   return checks.map((entry) => withRemediation(entry, platform, { installed }));
 }

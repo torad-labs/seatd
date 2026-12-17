@@ -1,3 +1,4 @@
+import { shortCommit } from "@seatd/protocol/build-identity";
 import { isSameBuild, isSameFile } from "./check-record.policy.ts";
 import type { BuildMark, CheckRecord, FileMark } from "./check-record.types.ts";
 
@@ -43,7 +44,10 @@ function dayOf(checkedAt: string): string {
 }
 
 function buildName(build: BuildMark): string {
-  const commit = build.commit ?? "no commit";
+  let commit = "no commit";
+  if (build.commit !== undefined) {
+    commit = shortCommit(build.commit);
+  }
   if (build.file === undefined) {
     return `seatd-pipe ${build.version} from source (${commit})`;
   }
