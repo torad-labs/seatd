@@ -274,6 +274,18 @@ its module registry across files, as the serial runner does. CI uses two
 workers per shard. `scripts/test-timings.json` helps Bun start long files
 early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
+
+The hints are CI's own measurements. Each shard prints its files' times, and
+this rewrites the file from a run of `main` that passed on both platforms,
+keeping each file's longest time on either:
+
+```sh
+gh run view <run id> --log | bun run test-timings
+```
+
+Refresh them when one shard takes much longer than the others; a stale hint
+unbalances the shards but leaves no test out.
+
 For a serial comparison, use `bun test --timeout=30000` instead.
 
 Run the test files that cover your change by naming them:
