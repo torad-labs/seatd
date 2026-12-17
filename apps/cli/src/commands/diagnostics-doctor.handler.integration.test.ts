@@ -25,6 +25,9 @@ const CAPABILITIES = [
 const TOKEN_LENGTH = 64;
 const TOKEN = "t".repeat(TOKEN_LENGTH);
 const ROOT_TAG_LENGTH = 8;
+/** How long doctor may take when the user manager never answers: its own limit, well short of upgrade's two minutes. */
+const LOOKUP_BOUND_MS = 10_000;
+const HANGING_TEST_MS = 30_000;
 /** What a daemon that is not seatd answers a token with: authenticated, with no protocolVersion. */
 const OTHER_HELLO = { ok: true, result: { authenticated: true, capabilities: [] } };
 /** The two launch agents a Mac's install puts in ~/Library/LaunchAgents (docs/deployment.md). */
@@ -194,6 +197,24 @@ describe("doctor with a daemon that is not seatd on the root's socket", () => {
   });
 });
 
+describe("doctor with a seatd daemon of another protocol version", () => {
+  test("the hello keeps the version and says to install both from one release, never that it is not seatd", async () => {
+    const root = await newRoot();
+    const hello = { ok: true, result: { authenticated: true, protocolVersion: 2, capabilities: [] } };
+    const daemon = startDaemon({ ok: true, result: [] }, { root, hello });
+    try {
+      const run = await doctorJson(root, Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]));
+
+      const check = named(run.checks, "hello");
+      expect(check?.detail).toStartWith("PROTOCOL: unsupported protocol version: 2");
+      expect(check?.remediation).toContain("from the same release");
+      expect(JSON.stringify(check)).not.toContain("not seatd");
+    } finally {
+      daemon.stop();
+    }
+  });
+});
+
 testsOn("darwin", () => {
   describe("doctor on a Mac names a launch agent only when it is installed", () => {
     test("with no launch agents, the socket and the holder say the service is not installed", async () => {
@@ -204,9 +225,7 @@ testsOn("darwin", () => {
 
       for (const name of ["socket", "holder"]) {
         const remediation = named(run.checks, name)?.remediation;
-        expect(remediation).toContain(
-          "the seatd service is not installed here (missing: seatd-holder, seatd)",
-        );
+        expect(remediation).toContain("not installed here");
         expect(remediation).not.toContain("launchctl");
       }
     });
@@ -227,32 +246,30 @@ testsOn("darwin", () => {
 
 testsOn("linux", () => {
   describe("doctor on Linux names a user unit only when the user manager knows it", () => {
-    /** A folder holding a stand-in systemctl that answers every LoadState with `state`. */
-    async function systemctlAnswering(state: string): Promise<string> {
+    /** A folder holding a stand-in systemctl that runs `body`: answering every LoadState, or never answering. */
+    async function systemctlRunning(body: string): Promise<string> {
       const bin = await newRoot();
-      await Bun.write(`${bin}/systemctl`, `#!/bin/sh\necho ${state}\n`);
+      await Bun.write(`${bin}/systemctl`, `#!/bin/sh\n${body}\n`);
       await Bun.spawn(["chmod", "755", `${bin}/systemctl`]).exited;
       return bin;
     }
 
     test("with neither unit, the socket and the holder say the service is not installed", async () => {
       const root = await newRoot();
-      const bin = await systemctlAnswering("not-found");
+      const bin = await systemctlRunning("echo not-found");
 
       const run = await doctorJson(root, Object.fromEntries([["PATH", bin]]));
 
       for (const name of ["socket", "holder"]) {
         const remediation = named(run.checks, name)?.remediation;
-        expect(remediation).toContain(
-          "the seatd service is not installed here (missing: seatd-holder, seatd)",
-        );
+        expect(remediation).toContain("not installed here");
         expect(remediation).not.toContain("systemctl");
       }
     });
 
     test("with both loaded, the socket's step enables them, holder first", async () => {
       const root = await newRoot();
-      const bin = await systemctlAnswering("loaded");
+      const bin = await systemctlRunning("echo loaded");
 
       const run = await doctorJson(root, Object.fromEntries([["PATH", bin]]));
 
@@ -260,5 +277,22 @@ testsOn("linux", () => {
         "systemctl --user enable --now seatd-holder seatd",
       );
     });
+
+    test(
+      "a user manager that never answers leaves doctor unable to tell within seconds, with the commands as before",
+      async () => {
+        const root = await newRoot();
+        const bin = await systemctlRunning("exec /bin/sleep 600");
+
+        const started = Date.now();
+        const run = await doctorJson(root, Object.fromEntries([["PATH", bin]]));
+
+        expect(Date.now() - started).toBeLessThan(LOOKUP_BOUND_MS);
+        expect(named(run.checks, "socket")?.remediation).toContain(
+          "systemctl --user enable --now seatd-holder seatd",
+        );
+      },
+      HANGING_TEST_MS,
+    );
   });
 });

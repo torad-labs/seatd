@@ -156,7 +156,25 @@ describe("the handshake's refusals", () => {
     const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN });
     expect(opened).toEqual({
       ok: false,
-      error: { kind: "protocol", reason: "unsupported protocol version: 2" },
+      error: {
+        kind: "protocol",
+        reason: "unsupported protocol version: 2",
+        hello: { kind: "otherVersion", protocolVersion: 2 },
+      },
+    });
+
+    daemon.stop();
+  });
+
+  test("a hello with no protocol version is not seatd's, and says so", async () => {
+    const daemon = startFakeDaemon((_frame, send) => {
+      send({ ok: true, result: { authenticated: true, capabilities: [] } });
+    });
+
+    const opened = await createSeatdClient({ socketPath: daemon.socketPath, token: TOKEN });
+    expect(opened).toEqual({
+      ok: false,
+      error: { kind: "protocol", reason: "reply has no protocolVersion", hello: { kind: "notSeatd" } },
     });
 
     daemon.stop();

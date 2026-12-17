@@ -1,3 +1,4 @@
+import type { HelloMismatch } from "@seatd/client/client-failure";
 import { socketPathIn } from "@seatd/client/fleet-connection";
 import { chooseTokenSource, describeTokenSource } from "@seatd/client/fleet-root";
 import { fileErrorCause, isMissingFile, placeRoot } from "@seatd/client/root-finder";
@@ -7,7 +8,12 @@ import { pathInRoot, ROOT_FILE, type RootRefusal } from "@seatd/protocol/root-fo
 import { describeVariableConflict } from "@seatd/protocol/variable-names";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { type DoctorCheck, type DoctorStatus, missingCapabilities } from "../cli/doctor.policy.ts";
-import { type InstalledServices, notSeatdHello, withRemediation } from "../cli/doctor-remediation.policy.ts";
+import {
+  type InstalledServices,
+  notSeatdHello,
+  otherVersionHello,
+  withRemediation,
+} from "../cli/doctor-remediation.policy.ts";
 import { failureOf, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
@@ -113,9 +119,16 @@ async function handshakeChecks(input: { readonly root: string; readonly token: s
   if (!connected.ok) {
     const failure = failureOf(connected.error);
     let hello = check("hello", "fail", `${failure.error}: ${failure.reason}`);
+    let mismatch: HelloMismatch | undefined;
     if (connected.error.kind === "protocol") {
-      // It answered, so something listens there, but not with a hello this protocol reads.
-      hello = notSeatdHello({ root: input.root, socketPath, reason: connected.error.reason });
+      // It answered, so something listens there; the client says how its hello differs from seatd's.
+      mismatch = connected.error.hello;
+    }
+    if (mismatch?.kind === "notSeatd") {
+      hello = notSeatdHello({ root: input.root, socketPath, reason: failure.reason });
+    }
+    if (mismatch?.kind === "otherVersion") {
+      hello = otherVersionHello({ protocolVersion: mismatch.protocolVersion, reason: failure.reason });
     }
     return {
       checks: [hello, check("capabilities", "skipped", "needs the hello")],

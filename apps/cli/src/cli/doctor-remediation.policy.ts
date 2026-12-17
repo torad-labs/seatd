@@ -1,4 +1,5 @@
 import type { HostPlatform } from "@seatd/host/host-platform";
+import { PROTOCOL_VERSION_1 } from "@seatd/protocol/protocol-version";
 import type { DoctorCheck } from "./doctor.policy.ts";
 
 /*
@@ -84,14 +85,21 @@ function notInstalled(missing: readonly string[]): string {
   return `the seatd service is not installed here (missing: ${missing.join(", ")}); install it as docs/deployment.md says`;
 }
 
+/** Said for the holder in place of a start command when its service is not installed. */
+const HOLDER_NOT_INSTALLED =
+  "its service is not installed here: install it as docs/deployment.md says, or run seatd-holder";
+
 /** What to do about a failed check, by its name. */
 function failRemediation(
   name: DoctorCheck["name"],
   start: StartCommands,
   missing: readonly string[],
 ): string {
-  if (missing.length > 0 && (name === "socket" || name === "holder")) {
+  if (missing.length > 0 && name === "socket") {
     return `${notInstalled(missing)}, holder first; or pass --root the folder a running daemon uses`;
+  }
+  if (missing.includes("seatd-holder") && name === "holder") {
+    return `start the terminal holder before the daemon; ${HOLDER_NOT_INSTALLED}`;
   }
   switch (name) {
     case "socket":
@@ -124,7 +132,7 @@ function warnRemediation(check: DoctorCheck, start: StartCommands, missing: read
     const unstarted =
       "without its holder the daemon stops within 10 s unless it runs with SEATD_TERMINAL_HOLDER=off; ";
     if (missing.includes("seatd-holder")) {
-      return `${unstarted}so seats survive a daemon restart, ${notInstalled(["seatd-holder"])}`;
+      return `${unstarted}start it so seats survive a daemon restart; ${HOLDER_NOT_INSTALLED}`;
     }
     return `${unstarted}start it so seats survive a daemon restart: ${start.holder}`;
   }
@@ -168,11 +176,29 @@ export function notSeatdHello(input: {
   return {
     name: "hello",
     status: "fail",
-    detail: `a daemon that is not seatd (or not one speaking protocol 1) answers on this root's socket, ${input.socketPath} in ${input.root}: ${input.reason}`,
+    detail: `a daemon that is not seatd answers on this root's socket, ${input.socketPath} in ${input.root}: ${input.reason}`,
     remediation:
       "seatd cannot use this root while another program answers on its socket: give seatd a root of its own " +
       "(set SEATD_ROOT alike for the services and your shell), or retire that program; then install or start the " +
       "seatd service as docs/deployment.md says",
+  };
+}
+
+/**
+ * The hello when a seatd daemon answers with a protocol version this CLI does not speak: the two come from different
+ * releases, so the step installs both from one.
+ */
+export function otherVersionHello(input: {
+  readonly protocolVersion: number;
+  readonly reason: string;
+}): DoctorCheck {
+  return {
+    name: "hello",
+    status: "fail",
+    detail: `PROTOCOL: ${input.reason}; the daemon speaks protocol ${input.protocolVersion} and this CLI speaks protocol ${PROTOCOL_VERSION_1}`,
+    remediation:
+      "the CLI and the daemon come from different releases: install seatd and seatd-daemon from the same release, " +
+      "then restart the daemon",
   };
 }
 

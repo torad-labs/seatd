@@ -15,6 +15,11 @@ const SYSTEMCTL_FOLDERS: readonly string[] = ["/usr/bin", "/bin", "/usr/local/bi
 const SYSTEMD_BOOTED = "/run/systemd/system";
 /** How long one systemctl call may take; a restart waits for the unit to start, which systemd bounds itself. */
 const SYSTEMCTL_TIMEOUT_MS = 120_000;
+/**
+ * How long doctor waits for the user manager to say whether a unit is installed: a manager that answers does so at
+ * once, and one that does not leaves doctor unable to tell, so it prints the start commands as before.
+ */
+const UNIT_LOOKUP_TIMEOUT_MS = 3000;
 /** `systemctl is-active` prints one of these when it could ask the manager; anything else means it could not. */
 const UNIT_STATES: ReadonlySet<string> = new Set([
   "active",
@@ -45,14 +50,14 @@ type UnitState =
 /** One systemctl run's output and how it ended. */
 async function systemctl(
   program: string,
-  input: { readonly words: readonly string[]; readonly env: Env },
+  input: { readonly words: readonly string[]; readonly env: Env; readonly timeoutMs?: number },
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   const child = Bun.spawn([program, "--user", ...input.words], {
     env: { ...input.env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    timeout: SYSTEMCTL_TIMEOUT_MS,
+    timeout: input.timeoutMs ?? SYSTEMCTL_TIMEOUT_MS,
   });
   const [exitCode, stdout, stderr] = await Promise.all([
     child.exited,
@@ -213,7 +218,9 @@ async function isUnitInstalled(
   const run = await systemctl(program, {
     words: ["show", input.unit, "--property=LoadState", "--value"],
     env: input.env,
+    timeoutMs: UNIT_LOOKUP_TIMEOUT_MS,
   });
+  // A lookup that ran out of time was killed, which is an exit that is not 0.
   if (run.exitCode !== 0 || run.stdout === "") {
     return undefined;
   }
