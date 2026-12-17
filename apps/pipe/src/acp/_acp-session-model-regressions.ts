@@ -249,6 +249,22 @@ const REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },
+  {
+    name: "a steer agy refused in a stopped turn, withdrawn after the turn failed, is answered once as stopped",
+    ops: [
+      SLOW_OPEN,
+      { kind: "user" },
+      { kind: "get_settings" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
+      STOP,
+      { kind: "effort", level: "low" },
+      { kind: "effort", level: "low" },
+      { kind: "finish", end: "failed" },
+      { kind: "cancel_message", pick: 1 },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
 ];
 
 export type { Regression };
