@@ -6,8 +6,6 @@ import {
   ROSTER_RESULT,
   updateEnvelope,
 } from "../acp/_acp-fake.ts";
-import { createFakeWakeupWatch } from "../acp/_acp-fake-stores.ts";
-import { linesRead } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { runAcpSession } from "../acp/acp-session.service.ts";
 import {
@@ -25,8 +23,6 @@ import { until } from "./_pipe-scene.ts";
 
 const BARRIER = '{"type":"system","subtype":"output-barrier"}';
 const AFTER_MESSAGES = control("after-M", "get_binary_version");
-/** How long `agy` stays quiet before its own turn's reply is taken as the end of it. */
-const SETTLE_MS = 10;
 
 interface OutputBarrier {
   waiting: Promise<void>;
@@ -41,7 +37,7 @@ interface Gemini {
   readonly emitted: readonly JsonRecord[];
   allowA(): void;
   stop(): void;
-  wake(): Promise<void>;
+  wake(): void;
   finish(): Promise<void>;
 }
 
@@ -84,17 +80,6 @@ function backendFor(
   });
 }
 
-/** `agy` goes on by itself: it says a reply over ACP, and its transcript then records it, which ends that turn. */
-async function replyOnItsOwn(
-  edge: ReturnType<typeof createFakeAgy>,
-  transcript: ReturnType<typeof createFakeWakeupWatch>,
-): Promise<void> {
-  const text = "scheduled update";
-  edge.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
-  await linesRead();
-  transcript.emit({ kind: "planner", thinking: "", content: text, toolCalls: [], usage: undefined });
-}
-
 function relayOutput(scene: Scene, emitted: JsonRecord[], real: string[], frame: JsonRecord): void {
   emitted.push(frame);
   const line = JSON.stringify(frame);
@@ -112,18 +97,15 @@ function geminiOn(scene: Scene): Gemini {
   const calls: string[] = [];
   const real: string[] = [];
   const edge = backendFor(calls, allowA.promise, allowM.promise);
-  const transcript = createFakeWakeupWatch();
   const h = createSessionHarness({
     argv: [`--session-id=${OLD_ID}`, `--model=${GEMINI}`],
     agy: edge,
-    unsolicitedIdleMs: SETTLE_MS,
-    wakeupWatch: transcript.port,
+    unsolicitedIdleMs: 10,
   });
   let closed = false;
   const session = runAcpSession(
     {
       ...h.deps,
-      replySettleMs: SETTLE_MS,
       writeLine: (frame: JsonRecord): void => {
         if (!closed) {
           relayOutput(scene, h.emitted, real, frame);
@@ -145,7 +127,13 @@ function geminiOn(scene: Scene): Gemini {
     emitted: h.emitted,
     allowA: allowA.resolve,
     stop,
-    wake: (): Promise<void> => replyOnItsOwn(edge, transcript),
+    wake: (): void =>
+      edge.emit(
+        updateEnvelope({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "scheduled update" },
+        }),
+      ),
     finish: async (): Promise<void> => {
       stop();
       allowA.resolve();
@@ -160,7 +148,7 @@ async function bufferSelfTurn(scene: Scene, gemini: Gemini, barrier: Promise<voi
   await until(() => scene.seen().some((line) => line.includes('"request_id":"init"')), "Gemini ready");
   scene.first?.say(BARRIER);
   await barrier;
-  await gemini.wake();
+  gemini.wake();
   await until(() => gemini.real.length === 1, "Gemini finished a self-turn while Desktop output was blocked");
 }
 

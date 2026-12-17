@@ -1,9 +1,9 @@
 import type { AcpAnswer, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { holdDrain } from "./acp-action-drain.service.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
-import { tellCardsSettled } from "./acp-card-settled.service.ts";
 import { initializedResponse } from "./acp-control-frames.policy.ts";
 import { brokenLineReplyOf, unservedReplyOf } from "./acp-desktop-commands.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { settleElicitationResponse } from "./acp-elicitation.service.ts";
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -126,7 +126,7 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
     settleToolPermission(state, permission, response);
   }
   if (state.live !== undefined && state.pendingPermissions.size === 0) {
-    tellCardsSettled(state);
+    tellSessionState(state);
     steerQueuedUser(state);
     state.wakeup?.onTurnReadyToEnd();
   }

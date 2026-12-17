@@ -4,18 +4,17 @@ import { trackAcpUpdateState } from "./acp-wakeup-acp-state.service.ts";
 import { armAcpIdleTimer, openSelfTurn, type WakeupState } from "./acp-wakeup-state.service.ts";
 
 /*
- * What `agy` says over ACP while no turn is open and its transcript has not said `agy` is at work. ACP alone opens no
- * turn: a line there may be the late end of a turn that already ended (a thought, the rest of a reply `agy` cut short
- * in its transcript), and a turn opened on it would have nothing certain to end it, so Desktop would show `agy`
- * running for good. Such lines are held. When `agy`'s transcript then writes a step outside any turn, `agy` went on by
- * itself: the turn opens, the held lines are drawn in it in their order, and ACP draws the rest of it live until the
- * transcript's reply ends it. A step the transcript wrote before ACP said anything of it lets ACP's next line open the
- * turn at once. A wake (`agy` reading a task's report) read late is drawn from them: they were its first words. A
- * person's message draws them in a turn of `agy`'s own that the message ends at once, so nothing `agy` said is lost
- * and nothing is left running; so does a Stop, which ends that turn as stopped, `agy`'s loss or the session's close.
- * Where no transcript can be read (`--agy-reads=off`, no home, a store `agy` does not keep where it is looked for),
- * this is all there is: what `agy` does on its own is shown when the person next writes, stops it, or `agy` or the
- * session ends, never as a turn nothing would end.
+ * What `agy` says over ACP while no turn is open, once a step of this session's transcript has been read (before that,
+ * ACP opens and ends `agy`'s own turns itself: `acp-wakeup.service.ts`). ACP alone then opens no turn: a line may be
+ * the late end of a turn that already ended (a thought, the rest of a reply `agy` cut short in its transcript), and a
+ * turn opened on it would have nothing certain to end it, so Desktop would show `agy` running for good. Such lines are
+ * held. When the transcript then writes a step outside any turn, `agy` went on by itself: the turn opens, the held
+ * lines are drawn in it in their order, and ACP draws the rest live until the transcript's reply ends it. A step the
+ * transcript wrote before ACP said anything of it lets ACP's next line open the turn at once; so many lines that only
+ * work can be saying them open it too. A wake (`agy` reading a task's report) read late is drawn from them: they were
+ * its first words. A person's turn draws them first, inside it, so the turn has one result; `agy`'s loss or the
+ * session's close draws them in a turn closed at once. A Stop with no turn open leaves them held. Every line held is
+ * drawn once.
  */
 
 /** The updates with which `agy` begins saying something of its own. */
@@ -24,7 +23,7 @@ const SELF_TURN_TRIGGERS: ReadonlySet<string> = new Set([
   "agent_thought_chunk",
   "tool_call",
 ]);
-/** More than any step `agy` streams before its transcript writes it; past this a held line is dropped, not kept. */
+/** More than any step `agy` streams before its transcript writes it; past this `agy` is plainly at work. */
 const MAX_HELD_LINES = 2000;
 
 /** Whether the line is held while no turn is open: one that begins `agy` saying something, or the next of a held call. */
@@ -47,8 +46,24 @@ function holdAcpLine(state: WakeupState, kind: string, update: JsonRecord): bool
   }
   if (state.heldAcp.length < MAX_HELD_LINES) {
     state.heldAcp.push(update);
+    return true;
   }
+  // So much said is `agy` at work: what was held is drawn, then this line, and ACP draws the rest live. Nothing is lost.
+  drawHeldAcp(state);
+  drawAcpLine(state, kind, update);
   return true;
+}
+
+/** A person's turn began: what `agy` said on its own while no turn was open is drawn first, inside that turn. */
+function drawHeldInUserTurn(state: WakeupState): void {
+  const { live } = state.session;
+  state.isTranscriptAhead = false;
+  if (live === undefined) {
+    return;
+  }
+  for (const update of state.heldAcp.splice(0)) {
+    live.drawer.onUpdate(update, "acp");
+  }
 }
 
 function forgetHeldAcp(state: WakeupState): void {
@@ -80,4 +95,4 @@ function drawHeldAcp(state: WakeupState): boolean {
   return held.length > 0 && state.selfTurnSource === "acp";
 }
 
-export { drawAcpLine, drawHeldAcp, forgetHeldAcp, holdAcpLine, SELF_TURN_TRIGGERS };
+export { drawAcpLine, drawHeldAcp, drawHeldInUserTurn, forgetHeldAcp, holdAcpLine, SELF_TURN_TRIGGERS };

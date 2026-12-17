@@ -4,7 +4,7 @@ import { answer, card, drawn, frame, result, stop, withdrawal } from "./_acp-mod
 import { MORE_BROKEN } from "./_acp-session-broken.ts";
 import { INVARIANTS, type Invariant } from "./_acp-session-invariants.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
-import { EXCEPTIONS } from "./_acp-session-model-exceptions.ts";
+import { EXCEPTIONS, isExcepted } from "./_acp-session-model-exceptions.ts";
 
 /*
  * The session model's checker, tested on its own: for each invariant a hand-built trace that breaks it and nothing
@@ -280,4 +280,20 @@ test("no exception holds outside the state that produces it: an idle session's u
   );
   expect(excusing.map((exception) => exception.subject)).toEqual([]);
   expect(brokenBy(idleDrain)).toEqual(["a Desktop control request is answered by the end"]);
+});
+
+test("an exception excuses only the request it concerns: a drain sent before agy's own turn began is not excused", () => {
+  const twoDrains: Trace = [
+    { kind: "control", id: "d-1", request: DRAIN },
+    { kind: "update", launch: 0, update: "agent_message_chunk" },
+    { kind: "control", id: "d-2", request: DRAIN },
+    { kind: "input_closed" },
+    result(null),
+    SETTLED,
+  ];
+  const owed = violationsOf(twoDrains, { isEnd: true });
+  expect(owed.map((violation) => [violation.about, isExcepted(violation, twoDrains)])).toEqual([
+    ["d-1", false],
+    ["d-2", true],
+  ]);
 });

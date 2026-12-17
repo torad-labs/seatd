@@ -1,7 +1,7 @@
 import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
-import { tellCardsSettled } from "./acp-card-settled.service.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { elicitationPlanOf } from "./acp-elicitation.policy.ts";
 import type {
   AnsweredQuestionSummary,
@@ -12,7 +12,6 @@ import {
   formatAskUserQuestionResult,
   parseElicitationBatchAnswer,
 } from "./acp-elicitation-answers.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -78,9 +77,7 @@ function emitElicitationBatch(
     summaries: next.summaries,
   };
   state.pendingPermissions.set(questionId, pending);
-  state.deps.writeLine(
-    sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, "requires_action"),
-  );
+  tellSessionState(state, live);
   state.deps.writeLine(canUseToolRequest(questionId, { toolUseId: batchToolUseId, card }));
 }
 
@@ -243,7 +240,7 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void 
     state.deps.writeLine(controlCancelRequest(questionId));
   }
   state.pendingPermissions.clear();
-  tellCardsSettled(state);
+  tellSessionState(state);
 }
 
 export { closeOpenCardsForHuman, handleElicitationRequest, settleElicitationCard, settleElicitationResponse };

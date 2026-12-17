@@ -1,0 +1,154 @@
+import type { QuietOp } from "./_acp-session-quiet-ops.ts";
+
+/*
+ * The quiet model's named sessions (`acp-session-model-quiet.service.test.ts`): each a sequence a reviewer or the
+ * model itself found, checked on every run whatever the generator draws.
+ */
+
+/** More message chunks than the translator holds while no turn is open (`MAX_HELD_LINES`, 2000). */
+const PAST_THE_HOLD = 2100;
+
+/** A person's turn `agy` answers, whose reply its transcript records, and which has ended. */
+const A_TURN_ENDED: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "finish", end: "end_turn" },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
+/** The reviewer's: the whole reply streamed and recorded, then one thought, then nothing. */
+const ONE_THOUGHT_AFTER_THE_REPLY: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "reply" },
+  { kind: "update", update: "agent_thought_chunk" },
+  { kind: "quiet" },
+];
+
+/** A call ACP announces after the reply that the transcript never records, and a chunk of the reply again. */
+const AN_UNRECORDED_CALL_AFTER_THE_REPLY: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "work" },
+  { kind: "reply" },
+  { kind: "update", update: "tool_call" },
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "update", update: "tool_call_update" },
+  { kind: "quiet" },
+];
+
+/** The model's own find: a card answered after the turn ended, and a reply of `agy`'s own while it holds the prompt. */
+const A_REPLY_AFTER_A_CARD_AT_REST: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "ask", method: "session/request_permission", isIdReused: false },
+  { kind: "answer", pick: 0, isAllowed: false },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
+/** A card `agy` asks after the turn ended, which the person answers, and nothing after it. */
+const A_CARD_ANSWERED_AT_REST: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "ask", method: "session/request_permission", isIdReused: false },
+  { kind: "answer", pick: 0, isAllowed: true },
+  { kind: "quiet" },
+];
+
+/** After the turn ended and the transcript was read, `agy` streams more than the hold on its own, then records it. */
+const PAST_THE_HOLD_ON_ITS_OWN: readonly QuietOp[] = [
+  ...A_TURN_ENDED,
+  { kind: "burst", count: PAST_THE_HOLD },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
+/** A thought held with no turn open, the transcript's reply in its own words, then ACP's lagging copy of it. */
+const A_REPLY_ACP_LAGS_BEHIND: readonly QuietOp[] = [
+  ...A_TURN_ENDED,
+  { kind: "update", update: "agent_thought_chunk" },
+  { kind: "reply" },
+  { kind: "echo" },
+  { kind: "quiet" },
+];
+
+/**
+ * A person's turn whose reply `agy`'s transcript records only well after the turn ended, past any short wait: ACP drew
+ * it in the turn, and the step, read with no turn open, is that reply again.
+ */
+const A_REPLY_RECORDED_LONG_AFTER_ITS_TURN: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "finish", end: "end_turn" },
+  { kind: "quiet" },
+  { kind: "quiet" },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
+/** The model's find: ACP's own turn, stopped, whose text the transcript records after a late read of the prompt. */
+const A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "finish", end: "end_turn" },
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "interrupt" },
+  { kind: "read" },
+  { kind: "reply" },
+];
+
+/** `agy` asks with no turn open and exits before the person answers: the card it left is gone. */
+const AN_EXIT_WITH_A_CARD_OPEN: readonly QuietOp[] = [
+  { kind: "ask", method: "session/request_permission", isIdReused: false },
+  { kind: "exit", isPromptFirst: false },
+  { kind: "quiet" },
+];
+
+/** The transcript records a reply of `agy`'s own before ACP says it, and ACP then streams it. */
+const A_REPLY_THE_TRANSCRIPT_RECORDED_FIRST: readonly QuietOp[] = [
+  { kind: "reply" },
+  { kind: "echo" },
+  { kind: "quiet" },
+];
+
+/** A person's turn whose reply the transcript drew, then a thought: new work, not a copy of that reply. */
+const A_THOUGHT_AFTER_A_DRAWN_REPLY: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "update", update: "agent_thought_chunk" },
+  { kind: "quiet" },
+];
+
+/** The model's find: a reply the transcript drew in the turn, more text ACP said after it, then that text recorded. */
+const MORE_TEXT_AFTER_A_RECORDED_REPLY: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "reply" },
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "finish", end: "end_turn" },
+  { kind: "reply" },
+];
+
+export {
+  A_CARD_ANSWERED_AT_REST,
+  A_REPLY_ACP_LAGS_BEHIND,
+  A_REPLY_AFTER_A_CARD_AT_REST,
+  A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
+  A_REPLY_THE_TRANSCRIPT_RECORDED_FIRST,
+  A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
+  A_THOUGHT_AFTER_A_DRAWN_REPLY,
+  AN_EXIT_WITH_A_CARD_OPEN,
+  AN_UNRECORDED_CALL_AFTER_THE_REPLY,
+  MORE_TEXT_AFTER_A_RECORDED_REPLY,
+  ONE_THOUGHT_AFTER_THE_REPLY,
+  PAST_THE_HOLD_ON_ITS_OWN,
+};

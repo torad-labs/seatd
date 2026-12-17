@@ -35,6 +35,7 @@ function trackAcpUpdateState(state: WakeupState, kind: string, update: JsonRecor
     if (text.length > 0) {
       state.hasAcpTextOutput = true;
       state.acpStepText += text;
+      state.acpTurnText += text;
     }
   }
 }

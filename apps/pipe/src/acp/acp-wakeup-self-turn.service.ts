@@ -4,9 +4,10 @@ import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
 import { discardSelfTurnAttempt } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
+import { replyTailOf } from "./acp-turn-reply.policy.ts";
 import { plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
-import { drawHeldAcp, forgetHeldAcp } from "./acp-wakeup-held-acp.service.ts";
+import { drawHeldAcp } from "./acp-wakeup-held-acp.service.ts";
 import type { TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
@@ -32,6 +33,19 @@ const SYNTHETIC_DONE_STEP: Extract<WakeupTranscriptStep, { readonly kind: "tool_
   backgroundDescription: undefined,
 };
 
+/** What of a reply the transcript recorded ACP has not drawn in this turn: none of it, its rest, or all of it. */
+function undrawnOf(drawn: string, content: string): string {
+  const said = drawn.trim();
+  if (said.length === 0) {
+    return content;
+  }
+  const tail = replyTailOf(said, content);
+  if (tail.length > 0 || content.trim() === said || said.endsWith(content.trim())) {
+    return tail;
+  }
+  return content;
+}
+
 /** A planner step of a turn `agy` began on its own over ACP: its reply, a step with no tool calls, ends that turn. */
 function readSelfTurnPlannerStep(
   state: WakeupState,
@@ -51,13 +65,13 @@ function readSelfTurnPlannerStep(
   for (const toolCallId of [...state.openAcpTools.keys()]) {
     settleOpenAcpTool(state, live, toolCallId, SYNTHETIC_DONE_STEP);
   }
-  if (!state.hasAcpTextOutput && step.content.trim().length > 0) {
-    live.drawer.onUpdate({
-      sessionUpdate: "agent_message_chunk",
-      content: { type: "text", text: step.content },
-    });
+  const undrawn = undrawnOf(state.acpTurnText, step.content);
+  if (!state.hasAcpTextOutput && undrawn.trim().length > 0) {
+    live.drawer.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: undrawn } });
     state.acpStepText = step.content;
     state.hasAcpTextOutput = true;
+    // ACP may still stream this reply after the turn ended: that copy is a repeat. A thought after it is new work.
+    expectLateReply(state, { content: undrawn, thinking: "" });
   }
   closeSelfTurn(state, "end_turn");
 }
@@ -88,6 +102,17 @@ function handleAcpTranscriptStep(state: WakeupState, reports: TaskReports, step:
   }
 }
 
+/** A reply the transcript drew, which ACP may still stream after its turn ended; its thought too, when drawn. */
+function expectLateReply(
+  state: WakeupState,
+  step: { readonly content: string; readonly thinking: string },
+): void {
+  state.lateReplyTail = step.content;
+  state.hasReadLateReply = false;
+  state.isLateThoughtRepeat = step.thinking.trim().length > 0;
+  state.isOwnReplyCopy = true;
+}
+
 /**
  * A step read outside a turn while `agy` holds a prompt, before ACP said anything of it. `agy` streams that prompt's
  * work over ACP, and the step would draw it twice, so ACP draws it when it comes: true when the step is left to it. A
@@ -102,8 +127,7 @@ function isLeftToAcp(
     return true;
   }
   state.isTranscriptAhead = false;
-  state.lateReplyTail = step.content;
-  state.hasReadLateReply = false;
+  expectLateReply(state, step);
   return false;
 }
 
@@ -150,6 +174,8 @@ function handleTranscriptPlanner(
     live.drawer.onUpdate(update);
   }
   if (step.toolCalls.length === 0) {
+    // ACP's late copy of what the transcript drew here, its reply and any thinking, is a repeat.
+    expectLateReply(state, step);
     closeSelfTurn(state, "end_turn");
   }
 }
@@ -174,8 +200,8 @@ function readSelfTurnStep(state: WakeupState, reports: TaskReports, step: Wakeup
     return;
   }
   if (step.kind === "user_input") {
-    state.recentTurnDedup = undefined;
-    forgetHeldAcp(state);
+    // A prompt read late may be one already answered: the reply the transcript has yet to record is still awaited.
+    state.isTranscriptAhead = false;
   } else if (step.kind === "planner") {
     handleTranscriptPlanner(state, reports, step);
   } else if (step.kind === "tool_result") {

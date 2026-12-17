@@ -11,7 +11,6 @@ import {
   taskRowId,
   updateEnvelope,
 } from "./_acp-fake.ts";
-import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { here } from "./_acp-launch-stops-scene.ts";
 import {
   inScene,
@@ -20,7 +19,7 @@ import {
   launchCall,
   type Scene,
 } from "./_acp-launch-witness-scene.ts";
-import { linesRead, waitUntil } from "./_acp-wait.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { witnessLaunchesOf } from "./acp-command-stop.adapter.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -60,7 +59,6 @@ interface TierSweep {
 interface SweepSession {
   readonly agy: ReturnType<typeof createFakeAgy>;
   readonly harness: SessionHarness;
-  readonly transcript: ReturnType<typeof createFakeWakeupWatch>;
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly session: Promise<void>;
 }
@@ -78,15 +76,13 @@ function createSweepSession(launches: ConnectionLaunches, witnessDir: string): S
   }, launches);
   const bindings = launchBindingsOf({ dir: witnessDir }, (): void => undefined);
   const agy = { ...served, connection: { ...served.connection, bindings } };
-  const transcript = createFakeWakeupWatch();
   const harness = createSessionHarness({
     argv: ["--model", "claude-antigravity--gem-4-neon", "--output-format", "stream-json"],
     agy,
-    wakeupWatch: transcript.port,
   });
   const stdin = createLineStream();
   const session = runAcpSession({ ...harness.deps, pid: SYNTHETIC_PID }, stdin.iterable);
-  return { agy, harness, transcript, stdin, session };
+  return { agy, harness, stdin, session };
 }
 
 /** Sends one control and waits for its answer. */
@@ -96,7 +92,7 @@ async function answered(world: SweepSession, sent: SentControl): Promise<SentCon
   return sent;
 }
 
-/** `agy` runs the live command as a call of a turn of its own; the row Desktop then names to stop it. */
+/** `agy` runs the live command as a call of its turn; the row Desktop then names to stop it. */
 async function liveTaskRow(world: SweepSession): Promise<string> {
   world.agy.emit(
     updateEnvelope({
@@ -108,10 +104,6 @@ async function liveTaskRow(world: SweepSession): Promise<string> {
       rawInput: wireObject([["CommandLine", LIVE_COMMAND]]),
     }),
   );
-  // ACP alone opens no turn: `agy`'s transcript then records the call, which opens the turn the call is drawn in.
-  await linesRead();
-  const call = { name: "run_command", input: wireObject([["CommandLine", LIVE_COMMAND]]) };
-  world.transcript.emit({ kind: "planner", thinking: "", content: "", toolCalls: [call], usage: undefined });
   await waitUntil(() =>
     world.harness.emitted.some((line) => line.subtype === "task_started" && line.tool_use_id === LIVE_CALL),
   );

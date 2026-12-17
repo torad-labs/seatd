@@ -1,11 +1,12 @@
 import { controlError } from "./acp-control-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame } from "./acp-frames.policy.ts";
 import { runSessionEnd } from "./acp-hooks.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import type { PeerInbox } from "./acp-peer.types.ts";
 import { closeSdkBridge, settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
-import { dropPendingPermissions } from "./acp-session-detach.service.ts";
+import { dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
@@ -25,9 +26,9 @@ async function recoverFailedAction(
 ): Promise<void> {
   const message = describeError(error);
   state.deps.log(`seatd-pipe: queued ${action.kind} action failed: ${message}`);
+  dropCards(state);
   state.isTurnRunning = false;
   endSteerableTurn(state);
-  dropPendingPermissions(state);
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   // A message a Stop reached before `agy` was given it is answered as stopped, whatever failed after the Stop.
   const isStopped = action.kind === "user" && isAnsweredAsStopped(state, action);
@@ -135,7 +136,10 @@ async function closeAcpSession(
   runCloseStep(log, "close owned schedules", (): void => state.ownedSchedules?.close());
   runCloseStep(log, "end steerable turn", (): void => endSteerableTurn(state));
   runCloseStep(log, "settle pending MCP calls", (): void => settlePendingMcpCalls(state));
-  runCloseStep(log, "drop pending permissions", (): void => dropPendingPermissions(state));
+  runCloseStep(log, "drop pending permissions", (): void => {
+    dropPendingPermissions(state);
+    tellSessionState(state);
+  });
   runCloseStep(log, "close SDK bridge", (): void => closeSdkBridge(state));
   const { live } = state;
   state.live = undefined;

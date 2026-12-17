@@ -46,6 +46,10 @@ interface PendingMcpCall {
 
 interface WakeupHooks {
   beforeUserTurn(): void;
+  /** A person's turn began: what `agy` said on its own while no turn was open is drawn first, inside it. */
+  onUserTurnBegun(): void;
+  /** A person's turn ended and Desktop was told so: what Desktop should know of how `agy`'s own work shows is told. */
+  onUserTurnEnded(): void;
   /** True while an unsolicited `agy` wakeup turn is actively running between user turns. */
   isSelfTurnActive(): boolean;
   /** Ends the running Desktop turn immediately if a reply step already arrived and background work now holds it. */
@@ -67,6 +71,11 @@ interface WakeupCoordinator extends WakeupHooks {
   attachLive(live: LiveSession): void;
   detachLive?(): void;
   onTurnAcpUpdate(update: JsonRecord): void;
+  /**
+   * Whether a line ACP sends in a person's turn, before the turn drew text of its own, is ACP's late copy of a reply
+   * the transcript already drew: such a copy is not drawn again.
+   */
+  isLateRepeat(update: JsonRecord): boolean;
   onUnsolicitedAcpUpdate(update: JsonRecord): void;
   /** The session is about to close: what `agy` said on its own that no step confirmed is shown before it does. */
   beforeClose?(): void;

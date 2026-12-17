@@ -39,8 +39,16 @@ const QUIET_TURNS = 3;
 /** Past this many turns the session is busy forever, and the run says so instead of spinning. */
 const MAX_SETTLE_TURNS = 5000;
 
-/** What a run may add to the session: `agy`'s transcript, the clock its turns wait on, and how long a reply settles. */
-type SessionExtras = Partial<Pick<AcpSessionDeps, "wakeupWatch" | "turnTimer" | "replySettleMs">>;
+/**
+ * What a run may add to the session: `agy`'s transcript, the clock its turns wait on and the time it reads, how long a
+ * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, and Desktop's SDK bridge.
+ */
+type SessionExtras = Partial<
+  Pick<
+    AcpSessionDeps,
+    "wakeupWatch" | "turnTimer" | "now" | "replySettleMs" | "unsolicitedIdleMs" | "startSdkBridge"
+  >
+>;
 
 interface SessionEnd {
   isSettled: boolean;

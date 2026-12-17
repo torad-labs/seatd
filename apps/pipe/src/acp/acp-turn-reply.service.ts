@@ -39,6 +39,12 @@ import {
  */
 
 const DEFAULT_REPLY_SETTLE_MS = 2000;
+/** What ACP may still tell, and is shown, before its late copy of a reply. */
+const SHOWN_BEFORE_THE_COPY: ReadonlySet<string> = new Set([
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+]);
 
 /** Draws the end of the reply ACP has not streamed yet, and remembers it so ACP's late repeat of it is known. */
 function drawReplyTail(state: WakeupState, live: LiveSession, content: string, drawn: string): void {
@@ -51,6 +57,8 @@ function drawReplyTail(state: WakeupState, live: LiveSession, content: string, d
   state.hasUserTurnTextOutput = true;
   state.lateReplyTail = tail;
   state.hasReadLateReply = false;
+  state.isLateThoughtRepeat = false;
+  state.isOwnReplyCopy = false;
 }
 
 function persistFlushedTurn(state: WakeupState, live: LiveSession): void {
@@ -232,16 +240,22 @@ function flushUserTurnPlannerStep(
 
 /**
  * True when an ACP update outside a turn is the late repeat of a reply already drawn from the transcript, which is
- * then not drawn. A thought before any of that repeat is the ended turn's too: ACP tells all in `agy`'s order, and
- * `agy` thinks before it replies, so it is never `agy` going on past the reply. Anything else ends the wait for it.
+ * then not drawn. A thought before any of that repeat is the ended turn's too when the transcript drew that thinking:
+ * ACP tells all in `agy`'s order, and `agy` thinks before it replies, so it is not drawn again. Any other thought, and
+ * a call ACP announces or answers, before the repeat is shown, and the repeat still awaited. Text that is not the
+ * repeat ends the wait for it.
  */
 function isLateReplyRepeat(state: WakeupState, update: JsonRecord): boolean {
   if (state.lateReplyTail.length === 0) {
     return false;
   }
   const kind = stringField(update, "sessionUpdate");
-  if (kind === "agent_thought_chunk" && !state.hasReadLateReply) {
+  if (kind === "agent_thought_chunk" && state.isLateThoughtRepeat && !state.hasReadLateReply) {
     return true;
+  }
+  // What ACP still tells before its copy of the reply, a thought or a call, is shown, and the copy still awaited.
+  if (!state.hasReadLateReply && SHOWN_BEFORE_THE_COPY.has(kind ?? "")) {
+    return false;
   }
   if (kind !== "agent_message_chunk") {
     state.lateReplyTail = "";

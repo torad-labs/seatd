@@ -7,6 +7,8 @@ import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy
 
 afterAll(endOwned);
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
+/** The translator's notice when a person's turn ends and no step of `agy`'s transcript was ever read. */
+const UNREAD = "transcript has not been read";
 
 // Only the ACP peer is scripted. Its last notifications arrive between prompts, not as a prompt result.
 const AGENT = `#!/usr/bin/env bun
@@ -107,7 +109,11 @@ test("Desktop receives only its process's notifications across open, prompt and 
         frame.type === "system" &&
         ["session_title_changed", "commands_changed", "informational"].includes(String(frame.subtype)),
     );
-    expect(events.map((frame) => frame.title ?? frame.content ?? frame.subtype)).toEqual([
+    // The one notice of the translator's own: no step of agy's transcript was read when the turn ended.
+    const unread = events.filter((frame) => String(frame.content).includes(UNREAD));
+    expect(unread).toHaveLength(1);
+    const agentEvents = events.filter((frame) => !unread.includes(frame));
+    expect(agentEvents.map((frame) => frame.title ?? frame.content ?? frame.subtype)).toEqual([
       "Opening",
       "Working",
       "After prompt",
@@ -150,8 +156,11 @@ test("an idle process loss reaches Desktop after the last notification, without 
       "connection loss",
       scene.isOver,
     );
+    const notices = scene.emitted.filter((frame) => frame.subtype === "informational");
+    // Besides the translator's own notice, told once at the turn's end since no transcript step was read.
+    expect(notices.filter((frame) => String(frame.content).includes(UNREAD))).toHaveLength(1);
     expect(
-      scene.emitted.filter((frame) => frame.subtype === "informational").map((frame) => frame.content),
+      notices.filter((frame) => !String(frame.content).includes(UNREAD)).map((frame) => frame.content),
     ).toEqual(["Last update", "The connection to the agent closed unexpectedly."]);
     expect(scene.emitted.filter((frame) => frame.type === "result")).toHaveLength(1);
   });

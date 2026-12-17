@@ -1,0 +1,103 @@
+import fc from "fast-check";
+import { SESSION_UPDATES } from "./_acp-agent-surface-rows.ts";
+import type { ModelOp } from "./_acp-session-model-ops.ts";
+
+/*
+ * What the quiet model (`_acp-session-quiet-model.ts`) draws from: the session model's operations that bear on where
+ * a turn ends and what Desktop is told (messages, every kind of ACP update, cards and their answers, `agy` ending its
+ * prompt, done or stopped, Desktop saying a message waits or no longer does, a Stop, `agy` exiting, a change of permission mode, the
+ * launcher's drain, Desktop closing its input mid-run), a start-session approval `agy` asks through Desktop's
+ * `ccd_session` server, and `agy`'s transcript: it reads its prompts, works a step with a command and its result, or
+ * replies with what ACP streamed of the reply; ACP's lagging copy of a reply the transcript wrote first; and time
+ * passing with nothing said. A burst of message chunks is for named cases only: the generator's runs stay short.
+ */
+
+/** Every mode Desktop can set (`_acp-session-model-ops.ts` draws the same). */
+const MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "dontAsk"] as const;
+const CARD_METHODS = ["session/request_permission", "elicitation/create"] as const;
+/** How `agy` ends its prompt here: done, or stopped as a Stop asks. */
+const PROMPT_ENDS = ["end_turn", "cancelled"] as const;
+/** What a session's middle is mostly made of. */
+const OFTEN = 24;
+const SOMETIMES = 12;
+const NOW_AND_THEN = 6;
+/** What ends or changes a whole session (a Stop, an exit, a close, a mode), so a run still has a middle. */
+const RARELY = 1;
+
+type QuietOp =
+  | ModelOp
+  /** `agy`'s transcript records that it read every prompt it was given and had not read yet. */
+  | { readonly kind: "read" }
+  /** `agy`'s transcript records a step that runs a command, and the command's result. */
+  | { readonly kind: "work" }
+  /** `agy`'s transcript records its reply: a step with no call. */
+  | { readonly kind: "reply" }
+  /** ACP streams, late, the reply `agy`'s transcript wrote in its own words before ACP said any of it. */
+  | { readonly kind: "echo" }
+  /** `agy` streams this many message chunks back to back, with nothing between them. */
+  | { readonly kind: "burst"; readonly count: number }
+  /** `agy` calls `start_session` on Desktop's `ccd_session` server through the SDK bridge, which asks Desktop. */
+  | { readonly kind: "start_session" }
+  /** Desktop says a person's message waits, or no longer does. */
+  | { readonly kind: "waiting"; readonly isWaiting: boolean }
+  /** Nothing arrives on either channel for two settle waits. */
+  | { readonly kind: "quiet" };
+
+function plain<K extends QuietOp["kind"]>(kind: K): fc.Arbitrary<{ readonly kind: K }> {
+  return fc.constant({ kind });
+}
+
+const quietOpArb: fc.Arbitrary<QuietOp> = fc.oneof(
+  { weight: OFTEN, arbitrary: plain("user") },
+  {
+    weight: OFTEN,
+    arbitrary: fc.record({
+      kind: fc.constant("update" as const),
+      update: fc.constantFrom(...SESSION_UPDATES.keys()),
+    }),
+  },
+  {
+    weight: NOW_AND_THEN,
+    arbitrary: fc.record({
+      kind: fc.constant("ask" as const),
+      method: fc.constantFrom(...CARD_METHODS),
+      isIdReused: fc.constant(false),
+    }),
+  },
+  {
+    weight: SOMETIMES,
+    arbitrary: fc.record({ kind: fc.constant("answer" as const), pick: fc.nat(), isAllowed: fc.boolean() }),
+  },
+  {
+    weight: NOW_AND_THEN,
+    arbitrary: fc.record({ kind: fc.constant("finish" as const), end: fc.constantFrom(...PROMPT_ENDS) }),
+  },
+  { weight: NOW_AND_THEN, arbitrary: plain("deliver") },
+  { weight: OFTEN, arbitrary: plain("read") },
+  { weight: SOMETIMES, arbitrary: plain("work") },
+  { weight: OFTEN, arbitrary: plain("reply") },
+  { weight: RARELY, arbitrary: plain("echo") },
+  {
+    weight: NOW_AND_THEN,
+    arbitrary: fc.record({ kind: fc.constant("waiting" as const), isWaiting: fc.boolean() }),
+  },
+  { weight: OFTEN, arbitrary: plain("quiet") },
+  { weight: RARELY, arbitrary: plain("interrupt") },
+  {
+    weight: RARELY,
+    arbitrary: fc.record({ kind: fc.constant("exit" as const), isPromptFirst: fc.boolean() }),
+  },
+  {
+    weight: RARELY,
+    arbitrary: fc.record({ kind: fc.constant("mode" as const), mode: fc.constantFrom(...MODES) }),
+  },
+  { weight: RARELY, arbitrary: plain("start_session") },
+  {
+    weight: RARELY,
+    arbitrary: fc.record({ kind: fc.constant("drain" as const), canInterrupt: fc.boolean() }),
+  },
+  { weight: RARELY, arbitrary: plain("close_input") },
+);
+
+export type { QuietOp };
+export { quietOpArb };
