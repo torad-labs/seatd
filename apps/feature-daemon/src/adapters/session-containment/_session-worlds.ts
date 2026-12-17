@@ -295,4 +295,4 @@ function sessionScopeWorld(): ScopeWorld {
 }
 
 export type { Started };
-export { endAll, hostFacts, programArgv, sessionScopesOf, sessionScopeWorld, startIn };
+export { endAll, hostFacts, pidsOver, programArgv, sessionScopesOf, sessionScopeWorld, startIn };

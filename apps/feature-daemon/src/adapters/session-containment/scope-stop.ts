@@ -1,10 +1,11 @@
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { type SessionDeps, sweep, treeOf } from "@seatd/host/session-membership";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
-import type { PidControl } from "#features/seats/seat-pipe.port.ts";
+import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { ScopeStopOutcome } from "#features/seats/seat-scopes.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
+import { type FrozenHold, holdFrozen, releaseGone } from "./frozen-hold.ts";
 
 /*
  * How session containment stops a scope (.dev/plans/macos-support, milestone 10), from its id alone or with the leader
@@ -13,7 +14,8 @@ import type { ScopeName } from "#kernel/scope-name.ts";
  * Freezing first is what keeps a member from forking away between a look and its kill. A process found once stays a
  * target while it lives, so a leader that dies first does not take what it started out of reach. Each look reads each
  * process once, and the event loop turns before every look and every signal sent to all targets, so a seat of
- * thousands of processes holds the daemon for one look at a time, never for the whole stop.
+ * thousands of processes holds the daemon for one look at a time, never for the whole stop. What a stop freezes is held
+ * (frozen-hold.ts) until it is gone, so a daemon that exits between the freeze and the kill kills it as it leaves.
  */
 
 /** How many freeze-and-kill rounds a stop makes before it says it failed. */
@@ -34,6 +36,8 @@ interface StopDeps {
   readonly pids: PidControl;
   readonly logger: Logger;
   readonly stopTimeoutMs: number;
+  /** What every stop of this daemon has frozen and not seen gone, killed if the daemon exits first. */
+  readonly hold: FrozenHold;
 }
 
 /** One stop: its scope, the leader the daemon named, and every process found so far, by its start. */
@@ -83,6 +87,11 @@ function lookFacts(facts: ProcessFacts): ProcessFacts {
     environment: (pid: number, names: readonly string[]): ReturnType<ProcessFacts["environment"]> =>
       once(environmentsRead, { key: `${pid} ${names.join(" ")}`, read: () => facts.environment(pid, names) }),
   };
+}
+
+/** Each of `pids` with the start it was found with. */
+function identitiesOf(stop: Stop, pids: readonly number[]): PidIdentity[] {
+  return pids.map((pid) => ({ pid, start: stop.found.get(pid) ?? "" }));
 }
 
 /** Whether `pid` is still the process found under it. */
@@ -177,6 +186,7 @@ async function freeze(
   if (seen === looks.before || looks.left <= 1) {
     return targets;
   }
+  holdFrozen(stop.deps.hold, identitiesOf(stop, targets.value));
   await signalAll(stop, { pids: targets.value, signals: ["SIGSTOP"] });
   return await freeze(stop, { left: looks.left - 1, before: seen });
 }
@@ -204,6 +214,8 @@ async function killRound(stop: Stop): Promise<Read<boolean>> {
   }
   await signalAll(stop, { pids: frozen.value, signals: ["SIGKILL"] });
   await goneBy(stop, { pids: frozen.value, until: performance.now() + KILL_WAIT_MS });
+  const gone = [...stop.found.keys()].filter((pid) => !isStillFound(stop, pid));
+  releaseGone(stop.deps.hold, identitiesOf(stop, gone));
   return { kind: "known", value: true };
 }
 

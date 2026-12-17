@@ -26,6 +26,7 @@ import {
 } from "#kernel/scope-name.ts";
 import type { SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { createFrozenHold } from "./frozen-hold.ts";
 import { stopScope } from "./scope-stop.ts";
 
 /*
@@ -91,9 +92,30 @@ function reclaimCommandOf(scopes: readonly ScopeName[]): string {
   return `ps eww -U "$(id -u)" -o pid=,command= | grep -E '(${SCOPE_VARIABLE}|${ISOLATED_SCOPE_VARIABLE})=(${pattern})( |$)' | awk '{print $1}' | xargs kill -KILL`;
 }
 
+/**
+ * The stop of `scope` in progress, or one begun now: a second stop of a scope joins the first, since its hangup's
+ * SIGCONT would thaw what the first had frozen before the first could kill it.
+ */
+function oneStopOf(
+  stopping: Map<ScopeName, Promise<ScopeStopOutcome>>,
+  request: { readonly scope: ScopeName; begin(): Promise<ScopeStopOutcome> },
+): Promise<ScopeStopOutcome> {
+  const running = stopping.get(request.scope);
+  if (running !== undefined) {
+    return running;
+  }
+  const begun = request.begin().finally(() => {
+    stopping.delete(request.scope);
+  });
+  stopping.set(request.scope, begun);
+  return begun;
+}
+
 /** SeatScopes by placement variable, over ProcessFacts and signals alone. */
 function createSessionScopes(deps: SessionScopesDeps): SeatScopes {
   const stopTimeoutMs = deps.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
+  const hold = createFrozenHold({ pids: deps.pids, logger: deps.logger });
+  const stopping = new Map<ScopeName, Promise<ScopeStopOutcome>>();
   return {
     containment: "session",
     capabilities: SESSION_CAPABILITIES,
@@ -112,7 +134,10 @@ function createSessionScopes(deps: SessionScopesDeps): SeatScopes {
       };
     },
     stop: (scope: ScopeName, leader?: number): Promise<ScopeStopOutcome> =>
-      stopScope({ ...deps, stopTimeoutMs }, { scope, leader }),
+      oneStopOf(stopping, {
+        scope,
+        begin: () => stopScope({ ...deps, stopTimeoutMs, hold }, { scope, leader }),
+      }),
     reclaimCommandOf,
     listSurvivors: (timeoutMs: number): Promise<SurvivorScan> =>
       Promise.resolve(scanSurvivors(deps, timeoutMs)),
