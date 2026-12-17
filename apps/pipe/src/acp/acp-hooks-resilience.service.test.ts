@@ -85,6 +85,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     hookState: createHookSessionState(),
     ensureLive: (): Promise<undefined> => Promise.resolve(undefined),
     kickActions: (): void => undefined,
+    serveReadyControl: (): boolean => false,
   };
 }
 

@@ -15,11 +15,16 @@ import {
   dispatchControlRequest,
   handleControlResponse,
   handleQueuedControl,
+  serveReadyControl,
 } from "./acp-session-controls.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import { ensureLiveSession } from "./acp-session-live.service.ts";
-import { type AcpSessionState, releaseReadyModes } from "./acp-session-mcp.service.ts";
+import {
+  type AcpSessionState,
+  type QueuedControlAction,
+  releaseReadyHead,
+} from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
@@ -112,7 +117,7 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
 
 function createAcpSessionState(
   deps: AcpSessionDeps,
-  actions: Pick<AcpSessionState, "ensureLive" | "kickActions">,
+  actions: Pick<AcpSessionState, "ensureLive" | "kickActions" | "serveReadyControl">,
 ): AcpSessionState {
   const earlySessionId = deps.launch.resume ?? deps.launch.sessionId ?? deps.uuid();
   return {
@@ -178,7 +183,7 @@ function createActionDrain(
   let draining: Promise<void> | undefined;
   const failed = Promise.withResolvers<never>();
   const kick = (): void => {
-    releaseReadyModes(state);
+    releaseReadyHead(state);
     if (draining !== undefined || state.isClosed) {
       return;
     }
@@ -226,6 +231,7 @@ async function runAcpSession(
         drain.kick();
       }
     },
+    serveReadyControl: (action: QueuedControlAction): boolean => serveReadyControl(state, action),
   });
   state.ownedSchedules = ownedSchedulesOf(state);
   const wakeup = createWakeupCoordinator(state);

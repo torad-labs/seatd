@@ -38,14 +38,14 @@ import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts
  * `seatd-pipe --acp`: Desktop's manifests, what the loopback served this `agy`, and the evidence Connectors read.
  */
 
-type QueuedAction =
-  | {
-      readonly kind: "control";
-      readonly requestId: string;
-      readonly request: JsonRecord;
-      beginMode?(): void;
-    }
-  | QueuedUserAction;
+interface QueuedControlAction {
+  readonly kind: "control";
+  readonly requestId: string;
+  readonly request: JsonRecord;
+  beginMode?(): void;
+}
+
+type QueuedAction = QueuedControlAction | QueuedUserAction;
 
 interface AcpSessionState {
   readonly deps: AcpSessionDeps;
@@ -158,17 +158,32 @@ interface AcpSessionState {
   hookEnv: Readonly<Record<string, string>>;
   readonly hookState: HookSessionState;
   ensureLive(parsedMcp: ParsedMcpServers): Promise<LiveSession | undefined>;
+  /**
+   * Serves `action`, a request queued before its route could serve it, when that route can serve it now, taking it
+   * out of the queue; false when it must still wait its turn (`acp-session-controls.service.ts`).
+   */
+  serveReadyControl(action: QueuedControlAction): boolean;
 }
 
-/** An active turn owns the drain, but a mode at the head no longer has any earlier prompt to wait for. */
-function releaseReadyModes(state: AcpSessionState): void {
+/**
+ * An active turn owns the drain, but a request at the head of the queue no longer has any earlier prompt to wait for:
+ * a mode change begins, and a request its route can serve now is served, as it would be had it come now. Nothing
+ * queued behind such a request waits for the turn's end because of it.
+ */
+function releaseReadyHead(state: AcpSessionState): void {
   while (state.isTurnRunning && !state.isClosed) {
     const [head] = state.queuedActions;
-    if (head?.kind !== "control" || head.beginMode === undefined) {
+    if (head?.kind !== "control") {
       return;
     }
-    state.queuedActions.shift();
-    head.beginMode();
+    if (head.beginMode === undefined) {
+      if (!state.serveReadyControl(head)) {
+        return;
+      }
+    } else {
+      state.queuedActions.shift();
+      head.beginMode();
+    }
   }
 }
 
@@ -222,5 +237,5 @@ function mcpViewOf(state: AcpSessionState): McpEvidence {
   };
 }
 
-export type { AcpSessionState, QueuedAction };
-export { mcpViewOf, releaseReadyModes, storeManifests, trackImmediate };
+export type { AcpSessionState, QueuedAction, QueuedControlAction };
+export { mcpViewOf, releaseReadyHead, storeManifests, trackImmediate };

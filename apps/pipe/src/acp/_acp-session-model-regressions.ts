@@ -174,6 +174,21 @@ const REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
+  {
+    name: "a model change sent while agy opened, queued behind the turn that then ran, holds no message out of that turn",
+    ops: [
+      SLOW_OPEN,
+      { kind: "initialize" },
+      TO_XENON,
+      { kind: "user" },
+      { kind: "get_settings" },
+      // The model change again, under its own id (the second request Desktop sent).
+      { kind: "control_again", pick: 1 },
+      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
 ];
 
 /**

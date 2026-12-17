@@ -1,3 +1,4 @@
+import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { closeAndSettle, settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
@@ -108,18 +109,21 @@ const EXCEPTIONS: readonly Exception[] = [
       "neither given again nor reported, and the turn ends with the steered message's success. #89.",
     cite: "executePromptTurn, submitSteer, endPromptTurn",
     holdsFor: isOpenerRefusedAfterSteer,
+    // An effort change queued while agy opened is served once the turn runs, and agy refuses the steered messages.
     minimal: [
-      { kind: "user" },
       { kind: "slow_open", isSlow: true },
-      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+      { kind: "initialize" },
       { kind: "effort", level: "low" },
-      { kind: "finish", end: "end_turn" },
-      { kind: "finish", end: "end_turn" },
       { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "finish", end: "end_turn" },
       { kind: "ask", method: "session/request_permission", isIdReused: false },
-      { kind: "finish", end: "end_turn" },
-      { kind: "user" },
+      { kind: "deliver" },
+      { kind: "answer", pick: 0, isAllowed: false },
     ],
+    flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: "low" },
   },
   {
     invariant: "messages first reach agy in the order Desktop sent them",

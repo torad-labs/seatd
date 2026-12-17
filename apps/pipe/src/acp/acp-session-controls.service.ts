@@ -30,7 +30,12 @@ import { writeContextUsage } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type Asked, serveAtOnce } from "./acp-session-immediate.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
-import { type AcpSessionState, storeManifests, trackImmediate } from "./acp-session-mcp.service.ts";
+import {
+  type AcpSessionState,
+  type QueuedControlAction,
+  storeManifests,
+  trackImmediate,
+} from "./acp-session-mcp.service.ts";
 import { settleToolPermission } from "./acp-session-settle.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
@@ -264,4 +269,19 @@ async function handleQueuedControl(
   await FROM_QUEUE(name)(state, { requestId, request });
 }
 
-export { dispatchControlRequest, handleControlResponse, handleQueuedControl };
+/**
+ * Serves `action`, queued while its route could not serve it (a change made while `agy` opened), once the route can:
+ * the same handler, answered the same way, as a request that came now. False while it must still wait its turn.
+ */
+function serveReadyControl(state: AcpSessionState, action: QueuedControlAction): boolean {
+  const name = requestNameOf(action.request);
+  if (name === undefined || !isQueued(name) || !canServeNow(state, name)) {
+    return false;
+  }
+  state.queuedActions.splice(state.queuedActions.indexOf(action), 1);
+  const asked: Asked = { requestId: action.requestId, request: action.request };
+  trackImmediate(state, FROM_QUEUE(name)(state, asked), { requestId: asked.requestId });
+  return true;
+}
+
+export { dispatchControlRequest, handleControlResponse, handleQueuedControl, serveReadyControl };
