@@ -1,4 +1,5 @@
-import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { clearBackgroundCalls, createBackgroundCalls } from "./acp-background-calls.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
 import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
@@ -9,6 +10,7 @@ import type { PeerDelivery } from "./acp-peer.types.ts";
 import { markPeerRead, takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
 import { type AcpSessionState, releaseReadyModes } from "./acp-session-mcp.service.ts";
+import { noteIfOnlyBackground, observeCallAnnounced } from "./acp-turn-background.service.ts";
 import { isPromptOfTurn } from "./acp-turn-end.service.ts";
 import {
   presentUserEntry,
@@ -18,7 +20,6 @@ import {
 } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 import { steerableHead } from "./acp-turn-steer-head.service.ts";
-import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 /*
  * Steers queued Desktop messages (human, `seatd` inbox, or peer) into a running `agy` turn via a second
@@ -32,6 +33,7 @@ const inFlightPeerSteers = new WeakSet<QueuedUserAction>();
 function createTurnSteerState(): TurnSteerState {
   return {
     openForegroundTools: new Map(),
+    background: createBackgroundCalls(),
     unshown: [],
     inboxPrompts: new Map(),
     activePrompt: undefined,
@@ -189,12 +191,16 @@ function steerAtStepEnd(state: AcpSessionState): void {
   }
 }
 
-/** Tracks the running turn's foreground tool calls, whose results a steered message is shown after. */
+/**
+ * Tracks the running turn's foreground tool calls, whose results a steered message is shown after, and tells the turn
+ * when everything still open is work `agy` sent to the background (`acp-turn-background.service.ts`).
+ */
 function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
   const kind = stringField(update, "sessionUpdate") ?? "";
   const toolCallId = stringField(update, "toolCallId");
   if (kind === "tool_call" && toolCallId !== undefined) {
     state.steer.openForegroundTools.set(toolCallId, openToolOf(update));
+    observeCallAnnounced(state, toolCallId);
   } else if (
     kind === "tool_call_update" &&
     toolCallId !== undefined &&
@@ -203,24 +209,7 @@ function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
     state.steer.openForegroundTools.delete(toolCallId);
   }
   showSteered(state);
-  if (state.steer.openForegroundTools.size === 0) {
-    state.wakeup?.onTurnReadyToEnd();
-  }
-}
-
-function observeToolBackgrounded(
-  state: AcpSessionState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
-  chosen: string | undefined,
-): void {
-  const taskCall = state.live?.drawer.callOfTask(step.backgroundTaskId ?? "") ?? chosen;
-  if (taskCall !== undefined && state.steer.openForegroundTools.delete(taskCall)) {
-    state.live?.drawer.onUpdate(toolResultUpdateOf(taskCall, step));
-  }
-  showSteered(state);
-  if (state.steer.openForegroundTools.size === 0) {
-    state.wakeup?.onTurnReadyToEnd();
-  }
+  noteIfOnlyBackground(state);
 }
 
 function observeInputRead(state: AcpSessionState, named: string | undefined): void {
@@ -246,11 +235,13 @@ function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, 
   endSteerableTurn(state);
   state.steer.activePrompt = { uuid, answer, previous: undefined };
   state.steer.unreadPrompts = [uuid];
+  clearBackgroundCalls(state.steer.background);
   state.steer.replied = Promise.withResolvers<void>();
 }
 
 function endSteerableTurn(state: AcpSessionState): void {
   state.steer.openForegroundTools.clear();
+  clearBackgroundCalls(state.steer.background);
   showSteered(state);
   state.steer.activePrompt = undefined;
   state.steer.unreadPrompts = [];
@@ -262,7 +253,6 @@ export {
   createTurnSteerState,
   endSteerableTurn,
   observeInputRead,
-  observeToolBackgrounded,
   observeTurnUpdate,
   steerAtStepEnd,
   steerQueuedUser,

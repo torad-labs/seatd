@@ -1,12 +1,16 @@
 import type { AcpAnswer } from "./acp.types.ts";
+import { isOnlyBackgroundOpen } from "./acp-background-calls.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { ActivePrompt, TurnSteerState } from "./acp-turn-steer.types.ts";
 
 /*
  * Where a running `agy acp` turn ends for Desktop: on the newest steered prompt's answer, or at `agy`'s reply once
- * only background work holds that prompt open (`acp-turn-steer.service.ts` says why). A prompt the turn ended at its
- * reply on is held until `agy` answers it, so the next Desktop turn knows `agy` still has it.
+ * only background work holds that prompt open (`acp-turn-steer.service.ts` says why). The rule: the turn ends at
+ * `agy`'s reply whenever everything still open is a command `agy` itself reports as a running background task, in
+ * whatever order its transcript and its ACP stream say so (`acp-background-calls.policy.ts`); a foreground call or a
+ * permission question still open holds it. A prompt the turn ended at its reply on is held until `agy` answers it, so
+ * the next Desktop turn knows `agy` still has it.
  */
 
 /** The answer a Desktop turn ends on when `agy` gave its reply and background work holds the prompt open. */
@@ -28,8 +32,9 @@ function awaitsRead(steer: TurnSteerState): boolean {
 }
 
 /**
- * True when `agy` has read every prompt the turn waits on, no foreground tool or permission prompt is open, and `agy`
- * can accept a fresh `session/prompt` if the Desktop turn closes while `agy` holds the current prompt open.
+ * True when `agy` has read every prompt the turn waits on, everything still open is a command `agy` reports running
+ * in the background, no permission prompt is open, and `agy` can accept a fresh `session/prompt` if the Desktop turn
+ * closes while `agy` holds the current prompt open.
  */
 function isReplyReadyToEnd(state: AcpSessionState): boolean {
   const { steer } = state;
@@ -38,7 +43,7 @@ function isReplyReadyToEnd(state: AcpSessionState): boolean {
     !awaitsRead(steer) &&
     state.deps.canSteerTurns === true &&
     steer.replied !== undefined &&
-    steer.openForegroundTools.size === 0 &&
+    isOnlyBackgroundOpen(steer.openForegroundTools, steer.background) &&
     state.pendingPermissions.size === 0
   );
 }

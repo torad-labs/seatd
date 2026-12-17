@@ -25,7 +25,8 @@ import {
  * The user turn's reply step, read from `agy`'s transcript. A step with no tool calls is `agy`'s reply: its text is
  * flushed to Desktop, a message `agy` refused earlier is steered again, and when background work holds
  * `session/prompt` open the Desktop turn ends there (immediately when tracked in the drawer, or after a short settle
- * grace window when hidden background work or an in-flight ACP tool_call_update holds the prompt).
+ * grace window when hidden background work or an in-flight ACP tool_call_update holds the prompt). Once Desktop says a
+ * person's message waits, before the reply or after it, there is no grace: the turn ends as soon as the reply can.
  */
 
 const DEFAULT_REPLY_SETTLE_MS = 2000;
@@ -87,11 +88,11 @@ function scheduleReplySettle(state: WakeupState, _live: LiveSession): void {
 }
 
 /** Ends the Desktop turn immediately if a reply step already arrived and the last foreground tool or read just settled. */
-function finishPendingReplyIfReady(state: WakeupState, shouldEndWithoutBackground: boolean): void {
+function finishPendingReplyIfReady(state: WakeupState): void {
   if (state.pendingReplyContent === undefined) {
     return;
   }
-  if (shouldEndWithoutBackground || isReplyTheTurnsEnd(state.session)) {
+  if (state.isMessageWaiting || isReplyTheTurnsEnd(state.session)) {
     settlePendingReply(state);
     return;
   }
@@ -104,13 +105,17 @@ function finishPendingReplyIfReady(state: WakeupState, shouldEndWithoutBackgroun
   }
 }
 
-/** Closes an active unsolicited self-turn or settles a pending reply immediately when Desktop holds a queued message. */
+/**
+ * Closes an active unsolicited self-turn, or, in a person's turn, remembers that a message waits, so the reply ends
+ * the turn as soon as it can: at once if it is already pending.
+ */
 function handleHostMessageWaiting(state: WakeupState): void {
   if (!state.session.isTurnRunning && state.selfTurnSource !== "none") {
     closeSelfTurn(state, "end_turn");
     return;
   }
-  finishPendingReplyIfReady(state, true);
+  state.isMessageWaiting = state.session.isTurnRunning;
+  finishPendingReplyIfReady(state);
 }
 
 /** Tracks user-turn ACP updates for reply-tail alignment and cancels or re-arms a pending reply-settle timer. */
@@ -216,6 +221,10 @@ function flushUserTurnPlannerStep(
   }
   state.pendingReplyContent = step.content;
   state.pendingReplyDrawn = drawnSoFar;
+  if (state.isMessageWaiting && isReplyReadyToEnd(state.session)) {
+    settlePendingReply(state);
+    return;
+  }
   scheduleReplySettle(state, live);
 }
 
