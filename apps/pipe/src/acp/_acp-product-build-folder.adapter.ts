@@ -21,6 +21,23 @@ const PREFIX = `seatd-acp-product-build-${process.getuid?.() ?? 0}-`;
 const OWNER_FILE = "owner";
 const OWNER_RECORD = /^(?<pid>\d+) (?<start>.+)$/u;
 const BUILD_FOLDER = `/tmp/${PREFIX}${crypto.randomUUID()}`;
+let isTroubleSaid = false;
+
+/**
+ * What this process could not do while looking at other runs' folders, said once on stderr. Never an error event: the
+ * look is a courtesy, and an event would fail whichever test is running.
+ */
+function sayTrouble(what: string, error: unknown): void {
+  if (!isTroubleSaid) {
+    isTroubleSaid = true;
+    process.stderr.write(`seatd-pipe test build folder: ${what}: ${String(error)}\n`);
+  }
+}
+
+/** Whether the error is the system saying the path is not there, which for a folder another run removes is no trouble. */
+function isMissing(error: unknown): boolean {
+  return error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
+}
 
 /** Removes `folder` once its standard input closes, and nothing else. */
 function startRemover(folder: string): void {
@@ -35,7 +52,7 @@ function startRemover(folder: string): void {
     remover.unref();
     remover.stdin.unref?.();
   } catch (error: unknown) {
-    reportError(error);
+    sayTrouble("the helper that removes this run's folder did not start", error);
   }
 }
 
@@ -71,22 +88,20 @@ function startOf(pid: number): Start {
       return { kind: "none" };
     }
   } catch (error: unknown) {
-    reportError(error);
+    sayTrouble(`the start of process ${pid} could not be read`, error);
   }
   return { kind: "unknown" };
 }
 
 /** Whether the folder's recorded owner is no longer that process. Unreadable, or unsure, is not gone. */
 async function isOwnerGone(folder: string): Promise<boolean> {
-  const file = Bun.file(`${folder}/${OWNER_FILE}`);
-  if (!(await file.exists())) {
-    return false;
-  }
   let record: string;
   try {
-    record = await file.text();
+    record = await Bun.file(`${folder}/${OWNER_FILE}`).text();
   } catch (error: unknown) {
-    reportError(error);
+    if (!isMissing(error)) {
+      sayTrouble(`the owner of ${folder} could not be read`, error);
+    }
     return false;
   }
   const owner = OWNER_RECORD.exec(record.trim())?.groups;
@@ -99,10 +114,19 @@ async function isOwnerGone(folder: string): Promise<boolean> {
 
 /** Removes the build folders of this user whose owner is gone: what a killed helper left. */
 async function removeLeftovers(): Promise<void> {
-  const found = new Bun.Glob(`${PREFIX}*`).scanSync({ cwd: "/tmp", onlyFiles: false, absolute: true });
+  let found: string[];
+  try {
+    found = [...new Bun.Glob(`${PREFIX}*`).scanSync({ cwd: "/tmp", onlyFiles: false, absolute: true })];
+  } catch (error: unknown) {
+    if (!isMissing(error)) {
+      sayTrouble("the temporary folder could not be listed", error);
+    }
+    return;
+  }
   for (const folder of found) {
     if (folder !== BUILD_FOLDER && (await isOwnerGone(folder))) {
-      Bun.spawnSync(["rm", "-rf", "--", folder]);
+      // `rm -rf` does not mind a folder another run has just removed; nothing it says can fail this claim.
+      Bun.spawnSync(["rm", "-rf", "--", folder], { stdout: "ignore", stderr: "ignore" });
     }
   }
 }
