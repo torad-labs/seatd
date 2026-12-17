@@ -3,7 +3,7 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ExactProcess, PidOnly } from "@seatd/host/process-signals.port";
-import { canStartRealScopes, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
+import { canStartRealScopes, realProgram, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.ts";
 import { END_WAIT_MS, endHeard, gatedSystemd, POLL_MS, withDaemon } from "./_real-scopes-daemon.ts";
@@ -23,9 +23,47 @@ const ENDED_WITHIN_MS: number = DEFAULT_HOLDING_LIMITS.reconnectWindowMs / 2;
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const scratch = scratchFolders();
-afterAll(scratch.removeAll);
 
 const signals = createProcessSignals({ facts: hostFacts() });
+
+/** Every seat leader's life a test started, and every file a gated `systemd-run` wrote its arguments to. */
+const leadersStarted: ExactProcess[] = [];
+const runArgvs: string[] = [];
+
+/** The scope a gated `systemd-run` was asked to make, by the exact name it was given, where it was asked. */
+async function unitNamedIn(runArgv: string): Promise<string | undefined> {
+  const file = Bun.file(runArgv);
+  if (!(await file.exists())) {
+    return undefined;
+  }
+  const unit = (await file.text()).split("\n").find((argument) => argument.startsWith("--unit="));
+  return unit?.slice("--unit=".length);
+}
+
+/**
+ * Ends what the file's tests started, whether they passed, failed or ran out of time: each leader by its exact life,
+ * so its program, which it became, ends with it, and each scope by its exact name, so nothing left in it runs on. The
+ * cases run at once, so this runs once, after the last, and before the folders naming the scopes are removed.
+ */
+async function endWhatTestsStarted(): Promise<void> {
+  for (const leader of leadersStarted.splice(0)) {
+    signals.signal(leader, "SIGKILL");
+  }
+  const units = await Promise.all(runArgvs.splice(0).map(unitNamedIn));
+  for (const unit of units) {
+    if (unit !== undefined) {
+      Bun.spawnSync([realProgram("systemctl"), "--user", "stop", "--", unit], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+    }
+  }
+}
+
+afterAll(async (): Promise<void> => {
+  await endWhatTestsStarted();
+  await scratch.removeAll();
+});
 
 /** The life the pid names now, by its start, or the pid alone where that life could not be read. */
 function lifeAt(pid: number): ExactProcess | PidOnly {
@@ -72,7 +110,11 @@ async function startSleeper(control: SeatdClient, mark: string): Promise<ExactPr
   if (!started.ok) {
     throw new Error(`${SEAT} did not start: ${JSON.stringify(started.error)}`);
   }
-  return lifeAt(started.value.pid);
+  const leader = lifeAt(started.value.pid);
+  if (leader.start !== undefined) {
+    leadersStarted.push(leader);
+  }
+  return leader;
 }
 
 /** The program's pid, where it ran and wrote it. */
@@ -153,6 +195,7 @@ async function leftRunningPastGate(
  */
 async function stopPastLostHolder(order: "inFlight" | "afterHolder"): Promise<Record<string, unknown>> {
   const gated = await gatedSystemd(await scratch.folderWith(), "lasting");
+  runArgvs.push(gated.runArgv);
   const mark = `${gated.folder}/program-pid`;
   const shape = { binaries: gated.folder, maxSeats: 2, isHeld: true };
   let seen: Record<string, unknown> = {};
@@ -209,6 +252,7 @@ testsOn("linux", () => {
 
     test("in flight while its leader is still entering its scope and the stalled holder is then killed, it answers and ends the seat well inside the reconnect window", async () => {
       const gated = await gatedSystemd(await scratch.folderWith(), "byTest");
+      runArgvs.push(gated.runArgv);
       const mark = `${gated.folder}/program-pid`;
       const held = { binaries: gated.folder, maxSeats: 2, isHeld: true };
       await withDaemon(held, async (control, watcher, holder) => {
