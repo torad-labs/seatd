@@ -1,23 +1,18 @@
-import type {
-  AcpConnection,
-  AgyRoster,
-  JsonRecord,
-  ParsedMcpServers,
-  TranscriptStore,
-} from "../acp/acp.types.ts";
+import type { AgyRoster, JsonRecord, ParsedMcpServers, TranscriptStore } from "../acp/acp.types.ts";
 import { bridgeClientInfoOf } from "../acp/acp-client-info.policy.ts";
 import { systemInitFrame } from "../acp/acp-frames.policy.ts";
 import { gatewayModelsNoteForServer } from "../acp/acp-gateway-models.policy.ts";
-import { handoffPromptOf } from "../acp/acp-handoff.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { acpMcpServersOf } from "../acp/acp-mcp.policy.ts";
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
-import type { CodexState, LiveCodex } from "./codex.types.ts";
-import { drainCodexIncoming, forwardSdkToDesktop } from "./codex-events.service.ts";
+import type { CodexConnection, CodexState, LiveCodex } from "./codex.types.ts";
+import { forwardSdkToDesktop } from "./codex-events.service.ts";
+import { drainCodexIncoming } from "./codex-incoming.service.ts";
 import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
+import { owedOnOpenOf } from "./codex-owed.policy.ts";
 import { approvalPolicyOf, type CodexSandboxMode, sandboxModeOf } from "./codex-permission.policy.ts";
 import {
   CODEX_DEFAULT_CONTEXT_WINDOW,
@@ -32,7 +27,7 @@ import {
 
 async function openCodexThread(
   state: CodexState,
-  connection: AcpConnection,
+  connection: CodexConnection,
   options: { readonly model: string | undefined; readonly resumeThreadId: string | undefined },
 ): Promise<{
   readonly threadId: string | undefined;
@@ -74,24 +69,6 @@ async function openCodexThread(
   };
 }
 
-/** Codex still uses the transcript itself to carry any unshown peer turns; it has no separate ACP recovery. */
-function codexHandoffOf(
-  existing: string | undefined,
-  options: {
-    readonly resumeId: string | undefined;
-    readonly isResumed: boolean;
-    readonly lastSyncedUuid: string | null | undefined;
-  },
-): string | undefined {
-  if (options.resumeId !== undefined && !options.isResumed) {
-    return handoffPromptOf(existing, { shouldIncludeOwedPeerTurns: true });
-  }
-  if (options.isResumed && options.lastSyncedUuid !== undefined) {
-    return handoffPromptOf(existing, { afterUuid: options.lastSyncedUuid, shouldIncludeOwedPeerTurns: true });
-  }
-  return undefined;
-}
-
 async function publishCodexRecord(
   state: CodexState,
   files: {
@@ -116,7 +93,7 @@ async function publishCodexRecord(
 async function finalizeLiveCodex(
   state: CodexState,
   options: {
-    readonly connection: AcpConnection;
+    readonly connection: CodexConnection;
     readonly threadId: string;
     readonly isResumed: boolean;
     readonly lastSyncedUuid: string | null | undefined;
@@ -129,8 +106,9 @@ async function finalizeLiveCodex(
   const sessionId = resumeId ?? state.deps.launch.sessionId ?? options.threadId;
   const transcript = state.deps.openTranscript(sessionId);
   const existing = await transcript.readExisting();
-  const lastUuid = lastUuidOfTranscript(existing);
-  state.pendingHandoff = codexHandoffOf(existing, { ...options, resumeId }) ?? state.pendingHandoff;
+  const owed = owedOnOpenOf(existing, { ...options, resumeId }, state.pendingHandoff);
+  state.pendingHandoff = owed.handoff;
+  state.stoppedAhead = owed.stopped;
   const drawer = createTurnDrawer({
     owner: {
       sessionId,
@@ -144,10 +122,11 @@ async function finalizeLiveCodex(
     uuid: () => state.deps.uuid(),
     writeLine: (line: JsonRecord): void => state.deps.writeLine(line),
   });
-  drawer.setParentUuid(lastUuid);
+  drawer.setParentUuid(lastUuidOfTranscript(existing));
   const { sessionRecord } = state;
   await publishCodexRecord(state, { sessionId, transcript, existing });
-  await state.deps.sessionMap?.write(sessionId, { agySessionId: options.threadId, lastSyncedUuid: lastUuid });
+  const held = { agySessionId: options.threadId, lastSyncedUuid: owed.held };
+  await state.deps.sessionMap?.write(sessionId, held);
   state.appliedMcp = options.appliedMcp;
   state.resumeSessionId = sessionId;
   state.resumeThreadId = options.threadId;
@@ -160,6 +139,7 @@ async function finalizeLiveCodex(
     drawer,
     roster: options.roster,
     sandbox: options.sandbox,
+    unknownNoticesLogged: new Set(),
   };
   state.live = live;
   if (!state.hasEmittedSystemInit) {
@@ -218,7 +198,7 @@ function resolveCodexModel(state: CodexState, roster: AgyRoster): string | undef
   return upstreamCodexModelOf(state.currentModel, roster, state.deps.prefix);
 }
 
-function failOpen(state: CodexState, connection: AcpConnection, reason: string): undefined {
+function failOpen(state: CodexState, connection: CodexConnection, reason: string): undefined {
   state.unusableReason = reason;
   connection.close();
 }
@@ -283,7 +263,7 @@ async function ensureLiveCodex(
   }
 }
 
-async function codexRosterFrom(connection: AcpConnection): Promise<AgyRoster> {
+async function codexRosterFrom(connection: CodexConnection): Promise<AgyRoster> {
   const listed = await connection.request("model/list", {});
   if (listed.kind === "result") {
     return codexRosterOf(listed.result);

@@ -4,6 +4,7 @@ import { BYPASS_FIRST_LAUNCH_VERB } from "./verb-bypass-first-launch.ts";
 import { CAPACITY_WAIT_VERB } from "./verb-capacity-wait.ts";
 import { CAPTURE_VERB } from "./verb-capture.ts";
 import { SIGNAL_CHANNEL_VERB, WAIT_FOR_VERB } from "./verb-channels.ts";
+import { FLEET_LIFECYCLE_VERBS } from "./verb-fleet-lifecycle.ts";
 import { GROUP_SET_VERB, GROUP_STATUS_VERB } from "./verb-group.ts";
 import { HARNESS_PROFILES_CHECK_VERB } from "./verb-harness-profiles-check.ts";
 import { INBOX_STORE_VERBS } from "./verb-inbox-status.ts";
@@ -13,13 +14,6 @@ import { PIPE_RUNTIME_VERBS } from "./verb-pipe-control.ts";
 import { PIPE_REPORT_VERB, PIPE_SPAWN_VERB } from "./verb-pipe-seat.ts";
 import { QUIESCE_VERB } from "./verb-quiesce.ts";
 import { RESPAWN_VERB } from "./verb-respawn.ts";
-import {
-  readDeclareResult,
-  readRecoverResult,
-  readStartResult,
-  readStopResult,
-  readUndeclareResult,
-} from "./verb-results-lifecycle.ts";
 import { readDeliveryStatusResult, readSendMessageResult } from "./verb-results-messaging.ts";
 import { readAliveResult, readListResult } from "./verb-results-roster.ts";
 import {
@@ -40,7 +34,7 @@ import { SEAT_RENAME_VERB } from "./verb-seat-rename.ts";
 import { SEAT_DONE_VERBS } from "./verb-seat-result.ts";
 import { SEAT_USAGE_VERB } from "./verb-seat-usage.ts";
 import { SESSION_BIND_VERB, SESSION_CLEAR_VERB, SESSION_INSPECT_VERB } from "./verb-session-identity.ts";
-import type { VerbArgumentMap, VerbName, VerbResultMap } from "./verb-set.types.ts";
+import type { VerbArgumentMap, VerbName, VerbResultMap, VerbWaitsMap } from "./verb-set.types.ts";
 import { ISOLATED_SPAWN, ISOLATION_RECONCILE, ISOLATION_STATUS } from "./verb-spawn-isolated.ts";
 import type { AddedCapability, VerbSpec } from "./verb-spec.ts";
 import { READ_STYLED_SCREEN_VERB } from "./verb-styled-screen.ts";
@@ -54,7 +48,6 @@ import {
   WORKSPACE_GET_VERB,
   WORKSPACE_LIST_VERB,
 } from "./verb-workspace.ts";
-import { DECLARE_IF_ABSENT_CAPABILITY, parseDeclare, parseResume, parseStart } from "./verbs-lifecycle.ts";
 import { parseDeliveryStatus, parseSendMessage, VERBATIM_TURN_CAPABILITY } from "./verbs-messaging.ts";
 import {
   parseKill,
@@ -68,7 +61,6 @@ import { parseNothing, parseSeatOnly } from "./verbs-seat-or-nothing.ts";
 import { ATTACH_TOKEN_MINT, IDENTIFY_VERB } from "./verbs-session.ts";
 import { parseSpawn } from "./verbs-spawn-labels.ts";
 import { parseAttach, parseSubscribe } from "./verbs-streams.ts";
-import { WORK_LABEL_CAPABILITY } from "./work-label.ts";
 
 /** The table's capabilities, each once: those the verbs are behind that none adds, then the added ones. */
 function inHelloOrder(): readonly string[] {
@@ -77,7 +69,7 @@ function inHelloOrder(): readonly string[] {
   return [...new Set([...behind.filter((capability) => !added.includes(capability)), ...added])];
 }
 export type VerbTable = {
-  readonly [Name in VerbName]: VerbSpec<VerbArgumentMap[Name], VerbResultMap[Name]>;
+  readonly [Name in VerbName]: VerbSpec<VerbArgumentMap[Name], VerbResultMap[Name], VerbWaitsMap[Name]>;
 };
 /**
  * The one list of verbs. Frame membership, who may call the verb, the argument that addresses a seat, the
@@ -95,6 +87,7 @@ export type VerbTable = {
 export const VERB_TABLE: VerbTable = {
   spawn: {
     access: { callers: "everyone", attach: "never", web: "control" },
+    waits: false,
     targetArgument: undefined,
     capability: undefined,
     parseArguments: parseSpawn,
@@ -102,6 +95,7 @@ export const VERB_TABLE: VerbTable = {
   },
   write: {
     access: { callers: "everyone", attach: "ownSeat", web: "control" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseWrite,
@@ -109,6 +103,7 @@ export const VERB_TABLE: VerbTable = {
   },
   submit: {
     access: { callers: "everyone", attach: "never", web: "control" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseSubmit,
@@ -116,6 +111,7 @@ export const VERB_TABLE: VerbTable = {
   },
   readScreen: {
     access: { callers: "everyone", attach: "ownSeat", web: "watch" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseReadScreen,
@@ -123,6 +119,7 @@ export const VERB_TABLE: VerbTable = {
   },
   resize: {
     access: { callers: "everyone", attach: "ownSeat", web: "control" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseResize,
@@ -130,6 +127,7 @@ export const VERB_TABLE: VerbTable = {
   },
   signal: {
     access: { callers: "everyone", attach: "never", web: "control" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseSignal,
@@ -137,6 +135,7 @@ export const VERB_TABLE: VerbTable = {
   },
   kill: {
     access: { callers: "everyone", attach: "never", web: "control" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseKill,
@@ -144,6 +143,7 @@ export const VERB_TABLE: VerbTable = {
   },
   attach: {
     access: { callers: "everyone", attach: "ownSeat", web: "control" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseAttach,
@@ -151,6 +151,7 @@ export const VERB_TABLE: VerbTable = {
   },
   subscribe: {
     access: { callers: "everyone", attach: "never", web: "watch" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseSubscribe,
@@ -158,6 +159,7 @@ export const VERB_TABLE: VerbTable = {
   },
   list: {
     access: { callers: "everyone", attach: "never", web: "watch" },
+    waits: false,
     targetArgument: undefined,
     capability: undefined,
     parseArguments: parseNothing,
@@ -165,6 +167,7 @@ export const VERB_TABLE: VerbTable = {
   },
   alive: {
     access: { callers: "everyone", attach: "never", web: "watch" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseSeatOnly,
@@ -174,69 +177,18 @@ export const VERB_TABLE: VerbTable = {
   whoami: WHOAMI_VERB,
   [ATTACH_TOKEN_MINT]: {
     access: { callers: "everyone", attach: "never", web: "control" },
+    waits: false,
     targetArgument: "seat",
     capability: undefined,
     parseArguments: parseSeatOnly,
     readResult: readAttachTokenMintResult,
   },
-  /** The fleet verbs. The first seven are behind `seat-lifecycle`, which an older daemon calls
-   *  `fleet-lifecycle`. A seat drives lifecycle, as the host does. */
-  declare: {
-    access: { callers: "everyone", attach: "never", web: "control" },
-    targetArgument: "seat",
-    capability: CAPABILITY.seatLifecycle,
-    addedCapabilities: [
-      { capability: DECLARE_IF_ABSENT_CAPABILITY, place: 29, optIn: undefined },
-      { capability: WORK_LABEL_CAPABILITY, place: 32, optIn: undefined },
-    ],
-    parseArguments: parseDeclare,
-    readResult: readDeclareResult,
-  },
-  undeclare: {
-    access: { callers: "everyone", attach: "never", web: "control" },
-    targetArgument: "seat",
-    capability: CAPABILITY.seatLifecycle,
-    parseArguments: parseSeatOnly,
-    readResult: readUndeclareResult,
-  },
-  start: {
-    access: { callers: "everyone", attach: "never", web: "control" },
-    targetArgument: "seat",
-    capability: CAPABILITY.seatLifecycle,
-    parseArguments: parseStart,
-    readResult: readStartResult,
-  },
-  stop: {
-    access: { callers: "everyone", attach: "never", web: "control" },
-    targetArgument: "seat",
-    capability: CAPABILITY.seatLifecycle,
-    parseArguments: parseSeatOnly,
-    readResult: readStopResult,
-  },
-  resume: {
-    access: { callers: "everyone", attach: "never", web: "control" },
-    targetArgument: "seat",
-    capability: CAPABILITY.seatLifecycle,
-    parseArguments: parseResume,
-    readResult: readStartResult,
-  },
-  restart: {
-    access: { callers: "everyone", attach: "never", web: "control" },
-    targetArgument: "seat",
-    capability: CAPABILITY.seatLifecycle,
-    parseArguments: parseResume,
-    readResult: readStartResult,
-  },
-  recover: {
-    access: { callers: "everyone", attach: "never", web: "control" },
-    targetArgument: undefined,
-    capability: CAPABILITY.seatLifecycle,
-    parseArguments: parseNothing,
-    readResult: readRecoverResult,
-  },
+  /** The fleet lifecycle verbs, behind `seat-lifecycle`. */
+  ...FLEET_LIFECYCLE_VERBS,
   /** Behind `seat-messaging`. A seat may send too, and its message is stamped with its own name. */
   sendMessage: {
     access: { callers: "everyone", attach: "never", web: "control" },
+    waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatMessaging,
     addedCapabilities: [{ capability: VERBATIM_TURN_CAPABILITY, place: 37, optIn: undefined }],
@@ -245,6 +197,7 @@ export const VERB_TABLE: VerbTable = {
   },
   deliveryStatus: {
     access: { callers: "everyone", attach: "never", web: "watch" },
+    waits: false,
     targetArgument: undefined,
     capability: CAPABILITY.seatMessaging,
     parseArguments: parseDeliveryStatus,
@@ -253,6 +206,7 @@ export const VERB_TABLE: VerbTable = {
   /** Behind `seat-status`. Any principal but an attach one, on any seat. */
   status: {
     access: { callers: "everyone", attach: "never", web: "watch" },
+    waits: false,
     targetArgument: "seat",
     capability: CAPABILITY.seatStatus,
     addedCapabilities: [{ capability: "activity-evidence", place: 17, optIn: undefined }],

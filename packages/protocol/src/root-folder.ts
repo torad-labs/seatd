@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "./protocol-result.ts";
+import { SEATD_VARIABLE } from "./seatd-variables.ts";
 import {
   describeVariableConflict,
   type Environment,
@@ -22,10 +23,7 @@ function withoutTrailingSlashes(path: string): string {
 }
 
 /** The variable that names the root, under its seatd name and its old one (18-names.md section 3). */
-const ROOT_VARIABLE: VariableNames = Object.freeze({
-  current: "SEATD_ROOT",
-  former: Object.freeze(["TORAD_FLEET_ROOT"]),
-});
+const ROOT_VARIABLE: VariableNames = SEATD_VARIABLE.root;
 
 /** The files a daemon keeps in its root, by the names every reader uses. */
 const ROOT_FILE: Readonly<{ socket: "seatd.sock"; database: "seatd.db"; hostToken: "host.token" }> =

@@ -90,7 +90,6 @@ function createDrainableWakeupPort(): DrainableWakeup {
       watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
         sink = options.onStep;
         return {
-          pause: (): void => undefined,
           resumeFromEnd: (): Promise<void> => {
             for (const step of queuedDrain.splice(0)) {
               sink?.(step);

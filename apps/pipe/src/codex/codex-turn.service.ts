@@ -2,8 +2,10 @@ import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
-import type { CodexState, LiveCodex, TurnOutcome } from "./codex.types.ts";
+import type { CodexState, LiveCodex } from "./codex.types.ts";
 import { detachDeadCodexSession, dropApprovals } from "./codex-events.service.ts";
+import { sendOwedStop } from "./codex-interrupt.service.ts";
+import { STOPPED_MARK } from "./codex-owed.policy.ts";
 import {
   approvalPolicyOf,
   type CodexSandboxMode,
@@ -11,7 +13,9 @@ import {
   sandboxPolicyOf,
 } from "./codex-permission.policy.ts";
 import { upstreamCodexModelOf } from "./codex-protocol.policy.ts";
-import { interruptCodexTurn } from "./codex-session-controls.service.ts";
+import type { TurnOutcome } from "./codex-running-turn.policy.ts";
+import { beginTurn, nameStartedTurn } from "./codex-turn-completion.service.ts";
+import { turnEndOf } from "./codex-turn-outcomes.policy.ts";
 import { contextTokensOf } from "./codex-usage.policy.ts";
 
 /*
@@ -68,8 +72,8 @@ async function sandboxMoveOf(
 }
 
 /**
- * The message being given to Codex starts its own turn (a silent handoff is not its own): Send now asked while it was
- * prepared stops it as soon as Codex names the turn, never the handoff before it.
+ * The message being given to Codex starts its own turn (a silent handoff is not its own): a stop a Send now owes it is
+ * sent once Codex has started the turn (`sendOwedStop`), never to the handoff before it.
  */
 function startOwnTurn(state: CodexState, isSilent: boolean): CodexState["inFlight"] {
   const { inFlight } = state;
@@ -77,8 +81,21 @@ function startOwnTurn(state: CodexState, isSilent: boolean): CodexState["inFligh
     return undefined;
   }
   inFlight.stage = "turn";
-  state.isInterruptAsked ||= inFlight.shouldStopOnStart;
   return inFlight;
+}
+
+/**
+ * The input of a turn: the messages the person stopped before Codex was given them, each followed by Claude Code's
+ * mark of a stopped message, as the transcript records them (`codex-owed.policy.ts`), then the message itself.
+ */
+function turnInputOf(state: CodexState, message: JsonRecord): JsonRecord[] {
+  const stopped = state.stoppedAhead
+    .splice(0)
+    .flatMap((owed: JsonRecord): JsonRecord[] => [
+      ...userInputBlocksOf(owed.content),
+      { type: "text", text: STOPPED_MARK },
+    ]);
+  return [...stopped, ...userInputBlocksOf(message.content)];
 }
 
 function endOwnTurn(ownTurn: CodexState["inFlight"]): void {
@@ -95,8 +112,7 @@ async function runTurnOnCodex(
   if (state.deps.shutdown?.aborted === true) {
     return { status: "interrupted", error: undefined };
   }
-  const done = Promise.withResolvers<TurnOutcome>();
-  state.activeTurnDone = done;
+  const done = beginTurn(state);
   state.isTurnRunning = true;
   const ownTurn = startOwnTurn(state, options.isSilent);
   try {
@@ -124,16 +140,16 @@ async function runTurnOnCodex(
     }
     live.sandbox = sandbox;
     if (state.activeTurnDone === done) {
-      state.activeTurnId = stringField(recordField(started.result, "turn"), "id");
-      if (state.isInterruptAsked) {
-        interruptCodexTurn(state);
-      }
+      nameStartedTurn(state, stringField(recordField(started.result, "turn"), "id"));
+      // A stop owed to the turn goes now if Codex already said it started; else on its `turn/started`.
+      sendOwedStop(state, live);
     }
-    return await done.promise;
+    return await done.ended;
   } finally {
     if (state.activeTurnDone === done) {
       state.activeTurnDone = undefined;
       state.activeTurnId = undefined;
+      state.activeTurnStarted = undefined;
       state.isInterruptAsked = false;
     }
     state.isTurnRunning = false;
@@ -155,7 +171,7 @@ async function deliverPendingHandoff(state: CodexState, live: LiveCodex): Promis
   let outcome: TurnOutcome | undefined;
   try {
     outcome = await runTurnOnCodex(state, live, {
-      input: [{ type: "text", text: handoff }],
+      input: [{ type: "text", text: handoff.text }],
       isSilent: true,
       turnModel: handoffModel,
     });
@@ -168,15 +184,24 @@ async function deliverPendingHandoff(state: CodexState, live: LiveCodex): Promis
       window: state.contextWindow,
     });
   } finally {
-    if (outcome?.status !== "completed" || outcome.error !== undefined) {
+    if (outcome === undefined || !turnEndOf(outcome).isSuccess) {
       state.pendingHandoff = handoff;
     }
   }
-  if (outcome.status === "completed" && outcome.error === undefined) {
+  const end = turnEndOf(outcome);
+  if (end.isSuccess) {
+    // The thread now holds the transcript through the handoff's last record, and is handed nothing before it again.
+    await state.deps.sessionMap
+      ?.write(live.sessionId, { agySessionId: live.threadId, lastSyncedUuid: handoff.through })
+      .catch((mapError: unknown) => {
+        state.deps.log(
+          `seatd-pipe --codex: session map write after handoff failed: ${describeError(mapError)}`,
+        );
+      });
     return { isDelivered: true, error: undefined };
   }
-  let error = outcome.error ?? "codex handoff failed";
-  if (outcome.status === "interrupted" && outcome.error === undefined) {
+  let error = end.error ?? "codex handoff failed";
+  if (end.stopReason === "cancelled" && end.error === undefined) {
     error = "codex handoff interrupted";
   }
   return { isDelivered: false, error };
@@ -185,22 +210,23 @@ async function deliverPendingHandoff(state: CodexState, live: LiveCodex): Promis
 async function executeUserTurn(state: CodexState, live: LiveCodex, message: JsonRecord): Promise<void> {
   await live.sessionRecord.write({ isBusy: true, sessionId: live.sessionId });
   try {
+    // Stopped while it waited to start: its own turn never starts (`codex-user-turn.service.ts` records it).
+    if (state.inFlight?.stage === "stopped") {
+      return;
+    }
     const startedAt = state.deps.now();
     const turnModel = state.currentModel;
     const outcome = await runTurnOnCodex(state, live, {
-      input: userInputBlocksOf(message.content),
+      input: turnInputOf(state, message),
       isSilent: false,
       turnModel,
     });
     dropApprovals(state);
     const durationMs = Math.max(0, state.deps.now() - startedAt);
-    let stopReason = "end_turn";
-    if (outcome.status === "interrupted") {
-      stopReason = "cancelled";
-    }
+    const end = turnEndOf(outcome);
     live.drawer.endTurn({
-      stopReason,
-      error: outcome.error,
+      stopReason: end.stopReason,
+      error: end.error,
       durationMs,
       usage: state.lastUsage,
       contextTokens: contextTokensOf(state.lastUsage),

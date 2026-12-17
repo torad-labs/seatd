@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createRecoveryRetry } from "#features/daemon/recovery-retry.service.ts";
 import type { DrainedSeats } from "#features/daemon/seat-fleet.port.ts";
 import type { SeatRecoveryRepository } from "#features/daemon/seat-recovery.repository.ts";
@@ -28,7 +29,7 @@ import type { DaemonConfig } from "./daemon-config.ts";
  * work and was stopping when the drain or the reboot caught it, and a restart would hold a slot it never frees.
  */
 
-const LEFT_OFF = "SEATD_RESUME_AFTER_DRAIN is off; the seats with a conversation stay stopped";
+const LEFT_OFF: string = `${SEATD_VARIABLE.resumeAfterDrain.current} is off; the seats with a conversation stay stopped`;
 
 /** The seats the drained ones name, each once: the ones a drain stamped first, then the rest the stop ended. */
 function seatsOf(episodes: DrainedSeatsDeps["episodes"], drained: DrainedSeats): readonly SeatName[] {

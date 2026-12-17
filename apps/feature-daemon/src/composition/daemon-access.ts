@@ -44,7 +44,7 @@ export function createDaemonAccess(deps: DaemonAccessDeps): AccessService {
   const { config, ids, journal, clock, logger } = deps;
   return createAccessService({
     tokens: createTokenRepositoryMemory(),
-    clientTokens: createClientTokenRepository({ root: config.rootDir, ids }),
+    clientTokens: createClientTokenRepository({ root: config.rootDir, ids, logger }),
     roles: config.roles,
     journal,
     ids,

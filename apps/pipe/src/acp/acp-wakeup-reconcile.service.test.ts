@@ -48,9 +48,6 @@ function createFakeWakeupPort(): FakeWakeupController {
       watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
         sink = options.onStep;
         return {
-          pause: (): void => {
-            paused = true;
-          },
           resumeFromEnd: (): Promise<void> => {
             paused = false;
             return Promise.resolve();

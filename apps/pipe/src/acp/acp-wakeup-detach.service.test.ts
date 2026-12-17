@@ -100,7 +100,6 @@ function countingWakeupPort(): {
       watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
         sink = options.onStep;
         return {
-          pause: (): void => undefined,
           resumeFromEnd: (): Promise<void> => Promise.resolve(),
           pollNow: (): Promise<void> => Promise.resolve(),
           stop: (): void => {

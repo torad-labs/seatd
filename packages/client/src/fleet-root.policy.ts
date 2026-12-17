@@ -1,16 +1,12 @@
 import { ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import {
   type Environment,
   readVariable,
   type VariableConflict,
   type VariableNames,
 } from "@seatd/protocol/variable-names";
-
-/** A variable's seatd name and the old name still read beside it. */
-function namesOf(current: string, former: string): VariableNames {
-  return Object.freeze({ current, former: Object.freeze([former]) });
-}
 
 /** The pairs a command reads its token from, in the order it reads them. */
 function tokenVariablePairs(mode: "command" | "attach"): VariableNames[] {
@@ -22,7 +18,7 @@ function tokenVariablePairs(mode: "command" | "attach"): VariableNames[] {
 
 /**
  * The variables the commands read besides the root's, each under its seatd name and its old one
- * (18-names.md section 1.3). Two of a pair set to different values is a conflict the command reports.
+ * (18-names.md section 1.3), as the environment contract's table names them. Two of a pair set to different values is a conflict the command reports.
  */
 export const CLI_VARIABLE: Readonly<{
   seatToken: VariableNames;
@@ -30,10 +26,10 @@ export const CLI_VARIABLE: Readonly<{
   attachPrefix: VariableNames;
   attachSizeFile: VariableNames;
 }> = Object.freeze({
-  seatToken: namesOf("SEATD_SEAT_TOKEN", "TORAD_SEAT_TOKEN"),
-  attachToken: namesOf("SEATD_ATTACH_TOKEN", "TORAD_ATTACH_TOKEN"),
-  attachPrefix: namesOf("SEATD_ATTACH_PREFIX", "TORAD_ATTACH_PREFIX"),
-  attachSizeFile: namesOf("SEATD_ATTACH_SIZE_FILE", "TORAD_ATTACH_SIZE_FILE"),
+  seatToken: SEATD_VARIABLE.seatToken,
+  attachToken: SEATD_VARIABLE.attachToken,
+  attachPrefix: SEATD_VARIABLE.attachPrefix,
+  attachSizeFile: SEATD_VARIABLE.attachSizeFile,
 });
 
 /**

@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { ATTEMPT_USAGE } from "./attempt-leases-help.policy.ts";
 import { canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-line.policy.ts";
@@ -264,18 +265,18 @@ export const GENERAL_OPTIONS: readonly (readonly [option: string, summary: strin
   ["--json", "print {ok, command, result} or {ok:false, command, error, reason} as one JSON line"],
   [
     "--root <dir>",
-    "the daemon's root folder (default: $SEATD_ROOT; else ~/.torad where a daemon has run; else $XDG_STATE_HOME/seatd, by default ~/.local/state/seatd)",
+    `the daemon's root folder (default: $${SEATD_VARIABLE.root.current}; else ~/.torad where a daemon has run; else $XDG_STATE_HOME/seatd, by default ~/.local/state/seatd)`,
   ],
   [
     "--color <when>",
-    "auto (the default) colors a terminal unless NO_COLOR is set or TERM is dumb; always or never decide for every stream. SEATD_ASCII=1, or a locale that is not UTF-8, draws boxes and marks in ASCII",
+    `auto (the default) colors a terminal unless NO_COLOR is set or TERM is dumb; always or never decide for every stream. ${SEATD_VARIABLE.ascii.current}=1, or a locale that is not UTF-8, draws boxes and marks in ASCII`,
   ],
   ["--no-color", "same as --color never"],
   ["-h, --help", "print this help"],
 ];
 /** What every command shares besides its options: where it finds the daemon, and how far `--remote` reaches. */
 export const HELP_NOTES: readonly string[] = [
-  "The daemon is found at <root>/seatd.sock. The token is $SEATD_SEAT_TOKEN when set, else <root>/host.token. The old names TORAD_FLEET_ROOT and TORAD_SEAT_TOKEN still work. Tokens are never printed.",
+  `The daemon is found at <root>/seatd.sock. The token is $${SEATD_VARIABLE.seatToken.current} when set, else <root>/host.token. The old names ${SEATD_VARIABLE.root.former.join(" and ")} and ${SEATD_VARIABLE.seatToken.former.join(" and ")} still work. Tokens are never printed.`,
   "With --remote, roots, tokens and the launch environment come from the remote host. SSH handles authentication and host keys. Example: seatd --remote user@host attach build --read-only",
 ];
 export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: string])[] = [

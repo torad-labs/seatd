@@ -1,5 +1,6 @@
 import { describeFailure } from "../packages/client/src/client-failure.ts";
 import { createSeatdClient, type SeatdClient } from "../packages/client/src/seatd-client.ts";
+import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 import { TEMP_FOLDER } from "./environment.ts";
 import { runCommand, waitFor } from "./systemd-acceptance/systemd-scope-rig.ts";
 
@@ -10,8 +11,8 @@ function startDaemon(home: string, root: string): Bun.Subprocess {
   const env = Object.fromEntries([
     ["HOME", home],
     ["PATH", "/usr/bin:/bin"],
-    ["SEATD_ROOT", root],
-    ["SEATD_TERMINAL_HOLDER", "off"],
+    [SEATD_VARIABLE.root.current, root],
+    [SEATD_VARIABLE.terminalHolder.current, "off"],
     ["XDG_RUNTIME_DIR", Bun.env.XDG_RUNTIME_DIR],
     ["DBUS_SESSION_BUS_ADDRESS", Bun.env.DBUS_SESSION_BUS_ADDRESS],
   ]);

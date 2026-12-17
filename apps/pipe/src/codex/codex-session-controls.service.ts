@@ -6,52 +6,16 @@ import { codexDeveloperInstructionsOf, desktopGuidanceOf } from "../acp/acp-guid
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { parseInitializeMcpRequest } from "../acp/acp-mcp.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
-import { dropApprovals, JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
+import { JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
 import { desktopCodexModelOf } from "./codex-protocol.policy.ts";
 import { codexContextInputOf } from "./codex-usage.policy.ts";
 
 /*
- * The control plane of `seatd-pipe --codex` that is not one request's own handler: stopping Codex's turn, `initialize`
+ * The control plane of `seatd-pipe --codex` that is not one request's own handler: `initialize`
  * (with `sdkMcpServers` and `appendSystemPrompt`), the session's reads, and Desktop's `control_response` to a question
  * the session asked. Which request runs which handler, and when, is `codex-request-dispatch.service.ts`.
  */
-
-function requestCodexInterrupt(state: CodexState): void {
-  if (state.live === undefined || state.activeTurnDone === undefined) {
-    return;
-  }
-  if (state.activeTurnId === undefined) {
-    state.isInterruptAsked = true;
-    return;
-  }
-  state.isInterruptAsked = false;
-  const turnId = state.activeTurnId;
-  void state.live.connection
-    .request("turn/interrupt", {
-      threadId: state.live.threadId,
-      turnId,
-    })
-    .then(
-      (answer) => {
-        if (answer.kind === "refused") {
-          state.deps.log(
-            `seatd-pipe --codex: turn/interrupt for ${turnId} refused (${answer.code}): ${answer.message}`,
-          );
-        } else if (answer.kind === "ended" && !state.isClosed) {
-          state.deps.log(`seatd-pipe --codex: turn/interrupt for ${turnId} ended before reply`);
-        }
-      },
-      (error: unknown) => {
-        state.deps.log(`seatd-pipe --codex: turn/interrupt request failed: ${describeError(error)}`);
-      },
-    );
-}
-
-function interruptCodexTurn(state: CodexState): void {
-  dropApprovals(state);
-  requestCodexInterrupt(state);
-}
 
 function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
   const response = recordField(line, "response");
@@ -149,11 +113,4 @@ async function handleInitializeCodex(state: CodexState, { requestId, request }: 
   state.hasAnsweredInitialize = true;
 }
 
-export {
-  handleCodexControlResponse,
-  handleInitializeCodex,
-  interruptCodexTurn,
-  requestCodexInterrupt,
-  writeCodexContext,
-  writeCodexMcpStatus,
-};
+export { handleCodexControlResponse, handleInitializeCodex, writeCodexContext, writeCodexMcpStatus };

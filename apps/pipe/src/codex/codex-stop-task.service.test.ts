@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { controlLine, createFakeAgy, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -14,7 +15,7 @@ import { runCodexSession } from "./codex-session.service.ts";
  * a task that is not running is answered as not found. Codex's app-server is the fake at the edge.
  */
 
-function codexDeps(emitted: JsonRecord[], codex: ReturnType<typeof createFakeAgy>): CodexSessionDeps {
+function codexDeps(emitted: JsonRecord[], codex: ReturnType<typeof createFakeCodex>): CodexSessionDeps {
   let seq = 0;
   return {
     cwd: "/workspace/project",
@@ -41,8 +42,8 @@ function codexDeps(emitted: JsonRecord[], codex: ReturnType<typeof createFakeAgy
 }
 
 /** Codex's app-server, starting one command that runs until the test ends it. */
-function fakeCodexRunningCommand(): ReturnType<typeof createFakeAgy> {
-  return createFakeAgy((method, _params, self) => {
+function fakeCodexRunningCommand(): ReturnType<typeof createFakeCodex> {
+  return createFakeCodex((method, _params, self) => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
     }

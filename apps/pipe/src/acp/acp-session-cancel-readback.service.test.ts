@@ -68,7 +68,6 @@ test("detaches hung agy when cancelling held prompt times out and auto-revives f
       watch: (options: { readonly agySessionId: string; onStep(step: WakeupTranscriptStep): void }) => {
         emitStep = options.onStep;
         return {
-          pause: (): void => undefined,
           resumeFromEnd: (): Promise<void> => Promise.resolve(),
           stop: (): void => undefined,
         };

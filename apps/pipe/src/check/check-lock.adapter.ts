@@ -1,0 +1,147 @@
+import {
+  folderNamesSync,
+  putFileOnceSync,
+  readTextSync,
+  removeFolderSync,
+} from "../adapters/host-files/check-files.adapter.ts";
+
+/*
+ * One run of a check at a time per root. The lock is a file put in place only if none is there, already holding its
+ * holder's pid and a token of its own, so no lock is ever seen without its holder. A lock whose holder died is taken
+ * over by exactly one run: a taker first puts a marker named for that lock's token, which only one can put, and only
+ * then removes the dead lock and puts its own. A marker is a lock on the takeover, so a marker whose taker died part
+ * way is taken over the same way, and no run is refused for good by a run that is gone. A token is never reused, so a
+ * slow taker of an old lock finds the lock changed and refuses. A lock that holds no holder (one an older build was
+ * writing when it died) is taken over as one whose holder died. Each draft a lock or marker is written in is named
+ * for its writer's pid, so a draft left by a writer that died before linking it is removed by the next run.
+ */
+
+interface LockHolder {
+  readonly pid: number;
+  readonly token: string;
+}
+
+/** The token a lock that holds no holder is taken over by. */
+const NO_HOLDER = "no-holder";
+const DRAFT_SUFFIX = ".draft";
+
+/** The lock's place for one check under the root. */
+function lockFileOf(root: string, harness: string): string {
+  return `${root}/agent-checks/${harness}.lock`;
+}
+
+/** Who holds the lock at `path`: undefined when there is none, and no live pid when it names none. */
+function holderOf(path: string): LockHolder | undefined {
+  const text = readTextSync(path);
+  if (text === undefined) {
+    return undefined;
+  }
+  const [pid, token] = text.trim().split(" ");
+  const holder = Number(pid);
+  if (!(Number.isSafeInteger(holder) && holder > 0)) {
+    return { pid: 0, token: NO_HOLDER };
+  }
+  return { pid: holder, token: token ?? String(holder) };
+}
+
+function isRunning(pid: number): boolean {
+  if (pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error: unknown) {
+    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
+  }
+}
+
+/** Writes under a draft named `<path>.<pid>.<token>.draft`, so a later run can tell whether its writer still runs. */
+function putLock(path: string, me: LockHolder): boolean {
+  return putFileOnceSync(path, {
+    text: `${String(me.pid)} ${me.token}`,
+    writer: `${String(me.pid)}.${me.token}`,
+  });
+}
+
+/** The pid a draft of the lock at `path` is named for, or undefined when `name` is no such draft. */
+function draftPidOf(path: string, name: string): number | undefined {
+  const lockName = path.slice(path.lastIndexOf("/") + 1);
+  if (!(name.startsWith(`${lockName}.`) && name.endsWith(DRAFT_SUFFIX))) {
+    return undefined;
+  }
+  const pid = Number(name.slice(0, -DRAFT_SUFFIX.length).split(".").at(-2));
+  if (!(Number.isSafeInteger(pid) && pid > 0)) {
+    return undefined;
+  }
+  return pid;
+}
+
+/** Removes the drafts of the lock at `path`, and of its markers, whose writer died before linking them in place. */
+function removeDeadDrafts(path: string): void {
+  const folder = path.slice(0, path.lastIndexOf("/"));
+  for (const name of folderNamesSync(folder) ?? []) {
+    const pid = draftPidOf(path, name);
+    if (pid !== undefined && !isRunning(pid)) {
+      removeFolderSync(`${folder}/${name}`);
+    }
+  }
+}
+
+/**
+ * Puts `me`'s lock at `path`: at once when none is there, or by taking over one whose holder died. False when a live
+ * holder has it, or another run is taking it over.
+ */
+function claim(path: string, me: LockHolder): boolean {
+  if (putLock(path, me)) {
+    return true;
+  }
+  const held = holderOf(path);
+  if (held === undefined) {
+    return putLock(path, me);
+  }
+  if (isRunning(held.pid)) {
+    return false;
+  }
+  const marker = `${path}.taking-${held.token}`;
+  if (!claim(marker, me)) {
+    return false;
+  }
+  try {
+    if (holderOf(path)?.token === held.token) {
+      removeFolderSync(path);
+    }
+    return putLock(path, me);
+  } finally {
+    removeFolderSync(marker);
+  }
+}
+
+/** Takes the check's lock for `me`, or says which run holds it. */
+function takeLock(
+  root: string,
+  input: { readonly harness: string; readonly me: LockHolder },
+): string | undefined {
+  const path = lockFileOf(root, input.harness);
+  removeDeadDrafts(path);
+  if (claim(path, input.me)) {
+    return undefined;
+  }
+  const busy = `a check of ${input.harness} is already running`;
+  const held = holderOf(path);
+  if (held !== undefined && isRunning(held.pid)) {
+    return `${busy} (pid ${String(held.pid)})`;
+  }
+  return `${busy}, or another run is taking over a lock its holder left`;
+}
+
+/** Gives the lock back, only when `me` still holds it. */
+function releaseLock(root: string, input: { readonly harness: string; readonly me: LockHolder }): void {
+  const path = lockFileOf(root, input.harness);
+  if (holderOf(path)?.token === input.me.token) {
+    removeFolderSync(path);
+  }
+}
+
+export type { LockHolder };
+export { releaseLock, takeLock };

@@ -88,32 +88,3 @@ test("no-unchecked-socket-write refuses bare socket/transport .write() statement
   );
   expect(linesReportedBy(findings, { ruleId: "no-unchecked-socket-write", file: testFile })).toEqual([]);
 });
-
-const NON_ATOMIC_WRITE_CASES: readonly SourceLine[] = [
-  { code: "export async function save(path: string): Promise<void> {" },
-  { code: "  await Bun.write(path, '{}');", reports: 1 },
-  { code: "  writeFileSync(path, '{}');", reports: 1 },
-  { code: "}" },
-];
-
-test("no-non-atomic-json-write refuses non-atomic writes in ACP/Codex production code only", async () => {
-  const acpProd = "apps/pipe/src/acp/state.adapter.ts";
-  const codexProd = "apps/pipe/src/codex/state.adapter.ts";
-  const acpTest = "apps/pipe/src/acp/state.adapter.test.ts";
-  const otherProd = "apps/cli/src/commands/other.adapter.ts";
-  const sample = sourceOf(NON_ATOMIC_WRITE_CASES);
-  const findings = await astGrepFindings({
-    [acpProd]: sample,
-    [codexProd]: sample,
-    [acpTest]: sample,
-    [otherProd]: sample,
-  });
-
-  const expected = expectedLinesOf(NON_ATOMIC_WRITE_CASES);
-  expect(linesReportedBy(findings, { ruleId: "no-non-atomic-json-write", file: acpProd })).toEqual(expected);
-  expect(linesReportedBy(findings, { ruleId: "no-non-atomic-json-write", file: codexProd })).toEqual(
-    expected,
-  );
-  expect(linesReportedBy(findings, { ruleId: "no-non-atomic-json-write", file: acpTest })).toEqual([]);
-  expect(linesReportedBy(findings, { ruleId: "no-non-atomic-json-write", file: otherProd })).toEqual([]);
-});

@@ -1,0 +1,115 @@
+/*
+ * What `seatd-pipe --check` knows about one agent, read from the agent's harness profile data
+ * (`check-defaults.json`, overridden field by field by `harness-profiles.json`). Everything about the agent is here:
+ * how Desktop launches the translator for it, what it is asked, where it says it read a message, and the bounds the
+ * person's questions are held to. The questions themselves, and Desktop's side of the wire, are seatd's
+ * (`check-scenarios.policy.ts`).
+ */
+
+/** A record is one the rule names when every `match` path holds that exact string; `textField` is where its text is. */
+interface RecordRule {
+  readonly match: Readonly<Record<string, string>>;
+  readonly textField: string | undefined;
+}
+
+/** Which agent command a mid-turn message waits for before it is sent: the first one, or the background one. */
+type Anchor = "firstCommand" | "background";
+
+/** One scenario's agent-facing words: the prompt, the reply word that ends it, and, mid-turn, when to send. */
+interface ScenarioWords {
+  readonly prompt: string;
+  readonly reply: string;
+  readonly anchor: Anchor | undefined;
+  readonly delayMs: number;
+  /** For Send now: how long the check holds after the steered message before it sends the later one. */
+  readonly holdMs: number;
+}
+
+/** A message the check sends in more than one scenario: its text, with `{marker}`, and the word it asks back. */
+interface CheckMessage {
+  readonly text: string;
+  readonly reply: string;
+}
+
+interface CheckTimes {
+  /** How long the agent may take to start and open its conversation. */
+  readonly startMs: number;
+  /** How long one scenario may run before it is stopped and reported. */
+  readonly scenarioMs: number;
+  /** How long nothing must move before the next scenario starts. */
+  readonly quietMs: number;
+  /** How long a turn the check stopped, as Desktop stops one, may take to end. */
+  readonly stopMs: number;
+  /** How long the agent's own delete of the run's conversation may take. */
+  readonly forgetMs: number;
+  /**
+   * How close two things the agent did count as one moment. Its transcript is written in batches, at the step's
+   * boundary, so a message it read there is seen up to this long after a step it started at that same boundary.
+   */
+  readonly sameMomentMs: number;
+}
+
+/** The person's "promptly", per measure, in milliseconds. */
+interface CheckBounds {
+  /** From the agent's reply to Desktop's result. */
+  readonly turnEndMs: number;
+  /** From Desktop sending a message to the translator giving it to the agent. */
+  readonly givenMs: number;
+  /** After a turn, from Desktop sending a message to the agent recording that it read it. */
+  readonly readMs: number;
+  /**
+   * Mid-turn, from the end of the step the agent was in when the message reached it (or from its arrival, when the
+   * agent was in none) to the agent recording that it read it. The agent's own step length is never judged.
+   */
+  readonly afterStepMs: number;
+  /** From Desktop's control request to its answer. */
+  readonly answerMs: number;
+}
+
+/** The scenario names the check plays, in the order it plays them. */
+type ScenarioName =
+  | "replyEndsTurn"
+  | "parallelCommands"
+  | "midTurnForeground"
+  | "midTurnBackground"
+  | "midTurnWaiting"
+  | "sendNow";
+
+interface AgentCheck {
+  /** The harness id this check belongs to, as the harness map names it. */
+  readonly harness: string;
+  /** The agent's executable name, as the translator finds it on PATH. */
+  readonly agent: string;
+  readonly isOnInstall: boolean;
+  readonly isOnAgentChange: boolean;
+  /** The arguments the translator is started with: the harness's own (`--acp`), then Desktop's. */
+  readonly launch: readonly string[];
+  /** The agent's transcript of a conversation, `~/`-relative or absolute, with `{session}`. */
+  readonly transcript: string;
+  /**
+   * The agent's own command that deletes one conversation, as arguments after the agent's name, with `{session}` as
+   * one whole argument; a run that is not kept asks it for the conversation it created. Empty when the agent has none,
+   * and then a run deletes nothing of the agent's.
+   */
+  readonly forget: readonly string[];
+  readonly read: RecordRule;
+  readonly commandStarted: RecordRule;
+  readonly backgroundCommand: string;
+  readonly backgroundMs: number;
+  readonly times: CheckTimes;
+  readonly bounds: CheckBounds;
+  readonly next: CheckMessage;
+  readonly steer: CheckMessage;
+  readonly scenarios: Readonly<Record<ScenarioName, ScenarioWords>>;
+}
+
+export type {
+  AgentCheck,
+  Anchor,
+  CheckBounds,
+  CheckMessage,
+  CheckTimes,
+  RecordRule,
+  ScenarioName,
+  ScenarioWords,
+};

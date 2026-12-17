@@ -1,12 +1,13 @@
-import { chmodSync, closeSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { replacePrivateFile } from "@seatd/host/files/private-file";
 import type { IdSource } from "#kernel/id-source.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 
 /*
- * `holder.token` (doc 20 section 3), written at each start as `host.token` is: to a sibling only this call can have
- * made, at 0600 from the instant it exists, then renamed over the real file. A reader never sees an empty or partial
- * token, or one anyone else may read. `Bun.write` takes no mode, so this is the `node:fs` exception of
- * 11-bun-native-policy.md, as the feature daemon's token files are.
+ * `holder.token` (doc 20 section 3), written at each start as `host.token` is, through the one whole-file write every
+ * app uses (`@seatd/host/files/private-file`): to a sibling only this call can have made, at 0600 whatever the umask,
+ * synced, then renamed over the real file and the folder synced. A reader never sees an empty or partial token, or
+ * one anyone else may read, a power cut included.
  */
 
 const OWNER_ONLY_FILE_MODE = 0o600;
@@ -23,26 +24,6 @@ function _describe(error: unknown): string {
   return error.message;
 }
 
-/** Writes the token into the sibling this call made, closes it, and makes sure its owner may read it. */
-function _fillSibling(sibling: string, descriptor: number, token: string): void {
-  try {
-    writeFileSync(descriptor, token, "utf8");
-  } finally {
-    closeSync(descriptor);
-  }
-  // A restrictive umask can only remove bits, but a token its owner cannot read is no token.
-  chmodSync(sibling, OWNER_ONLY_FILE_MODE);
-}
-
-function _removeSibling(sibling: string): string | undefined {
-  try {
-    rmSync(sibling, { force: true });
-    return undefined;
-  } catch (error: unknown) {
-    return _describe(error);
-  }
-}
-
 /** Why the token was not written, and at which file. */
 export interface TokenWriteFailure {
   readonly path: string;
@@ -54,29 +35,31 @@ export interface TokenWrite {
   readonly path: string;
   readonly token: string;
   readonly ids: IdSource;
+  /** Told once when the token is in place but its folder could not be synced. */
+  readonly logger: Logger;
 }
 
 /** Writes the token file whole, or leaves the one that was there. */
 export function writeHolderToken(write: TokenWrite): Result<void, TokenWriteFailure> {
-  const sibling = `${write.path}.tmp-${write.ids.token(SIBLING_NAME_BYTES)}`;
-  let descriptor: number;
-  try {
-    // "wx" is O_CREAT|O_EXCL: it never truncates a file that was there, and the file is 0600 from the instant it
-    // exists. Only once it opens is the sibling this call's to remove.
-    descriptor = openSync(sibling, "wx", OWNER_ONLY_FILE_MODE);
-  } catch (error) {
-    return err({ path: write.path, reason: _describe(error) });
-  }
-  try {
-    _fillSibling(sibling, descriptor, write.token);
-    renameSync(sibling, write.path);
-    return ok();
-  } catch (error) {
-    const reason = _describe(error);
-    const cleanupFailure = _removeSibling(sibling);
-    if (cleanupFailure !== undefined) {
-      return err({ path: write.path, reason: `${reason}; temp sibling cleanup failed: ${cleanupFailure}` });
+  const replaced = replacePrivateFile(write.path, new TextEncoder().encode(write.token), {
+    mode: OWNER_ONLY_FILE_MODE,
+    unique: write.ids.token(SIBLING_NAME_BYTES),
+  });
+  if (replaced.ok) {
+    if (replaced.value.folderSync === "unconfirmed") {
+      write.logger.warn("the holder token is written, but its folder could not be synced", {
+        path: write.path,
+        reason: _describe(replaced.value.cause),
+      });
     }
-    return err({ path: write.path, reason });
+    return ok();
   }
+  const reason = _describe(replaced.error.cause);
+  if (replaced.error.leftover !== undefined) {
+    return err({
+      path: write.path,
+      reason: `${reason}; temp sibling cleanup failed: ${replaced.error.leftover}`,
+    });
+  }
+  return err({ path: write.path, reason });
 }

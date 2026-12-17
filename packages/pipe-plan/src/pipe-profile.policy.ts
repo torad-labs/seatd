@@ -21,7 +21,17 @@ import {
 
 const PIPE_MODEL_SWITCH_KEYS: readonly string[] = ["prefix", "translator", "translatorArgs", "standInFlag"];
 const PIPE_HARNESS_MAP_KEYS: readonly string[] = ["file", "program", "families", "harnesses"];
-const PIPE_HARNESS_KEYS: readonly string[] = ["prefixes", "translator", "translatorArgs", "standInFlag"];
+/**
+ * `check` is the harness's agent check (`seatd-pipe --check`, apps/pipe/src/check): `seatd-pipe` reads it from the
+ * profiles file itself, so the daemon knows the key and takes nothing from it.
+ */
+const PIPE_HARNESS_KEYS: readonly string[] = [
+  "prefixes",
+  "translator",
+  "translatorArgs",
+  "standInFlag",
+  "check",
+];
 /*
  * `pipeModelSwitch` (32-pipe-seats.md section 2.1): how a pipe seat's launcher swaps the program under the seat when
  * Claude Desktop switches to or from a model another program serves. It is profile data, so a new provider's models

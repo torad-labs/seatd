@@ -58,6 +58,7 @@ export function readCaptureResult(result: JsonValue): ParseResult<CaptureResult>
 
 export const CAPTURE_VERB: VerbSpec<CaptureArguments, CaptureResult> = {
   access: { callers: "everyone", attach: "never", web: "watch" },
+  waits: false,
   targetArgument: "seat",
   capability: CAPTURE_CAPABILITY,
   addedCapabilities: [{ capability: CAPTURE_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],

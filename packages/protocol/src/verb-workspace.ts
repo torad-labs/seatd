@@ -182,6 +182,7 @@ const common = {
 const WORKSPACE_LIST_VERB: VerbSpec<NoArguments, WorkspaceListResult> = {
   ...common,
   access: { callers: "everyone", attach: "never", web: "watch" },
+  waits: false,
   addedCapabilities: [{ capability: WORKSPACE_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
   parseArguments: parseNothing,
   readResult: readWorkspaceListResult,
@@ -189,24 +190,28 @@ const WORKSPACE_LIST_VERB: VerbSpec<NoArguments, WorkspaceListResult> = {
 const WORKSPACE_GET_VERB: VerbSpec<WorkspaceGetArguments, WorkspaceResult> = {
   ...common,
   access: { callers: "everyone", attach: "never", web: "watch" },
+  waits: false,
   parseArguments: parseWorkspaceGet,
   readResult: readWorkspaceResult,
 };
 const WORKSPACE_CREATE_VERB: VerbSpec<WorkspaceCreateArguments, WorkspaceResult> = {
   ...common,
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   parseArguments: parseWorkspaceCreate,
   readResult: readWorkspaceResult,
 };
 const WORKSPACE_EDIT_VERB: VerbSpec<WorkspaceEditArguments, WorkspaceResult> = {
   ...common,
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   parseArguments: parseWorkspaceEdit,
   readResult: readWorkspaceResult,
 };
 const WORKSPACE_DELETE_VERB: VerbSpec<WorkspaceDeleteArguments, WorkspaceDeleteResult> = {
   ...common,
   access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   parseArguments: parseWorkspaceDelete,
   readResult: readWorkspaceDeleteResult,
 };

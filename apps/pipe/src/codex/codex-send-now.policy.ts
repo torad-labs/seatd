@@ -22,17 +22,19 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
  * - `behind-requests`: requests wait ahead of it (`initialize`, a rename, a change waiting for `initialize`), and every
  *   message ahead of it waits behind the last of them: it never goes ahead of a request the person made before writing
  *   it, and moved up to that request it is the next message Codex is given;
- * - `behind-request-and-message`: a message waits ahead of a request that waits ahead of it, so moved up to that
- *   request it still comes after that message;
+ * - `behind-request-and-message`: a message waits ahead of a request that waits ahead of it, so even moved up to that
+ *   request it would still come after that message;
  * - `unknown`: this session does not hold it: Codex has had it, Desktop withdrew it, or it was never sent here.
  * Decisions, and Desktop's answer to each:
  * - `next`: it becomes the next message Codex is given, and nothing runs to be stopped: `applied`;
- * - `next-stop-running`: it becomes next, and the running turn is stopped for it (`turn/interrupt`): `applied`;
- * - `next-stop-when-started`: it becomes next, and the message being given to Codex is stopped as soon as its own turn
- *   starts, never its silent handoff, so that message ends cancelled and stays in Codex's thread: `applied`;
- * - `as-far-as-order-allows`: it goes ahead of the messages between it and the request before it, and nothing is
- *   stopped, since another message would be given to Codex first: `too_late`;
- * - `too-late`: nothing changes: `too_late`.
+ * - `next-stop-running`: it becomes next, and the running turn is stopped for it (`turn/interrupt`), at once once Codex
+ *   has said `turn/started` for the turn, else as soon as it does (`codex-interrupt.service.ts`): `applied`;
+ * - `next-stop-when-started`: it becomes next, and the message being given to Codex is stopped as soon as Codex starts
+ *   its own turn, never its silent handoff, so that message ends cancelled and stays in Codex's thread: `applied`.
+ *   Until the stop is sent it stays owed by the message sent now, and withdrawing that message takes it back
+ *   (`codex-stop.policy.ts`);
+ * - `too-late`: nothing changes, the message keeps its place and nothing is stopped: `too_late`. A message that cannot
+ *   be the next one Codex is given is not moved part of the way either, so what Desktop is told is what happened.
  * Desktop takes `applied` as done and `too_late` as final; any other answer makes it withdraw and send the message
  * again on its own (Claude Desktop's `sendSteeredNow`: `c!=="too_late"&&r(!0)`), so these are the only two given.
  * Pairs no sequence can reach (a message `running` while nothing is given to Codex; a message waiting while nothing
@@ -60,12 +62,7 @@ const POSITIONS = [
 
 type SendNowPhase = (typeof PHASES)[number];
 type SendNowPosition = (typeof POSITIONS)[number];
-type SendNowDecision =
-  | "next"
-  | "next-stop-running"
-  | "next-stop-when-started"
-  | "as-far-as-order-allows"
-  | "too-late";
+type SendNowDecision = "next" | "next-stop-running" | "next-stop-when-started" | "too-late";
 type Pair = `${SendNowPhase}:${SendNowPosition}`;
 
 const DECISIONS = readerOf<Pair, SendNowDecision>(
@@ -74,49 +71,49 @@ const DECISIONS = readerOf<Pair, SendNowDecision>(
     ["not-initialized:next", "next"],
     ["not-initialized:behind-messages", "next"],
     ["not-initialized:behind-requests", "next"],
-    ["not-initialized:behind-request-and-message", "as-far-as-order-allows"],
+    ["not-initialized:behind-request-and-message", "too-late"],
     ["not-initialized:unknown", "too-late"],
 
     ["codex-starting:running", "too-late"],
     ["codex-starting:next", "next-stop-when-started"],
     ["codex-starting:behind-messages", "next-stop-when-started"],
     ["codex-starting:behind-requests", "next-stop-when-started"],
-    ["codex-starting:behind-request-and-message", "as-far-as-order-allows"],
+    ["codex-starting:behind-request-and-message", "too-late"],
     ["codex-starting:unknown", "too-late"],
 
     ["handoff-running:running", "too-late"],
     ["handoff-running:next", "next-stop-when-started"],
     ["handoff-running:behind-messages", "next-stop-when-started"],
     ["handoff-running:behind-requests", "next-stop-when-started"],
-    ["handoff-running:behind-request-and-message", "as-far-as-order-allows"],
+    ["handoff-running:behind-request-and-message", "too-late"],
     ["handoff-running:unknown", "too-late"],
 
     ["before-turn:running", "too-late"],
     ["before-turn:next", "next-stop-when-started"],
     ["before-turn:behind-messages", "next-stop-when-started"],
     ["before-turn:behind-requests", "next-stop-when-started"],
-    ["before-turn:behind-request-and-message", "as-far-as-order-allows"],
+    ["before-turn:behind-request-and-message", "too-late"],
     ["before-turn:unknown", "too-late"],
 
     ["user-turn-running:running", "too-late"],
     ["user-turn-running:next", "next-stop-running"],
     ["user-turn-running:behind-messages", "next-stop-running"],
     ["user-turn-running:behind-requests", "next-stop-running"],
-    ["user-turn-running:behind-request-and-message", "as-far-as-order-allows"],
+    ["user-turn-running:behind-request-and-message", "too-late"],
     ["user-turn-running:unknown", "too-late"],
 
     ["after-turn:running", "too-late"],
     ["after-turn:next", "next"],
     ["after-turn:behind-messages", "next"],
     ["after-turn:behind-requests", "next"],
-    ["after-turn:behind-request-and-message", "as-far-as-order-allows"],
+    ["after-turn:behind-request-and-message", "too-late"],
     ["after-turn:unknown", "too-late"],
 
     ["idle-with-queue:running", "too-late"],
     ["idle-with-queue:next", "next"],
     ["idle-with-queue:behind-messages", "next"],
     ["idle-with-queue:behind-requests", "next"],
-    ["idle-with-queue:behind-request-and-message", "as-far-as-order-allows"],
+    ["idle-with-queue:behind-request-and-message", "too-late"],
     ["idle-with-queue:unknown", "too-late"],
 
     ["idle-empty:running", "too-late"],
