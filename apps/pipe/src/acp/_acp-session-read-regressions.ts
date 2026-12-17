@@ -48,6 +48,77 @@ const READ_REGRESSIONS: readonly Regression[] = [
       { kind: "read", isCut: true },
     ],
   },
+  {
+    name: "two messages an exiting agy held unread are given again with the turn's message to the agy resuming it",
+    ops: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "end_turn" },
+    ],
+  },
 ];
 
-export { READ_REGRESSIONS };
+/*
+ * Messages `agy` was stopped holding unread: given again as one prompt, the first opening the turn, each shown once at
+ * `agy`'s read. A Stop's turn ends as a success saying cancelled, which an exception excuses (#90), so these hold every
+ * invariant no exception excuses.
+ */
+const HELD_REGRESSIONS: readonly Regression[] = [
+  {
+    name: "two messages agy was stopped holding unread are given again as one prompt, each acted on and shown once",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "end_turn" },
+    ],
+  },
+  {
+    name: "three messages agy was stopped holding unread are given again as one prompt, each acted on and shown once",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "end_turn" },
+    ],
+  },
+  {
+    name: "two messages agy was stopped holding are given again as one prompt, and stopped again before agy reads it",
+    ops: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "interrupt" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "end_turn" },
+    ],
+  },
+];
+
+export { HELD_REGRESSIONS, READ_REGRESSIONS };

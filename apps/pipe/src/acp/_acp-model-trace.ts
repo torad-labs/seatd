@@ -27,12 +27,16 @@ type TraceEvent =
   | { readonly kind: "ops_end" }
   /** A line the translator wrote Desktop. */
   | { readonly kind: "frame"; readonly line: JsonRecord }
-  /** Launch `launch` of `agy` was given prompt number `prompt`, carrying Desktop's message `message`, if any. */
+  /**
+   * Launch `launch` of `agy` was given prompt number `prompt`, carrying Desktop's message `message`, if any, and after
+   * it the messages `joined`, when the one prompt gives several.
+   */
   | {
       readonly kind: "prompt";
       readonly launch: number;
       readonly prompt: number;
       readonly message: string | undefined;
+      readonly joined?: readonly string[] | undefined;
     }
   | { readonly kind: "prompt_end"; readonly prompt: number; readonly ending: PromptEnding }
   /** `agy`'s transcript shows it read prompt number `prompt`, in a step it cut short (`isCut`) or whole. */
@@ -93,10 +97,26 @@ function messageText(uuid: string): string {
 
 const MESSAGE_TEXT = /^message (?<uuid>user-\d+)$/v;
 
-/** The Desktop message a `session/prompt` carries: its last block is the message's own text. */
-function messageOfPrompt(params: JsonRecord): string | undefined {
-  const last = arrayField(params, "prompt").filter(isJsonRecord).at(-1);
-  return MESSAGE_TEXT.exec(stringField(last, "text") ?? "")?.groups?.uuid;
+/**
+ * The Desktop messages a `session/prompt` carries, in order: each is a block of the message's own text, after any the
+ * translator puts first.
+ */
+function messagesOfPrompt(params: JsonRecord): readonly string[] {
+  return arrayField(params, "prompt")
+    .filter(isJsonRecord)
+    .flatMap((block) => MESSAGE_TEXT.exec(stringField(block, "text") ?? "")?.groups?.uuid ?? []);
+}
+
+/** A `prompt` event's message and the messages joined to it in the one prompt. */
+function promptMessagesOf(params: JsonRecord): {
+  readonly message: string | undefined;
+  readonly joined?: string[];
+} {
+  const [message, ...joined] = messagesOfPrompt(params);
+  if (joined.length === 0) {
+    return { message };
+  }
+  return { message, joined };
 }
 
 function framesOf(trace: Trace): readonly JsonRecord[] {
@@ -213,8 +233,8 @@ export {
   frameKeyOf,
   framesOf,
   isAgentWorkFrame,
-  messageOfPrompt,
   messageText,
+  promptMessagesOf,
   resultOf,
   typeOf,
   withdrawnOf,

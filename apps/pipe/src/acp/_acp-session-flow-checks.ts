@@ -6,6 +6,7 @@ import {
   type FlowState,
   isAccounted,
   isResendable,
+  noteLetGo,
   onPromptEnd,
   onRead,
 } from "./_acp-session-flow-delivery.ts";
@@ -60,6 +61,23 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
     });
     return;
   }
+  state.launchOf.set(event.prompt, event.launch);
+  if (state.gone.has(event.launch)) {
+    state.lost.add(event.prompt);
+  }
+  if (state.open === undefined) {
+    state.open = { opener: message, prompts: [], closed: undefined, hasShownWork: false };
+    state.turns.push(state.open);
+  }
+  for (const carried of [message, ...(event.joined ?? [])]) {
+    onGiven(state, { message: carried, prompt: event.prompt });
+  }
+}
+
+/** `agy` was given `message` in prompt number `prompt`, alone or with others. */
+function onGiven(state: FlowState, given: { readonly message: string; readonly prompt: number }): void {
+  const { message, prompt } = given;
+  state.letGo.delete(message);
   if (state.withdrawn.has(message)) {
     state.found.push({
       invariant: "a withdrawn message never reaches agy",
@@ -75,17 +93,12 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
   } else {
     checkResend(state, message, last);
   }
-  state.prompts.set(message, [...earlier, event.prompt]);
-  state.launchOf.set(event.prompt, event.launch);
-  if (state.gone.has(event.launch)) {
-    state.lost.add(event.prompt);
+  state.prompts.set(message, [...earlier, prompt]);
+  const { open } = state;
+  if (open !== undefined) {
+    open.prompts.push({ prompt, message });
+    state.turnOfPrompt.set(prompt, open);
   }
-  if (state.open === undefined) {
-    state.open = { opener: message, prompts: [], closed: undefined, hasShownWork: false };
-    state.turns.push(state.open);
-  }
-  state.open.prompts.push({ prompt: event.prompt, message });
-  state.turnOfPrompt.set(event.prompt, state.open);
 }
 
 /** A turn's result was written while `agy` still held some of the turn's prompts. */
@@ -191,6 +204,7 @@ function onEvent(state: FlowState, event: TraceEvent): void {
   } else if (event.kind === "frame") {
     onFrame(state, event.line);
   }
+  noteLetGo(state);
 }
 
 function endViolations(state: FlowState): readonly Violation[] {
@@ -211,6 +225,13 @@ function endViolations(state: FlowState): readonly Violation[] {
     });
   }
   found.push(...state.stops.endViolations((message) => isAccounted(state, message)));
+  for (const message of [...state.letGo].filter((held) => !told.has(held))) {
+    found.push({
+      invariant: "a message agy let go of unread is given to agy again",
+      subject: "a message agy held only as the copy it kept, which it reads and does not act on",
+      about: message,
+    });
+  }
   const unsettled = state.sent.filter((sent) => !(isAccounted(state, sent) || state.stops.owed.has(sent)));
   for (const message of unsettled) {
     found.push({
@@ -235,7 +256,9 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     turns: [],
     turnOfPrompt: new Map(),
     lostAfterWork: new Set(),
+    letGo: new Set(),
     read: new Set(),
+    readPrompts: new Set(),
     readLater: new Set(),
     launchOf: new Map(),
     exited: new Set(),

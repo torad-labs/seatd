@@ -28,8 +28,12 @@ interface FlowState {
   readonly turnOfPrompt: Map<number, Turn>;
   /** Prompts `agy` was lost holding after their turn's work had reached Desktop. */
   readonly lostAfterWork: Set<number>;
+  /** Steered messages `agy` let go of unread, at a Stop or an exit, and not given to it since (`noteLetGo`). */
+  readonly letGo: Set<string>;
   /** Messages `agy` read: its transcript showed it, or it finished a turn after it took it. */
   readonly read: Set<string>;
+  /** The prompts whose read `agy`'s transcript showed, or that it held when it finished a turn. */
+  readonly readPrompts: Set<number>;
   /** Messages a later `agy` on the conversation read, from the copy the one before it kept unread. */
   readonly readLater: Set<string>;
   /** The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each was stopped in. */
@@ -65,23 +69,83 @@ function checkFirstDelivery(state: FlowState, message: string): void {
 }
 
 /**
- * `agy` answered `earlier` as a newer prompt came, holding its message unread, and was then lost or stopped (the
- * translator's `session/cancel`, or `agy`'s own `cancelled`): it let go of the message, which is given again as the
- * next turn.
+ * `agy` answered `earlier` as a newer prompt came, and was then lost or stopped (the translator's `session/cancel`, or
+ * `agy`'s own `cancelled`): it let go of what it had not read, whose copy it keeps and does not act on (agy 1.5.32).
  */
-function isLetGoUnread(state: FlowState, message: string, earlier: number): boolean {
+function isDropped(state: FlowState, earlier: number): boolean {
   const launch = state.launchOf.get(earlier) ?? -1;
   const isStoppedAfter =
     (state.stoppedUpTo.get(launch) ?? -1) >= earlier ||
     [...state.endings].some(
       ([later, end]) => later >= earlier && end === "cancelled" && state.launchOf.get(later) === launch,
     );
-  return !state.read.has(message) && (state.exited.has(launch) || isStoppedAfter);
+  return state.exited.has(launch) || isStoppedAfter;
+}
+
+/**
+ * `agy` let go of `message` unread in `earlier`, its last prompt, or that prompt's turn ended, failed, with it unread:
+ * it is given again as the next turn. A read of a copy `agy` kept from before is not acted on, so only that prompt's
+ * read, or `agy` finishing with it, takes a message given again.
+ */
+function isLetGoUnread(state: FlowState, message: string, earlier: number): boolean {
+  const isGivenBefore = (state.prompts.get(message) ?? []).some((given) => given < earlier);
+  // Given before, only this prompt's read takes it; given once, any read of it does.
+  const isRead =
+    (isGivenBefore && state.readPrompts.has(earlier)) || (!isGivenBefore && state.read.has(message));
+  const isTurnOver = state.turnOfPrompt.get(earlier)?.closed !== undefined;
+  return !isRead && (isDropped(state, earlier) || isTurnOver);
+}
+
+/**
+ * Notes each steered message whose last prompt `agy` let go of unread, once `agy` holds no prompt open: a steered prompt
+ * is answered as the next comes, and `agy` finishing the newest, Stop or not, has read it. `agy` reads the copy it kept
+ * with its next prompt and does not act on it (agy 1.5.32: of two kept at a Stop, it ran only the one given again), so
+ * the message is owed to `agy` again.
+ */
+function noteLetGo(state: FlowState): void {
+  if (![...state.launchOf.keys()].every((prompt) => state.endings.has(prompt))) {
+    return;
+  }
+  for (const [message, prompts] of state.prompts) {
+    const last = prompts.at(-1) ?? -1;
+    // One whose prompt `agy` refused goes back as a refused steer does (`retireRefusedSteer`), by rules of its own.
+    const isTaken = state.endings.get(last) !== "refused";
+    const isSteer = state.turnOfPrompt.get(last)?.opener !== message;
+    if (isTaken && isSteer && !state.read.has(message) && isDropped(state, last)) {
+      state.letGo.add(message);
+    }
+  }
+  closeGivenBack(state);
+}
+
+/**
+ * The open turn's message was given again after `agy` let go of it unread, and `agy` let go of it unread once more: it
+ * goes back to the queue, still handed over, and the turn ends with no result (`settleSteersAtTurnEnd`).
+ */
+function closeGivenBack(state: FlowState): void {
+  const { open } = state;
+  const prompts = state.prompts.get(open?.opener ?? "") ?? [];
+  const last = prompts.at(-1);
+  const isGivenAgain = prompts.some(
+    (given) => state.turnOfPrompt.get(given) !== open && state.endings.get(given) !== "refused",
+  );
+  const isUnread = open !== undefined && !state.read.has(open.opener);
+  if (open !== undefined && last !== undefined && isGivenAgain && isUnread && isDropped(state, last)) {
+    state.open = undefined;
+    state.stops.givenBack(open.opener);
+  }
 }
 
 function checkResend(state: FlowState, message: string, earlier: number): void {
   const ending = state.endings.get(earlier);
-  const isUnreadSteer = !state.read.has(message) && state.turnOfPrompt.get(earlier)?.opener !== message;
+  // Steered into the turn and unread, or given again as its turn after `agy` let go of it and that prompt unread (a
+  // copy `agy` kept, read, is not acted on): the turn's work was not its.
+  const isGivenAgain = (state.prompts.get(message) ?? []).some(
+    (given) => given < earlier && state.endings.get(given) !== "refused",
+  );
+  const isUnreadSteer =
+    (!state.read.has(message) && state.turnOfPrompt.get(earlier)?.opener !== message) ||
+    (isGivenAgain && !state.readPrompts.has(earlier));
   if (state.lostAfterWork.has(earlier) && !isUnreadSteer) {
     state.found.push({
       invariant:
@@ -133,18 +197,26 @@ function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kin
     if (held.length > 0) {
       state.read.add(message);
     }
+    for (const given of held) {
+      state.readPrompts.add(given);
+    }
   }
 }
 
-/** `agy`'s transcript shows a read; one by an `agy` after the one given the prompt is of the copy that one kept. */
+/**
+ * `agy`'s transcript shows a read, of every message its prompt gave; one by an `agy` after the one given the prompt is
+ * of the copy that one kept.
+ */
 function onRead(state: FlowState, event: Extract<TraceEvent, { readonly kind: "read" }>): void {
+  state.readPrompts.add(event.prompt);
   const turn = state.turnOfPrompt.get(event.prompt);
-  const message = turn?.prompts.find((given) => given.prompt === event.prompt)?.message ?? "";
-  if (!state.read.has(message) && state.launchOf.get(event.prompt) !== event.launch) {
-    state.readLater.add(message);
+  for (const { message } of turn?.prompts.filter((given) => given.prompt === event.prompt) ?? []) {
+    if (!state.read.has(message) && state.launchOf.get(event.prompt) !== event.launch) {
+      state.readLater.add(message);
+    }
+    state.read.add(message);
   }
-  state.read.add(message);
 }
 
 export type { FlowState };
-export { checkFirstDelivery, checkResend, isAccounted, isResendable, onPromptEnd, onRead };
+export { checkFirstDelivery, checkResend, isAccounted, isResendable, noteLetGo, onPromptEnd, onRead };

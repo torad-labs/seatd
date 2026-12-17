@@ -3,6 +3,7 @@ import type { Violation } from "./_acp-session-invariants.ts";
 import {
   createTurnStops,
   noteTurnStop,
+  settleGivenBack,
   turnStopEndViolations,
   turnStopPromptViolations,
 } from "./_acp-session-turn-stop-checks.ts";
@@ -63,6 +64,8 @@ interface StopLedger {
   promptViolations(message: string): readonly Violation[];
   /** At the end: each message owed a stopped answer that nothing settled (`isSettled`) and never got one. */
   endViolations(isSettled: (message: string) => boolean): readonly Violation[];
+  /** The turn `opener` opened ended with no result, its message given back to the queue (`settleGivenBack`). */
+  givenBack(opener: string): void;
 }
 
 /** The state `event` shows Desktop the session in (`session_state_changed`), if it shows one. */
@@ -172,6 +175,7 @@ function createStopLedger(): StopLedger {
       ...unansweredViolations([...owed].filter((message) => !(stopped.has(message) || isSettled(message)))),
       ...turnStopEndViolations(turns),
     ],
+    givenBack: (opener: string): void => settleGivenBack(turns, opener),
   };
 }
 

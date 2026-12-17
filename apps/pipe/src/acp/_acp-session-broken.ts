@@ -1,5 +1,5 @@
 import type { Trace } from "./_acp-model-trace.ts";
-import { answer, echo, result } from "./_acp-model-trace-lines.ts";
+import { answer, echo, result, stop } from "./_acp-model-trace-lines.ts";
 import { CONFIG_BROKEN } from "./_acp-session-config-broken.ts";
 import type { Invariant } from "./_acp-session-invariants.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -8,8 +8,8 @@ import { wireObject } from "./acp-json.policy.ts";
  * For the checker's own test (`acp-session-model-checks.service.test.ts`): the hand-built traces kept outside it, each
  * breaking one invariant and nothing else. The model picker's are in `_acp-session-config-broken.ts`; here too is a
  * message sent while a turn ran, with nothing holding it, that `agy` was given only after the turn's result, a
- * Send now answered `applied` whose message `agy` was given after one waiting before it, and a steered message shown
- * as taken in before `agy` read it.
+ * Send now answered `applied` whose message `agy` was given after one waiting before it, a steered message shown as
+ * taken in before `agy` read it, and one `agy` was stopped holding unread that was never given to it again.
  */
 
 const HELD_OUT: Trace = [
@@ -60,6 +60,20 @@ const ECHOED_UNREAD: Trace = [
   { kind: "settled", failure: undefined },
 ];
 
+/** `agy` keeps the copy of a message it was stopped holding unread, and reads it later without acting on it. */
+const LET_GO: Trace = [
+  { kind: "user", uuid: "user-1" },
+  { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+  { kind: "read", launch: 0, prompt: 1, isCut: false },
+  { kind: "user", uuid: "user-2" },
+  { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+  { kind: "prompt_end", prompt: 1, ending: "done" },
+  ...stop("d-2"),
+  { kind: "prompt_end", prompt: 2, ending: "cancelled" },
+  result("user-1", true),
+  { kind: "settled", failure: undefined },
+];
+
 const MORE_BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
   ...CONFIG_BROKEN,
   ["a person's message that can join the running turn is given to agy before that turn ends", HELD_OUT],
@@ -68,6 +82,7 @@ const MORE_BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
     "a person's steered message is echoed to Desktop only after agy's read of it, and before the turn's result",
     ECHOED_UNREAD,
   ],
+  ["a message agy let go of unread is given to agy again", LET_GO],
 ]);
 
 export { MORE_BROKEN };

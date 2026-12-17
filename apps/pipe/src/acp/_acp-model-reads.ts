@@ -64,6 +64,12 @@ function forgetUnread(reads: ModelReads, launch: number): void {
   reads.unread.splice(0, reads.unread.length, ...reads.unread.filter((taken) => taken.launch !== launch));
 }
 
+/** `agy` failed these prompts: it does not hold them. */
+function forgetPrompts(reads: ModelReads, failed: readonly { readonly prompt: number }[]): void {
+  const prompts = new Set(failed.map(({ prompt }) => prompt));
+  reads.unread.splice(0, reads.unread.length, ...reads.unread.filter((taken) => !prompts.has(taken.prompt)));
+}
+
 /** `agy` on `launch` reads the first prompt it has not read, and its transcript shows it. */
 function readNext(
   reads: ModelReads,
@@ -87,4 +93,4 @@ function readNext(
 }
 
 export type { ModelReads };
-export { createModelReads, forgetUnread, keepUnread, noteTaken, readNext };
+export { createModelReads, forgetPrompts, forgetUnread, keepUnread, noteTaken, readNext };

@@ -1,7 +1,7 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
-import { forgetUnread, keepUnread, type ModelReads, noteTaken } from "./_acp-model-reads.ts";
-import { endingOf, messageOfPrompt, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import { forgetPrompts, forgetUnread, keepUnread, type ModelReads, noteTaken } from "./_acp-model-reads.ts";
+import { endingOf, promptMessagesOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
 
 /*
@@ -118,7 +118,8 @@ function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
 
 /**
  * `agy` ends the running prompt with `answer`, and the translator reads it and all written before it. Stopped, it keeps
- * what it had not read; done, it has read all.
+ * what it had not read; done, it has read all; failed, it does not hold the prompt it failed, as a refusal says (`agy`
+ * was never seen to fail a prompt it took).
  */
 function finishRunning(world: Pick<LaunchWorld, "trace" | "reads">, launch: Launch, answer: AcpAnswer): void {
   const ending = endingOf(answer);
@@ -126,6 +127,8 @@ function finishRunning(world: Pick<LaunchWorld, "trace" | "reads">, launch: Laun
     keepUnread(world.reads, launch.index);
   } else if (ending === "done") {
     forgetUnread(world.reads, launch.index);
+  } else if (ending === "refused") {
+    forgetPrompts(world.reads, launch.running);
   }
   for (const open of launch.running.splice(0)) {
     launch.written.push({ open, answer });
@@ -160,8 +163,12 @@ function doorRefusalOf(world: LaunchWorld, launch: Launch): AcpAnswer | undefine
 function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Promise<AcpAnswer> {
   world.promptCount += 1;
   const open: OpenPrompt = { prompt: world.promptCount, answer: Promise.withResolvers<AcpAnswer>() };
-  const message = messageOfPrompt(params);
-  world.trace.push({ kind: "prompt", launch: launch.index, prompt: open.prompt, message });
+  world.trace.push({
+    kind: "prompt",
+    launch: launch.index,
+    prompt: open.prompt,
+    ...promptMessagesOf(params),
+  });
   launch.hasTakenPrompt = true;
   const refusal = doorRefusalOf(world, launch);
   if (refusal !== undefined) {
@@ -180,7 +187,7 @@ function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Pro
 function losePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): void {
   world.promptCount += 1;
   const prompt = world.promptCount;
-  world.trace.push({ kind: "prompt", launch: launch.index, prompt, message: messageOfPrompt(params) });
+  world.trace.push({ kind: "prompt", launch: launch.index, prompt, ...promptMessagesOf(params) });
   world.trace.push({ kind: "prompt_end", prompt, ending: "ended" });
 }
 

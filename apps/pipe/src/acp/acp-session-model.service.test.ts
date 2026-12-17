@@ -5,7 +5,7 @@ import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-ex
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
-import { READ_REGRESSIONS } from "./_acp-session-read-regressions.ts";
+import { HELD_REGRESSIONS, READ_REGRESSIONS } from "./_acp-session-read-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
@@ -155,6 +155,13 @@ test.each([...REGRESSIONS, ...READ_REGRESSIONS].map((regression) => [regression.
     // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
     const { violations } = await runModel(regression.ops, regression.flags);
     expect(violations.map(nameOf)).toEqual([]);
+  },
+);
+
+test.each(HELD_REGRESSIONS.map((regression) => [regression.name, regression] as const))(
+  "%s: the sequence breaks no invariant but those a named exception excuses",
+  async (_name, regression) => {
+    expect(unexcused(await runModel(regression.ops, regression.flags))).toEqual([]);
   },
 );
 
