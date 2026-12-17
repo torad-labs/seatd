@@ -75,26 +75,6 @@ const MUST_REACH: readonly string[] = [
   "texts said",
 ];
 
-/**
- * A message steered in that `agy` stops holding unread, given again as the next turn, which `agy` stops holding it
- * unread once more: that turn has no result, so Desktop's turn stays open while the message is given a third time.
- */
-const A_HELD_MESSAGE_LET_GO_TWICE: readonly QuietOp[] = [
-  { kind: "user" },
-  { kind: "user" },
-  { kind: "finish", end: "cancelled" },
-  { kind: "finish", end: "cancelled" },
-];
-
-/** `agy` exits before reading the turn's message: the next, resuming the conversation, reads its kept copy first. */
-const AN_EXIT_BEFORE_THE_READ: readonly QuietOp[] = [
-  { kind: "user" },
-  { kind: "exit", isPromptFirst: false },
-  { kind: "read" },
-  { kind: "reply" },
-  { kind: "quiet" },
-];
-
 function seedOf(text: string | undefined): number {
   if (text === undefined) {
     return DRAWN_SEED;
@@ -127,9 +107,6 @@ test.each([
     A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
     true,
   ],
-  ["a message agy lets go of unread twice (seed 968033591, shrunk)", A_HELD_MESSAGE_LET_GO_TWICE, true],
-  ["a message agy lets go of unread twice, with no transcript watched", A_HELD_MESSAGE_LET_GO_TWICE, false],
-  ["agy exits before reading the turn's message (seed -633424922, shrunk)", AN_EXIT_BEFORE_THE_READ, true],
 ] satisfies [string, readonly QuietOp[], boolean][])(
   "%s: every invariant holds",
   async (_name, ops, hasTranscript) => {
@@ -282,12 +259,17 @@ test(
  */
 async function checkQuietModel(hasTranscript: boolean): Promise<number> {
   const details = await fc.check(
-    fc.asyncProperty(fc.array(quietOpArb, { maxLength: MAX_OPS, size: "max" }), async (ops) => {
-      const { broken } = await runQuietModel(ops, hasTranscript);
-      if (broken.length > 0) {
-        throw new Error(broken.join("; "));
-      }
-    }),
+    // Whether an `agy` reads what one before it was lost holding is not known of a real one: drawn each way.
+    fc.asyncProperty(
+      fc.array(quietOpArb, { maxLength: MAX_OPS, size: "max" }),
+      fc.boolean(),
+      async (ops, isRead) => {
+        const { broken } = await runQuietModel(ops, hasTranscript, isRead);
+        if (broken.length > 0) {
+          throw new Error(broken.join("; "));
+        }
+      },
+    ),
     { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: BUDGET_MS, timeout: RUN_TIMEOUT_MS },
   );
   if (details.failed) {

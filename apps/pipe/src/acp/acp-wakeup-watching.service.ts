@@ -1,8 +1,6 @@
 import type { WakeupTranscriptStep } from "./acp.types.ts";
 import { observePromptRead } from "./acp-inbox-cancel.service.ts";
-import { withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { createPromptReads } from "./acp-prompt-reads.policy.ts";
 import { noteJoinedRead, noteSteerRead } from "./acp-steer-read.service.ts";
 import { chatQuestionReadOf } from "./acp-wakeup.policy.ts";
 import { releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
@@ -15,7 +13,9 @@ import {
 
 /*
  * Which conversation's transcript the bridge is watching, and which of its steps are new. Both belong to one `agy`
- * conversation: another one counts its steps from the start again and holds none of the prompts given before it.
+ * conversation: another one counts its steps from the start again, and whether its reads can be seen is known only
+ * once one of its steps is read (`isReadWatched`). The prompts a read is matched to are one `agy`'s
+ * (`acp-read-table.service.ts`).
  * A step is also read for one connection, the one whose `agy` wrote it, so what a step says of that connection's
  * rows is told with the conversation and connection it was read for (`observeStepRead`).
  */
@@ -34,10 +34,8 @@ function watchConversation(
     // Counted against the old conversation's steps, every early step of this one would look already seen.
     state.lastSeenStepIndex = undefined;
     state.watchedConversation = live.acpSessionId;
-    // Only this conversation's prompts can be read. An `agy` that resumes the same one still holds, on disk, what the
-    // one before it was given and had not read, and reads it with its next prompt (agy 1.5.32), so that is kept.
-    state.session.steer.reads = createPromptReads();
-    state.session.steer.parked = [];
+    // Whether this conversation's reads can be seen is known once a step of its transcript is read.
+    state.session.steer.isReadWatched = false;
   }
   watchedGenerations.set(state, live.connection.generation);
   state.watcher = state.session.deps.wakeupWatch?.watch({ agySessionId: live.acpSessionId, onStep });
@@ -102,10 +100,8 @@ function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string
     }
   }
   const readPrompt = seen?.read;
-  if (readPrompt !== undefined) {
-    withdrawReadSteer(state.session, readPrompt);
-    noteSteerRead(state.session, readPrompt);
-  }
+  // A message waiting to be given again that `agy` read after all is withdrawn as it is shown (`noteSteerRead`).
+  noteSteerRead(state.session, readPrompt);
   noteJoinedRead(state.session, seen?.joined ?? []);
   return readPrompt;
 }

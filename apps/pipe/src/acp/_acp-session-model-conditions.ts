@@ -62,9 +62,22 @@ function isOpenerResentAfterRead(trace: Trace, uuid: string | undefined): boolea
   );
 }
 
+/** Prompt number `prompt` was given before `agy`'s transcript showed any read, so none of its reads could be seen. */
+function isGivenUnwatched(trace: Trace, prompt: number): boolean {
+  for (const event of trace) {
+    if (event.kind === "read") {
+      return false;
+    }
+    if (event.kind === "prompt" && event.prompt === prompt) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Message `uuid` was steered into a turn on an `agy` that read it and exited holding its prompt, and only the turn's
- * opening message went to the next `agy` (#87).
+ * Message `uuid` was steered into a turn on an `agy` that read it, or before any read of `agy`'s could be seen, and
+ * exited holding its prompt, and only the turn's opening message went to the next `agy` (#87).
  */
 function isReadSteerLostToRelaunch(trace: Trace, uuid: string | undefined): boolean {
   const facts = promptFactsOf(trace);
@@ -80,7 +93,7 @@ function isReadSteerLostToRelaunch(trace: Trace, uuid: string | undefined): bool
       steered.message === uuid &&
       facts.exited.has(steered.launch) &&
       facts.endings.get(steered.prompt) === "ended" &&
-      isReadOn(facts, steered.launch, uuid) &&
+      (isReadOn(facts, steered.launch, uuid) || isGivenUnwatched(trace, steered.prompt)) &&
       !facts.prompts.some((later) => later.message === uuid && later.prompt > steered.prompt) &&
       isOpenerResent(steered),
   );

@@ -21,7 +21,7 @@ import {
   startAgyIn,
 } from "./_acp-model-launch.ts";
 import { readQuestions } from "./_acp-model-questions.ts";
-import { createModelReads, keepUnread } from "./_acp-model-reads.ts";
+import { createModelReads, loseUnread } from "./_acp-model-reads.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -96,7 +96,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
     promptCount: 0,
     canStart: true,
     isOpenSlow: false,
-    reads: createModelReads(),
+    reads: createModelReads(flags.isLostCopyRead === true),
   };
   const logs: string[] = [];
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
@@ -171,7 +171,7 @@ function exitAgent(world: ModelWorld, isPromptFirst = false): void {
   }
   launch.hasExited = true;
   world.trace.push({ kind: "exited", launch: launch.index });
-  keepUnread(world.reads, launch.index);
+  loseUnread(world.reads, launch.index);
   const changes = launch.changing.splice(0);
   endOpens(launch);
   const endHeldChanges = (): void => {

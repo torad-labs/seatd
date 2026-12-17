@@ -7,6 +7,7 @@ import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { bridgeGuidanceBlockOf, promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
 import { withPromptCopy } from "./acp-prompt-reads.policy.ts";
+import { startReadsOf } from "./acp-read-table.service.ts";
 import { noteFirstPrompt } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { expandedContentOf, hasExpandableSkillInvocation } from "./acp-skill-invocation.policy.ts";
@@ -26,6 +27,11 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
  */
 
 const DEFAULT_ROSTER_SETTLE_MS = 80;
+/**
+ * What stands between two messages given in one prompt: a block of its own, no words, which `agy`'s read holds as it
+ * holds every text block, so the read still matches the prompt (`acp-prompt-reads.policy.ts`).
+ */
+const JOIN_BLOCK: JsonRecord = { type: "text", text: "\n\n" };
 /** Tracks user entries already persisted/replayed so concurrent steer/turn handoff never replays twice. */
 const replayedUserEntries = new WeakSet<QueuedUserAction>();
 
@@ -162,7 +168,10 @@ function settleRosterAt(state: AcpSessionState, answer: AcpAnswer): void {
   }
 }
 
-/** Gives `agy` `entry`'s prompt, the blocks of each message `joined` to it after, in order (`takeHeldBehind`). */
+/**
+ * Gives `agy` `entry`'s prompt, the blocks of each message `joined` to it after, in order (`takeHeldBehind`), each
+ * after a blank line of its own (`JOIN_BLOCK`), so one message's last words do not run into the next one's first.
+ */
 function sendUserPrompt(
   state: AcpSessionState,
   live: LiveSession,
@@ -171,15 +180,16 @@ function sendUserPrompt(
 ): Promise<AcpAnswer> {
   const prompt = [
     ...promptForUserMessage(state, live, entry),
-    ...joined.flatMap((held) => messageBlocksOf(state, live, held)),
+    ...joined.flatMap((held) => [JOIN_BLOCK, ...messageBlocksOf(state, live, held)]),
   ];
   if (state.dispatching?.entry === entry) {
     state.dispatching.phase = "given";
   }
   // Before it goes: `agy` may write that it read the prompt at any moment after. A message given again whose earlier
-  // copy `agy` has not read is read twice: `agy` keeps a prompt it took until it reads it, through a Stop and an exit
-  // (agy 1.5.32). Only one it refused, saying it never took it, is not in its queue.
+  // copy the same `agy` has not read is read twice: `agy` keeps a prompt it took until it reads it, through a Stop
+  // (agy 1.5.32). Only one it refused, saying it never took it, is not in its queue. A new `agy` holds none of them.
   const others = joined.map((held) => held.uuid);
+  startReadsOf(state, live);
   if (state.steer.turnedAway.delete(entry.uuid)) {
     notePromptSent(state, entry.uuid, prompt, others);
   } else {

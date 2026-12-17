@@ -49,6 +49,8 @@ interface History {
   readonly told: ReadonlySet<string>;
   readonly read: ReadonlySet<string>;
   readonly readLater: ReadonlySet<string>;
+  /** Messages first given before `agy`'s transcript showed any read, taken as `agy`'s when given. */
+  readonly unwatched: ReadonlySet<string>;
 }
 
 const NOT_TAKEN: ReadonlySet<PromptEnding | undefined> = new Set(["refused", "ended"]);
@@ -93,7 +95,11 @@ function isUntaken(history: History, turn: Turn, prompt: TurnPrompt): boolean {
   if (ending === "ended" && history.readLater.has(prompt.message)) {
     return false;
   }
-  return NOT_TAKEN.has(ending) || (ending === "cancelled" && isSteer && !history.read.has(prompt.message));
+  const isHeldForRead = !history.unwatched.has(prompt.message);
+  return (
+    NOT_TAKEN.has(ending) ||
+    (ending === "cancelled" && isSteer && isHeldForRead && !history.read.has(prompt.message))
+  );
 }
 
 /** How the last prompt `agy` took in the turn ended: what the turn's own end was. */

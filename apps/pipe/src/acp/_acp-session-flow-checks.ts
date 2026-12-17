@@ -78,6 +78,9 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
 function onGiven(state: FlowState, given: { readonly message: string; readonly prompt: number }): void {
   const { message, prompt } = given;
   state.letGo.delete(message);
+  if (!(state.isWatched || state.prompts.has(message))) {
+    state.unwatched.add(message);
+  }
   if (state.withdrawn.has(message)) {
     state.found.push({
       invariant: "a withdrawn message never reaches agy",
@@ -215,6 +218,7 @@ function endViolations(state: FlowState): readonly Violation[] {
       told,
       read: state.read,
       readLater: state.readLater,
+      unwatched: state.unwatched,
     }),
   ];
   if (state.open !== undefined) {
@@ -260,6 +264,8 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     read: new Set(),
     readPrompts: new Set(),
     readLater: new Set(),
+    isWatched: false,
+    unwatched: new Set(),
     launchOf: new Map(),
     exited: new Set(),
     gone: new Set(),

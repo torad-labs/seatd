@@ -18,7 +18,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   prompt it took (one it refused at the door it never took); when `agy` answered that prompt itself, whether it
  *   finished or stopped is its word, which the outcome rules judge. A stopped result tells Desktop the turn's messages
  *   `agy` was lost holding were stopped, steered ones it had read too; a steered one it had not read is not stopped but
- *   given to `agy` again, as the next turn (`settleSteersAtTurnEnd`);
+ *   given to `agy` again, as the next turn (`settleSteersAtTurnEnd`), unless no read of `agy`'s was seen when it was
+ *   given, which leaves it as before reads were watched: stopped;
  * - each message steered into the turn before the Stop that `agy` refused is the person's, shown inside the turn: it
  *   gets one result of its own saying it was stopped and is never given to `agy` again, wherever its refusal came,
  *   unless Desktop withdrew it and was told it was (`cancelled: true`), which is its answer. One `agy` took before in a
@@ -48,6 +49,8 @@ interface TurnStops {
   /** The messages each prompt carried, and the messages `agy`'s transcript showed it read. */
   readonly messageOf: Map<number, readonly string[]>;
   readonly read: Set<string>;
+  /** Messages given before any read of `agy`'s was seen, so none of their reads could be. */
+  readonly unwatched: Set<string>;
   /** Messages `agy` took in a prompt it did not refuse. */
   readonly taken: Set<string>;
   /** Steered messages `agy` refused in a turn a Stop ended, each owed a stopped answer of its own. */
@@ -74,6 +77,7 @@ function createTurnStops(stopped: Set<string>): TurnStops {
     endings: new Map(),
     messageOf: new Map(),
     read: new Set(),
+    unwatched: new Set(),
     taken: new Set(),
     owedSteers: new Set(),
     withdrawn: new Set(),
@@ -107,6 +111,9 @@ function onPrompt(
   turns.turnPrompts.set(turn, [...(turns.turnPrompts.get(turn) ?? []), given]);
   for (const message of carried) {
     turns.lastPrompt.set(message, event.prompt);
+    if (turns.read.size === 0) {
+      turns.unwatched.add(message);
+    }
   }
   turns.messageOf.set(event.prompt, carried);
 }
@@ -170,10 +177,14 @@ function settleGivenBack(turns: TurnStops, opener: string): void {
   }
 }
 
-/** The messages of `opener`'s turn `agy` was lost holding, told stopped by a result saying so, but steered unread ones. */
+/**
+ * The messages of `opener`'s turn `agy` was lost holding, told stopped by a result saying so, but steered ones it was
+ * seen not to have read: with no read of `agy`'s seen, every one, as before reads were watched.
+ */
 function tellLost(turns: TurnStops, opener: string): void {
   const isLost = (message: string): boolean =>
-    endingOf(turns, turns.lastPrompt.get(message)) === "ended" && turns.read.has(message);
+    endingOf(turns, turns.lastPrompt.get(message)) === "ended" &&
+    (turns.read.has(message) || turns.unwatched.has(message));
   for (const message of [opener, ...[...(turns.members.get(opener) ?? [])].filter(isLost)]) {
     turns.stopped.add(message);
   }

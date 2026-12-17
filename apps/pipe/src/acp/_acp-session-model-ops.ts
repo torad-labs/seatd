@@ -199,6 +199,7 @@ const launchFlagsArb: fc.Arbitrary<LaunchFlags> = fc.record({
     { weight: SOMETIMES, arbitrary: fc.constant(undefined) },
     { weight: SOMETIMES, arbitrary: fc.constantFrom(...LEVELS) },
   ),
+  isLostCopyRead: fc.boolean(),
 });
 
 export type { AgentRequestMethod, ModelOp, PromptEnd };

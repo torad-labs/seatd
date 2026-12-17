@@ -7,9 +7,14 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { openToolOf } from "./acp-open-tools.policy.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import { takenOf } from "./acp-peer-marks.service.ts";
-import { createPromptReads, isAwaitingRead, withCutRead } from "./acp-prompt-reads.policy.ts";
+import { createPromptReads, isAwaitingRead, withUnnamedRead } from "./acp-prompt-reads.policy.ts";
 import { type AcpSessionState, releaseReadyHead } from "./acp-session-mcp.service.ts";
-import { noteJoinedRead, noteSteerRead, watchFinish } from "./acp-steer-read.service.ts";
+import {
+  noteJoinedRead,
+  noteSteerRead,
+  showUnlessReadWatched,
+  watchFinish,
+} from "./acp-steer-read.service.ts";
 import {
   clearBackgroundTies,
   createBackgroundTies,
@@ -43,6 +48,9 @@ function createTurnSteerState(): TurnSteerState {
     unreadPrompts: [],
     parked: [],
     reads: createPromptReads(),
+    readsOf: undefined,
+    isReadWatched: false,
+    lostCopies: [],
     steerCount: 0,
     replied: undefined,
     heldPrompt: undefined,
@@ -86,8 +94,10 @@ function submitSteer(
     ...state.steer.unreadPrompts.filter((uuid) => uuid !== entry.uuid),
     entry.uuid,
   ];
-  // Shown once `agy` reads it (`acp-steer-read.service.ts`), which is not before the step it is in ends.
+  // Shown once `agy` reads it (`acp-steer-read.service.ts`), which is not before the step it is in ends; with no
+  // read to be seen, as it is given.
   state.steer.unshown.push(accepted);
+  showUnlessReadWatched(state, [accepted]);
   void answer.then(
     (settled: AcpAnswer): void => {
       if (pending !== undefined) {
@@ -206,33 +216,35 @@ function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
 }
 
 /**
- * `agy` read a prompt: the one `named`; for a read `agy` cut short (`cut`), the first prompt given whose text starts so
- * (`withCutRead`), which may be one the turn does not wait on; for any other read that names none, the turn's oldest
- * unread prompt, which the turn stops waiting on, though the read is shown as no prompt's.
+ * `agy` read a prompt: the one `named` by its whole text; for any other read, the one `withUnnamedRead` takes it for,
+ * which for a read `agy` cut short may be one the turn does not wait on, and for a copy a lost `agy` kept is only of
+ * the messages this `agy` was given again.
  */
 function observeInputRead(
   state: AcpSessionState,
   named: string | undefined,
-  options?: { readonly cut?: string | undefined },
+  options?: { readonly cut?: string | undefined; readonly body?: string | undefined },
 ): void {
   if (!state.isTurnRunning) {
     return;
   }
-  const { unreadPrompts } = state.steer;
+  const { steer } = state;
+  const { unreadPrompts } = steer;
   let read = named;
   let joined: readonly string[] = [];
+  let isByOrder = false;
   if (named === undefined) {
-    const counted = withCutRead(state.steer.reads, options?.cut);
-    state.steer.reads = counted.reads;
-    ({ read, joined } = counted);
+    const unnamed = { cut: options?.cut, body: options?.body, oldest: unreadPrompts[0] };
+    const counted = withUnnamedRead(steer.reads, steer.lostCopies, unnamed);
+    steer.reads = counted.reads;
+    steer.lostCopies = [...counted.lost];
+    ({ read, joined, isByOrder } = counted);
   }
-  if (read === undefined) {
-    unreadPrompts.shift();
-  } else if (unreadPrompts.includes(read)) {
+  if (read !== undefined && unreadPrompts.includes(read)) {
     unreadPrompts.splice(unreadPrompts.indexOf(read), 1);
   }
-  noteSteerRead(state, read);
-  noteJoinedRead(state, joined);
+  noteSteerRead(state, read, { isByOrder });
+  noteJoinedRead(state, joined, { isByOrder });
   if (unreadPrompts.length === 0) {
     state.wakeup?.onTurnReadyToEnd();
   }
@@ -243,8 +255,8 @@ function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, 
   state.steer.activePrompt = { uuid, answer, previous: undefined };
   state.steer.isFinishedByAgy = false;
   watchFinish(state, state.steer.activePrompt);
-  // What `agy` holds unread from the turn before, kept at a Stop, past a failure (`settleSteersAtTurnEnd`) or by the
-  // `agy` before it on this conversation, it reads first, and the turn waits on it too.
+  // What this `agy` holds unread from the turn before, kept at a Stop or past a failure (`settleSteersAtTurnEnd`), it
+  // reads first, and the turn waits on it too. A new `agy` holds nothing it was not given (`startReadsOf`).
   const { reads } = state.steer;
   const isHeld = (held: string): boolean => isAwaitingRead(reads, held);
   const parked = state.steer.parked.filter(isHeld);

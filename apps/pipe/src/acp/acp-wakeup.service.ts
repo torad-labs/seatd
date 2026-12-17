@@ -1,7 +1,7 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { cutBodyOfRead } from "./acp-prompt-reads.policy.ts";
+import { bodyOfRead, cutBodyOfRead } from "./acp-prompt-reads.policy.ts";
 import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
@@ -77,12 +77,15 @@ function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: Wak
   }
 }
 
-/** The start of the text a read `agy` cut short holds. */
-function cutOf(step: WakeupTranscriptStep): string | undefined {
+/** What a read holds that names no prompt by its whole text: its text, or the start of it `agy` cut short. */
+function unnamedReadOf(step: WakeupTranscriptStep): {
+  readonly cut?: string | undefined;
+  readonly body?: string | undefined;
+} {
   if (step.kind !== "user_input") {
-    return undefined;
+    return {};
   }
-  return cutBodyOfRead(step);
+  return { cut: cutBodyOfRead(step), body: bodyOfRead(step) };
 }
 
 /** A step of a person's turn, or of one being resumed; `isInDesktopTurn` says whether Desktop's turn ran as it came. */
@@ -102,7 +105,7 @@ function handleUserTurnStep(
     observeInputRead(state.session, readPrompt);
   } else if (step.kind === "user_input" || isChatQuestionStep(step)) {
     clearReplySettleTimer(state);
-    observeInputRead(state.session, undefined, { cut: cutOf(step) });
+    observeInputRead(state.session, undefined, unnamedReadOf(step));
   }
   if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
     let origin: string | undefined;
@@ -140,6 +143,7 @@ function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: Wa
     return;
   }
   state.hasReadTranscript = true;
+  state.session.steer.isReadWatched = true;
   const readPrompt = observeStepRead(state, step);
   if (step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "retry_note") {
     readNoteStep(state, reports, step);

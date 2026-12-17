@@ -133,6 +133,8 @@ interface ReadScene {
   control(id: string, request: JsonRecord): Promise<JsonRecord | undefined>;
   /** The event loop turns until the translator does nothing more. */
   quiet(): Promise<void>;
+  /** When Desktop is next sent a line `isIt` names, `then` runs at that same instant, as `agy` writing a step does. */
+  atLine(isIt: (line: JsonRecord) => boolean, then: () => void): void;
   end(): Promise<void>;
 }
 
@@ -156,21 +158,32 @@ async function quietOf(harness: SessionHarness, agys: readonly SeenAgy[]): Promi
   }
 }
 
-/** A session given `uuid`'s message `text` as its first turn, on the first of `count` `agy`s, which has it. */
-async function startReadScene(
-  count: number,
-  first: { readonly uuid: string; readonly text: string },
-): Promise<ReadScene> {
-  const agys = Array.from({ length: count }, seenAgy);
-  const [opener] = agys;
-  if (opener === undefined) {
-    throw new Error("a scene needs an agy");
-  }
-  const wakeup = createFakeWakeupWatch();
-  const harness = createSessionHarness({ argv: [MODEL_ARG], agy: opener.agy, wakeupWatch: wakeup.port });
+/** A line of Desktop's a test waits for, and what runs at the instant it is sent. */
+interface AwaitedLine {
+  isIt(line: JsonRecord): boolean;
+  run(): void;
+}
+
+/**
+ * The translator's edges for a scene: Desktop's lines, each checked against the line awaited (`awaiting.line`), and
+ * each start of `agy` the next of `agys`.
+ */
+function sceneDeps(
+  harness: SessionHarness,
+  agys: readonly SeenAgy[],
+  awaiting: { line: AwaitedLine | undefined },
+): AcpSessionDeps {
   let starts = 0;
-  const deps: AcpSessionDeps = {
+  return {
     ...harness.deps,
+    writeLine: (line: JsonRecord): void => {
+      harness.deps.writeLine(line);
+      const awaited = awaiting.line;
+      if (awaited?.isIt(line) === true) {
+        awaiting.line = undefined;
+        awaited.run();
+      }
+    },
     canSteerTurns: true,
     startAgy: async (
       ...args: Parameters<AcpSessionDeps["startAgy"]>
@@ -183,6 +196,31 @@ async function startReadScene(
       return { connection: next.agy.connection, reason: "" };
     },
   };
+}
+
+/**
+ * A session given `uuid`'s message `text` as its first turn, on the first of `count` `agy`s, which has it; its
+ * transcript watched unless `watched` is false.
+ */
+async function startReadScene(
+  count: number,
+  first: { readonly uuid: string; readonly text: string },
+  watched = true,
+): Promise<ReadScene> {
+  const agys = Array.from({ length: count }, seenAgy);
+  const [opener] = agys;
+  if (opener === undefined) {
+    throw new Error("a scene needs an agy");
+  }
+  const wakeup = createFakeWakeupWatch();
+  // With no transcript watched, as with `--agy-reads=off` or none found, no read of `agy`'s is seen.
+  const harness = createSessionHarness({
+    argv: [MODEL_ARG],
+    agy: opener.agy,
+    ...(watched && { wakeupWatch: wakeup.port }),
+  });
+  const awaiting: { line: AwaitedLine | undefined } = { line: undefined };
+  const deps = sceneDeps(harness, agys, awaiting);
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
   const scene: ReadScene = {
@@ -206,6 +244,9 @@ async function startReadScene(
       return findControlReply(harness.emitted, id);
     },
     quiet: (): Promise<void> => quietOf(harness, agys),
+    atLine: (isIt: (line: JsonRecord) => boolean, then: () => void): void => {
+      awaiting.line = { isIt, run: then };
+    },
     end: async (): Promise<void> => {
       stdin.end();
       await running;

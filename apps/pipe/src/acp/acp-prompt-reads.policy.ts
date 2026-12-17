@@ -12,7 +12,8 @@ import { stringField } from "./acp-json.policy.ts";
  * A read whose text is exactly one outstanding prompt's text is that prompt's read, and a sender is told so, so it may
  * not be a guess; it is also the read of each message given in that one prompt with the first. Part of a text proves
  * nothing: the message "1" is inside most longer ones. A read two prompts' text both match is neither's: either may
- * have been turned away. A read `agy` cut short, or wrote in a shape the bridge does not know, is no prompt's.
+ * have been turned away. A read `agy` cut short is the first prompt's whose text starts so. Any other read is taken by
+ * order, as `agy` reads its prompts in the order given: the oldest the turn waits on (`withUnnamedRead`).
  *
  * Only a read says anything. That no read of a prompt has shown says nothing of it: `agy` can write the step after it
  * answers the prompt's request (measured, agy 1.5.17: a prompt sent as it stopped the running one was answered
@@ -174,12 +175,72 @@ function withCutRead(reads: PromptReads, cut: string | undefined): PromptRead {
   };
 }
 
+/** What a read whose whole text names no prompt (`withRead`) holds, and the oldest prompt the turn waits on. */
+interface UnnamedRead {
+  /** The start of the text of a read `agy` cut short (`cutBodyOfRead`). */
+  readonly cut: string | undefined;
+  /** The whole text of a read `agy` did not cut short (`bodyOfRead`). */
+  readonly body: string | undefined;
+  readonly oldest: string | undefined;
+}
+
+/** Whether `copy`, the text of a prompt a lost `agy` held unread, is what `read` holds. */
+function isReadOf(copy: string, read: UnnamedRead): boolean {
+  if (read.body !== undefined) {
+    return copy === read.body;
+  }
+  return read.cut !== undefined && read.cut !== "" && copy.startsWith(read.cut);
+}
+
+/**
+ * A read whose whole text names no prompt. First, a read of a copy a lost `agy` kept unread (`lost`, by their texts),
+ * which is no prompt of this `agy`'s: `agy` reads such a copy first, with the next prompt it takes, as it reads one it
+ * kept through a Stop (agy 1.5.32), so a cut read that could be the copy's or that of a prompt given again starting
+ * with the same words is the copy's. It is the read of the messages the copy carried that this `agy` was given again
+ * and waits to read, and of no other. Else the read of the first prompt given whose text starts as a cut read's does
+ * (`withCutRead`); else, by the order `agy` reads its prompts in, the read of the first prompt given carrying the
+ * oldest message the turn waits on (`oldest`), whose text `agy` wrote in a shape the bridge does not know (about 1.5%
+ * of reads).
+ */
+function withUnnamedRead(
+  reads: PromptReads,
+  lost: readonly SentPrompt[],
+  read: UnnamedRead,
+): PromptRead & { readonly lost: readonly SentPrompt[]; readonly isByOrder: boolean } {
+  const copy = lost.find((kept) => isReadOf(kept.body, read));
+  if (copy !== undefined) {
+    const given = [copy.uuid, ...copy.joined].filter((uuid) => isAwaitingRead(reads, uuid));
+    return {
+      reads,
+      read: undefined,
+      joined: given,
+      lost: lost.filter((kept) => kept !== copy),
+      isByOrder: false,
+    };
+  }
+  const cut = withCutRead(reads, read.cut);
+  if (cut.read !== undefined) {
+    return { ...cut, lost, isByOrder: false };
+  }
+  const { oldest } = read;
+  const first = reads.sent.find(
+    (sent) => oldest !== undefined && (sent.uuid === oldest || sent.joined.includes(oldest)),
+  );
+  return {
+    reads: { sent: reads.sent.filter((sent) => sent !== first) },
+    read: first?.uuid ?? oldest,
+    joined: first?.joined ?? [],
+    lost,
+    isByOrder: true,
+  };
+}
+
 /** True while no read has been matched to a prompt carrying the message: `agy`'s transcript has not shown it has it. */
 function isAwaitingRead(reads: PromptReads, uuid: string): boolean {
   return reads.sent.some((sent) => sent.uuid === uuid || sent.joined.includes(uuid));
 }
 
-export type { PromptRead, PromptReads };
+export type { PromptRead, PromptReads, SentPrompt };
 export {
   bodyOfPrompt,
   bodyOfRead,
@@ -191,4 +252,5 @@ export {
   withPromptCopy,
   withPromptSent,
   withRead,
+  withUnnamedRead,
 };

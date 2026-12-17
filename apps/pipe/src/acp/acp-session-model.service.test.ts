@@ -10,7 +10,11 @@ import { QUESTION_REGRESSIONS } from "./_acp-session-model-question-regressions.
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
-import { HELD_REGRESSIONS, READ_REGRESSIONS } from "./_acp-session-read-regressions.ts";
+import {
+  HELD_REGRESSIONS,
+  LOST_COPY_REGRESSIONS,
+  READ_REGRESSIONS,
+} from "./_acp-session-read-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
@@ -172,9 +176,13 @@ test.each(
 });
 
 test.each(
-  [...SEND_NOW_REGRESSIONS, ...EXCUSED_RESENT_REGRESSIONS, ...OPENER_REGRESSIONS, ...HELD_REGRESSIONS].map(
-    (regression) => [regression.name, regression] as const,
-  ),
+  [
+    ...SEND_NOW_REGRESSIONS,
+    ...EXCUSED_RESENT_REGRESSIONS,
+    ...OPENER_REGRESSIONS,
+    ...HELD_REGRESSIONS,
+    ...LOST_COPY_REGRESSIONS,
+  ].map((regression) => [regression.name, regression] as const),
 )(
   "%s: the sequence that showed it breaks no invariant but those a named exception excuses",
   async (_name, regression) => {

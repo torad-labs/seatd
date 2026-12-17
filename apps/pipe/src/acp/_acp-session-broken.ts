@@ -80,6 +80,7 @@ const AHEAD_OF_CHANGE: Trace = [
 const ECHOED_UNREAD: Trace = [
   { kind: "user", uuid: "user-1" },
   { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+  { kind: "read", launch: 0, prompt: 1, isCut: false },
   { kind: "user", uuid: "user-2" },
   { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
   echo("user-2"),

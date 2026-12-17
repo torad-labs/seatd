@@ -1,6 +1,6 @@
-import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AcpAnswer, AcpConnection, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
-import type { PromptReads } from "./acp-prompt-reads.policy.ts";
+import type { PromptReads, SentPrompt } from "./acp-prompt-reads.policy.ts";
 
 /*
  * Shapes for steering a running `agy` turn from Desktop's queue: a queued user message, the chain of
@@ -123,17 +123,31 @@ interface TurnSteerState {
    */
   unreadPrompts: string[];
   /**
-   * The prompts `agy` had not read when the last turn ended without its finish (stopped, past a failed prompt, or
-   * exited). `agy` keeps them and reads them first with the next prompt of its conversation, also after it is resumed
-   * (agy 1.5.32), so the next turn waits on them too.
+   * The prompts `agy` had not read when the last turn ended without its finish (stopped, or past a failed prompt).
+   * `agy` keeps them and reads them first with its next prompt (agy 1.5.32), so the next turn waits on them too. A new
+   * `agy` holds none of them: what it is given again is given in its own prompt.
    */
   parked: string[];
   /**
-   * The prompts given to this `agy` conversation whose read its transcript has not shown, each with the text that read
+   * The prompts given to this `agy` whose read its transcript has not shown, each with the text that read
    * will hold (`acp-prompt-reads.policy.ts`), by which a read is matched to its prompt. It outlives the turn, so a read
    * written late is still matched to its own prompt.
    */
   reads: PromptReads;
+  /** The `agy` whose prompts `reads` holds, by its connection, and the conversation it runs (`startReadsOf`). */
+  readsOf: { readonly connection: AcpConnection; readonly conversation: string } | undefined;
+  /**
+   * True once a step of the watched conversation's transcript has been read: only then can `agy`'s reads be seen, so
+   * only then is a message shown at its read and given again when `agy` lets go of it unread. Until then a message is
+   * shown when it is given, and a Stop ends the turn with nothing given again.
+   */
+  isReadWatched: boolean;
+  /**
+   * The prompts `agy`s before this one on the conversation had not read when they were lost. Whether the next `agy`
+   * reads the copies a lost one kept is not known; a read of one of their texts that matches no prompt given to this
+   * `agy` is such a copy's read: of the messages it carried that this `agy` was given again, and of no other.
+   */
+  lostCopies: SentPrompt[];
   /** How many messages have been steered into `agy`, which numbers each one. */
   steerCount: number;
   /** Resolved once `agy` has given the turn's reply and only its background work holds `session/prompt` open. */

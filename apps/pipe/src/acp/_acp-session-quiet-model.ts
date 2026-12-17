@@ -255,12 +255,17 @@ function noteEnd(quiet: QuietState): void {
 }
 
 /**
- * Runs `ops` on a session Desktop has initialized, its transcript watched unless `hasTranscript` is false: what broke,
- * how often quiescence applied, the known violations shown, and what the run reached.
+ * Runs `ops` on a session Desktop has initialized, its transcript watched unless `hasTranscript` is false, its `agy`
+ * reading what one before it was lost holding when `isLostCopyRead`: what broke, how often quiescence applied, the known
+ * violations shown, and what the run reached.
  */
-async function runQuietModel(ops: readonly QuietOp[], hasTranscript = true): Promise<QuietFindings> {
+async function runQuietModel(
+  ops: readonly QuietOp[],
+  hasTranscript = true,
+  isLostCopyRead = false,
+): Promise<QuietFindings> {
   const quiet: QuietState = {
-    ...startQuietRun(hasTranscript),
+    ...startQuietRun(hasTranscript, isLostCopyRead),
     found: new Map(),
     excused: new Set(),
     reached: new Set(),

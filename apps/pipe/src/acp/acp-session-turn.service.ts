@@ -107,8 +107,8 @@ async function dispatchTurnPrompt(
     return { answered: sent.answer, inboxAnswered: undefined, joined: [] };
   }
   if (pending === undefined) {
-    // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`).
-    if (entry.isHeldByAgy !== true) {
+    // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`), when reads can be seen.
+    if (entry.isHeldByAgy !== true || !state.steer.isReadWatched) {
       await presentUserEntry(state, live, entry);
     }
   } else {

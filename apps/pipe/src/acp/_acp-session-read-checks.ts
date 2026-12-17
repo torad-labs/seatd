@@ -9,9 +9,12 @@ import type { JsonRecord } from "./acp.types.ts";
  * read tells the person `agy` has what it has not read, and a result with the message unshown has Desktop hold the
  * session running for it and then let it go unread. `agy`'s read is its transcript's step for a prompt carrying the
  * message, or its finishing a turn (`done` on the newest prompt of the turn), which it does only once it has read
- * every prompt it took, on this launch or, kept unread, on one before it on the conversation. A turn `agy` stopped or was lost in before reading the message, or one whose prompt carrying
- * it `agy` was lost holding (the turn's opening message then given to the next `agy`), ends without showing it; it is
- * then given again, which the outcome rules hold. The echo of a message no prompt `agy` took carried yet, the one that
+ * every prompt it took, on this launch or, kept unread, on one before it on the conversation. A read of a copy an `agy`
+ * before it was lost holding is the read of a message it carried only when this `agy` was given that message again:
+ * `agy` reads such a copy first with the next prompt it takes, as one it kept through a Stop. A turn `agy`
+ * stopped or was lost in before reading the message, or one whose prompt carrying it `agy` was lost holding (the turn's
+ * opening message then given to the next `agy`), ends without showing it; it is then given again, which the outcome
+ * rules hold. The echo of a message no prompt `agy` took carried yet, the one that
  * opens a turn, is not about a read.
  */
 
@@ -28,6 +31,8 @@ interface OpenTurn {
 
 interface ReadWalk {
   readonly messageOf: Map<number, string>;
+  /** The messages each prompt gave after its first (`takeHeldBehind`), read with it. */
+  readonly joinedOf: Map<number, readonly string[]>;
   readonly launchOf: Map<number, number>;
   readonly endings: Map<number, PromptEnding>;
   /** The order the prompts ended in, and the `agy`s that exited. */
@@ -38,6 +43,12 @@ interface ReadWalk {
   readonly lost: Set<number>;
   /** Messages `agy` has read. */
   readonly read: Set<string>;
+  /**
+   * Whether `agy`'s transcript has shown a read yet, and the messages first given once it had: only those can be shown
+   * at their read. With no read to be seen, the translator shows a message as it is given (`isReadWatched`).
+   */
+  isWatched: boolean;
+  readonly heldForRead: Set<string>;
   readonly echoed: Set<string>;
   open: OpenTurn | undefined;
   readonly found: Violation[];
@@ -81,7 +92,7 @@ function isHeldPastFailure(walk: ReadWalk, turn: OpenTurn, own: number): boolean
 function onEcho(walk: ReadWalk, message: string): void {
   walk.echoed.add(message);
   const given = [...walk.messageOf.keys()];
-  if (isTaken(walk, message, given) && !walk.read.has(message)) {
+  if (walk.heldForRead.has(message) && isTaken(walk, message, given) && !walk.read.has(message)) {
     walk.found.push({ invariant: INVARIANT, subject: "an echo before agy read the message", about: message });
   }
 }
@@ -118,7 +129,11 @@ function onPrompt(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "p
   if (event.message === undefined) {
     return;
   }
+  if (walk.isWatched && ![...walk.messageOf.values()].includes(event.message)) {
+    walk.heldForRead.add(event.message);
+  }
   walk.messageOf.set(event.prompt, event.message);
+  walk.joinedOf.set(event.prompt, event.joined ?? []);
   walk.launchOf.set(event.prompt, event.launch);
   if (walk.gone.has(event.launch)) {
     walk.lost.add(event.prompt);
@@ -139,6 +154,29 @@ function onFrame(walk: ReadWalk, line: JsonRecord): void {
   }
 }
 
+/** The messages prompt number `prompt` carried. */
+function carriedBy(walk: ReadWalk, prompt: number): readonly string[] {
+  return [walk.messageOf.get(prompt) ?? "", ...(walk.joinedOf.get(prompt) ?? [])];
+}
+
+/**
+ * `agy` read a prompt: the messages it carried. Of a copy an `agy` before it was lost holding, only those this `agy`
+ * was given again, which it reads with it; any other it was not given, so does not act on.
+ */
+function onRead(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "read" }>): void {
+  walk.isWatched = true;
+  let read = carriedBy(walk, event.prompt);
+  if (walk.launchOf.get(event.prompt) !== event.launch) {
+    const given = [...walk.launchOf]
+      .filter(([, launch]) => launch === event.launch)
+      .flatMap(([prompt]) => carriedBy(walk, prompt));
+    read = read.filter((message) => given.includes(message));
+  }
+  for (const message of read) {
+    walk.read.add(message);
+  }
+}
+
 function onEvent(walk: ReadWalk, event: TraceEvent): void {
   if (event.kind === "prompt") {
     onPrompt(walk, event);
@@ -154,7 +192,7 @@ function onEvent(walk: ReadWalk, event: TraceEvent): void {
       walk.exited.add(event.launch);
     }
   } else if (event.kind === "read") {
-    walk.read.add(walk.messageOf.get(event.prompt) ?? "");
+    onRead(walk, event);
   } else if (event.kind === "frame") {
     onFrame(walk, event.line);
   }
@@ -164,6 +202,7 @@ function onEvent(walk: ReadWalk, event: TraceEvent): void {
 function readViolations(trace: Trace): readonly Violation[] {
   const walk: ReadWalk = {
     messageOf: new Map(),
+    joinedOf: new Map(),
     launchOf: new Map(),
     endings: new Map(),
     endOrder: new Map(),
@@ -171,6 +210,8 @@ function readViolations(trace: Trace): readonly Violation[] {
     gone: new Set(),
     lost: new Set(),
     read: new Set(),
+    isWatched: false,
+    heldForRead: new Set(),
     echoed: new Set(),
     open: undefined,
     found: [],

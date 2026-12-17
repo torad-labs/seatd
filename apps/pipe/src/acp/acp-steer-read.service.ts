@@ -20,14 +20,18 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-ste
  * echo and the `dequeue` record are written at the read, in the order the messages were given (`showSteered`).
  *
  * At the turn's end, before its result, every message given in it is settled. One `agy` read is shown, and so is one
- * whose turn `agy` finished (`watchFinish`): `agy` ends a turn only once it has read every message given to it. A person's message
- * `agy` had not read when the turn was stopped or `agy` exited is not shown then, since `agy` has not read it: it is
- * the next turn at once, given to `agy` again and shown at `agy`'s read. `agy` keeps such a message in its own queue,
- * on disk, and delivers it with the next prompt of its conversation, also after it exits and is resumed (agy 1.5.32),
- * so it is not withdrawn, stopped or sent now (`isHeldByAgy`). Several such messages are given again as one prompt,
- * their blocks in the order sent (`takeHeldBehind`): given again one by one, `agy` acted on the first and only read
- * the others (agy 1.5.32). The first opens the turn and has its result; the others are shown at `agy`'s read, as
- * steered ones are. A message from a peer or the inbox is shown at the turn's end, as it always was.
+ * whose turn `agy` finished (`watchFinish`): `agy` ends a turn only once it has read every message given to it. A
+ * person's message `agy` had not read when the turn was stopped or `agy` exited is not shown then, since `agy` has not
+ * read it: it is the next turn at once, given to `agy` again and shown at `agy`'s read. A stopped `agy` keeps such a
+ * message in its own queue and delivers it with its next prompt (agy 1.5.32), so it is not withdrawn, stopped or sent
+ * now (`isHeldByAgy`); whether an `agy` resuming the conversation after one exited does too is not known
+ * (`acp-read-table.service.ts`). Several such messages are given again as one prompt, in the order sent
+ * (`takeHeldBehind`): given again one by one, `agy` acted on the first and only read the others (agy 1.5.32). The first
+ * opens the turn and has its result; the others are shown at `agy`'s read, as steered ones are. A message from a peer
+ * or the inbox is shown at the turn's end, as it always was.
+ *
+ * All of this needs `agy`'s reads to be seen: a transcript step of its conversation read (`isReadWatched`). Until one
+ * is, a message is shown as it is given and a Stop ends the turn with nothing given again, as before reads were read.
  */
 
 /**
@@ -55,10 +59,16 @@ function watchFinish(state: AcpSessionState, prompt: ActivePrompt): void {
  * `agy`'s transcript shows it read the message `uuid`. Desktop is shown it, and every one given before it that `agy`
  * has read, unless a foreground tool's result is still to come.
  */
-function noteSteerRead(state: AcpSessionState, uuid: string | undefined): void {
+function noteSteerRead(
+  state: AcpSessionState,
+  uuid: string | undefined,
+  options?: { readonly isByOrder?: boolean },
+): void {
   const { steer } = state;
-  if (uuid !== undefined) {
-    // One waiting to be given again, which `agy` read from the copy it kept, is shown and not given again.
+  // A read matched by order alone shows the message, and takes back no retry of one whose request failed: whether it
+  // was that one's read is not known.
+  if (uuid !== undefined && options?.isByOrder !== true) {
+    // One waiting to be given again, refused or let go of unread, that `agy` read after all is shown, not given again.
     withdrawReadSteer(state, uuid);
   }
   if (
@@ -74,16 +84,34 @@ function noteSteerRead(state: AcpSessionState, uuid: string | undefined): void {
 }
 
 /**
+ * The messages `given` to `agy` are shown as they are given while no read of `agy`'s can be seen (`isReadWatched`),
+ * as the turn's own message is: with nothing to show a read, holding one back would hold it for good.
+ */
+function showUnlessReadWatched(state: AcpSessionState, given: readonly QueuedUserAction[]): void {
+  if (state.steer.isReadWatched || given.length === 0) {
+    return;
+  }
+  for (const entry of given) {
+    state.steer.readSteers.add(entry.uuid);
+  }
+  showSteered(state);
+}
+
+/**
  * `agy` read a prompt that gave several messages (`takeHeldBehind`): those given after its first are read with it, and
  * shown after it, in the order given.
  */
-function noteJoinedRead(state: AcpSessionState, joined: readonly string[]): void {
+function noteJoinedRead(
+  state: AcpSessionState,
+  joined: readonly string[],
+  options?: { readonly isByOrder?: boolean },
+): void {
   const { unreadPrompts } = state.steer;
   for (const uuid of joined) {
     if (unreadPrompts.includes(uuid)) {
       unreadPrompts.splice(unreadPrompts.indexOf(uuid), 1);
     }
-    noteSteerRead(state, uuid);
+    noteSteerRead(state, uuid, options);
   }
 }
 
@@ -156,7 +184,10 @@ function settleSteersAtTurnEnd(
   if (steer.isFinishedByAgy) {
     showKeptCopies(state);
   }
-  const unread = steer.unshown.filter((entry) => isPersonsMessage(entry) && !isReadByEnd(state, entry));
+  // With no read to be seen, nothing says `agy` has not read a message, so none is given again.
+  const unread = steer.unshown.filter(
+    (entry) => steer.isReadWatched && isPersonsMessage(entry) && !isReadByEnd(state, entry),
+  );
   for (const entry of steer.unshown) {
     if (!unread.includes(entry)) {
       steer.readSteers.add(entry.uuid);
@@ -170,7 +201,9 @@ function settleSteersAtTurnEnd(
   const isGivenBack = isLetGo(state, answer) && unread.some((entry) => entry.uuid === uuid);
   const again = unread.filter((entry) => entry.isHeldByAgy !== true || isGivenBack);
   if (steer.isFinishedByAgy) {
+    // `agy` has read all it held: no copy it kept, nor one a lost `agy` kept, is still to be read.
     steer.parked = [];
+    steer.lostCopies = [];
   }
   requeueHeld(state, again);
   if (again.length > 0) {
@@ -213,8 +246,10 @@ function showAtRead(
   own: QueuedUserAction,
   joined: readonly QueuedUserAction[],
 ): void {
-  const held = [own].filter((entry) => entry.isHeldByAgy === true);
-  state.steer.unshown.push(...held, ...joined.map(asJoined));
+  const held = [own].filter((entry) => entry.isHeldByAgy === true && state.steer.isReadWatched);
+  const others = joined.map(asJoined);
+  state.steer.unshown.push(...held, ...others);
+  showUnlessReadWatched(state, others);
 }
 
 /** A message given in a prompt after its first: shown at `agy`'s read, and given again if that turn lets go of it. */
@@ -254,6 +289,7 @@ export {
   noteSteerRead,
   settleSteersAtTurnEnd,
   showAtRead,
+  showUnlessReadWatched,
   takeHeldBehind,
   watchFinish,
 };

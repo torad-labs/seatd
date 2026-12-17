@@ -162,7 +162,8 @@ test("agy exiting before it read a message leaves it unshown, and the next agy i
   await waitUntil(() => promptsOf(next.agy).length === 1, "the unread message given to the next agy");
   await scene.quiet();
   const shownBeforeItsRead = shownOf(scene);
-  // The next `agy` resumes the conversation: it reads the copy the one before it kept, then the one given again.
+  // The next `agy` resumes the conversation. Whether it reads the copy the one before it kept is not known; here it
+  // does, and then the one given again.
   scene.read(1, 1);
   scene.read(1, 1);
   next.finish(1, END_TURN);

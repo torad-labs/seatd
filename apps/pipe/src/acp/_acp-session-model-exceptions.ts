@@ -32,9 +32,10 @@ const EXCEPTIONS: readonly Exception[] = [
     subject: "a steered message agy lost, in a turn that ended as a success",
     verdict: "defect",
     why:
-      "The same revive, when agy had read a message steered into the turn before it ended: the translator gives the " +
-      "turn's opening message to the next agy (reviveAndResendPrompt), and the turn ends with a success, while the " +
-      "steered message agy read, and may not have acted on, is neither given again nor reported. #87.",
+      "The same revive, when agy had read a message steered into the turn before it ended, or was given it before " +
+      "any read of agy's could be seen: the translator gives the turn's opening message " +
+      "to the next agy (reviveAndResendPrompt) and the turn ends with a success, while the steered message, " +
+      "which may not have been acted on, is neither given again nor reported. #87.",
     cite: REVIVE_CITE,
     holdsFor: isReadSteerLostToRelaunch,
     minimal: [

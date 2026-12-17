@@ -1,7 +1,7 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
 import { isAsking, readQuestions } from "./_acp-model-questions.ts";
-import { keepUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
+import { loseUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
 import { endingOf, promptMessagesOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -228,11 +228,11 @@ function cancelled(world: LaunchWorld, launch: Launch, method: string): void {
   }
 }
 
-/** `launch`'s channel closed: `agy` keeps what it had not read, and every request it holds ends. */
+/** `launch`'s channel closed: what `agy` had not read goes as `loseUnread` says, and every request it holds ends. */
 function closeLaunch(world: LaunchWorld, launch: Launch): void {
   readQuestions(launch);
   launch.isClosed = true;
-  keepUnread(world.reads, launch.index);
+  loseUnread(world.reads, launch.index);
   world.trace.push({ kind: "closed", launch: launch.index });
   const held = [...launch.written.splice(0).map(({ open }) => open), ...launch.running.splice(0)];
   for (const open of held) {

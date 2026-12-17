@@ -1,4 +1,4 @@
-import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
+import { DEFAULT_FLAGS, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
 /*
@@ -7,7 +7,28 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * resumed its conversation.
  */
 
-const READ_REGRESSIONS: readonly Regression[] = [
+/**
+ * Each sequence in which an `agy` exits, run both ways the next one may read what it held unread (`isLostCopyRead`),
+ * since which a real one does is not known; the others once.
+ */
+function bothWays(regressions: readonly Regression[]): readonly Regression[] {
+  return regressions.flatMap((regression): Regression[] => {
+    if (!regression.ops.some((op) => op.kind === "exit")) {
+      return [regression];
+    }
+    const ways: readonly [boolean, string][] = [
+      [false, "does not read"],
+      [true, "reads"],
+    ];
+    return ways.map(([isLostCopyRead, does]) => ({
+      ...regression,
+      name: `${regression.name} (the next agy ${does} the lost one's copies)`,
+      flags: { ...(regression.flags ?? DEFAULT_FLAGS), isLostCopyRead },
+    }));
+  });
+}
+
+const READ_SEQUENCES: readonly Regression[] = [
   {
     name: "#87: a message steered into a turn whose agy exits before reading it is read by the agy resuming the conversation",
     ops: [{ kind: "user", priority: "later" }, { kind: "user" }, { kind: "exit", isPromptFirst: false }],
@@ -15,17 +36,6 @@ const READ_REGRESSIONS: readonly Regression[] = [
   {
     name: "#87: the same, agy answering the steered prompt as it exits",
     ops: [{ kind: "user" }, { kind: "user" }, { kind: "exit" }],
-  },
-  {
-    name: "a message agy exited holding unread is given again when the next agy fails the turn's later prompt",
-    ops: [
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "user" },
-      { kind: "finish", end: "failed" },
-      { kind: "finish", end: "failed" },
-    ],
   },
   {
     name:
@@ -65,12 +75,75 @@ const READ_REGRESSIONS: readonly Regression[] = [
   },
 ];
 
+/**
+ * Reads of the copies `agy`s lost on the conversation kept, which are the read only of a message the `agy` reading them
+ * was given again, whether they come or not. A turn `agy` ends as cancelled is a success saying so (#90), and the
+ * opening message of a turn `agy` was lost in is given again (#87), which named exceptions excuse.
+ */
+const LOST_COPY_SEQUENCES: readonly Regression[] = [
+  {
+    name:
+      "a cut read of the copy a lost agy kept, which the prompt given again with a later message starts as, is the " +
+      "copy's, and shows only the message it carried (seed 778496502, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: true },
+    ],
+  },
+  {
+    name: "a message agy exited holding unread is given again when the next agy fails the turn's later prompt",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+      { kind: "finish", end: "failed" },
+      { kind: "finish", end: "failed" },
+    ],
+  },
+  {
+    name:
+      "a message steered in after two agys were lost on the conversation is shown at its own read, not at the read " +
+      "of a copy either kept (seed 759206778, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user", priority: "later" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+    ],
+  },
+  {
+    name:
+      "a read of the copy a lost agy kept of a message given again with the turn's own is that message's read " +
+      "(seed 192979869, shrunk)",
+    ops: [
+      { kind: "user", priority: "later" },
+      { kind: "read", isCut: true },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+];
+
 /*
  * Messages `agy` was stopped holding unread: given again as one prompt, the first opening the turn, each shown once at
  * `agy`'s read. A Stop's turn ends as a success saying cancelled, which an exception excuses (#90), so these hold every
  * invariant no exception excuses.
  */
-const HELD_REGRESSIONS: readonly Regression[] = [
+const HELD_SEQUENCES: readonly Regression[] = [
   {
     name: "two messages agy was stopped holding unread are given again as one prompt, each acted on and shown once",
     ops: [
@@ -138,6 +211,16 @@ const HELD_REGRESSIONS: readonly Regression[] = [
       { kind: "exit", isPromptFirst: false },
     ],
   },
+  {
+    name:
+      "with no read of agy's seen, a message steered in and lost with agy after a Stop is told stopped by the " +
+      "turn's result, as before reads were watched (seeds 216005069 and -1841811935, shrunk)",
+    ops: [{ kind: "user" }, { kind: "user" }, { kind: "interrupt" }, { kind: "exit", isPromptFirst: false }],
+  },
 ];
 
-export { HELD_REGRESSIONS, READ_REGRESSIONS };
+const READ_REGRESSIONS = bothWays(READ_SEQUENCES);
+const LOST_COPY_REGRESSIONS = bothWays(LOST_COPY_SEQUENCES);
+const HELD_REGRESSIONS = bothWays(HELD_SEQUENCES);
+
+export { HELD_REGRESSIONS, LOST_COPY_REGRESSIONS, READ_REGRESSIONS };

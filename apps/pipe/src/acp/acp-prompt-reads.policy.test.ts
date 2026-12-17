@@ -11,6 +11,7 @@ import {
   withPromptCopy,
   withPromptSent,
   withRead,
+  withUnnamedRead,
 } from "./acp-prompt-reads.policy.ts";
 
 /*
@@ -177,4 +178,42 @@ test("a prompt giving several messages that agy turned away no longer holds the 
 
   expect(isAwaitingRead(turnedAway, "two")).toBe(false);
   expect(isAwaitingRead(turnedAway, "one")).toBe(true);
+});
+
+test("a read whose text matches no prompt is, by order, the read of the prompt carrying the oldest message waited on", () => {
+  let reads = withPromptCopy(createPromptReads(), "turn", [text("Count tilings")], ["joined"]);
+  reads = withPromptCopy(reads, "steer", [text("An aside")]);
+
+  const counted = withUnnamedRead(reads, [], { cut: undefined, body: "An aside ", oldest: "joined" });
+
+  expect([counted.read, counted.joined]).toEqual(["turn", ["joined"]]);
+  expect(isAwaitingRead(counted.reads, "joined")).toBe(false);
+  expect(isAwaitingRead(counted.reads, "steer")).toBe(true);
+});
+
+test("a read of a copy a lost agy kept is no prompt's read, and is matched to that copy once", () => {
+  const reads = withPromptCopy(createPromptReads(), "again", [text("An aside\n\nthen push")]);
+  const copy = { uuid: "aside", body: "An aside", joined: [] };
+
+  const counted = withUnnamedRead(reads, [copy], { cut: undefined, body: "An aside", oldest: "again" });
+  const later = withUnnamedRead(counted.reads, counted.lost, {
+    cut: undefined,
+    body: "An aside",
+    oldest: "again",
+  });
+
+  expect([counted.read, counted.joined, counted.lost]).toEqual([undefined, [], []]);
+  expect(isAwaitingRead(counted.reads, "again")).toBe(true);
+  expect(later.read).toBe("again");
+});
+
+test("a read of a copy a lost agy kept is the read of the message it carried that this agy was given again", () => {
+  const blocks = [text("Count tilings"), text("\n\n"), text("An aside")];
+  const reads = withPromptSent(createPromptReads(), "turn", blocks, ["aside"]);
+  const copy = { uuid: "aside", body: "An aside", joined: [] };
+
+  const counted = withUnnamedRead(reads, [copy], { cut: "An as", body: undefined, oldest: "turn" });
+
+  expect([counted.read, counted.joined, counted.lost]).toEqual([undefined, ["aside"], []]);
+  expect(isAwaitingRead(counted.reads, "turn")).toBe(true);
 });

@@ -11,11 +11,11 @@ import { bodyOfPrompt } from "./acp-prompt-reads.policy.ts";
  * no closing mark. How much of a text such a read keeps is not measured; the model's texts are short, and its cut read
  * holds the whole text, unclosed, so a cut read too short to tell two texts apart is not modelled. Answering a
  * prompt is not reading it: one steered over is answered at once and read later. A prompt `agy` had not read when it
- * was stopped (`session/cancel`) it keeps, and reads first with the next prompt it takes; so does one it had not read
- * when it exited or its channel closed, since it parks such prompts on disk and the next `agy`, resuming the same
- * conversation as every launch of the model does, reads them first with the next prompt it takes (agy 1.5.32, seen
- * after a Stop and then an exit). Finishing its turn, `agy` has read every prompt it took; that read may reach the
- * transcript only after the turn, so it is not written.
+ * was stopped (`session/cancel`) it keeps, and reads first with the next prompt it takes (agy 1.5.32, seen in four
+ * runs). Whether the next `agy`, resuming the same conversation as every launch of the model does, reads first the
+ * prompts one that exited or whose channel closed had not read is not known from a real `agy`: a run is drawn each way
+ * (`isLostCopyRead`). Finishing its turn, `agy` has read every prompt it took; that read may reach the transcript only
+ * after the turn, so it is not written.
  */
 
 interface TakenPrompt {
@@ -30,13 +30,15 @@ interface ModelReads {
   readonly unread: TakenPrompt[];
   /** Prompts `agy` was stopped holding unread, which it reads with the next prompt it takes. */
   readonly kept: TakenPrompt[];
+  /** Whether an `agy` reads first what one before it on the conversation had not read when it was lost: not known. */
+  readonly isLostCopyRead: boolean;
   readonly port: WakeupWatchPort;
   emit(step: Parameters<ReturnType<typeof createFakeWakeupWatch>["emit"]>[0]): void;
 }
 
-function createModelReads(): ModelReads {
+function createModelReads(isLostCopyRead: boolean): ModelReads {
   const watch = createFakeWakeupWatch();
-  return { unread: [], kept: [], port: watch.port, emit: watch.emit };
+  return { unread: [], kept: [], isLostCopyRead, port: watch.port, emit: watch.emit };
 }
 
 /** `agy` took a prompt on `launch`: what it kept unread comes first, then this one. */
@@ -52,11 +54,20 @@ function noteTaken(
   reads.unread.push({ launch, prompt: taken.prompt, body: bodyOfPrompt(blocks) });
 }
 
-/** `agy` on `launch` was stopped, exited or was closed: what it had not read it keeps. */
+/** `agy` on `launch` was stopped: what it had not read it keeps. */
 function keepUnread(reads: ModelReads, launch: number): void {
   const held = reads.unread.filter((taken) => taken.launch === launch);
   reads.unread.splice(0, reads.unread.length, ...reads.unread.filter((taken) => taken.launch !== launch));
   reads.kept.push(...held);
+}
+
+/** `agy` on `launch` exited or was closed: the next `agy` reads what it had not read, or never (`isLostCopyRead`). */
+function loseUnread(reads: ModelReads, launch: number): void {
+  if (reads.isLostCopyRead) {
+    keepUnread(reads, launch);
+    return;
+  }
+  reads.unread.splice(0, reads.unread.length, ...reads.unread.filter((taken) => taken.launch !== launch));
 }
 
 /** `agy` on `launch` finished its turn, having read all it took. */
@@ -122,4 +133,4 @@ function readNext(
 }
 
 export type { ModelReads };
-export { createModelReads, forgetPrompts, keepUnread, noteTaken, readNext, settleReads, takeKeptCopies };
+export { createModelReads, forgetPrompts, loseUnread, noteTaken, readNext, settleReads, takeKeptCopies };
