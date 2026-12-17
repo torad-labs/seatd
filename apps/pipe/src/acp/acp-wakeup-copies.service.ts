@@ -27,14 +27,19 @@ function awaitReplyCopy(
 type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
 
 /**
- * The first planner step read after a turn ended, past what that turn already drew: none when it is the turn's reply,
- * recorded late or again; its calls alone when it is a step of calls whose text the turn drew; else the step.
+ * A planner step read after turns ended, past what they already drew: none when it records the start of that, late or
+ * again; its calls alone when it is a step of calls whose text they drew; else the step. What they drew past the step
+ * is still awaited; a step that records none of it ends the wait.
  */
 function pastRecentTurn(state: WakeupState, step: PlannerStep): PlannerStep | undefined {
-  const dedup = state.recentTurnDedup;
+  const drawn = state.recentTurnDedup?.trimStart() ?? "";
+  const said = step.content.trim();
   state.recentTurnDedup = undefined;
-  if (dedup === undefined || step.content.trim() !== dedup) {
+  if (said.length === 0 || !drawn.startsWith(said)) {
     return step;
+  }
+  if (drawn.slice(said.length).trim().length > 0) {
+    state.recentTurnDedup = drawn.slice(said.length);
   }
   if (step.toolCalls.length > 0) {
     return { ...step, content: "" };

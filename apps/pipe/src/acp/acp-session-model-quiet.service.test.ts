@@ -8,12 +8,14 @@ import {
   A_REPLY_PAST_A_STEP_OF_CALLS,
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THE_TRANSCRIPT_RECORDED_FIRST,
+  A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
   A_THOUGHT_AFTER_A_DRAWN_REPLY,
   AN_EXIT_WITH_A_CARD_OPEN,
   AN_UNRECORDED_CALL_AFTER_THE_REPLY,
   MORE_TEXT_AFTER_A_RECORDED_REPLY,
   ONE_THOUGHT_AFTER_THE_REPLY,
+  OWN_TEXT_OVER_TWO_TURNS,
   PAST_THE_HOLD_ON_ITS_OWN,
 } from "./_acp-session-quiet-cases.ts";
 import { QUIET_EXCEPTIONS } from "./_acp-session-quiet-drains.ts";
@@ -109,15 +111,25 @@ test.each([
   ["more message chunks than the hold, said on agy's own", PAST_THE_HOLD_ON_ITS_OWN],
   ["agy's own reply, which ACP sends again after the transcript recorded it", A_REPLY_ACP_LAGS_BEHIND],
   ["a person's reply the transcript records long after the turn ended", A_REPLY_RECORDED_LONG_AFTER_ITS_TURN],
-  [
-    "agy's own reply, recorded after a step of calls that holds what it said first",
-    A_REPLY_PAST_A_STEP_OF_CALLS,
-  ],
 ])("%s: every text is drawn exactly once, and the turn ends", async (_name, ops) => {
   const found = await runQuietModel(ops);
   expect(found.broken).toEqual([]);
   expect(found.reached.has("texts said")).toBe(true);
   expect(found.checked).toBeGreaterThan(0);
+});
+
+// Turns `agy` began over ACP with no prompt given: the quiet end is the session model's to check, the text is this one's.
+test.each([
+  [
+    "agy's own reply, recorded after a step of calls that holds what it said first",
+    A_REPLY_PAST_A_STEP_OF_CALLS,
+  ],
+  ["agy's own text, recorded after a Stop that found no turn open", A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT],
+  ["agy's own text over two of its turns, recorded as one step", OWN_TEXT_OVER_TWO_TURNS],
+])("%s: every text is drawn exactly once", async (_name, ops) => {
+  const found = await runQuietModel(ops);
+  expect(found.broken).toEqual([]);
+  expect(found.reached.has("texts said")).toBe(true);
 });
 
 test.each([

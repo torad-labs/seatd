@@ -105,6 +105,28 @@ const A_REPLY_PAST_A_STEP_OF_CALLS: readonly QuietOp[] = [
   { kind: "update", update: "agent_message_chunk" },
   { kind: "quiet" },
   { kind: "reply" },
+  { kind: "quiet" },
+];
+
+/** The model's find: what `agy` said on its own, its turn ended, a Stop with none open, and then its record. */
+const A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT: readonly QuietOp[] = [
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "quiet" },
+  { kind: "interrupt" },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
+/**
+ * The model's find: `agy` says something on its own, rests long enough that its turn ends, says more, and a message
+ * waits; the transcript then records all it said as one step.
+ */
+const OWN_TEXT_OVER_TWO_TURNS: readonly QuietOp[] = [
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "quiet" },
+  { kind: "update", update: "agent_message_chunk" },
+  { kind: "waiting", isWaiting: true },
+  { kind: "reply" },
 ];
 
 /** The model's find: ACP's own turn, stopped, whose text the transcript records after a late read of the prompt. */
@@ -168,11 +190,13 @@ export {
   A_REPLY_PAST_A_STEP_OF_CALLS,
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THE_TRANSCRIPT_RECORDED_FIRST,
+  A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
   A_THOUGHT_AFTER_A_DRAWN_REPLY,
   AN_EXIT_WITH_A_CARD_OPEN,
   AN_UNRECORDED_CALL_AFTER_THE_REPLY,
   MORE_TEXT_AFTER_A_RECORDED_REPLY,
   ONE_THOUGHT_AFTER_THE_REPLY,
+  OWN_TEXT_OVER_TWO_TURNS,
   PAST_THE_HOLD_ON_ITS_OWN,
 };

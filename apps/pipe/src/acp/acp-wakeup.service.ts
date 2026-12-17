@@ -174,11 +174,13 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
   drawAcpLine(state, kind, update);
 }
 
-/** Desktop's Stop ends the turn `agy` began on its own. What it said with no turn open stays held for the next. */
+/**
+ * Desktop's Stop ends the turn `agy` began on its own. What it said with no turn open stays held for the next, and the
+ * transcript's record of what an ended turn drew is still known for what it is.
+ */
 function stopSelfTurn(state: WakeupState): void {
   clearReplySettleTimer(state);
   state.isTranscriptAhead = false;
-  state.recentTurnDedup = undefined;
   closeSelfTurn(state, "cancelled");
 }
 

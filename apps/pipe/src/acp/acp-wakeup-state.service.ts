@@ -36,8 +36,9 @@ interface WakeupState {
   /** The `agy` conversation whose transcript `lastSeenStepIndex` counts in. */
   watchedConversation: string | undefined;
   /**
-   * The reply of the turn that just ended: the first planner step read with no turn open is passed over if it is that
-   * reply, recorded late or written again. That step ends the wait, not a clock: the transcript may lag by any time.
+   * What turns that ended drew that no step read since has recorded, in the order they drew it: a planner step read
+   * with no turn open that records its start is passed over, and one that records none of it ends the wait. A step
+   * ends the wait, not a clock: the transcript may lag by any time.
    */
   recentTurnDedup: string | undefined;
   /** The text of the last step of the person's turn the transcript recorded; what ACP said past it is yet to be. */
@@ -113,13 +114,14 @@ function clearAcpIdleTimer(state: WakeupState): void {
   state.acpIdleTimer = undefined;
 }
 
+/** A turn ended having drawn `text`, which the transcript may record after what earlier turns drew. */
 function recordRecentTurnDedup(state: WakeupState, text: string): void {
-  const trimmed = text.trim();
-  if (trimmed.length === 0) {
+  const drawn = `${state.recentTurnDedup ?? ""}${text}`;
+  if (drawn.trim().length === 0) {
     state.recentTurnDedup = undefined;
     return;
   }
-  state.recentTurnDedup = trimmed;
+  state.recentTurnDedup = drawn;
 }
 
 function registerBackgroundTask(
