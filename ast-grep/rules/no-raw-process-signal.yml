@@ -1,0 +1,12 @@
+id: no-raw-process-signal
+language: TypeScript
+severity: error
+message: Signal a process, or ask whether it is there, through @seatd/host's ProcessSignals (process-signals.port.ts), never with process.kill.
+note: process.kill names a process by its number alone, and each place that read its answer read it its own way (EPERM was alive in one file and dead in another, and an unlisted code ended every seat). ProcessSignals asks by the life of a pid (its pid and start), reads every answer kill(2) gives in one table (kill-answers.ts), and answers unknown where the host says nothing, which nothing ends, removes or signals on. Its one adapter, posix/process-signals.adapter.ts, is the only production file that calls kill(2). A Bun subprocess's own kill() is not this call - it signals the child it holds, which Bun has not reaped - and stays allowed. Tests and the _ helpers they share signal their own children and are left out.
+files: ["apps/*/src/**/*.ts", "packages/*/src/**/*.ts", "scripts/**/*.ts"]
+ignores:
+  - "packages/host/src/posix/process-signals.adapter.ts"
+  - "**/*.test.ts"
+  - "**/_*.ts"
+rule:
+  pattern: process.kill($$$ARGS)

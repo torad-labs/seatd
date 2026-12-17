@@ -15,7 +15,10 @@ interface ReceivingPeer {
   closed(): void;
 }
 
-function socketPeer(socket: Bun.Socket<undefined>): ReceivingPeer {
+/** The pid the fixture's holder names itself by when a test names none: a number no test's own process is given. */
+const FIXTURE_HOLDER_PID = 4242;
+
+function socketPeer(socket: Bun.Socket<undefined>, holderPid: number): ReceivingPeer {
   const decoder = createHolderFrameDecoder();
   const messages: ControllerMessage[] = [];
   const state = { isClosed: false };
@@ -29,7 +32,7 @@ function socketPeer(socket: Bun.Socket<undefined>): ReceivingPeer {
     send(
       encodeWelcome({
         protocol,
-        holder: { pid: 4242, instance: "fixture-holder", startedAt: 1 },
+        holder: { pid: holderPid, instance: "fixture-holder", startedAt: 1 },
         capabilities,
         replayBytes: 1024,
       }),
@@ -68,13 +71,24 @@ function socketPeer(socket: Bun.Socket<undefined>): ReceivingPeer {
   };
 }
 
-function listen(socketPath: string, peers: SessionPeer[]): Disposable {
+interface Listening {
+  /** Stops answering: the socket is closed and its file removed, so every later connect fails at once. */
+  refuse(): Promise<void>;
+  /** Closes every connection and the server; a second call does nothing. */
+  stop(): void;
+}
+
+function listen(
+  socketPath: string,
+  place: { readonly peers: SessionPeer[]; readonly holderPid: number },
+): Listening {
+  const { peers, holderPid } = place;
   const sockets = new Map<Bun.Socket<undefined>, ReceivingPeer>();
   const server = Bun.listen<undefined>({
     unix: socketPath,
     socket: {
       open: (socket: Bun.Socket<undefined>): void => {
-        const peer = socketPeer(socket);
+        const peer = socketPeer(socket, holderPid);
         peers.push(peer.view);
         sockets.set(socket, peer);
       },
@@ -85,13 +99,25 @@ function listen(socketPath: string, peers: SessionPeer[]): Disposable {
       },
     },
   });
+  let isListening = true;
+  const stop = (): void => {
+    if (!isListening) {
+      return;
+    }
+    isListening = false;
+    for (const socket of sockets.keys()) {
+      socket.terminate();
+    }
+    server.stop(true);
+  };
   return {
-    [Symbol.dispose]: (): void => {
-      for (const socket of sockets.keys()) {
-        socket.terminate();
+    refuse: async (): Promise<void> => {
+      stop();
+      if ((await Bun.spawn(["rm", "-f", socketPath]).exited) !== 0) {
+        throw new Error("The holder fixture socket could not be removed");
       }
-      server.stop(true);
     },
+    stop,
   };
 }
 
@@ -133,10 +159,15 @@ export interface SessionPeerRig extends AsyncDisposable {
   readonly disconnected: readonly HolderDisconnect[];
   readonly output: readonly Uint8Array[];
   peer(index?: number): Promise<SessionPeer>;
+  /** No holder answers from here on: every later connect is refused at once. */
+  refuse(): Promise<void>;
 }
 
-/** A framed Unix peer, without a PTY or child process. Each connection has its own decoder. */
-export async function sessionPeerRig(): Promise<SessionPeerRig> {
+/**
+ * A framed Unix peer, without a PTY or child process. Each connection has its own decoder. `holderPid` is the pid its
+ * welcome names the holder by.
+ */
+export async function sessionPeerRig(options: { readonly holderPid?: number } = {}): Promise<SessionPeerRig> {
   const stack = new AsyncDisposableStack();
   try {
     const rootDir = await makeRoot(stack);
@@ -148,7 +179,8 @@ export async function sessionPeerRig(): Promise<SessionPeerRig> {
     const disconnected: HolderDisconnect[] = [];
     const output: Uint8Array[] = [];
     await Bun.write(`${rootDir}/holder.token`, token);
-    stack.use(listen(socketPath, peers));
+    const listening = listen(socketPath, { peers, holderPid: options.holderPid ?? FIXTURE_HOLDER_PID });
+    stack.defer(listening.stop);
     return {
       rootDir,
       launch: { command: ["false"], env: {} },
@@ -175,6 +207,7 @@ export async function sessionPeerRig(): Promise<SessionPeerRig> {
             return peer;
           }
         }),
+      refuse: (): Promise<void> => listening.refuse(),
       [Symbol.asyncDispose]: (): Promise<void> => stack.disposeAsync(),
     };
   } catch (error) {

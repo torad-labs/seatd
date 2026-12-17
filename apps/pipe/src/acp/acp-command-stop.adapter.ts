@@ -1,10 +1,10 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { readLaunchArrivalsSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
-import { hostStartForm } from "../composition/platform.ts";
+import { hostSignals, hostStartForm, signalsOver } from "../composition/platform.ts";
 import { originScopeOf } from "./acp-carried-launches.policy.ts";
-import { afterSignal, deliveryOfFailure, type SignalDelivery } from "./acp-command-signal.policy.ts";
+import { afterSignal, type SignalDelivery } from "./acp-command-signal.policy.ts";
 import { type RecordScope, type WitnessedGroup, witnessedGroupOf } from "./acp-command-stop.policy.ts";
-import { isEarlierLaunchWitnessed } from "./acp-command-stop-earlier.adapter.ts";
+import { earlierLaunchMemberOf } from "./acp-command-stop-earlier.adapter.ts";
 import { forgetIntent, markOf, noteIntent, noteSent } from "./acp-command-stop-markers.adapter.ts";
 import {
   joinedAnswer,
@@ -16,7 +16,7 @@ import {
   unsignalledAnswer,
   watch,
 } from "./acp-command-watch.adapter.ts";
-import { describeError, errorCode } from "./acp-error.policy.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { type ArrivalForm, earlierArrivalOf, launchIdentityOf } from "./acp-launch-identity.policy.ts";
 import type { CommandStopResult, CommandStopTarget, ConnectionLaunches } from "./acp-session-deps.types.ts";
 
@@ -121,23 +121,13 @@ async function refusedAnswer(
   return await unsignalledAnswer(stops, { pgid: group.pgid, taskId, why: LEADERLESS[group.why] });
 }
 
-/** Sends the group its signal, and says how the system took it. */
-function signalGroup(pgid: number): SignalDelivery {
-  try {
-    process.kill(-pgid, "SIGTERM");
-    return "sent";
-  } catch (error: unknown) {
-    const delivery = deliveryOfFailure(errorCode(error));
-    if (delivery === undefined) {
-      throw error;
-    }
-    return delivery;
-  }
-}
+/** The one signal a command stop sends its launch's group. */
+const STOP_SIGNAL = "SIGTERM";
 
 /**
  * Reads the witnessed shell and, when it is that very life leading its own group, signals the group: the read and the
- * signal are one turn, with nothing awaited between them. Answers what was read when nothing was signalled.
+ * signal are one turn, with nothing awaited between them, and the signal is sent only while that life is in the group
+ * (`ProcessSignals.signalGroupOf`). Answers what was read when nothing was signalled.
  */
 function signalWitnessed(
   launch: RecordedLaunch,
@@ -148,11 +138,34 @@ function signalWitnessed(
   },
 ): SignalDelivery | Exclude<WitnessedGroup, { readonly kind: "live" }> {
   const { ownForm, scope } = how;
-  const group = witnessedGroupOf(launch, { fact: how.facts.fact(launch.pid), ownForm, scope });
+  const fact = how.facts.fact(launch.pid);
+  const group = witnessedGroupOf(launch, { fact, ownForm, scope });
   if (group.kind !== "live") {
     return group;
   }
-  return signalGroup(group.pgid);
+  if (fact.kind !== "known") {
+    return "unknown";
+  }
+  return signalsOver(how.facts).signalGroupOf(
+    { pid: launch.pid, start: fact.value.start },
+    { pgid: group.pgid, signal: STOP_SIGNAL },
+  );
+}
+
+/**
+ * Signals the group of a launch the earlier build's proof holds of, through a process the proof saw running in it:
+ * that process's life is read now, and the group is signalled only while that life is in it.
+ */
+function signalEarlier(member: number, pgid: number): SignalDelivery {
+  const signals = hostSignals();
+  const life = signals.lifeOf(member);
+  if (life.kind === "absent") {
+    return "gone";
+  }
+  if (life.kind === "unreadable") {
+    return "unknown";
+  }
+  return signals.signalGroupOf(life.value, { pgid, signal: STOP_SIGNAL });
 }
 
 /** Signals a launch verified live and not signalled before, with what is done written before and after it. */
@@ -206,14 +219,18 @@ async function stopCommandUnder(stops: Stops, target: CommandStopTarget): Promis
   if (stops.watched.get(launch.token)?.isSignalled === true) {
     return await joinedAnswer(stops, marked);
   }
-  let signal = (): ReturnType<typeof signalWitnessed> => signalGroup(launch.pid);
+  let signal: () => ReturnType<typeof signalWitnessed>;
   if (launch.form === "earlier") {
     // On the host that recorded it, and by that build's proof: otherwise it is what any older record is, unknown.
-    const isOurs =
-      stops.scope === "same" && (await isEarlierLaunchWitnessed({ rootPid: process.pid, ...launch }));
-    if (!isOurs) {
+    let member: number | undefined;
+    if (stops.scope === "same") {
+      member = await earlierLaunchMemberOf({ rootPid: process.pid, ...launch });
+    }
+    if (member === undefined) {
       return { outcome: "unversioned" };
     }
+    const seen = member;
+    signal = (): SignalDelivery => signalEarlier(seen, launch.pid);
   } else {
     const facts = processReadsOf(place, target.taskId);
     if (facts === undefined) {

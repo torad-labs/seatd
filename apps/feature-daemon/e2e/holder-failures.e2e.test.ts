@@ -1,13 +1,17 @@
 import { expect, test } from "bun:test";
 import { encodeSpawned } from "@seatd/holder-protocol/holder-encoders";
 import { MAX_HOLDER_FRAME_BYTES } from "@seatd/holder-protocol/holder-protocol";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { type SessionPeerRig, sessionPeerRig } from "#adapters/terminal-holder/_holder-session-peer.ts";
 import { waitFor } from "#adapters/terminal-holder/_holder-wait-peer.ts";
 import { createTerminalHolderAdapter } from "#adapters/terminal-holder/terminal-holder.adapter.ts";
+import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { specFor } from "#features/seats/_held-terminals-world.ts";
 import { createHeldTerminals, DEFAULT_HOLDING_LIMITS } from "#features/seats/held-terminals.service.ts";
 
 const ENV_ENTRY_BYTES = 65_536;
+/** This test's own process, which the holder's stand-in lives in. */
+const THIS_TEST_PID: number = process.pid;
 const CANCELLED_RECONNECT_INDEX = 3;
 
 async function takeOver(rig: SessionPeerRig): Promise<ReturnType<typeof createHeldTerminals>> {
@@ -23,8 +27,8 @@ async function takeOver(rig: SessionPeerRig): Promise<ReturnType<typeof createHe
     clock: rig.clock,
     logger,
     limits: DEFAULT_HOLDING_LIMITS,
-    // The peer that stands for the holder lives in this test's own process.
-    isPidAlive: (): boolean => true,
+    // The peer that stands for the holder lives in this test's own process, whose pid its welcome names.
+    processes: createProcessSignals({ facts: hostFacts() }),
   });
   const taking = holding.takeOver();
   try {
@@ -41,7 +45,7 @@ async function takeOver(rig: SessionPeerRig): Promise<ReturnType<typeof createHe
 }
 
 test("the held launcher reports an oversized spawn failure and can immediately start later work", async () => {
-  await using rig = await sessionPeerRig();
+  await using rig = await sessionPeerRig({ holderPid: THIS_TEST_PID });
   const holding = await takeOver(rig);
   using lifetime = new DisposableStack();
   lifetime.defer(() => holding.detach());
@@ -74,7 +78,7 @@ test("the held launcher reports an oversized spawn failure and can immediately s
 });
 
 test("a wedged reconnect reaches outage handling, retries in the background, and respects detach", async () => {
-  await using rig = await sessionPeerRig();
+  await using rig = await sessionPeerRig({ holderPid: THIS_TEST_PID });
   const holding = await takeOver(rig);
   using lifetime = new DisposableStack();
   lifetime.defer(() => holding.detach());

@@ -1,3 +1,4 @@
+import type { Presence } from "@seatd/host/process-signals.port";
 import { ESCAPE_MARKER } from "./pipe-escape.policy.ts";
 import { handoffFileOf, readyFileOf } from "./pipe-escape-handoff.policy.ts";
 
@@ -12,6 +13,8 @@ import { handoffFileOf, readyFileOf } from "./pipe-escape-handoff.policy.ts";
 
 /** The pid the fake run inside the service stands ready with, where a test's stops must land. */
 const CHILD_PID = 9876;
+/** The start of that run's life, which its ready file carries beside its pid. */
+const CHILD_START = 5_550_001;
 
 interface SpawnedRun {
   readonly argv: readonly string[];
@@ -73,6 +76,8 @@ interface Recording {
   readonly signalEvents: string[];
   readonly markerClears: string[];
   readonly livePids: Set<number>;
+  /** Pids the host does not answer for: whether a run still has one cannot be told. */
+  readonly obscuredPids: Set<number>;
   readonly files: Map<string, string>;
   readonly writtenHandoffs: { path: string; contents: string }[];
   readonly readyWrites: { path: string; pid: number }[];
@@ -88,6 +93,8 @@ interface Recording {
   childClaims(): boolean;
   /** Plays the run inside's process ending, waking whatever waits for its pid to go. */
   childEnds(): void;
+  /** Whether the host says a run with `pid` is there. */
+  presenceOf(pid: number): Presence;
 }
 
 function recordingOf(): Recording {
@@ -100,6 +107,7 @@ function recordingOf(): Recording {
     signalEvents: [],
     markerClears: [],
     livePids: new Set(),
+    obscuredPids: new Set(),
     files: new Map(),
     writtenHandoffs: [],
     readyWrites: [],
@@ -123,7 +131,7 @@ function recordingOf(): Recording {
       recording.livePids.add(CHILD_PID);
     },
     childPublishesReady: (): void => {
-      recording.files.set(readyFileOf(latestHandoffDirOf(recording)), `${CHILD_PID}\n`);
+      recording.files.set(readyFileOf(latestHandoffDirOf(recording)), `${CHILD_PID} ${CHILD_START}\n`);
     },
     childClaims: (): boolean => {
       const dir = latestHandoffDirOf(recording);
@@ -132,6 +140,15 @@ function recordingOf(): Recording {
     childEnds: (): void => {
       recording.livePids.delete(CHILD_PID);
       recording.gate.wakeTicks();
+    },
+    presenceOf: (pid: number): Presence => {
+      if (recording.obscuredPids.has(pid)) {
+        return "unknown";
+      }
+      if (recording.livePids.has(pid)) {
+        return "alive";
+      }
+      return "gone";
     },
   };
   return recording;

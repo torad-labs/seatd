@@ -8,7 +8,9 @@ import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adap
 import { createLinuxHostFacts } from "@seatd/host/linux/host-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import type { PathLease } from "@seatd/host/path-lease.port";
-import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
+import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
+import type { ProcessSignals } from "@seatd/host/process-signals.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
 import { type ArrivalForm, ownFormOf } from "../acp/acp-launch-identity.policy.ts";
@@ -40,6 +42,7 @@ function pipeEscape(): PipeEscape {
   return createPipeEscape(
     createPipeEscapeDeps({
       isLinux: platform === "linux",
+      signals: hostSignals(),
       signalExit: (signal: string): number => signalExitOf(signals, signal),
     }),
   );
@@ -104,6 +107,35 @@ function ownIdentity(): LauncherIdentity | undefined {
  */
 function hostProcesses(): ProcessFacts | undefined {
   return hostProcessFacts()?.facts;
+}
+
+/** Facts of a host seatd does not run on: no life of any pid can be read, so none is ever acted on by its number. */
+const NO_FACTS: Pick<ProcessFacts, "fact" | "identity"> = {
+  fact: (): Read<never> => ({ kind: "unreadable", reason: "seatd does not read processes on this platform" }),
+  identity: (): Read<never> => ({
+    kind: "unreadable",
+    reason: "seatd does not read processes on this platform",
+  }),
+};
+
+let cachedSignals: ProcessSignals | undefined;
+
+/**
+ * Presence and signals by the life of a pid (`ProcessSignals`), the one way `seatd-pipe` asks whether a process is
+ * there or signals one by its number. Where the host's facts are not read, a pid's life never is, so nothing is
+ * signalled by number and a process is never found alive by it.
+ */
+function hostSignals(): ProcessSignals {
+  cachedSignals ??= createProcessSignals({ facts: hostProcessFacts()?.facts ?? NO_FACTS });
+  return cachedSignals;
+}
+
+/**
+ * Presence and signals over the facts a caller already reads a process by, so the life it verified and the life a
+ * signal is checked against are read the same way (a command stop's, `acp-command-stop.adapter.ts`).
+ */
+function signalsOver(facts: Pick<ProcessFacts, "fact" | "identity">): ProcessSignals {
+  return createProcessSignals({ facts });
 }
 
 /** Returns the host's PID namespace domain (`HostFacts.pidDomain`) for Claude session records. */
@@ -179,8 +211,10 @@ export {
   hostFolderLease,
   hostPidDomain,
   hostProcesses,
+  hostSignals,
   hostStartForm,
   pipeEscape,
   pipeHost,
   readProcStart,
+  signalsOver,
 };

@@ -1,3 +1,4 @@
+import type { ExactProcess, PidOnly, Presence, ProcessSignals } from "@seatd/host/process-signals.port";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { InputRefusal } from "#kernel/input-refusal.ts";
@@ -26,15 +27,16 @@ interface Outage {
   readonly since: number;
   readonly loggedWrites: Set<number>;
   hasEndedSeats: boolean;
-  hasLoggedStillAlive: boolean;
+  /** What the host has said of the holder's process during this outage, each logged once. */
+  readonly loggedPresences: Set<Presence>;
 }
 
 interface HoldingState {
   link: Link | undefined;
   connection: HolderConnection | undefined;
   instance: string | undefined;
-  /** The connected holder process's OS PID, used to prove death before ending seats past the reconnect window. */
-  pid: number | undefined;
+  /** The connected holder's process, by its life or, unread, its pid alone (`holder-presence.service.ts`). */
+  holderProcess: ExactProcess | PidOnly | undefined;
   readonly entries: Map<number, Entry>;
   readonly byProcess: Map<SeatProcess, Entry>;
   /** Terminals this daemon let go while the connection was down, released once it is back. */
@@ -313,8 +315,8 @@ export interface HeldTerminalsDeps {
   readonly logger: Logger;
   readonly limits: HoldingLimits;
   /**
-   * Whether the holder's OS process still exists. Past the reconnect window seats end only once this says it does
-   * not, so every holding must be given it.
+   * Whether the holder's process is still there, asked of the life of its pid. Past the reconnect window seats end
+   * only once the host says it is gone, so every holding must be given it.
    */
-  isPidAlive(pid: number): boolean;
+  readonly processes: Pick<ProcessSignals, "lifeOf" | "presenceOf">;
 }

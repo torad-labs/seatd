@@ -125,15 +125,16 @@ function writeHandoffSync(path: string, contents: string): boolean {
 }
 
 /**
- * Writes the ready file with the pid of the run inside, so the outer launcher knows where its stops belong
- * before that run's claim can make the launch its own, answering whether it stands written: a run that cannot
- * say where it is must not claim the launch, or the outer launcher cannot answer for it. It is
- * written beside its place and renamed into it, so the file the launcher reads is never read half-written, and
- * a link planted at its place is replaced, never followed.
+ * Writes the ready file with the pid of the run inside and the start of its life, so the outer launcher knows where
+ * its stops belong, and that no later process given the pid is it, before that run's claim can make the launch its
+ * own, answering whether it stands written: a run that cannot say where it is must not claim the launch, or the
+ * outer launcher cannot answer for it. It is written beside its place and renamed into it, so the file the launcher
+ * reads is never read half-written, and a link planted at its place is replaced, never followed.
  */
-function writeReadySync(path: string, pid: number): boolean {
+function writeReadySync(path: string, run: { readonly pid: number; readonly start: string }): boolean {
+  const { pid, start } = run;
   const temporaryPath = `${path}.${pid}.tmp`;
-  if (!writeExclusiveSync(temporaryPath, `${pid}\n`)) {
+  if (!writeExclusiveSync(temporaryPath, `${pid} ${start}\n`)) {
     return false;
   }
   try {

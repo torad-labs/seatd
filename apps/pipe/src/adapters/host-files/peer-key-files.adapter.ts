@@ -12,6 +12,7 @@ import {
   unlinkSync,
   writeSync,
 } from "node:fs";
+import type { ProcessSignals } from "@seatd/host/process-signals.port";
 
 const PRIVATE_FILE = 0o600;
 const OWNER_PERMISSIONS_RANGE = 0o100;
@@ -203,13 +204,9 @@ function keyPidOf(file: string, suffix: string): number | undefined {
   return undefined;
 }
 
-function isPidDead(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error: unknown) {
-    return error instanceof Error && "code" in error && error.code === "ESRCH";
-  }
+/** What is asked of the host about a key file's pid: whether any process has it now. */
+interface PeerPresence {
+  readonly processes: Pick<ProcessSignals, "presenceOf">;
 }
 
 function tryReapDeadPeerKey(path: string): void {
@@ -223,10 +220,15 @@ function tryReapDeadPeerKey(path: string): void {
   }
 }
 
-function inspectPeerKeyEntry(sessionsDir: string, file: string, suffix: string): PeerKeyMatch | undefined {
+function inspectPeerKeyEntry(
+  sessionsDir: string,
+  entry: { readonly file: string; readonly suffix: string; readonly host: PeerPresence },
+): PeerKeyMatch | undefined {
+  const { file, suffix, host } = entry;
   const path = `${sessionsDir}/${file}`;
   const pid = keyPidOf(file, suffix);
-  if (pid !== undefined && isPidDead(pid)) {
+  // A key is stale only once the host says no process has its pid at all; one it cannot answer for is kept.
+  if (pid !== undefined && host.processes.presenceOf({ pid }) === "gone") {
     tryReapDeadPeerKey(path);
     return undefined;
   }
@@ -248,7 +250,7 @@ function readSessionsEntries(sessionsDir: string): string[] | undefined {
   }
 }
 
-function lookupPeerKey(sessionsDir: string, suffix: string): string | undefined {
+function lookupPeerKey(sessionsDir: string, suffix: string, host: PeerPresence): string | undefined {
   const entries = readSessionsEntries(sessionsDir);
   if (entries === undefined) {
     return undefined;
@@ -256,7 +258,7 @@ function lookupPeerKey(sessionsDir: string, suffix: string): string | undefined 
   let liveToken: string | undefined;
   let fallbackToken: string | undefined;
   for (const file of entries.filter((name) => name.endsWith(suffix))) {
-    const match = inspectPeerKeyEntry(sessionsDir, file, suffix);
+    const match = inspectPeerKeyEntry(sessionsDir, { file, suffix, host });
     if (match?.isLivePid === true) {
       liveToken ??= match.token;
     } else if (match !== undefined) {
@@ -266,6 +268,7 @@ function lookupPeerKey(sessionsDir: string, suffix: string): string | undefined 
   return liveToken ?? fallbackToken;
 }
 
+export type { PeerPresence };
 export {
   hasControlledMode,
   hasErrnoCode,

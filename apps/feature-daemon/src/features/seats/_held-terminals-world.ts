@@ -1,3 +1,4 @@
+import { createProcessSignalsMemory, type ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
@@ -38,6 +39,8 @@ interface Heard {
   readonly answers: boolean[];
 }
 
+/** The pid the memory holder's first life names itself by. */
+export const HOLDER_PID = 500;
 export const encoder = new TextEncoder();
 export const decoder = new TextDecoder();
 export const HUNG_UP_UNSEEN: SeatExit = { code: undefined, signal: undefined };
@@ -70,8 +73,8 @@ export interface World {
   readonly holder: TerminalHolderMemory;
   readonly holding: HeldTerminals;
   readonly heard: Heard;
-  /** Whether the test reports the holder's OS PID as still alive (`process.kill(pid, 0)`). Defaults to true. */
-  isHolderPidAlive: boolean;
+  /** The host's processes, the holder's own among them, running from the start under `HOLDER_PID`. */
+  readonly processes: ProcessSignalsMemory;
 }
 
 export function createWorld(): World {
@@ -79,18 +82,13 @@ export function createWorld(): World {
   const logger = createMemoryLogger();
   const holder = createTerminalHolderMemory({
     firstPid: 7000,
-    holderPid: 500,
+    holderPid: HOLDER_PID,
     replayBytes: 1024,
     now: () => clock.now(),
   });
-  const worldState = { isHolderPidAlive: true };
-  const holding = createHeldTerminals({
-    holder,
-    clock,
-    logger,
-    limits: DEFAULT_HOLDING_LIMITS,
-    isPidAlive: (): boolean => worldState.isHolderPidAlive,
-  });
+  const processes = createProcessSignalsMemory();
+  processes.run(HOLDER_PID);
+  const holding = createHeldTerminals({ holder, clock, logger, limits: DEFAULT_HOLDING_LIMITS, processes });
   const heard: Heard = { stops: [], endings: [], rebuilds: [], answers: [] };
   holding.listen({
     stopping: (): void => {
@@ -112,12 +110,7 @@ export function createWorld(): World {
     holder,
     holding,
     heard,
-    get isHolderPidAlive(): boolean {
-      return worldState.isHolderPidAlive;
-    },
-    set isHolderPidAlive(isAlive: boolean) {
-      worldState.isHolderPidAlive = isAlive;
-    },
+    processes,
   };
 }
 

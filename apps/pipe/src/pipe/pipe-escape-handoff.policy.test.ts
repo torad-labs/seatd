@@ -8,7 +8,7 @@ import {
   handoffFileOf,
   handoffTextOf,
   readyFileOf,
-  readyPidOf,
+  readyRunOf,
   restoredEnvOf,
 } from "./pipe-escape-handoff.policy.ts";
 
@@ -94,18 +94,23 @@ describe("the hand-off file's text", () => {
   });
 });
 
-describe("the ready file's pid", () => {
+describe("the ready file's run", () => {
   test.each([
-    ["a pid with its newline", `${READY_PID}\n`, READY_PID],
-    ["a padded pid", ` ${PADDED_PID} `, PADDED_PID],
+    ["a pid and its start, with the newline", `${READY_PID} 9001\n`, { pid: READY_PID, start: "9001" }],
+    ["a padded pid and start", ` ${PADDED_PID} 9001 `, { pid: PADDED_PID, start: "9001" }],
+    ["a pid alone, from a file that carries no start", `${READY_PID}\n`, { pid: READY_PID }],
     ["an empty file", "", undefined],
     ["no file", undefined, undefined],
-    ["zero", "0", undefined],
-    ["a negative", "-3", undefined],
-    ["a pid with a tail", "12x", undefined],
-    ["a fraction", "1.5", undefined],
-  ])("reads %s as %s", (_case, text, expected) => {
-    expect(readyPidOf(text)).toBe(expected);
+    ["zero", "0 9001", undefined],
+    ["a negative", "-3 9001", undefined],
+    ["a pid with a tail", "12x 9001", undefined],
+    ["a fraction", "1.5 9001", undefined],
+    ["a start that is not one", `${READY_PID} 09`, undefined],
+    ["a third word", `${READY_PID} 9001 1`, undefined],
+  ])("reads %s", (_case, text, expected) => {
+    // The run as plain text and numbers, so the table can write a start without parsing one.
+    const run: { readonly pid: number; readonly start?: string | undefined } | undefined = readyRunOf(text);
+    expect(run).toEqual(expected);
   });
 });
 

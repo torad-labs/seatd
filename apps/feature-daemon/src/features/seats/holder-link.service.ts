@@ -14,6 +14,7 @@ import {
   type Link,
   receive,
 } from "./held-terminal-entries.service.ts";
+import { holderPresence, holderProcessOf, logKept } from "./holder-presence.service.ts";
 import type { SeatExit } from "./seat.types.ts";
 import type {
   HeldTerminal,
@@ -98,7 +99,7 @@ function reconnected(holding: Holding, connection: HolderConnection): void {
     isSameHolder,
   });
   state.connection = connection;
-  state.pid = connection.identity.pid;
+  state.holderProcess = holderProcessOf(holding, connection.identity.pid);
   state.outage = undefined;
   if (isSameHolder) {
     resumeSameHolder(holding, connection);
@@ -147,17 +148,10 @@ function scheduleRetry(holding: Holding): void {
   });
 }
 
-function isHolderProvenDead(holding: Holding): boolean {
-  const { pid } = holding.state;
-  if (pid === undefined) {
-    return false;
-  }
-  return !holding.deps.isPidAlive(pid);
-}
-
 /**
- * Past the window, seats end ONLY when there is proof the holder process died (`!isPidAlive(pid)`).
- * A live holder stalled on a loaded machine keeps every seat alive while retrying in the background.
+ * Past the window, seats end ONLY when the host says the holder's process is gone. A live holder stalled on a loaded
+ * machine keeps every seat alive while retrying in the background, and so does one the host cannot answer for: an
+ * answer that says nothing is never read as gone.
  */
 function endIfWindowPassed(holding: Holding): void {
   const { state, deps } = holding;
@@ -168,19 +162,14 @@ function endIfWindowPassed(holding: Holding): void {
   if (deps.clock.monotonicMs() - outage.since < deps.limits.reconnectWindowMs) {
     return;
   }
-  if (!isHolderProvenDead(holding)) {
-    if (!outage.hasLoggedStillAlive) {
-      outage.hasLoggedStillAlive = true;
-      deps.logger.warn(
-        "the terminal holder stayed unreachable past the window, but its process is still alive; keeping seats alive and retrying",
-        { pid: state.pid, windowMs: deps.limits.reconnectWindowMs },
-      );
-    }
+  const presence = holderPresence(holding);
+  if (presence !== "gone") {
+    logKept(holding, presence);
     return;
   }
   outage.hasEndedSeats = true;
   deps.logger.error("the terminal holder stayed unreachable; every seat it held has ended", {
-    pid: state.pid,
+    pid: state.holderProcess?.pid,
     windowMs: deps.limits.reconnectWindowMs,
   });
   endEveryProcess(holding);
@@ -230,7 +219,7 @@ function disconnected(holding: Holding, cause: HolderDisconnect): void {
     since: deps.clock.monotonicMs(),
     loggedWrites: new Set(),
     hasEndedSeats: false,
-    hasLoggedStillAlive: false,
+    loggedPresences: new Set(),
   };
   void tryReconnect(holding).catch((error: unknown) => {
     handleReconnectFailure(holding, error);

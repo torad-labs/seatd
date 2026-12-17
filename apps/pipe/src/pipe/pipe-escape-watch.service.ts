@@ -1,3 +1,4 @@
+import type { ExactProcess, PidOnly, Presence } from "@seatd/host/process-signals.port";
 import type { EscapeEnv } from "./pipe-escape.policy.ts";
 import { escapeEnvOf } from "./pipe-escape.policy.ts";
 import { type HandoffClaim, handoffFileOf, readyFileOf } from "./pipe-escape-handoff.policy.ts";
@@ -9,6 +10,12 @@ const FAILED_EXIT = 1;
 const TERM_ESCALATE_TICKS = 200;
 /** Ticks (25 ms each -> 5 s) to wait after SIGKILL before giving up so a wedged process cannot hang forever. */
 const KILL_GIVE_UP_TICKS = 200;
+
+/**
+ * The escaped run's own process, as its ready file names it: its pid and the start of its life, so a stop never
+ * reaches a process the pid was given after the run ended, or its pid alone from a file that carried no start.
+ */
+type EscapedRun = ExactProcess | PidOnly;
 
 /** How the `systemd-run` process itself ended: its exit code, and the signal that ended it, when one did. */
 interface EscapeSpawnEnd {
@@ -27,11 +34,13 @@ interface EscapeWatchDeps {
   ): Promise<EscapeSpawnEnd>;
   /** Holds launcher stops until exit, or releases them to the in-place run if the launcher won the claim. */
   onSignal(forward: (signal: string) => void): () => void;
-  killPid(pid: number, signal: string): void;
-  isPidAlive(pid: number): boolean;
+  /** Sends `signal` to that very run, best effort; a run named by its pid alone is sent nothing. */
+  signalRun(run: EscapedRun, signal: string): void;
+  /** Whether that very run is still there; `unknown` when the host does not say. */
+  presenceOf(run: EscapedRun): Presence;
   signalExit(signal: string): number;
   claimHandoff(path: string): HandoffClaim;
-  readyPid(path: string): number | undefined;
+  readyRun(path: string): EscapedRun | undefined;
   removeHandoffDir(dir: string): void;
   waitTick(): Promise<void>;
   guardStops(): void;
@@ -42,13 +51,13 @@ interface EscapeWatchDeps {
  * not a claim: if the launcher can still unlink the ticket, only it can launch. If the child unlinked
  * first, its pid is already published. Any other failure is not proof that either side won.
  */
-function claimLaunch(deps: EscapeWatchDeps, dir: string): number | "launcher" | "unknown" {
+function claimLaunch(deps: EscapeWatchDeps, dir: string): EscapedRun | "launcher" | "unknown" {
   const claim = deps.claimHandoff(handoffFileOf(dir));
   if (claim === "claimed") {
     return "launcher";
   }
   if (claim === "absent") {
-    return deps.readyPid(readyFileOf(dir)) ?? "unknown";
+    return deps.readyRun(readyFileOf(dir)) ?? "unknown";
   }
   return "unknown";
 }
@@ -59,7 +68,7 @@ interface EscapeLaunch {
 }
 
 interface StopWatch {
-  signalledPid?: number;
+  signalled?: EscapedRun;
   isFinished: boolean;
 }
 
@@ -70,14 +79,14 @@ function forwardStop(
   dir: string,
   signal: string,
 ): number | undefined {
-  if (watch.signalledPid === undefined) {
+  if (watch.signalled === undefined) {
     const owner = claimLaunch(deps, dir);
-    if (typeof owner !== "number") {
+    if (typeof owner === "string") {
       return deps.signalExit(signal);
     }
-    watch.signalledPid = owner;
+    watch.signalled = owner;
   }
-  deps.killPid(watch.signalledPid, signal);
+  deps.signalRun(watch.signalled, signal);
 }
 
 function describeError(error: unknown): string {
@@ -100,15 +109,20 @@ function warnFallback(
   deps.err(`seatd-pipe: ${reason}; the program runs in place with the no-new-privileges bit set`);
 }
 
-function waitPidGone(deps: EscapeWatchDeps, pid: number): Promise<void> {
-  if (!deps.isPidAlive(pid)) {
+/**
+ * Waits for the run to be gone, escalating to SIGKILL while it is seen alive. While the host does not say, nothing is
+ * signalled and the wait goes on, to the same bound.
+ */
+function waitRunGone(deps: EscapeWatchDeps, run: EscapedRun): Promise<void> {
+  if (deps.presenceOf(run) === "gone") {
     return Promise.resolve();
   }
   const gone = Promise.withResolvers<void>();
   let ticks = 0;
   let hasEscalated = false;
   const poll = (): void => {
-    if (!deps.isPidAlive(pid)) {
+    const presence = deps.presenceOf(run);
+    if (presence === "gone") {
       gone.resolve();
       return;
     }
@@ -116,9 +130,11 @@ function waitPidGone(deps: EscapeWatchDeps, pid: number): Promise<void> {
     if (!hasEscalated && ticks >= TERM_ESCALATE_TICKS) {
       hasEscalated = true;
       ticks = 0;
-      deps.killPid(pid, KILL_SIGNAL);
+      if (presence === "alive") {
+        deps.signalRun(run, KILL_SIGNAL);
+      }
     } else if (hasEscalated && ticks >= KILL_GIVE_UP_TICKS) {
-      deps.err(`seatd-pipe: escaped process ${pid} did not exit after ${KILL_SIGNAL}; continuing`);
+      deps.err(`seatd-pipe: escaped process ${run.pid} did not exit after ${KILL_SIGNAL}; continuing`);
       gone.resolve();
       return;
     }
@@ -131,7 +147,7 @@ function waitPidGone(deps: EscapeWatchDeps, pid: number): Promise<void> {
 async function finishRunner(
   deps: EscapeWatchDeps,
   input: {
-    readonly owner: number | "unknown";
+    readonly owner: EscapedRun | "unknown";
     readonly watch: StopWatch;
     readonly end: EscapeSpawnEnd | undefined;
   },
@@ -141,15 +157,17 @@ async function finishRunner(
     deps.err("seatd-pipe: the escape could not settle the launch's hand-off");
     return FAILED_EXIT;
   }
-  const pid = owner;
-  // A surviving service still holds the caller's streams. Stop it only if no stop went there already.
-  const wasAlive = deps.isPidAlive(pid);
-  if (wasAlive) {
-    if (watch.signalledPid === undefined) {
-      watch.signalledPid = pid;
-      deps.killPid(pid, TERMINATE_SIGNAL);
-    }
-    await waitPidGone(deps, pid);
+  const run = owner;
+  // A surviving service still holds the caller's streams. Stop it only if no stop went there already, and only
+  // while it is seen to be that very run: one the host cannot answer for is sent nothing, and waited for.
+  const presence = deps.presenceOf(run);
+  const wasAlive = presence === "alive";
+  if (wasAlive && watch.signalled === undefined) {
+    watch.signalled = run;
+    deps.signalRun(run, TERMINATE_SIGNAL);
+  }
+  if (presence !== "gone") {
+    await waitRunGone(deps, run);
   }
   if (end?.signal !== undefined) {
     return deps.signalExit(end.signal);
@@ -198,7 +216,7 @@ async function runEscaped(
   if (typeof end === "number") {
     exit = end;
   } else {
-    const owner = watch.signalledPid ?? claimLaunch(deps, input.dir);
+    const owner = watch.signalled ?? claimLaunch(deps, input.dir);
     if (owner === "launcher") {
       warnFallback(deps, { end, spawnError });
     } else {
@@ -214,5 +232,5 @@ async function runEscaped(
   return exit;
 }
 
-export type { EscapeLaunch, EscapeSpawnEnd, EscapeWatchDeps };
+export type { EscapedRun, EscapeLaunch, EscapeSpawnEnd, EscapeWatchDeps };
 export { KILL_GIVE_UP_TICKS, runEscaped, TERM_ESCALATE_TICKS };

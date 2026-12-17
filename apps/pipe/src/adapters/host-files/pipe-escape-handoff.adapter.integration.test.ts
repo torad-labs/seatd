@@ -36,6 +36,10 @@ const PERMISSION_BITS = 0o777;
 const CONTENTS = '{"SECRET_KEY":"a key value"}';
 const CHILD_PID = 4321;
 const OTHER_PID = 9999;
+/** The starts the ready file records beside each pid. */
+type ReadyRun = Parameters<typeof writeReadySync>[1];
+const CHILD_RUN: ReadyRun = { pid: CHILD_PID, start: "5550001" };
+const OTHER_RUN: ReadyRun = { pid: OTHER_PID, start: "5550002" };
 
 const scratchDirs: string[] = [];
 
@@ -143,11 +147,11 @@ test("the ready file is published whole over an earlier one, and reads back only
   const root = scratchDirOf();
   const uid = ownUidOf(root);
   const path = `${root}/ready`;
-  expect(writeReadySync(path, CHILD_PID)).toBe(true);
-  expect(readReadySync(path, uid)).toBe(`${CHILD_PID}\n`);
-  expect(writeReadySync(path, OTHER_PID)).toBe(true);
+  expect(writeReadySync(path, CHILD_RUN)).toBe(true);
+  expect(readReadySync(path, uid)).toBe(`${CHILD_PID} ${CHILD_RUN.start}\n`);
+  expect(writeReadySync(path, OTHER_RUN)).toBe(true);
   expect(statSync(path).mode % (PERMISSION_BITS + 1)).toBe(OWNER_ONLY);
-  expect(readReadySync(path, uid)).toBe(`${OTHER_PID}\n`);
+  expect(readReadySync(path, uid)).toBe(`${OTHER_PID} ${OTHER_RUN.start}\n`);
   expect(readReadySync(path, uid + 1)).toBeUndefined();
   expect(readReadySync(`${root}/absent`, uid)).toBeUndefined();
   expect(existsSync(path)).toBe(true);
@@ -159,9 +163,9 @@ test("a dangling link at the ready file's place is replaced by the file itself, 
   const uid = ownUidOf(root);
   const path = `${root}/ready`;
   symlinkSync(`${root}/missing-target`, path);
-  expect(writeReadySync(path, CHILD_PID)).toBe(true);
+  expect(writeReadySync(path, CHILD_RUN)).toBe(true);
   expect(lstatSync(path).isSymbolicLink()).toBe(false);
-  expect(readReadySync(path, uid)).toBe(`${CHILD_PID}\n`);
+  expect(readReadySync(path, uid)).toBe(`${CHILD_PID} ${CHILD_RUN.start}\n`);
   expect(existsSync(`${root}/missing-target`)).toBe(false);
 });
 

@@ -1,6 +1,5 @@
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import { type GroupPresence, groupPresenceOf } from "./acp-command-stop.policy.ts";
-import { errorCode } from "./acp-error.policy.ts";
+import { hostSignals } from "../composition/platform.ts";
 
 /*
  * Whether the system still has a process group, for the command stop and its watch (`acp-command-stop.adapter.ts`).
@@ -8,7 +7,8 @@ import { errorCode } from "./acp-error.policy.ts";
  * That is verified, before anything is signalled, by the caller.
  *
  * `gone` is said only on the system's own word: asked with a signal that is none, it answers that it has no group of
- * the number (`groupPresenceOf`, `acp-command-stop.policy.ts`). Nothing else says it. A group whose processes have
+ * the number (`ProcessSignals.groupPresenceOf`, @seatd/host, which reads every answer in one table). Nothing else says
+ * it, and an answer that says neither is thrown on, never taken for either. A group whose processes have
  * all exited and are not yet reaped is one the system still has: it is `known` until they are reaped, and gone then.
  *
  * What the host reads of this user's processes says one thing more of a group, and only that: a process of it that
@@ -20,7 +20,7 @@ import { errorCode } from "./acp-error.policy.ts";
  */
 
 /** What the system says of a group: it has one of the number (`known`), or it has none (`gone`). */
-type GroupState = GroupPresence;
+type GroupState = "known" | "gone";
 
 /** What is asked of the system about a group. */
 interface GroupReads {
@@ -28,18 +28,11 @@ interface GroupReads {
   isKnown(pgid: number): boolean;
 }
 
-/** Asks the system with a signal that is none. An answer that says nothing of the group is thrown as it came. */
+/** Asks the system with a signal that is none. An answer that says nothing of the group is thrown on. */
 function isGroupKnown(pgid: number): boolean {
-  let refusal: unknown;
-  let presence: GroupPresence | undefined = "known";
-  try {
-    process.kill(-pgid, 0);
-  } catch (error: unknown) {
-    refusal = error;
-    presence = groupPresenceOf(errorCode(error) ?? "");
-  }
-  if (presence === undefined) {
-    throw refusal;
+  const presence = hostSignals().groupPresenceOf(pgid);
+  if (presence === "unknown") {
+    throw new Error(`the system would not say whether process group ${pgid} is there`);
   }
   return presence === "known";
 }

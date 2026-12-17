@@ -11,6 +11,7 @@ import {
   type HoldingLimits,
 } from "./held-terminal-entries.service.ts";
 import { bind, openLink } from "./holder-link.service.ts";
+import { holderProcessOf } from "./holder-presence.service.ts";
 import type { HoldingListener, SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { ScreenDrawing } from "./seat-screens.port.ts";
@@ -75,7 +76,7 @@ async function takeOver(
     heldTerminals: connection.held.length,
   });
   state.instance = identity.instance;
-  state.pid = identity.pid;
+  state.holderProcess = holderProcessOf(holding, identity.pid);
   const taken = connection.held.map((terminal) => takenOf(holding, terminal));
   bind(holding, { link, connection });
   return ok(taken);
@@ -229,7 +230,7 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
       link: undefined,
       connection: undefined,
       instance: undefined,
-      pid: undefined,
+      holderProcess: undefined,
       entries: new Map(),
       byProcess: new Map(),
       released: new Set(),

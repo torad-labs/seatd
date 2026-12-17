@@ -1,3 +1,5 @@
+import type { ExactProcess, PidOnly } from "@seatd/host/process-signals.port";
+import { parseProcessStart } from "@seatd/host/process-start";
 import { ESCAPE_MARKER, type EscapeEnv, trimmedBaseOf } from "./pipe-escape.policy.ts";
 
 /*
@@ -5,8 +7,8 @@ import { ESCAPE_MARKER, type EscapeEnv, trimmedBaseOf } from "./pipe-escape.poli
  * environment names cross, the text they cross as, where their folder sits, and what the run inside puts back.
  * The folder is made fresh for each launch by the adapter, owner-only with an unpredictable name, and holds two
  * files: the environment's, whose unlink is the one claim that decides which of the two runs launches, and the
- * ready file the run inside publishes with its own pid before it claims, which is how the outer launcher learns
- * where its stops belong.
+ * ready file the run inside publishes with its own pid and start before it claims, which is how the outer launcher
+ * learns where its stops belong, and that no later process given the pid is where they belong.
  *
  * Which names cross: all of the launch's, in their given order, once each, minus the ones below. A name that is
  * not a shell identifier (such as `BASH_FUNC_x%%`) cannot be set in a service, and the names a service manager
@@ -138,16 +140,27 @@ function restoredEnvOf(text: string | undefined): Record<string, string> {
   return Object.fromEntries(entries);
 }
 
-/** The pid a ready file's text names, or undefined when it names none a stop could be sent to. */
-function readyPidOf(text: string | undefined): number | undefined {
-  if (text === undefined) {
+/** A pid as a ready file writes it: digits, the first not 0. */
+const READY_PID = /^[1-9]\d*$/u;
+
+/**
+ * The run a ready file's text names: its pid and the start of its life, or its pid alone from a file that carries no
+ * start (which no stop is ever sent to), or undefined when it names no process at all.
+ */
+function readyRunOf(text: string | undefined): ExactProcess | PidOnly | undefined {
+  const [pidText = "", startText, ...rest] = (text ?? "").trim().split(" ");
+  const pid = Number(pidText);
+  if (!(READY_PID.test(pidText) && Number.isSafeInteger(pid)) || rest.length > 0) {
     return undefined;
   }
-  const pid = Number(text.trim());
-  if (!Number.isInteger(pid) || pid <= 0) {
+  if (startText === undefined) {
+    return { pid };
+  }
+  const start = parseProcessStart(startText);
+  if (start === undefined) {
     return undefined;
   }
-  return pid;
+  return { pid, start };
 }
 
 /**
@@ -170,6 +183,6 @@ export {
   handoffFileOf,
   handoffTextOf,
   readyFileOf,
-  readyPidOf,
+  readyRunOf,
   restoredEnvOf,
 };

@@ -1,77 +1,40 @@
-import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import type { ProcessSignals } from "@seatd/host/process-signals.port";
+import { parseProcessStart } from "@seatd/host/process-start";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 
-/** The `code` of a system error such as `ESRCH`, when it has one. */
-function codeOf(error: unknown): string | undefined {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return error.code;
-  }
-  return undefined;
-}
-
-/** Whether this user may signal the pid: signal 0 checks it without sending anything. */
-function isSignallable(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code = codeOf(error);
-    if (code === "ESRCH" || code === "EPERM") {
-      return false;
-    }
-    throw error;
-  }
-}
-
-/** The process's start identity, when this user may signal it and the host says it lives. */
-function startOf(facts: ProcessFacts, pid: number): string | undefined {
-  if (!isSignallable(pid)) {
+/** The start of the life `pid` names now, when that is a life this user may signal. */
+function startOf(signals: ProcessSignals, pid: number): string | undefined {
+  const life = signals.lifeOf(pid);
+  if (life.kind !== "known") {
     return undefined;
   }
-  const read = facts.fact(pid);
-  if (read.kind !== "known") {
-    return undefined;
-  }
-  return read.value.start;
+  return life.value.start;
 }
 
-const MAX_POSIX_PID = 2_147_483_647;
-
-/** Whether the process with `pid` still exists: invalid PIDs and `ESRCH` are dead; success or `EPERM` proves alive. */
-export function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0 || pid > MAX_POSIX_PID) {
-    return false;
+/** Signals that very life of the pid. A life gone, or one the host will not answer for, is sent nothing. */
+function signalLife(signals: ProcessSignals, target: PidIdentity, signal: SeatSignal): Promise<void> {
+  const start = parseProcessStart(target.start);
+  if (start === undefined) {
+    return Promise.resolve();
   }
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return codeOf(error) === "EPERM";
+  const delivery = signals.signal({ pid: target.pid, start }, signal);
+  if (delivery === "refused") {
+    return Promise.reject(new Error(`the system refused ${signal} to pid ${target.pid}`));
   }
+  return Promise.resolve();
 }
 
 /**
- * Signals and liveness for a pipe seat's process by its pid, over `process.kill` and the host's process facts (32-pipe-seats.md). No
+ * Signals and liveness for a pipe seat's process by its pid, over the host's process signals (32-pipe-seats.md). No
  * terminal holds such a process, so its pid is the daemon's only handle on it, bound to its start: a pid the host
  * gave another process once the seat's ended is never signalled. A pid that is gone is not an error: the seat's
  * exit reaches it another way.
  */
-export function createPidControl(deps: { readonly facts: ProcessFacts }): PidControl {
+export function createPidControl(deps: { readonly signals: ProcessSignals }): PidControl {
   return {
-    startOf: (pid: number): Promise<string | undefined> => Promise.resolve(startOf(deps.facts, pid)),
-    signal: (target: PidIdentity, signal: SeatSignal): Promise<void> => {
-      if (startOf(deps.facts, target.pid) !== target.start) {
-        return Promise.resolve();
-      }
-      try {
-        process.kill(target.pid, signal);
-      } catch (error) {
-        if (codeOf(error) !== "ESRCH") {
-          return Promise.reject(error);
-        }
-      }
-      return Promise.resolve();
-    },
+    startOf: (pid: number): Promise<string | undefined> => Promise.resolve(startOf(deps.signals, pid)),
+    signal: (target: PidIdentity, signal: SeatSignal): Promise<void> =>
+      signalLife(deps.signals, target, signal),
   };
 }

@@ -1,3 +1,4 @@
+import type { ExactProcess, PidOnly, Presence, ProcessSignals } from "@seatd/host/process-signals.port";
 import {
   claimHandoffSync,
   createHandoffDirSync,
@@ -10,8 +11,8 @@ import {
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { ESCAPE_MARKER, type SelfCommand } from "./pipe-escape.policy.ts";
 import type { PipeEscapeDeps } from "./pipe-escape.service.ts";
-import { droppedEnvNamesOf, type HandoffRead, readyPidOf } from "./pipe-escape-handoff.policy.ts";
-import type { EscapeSpawnEnd } from "./pipe-escape-watch.service.ts";
+import { droppedEnvNamesOf, type HandoffRead, readyRunOf } from "./pipe-escape-handoff.policy.ts";
+import type { EscapedRun, EscapeSpawnEnd } from "./pipe-escape-watch.service.ts";
 import { FORWARDED_SIGNALS } from "./pipe-signals.policy.ts";
 
 /*
@@ -20,8 +21,9 @@ import { FORWARDED_SIGNALS } from "./pipe-signals.policy.ts";
  * adapter. Nothing here runs off Linux: composition hands it the platform, and the service asks for none of it
  * elsewhere, so the darwin path never reads `/proc`. The launcher names itself only through `self`, which the
  * service calls once the escape is going ahead, so a launch that stays in place never resolves it. Stops go
- * straight to the escaped run's pid — same user, same pid namespace — so no second route to the manager is
- * needed, and none can disagree with the one `systemd-run` took.
+ * straight to the escaped run's process — same user, same pid namespace — by its pid and the start of its life, so
+ * no second route to the manager is needed, none can disagree with the one `systemd-run` took, and a process given
+ * the pid after the run ended is never reached.
  */
 
 /** One step of a watch: short, because it ends the moment the ready file stands, the run ends, or a pid goes. */
@@ -44,13 +46,6 @@ const SOCKET_ABSENT_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR", "
 
 function hasErrnoCode(error: unknown, codes: ReadonlySet<string>): boolean {
   return error instanceof Error && "code" in error && typeof error.code === "string" && codes.has(error.code);
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error);
 }
 
 async function readOwnStatus(): Promise<string | undefined> {
@@ -113,38 +108,23 @@ async function spawnEscapeProcess(
 
 /**
  * Sends `signal` straight to the escaped run's own process, best effort: the outer launcher stays to answer
- * with the unit's exit, so what would have ended it ends the program in its place instead.
+ * with the unit's exit, so what would have ended it ends the program in its place instead. Only that very life of
+ * the pid is signalled; a run whose start is not known is sent nothing.
  */
-function killEscapedProcess(pid: number, signal: string): void {
-  try {
-    process.kill(pid, signal);
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
-      return;
-    }
-    process.stderr.write(`seatd-pipe: failed to send ${signal} to pid ${pid}: ${describeError(error)}\n`);
+function signalEscapedRun(
+  signals: ProcessSignals,
+  sending: { readonly run: EscapedRun; readonly signal: string },
+): void {
+  const { run, signal } = sending;
+  if (run.start === undefined) {
+    process.stderr.write(`seatd-pipe: ${signal} was not sent to pid ${run.pid}: its start is not known\n`);
+    return;
   }
-}
-
-/**
- * Whether the escaped run's process is still there. The pid is the service's main process, and this escape is
- * arranged with the launcher and the user manager in one pid namespace, so the number the ready file names is
- * the process to look at here. Signal 0 sends nothing; it only asks whether a signal could be sent.
- */
-function isEscapedProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error) {
-      if (error.code === "ESRCH") {
-        return false;
-      }
-      if (error.code === "EPERM") {
-        return true;
-      }
-    }
-    throw error;
+  const delivery = signals.signal(run, signal);
+  if (delivery === "refused" || delivery === "unknown") {
+    process.stderr.write(
+      `seatd-pipe: ${signal} was not sent to pid ${run.pid}: the system answered ${delivery}\n`,
+    );
   }
 }
 
@@ -220,8 +200,10 @@ function restoreOwnEnv(values: Readonly<Record<string, string>>): void {
  */
 function createPipeEscapeDeps(options: {
   readonly isLinux: boolean;
+  readonly signals: ProcessSignals;
   signalExit(signal: string): number;
 }): PipeEscapeDeps {
+  const { signals } = options;
   return {
     isLinux: options.isLinux,
     env: Bun.env,
@@ -235,16 +217,19 @@ function createPipeEscapeDeps(options: {
     isSocket: isSocketFile,
     spawnEscape: spawnEscapeProcess,
     onSignal: forwardSignals,
-    killPid: killEscapedProcess,
-    isPidAlive: isEscapedProcessAlive,
+    signalRun: (run: EscapedRun, signal: string): void => signalEscapedRun(signals, { run, signal }),
+    presenceOf: (run: ExactProcess | PidOnly): Presence => signals.presenceOf(run),
     signalExit: options.signalExit,
     guardStops: stopGuardOf(options.signalExit),
     claimHandoff: claimHandoffSync,
     createHandoffDir: createHandoffDirSync,
     writeHandoff: writeHandoffSync,
     readHandoff: (path: string): HandoffRead => readHandoffSync(path, ownUid()),
-    writeReady: writeReadySync,
-    readyPid: (path: string): number | undefined => readyPidOf(readReadySync(path, ownUid())),
+    writeReady: (path: string, pid: number): boolean => {
+      const life = signals.lifeOf(pid);
+      return life.kind === "known" && writeReadySync(path, life.value);
+    },
+    readyRun: (path: string): EscapedRun | undefined => readyRunOf(readReadySync(path, ownUid())),
     removeHandoffDir: removeHandoffDirSync,
     waitTick: async (): Promise<void> => {
       await Bun.sleep(WATCH_POLL_MS);

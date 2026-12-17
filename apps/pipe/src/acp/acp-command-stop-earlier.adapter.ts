@@ -10,7 +10,8 @@ import { stripChildCredentials } from "../child-credentials.policy.ts";
  * process that has not exited; or, the recorded shell having been reaped, a process under this translator still runs
  * in the group it led. The table is read twice, as that build read it, and both readings must say so. Nothing more is
  * asked of the record: a second the clock has since been set back from is still the one its shell arrived in, and
- * every released build's shim wrote that second and no other number.
+ * every released build's shim wrote that second and no other number. What it answers is the process it saw in the
+ * group, so the signal is sent through that process's life, read again then, and only while it is in the group.
  *
  * This is parentage and age, read from `ps`: weaker than the start a launch of this build is known by, which names
  * one life of a pid. It is never asked of a launch whose record has an arrival of this build's, and it answers only
@@ -98,27 +99,34 @@ function isGroupRunning(rows: readonly ProcessRow[], pgid: number): boolean {
   return rows.some((row) => row.pgid === pgid && !DEFUNCT_STATE.test(row.state));
 }
 
-/** Whether one reading of the table, made at `nowMs`, shows the launch to be the group its recorded pid led. */
-function isWitnessedIn(
+/**
+ * The process one reading of the table, made at `nowMs`, shows running in the group the launch's recorded pid led:
+ * that shell itself while it leads the group, or, once it was reaped, a process under this translator still in it.
+ * None when the reading does not show the launch so.
+ */
+function memberIn(
   rows: readonly ProcessRow[],
   launch: EarlierLaunch & { readonly nowMs: number },
-): boolean {
+): number | undefined {
   const descendants = descendantsOf(rows, launch.rootPid);
   const row = rows.find((candidate) => candidate.pid === launch.pid);
   if (row === undefined) {
     // The recorded shell exited and was reaped; its children keep its group, which no live process can still lead.
-    return rows.some(
+    return rows.find(
       (member) =>
         member.pgid === launch.pid && !DEFUNCT_STATE.test(member.state) && descendants.has(member.pid),
-    );
+    )?.pid;
   }
-  return (
+  const isWitnessed =
     row.pgid === row.pid &&
     row.elapsedSeconds !== undefined &&
     descendants.has(row.pid) &&
     launch.nowMs - row.elapsedSeconds * MS_PER_SECOND <= launch.atMs + LAUNCH_SLACK_MS &&
-    isGroupRunning(rows, row.pgid)
-  );
+    isGroupRunning(rows, row.pgid);
+  if (!isWitnessed) {
+    return undefined;
+  }
+  return row.pid;
 }
 
 async function processRows(): Promise<readonly ProcessRow[]> {
@@ -132,14 +140,18 @@ async function processRows(): Promise<readonly ProcessRow[]> {
   return processRowsOf(text);
 }
 
-/** Whether the earlier build's proof holds of the launch, in two readings of the table one after the other. */
-async function isEarlierLaunchWitnessed(launch: EarlierLaunch): Promise<boolean> {
+/**
+ * A process the earlier build's proof shows running in the launch's group, in two readings of the table one after the
+ * other (the second's), or none where the proof does not hold. The group is signalled through that process
+ * (`acp-command-stop.adapter.ts`), and only while that process is in it.
+ */
+async function earlierLaunchMemberOf(launch: EarlierLaunch): Promise<number | undefined> {
   const nowMs = Date.now();
-  if (!isWitnessedIn(await processRows(), { ...launch, nowMs })) {
-    return false;
+  if (memberIn(await processRows(), { ...launch, nowMs }) === undefined) {
+    return undefined;
   }
   const again = await processRows();
-  return isWitnessedIn(again, { ...launch, nowMs: Date.now() });
+  return memberIn(again, { ...launch, nowMs: Date.now() });
 }
 
-export { isEarlierLaunchWitnessed };
+export { earlierLaunchMemberOf };
