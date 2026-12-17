@@ -14,7 +14,8 @@ import { forgetConversation } from "./check-forget.adapter.ts";
  * Asking the agent's own delete for a run's conversation, against scripted agents. This protects that the agent is
  * asked with the shipped command and the conversation's id as one argument, and that a delete that fails, or an agent
  * that cannot be started, is answered as not removed with the reason, never thrown, so the run still writes its
- * record.
+ * record. And that a delete that hangs, leaving a process that holds its output, or one the run stops, ends when the
+ * check says, whatever holds its pipes.
  */
 
 /** The shipped check of agy. */
@@ -30,6 +31,11 @@ function shippedCheck(): AgentCheck {
 
 const CHECK: AgentCheck = shippedCheck();
 const ID = crypto.randomUUID();
+/** A run nobody stops. */
+const GOING: AbortSignal = new AbortController().signal;
+const SHORT_FORGET_MS = 500;
+/** Well past the short bound, and far short of the holder's life: a delete that waited on its pipes would pass it. */
+const ENDS_WITHIN_MS = 10_000;
 
 /** Runs `body` in a private folder of its own, removed when it ends. */
 async function inFolder(body: (folder: string) => Promise<void>): Promise<void> {
@@ -54,6 +60,7 @@ test("the agent is asked with its own delete command and the conversation's id a
       agent: scriptedAgent(folder, 0),
       id: ID,
       env: {},
+      stop: GOING,
     });
 
     expect(notRemovedBecause).toBeUndefined();
@@ -62,9 +69,78 @@ test("the agent is asked with its own delete command and the conversation's id a
 
 test("a delete that fails, or an agent that cannot start, is answered as not removed, saying why", () =>
   inFolder(async (folder) => {
-    const failing = await forgetConversation(CHECK, { agent: scriptedAgent(folder, 1), id: ID, env: {} });
-    const missing = await forgetConversation(CHECK, { agent: `${folder}/no-such-agent`, id: ID, env: {} });
+    const failing = await forgetConversation(CHECK, {
+      agent: scriptedAgent(folder, 1),
+      id: ID,
+      env: {},
+      stop: GOING,
+    });
+    const missing = await forgetConversation(CHECK, {
+      agent: `${folder}/no-such-agent`,
+      id: ID,
+      env: {},
+      stop: GOING,
+    });
 
     expect(failing).toBe(`${folder}/agy conversations clean --yes ${ID} exited 1`);
-    expect(missing).toStartWith(`${folder}/no-such-agent conversations clean --yes ${ID} exited`);
+    expect(missing).toStartWith(`${folder}/no-such-agent conversations clean --yes ${ID} `);
   }));
+
+/**
+ * A scripted agent whose delete starts a process outside its group that holds its output, writes that process's pid
+ * to `holder`, and never ends.
+ */
+function hangingAgent(folder: string): string {
+  const script = `${folder}/hanging.ts`;
+  writeExecutableSync(
+    script,
+    [
+      'const held = Bun.spawn(["sleep", "600"], { detached: true, stdin: "ignore", stdout: "inherit", stderr: "inherit" });',
+      `await Bun.write(${JSON.stringify(`${folder}/holder`)}, String(held.pid));`,
+      "held.unref();",
+      "await Bun.sleep(600_000);",
+    ].join("\n"),
+  );
+  const agent = `${folder}/agy`;
+  writeExecutableSync(agent, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  return agent;
+}
+
+/** Ends the process the hanging agent left holding its output, if it started one. */
+function endHolder(folder: string): void {
+  const pid = Number(readTextSync(`${folder}/holder`));
+  if (Number.isSafeInteger(pid) && pid > 0) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (error: unknown) {
+      process.stderr.write(`the holder ${String(pid)} was already gone: ${String(error)}\n`);
+    }
+  }
+}
+
+test(
+  "a delete that hangs while a process it left holds its output ends at its bound, or at a stop",
+  () =>
+    inFolder(async (folder) => {
+      const agent = hangingAgent(folder);
+      const short: AgentCheck = { ...CHECK, times: { ...CHECK.times, forgetMs: SHORT_FORGET_MS } };
+      const stopper = new AbortController();
+      try {
+        const started = Date.now();
+        const timedOut = await forgetConversation(short, { agent, id: ID, env: {}, stop: GOING });
+        const timedMs = Date.now() - started;
+        endHolder(folder);
+        setTimeout(() => stopper.abort(), SHORT_FORGET_MS);
+        const stopped = await forgetConversation(CHECK, { agent, id: ID, env: {}, stop: stopper.signal });
+
+        expect(timedOut).toBe(
+          `${agent} conversations clean --yes ${ID} did not end within 500 ms and was ended`,
+        );
+        expect(timedMs).toBeLessThan(ENDS_WITHIN_MS);
+        expect(stopped).toStartWith("a second stop signal ended the run while");
+      } finally {
+        endHolder(folder);
+      }
+    }),
+  ENDS_WITHIN_MS * 2,
+);

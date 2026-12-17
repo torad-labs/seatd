@@ -1,18 +1,12 @@
-import {
-  makeFolderSync,
-  makePrivateFolderSync,
-  removeFolderSync,
-} from "../adapters/host-files/check-files.adapter.ts";
+import { makeFolderSync, makePrivateFolderSync } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
-import { heldBackBy } from "./check-conversation.policy.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
-import { forgetConversation } from "./check-forget.adapter.ts";
+import { type Ended, enderOf, onStopSignals } from "./check-end.adapter.ts";
 import { agentFileOn, appendRecord, thisBuild } from "./check-host.adapter.ts";
 import { KEPT_RUNS_FILE, keptRunsText } from "./check-kept.policy.ts";
 import { verdictOf } from "./check-measure.policy.ts";
-import type { ProcessRow } from "./check-processes.policy.ts";
 import type { CheckOutcome, CheckRecord, CheckTrigger, ConversationMark } from "./check-record.types.ts";
 import type { ReportFacts } from "./check-report.policy.ts";
 import type { QuestionResult } from "./check-result.types.ts";
@@ -25,12 +19,10 @@ import { type RunningSession, startSession } from "./check-session.adapter.ts";
  * process it started ended, its folder removed unless kept, the agent asked with its own delete command to delete
  * the conversation the run created (the check never writes the agent's store), and the outcome appended to the
  * records under the seatd root, naming that conversation. Whatever fails part way, and a Ctrl-C or SIGTERM to the
- * check, still ends what it started.
+ * check, still ends what it started and writes the record (`check-end.adapter.ts`).
  */
 
 const RUN_ID_LENGTH = 8;
-const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-const INTERRUPTED_EXIT = 130;
 
 interface OneRun {
   readonly check: AgentCheck;
@@ -85,84 +77,51 @@ function recordOf(
   };
 }
 
-/** Ends the session once, whoever asks first: the run's own end, or a signal to the check. */
-function closerOf(session: RunningSession): () => Promise<readonly ProcessRow[]> {
-  let closing: Promise<readonly ProcessRow[]> | undefined;
-  return (): Promise<readonly ProcessRow[]> => {
-    closing ??= session.close();
-    return closing;
-  };
+const NOT_BEGUN: RunResult = { questions: [], notRun: "the run ended before it began", runs: [] };
+const INTERRUPTED: RunResult = { questions: [], notRun: "a stop signal ended the run", runs: [] };
+
+/** What a run's record is written from, besides how it ended. */
+interface RecordInput {
+  readonly folder: string;
+  readonly session: RunningSession;
+  readonly at: Date;
 }
 
-/**
- * What a run leaves once it ended: its folder is removed unless kept, and the agent is asked to delete the
- * conversation the run created, by the id the agent gave its own `session/new`, unless the run is kept or a process
- * of it outlived its end (`left`). Answers that conversation, whether the agent removed it, and why not.
- */
-async function forgetOnce(
+/** Writes the run's kept runs and its record, and answers what the report says. */
+function recordRun(
   run: OneRun,
-  input: {
-    readonly folder: string;
-    readonly session: RunningSession;
-    readonly agent: string;
-    readonly left: readonly ProcessRow[];
-  },
-): Promise<ConversationMark | undefined> {
-  if (run.keep === undefined) {
-    removeFolderSync(input.folder);
+  input: RecordInput & { readonly result: RunResult; readonly ended: Ended },
+): ReportFacts {
+  const { result, ended, session } = input;
+  let kept: string | undefined;
+  if (run.keep !== undefined) {
+    kept = input.folder;
+    const runs = keptRunsText({ harness: run.check.harness, runs: result.runs });
+    writePrivateFileSync(`${input.folder}/${KEPT_RUNS_FILE}`, new TextEncoder().encode(runs));
   }
-  const id = input.session.conversation();
-  if (id === undefined) {
-    return undefined;
-  }
-  const held = heldBackBy({
-    isKept: run.keep !== undefined,
-    left: input.left.length,
-    agent: run.check.agent,
+  const record = recordOf(run, {
+    result,
+    version: session.agentVersion(),
+    at: input.at,
+    conversation: ended.conversation,
   });
-  if (held !== undefined) {
-    return { id, isRemoved: false, reason: held };
-  }
-  const reason = await forgetConversation(run.check, { agent: input.agent, id, env: run.env });
-  return { id, isRemoved: reason === undefined, reason };
-}
-
-/** Forgets once, whoever asks first: the run's own end, or a signal to the check, however many arrive. */
-function forgetterOf(
-  run: OneRun,
-  input: { readonly folder: string; readonly session: RunningSession; readonly agent: string },
-): (left: readonly ProcessRow[]) => Promise<ConversationMark | undefined> {
-  let forgetting: Promise<ConversationMark | undefined> | undefined;
-  return (left: readonly ProcessRow[]): Promise<ConversationMark | undefined> => {
-    forgetting ??= forgetOnce(run, { ...input, left });
-    return forgetting;
+  const recordFile = appendRecord(run.root, record);
+  return {
+    record,
+    conversation: session.conversation(),
+    questions: result.questions,
+    left: ended.left,
+    recordFile,
+    kept,
   };
 }
 
-function onStopSignals(
-  close: () => Promise<readonly ProcessRow[]>,
-  forget: (left: readonly ProcessRow[]) => Promise<unknown>,
-): () => void {
-  const handler = (): void => {
-    close()
-      .then(forget)
-      .then(
-        () => {
-          process.exit(INTERRUPTED_EXIT);
-        },
-        (error: unknown) => {
-          process.stderr.write(`seatd-pipe --check: ending the run: ${String(error)}\n`);
-          process.exit(INTERRUPTED_EXIT);
-        },
-      );
-  };
-  for (const name of STOP_SIGNALS) {
-    process.on(name, handler);
-  }
-  return (): void => {
-    for (const name of STOP_SIGNALS) {
-      process.off(name, handler);
-    }
+/** Writes the record once, whoever ends the run first: its own end, or a stop signal. */
+function recorderOf(run: OneRun, input: RecordInput): (result: RunResult, ended: Ended) => ReportFacts {
+  let facts: ReportFacts | undefined;
+  return (result: RunResult, ended: Ended): ReportFacts => {
+    facts ??= recordRun(run, { ...input, result, ended });
+    return facts;
   };
 }
 
@@ -178,45 +137,32 @@ async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
     env: run.env,
     realAgent,
   });
-  const close = closerOf(session);
-  const forget = forgetterOf(run, { folder, session, agent: realAgent });
-  const release = onStopSignals(close, forget);
-  let result: RunResult = { questions: [], notRun: "the run ended before it began", runs: [] };
-  let left: readonly ProcessRow[] = [];
-  let conversation: ConversationMark | undefined;
+  const ender = enderOf({
+    check: run.check,
+    env: run.env,
+    isKept: run.keep !== undefined,
+    folder,
+    session,
+    agent: realAgent,
+  });
+  const recorder = recorderOf(run, { folder, session, at });
+  const release = onStopSignals({
+    first: async (): Promise<ReportFacts> => recorder(INTERRUPTED, await ender.end()),
+    forced: (): void => {
+      recorder(INTERRUPTED, ender.force());
+    },
+  });
   try {
-    result = await runScenarios(session, {
+    const result = await runScenarios(session, {
       check: run.check,
       names: SCENARIO_NAMES,
       runId: `sc-${runId}`,
       newId: () => crypto.randomUUID(),
-    });
+    }).catch((error: unknown): RunResult => ({ ...NOT_BEGUN, notRun: `the run failed: ${String(error)}` }));
+    return recorder(result, await ender.end());
   } finally {
-    left = await close();
-    try {
-      conversation = await forget(left);
-    } finally {
-      release();
-    }
-    if (run.keep !== undefined) {
-      const runs = keptRunsText({ harness: run.check.harness, runs: result.runs });
-      writePrivateFileSync(`${folder}/${KEPT_RUNS_FILE}`, new TextEncoder().encode(runs));
-    }
+    release();
   }
-  const record = recordOf(run, { result, version: session.agentVersion(), at, conversation });
-  const recordFile = appendRecord(run.root, record);
-  let kept: string | undefined;
-  if (run.keep !== undefined) {
-    kept = folder;
-  }
-  return {
-    record,
-    conversation: session.conversation(),
-    questions: result.questions,
-    left,
-    recordFile,
-    kept,
-  };
 }
 
 export type { OneRun };
