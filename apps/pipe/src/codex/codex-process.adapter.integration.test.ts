@@ -53,6 +53,7 @@ for (;;) {
     else await record("turn/start");
     answer(message.id, {turn:{id:"turn-1"}});
     if (crashFirst && isFirstChild) process.exit(1);
+    send({jsonrpc:"2.0", method:"turn/started", params:{threadId:"thread-1", turn:{id:"turn-1", status:"inProgress", items:[]}}});
     send({jsonrpc:"2.0", id:"approval", method:"item/commandExecution/requestApproval", params:{itemId:"tool-1"}});
   } else if (message.method === "turn/interrupt") {
     await record(message.params.turnId);

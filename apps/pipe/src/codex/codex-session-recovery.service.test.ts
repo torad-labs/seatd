@@ -1,14 +1,9 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  type FakeAgy,
-  findControlReply,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpMcpServer, AcpSessionMapping, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -24,7 +19,7 @@ const CLOCK_STEP = 50;
 const ERROR_CODE_BUSY = -32_603;
 
 function createResumableFakeCodex(turnId: string): FakeAgy {
-  return createFakeAgy((method, _params, self) => {
+  return createFakeCodex((method, _params, self) => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
     }
@@ -160,7 +155,7 @@ test("recovers after codex app-server exits unexpectedly by respawning with MCP 
 });
 
 test("Desktop MCP servers survive a failed initial open and are passed on retry", async () => {
-  const broken = createFakeAgy((method) => {
+  const broken = createFakeCodex((method) => {
     if (method === "initialize") {
       return { kind: "refused", code: ERROR_CODE_BUSY, message: "booting" };
     }

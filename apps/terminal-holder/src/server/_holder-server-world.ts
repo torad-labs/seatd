@@ -10,6 +10,7 @@ import {
   OUTPUT_GAP_CAPABILITY,
   TERMINAL_WAIT_CAPABILITY,
 } from "@seatd/holder-protocol/holder-protocol";
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import {
   createMemoryTerminalLauncher,
   type MemoryLauncherOptions,
@@ -34,6 +35,15 @@ export const CAPABILITIES: readonly string[] = [
   OUTPUT_GAP_CAPABILITY,
 ];
 export const IDENTITY: HolderIdentity = { pid: 4242, instance: "holder-instance", startedAt: STARTED_AT };
+/** The build this holder names in its welcome. */
+export const BUILD: BuildIdentity = {
+  kind: "built",
+  version: "0.2.0",
+  commit: "a054e54",
+  dirty: false,
+  bun: "1.4.5",
+  id: "holder-build",
+};
 export const SPAWN: SpawnFields = {
   request: 1,
   argv: ["sh", "-c", "cat"],
@@ -73,6 +83,7 @@ export function holderWorld(options: HolderWorldOptions = {}): HolderWorld {
     protocol: HOLDER_PROTOCOL_VERSION,
     capabilities: options.capabilities ?? CAPABILITIES,
     identity: IDENTITY,
+    build: BUILD,
     replayBytes: REPLAY_BYTES,
     maxTerminalUnsentBytes: options.maxTerminalUnsentBytes,
     roundRobinQuantumBytes: options.roundRobinQuantumBytes,

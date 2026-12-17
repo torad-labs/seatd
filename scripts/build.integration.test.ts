@@ -168,7 +168,7 @@ describe("the single-file build's daemon", () => {
     test("builds a daemon that starts from a clean environment and answers seatd doctor", async () => {
       const doctor = await doctorOfCleanStart();
       // ASCII marks: a clean environment names no locale. No agent is on its PATH, and no warning is counted.
-      expect(doctor.stdout).toEndWith("\n+ all 9 checks passed\n");
+      expect(doctor.stdout).toEndWith("\n+ all 10 checks passed\n");
       expect(doctor.exitCode).toBe(0);
     });
   });

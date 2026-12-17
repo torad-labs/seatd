@@ -1,14 +1,9 @@
 import { expect, test } from "bun:test";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  type FakeAgy,
-  findControlReply,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, AcpConnection, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -91,7 +86,7 @@ function createWorld(options: {
 }
 
 function codexServer(onTurn: (input: string, self: FakeAgy) => AcpAnswer | Promise<AcpAnswer>): FakeAgy {
-  return createFakeAgy((method, params, self) => {
+  return createFakeCodex((method, params, self) => {
     if (method === "thread/start" || method === "thread/resume") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }

@@ -39,9 +39,9 @@ const COMMAND = "echo ready; exec sleep 30";
 const CRASH_METHOD = "fixture/crash";
 const SAY_METHOD = "fixture/say";
 
-/** What a transcript watch of the scene does when it is paused or stopped. */
+/** What a transcript watch of the scene does when it is stopped. */
 function nothing(): void {
-  // The test is the transcript: there is nothing to pause or stop.
+  // The test is the transcript: there is nothing to stop.
 }
 
 interface ReconnectScene {
@@ -184,7 +184,7 @@ function sessionOver(
     wakeupWatch: {
       watch: (watched: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
         readers.push(watched.onStep);
-        return { pause: nothing, resumeFromEnd: () => Promise.resolve(), stop: nothing };
+        return { resumeFromEnd: () => Promise.resolve(), stop: nothing };
       },
     },
   });

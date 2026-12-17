@@ -85,7 +85,6 @@ function countingWakeupPort(): { readonly port: WakeupWatchPort; readonly stops:
     stops,
     port: {
       watch: (): WakeupWatcher => ({
-        pause: (): void => undefined,
         resumeFromEnd: (): Promise<void> => Promise.resolve(),
         pollNow: (): Promise<void> => Promise.resolve(),
         stop: (): void => {

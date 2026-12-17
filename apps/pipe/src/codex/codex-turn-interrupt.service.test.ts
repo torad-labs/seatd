@@ -3,7 +3,7 @@ import { controlLine } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import { notify, startTurn } from "./_codex-compaction-world.ts";
 
-test("an interrupt acknowledged before turn/start is sent to Codex when its turn id arrives", async () => {
+test("an interrupt acknowledged before turn/start is sent to Codex once Codex starts the turn", async () => {
   const world = await startTurn(() => undefined, { isStartHeld: true });
   world.stdin.push(controlLine("stop-early", { subtype: "interrupt" }));
   await waitUntil(() =>

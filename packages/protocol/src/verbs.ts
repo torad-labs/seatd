@@ -1,5 +1,6 @@
 import { CAPABILITY } from "./capabilities.ts";
 import { ACTIVITY_HISTORY_VERB } from "./verb-activity-history.ts";
+import { BUILDS_VERB } from "./verb-builds.ts";
 import { BYPASS_FIRST_LAUNCH_VERB } from "./verb-bypass-first-launch.ts";
 import { CAPACITY_WAIT_VERB } from "./verb-capacity-wait.ts";
 import { CAPTURE_VERB } from "./verb-capture.ts";
@@ -251,6 +252,7 @@ export const VERB_TABLE: VerbTable = {
   isolationReconcile: ISOLATION_RECONCILE,
   ...SEAT_DONE_VERBS,
   waitCapacity: CAPACITY_WAIT_VERB,
+  builds: BUILDS_VERB,
 };
 /** Whether `value` is a verb name: the one test of the table's keys. */
 export const isVerbName = (value: string): value is VerbName => Object.hasOwn(VERB_TABLE, value);

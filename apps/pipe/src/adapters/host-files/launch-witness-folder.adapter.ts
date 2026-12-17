@@ -50,10 +50,12 @@ function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWit
       replacePrivateFileSync(`${dir}/owner.json`, files.ownerJson);
     }
     const hooks = `${dir}/.agents/hooks.json`;
-    mustStand(hooks, writePrivateFile(hooks, encoder.encode(files.hooksJson), { mode: PRIVATE_FILE }));
+    const hooksJson = encoder.encode(files.hooksJson);
+    mustStand(hooks, writePrivateFile(hooks, hooksJson, { mode: PRIVATE_FILE, unique: crypto.randomUUID() }));
     for (const shim of files.shims) {
       const at = `${dir}/bin/${shim.name}`;
-      mustStand(at, writePrivateFile(at, encoder.encode(shim.script), { mode: PRIVATE_FOLDER }));
+      const script = encoder.encode(shim.script);
+      mustStand(at, writePrivateFile(at, script, { mode: PRIVATE_FOLDER, unique: crypto.randomUUID() }));
     }
   } catch (error: unknown) {
     removeLaunchWitnessDirSync(dir);

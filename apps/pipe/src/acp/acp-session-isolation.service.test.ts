@@ -252,7 +252,6 @@ test("awaits reconcileNow before answering get_usage with refreshed usage totals
     agy,
     wakeupWatch: {
       watch: (options: { readonly agySessionId: string; onStep(step: WakeupTranscriptStep): void }) => ({
-        pause: (): void => undefined,
         resumeFromEnd: (): Promise<void> => Promise.resolve(),
         pollNow: async (): Promise<void> => {
           await Bun.sleep(RECONCILE_DELAY_MS);
