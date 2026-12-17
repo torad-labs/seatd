@@ -86,6 +86,12 @@ export interface ProcessFacts {
    * process too, whose fact it may refuse (macOS keeps that process's run state and CPU time from this user).
    */
   identity(pid: number): Read<ProcessIdentity>;
+  /**
+   * The start of the process `pid` names where it has exited and is left unreaped, every thread of it ended: the row a
+   * zombie leaves, which proves that life is over. `absent` where the pid names a live process, one with a thread
+   * still running, or none. A host that cannot read it leaves it out, and nothing is proven ended by it there.
+   */
+  exited?(pid: number): Read<ProcessStart>;
   /** Its threads, each an opaque id, sorted: compared and counted, never read. A read of its own, as it costs more. */
   threads(pid: number): Read<readonly string[]>;
   /** Its direct children, sorted. */

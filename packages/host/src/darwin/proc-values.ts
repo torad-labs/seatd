@@ -60,4 +60,4 @@ function isEnded(marks: LifeMarks): boolean {
   return marks.status === STATUS_ZOMBIE || Math.floor(marks.flags / marks.exitBegun) % BIT_VALUES === 1;
 }
 
-export { isEnded, startFrom, terminalDeviceOf };
+export { isEnded, STATUS_ZOMBIE, startFrom, terminalDeviceOf };
