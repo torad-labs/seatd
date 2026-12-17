@@ -2,15 +2,8 @@ import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { SEAT_TERMINAL_NAME, seatTerminalEnv } from "#kernel/seat-terminal-env.ts";
 import { claim, dropUnclaimed, replayOffset } from "./held-terminal-claims.service.ts";
-import {
-  clearRetry,
-  createEntry,
-  finish,
-  forget,
-  type HeldTerminalsDeps,
-  type Holding,
-  type HoldingLimits,
-} from "./held-terminal-entries.service.ts";
+import { clearRetry, createEntry, finish, forget, type Holding } from "./held-terminal-entries.service.ts";
+import type { HeldTerminalsDeps, HoldingLimits } from "./held-terminals.port.ts";
 import { bind, openLink } from "./holder-link.service.ts";
 import { holderProcessOf } from "./holder-presence.service.ts";
 import type { HoldingListener, SeatHolding, TakenTerminal } from "./seat-holding.port.ts";

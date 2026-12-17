@@ -1,5 +1,6 @@
 import type { ProcessIdentity, Read } from "./process-facts.port.ts";
 import type { Delivery, ExactProcess, GroupPresence, PidOnly, Presence } from "./process-signals.port.ts";
+import type { ProcessStart } from "./process-start.ts";
 
 /*
  * Every answer kill(2) gives, and what each says, in one table: the one place seatd reads them
@@ -66,12 +67,19 @@ export function isProcessNumber(pid: number): boolean {
 /**
  * Whether `target` is still there, from the system's answer to the existence test and, when it has a process of the
  * number, one read of that process's start. A target known by its pid alone is never `alive`. A start that differs is
- * another life: `gone`. A process the system has but the host's table shows no live row of (a zombie, one that ended
- * between the two reads, or a table that is not this process's) is a contradiction, and says nothing: `unknown`.
+ * another life: `gone`. A process the system has but the host's table shows no live row of is `gone` where the table
+ * shows its row exited, every thread of it ended (`exited`): a zombie of that life, or of a later one, so that life
+ * is over either way. Any other such process (one whose first thread exited while another runs, one that ended
+ * between the reads, one the table hides from this user, or a table that is not this process's) says nothing:
+ * `unknown`.
  */
 export function presenceAfter(
   answer: KillAnswer,
-  read: { readonly target: ExactProcess | PidOnly; identity(pid: number): Read<ProcessIdentity> },
+  read: {
+    readonly target: ExactProcess | PidOnly;
+    identity(pid: number): Read<ProcessIdentity>;
+    exited(pid: number): Read<ProcessStart>;
+  },
 ): Presence {
   const holding = holdingOf(answer);
   if (holding === "hasNone") {
@@ -82,6 +90,9 @@ export function presenceAfter(
     return "unknown";
   }
   const identity = read.identity(target.pid);
+  if (identity.kind === "absent" && read.exited(target.pid).kind === "known") {
+    return "gone";
+  }
   if (identity.kind !== "known") {
     return "unknown";
   }

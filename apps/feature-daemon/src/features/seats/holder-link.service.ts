@@ -196,8 +196,18 @@ async function tryReconnect(holding: Holding): Promise<void> {
     return;
   }
   state.link = undefined;
+  tellUnreportable(holding);
   endIfWindowPassed(holding);
   scheduleRetry(holding);
+}
+
+/** Tells whoever listens that no terminal's exit is reportable now: the holder stopped answering. */
+function tellUnreportable(holding: Holding): void {
+  for (const entry of [...holding.state.entries.values()]) {
+    for (const listener of [...entry.unreportable]) {
+      listener();
+    }
+  }
 }
 
 function disconnected(holding: Holding, cause: HolderDisconnect): void {
@@ -221,6 +231,8 @@ function disconnected(holding: Holding, cause: HolderDisconnect): void {
     hasEndedSeats: false,
     loggedReadings: new Set(),
   };
+  // No exit is reported until a holder answers again: a seat waiting on one only to settle a proven end need not.
+  tellUnreportable(holding);
   void tryReconnect(holding).catch((error: unknown) => {
     handleReconnectFailure(holding, error);
   });

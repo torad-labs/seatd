@@ -1,4 +1,6 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import type { ProcessSignals } from "@seatd/host/process-signals.port";
+import type { ProcessStart } from "@seatd/host/process-start";
 import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
 import type { IsolationSummary } from "@seatd/protocol/isolation.types";
 import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
@@ -77,6 +79,12 @@ export interface SeatServiceDeps {
   readonly scopes: SeatScopes;
   /** Who is in a seat's scope, which tells a leader that left it (@seatd/host). */
   readonly membership: ContainmentMembership;
+  /**
+   * Which life of its pid a seat's leader is, read as it becomes the seat's, whether that life is still there, and the
+   * kill sent to that life alone when the holder that held it is lost (@seatd/host). Absent, a leader is known by its
+   * pid alone.
+   */
+  readonly lives?: Pick<ProcessSignals, "lifeOf" | "presenceOf" | "signal"> | undefined;
   readonly registry: SeatRepository;
   readonly episodes: EpisodeRepository;
   readonly journal: JournalRepository;
@@ -209,6 +217,8 @@ export interface SeatSummary {
   /** The name it is called by: `seat`, or the one a rename gave it while it runs (33-session-names.md section 5). */
   readonly name: SeatName;
   readonly pid: number | undefined;
+  /** The start of the life of `pid` that became the seat's leader, where the host could read it then. */
+  readonly leaderStart?: ProcessStart | undefined;
   /** The scope the seat's current generation runs in, while it holds one. */
   readonly scope: ScopeName | undefined;
   readonly episodeLabel: string | undefined;

@@ -60,7 +60,6 @@ function bridgeOf(rig: Rig, harness: HarnessProfile): PipeSession {
     seats: rig.world.seats,
     harnessOf: () => harness,
     transcripts: { locate: () => ({ path: rig.path }) },
-    clock: rig.world.clock,
     newId: (): string => REQUEST_ID,
   });
 }

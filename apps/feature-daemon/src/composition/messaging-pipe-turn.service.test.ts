@@ -5,10 +5,12 @@ import { createDeliveryRepositoryMemory } from "#features/messaging/delivery.rep
 import { createMessagingService } from "#features/messaging/messaging.service.ts";
 import { createTranscriptEdgeMemory } from "#features/messaging/messaging-edges.memory.ts";
 import { createPipeInputs } from "#features/seats/seat-pipe-input.service.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { enqueue } from "./_messaging-channel-world.ts";
+import { episodeId } from "./_seats-fixtures.ts";
 import { submitPipeTurn } from "./pipe-turn-submit.ts";
 import { seatName } from "./server-world/_messaging-world.ts";
 
@@ -22,6 +24,8 @@ import { seatName } from "./server-world/_messaging-world.ts";
 const TOKEN_DIGITS = 64;
 const TOKEN = "c".repeat(TOKEN_DIGITS);
 const START_MS = 1000;
+/** The session the seat's process runs. */
+const SESSION = episodeId(1);
 const HIS_WORDS = "Ship it tonight.\n\nThen tell me when it's live";
 
 function rig(): {
@@ -32,7 +36,7 @@ function rig(): {
 } {
   const seat = seatName("desktop-session");
   const clock = createManualClock({ startMs: START_MS });
-  const inputs = createPipeInputs({ clock, runningOf: () => ({ token: TOKEN, startedAt: 0 }) });
+  const inputs = createPipeInputs({ clock, runningOf: () => ({ token: TOKEN, session: SESSION }) });
   const transcript = createTranscriptEdgeMemory();
   const harnessOf = (): HarnessProfile => builtInProfileOf("claude");
   const messaging = createMessagingService({
@@ -47,9 +51,10 @@ function rig(): {
       submit: (
         recipient: SeatName,
         text: string,
-        sent?: { readonly at: number },
+        sent?: { readonly session: EpisodeId | undefined },
       ): ReturnType<typeof submitPipeTurn> =>
-        submitPipeTurn({ inputs, harnessOf }, recipient, { text, sentAt: sent?.at ?? 0 }),
+        submitPipeTurn({ inputs, harnessOf }, recipient, { text, session: sent?.session }),
+      sessionOf: (): EpisodeId | undefined => inputs.sessionOf(seat),
       isShellSeat: () => false,
       isPipeSeat: () => true,
       takesPipeTurns: () => true,
