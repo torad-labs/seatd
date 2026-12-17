@@ -7,6 +7,8 @@ import {
   isAwaitingRead,
   type PromptReads,
   withCutRead,
+  withJoinedTurnedAway,
+  withPromptCopy,
   withPromptSent,
   withRead,
 } from "./acp-prompt-reads.policy.ts";
@@ -141,4 +143,38 @@ test("a read agy cut short is the read of the first copy given whose text starts
 
   expect([first.read, second.read]).toEqual(["earlier", "later"]);
   expect(withCutRead(reads, "").read).toBeUndefined();
+});
+
+test("a prompt given again in place of one turned away replaces that one only: a copy kept from before stays", () => {
+  const kept = withPromptCopy(createPromptReads(), "a", [text("first words")]);
+  const refused = withPromptCopy(kept, "a", [text(REPORT)]);
+
+  const again = sent(refused, "a", REPORT);
+
+  expect(again.sent.map((copy) => copy.body)).toEqual(["first words", REPORT]);
+});
+
+test("one prompt giving several messages is the read of each of them, the first named and the rest with it", () => {
+  const blocks = [text("message one"), text("message two"), text("message three")];
+  const reads = withPromptCopy(createPromptReads(), "one", blocks, ["two", "three"]);
+
+  const seen = withRead(reads, stepOf("message onemessage twomessage three"));
+
+  expect(isAwaitingRead(reads, "three")).toBe(true);
+  expect([seen.read, seen.joined]).toEqual(["one", ["two", "three"]]);
+  expect(isAwaitingRead(seen.reads, "three")).toBe(false);
+});
+
+test("a prompt giving several messages that agy turned away no longer holds the ones given after the first", () => {
+  const reads = withPromptCopy(
+    createPromptReads(),
+    "one",
+    [text("message one"), text("message two")],
+    ["two"],
+  );
+
+  const turnedAway = withJoinedTurnedAway(reads, "one");
+
+  expect(isAwaitingRead(turnedAway, "two")).toBe(false);
+  expect(isAwaitingRead(turnedAway, "one")).toBe(true);
 });

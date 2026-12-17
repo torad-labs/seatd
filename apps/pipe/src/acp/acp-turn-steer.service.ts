@@ -9,7 +9,7 @@ import type { PeerDelivery } from "./acp-peer.types.ts";
 import { takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads, isAwaitingRead, withCutRead } from "./acp-prompt-reads.policy.ts";
 import { type AcpSessionState, releaseReadyHead } from "./acp-session-mcp.service.ts";
-import { noteSteerRead, watchFinish } from "./acp-steer-read.service.ts";
+import { noteJoinedRead, noteSteerRead, watchFinish } from "./acp-steer-read.service.ts";
 import {
   clearBackgroundTies,
   createBackgroundTies,
@@ -37,7 +37,6 @@ function createTurnSteerState(): TurnSteerState {
     unshown: [],
     readSteers: new Set(),
     isFinishedByAgy: false,
-    endedPrompts: new Set(),
     turnedAway: new Set(),
     inboxPrompts: new Map(),
     activePrompt: undefined,
@@ -221,10 +220,11 @@ function observeInputRead(
   }
   const { unreadPrompts } = state.steer;
   let read = named;
+  let joined: readonly string[] = [];
   if (named === undefined) {
     const counted = withCutRead(state.steer.reads, options?.cut);
     state.steer.reads = counted.reads;
-    ({ read } = counted);
+    ({ read, joined } = counted);
   }
   if (read === undefined) {
     unreadPrompts.shift();
@@ -232,6 +232,7 @@ function observeInputRead(
     unreadPrompts.splice(unreadPrompts.indexOf(read), 1);
   }
   noteSteerRead(state, read);
+  noteJoinedRead(state, joined);
   if (unreadPrompts.length === 0) {
     state.wakeup?.onTurnReadyToEnd();
   }

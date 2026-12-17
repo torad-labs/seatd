@@ -33,7 +33,7 @@ import {
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
-import { showAtRead } from "./acp-steer-read.service.ts";
+import { joinUnreadSteers, showAtRead, takeHeldBehind } from "./acp-steer-read.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
@@ -84,6 +84,8 @@ type TurnPrompt = Parameters<typeof beginPromptTurn>[2];
 interface SentTurnPrompt {
   readonly answered: Promise<AcpAnswer>;
   readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
+  /** The messages given in the prompt after the turn's own (`takeHeldBehind`). */
+  readonly joined: readonly QueuedUserAction[];
 }
 
 async function dispatchTurnPrompt(
@@ -101,7 +103,7 @@ async function dispatchTurnPrompt(
       return undefined;
     }
     beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid, isResent: false });
-    return { answered: sent.answer, inboxAnswered: undefined };
+    return { answered: sent.answer, inboxAnswered: undefined, joined: [] };
   }
   if (pending === undefined) {
     // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`).
@@ -120,22 +122,22 @@ async function dispatchTurnPrompt(
   }
   // What `agy` began on its own while the message waited ends here: from now on `agy` works on the person's turn.
   state.wakeup?.beforeUserTurn();
-  const answered = sendUserPrompt(state, live, entry);
+  // `agy` reads the copies it kept of messages it let go of with this prompt and does not act on them (agy 1.5.32).
+  const joined = takeHeldBehind(state, pending);
+  const answered = sendUserPrompt(state, live, entry, joined);
   let inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
   if (pending !== undefined) {
     inboxAnswered = Promise.withResolvers<AcpAnswer>();
     watchInboxResult(state, pending, { live, answered: inboxAnswered.promise });
   }
-  if (entry.isHeldByAgy === true) {
-    showAtRead(state, entry);
-  }
+  showAtRead(state, entry, joined);
   // Begin the turn synchronously after sendUserPrompt so updates emitted in the same microtask land in-turn.
   beginPromptTurn(state, live, { answered, uuid: entry.uuid, isResent: false });
   if (entry.isHeldByAgy === true) {
     // It goes on the turn `agy` let go of: a message that turn's `agy` refused is given again in it, not after it.
     steerQueuedUser(state);
   }
-  return { answered, inboxAnswered };
+  return { answered, inboxAnswered, joined };
 }
 
 async function executePromptTurn(
@@ -173,6 +175,7 @@ async function executePromptTurn(
     if (canReviveEndedPrompt(state, answer, { entry, pending })) {
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,
+        joined: joinUnreadSteers(state, { entry, joined: sent.joined }),
         pending,
         saved,
         answered,

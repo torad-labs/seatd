@@ -102,15 +102,9 @@ interface TurnSteerState {
    */
   isFinishedByAgy: boolean;
   /**
-   * The turn's prompts the `agy` holding them was gone before answering (`ended`). It parked what it had not read of
-   * them on disk, for the `agy` resuming its conversation; a steered message among them is given again even when the
-   * turn went on with such an `agy` and failed a later prompt.
-   */
-  readonly endedPrompts: Set<string>;
-  /**
-   * The messages whose last prompt `agy` turned away, saying it never took it (`isPromptNotAdmitted`). Every other
-   * prompt `agy` keeps in its queue until it reads it, through a failure, a Stop and an exit too, so a message given
-   * again is a second copy unless its last one was turned away (`sendUserPrompt`).
+   * The messages whose last prompt `agy` refused. A prompt it answered otherwise it keeps in its queue until it reads
+   * it, through a Stop and an exit too, so a message given again is a second copy unless its last one was refused
+   * (`sendUserPrompt`). `agy` was never seen to answer a prompt it took with an error: a refusal says it never took it.
    */
   readonly turnedAway: Set<string>;
   readonly inboxPrompts: Map<string, InboxPrompt>;

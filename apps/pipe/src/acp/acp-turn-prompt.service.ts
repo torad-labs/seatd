@@ -65,12 +65,8 @@ async function waitForRosterSettle(
   }
 }
 
-/** Builds the prompt blocks, consuming any pending guidance, handoff and skill refresh so each is sent once. */
-function promptForUserMessage(
-  state: AcpSessionState,
-  live: LiveSession,
-  entry: QueuedUserAction,
-): JsonRecord[] {
+/** The blocks of a message's own content, with nothing of the bridge's: a typed Claude skill is given as its body. */
+function messageBlocksOf(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): JsonRecord[] {
   const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
   let { content } = message;
   // Until `agy` announces its roster or answers a prompt it may still own the typed name, so nothing expands yet.
@@ -80,7 +76,16 @@ function promptForUserMessage(
       nativeNames: new Set(state.commands.map((command) => command.name)),
     });
   }
-  const blocks = promptBlocksOf(content, { canTakeImages: live.canTakeImages });
+  return promptBlocksOf(content, { canTakeImages: live.canTakeImages });
+}
+
+/** Builds the prompt blocks, consuming any pending guidance, handoff and skill refresh so each is sent once. */
+function promptForUserMessage(
+  state: AcpSessionState,
+  live: LiveSession,
+  entry: QueuedUserAction,
+): JsonRecord[] {
+  const blocks = messageBlocksOf(state, live, entry);
   const guidance = state.pendingBridgeGuidance;
   state.pendingBridgeGuidance = undefined;
   const handoff = state.pendingHandoff;
@@ -157,23 +162,28 @@ function settleRosterAt(state: AcpSessionState, answer: AcpAnswer): void {
   }
 }
 
+/** Gives `agy` `entry`'s prompt, the blocks of each message `joined` to it after, in order (`takeHeldBehind`). */
 function sendUserPrompt(
   state: AcpSessionState,
   live: LiveSession,
   entry: QueuedUserAction,
+  joined: readonly QueuedUserAction[] = [],
 ): Promise<AcpAnswer> {
-  const prompt = promptForUserMessage(state, live, entry);
+  const prompt = [
+    ...promptForUserMessage(state, live, entry),
+    ...joined.flatMap((held) => messageBlocksOf(state, live, held)),
+  ];
   if (state.dispatching?.entry === entry) {
     state.dispatching.phase = "given";
   }
   // Before it goes: `agy` may write that it read the prompt at any moment after. A message given again whose earlier
   // copy `agy` has not read is read twice: `agy` keeps a prompt it took until it reads it, through a Stop and an exit
-  // (agy 1.5.32), and is taken to keep one it failed, since nothing says it let it go. Only one it turned away, saying
-  // it never took it, is not in its queue.
+  // (agy 1.5.32). Only one it refused, saying it never took it, is not in its queue.
+  const others = joined.map((held) => held.uuid);
   if (state.steer.turnedAway.delete(entry.uuid)) {
-    notePromptSent(state, entry.uuid, prompt);
+    notePromptSent(state, entry.uuid, prompt, others);
   } else {
-    state.steer.reads = withPromptCopy(state.steer.reads, entry.uuid, prompt);
+    state.steer.reads = withPromptCopy(state.steer.reads, entry.uuid, prompt, others);
   }
   const answered = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
   void answered.then(

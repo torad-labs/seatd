@@ -10,9 +10,9 @@ import { stringField } from "./acp-json.policy.ts";
  * (measured on 1,289 real steps `agy` had not cut short: 1,270 held the text sent, byte for byte).
  *
  * A read whose text is exactly one outstanding prompt's text is that prompt's read, and a sender is told so, so it may
- * not be a guess. Part of a text proves nothing: the message "1" is inside most longer ones. A read two prompts' text
- * both match is neither's: either may have been turned away. A read `agy` cut short, or wrote in a shape the bridge
- * does not know, is no prompt's.
+ * not be a guess; it is also the read of each message given in that one prompt with the first. Part of a text proves
+ * nothing: the message "1" is inside most longer ones. A read two prompts' text both match is neither's: either may
+ * have been turned away. A read `agy` cut short, or wrote in a shape the bridge does not know, is no prompt's.
  *
  * Only a read says anything. That no read of a prompt has shown says nothing of it: `agy` can write the step after it
  * answers the prompt's request (measured, agy 1.5.17: a prompt sent as it stopped the running one was answered
@@ -35,6 +35,8 @@ interface SentPrompt {
   readonly uuid: string;
   /** The text `agy` writes when it reads the prompt: every text block, joined with nothing between them. */
   readonly body: string;
+  /** The messages given with `uuid` in the one prompt, after it (`takeHeldBehind`): its read is theirs too. */
+  readonly joined: readonly string[];
 }
 
 interface PromptReads {
@@ -77,35 +79,70 @@ function bodyOfRead(step: {
   return content.slice(OPEN.length, end);
 }
 
-/** `agy` is being given this prompt again, in place of an earlier attempt it turned away. */
-function withPromptSent(reads: PromptReads, uuid: string, prompt: readonly JsonRecord[]): PromptReads {
-  const others = reads.sent.filter((sent) => sent.uuid !== uuid);
-  return { sent: [...others, { uuid, body: bodyOfPrompt(prompt) }].slice(-MAX_SENT) };
+/**
+ * `agy` is being given this prompt again, in place of the last attempt, which it turned away. A copy given before that
+ * one and not read `agy` still holds.
+ */
+function withPromptSent(
+  reads: PromptReads,
+  uuid: string,
+  prompt: readonly JsonRecord[],
+  joined: readonly string[] = [],
+): PromptReads {
+  const last = reads.sent.findLast((sent) => sent.uuid === uuid);
+  const others = reads.sent.filter((sent) => sent !== last);
+  return { sent: [...others, { uuid, body: bodyOfPrompt(prompt), joined }].slice(-MAX_SENT) };
 }
 
 /**
  * `agy` is being given this prompt. A copy of the message it was given before and has not read stays: `agy` holds
  * both and reads both, and each read of the text is this message's.
  */
-function withPromptCopy(reads: PromptReads, uuid: string, prompt: readonly JsonRecord[]): PromptReads {
-  return { sent: [...reads.sent, { uuid, body: bodyOfPrompt(prompt) }].slice(-MAX_SENT) };
+function withPromptCopy(
+  reads: PromptReads,
+  uuid: string,
+  prompt: readonly JsonRecord[],
+  joined: readonly string[] = [],
+): PromptReads {
+  return { sent: [...reads.sent, { uuid, body: bodyOfPrompt(prompt), joined }].slice(-MAX_SENT) };
+}
+
+/** `agy` turned away the prompt `uuid` was last given in: the messages given with it there are not in its queue. */
+function withJoinedTurnedAway(reads: PromptReads, uuid: string): PromptReads {
+  const at = reads.sent.findLastIndex((sent) => sent.uuid === uuid);
+  const last = reads.sent[at];
+  if (last === undefined || last.joined.length === 0) {
+    return reads;
+  }
+  return { sent: reads.sent.with(at, { ...last, joined: [] }) };
+}
+
+/** What a read says: the message whose prompt it is the read of, and the messages given with it in that prompt. */
+interface PromptRead {
+  readonly reads: PromptReads;
+  readonly read: string | undefined;
+  readonly joined: readonly string[];
 }
 
 /**
  * The transcript shows a read: the uuid of the prompt it is the read of, when it is exactly one message's (the first of
- * its copies).
+ * its copies), and the messages given with it.
  */
 function withRead(
   reads: PromptReads,
   step: { readonly content?: string | undefined; readonly isTruncated?: boolean | undefined },
-): { readonly reads: PromptReads; readonly read: string | undefined } {
+): PromptRead {
   const body = bodyOfRead(step);
   const matches = reads.sent.filter((sent) => sent.body === body);
   const [match] = matches;
   if (match === undefined || matches.some((other) => other.uuid !== match.uuid)) {
-    return { reads, read: undefined };
+    return { reads, read: undefined, joined: [] };
   }
-  return { reads: { sent: reads.sent.filter((sent) => sent !== match) }, read: match.uuid };
+  return {
+    reads: { sent: reads.sent.filter((sent) => sent !== match) },
+    read: match.uuid,
+    joined: match.joined,
+  };
 }
 
 /** The start of the prompt text a `USER_INPUT` step `agy` cut short holds, or nothing for any other step. */
@@ -125,23 +162,24 @@ function cutBodyOfRead(step: {
  * given them and reads them, whose text starts so, and of none when none does. A copy of a message whose turn is over
  * counts too: `agy` still reads it, and a later message whose text starts the same is not read by it.
  */
-function withCutRead(
-  reads: PromptReads,
-  cut: string | undefined,
-): { readonly reads: PromptReads; readonly read: string | undefined } {
+function withCutRead(reads: PromptReads, cut: string | undefined): PromptRead {
   const candidate = reads.sent.find((sent) => cut !== undefined && cut !== "" && sent.body.startsWith(cut));
   if (candidate === undefined) {
-    return { reads, read: undefined };
+    return { reads, read: undefined, joined: [] };
   }
-  return { reads: { sent: reads.sent.filter((sent) => sent !== candidate) }, read: candidate.uuid };
+  return {
+    reads: { sent: reads.sent.filter((sent) => sent !== candidate) },
+    read: candidate.uuid,
+    joined: candidate.joined,
+  };
 }
 
-/** True while no read has been matched to the prompt: `agy`'s transcript has not shown that it has it. */
+/** True while no read has been matched to a prompt carrying the message: `agy`'s transcript has not shown it has it. */
 function isAwaitingRead(reads: PromptReads, uuid: string): boolean {
-  return reads.sent.some((sent) => sent.uuid === uuid);
+  return reads.sent.some((sent) => sent.uuid === uuid || sent.joined.includes(uuid));
 }
 
-export type { PromptReads };
+export type { PromptRead, PromptReads };
 export {
   bodyOfPrompt,
   bodyOfRead,
@@ -149,6 +187,7 @@ export {
   cutBodyOfRead,
   isAwaitingRead,
   withCutRead,
+  withJoinedTurnedAway,
   withPromptCopy,
   withPromptSent,
   withRead,

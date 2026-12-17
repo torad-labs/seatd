@@ -160,6 +160,7 @@ async function reviveAndResendPrompt(
   deadLive: LiveSession,
   options: {
     readonly entry: QueuedUserAction;
+    readonly joined: readonly QueuedUserAction[];
     readonly pending: InboxPrompt | undefined;
     readonly saved: SavedPromptContext;
     readonly answered: Promise<AcpAnswer>;
@@ -197,7 +198,7 @@ async function reviveAndResendPrompt(
   if (isPromptStopped(state, options.entry.uuid)) {
     return { live: revived, answered: options.answered, answer: CANCELLED_ANSWER };
   }
-  const answered = sendUserPrompt(state, revived, options.entry);
+  const answered = sendUserPrompt(state, revived, options.entry, options.joined);
   options.beginTurn(revived, { answered, uuid: options.entry.uuid, isResent: true });
   const answer = await turnAnswer(state);
   return { live: revived, answered, answer };

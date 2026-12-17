@@ -3,7 +3,7 @@ import { observePromptRead } from "./acp-inbox-cancel.service.ts";
 import { withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
-import { noteSteerRead } from "./acp-steer-read.service.ts";
+import { noteJoinedRead, noteSteerRead } from "./acp-steer-read.service.ts";
 import { chatQuestionReadOf } from "./acp-wakeup.policy.ts";
 import {
   clearAcpIdleTimer,
@@ -83,9 +83,9 @@ function detachLiveWakeup(state: WakeupState): void {
  * (`acp-subagent-join.policy.ts`).
  */
 function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string | undefined {
-  let readPrompt: string | undefined;
+  let seen: ReturnType<typeof observePromptRead> | undefined;
   if (step.kind === "user_input") {
-    readPrompt = observePromptRead(state.session, step);
+    seen = observePromptRead(state.session, step);
   } else if (step.kind === "tool_result") {
     if (step.subagentConversationId !== undefined) {
       state.session.live?.drawer.bindTranscriptSubagent({
@@ -97,13 +97,15 @@ function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string
     }
     const chatRead = chatQuestionReadOf(step);
     if (chatRead !== undefined) {
-      readPrompt = observePromptRead(state.session, chatRead);
+      seen = observePromptRead(state.session, chatRead);
     }
   }
+  const readPrompt = seen?.read;
   if (readPrompt !== undefined) {
     withdrawReadSteer(state.session, readPrompt);
     noteSteerRead(state.session, readPrompt);
   }
+  noteJoinedRead(state.session, seen?.joined ?? []);
   return readPrompt;
 }
 
