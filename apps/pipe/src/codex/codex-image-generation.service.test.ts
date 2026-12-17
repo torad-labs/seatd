@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, type FakeAgy } from "../acp/_acp-fake.ts";
+import type { FakeAgy } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events-world.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 
 /*
  * An image Codex generates is shown by the file Codex saved it to. The step carries the image itself inline, about a
@@ -19,7 +20,7 @@ const MEGABYTE = 1_048_576;
 const INLINE_IMAGE = "iVBORw0KGgo".padEnd(MEGABYTE, "A");
 
 function fakeCodex(): FakeAgy {
-  return createFakeAgy((method) => {
+  return createFakeCodex((method) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: THREAD } } };
     }
