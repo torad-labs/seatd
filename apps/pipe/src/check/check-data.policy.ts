@@ -1,5 +1,6 @@
 import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { isConversationPath } from "./check-conversation.policy.ts";
 import type {
   AgentCheck,
   Anchor,
@@ -20,6 +21,7 @@ import {
   textOf,
   textWithMarkerOf,
 } from "./check-fields.policy.ts";
+import { acceptedProfiles } from "./check-profiles.policy.ts";
 
 /*
  * An agent check's data as `seatd-pipe --check` reads it. The built-in checks (`check-defaults.json`) are keyed by the
@@ -172,6 +174,7 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       startMs: millisecondsOf(times, "startMs"),
       scenarioMs: millisecondsOf(times, "scenarioMs"),
       quietMs: millisecondsOf(times, "quietMs"),
+      sameMomentMs: millisecondsOf(times, "sameMomentMs"),
     },
     bounds: {
       turnEndMs: millisecondsOf(bounds, "turnEndMs"),
@@ -196,6 +199,7 @@ function readAgentCheck(
     isOnAgentChange: switchOf(reader, "onAgentChange"),
     launch: textListOf(reader, "launch"),
     transcript: textOf(reader, "transcript"),
+    conversationFiles: textListOf(reader, "conversationFiles"),
     read: ruleOf(reader, "read"),
     commandStarted: ruleOf(reader, "commandStarted"),
     backgroundCommand: textOf(reader, "backgroundCommand"),
@@ -208,13 +212,19 @@ function readAgentCheck(
   if (!check.transcript.includes("{session}")) {
     reader.problems.push(`${reader.at}.transcript must hold {session}, the agent's conversation id`);
   }
+  if (!check.conversationFiles.every(isConversationPath)) {
+    reader.problems.push(
+      `${reader.at}.conversationFiles must each be ~/-relative or absolute and end in {session} or {session}.<extension>`,
+    );
+  }
   return { check, problems: reader.problems };
 }
 
 /** The checks the built-in data and a profiles file's overrides give together. */
 function readAgentChecks(input: { readonly builtIn: unknown; readonly profiles: unknown }): AgentChecks {
   const raws = builtInRaws(input.builtIn);
-  for (const [harness, patch] of overridesIn(input.profiles)) {
+  const accepted = acceptedProfiles(input.profiles);
+  for (const [harness, patch] of overridesIn(accepted.profiles)) {
     const before = raws.get(harness);
     raws.delete(harness);
     if (patch !== null) {
@@ -222,7 +232,7 @@ function readAgentChecks(input: { readonly builtIn: unknown; readonly profiles: 
     }
   }
   const checks: Record<string, AgentCheck> = {};
-  const problems: string[] = [];
+  const problems: string[] = [...accepted.problems];
   for (const [harness, raw] of raws) {
     const read = readAgentCheck(harness, raw);
     problems.push(...read.problems);

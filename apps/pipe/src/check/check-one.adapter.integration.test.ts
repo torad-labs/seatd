@@ -1,6 +1,7 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { isMirroredWorkspace } from "../acp/agy-mirror-workspace.adapter.ts";
 import {
+  fileIdentitySync,
   folderNamesSync,
   makeFolderSync,
   makePrivateFolderSync,
@@ -8,13 +9,18 @@ import {
   removeFolderSync,
   writeExecutableSync,
 } from "../adapters/host-files/check-files.adapter.ts";
+import { conversationPathsOf } from "./check-conversation.policy.ts";
+import { readAgentChecks } from "./check-data.policy.ts";
+import builtIn from "./check-defaults.json" with { type: "json" };
 
 /*
  * A kept check run, started from source as a person starts it with `--keep`, against a scripted agent whose wire
  * carries credentials: a `session/new` with an MCP server's bearer header, a token field and a token in a URL, and
  * a bearer on its stderr. The scripted agent is the edge; the translator, the recorder and the check are this
  * build's own. This protects that nothing a kept run leaves on disk holds a credential, while the line that carried
- * one is still recorded, and that the run's working folder is one the `--sync-agy` mirror never copies.
+ * one is still recorded, and that the run's working folder is one the `--sync-agy` mirror never copies. And a run
+ * that is not kept, against a scripted agent that opens a conversation: the conversation it created is removed when
+ * it ends, and nothing else under the agent's folder is touched.
  */
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
@@ -24,13 +30,18 @@ const SHORT_TIMES = { times: { startMs: 3000, scenarioMs: 3000, quietMs: 100 } }
 /** A value no kept file may hold, built so no source file holds one. */
 const CREDENTIAL = ["kept", "run", "credential", "c41d"].join("-");
 
-const folders: string[] = [];
-
-afterEach(() => {
-  for (const folder of folders.splice(0)) {
+/**
+ * Runs `body` in a private folder of its own, removed when it ends. Each test removes only its own: integration tests
+ * run concurrently, so a shared list emptied after each test would remove a folder another test is still using.
+ */
+async function inFolder(prefix: string, body: (folder: string) => Promise<void>): Promise<void> {
+  const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", prefix);
+  try {
+    await body(folder);
+  } finally {
     removeFolderSync(folder);
   }
-});
+}
 
 function sessionNewLine(): string {
   return JSON.stringify({
@@ -72,20 +83,119 @@ function filesUnder(folder: string): readonly { readonly path: string; readonly 
 
 test(
   "a kept run whose agent's wire carried credentials keeps none, and its folder is never mirrored",
-  async () => {
-    const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", "seatd-check-kept-test-");
-    folders.push(folder);
-    const root = `${folder}/root`;
-    const keep = `${folder}/kept`;
-    makeFolderSync(root);
-    await Bun.write(
-      `${root}/harness-profiles.json`,
-      JSON.stringify([{ pipeHarnessMap: { harnesses: { antigravity: { check: SHORT_TIMES } } } }]),
-    );
-    const bin = talkativeAgent(folder);
-    const check = Bun.spawn(
-      [process.execPath, PIPE, "--check", "antigravity", "--keep", keep, "--root", root],
-      {
+  () =>
+    inFolder("seatd-check-kept-test-", async (folder) => {
+      const root = `${folder}/root`;
+      const keep = `${folder}/kept`;
+      makeFolderSync(root);
+      await Bun.write(
+        `${root}/harness-profiles.json`,
+        JSON.stringify([
+          { provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { check: SHORT_TIMES } } } },
+        ]),
+      );
+      const bin = talkativeAgent(folder);
+      const check = Bun.spawn(
+        [process.execPath, PIPE, "--check", "antigravity", "--keep", keep, "--root", root],
+        {
+          env: Object.fromEntries([
+            ["PATH", `${bin}:${Bun.env.PATH ?? ""}`],
+            ["HOME", folder],
+            ["TMPDIR", folder],
+            ["LANG", "C"],
+          ]),
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [output, errors] = await Promise.all([
+        new Response(check.stdout).text(),
+        new Response(check.stderr).text(),
+      ]);
+      const code = await check.exited;
+      const [run] = folderNamesSync(keep) ?? [];
+      const kept = `${keep}/${run ?? "missing"}`;
+      const files = filesUnder(kept);
+
+      expect({ code, errors }).toMatchObject({ code: NOT_RUN_EXIT });
+      expect(output).toContain(kept);
+      expect(files.map((file) => file.path)).toEqual(
+        expect.arrayContaining(["wire.jsonl", "timeline.jsonl", "runs.json"]),
+      );
+      expect(files.filter((file) => file.text.includes(CREDENTIAL)).map((file) => file.path)).toEqual([]);
+      expect(readTextSync(`${kept}/wire.jsonl`)).toContain("session/new");
+      expect(readTextSync(`${kept}/wire.jsonl`)).toContain("[scrubbed]");
+      expect(await isMirroredWorkspace(`${kept}/work`, () => undefined)).toBe(false);
+    }),
+  TEST_MS,
+);
+
+/** The agent's files for conversation `id` under `home`, as the shipped check data names them. */
+function conversationFilesOf(id: string, home: string): readonly string[] {
+  const check = Object.values(readAgentChecks({ builtIn, profiles: undefined }).checks).at(0);
+  return conversationPathsOf(check?.conversationFiles ?? [], { id, home });
+}
+
+/** Makes a conversation's files: the first a folder with a file in it, the rest files. */
+function writeConversation(paths: readonly string[]): readonly Promise<number>[] {
+  return paths.map((path, index) => {
+    let file = path;
+    if (index === 0) {
+      file = `${path}/transcript.jsonl`;
+    }
+    return Bun.write(file, "conversation");
+  });
+}
+
+/** An ACP agent that opens a conversation, keeping its files at `files`, and never answers a prompt. */
+function conversingAgent(
+  folder: string,
+  input: { readonly id: string; readonly files: readonly string[] },
+): string {
+  const bin = `${folder}/agent-bin`;
+  makeFolderSync(bin);
+  const script = `${folder}/agent.ts`;
+  writeExecutableSync(
+    script,
+    [
+      `const id = ${JSON.stringify(input.id)};`,
+      `const files = ${JSON.stringify(input.files)};`,
+      "for await (const line of console) {",
+      "  const message = JSON.parse(line);",
+      '  if (message.id === undefined || message.method === "session/prompt") continue;',
+      "  let result = {};",
+      '  if (message.method === "initialize") result = { protocolVersion: 1, agentCapabilities: {} };',
+      '  if (message.method === "session/new") {',
+      '    await Bun.write(files[0] + "/transcript.jsonl", "");',
+      '    for (const file of files.slice(1)) await Bun.write(file, "conversation");',
+      "    result = { sessionId: id };",
+      "  }",
+      '  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) + "\\n");',
+      "}",
+    ].join("\n"),
+  );
+  writeExecutableSync(`${bin}/agy`, `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`);
+  return bin;
+}
+
+test(
+  "a run that is not kept removes the agent conversation it created, and nothing else of the agent's",
+  () =>
+    inFolder("seatd-check-forget-test-", async (folder) => {
+      const root = `${folder}/root`;
+      const own = conversationFilesOf(crypto.randomUUID(), folder);
+      const id = own[0]?.slice(own[0].lastIndexOf("/") + 1) ?? "";
+      const other = conversationFilesOf(crypto.randomUUID(), folder);
+      makeFolderSync(root);
+      await Promise.all(writeConversation(other));
+      await Bun.write(
+        `${root}/harness-profiles.json`,
+        JSON.stringify([
+          { provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { check: SHORT_TIMES } } } },
+        ]),
+      );
+      const bin = conversingAgent(folder, { id, files: own });
+      const check = Bun.spawn([process.execPath, PIPE, "--check", "antigravity", "--root", root], {
         env: Object.fromEntries([
           ["PATH", `${bin}:${Bun.env.PATH ?? ""}`],
           ["HOME", folder],
@@ -94,26 +204,17 @@ test(
         ]),
         stdout: "pipe",
         stderr: "pipe",
-      },
-    );
-    const [output, errors] = await Promise.all([
-      new Response(check.stdout).text(),
-      new Response(check.stderr).text(),
-    ]);
-    const code = await check.exited;
-    const [run] = folderNamesSync(keep) ?? [];
-    const kept = `${keep}/${run ?? "missing"}`;
-    const files = filesUnder(kept);
+      });
+      const [output] = await Promise.all([
+        new Response(check.stdout).text(),
+        new Response(check.stderr).text(),
+      ]);
+      await check.exited;
 
-    expect({ code, errors }).toMatchObject({ code: NOT_RUN_EXIT });
-    expect(output).toContain(kept);
-    expect(files.map((file) => file.path)).toEqual(
-      expect.arrayContaining(["wire.jsonl", "timeline.jsonl", "runs.json"]),
-    );
-    expect(files.filter((file) => file.text.includes(CREDENTIAL)).map((file) => file.path)).toEqual([]);
-    expect(readTextSync(`${kept}/wire.jsonl`)).toContain("session/new");
-    expect(readTextSync(`${kept}/wire.jsonl`)).toContain("[scrubbed]");
-    expect(await isMirroredWorkspace(`${kept}/work`, () => undefined)).toBe(false);
-  },
+      expect(own.length).toBeGreaterThan(0);
+      expect(output).not.toContain("opened no conversation");
+      expect(own.filter((path) => fileIdentitySync(path) !== undefined)).toEqual([]);
+      expect(other.filter((path) => fileIdentitySync(path) === undefined)).toEqual([]);
+    }),
   TEST_MS,
 );

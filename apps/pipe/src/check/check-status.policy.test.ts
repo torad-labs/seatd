@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import type { BuildMark, CheckRecord, FileMark } from "./check-record.types.ts";
-import { agentCheckLine, pipeBuildsLine } from "./check-status.policy.ts";
+import { agentCheckLine, checkDataLines, pipeBuildsLine } from "./check-status.policy.ts";
 
 /*
  * What `seatd doctor` tells a person about an agent check. This protects that a pass is claimed only for the agent
  * and build installed now; that a failure names its questions; that an agent replaced since its check, or a build
- * never checked, says so; and that running pipe sessions on a build replaced on disk are named by pid, while a
- * system where that cannot be read says it cannot.
+ * never checked, says so; that a person without the agent is told so plainly, with no warning; and that running pipe
+ * sessions on the installed file as it was before it was replaced are named by pid, while a process whose file
+ * cannot be read, or that runs another install, is said as such and never called replaced.
  */
 
 const PIPE: FileMark = { path: "/opt/seatd/seatd-pipe", size: 100, mtimeMs: 1000, inode: 7, device: 1 };
@@ -90,36 +91,66 @@ test("the latest record for this agent and build is the one shown", () => {
   expect(lineFor([failed, passed]).detail).toBe("agy 1.5.32 passed on this build on 2026-12-18");
 });
 
-test("an agent not on PATH is said, with no claim about its check", () => {
-  expect(lineFor([record({})], { agentFile: undefined }).detail).toBe(
-    "agy is not on PATH here, so antigravity sessions cannot run or be checked",
-  );
+test("an agent not on PATH is an ordinary line, not a warning, with no claim about its check", () => {
+  expect(lineFor([record({})], { agentFile: undefined })).toMatchObject({
+    status: "ok",
+    detail: "agy is not installed here, so there are no antigravity sessions to check",
+    remediation: undefined,
+  });
 });
 
-test("running pipes on a build replaced on disk are named by pid", () => {
+const INSTALLED = "/opt/seatd/seatd-pipe";
+
+test("running pipes on the installed file as it was before it was replaced are named by pid", () => {
   const line = pipeBuildsLine({
-    installed: PIPE,
+    installed: INSTALLED,
     running: [
-      { pid: 41, file: PIPE },
-      { pid: 42, file: OLD_PIPE },
+      { pid: 41, exe: INSTALLED },
+      { pid: 42, exe: `${INSTALLED} (deleted)` },
     ],
   });
 
   expect(line.status).toBe("warn");
   expect(line.detail).toBe(
-    "1 running seatd-pipe process(es) run a build replaced on disk since they started, not the installed one (pids 42); 1 run the installed build",
+    "1 running seatd-pipe process(es) run the installed file as it was before it was replaced on disk (pids 42); 1 run the installed build",
   );
 });
 
-test("running pipes all on the installed build are ok", () => {
-  expect(pipeBuildsLine({ installed: PIPE, running: [{ pid: 41, file: PIPE }] })).toMatchObject({
+test("another user's pipe and a pipe of another install are said as such, never called replaced", () => {
+  const line = pipeBuildsLine({
+    installed: INSTALLED,
+    running: [
+      { pid: 41, exe: INSTALLED },
+      { pid: 43, exe: undefined },
+      { pid: 44, exe: "/home/someone/.local/lib/seatd/seatd-pipe" },
+    ],
+  });
+
+  expect(line).toMatchObject({
     status: "ok",
-    detail: "1 running seatd-pipe process(es), all on the installed build",
+    detail:
+      "3 running seatd-pipe process(es): 1 run the installed build; 1 run a seatd-pipe installed at another path; 1 cannot be read here (another user's)",
   });
 });
 
 test("a system where running builds cannot be read says so rather than guessing", () => {
-  expect(pipeBuildsLine({ installed: PIPE, running: undefined }).detail).toBe(
+  expect(pipeBuildsLine({ installed: INSTALLED, running: undefined }).detail).toBe(
     "which build each running pipe session runs cannot be read on this system",
   );
+});
+
+test("check data that does not read is a warning saying what is wrong and where to fix it", () => {
+  const problem =
+    "pipeHarnessMap.harnesses.antigravity.check.bounds.givenMs must be a whole number of milliseconds, 0 or more";
+
+  expect(checkDataLines([], "/root/harness-profiles.json")).toEqual([]);
+  expect(checkDataLines([problem], "/root/harness-profiles.json")).toEqual([
+    {
+      name: "check-data",
+      status: "warn",
+      detail: `the agent check data has 1 problem, so a check it names is not run: ${problem}`,
+      remediation:
+        "correct pipeHarnessMap.harnesses.<id>.check in /root/harness-profiles.json, or remove it to use the built-in check",
+    },
+  ]);
 });

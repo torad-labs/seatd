@@ -10,7 +10,8 @@ const START_ORDER: readonly string[] = ["seatd-holder", "seatd-daemon"];
  * terminal holder's socket, which must be up before the daemon starts, and `systemd` is the user manager
  * a Linux seat's scope is started through. For an installed seatd with `seatd-pipe` beside it, `agent-check` says,
  * for each agent a Desktop session can run on, whether it passed on the installed build, and `pipe-builds` whether
- * running sessions run that build (doctor-agents.policy.ts); neither ever fails doctor.
+ * running sessions run that build, and `check-data` what is wrong with the agent check data, when anything is
+ * (doctor-agents.policy.ts); none ever fails doctor.
  */
 export type DoctorCheckName =
   | "socket"
@@ -21,7 +22,8 @@ export type DoctorCheckName =
   | "holder"
   | "systemd"
   | "agent-check"
-  | "pipe-builds";
+  | "pipe-builds"
+  | "check-data";
 
 /** A check passed (`ok`, the wire value scripts already read), failed, passed with a warning, or could not run. */
 export type DoctorStatus = "ok" | "fail" | "warn" | "skipped";

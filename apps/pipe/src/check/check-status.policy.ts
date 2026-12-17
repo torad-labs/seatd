@@ -11,17 +11,24 @@ import type { BuildMark, CheckRecord, FileMark } from "./check-record.types.ts";
 type StatusLevel = "ok" | "warn";
 
 interface StatusLine {
-  readonly name: "agent-check" | "pipe-builds";
+  readonly name: "agent-check" | "pipe-builds" | "check-data";
   readonly status: StatusLevel;
   readonly detail: string;
   readonly remediation: string | undefined;
 }
 
-/** A running `seatd-pipe`, and the file it runs. */
+/**
+ * A running `seatd-pipe`, and the path of the file it runs as the system shows it (Linux's `/proc/<pid>/exe`): the
+ * path, with " (deleted)" after it once that file was removed or replaced on disk; undefined where it cannot be read,
+ * as for another user's process.
+ */
 interface RunningPipe {
   readonly pid: number;
-  readonly file: FileMark | undefined;
+  readonly exe: string | undefined;
 }
+
+/** What Linux puts after the path of a running program whose file was removed or replaced since it started. */
+const DELETED_SUFFIX = " (deleted)";
 
 const DATE_LENGTH = 10;
 
@@ -85,9 +92,9 @@ function agentCheckLine(input: {
   if (input.agentFile === undefined) {
     return {
       name: "agent-check",
-      status: "warn",
-      detail: `${input.agent} is not on PATH here, so ${input.harness} sessions cannot run or be checked`,
-      remediation: `install ${input.agent} where seatd-pipe finds it on PATH, or leave this if no session runs on it`,
+      status: "ok",
+      detail: `${input.agent} is not installed here, so there are no ${input.harness} sessions to check`,
+      remediation: undefined,
     };
   }
   const onBuild = input.records.filter((record) => isSameBuild(record.build, input.build));
@@ -112,9 +119,45 @@ function agentCheckLine(input: {
   return outcomeLine(forAgent);
 }
 
-/** Whether running pipe sessions run the installed build; undefined pids or files are said, never guessed. */
+/** The running pipes' pids, by what is known of each against the installed file's path. */
+interface SortedPipes {
+  readonly current: number[];
+  readonly replaced: number[];
+  readonly elsewhere: number[];
+  readonly unknown: number[];
+}
+
+function sortedPipes(installed: string, running: readonly RunningPipe[]): SortedPipes {
+  const sorted: SortedPipes = { current: [], replaced: [], elsewhere: [], unknown: [] };
+  for (const pipe of running) {
+    if (pipe.exe === undefined) {
+      sorted.unknown.push(pipe.pid);
+    } else if (pipe.exe === installed) {
+      sorted.current.push(pipe.pid);
+    } else if (pipe.exe === `${installed}${DELETED_SUFFIX}`) {
+      sorted.replaced.push(pipe.pid);
+    } else {
+      sorted.elsewhere.push(pipe.pid);
+    }
+  }
+  return sorted;
+}
+
+/** What is known of the running pipes, one clause for each kind there is. */
+function knownClauses(sorted: SortedPipes): readonly string[] {
+  const clauses: readonly (readonly [readonly number[], string])[] = [
+    [sorted.current, "run the installed build"],
+    [sorted.elsewhere, "run a seatd-pipe installed at another path"],
+    [sorted.unknown, "cannot be read here (another user's)"],
+  ];
+  return clauses
+    .filter(([pids]) => pids.length > 0)
+    .map(([pids, words]) => `${String(pids.length)} ${words}`);
+}
+
+/** Whether running pipe sessions run the installed build; what cannot be read is said, never guessed. */
 function pipeBuildsLine(input: {
-  readonly installed: FileMark | undefined;
+  readonly installed: string | undefined;
   readonly running: readonly RunningPipe[] | undefined;
 }): StatusLine {
   if (input.installed === undefined) {
@@ -125,21 +168,54 @@ function pipeBuildsLine(input: {
     const detail = "which build each running pipe session runs cannot be read on this system";
     return { name: "pipe-builds", status: "ok", detail, remediation: undefined };
   }
-  const replaced = input.running.filter((pipe) => !isSameFile(pipe.file, input.installed));
-  const current = input.running.length - replaced.length;
+  const sorted = sortedPipes(input.installed, input.running);
+  const known = knownClauses(sorted);
+  const { replaced } = sorted;
+  if (input.running.length === 0) {
+    return {
+      name: "pipe-builds",
+      status: "ok",
+      detail: "no other seatd-pipe is running",
+      remediation: undefined,
+    };
+  }
   if (replaced.length === 0) {
-    const detail = `${current} running seatd-pipe process(es), all on the installed build`;
+    const detail = `${String(input.running.length)} running seatd-pipe process(es): ${known.join("; ")}`;
     return { name: "pipe-builds", status: "ok", detail, remediation: undefined };
   }
-  const pids = replaced.map((pipe) => pipe.pid).join(", ");
   return {
     name: "pipe-builds",
     status: "warn",
-    detail: `${replaced.length} running seatd-pipe process(es) run a build replaced on disk since they started, not the installed one (pids ${pids}); ${current} run the installed build`,
+    detail: [
+      `${String(replaced.length)} running seatd-pipe process(es) run the installed file as it was before it was replaced on disk (pids ${replaced.join(", ")})`,
+      ...known,
+    ].join("; "),
     remediation:
       "a session keeps the build it started with: start those sessions again to use the installed build",
   };
 }
 
+/**
+ * What is wrong with the agent check data, said where a person looks: a check whose data does not read is not run,
+ * by a person or a trigger, so without this line it would vanish from doctor and stop without a word.
+ */
+function checkDataLines(problems: readonly string[], profilesFile: string): readonly StatusLine[] {
+  if (problems.length === 0) {
+    return [];
+  }
+  let counted = `${String(problems.length)} problems`;
+  if (problems.length === 1) {
+    counted = "1 problem";
+  }
+  return [
+    {
+      name: "check-data",
+      status: "warn",
+      detail: `the agent check data has ${counted}, so a check it names is not run: ${problems.join("; ")}`,
+      remediation: `correct pipeHarnessMap.harnesses.<id>.check in ${profilesFile}, or remove it to use the built-in check`,
+    },
+  ];
+}
+
 export type { RunningPipe, StatusLine };
-export { agentCheckLine, pipeBuildsLine };
+export { agentCheckLine, checkDataLines, pipeBuildsLine };

@@ -1705,22 +1705,37 @@ question asked nothing), then each measure with its time and bound; a failed mea
 waiting behind when its bound ran out. `--json` prints the same as one JSON line.
 
 Giving a message to the agent is seatd's part, measured from Desktop sending it. Reading it is the agent's: an agent
-reads a message that arrives mid-turn when the step it is in ends, so a mid-turn read is measured from the end of
-the step the agent was in when the message was given (`read after the agent's "sleep 45" ended`), against
-`afterStepMs`. The time from the send is printed beside it as information and never judged, so a long command
-of the agent's own never fails a question; a read that does not follow the step's end within its bound does. A
-message given while the agent was in no step, or read before that step ended, is measured from when it was given.
+reads a message that arrives mid-turn when the step it is in ends, before its next model step. So a mid-turn read is
+measured from the end of the step the agent was in when the message was given (`read after the agent's "sleep 45"
+ended`), against `afterStepMs`, and it must also come before the agent went on without it: before it started a step
+after that one ended, before the turn's reply, and before the turn's end. A read that comes only after one of these
+fails, saying which came first, whatever its time. The time from the send is printed beside it as information and
+never judged, so a long command of the agent's own never fails a question. A message given while the agent was in
+no step is measured from when it was given. The agent writes its transcript in batches at a step's boundary, so a
+read seen within `times.sameMomentMs` of a step started at that boundary counts as the same moment.
 
 A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
-runs in a private folder of its own, with its own Claude config folder, and is removed when it ends unless
-`--keep DIR` keeps it there: the timeline, the recorder's wire record, the translator's stderr and the scenario runs
-(`runs.json`). Every line is scrubbed of credentials as it is written (a header, field or environment entry named
-as one, a `Bearer` or `Basic` value, a token in a URL), so no kept run holds one; the bytes between the translator
-and the agent pass unchanged. The folder the agent works in holds a `.seatd-agent-check` mark, and
-`seatd-pipe --sync-agy` copies no conversation from a marked folder, so a check's conversation never joins the
-person's project list. Every process the run started is ended by pid and command line, however the run ends. The
-outcome is appended to `<root>/agent-checks/<harness>.jsonl` with the agent's version and file and this build's
-version, commit and file.
+runs in a private folder of its own, with its own Claude config folder. When it ends, that folder and the agent
+conversation the run created (only that one, by the id the agent gave it, at the paths the check data's
+`conversationFiles` name) are removed, unless `--keep DIR` keeps them: the timeline, the recorder's wire record, the
+translator's stderr and the scenario runs (`runs.json`), with the agent's conversation left in place. Every line is
+scrubbed of credentials as it is written (a header, field or environment entry named as one, a `Bearer` or `Basic`
+value, a token in a URL); the bytes between the translator and the agent pass unchanged.
+
+**A kept run is private.** Only credentials are scrubbed. It holds your home path and folders, the agent's whole
+conversation, and the context the agent loaded (such as its list of skills), and the translator's stderr is kept as
+text. Keep it on the machine that made it to read or answer again; do not publish it, attach it to an issue, or use
+it as a test fixture.
+
+The folder the agent works in holds a `.seatd-agent-check` mark, and `seatd-pipe --sync-agy` copies no conversation
+from a marked folder, so a check's conversation never joins the person's project list. Every process the run started
+is ended when it ends: those under the translator by pid and command line, read every two seconds, and on Linux
+also those the system gave to another parent, by the run's own environment mark, `SEATD_AGENT_CHECK_RUN`. So on
+Linux only a process that both clears its environment and leaves the translator's tree within two seconds of
+starting can outlive a run. macOS shows no other process's environment, so there any process that leaves the tree
+within two seconds of starting (a background command whose shell exits at once) can. The outcome is appended
+to `<root>/agent-checks/<harness>.jsonl` with the agent's version and file and this build's version, commit and
+file. One run of a check holds its lock at a time; a lock whose holder has died is taken over by exactly one run.
 
 `--answer KEPT_RUN` starts no agent: it answers a kept run's questions again from its timeline with the check data in
 force now, so a changed bound or rule can be judged against what was once measured. Its exit is a run's.
@@ -1730,8 +1745,12 @@ in the pipe, overridden by `pipeHarnessMap.harnesses.<id>.check` in `<root>/harn
 ([harness-profiles.md](harness-profiles.md)).
 
 `--status` runs nothing: it reads the records and says, for each check, whether the agent as installed passed on
-this build and when, failed (naming the questions), changed since its check, or was never checked on this build;
-and, on Linux, whether running `seatd-pipe` processes run a build replaced on disk since they started.
+this build and when, failed (naming the questions), changed since its check, or was never checked on this build. An
+agent that is not installed is an ordinary line, not a warning: most people never run one. Check data that does not
+read (a malformed override, or a profiles file the daemon would refuse) is a `check-data` warning saying what is wrong,
+since a check it names is not run, by a person or a trigger. On Linux it also says which running `seatd-pipe`
+processes run the installed file as it was before it was replaced on disk (`/proc/<pid>/exe` shows it deleted), and
+counts apart those that run an install at another path or whose file cannot be read, such as another user's.
 [`seatd doctor`](#doctor) shows these lines.
 
 Two starts are automatic, each on unless its switch in the check's data is `false`:
@@ -1740,8 +1759,9 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
   build was never checked with the agent installed now.
 - `--trigger agentChange` (`onAgentChange`): a translator starting for a session starts it, detached, when the agent's
   file changed since its latest check and no run was started for that file yet. A root with no record is left to
-  the person or the install, so a session never starts the first check. Its output goes to
-  `<root>/agent-checks/<harness>-agentChange.log`.
+  the person or the install, so a session never starts the first check. Its output is appended to
+  `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
+  the first's.
 
 | Exit | Meaning |
 |---|---|

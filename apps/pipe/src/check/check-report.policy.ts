@@ -42,6 +42,9 @@ function measureText(measure: Measure): string {
   if (measure.waitingBehind.length > 0) {
     said += `, waiting behind ${measure.waitingBehind.slice(0, MOST_SAID).join("; ")}`;
   }
+  if (measure.note !== undefined) {
+    said += `: ${measure.note}`;
+  }
   return said;
 }
 

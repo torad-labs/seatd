@@ -20,7 +20,7 @@ const BUILD: BuildMark = { version: "0.1.1", commit: "abc1234", file: PIPE };
 const NEW_BUILD: BuildMark = { version: "0.1.2", commit: "def5678", file: { ...PIPE, inode: 8 } };
 
 function checkWith(check: unknown): AgentCheck {
-  const profiles = [{ pipeHarnessMap: { harnesses: { antigravity: { check } } } }];
+  const profiles = [{ provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { check } } } }];
   const read: AgentCheck | undefined = readAgentChecks({ builtIn, profiles }).checks.antigravity;
   if (read === undefined) {
     throw new Error("the check did not read");

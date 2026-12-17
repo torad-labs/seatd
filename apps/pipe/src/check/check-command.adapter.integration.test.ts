@@ -12,13 +12,17 @@ import { processRowsOf } from "./check-processes.policy.ts";
  * `seatd-pipe --check`, started from source as a person starts it, against an agent that never answers and leaves a
  * command running. The scripted agent is the edge; the translator, the recorder and the check are this build's own.
  * This protects what a person relies on when a check goes wrong: it exits non-zero, says the agent could not be
- * run, records that under the seatd root, and leaves no process behind, the agent's command included.
+ * run, records that under the seatd root, and leaves no process behind: the agent's command, and, where the system
+ * shows a process's environment (Linux), a background command whose shell exited at once, so that the system gave it
+ * to another parent before the run ever saw it under the translator. macOS shows no other process's environment, so
+ * there such a command is the gap the docs name; the test ends it itself.
  */
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 /** A sleep no other process on the machine runs, so the table is read for this test's processes alone. */
 const PID_DIGITS = 6;
 const MARKER_SLEEP = `sleep 313.${String(process.pid).padStart(PID_DIGITS, "0")}`;
+const ORPHAN_SLEEP = `sleep 317.${String(process.pid).padStart(PID_DIGITS, "0")}`;
 const NOT_RUN_EXIT = 3;
 const TEST_MS = 90_000;
 const SHORT_TIMES = {
@@ -31,13 +35,25 @@ afterEach(() => {
   for (const folder of folders.splice(0)) {
     removeFolderSync(folder);
   }
+  for (const row of processesRunning(ORPHAN_SLEEP)) {
+    process.kill(row.pid, "SIGKILL");
+  }
 });
 
-function processesWithMarker(): readonly string[] {
+/** Whether this system shows a process's environment, which is how a run finds a command given to another parent. */
+const SHOWS_ENVIRONMENT = readTextSync("/proc/self/environ") !== undefined;
+
+function processesRunning(marker: string): readonly { readonly pid: number; readonly args: string }[] {
   const listing = Bun.spawnSync(["ps", "-A", "-ww", "-o", "pid=,ppid=,args="], { stdout: "pipe" });
-  return processRowsOf(listing.stdout.toString())
-    .map((row) => row.args)
-    .filter((args) => args.includes(MARKER_SLEEP));
+  return processRowsOf(listing.stdout.toString()).filter((row) => row.args.includes(marker));
+}
+
+function processesWithMarker(): readonly string[] {
+  const markers = [MARKER_SLEEP];
+  if (SHOWS_ENVIRONMENT) {
+    markers.push(ORPHAN_SLEEP);
+  }
+  return markers.flatMap((marker) => processesRunning(marker).map((row) => row.args));
 }
 
 function silentAgent(folder: string): string {
@@ -45,7 +61,7 @@ function silentAgent(folder: string): string {
   makeFolderSync(bin);
   writeExecutableSync(
     `${bin}/agy`,
-    `#!/bin/sh\necho started >> "${folder}/agent-started"\n${MARKER_SLEEP} &\nexec cat > /dev/null\n`,
+    `#!/bin/sh\necho started >> "${folder}/agent-started"\n${MARKER_SLEEP} &\nsh -c '${ORPHAN_SLEEP} > /dev/null 2>&1 &'\nexec cat > /dev/null\n`,
   );
   return bin;
 }
@@ -59,7 +75,9 @@ test(
     makeFolderSync(root);
     await Bun.write(
       `${root}/harness-profiles.json`,
-      JSON.stringify([{ pipeHarnessMap: { harnesses: { antigravity: { check: SHORT_TIMES } } } }]),
+      JSON.stringify([
+        { provider: "claude", pipeHarnessMap: { harnesses: { antigravity: { check: SHORT_TIMES } } } },
+      ]),
     );
     const bin = silentAgent(folder);
     const check = Bun.spawn([process.execPath, PIPE, "--check", "antigravity", "--root", root], {

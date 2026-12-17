@@ -1,9 +1,13 @@
 import {
   chmodSync,
+  closeSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -37,6 +41,19 @@ function makePrivateFolderSync(parent: string, prefix: string): string {
 /** A folder made, with its parents, only this user can read. */
 function makeFolderSync(path: string): void {
   mkdirSync(path, { recursive: true, mode: OWNER_DIR });
+}
+
+/** Makes a folder only if none is there: true for the one caller that made it, false when it was already there. */
+function makeFolderOnceSync(path: string): boolean {
+  try {
+    mkdirSync(path, { mode: OWNER_DIR });
+    return true;
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** Removes a folder the check made and everything in it. */
@@ -86,6 +103,43 @@ function readTextSync(path: string): string | undefined {
   }
 }
 
+/**
+ * A file opened to add to its end, only this user able to read it, for a detached process's output: every writer
+ * adds after the others and none cuts what another wrote. The caller closes it once the process has it.
+ */
+function openToAppendSync(path: string): number {
+  return openSync(path, "a", OWNER_FILE);
+}
+
+/** Closes a file this process opened. */
+function closeFileSync(descriptor: number): void {
+  closeSync(descriptor);
+}
+
+/** Where a link points, as the system says it, or undefined when it cannot be read (another user's process). */
+function linkTargetSync(path: string): string | undefined {
+  try {
+    return readlinkSync(path);
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && typeof error.code === "string") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** A path with every link resolved, or undefined when it cannot be. */
+function realPathSync(path: string): string | undefined {
+  try {
+    return realpathSync(path);
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && typeof error.code === "string") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /** The names in a folder, or undefined when it cannot be listed. */
 function folderNamesSync(path: string): readonly string[] | undefined {
   try {
@@ -100,11 +154,16 @@ function folderNamesSync(path: string): readonly string[] | undefined {
 
 export type { FileIdentity };
 export {
+  closeFileSync,
   fileIdentitySync,
   folderNamesSync,
+  linkTargetSync,
+  makeFolderOnceSync,
   makeFolderSync,
   makePrivateFolderSync,
+  openToAppendSync,
   readTextSync,
+  realPathSync,
   removeFolderSync,
   writeExecutableSync,
   writeOwnTextSync,

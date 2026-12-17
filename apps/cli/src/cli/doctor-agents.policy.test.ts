@@ -89,3 +89,21 @@ test("a seatd-pipe whose usage does not offer the checks' status is never asked 
     },
   ]);
 });
+
+test("what is wrong with the agent check data is shown, with what to fix", () => {
+  const detail =
+    "the agent check data has 1 problem, so the check it names is not run: pipeHarnessMap.harnesses.antigravity.check.bounds.givenMs must be a whole number of milliseconds, 0 or more";
+  const [line] = agentLinesOf(
+    PIPE,
+    answer([
+      { name: "check-data", status: "warn", detail, remediation: "correct it in harness-profiles.json" },
+    ]),
+  );
+
+  expect(line).toEqual({
+    name: "check-data",
+    status: "warn",
+    detail,
+    remediation: "correct it in harness-profiles.json",
+  });
+});

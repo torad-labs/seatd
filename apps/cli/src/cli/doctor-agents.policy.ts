@@ -3,18 +3,18 @@ import type { DoctorCheck } from "./doctor.policy.ts";
 /*
  * `seatd doctor`'s agent lines, as the installed `seatd-pipe` says them (`seatd-pipe --check --status --json`): for
  * each agent check, whether the agent as installed passed on that build, failed, or was never checked on it; and
- * whether running pipe sessions run the installed build. The pipe owns what is known of an agent; doctor only shows
- * it. An answer doctor cannot read is said as such, never taken for a pass.
+ * whether running pipe sessions run the installed build; and what is wrong with the check data, when anything is.
+ * The pipe owns what is known of an agent; doctor only shows it. An answer doctor cannot read is said as such, never taken for a pass.
  */
 
-const LINE_NAMES: readonly AgentCheckName[] = ["agent-check", "pipe-builds"];
+const LINE_NAMES: readonly AgentCheckName[] = ["agent-check", "pipe-builds", "check-data"];
 const STATUSES: readonly AgentCheckStatus[] = ["ok", "warn"];
 const STATUS_HINT = "run `seatd-pipe --check --status` for what each agent check found";
 const UNREAD_HINT = "install seatd-pipe from the same release as seatd, so the two read the same records";
 /** What a `seatd-pipe` that has agent checks lists in its usage. */
 const STATUS_USAGE = "seatd-pipe --check --status";
 
-type AgentCheckName = "agent-check" | "pipe-builds";
+type AgentCheckName = "agent-check" | "pipe-builds" | "check-data";
 type AgentCheckStatus = "ok" | "warn";
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {

@@ -51,8 +51,14 @@ test("an override changes only the fields it names", () => {
 
 test("later profiles are laid over earlier ones", () => {
   const profiles = [
-    { pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { givenMs: 1500 } } } } } },
-    { pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { readMs: 9000 } } } } } },
+    {
+      provider: "claude",
+      pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { givenMs: 1500 } } } } },
+    },
+    {
+      provider: "claude",
+      pipeHarnessMap: { harnesses: { antigravity: { check: { bounds: { readMs: 9000 } } } } },
+    },
   ];
 
   const { checks } = readAgentChecks({ builtIn, profiles });
@@ -93,7 +99,7 @@ test("a transcript path that cannot name the conversation is refused", () => {
 
 test("a profile can add a check for a harness the built-in data has none for, given whole", () => {
   const whole = { ...builtIn.antigravity, agent: "other-agent" };
-  const profiles = [{ pipeHarnessMap: { harnesses: { other: { check: whole } } } }];
+  const profiles = [{ provider: "claude", pipeHarnessMap: { harnesses: { other: { check: whole } } } }];
 
   const { checks, problems } = readAgentChecks({ builtIn, profiles });
 

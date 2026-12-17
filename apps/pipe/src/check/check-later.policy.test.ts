@@ -11,7 +11,8 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
  * A message sent mid-turn is the agent's to read when the step it is in ends, as every agent reads one. This
  * protects that a long command of the agent's own never fails the check: the read is judged from the end of that
  * step, the time from the send is shown for information and never judged, and a read that does not follow the
- * step's end within its bound still fails.
+ * step's end within its bound still fails, as does one that comes only after the agent went on without it: to its
+ * next step, its reply, or the turn's end (issue 174's symptom).
  */
 
 const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
@@ -48,19 +49,28 @@ function read(at: number, message: SentMessage): Observation {
   return seen(at, "transcript", { type: "USER_INPUT", content: `Seatd check ${message.marker}.` });
 }
 
-function stepStarted(at: number): Observation {
+interface Step {
+  readonly id: string;
+  readonly title: string;
+}
+
+function stepStarted(at: number, step: Step = SLEEP): Observation {
   const update = {
     sessionUpdate: "tool_call",
-    toolCallId: SLEEP.id,
-    title: SLEEP.title,
+    toolCallId: step.id,
+    title: step.title,
     status: "in_progress",
   };
   return seen(at, "fromAgent", { method: "session/update", params: { update } });
 }
 
-function stepEnded(at: number): Observation {
-  const update = { sessionUpdate: "tool_call_update", toolCallId: SLEEP.id, status: "completed" };
+function stepEnded(at: number, step: Step = SLEEP): Observation {
+  const update = { sessionUpdate: "tool_call_update", toolCallId: step.id, status: "completed" };
   return seen(at, "fromAgent", { method: "session/update", params: { update } });
+}
+
+function replied(at: number, word: string): Observation {
+  return seen(at, "desktopOut", { type: "assistant", message: { content: [{ type: "text", text: word }] } });
 }
 
 function waitingRun(endAt: number): ScenarioRun {
@@ -142,4 +152,48 @@ test("a message given while the agent was in no step is read against its bound f
 
   expect(answer.verdict).toBe("failed");
   expect(answer.measures[1]).toMatchObject({ name: "read after it was given", ms: late.afterGivenMs });
+});
+
+test("a message given at once but read only after the agent's next steps, its reply and the turn's end fails", () => {
+  const steps = { first: 1000, every: 8000, runs: 6000, count: 5 };
+  const at = { laterSent: 9000, given: 9010, reply: 41_000, result: 41_100, read: 41_500, end: 90_000 };
+  const commands = Array.from({ length: steps.count }, (_unused, index) => {
+    const start = steps.first + index * steps.every;
+    const step = { id: `c${String(index)}`, title: "sleep 6" };
+    return [stepStarted(start, step), stepEnded(start + steps.runs, step)];
+  }).flat();
+  const timeline = [
+    sent(0, FIRST),
+    ...commands,
+    sent(at.laterSent, LATER),
+    given(at.given, LATER),
+    replied(at.reply, "DONE"),
+    seen(at.result, "desktopOut", { type: "result" }),
+    read(at.read, LATER),
+  ].toSorted((one, other) => one.at - other.at);
+
+  const answer = answerOf(timeline, at.end);
+
+  expect(answer.verdict).toBe("failed");
+  expect(answer.measures[1]).toMatchObject({
+    name: 'read after the agent\'s "sleep 6" ended',
+    verdict: "failed",
+    note: 'the agent started "sleep 6" after its "sleep 6" ended 24.5 s before it read the message',
+  });
+});
+
+test("a message given while the agent chose no step, read only after the turn ended, fails naming the end", () => {
+  const at = { laterSent: 9000, given: 9010, result: 12_000, read: 14_000, end: 60_000 };
+  const timeline = [
+    sent(0, FIRST),
+    sent(at.laterSent, LATER),
+    given(at.given, LATER),
+    seen(at.result, "desktopOut", { type: "result" }),
+    read(at.read, LATER),
+  ];
+
+  const answer = answerOf(timeline, at.end);
+
+  expect(answer.verdict).toBe("failed");
+  expect(answer.measures[1]?.note).toBe("the turn ended 2.0 s before it read the message");
 });

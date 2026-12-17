@@ -10,9 +10,14 @@ import builtInChecks from "./check-defaults.json" with { type: "json" };
 
 const PROFILES_FILE = "harness-profiles.json";
 
+/** Where the seatd root keeps the profiles file the checks' overrides are read from. */
+function profilesFileIn(root: string): string {
+  return `${root}/${PROFILES_FILE}`;
+}
+
 /** The checks, and the problems of the profiles file and the check data, said once each. */
 function loadChecks(root: string): AgentChecks {
-  const text = readTextSync(`${root}/${PROFILES_FILE}`);
+  const text = readTextSync(profilesFileIn(root));
   let profiles: unknown = [];
   const problems: string[] = [];
   if (text !== undefined) {
@@ -33,4 +38,4 @@ function selectedChecks(checks: AgentChecks, target: string | undefined): readon
   );
 }
 
-export { loadChecks, selectedChecks };
+export { loadChecks, profilesFileIn, selectedChecks };

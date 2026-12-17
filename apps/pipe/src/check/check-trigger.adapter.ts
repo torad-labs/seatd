@@ -1,4 +1,5 @@
 import { placeRoot } from "@seatd/client/root-finder";
+import { closeFileSync, openToAppendSync } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { agentFileOn, readAttempt, readRecords, thisBuild } from "./check-host.adapter.ts";
 import { CHECK_RUN_VARIABLE } from "./check-launch.policy.ts";
@@ -15,6 +16,33 @@ import { dueAt } from "./check-trigger.policy.ts";
 
 const ACP_FLAG = "--acp";
 const OTHER_AGENT_FLAG = "--acp-bin";
+
+/**
+ * Starts the check on its own, its output added to the end of its logs: two sessions starting at once may both
+ * start one (the second finds the lock and says so), and neither cuts what the other wrote.
+ */
+function startDetached(
+  env: Readonly<Record<string, string | undefined>>,
+  input: { readonly root: string; readonly harness: string },
+): void {
+  const self = ownSelfCommand(undefined);
+  const logs = `${input.root}/agent-checks/${input.harness}-agentChange`;
+  const output = openToAppendSync(`${logs}.log`);
+  try {
+    const errors = openToAppendSync(`${logs}-errors.log`);
+    try {
+      const started = Bun.spawn(
+        [self.path, ...self.leadingArgs, "--check", input.harness, "--trigger", "agentChange"],
+        { env, stdin: "ignore", stdout: output, stderr: errors, detached: true },
+      );
+      started.unref();
+    } finally {
+      closeFileSync(errors);
+    }
+  } finally {
+    closeFileSync(output);
+  }
+}
 
 async function startIfChanged(argv: readonly string[]): Promise<void> {
   const env: Readonly<Record<string, string | undefined>> = { ...Bun.env };
@@ -34,19 +62,7 @@ async function startIfChanged(argv: readonly string[]): Promise<void> {
     if (agentFile !== undefined) {
       const due = dueAt("agentChange", { check, records, attempted, build: thisBuild(), agentFile });
       if (due.isDue) {
-        const self = ownSelfCommand(undefined);
-        const logs = `${root}/agent-checks/${check.harness}-agentChange`;
-        const started = Bun.spawn(
-          [self.path, ...self.leadingArgs, "--check", check.harness, "--trigger", "agentChange"],
-          {
-            env,
-            stdin: "ignore",
-            stdout: Bun.file(`${logs}.log`),
-            stderr: Bun.file(`${logs}-errors.log`),
-            detached: true,
-          },
-        );
-        started.unref();
+        startDetached(env, { root, harness: check.harness });
       }
     }
   }

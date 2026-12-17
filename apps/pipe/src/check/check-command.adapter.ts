@@ -1,24 +1,24 @@
 import { placeRoot } from "@seatd/client/root-finder";
-import { readTextSync, removeFolderSync } from "../adapters/host-files/check-files.adapter.ts";
-import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { answerKeptRun } from "./check-answer.adapter.ts";
 import { type CheckArgs, parseCheckArgs } from "./check-args.policy.ts";
 import type { AgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import {
   agentFileOn,
+  installedPath,
   readAttempt,
   readRecords,
   runningPipes,
   thisBuild,
   writeAttempt,
 } from "./check-host.adapter.ts";
-import { loadChecks, selectedChecks } from "./check-load.adapter.ts";
+import { loadChecks, profilesFileIn, selectedChecks } from "./check-load.adapter.ts";
+import { releaseLock, takeLock } from "./check-lock.adapter.ts";
 import { verdictOf } from "./check-measure.policy.ts";
 import { runOne } from "./check-one.adapter.ts";
 import type { CheckOutcome } from "./check-record.types.ts";
 import { answeredAgainLines, reportJson, reportLines } from "./check-report.policy.ts";
-import { agentCheckLine, pipeBuildsLine, type StatusLine } from "./check-status.policy.ts";
+import { agentCheckLine, checkDataLines, pipeBuildsLine, type StatusLine } from "./check-status.policy.ts";
 import { dueAt } from "./check-trigger.policy.ts";
 
 /*
@@ -46,6 +46,7 @@ function write(line: string): void {
 function statusLines(input: {
   readonly root: string;
   readonly checks: readonly AgentCheck[];
+  readonly problems: readonly string[];
 }): readonly StatusLine[] {
   const build = thisBuild();
   const lines = input.checks.map((check) =>
@@ -57,7 +58,11 @@ function statusLines(input: {
       agentFile: agentFileOn(check.agent, Bun.env.PATH),
     }),
   );
-  return [...lines, pipeBuildsLine({ installed: build.file, running: runningPipes() })];
+  return [
+    ...checkDataLines(input.problems, profilesFileIn(input.root)),
+    ...lines,
+    pipeBuildsLine({ installed: installedPath(build), running: runningPipes() }),
+  ];
 }
 
 function printStatus(lines: readonly StatusLine[], args: CheckArgs): void {
@@ -69,33 +74,6 @@ function printStatus(lines: readonly StatusLine[], args: CheckArgs): void {
   }
   for (const line of lines) {
     write(`${line.status} ${line.name}: ${line.detail}`);
-  }
-}
-
-/** Takes the run's lock, or says which process holds it. */
-function lock(root: string, harness: string): string | undefined {
-  const path = `${root}/agent-checks/${harness}.lock`;
-  try {
-    writePrivateFileSync(path, new TextEncoder().encode(String(process.pid)));
-    return undefined;
-  } catch (error: unknown) {
-    const holder = Number(readTextSync(path) ?? "");
-    if (Number.isSafeInteger(holder) && holder > 0 && isRunning(holder)) {
-      return `a check of ${harness} is already running (pid ${holder})`;
-    }
-    removeFolderSync(path);
-    writePrivateFileSync(path, new TextEncoder().encode(String(process.pid)));
-    process.stderr.write(`seatd-pipe --check: took over a lock no running check held (${String(error)})\n`);
-    return undefined;
-  }
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error: unknown) {
-    return !(error instanceof Error && "code" in error && error.code === "ESRCH");
   }
 }
 
@@ -128,7 +106,8 @@ async function runCheck(
     write(`check ${check.harness}: not run at ${args.trigger}: ${due.why}`);
     return EXITS.passed;
   }
-  const busy = lock(root, check.harness);
+  const me = { pid: process.pid, token: crypto.randomUUID() };
+  const busy = takeLock(root, { harness: check.harness, me });
   if (busy !== undefined) {
     write(`check ${check.harness}: not run: ${busy}`);
     return NOT_RUN_EXIT;
@@ -148,7 +127,7 @@ async function runCheck(
     }
     return exitOf(facts);
   } finally {
-    removeFolderSync(`${root}/agent-checks/${check.harness}.lock`);
+    releaseLock(root, { harness: check.harness, me });
   }
 }
 
@@ -202,7 +181,7 @@ async function runCheckCommand(argv: readonly string[]): Promise<number> {
   }
   const checks = selectedChecks(loaded, args.target);
   if (args.isStatus) {
-    printStatus(statusLines({ root: placed.value, checks }), args);
+    printStatus(statusLines({ root: placed.value, checks, problems: loaded.problems }), args);
     return EXITS.passed;
   }
   if (checks.length === 0) {

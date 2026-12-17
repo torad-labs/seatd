@@ -266,13 +266,33 @@ matching.
 
 A target may also carry `check`, the data `seatd-pipe --check` plays against the real agent
 ([cli-reference.md](cli-reference.md#agent-checks-seatd-pipe---check)). The built-in check for
-`antigravity` ships with the pipe; a profile's `check` is laid over it field by field (objects
-merge, anything else replaces), so `{"check":{"bounds":{"givenMs":8000}}}` changes one bound and
-`{"check":{"onInstall":false,"onAgentChange":false}}` turns off both automatic starts. The bounds are
-`turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after Desktop sent it),
-`readMs` (a message read after a turn, from the send), `afterStepMs` (a message sent mid-turn read after the
-step the agent was in ended) and `answerMs` (Send now answered), each in milliseconds. `"check": null`
-removes the check. The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
+`antigravity` ships with the pipe. A profile's `check` is laid over it field by field (objects
+merge, anything else replaces). The entry carrying it must be one the daemon takes, like any other:
+it patches the built-in `claude` profile by naming it as its `provider`, so the rest of that
+profile's `pipeHarnessMap` stays as shipped. This whole file changes one bound:
+
+<!-- agent-check-override-example -->
+```json
+[
+  {
+    "provider": "claude",
+    "pipeHarnessMap": {
+      "harnesses": {
+        "antigravity": { "check": { "bounds": { "givenMs": 8000 } } }
+      }
+    }
+  }
+]
+```
+
+`{"check":{"onInstall":false,"onAgentChange":false}}` in the same place turns off both automatic
+starts, and `"check": null` removes the check. An entry with no `provider` and no `executable` is
+refused by the daemon, which then refuses the whole file and does not start; the pipe reads no
+check override from such a file, and `seatd doctor` shows a `check-data` line saying why. The bounds
+are `turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after
+Desktop sent it), `readMs` (a message read after a turn, from the send), `afterStepMs` (a message
+sent mid-turn read after the step the agent was in ended) and `answerMs` (Send now answered), each
+in milliseconds. The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
 is needed. The daemon only accepts the key; it never reads its content.
 
 ## Environment and execution policy

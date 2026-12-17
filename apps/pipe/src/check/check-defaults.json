@@ -22,11 +22,16 @@
       "--peer-socket=off"
     ],
     "transcript": "~/.gemini/antigravity-cli/brain/{session}/.system_generated/logs/transcript.jsonl",
+    "conversationFiles": [
+      "~/.gemini/antigravity-cli/brain/{session}",
+      "~/.gemini/antigravity-cli/conversations/{session}.db",
+      "~/.gemini/antigravity-cli/annotations/{session}.pbtxt"
+    ],
     "read": { "match": { "type": "USER_INPUT" }, "textField": "content" },
     "commandStarted": { "match": { "method": "session/update", "params.update.sessionUpdate": "tool_call" } },
     "backgroundCommand": "sleep 45",
     "backgroundMs": 45000,
-    "times": { "startMs": 90000, "scenarioMs": 300000, "quietMs": 5000 },
+    "times": { "startMs": 90000, "scenarioMs": 300000, "quietMs": 5000, "sameMomentMs": 1000 },
     "bounds": {
       "turnEndMs": 10000,
       "givenMs": 5000,

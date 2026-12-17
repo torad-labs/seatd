@@ -5,6 +5,7 @@ import {
 } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { conversationPathsOf } from "./check-conversation.policy.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { agentFileOn, appendRecord, thisBuild } from "./check-host.adapter.ts";
@@ -20,8 +21,8 @@ import { type RunningSession, startSession } from "./check-session.adapter.ts";
 /*
  * One check run, from its folder to its record: a private folder of the run's own (or the one `--keep` names),
  * the translator started from this build with the real agent recorded behind it, every scenario played, every
- * process it started ended, its folder removed unless kept, and the outcome appended to the records under the
- * seatd root. Whatever fails part way, and a Ctrl-C or SIGTERM to the check, still ends what it started.
+ * process it started ended, its folder and the agent conversation it created removed unless kept, and the outcome
+ * appended to the records under the seatd root. Whatever fails part way, and a Ctrl-C or SIGTERM to the check, still ends what it started.
  */
 
 const RUN_ID_LENGTH = 8;
@@ -84,16 +85,34 @@ function closerOf(session: RunningSession): () => Promise<readonly ProcessRow[]>
   };
 }
 
-function onStopSignals(
-  close: () => Promise<unknown>,
-  folder: { readonly path: string; readonly isKept: boolean },
+/**
+ * What a run that is not kept leaves behind once it ended: its folder, and the agent conversation it created, by the
+ * id the agent gave its own `session/new` (`check-conversation.policy.ts`). A kept run keeps both.
+ */
+function forgetterOf(
+  run: OneRun,
+  input: { readonly folder: string; readonly session: RunningSession },
 ): () => void {
+  return (): void => {
+    if (run.keep !== undefined) {
+      return;
+    }
+    removeFolderSync(input.folder);
+    const id = input.session.conversation();
+    const { HOME: home } = run.env;
+    if (id !== undefined) {
+      for (const path of conversationPathsOf(run.check.conversationFiles, { id, home: home ?? "" })) {
+        removeFolderSync(path);
+      }
+    }
+  };
+}
+
+function onStopSignals(close: () => Promise<unknown>, forget: () => void): () => void {
   const handler = (): void => {
     close().then(
       () => {
-        if (!folder.isKept) {
-          removeFolderSync(folder.path);
-        }
+        forget();
         process.exit(INTERRUPTED_EXIT);
       },
       (error: unknown) => {
@@ -125,7 +144,8 @@ async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
     realAgent,
   });
   const close = closerOf(session);
-  const release = onStopSignals(close, { path: folder, isKept: run.keep !== undefined });
+  const forget = forgetterOf(run, { folder, session });
+  const release = onStopSignals(close, forget);
   let result: RunResult = { questions: [], notRun: "the run ended before it began", runs: [] };
   let left: readonly ProcessRow[] = [];
   try {
@@ -138,9 +158,8 @@ async function runOne(run: OneRun, realAgent: string): Promise<ReportFacts> {
   } finally {
     left = await close();
     release();
-    if (run.keep === undefined) {
-      removeFolderSync(folder);
-    } else {
+    forget();
+    if (run.keep !== undefined) {
       const runs = keptRunsText({ harness: run.check.harness, runs: result.runs });
       writePrivateFileSync(`${folder}/${KEPT_RUNS_FILE}`, new TextEncoder().encode(runs));
     }

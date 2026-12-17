@@ -10,7 +10,13 @@ import {
 } from "../adapters/host-files/check-files.adapter.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { KEPT_TIMELINE_FILE } from "./check-kept.policy.ts";
-import { RECORDER_SHIM, type RunFolders, translatorArgvOf, translatorEnvOf } from "./check-launch.policy.ts";
+import {
+  CHECK_RUN_VARIABLE,
+  RECORDER_SHIM,
+  type RunFolders,
+  translatorArgvOf,
+  translatorEnvOf,
+} from "./check-launch.policy.ts";
 import { watchProcesses } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
 import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE } from "./check-recorder.adapter.ts";
@@ -62,6 +68,8 @@ function timelineIn(file: string): Timeline {
   const listeners = new Set<() => void>();
   let conversation: string | undefined;
   let version: string | undefined;
+  /** The ids of the run's own `session/new` requests, whose answer names the conversation the run created. */
+  const newRequests = new Set<string>();
   return {
     seen,
     listeners,
@@ -70,8 +78,14 @@ function timelineIn(file: string): Timeline {
       const { record } = observation;
       seen.push(observation);
       appendFileTextSync(file, `${JSON.stringify(observation)}\n`);
+      const requestId = JSON.stringify(record.id ?? null);
+      if (observation.source === "toAgent" && record.method === "session/new") {
+        newRequests.add(requestId);
+      }
       const result = recordField(record, "result");
-      conversation ??= stringField(result, "sessionId");
+      if (observation.source === "fromAgent" && newRequests.has(requestId)) {
+        conversation ??= stringField(result, "sessionId");
+      }
       version ??= stringField(recordField(result, "agentInfo"), "version");
       for (const listener of listeners) {
         listener();
@@ -121,11 +135,16 @@ function prepareFolders(start: SessionStart): RunFolders {
   return folders;
 }
 
-function spawnTranslator(start: SessionStart, folders: RunFolders): Bun.Subprocess<"pipe", "pipe", "pipe"> {
+function spawnTranslator(
+  start: SessionStart,
+  input: { readonly folders: RunFolders; readonly runMark: string },
+): Bun.Subprocess<"pipe", "pipe", "pipe"> {
+  const { folders } = input;
   return Bun.spawn([...translatorArgvOf(start.self, start.check)], {
     cwd: folders.work,
     env: translatorEnvOf(start.env, {
       folders,
+      runMark: input.runMark,
       self: start.self,
       realAgent: start.realAgent,
       recordFileVariable: RECORD_FILE_VARIABLE,
@@ -177,7 +196,8 @@ function report(error: unknown): void {
 function startSession(start: SessionStart): RunningSession {
   const folders = prepareFolders(start);
   const timeline = timelineIn(`${start.folder}/${KEPT_TIMELINE_FILE}`);
-  const child = spawnTranslator(start, folders);
+  const runMark = crypto.randomUUID();
+  const child = spawnTranslator(start, { folders, runMark });
   const stderrKept = new Response(child.stderr).text().then((text) => {
     appendFileTextSync(`${start.folder}/translator-stderr.log`, scrubbedText(text));
   }, report);
@@ -199,7 +219,7 @@ function startSession(start: SessionStart): RunningSession {
   const timer = setInterval(() => {
     agent.poll().then(() => undefined, report);
   }, POLL_MS);
-  const processes = watchProcesses(child.pid);
+  const processes = watchProcesses(child.pid, { mark: `${CHECK_RUN_VARIABLE}=${runMark}` });
   const close = async (): Promise<readonly ProcessRow[]> => {
     clearInterval(timer);
     await Promise.resolve(child.stdin.end());

@@ -4,7 +4,9 @@ import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.t
 import {
   fileIdentitySync,
   folderNamesSync,
+  linkTargetSync,
   readTextSync,
+  realPathSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { fileMarkJson, fileMarkOf, readRecordLine, recordLineOf } from "./check-record.policy.ts";
@@ -98,9 +100,17 @@ function isPipeCommand(cmdline: string): boolean {
   return name === PIPE_NAME || (name === MULTICALL_NAME && applet === MULTICALL_APPLET);
 }
 
-/** Every other running `seatd-pipe` and the file it runs, or undefined where the system does not show them. */
+/** The real path of the file this build runs from, compiled; undefined from source. */
+function installedPath(build: BuildMark): string | undefined {
+  if (build.file === undefined) {
+    return undefined;
+  }
+  return realPathSync(build.file.path);
+}
+
+/** Every other running `seatd-pipe` and the path of the file it runs, or undefined where the system shows none. */
 function runningPipes(): readonly RunningPipe[] | undefined {
-  if (fileIdentitySync(`${PROC}/self/exe`) === undefined) {
+  if (linkTargetSync(`${PROC}/self/exe`) === undefined) {
     return undefined;
   }
   const pipes: RunningPipe[] = [];
@@ -108,7 +118,7 @@ function runningPipes(): readonly RunningPipe[] | undefined {
     const pid = Number(name);
     const cmdline = readTextSync(`${PROC}/${name}/cmdline`);
     if (Number.isSafeInteger(pid) && pid !== process.pid && cmdline !== undefined && isPipeCommand(cmdline)) {
-      pipes.push({ pid, file: fileIdentitySync(`${PROC}/${name}/exe`) });
+      pipes.push({ pid, exe: linkTargetSync(`${PROC}/${name}/exe`) });
     }
   }
   return pipes;
@@ -117,6 +127,7 @@ function runningPipes(): readonly RunningPipe[] | undefined {
 export {
   agentFileOn,
   appendRecord,
+  installedPath,
   readAttempt,
   readRecords,
   recordsFileOf,

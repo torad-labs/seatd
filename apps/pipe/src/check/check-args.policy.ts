@@ -8,7 +8,10 @@ import type { CheckTrigger } from "./check-record.types.ts";
 const CHECK_USAGE =
   "usage: seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR]\n" +
   "       seatd-pipe --check --status [--json] [--root DIR]\n" +
-  "       seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
+  "       seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]\n" +
+  "--keep DIR keeps the run in DIR for reading on this machine. A kept run holds private content (your paths, the\n" +
+  "agent's conversation and the context it loaded); credentials are scrubbed, nothing else is. Do not publish it or\n" +
+  "use it as a fixture.";
 /** A flag and its value written as one word, `--flag=value`: the first `=` splits them. */
 const INLINE_VALUE = /[=](?<value>.*)/su;
 const VALUE_FLAGS: ReadonlySet<string> = new Set(["--keep", "--root", "--trigger", "--answer"]);

@@ -47,6 +47,8 @@ function translatorEnvOf(
   env: Readonly<Record<string, string | undefined>>,
   input: {
     readonly folders: RunFolders;
+    /** The run's own mark, inherited by everything started under the translator, by which the run finds it. */
+    readonly runMark: string;
     readonly self: SelfCommand;
     readonly realAgent: string;
     readonly recordFileVariable: string;
@@ -64,7 +66,7 @@ function translatorEnvOf(
     ...kept,
     [PATH_VARIABLE]: path,
     [CONFIG_FOLDER_VARIABLE]: input.folders.config,
-    [CHECK_RUN_VARIABLE]: "1",
+    [CHECK_RUN_VARIABLE]: input.runMark,
     [RECORDER_SELF_VARIABLE]: input.self.path,
     [RECORDER_LEAD_VARIABLE]: input.self.leadingArgs.join(" "),
     [input.recordFileVariable]: input.folders.wire,

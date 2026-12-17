@@ -38,6 +38,11 @@ interface CheckTimes {
   readonly scenarioMs: number;
   /** How long nothing must move before the next scenario starts. */
   readonly quietMs: number;
+  /**
+   * How close two things the agent did count as one moment. Its transcript is written in batches, at the step's
+   * boundary, so a message it read there is seen up to this long after a step it started at that same boundary.
+   */
+  readonly sameMomentMs: number;
 }
 
 /** The person's "promptly", per measure, in milliseconds. */
@@ -77,6 +82,11 @@ interface AgentCheck {
   readonly launch: readonly string[];
   /** The agent's transcript of a conversation, `~/`-relative or absolute, with `{session}`. */
   readonly transcript: string;
+  /**
+   * What the agent keeps of one conversation, removed when a run that is not kept ends: paths, `~/`-relative or
+   * absolute, each ending in `{session}` or `{session}.<extension>`, so a path names that conversation's alone.
+   */
+  readonly conversationFiles: readonly string[];
   readonly read: RecordRule;
   readonly commandStarted: RecordRule;
   readonly backgroundCommand: string;
