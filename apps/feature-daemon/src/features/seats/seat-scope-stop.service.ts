@@ -1,11 +1,11 @@
-import type { Clock } from "#kernel/clock.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatLifecycleEvent } from "./seat.types.ts";
 import { isCurrent, type SeatGeneration } from "./seat-core.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
-import { isLeaderGone, placeOfLeader } from "./seat-leader-life.service.ts";
+import { isLeaderLifeEnded, killLeaderLife, placeOfLeader } from "./seat-leader-life.service.ts";
 import { liveLeaderOf } from "./seat-scope-stop.policy.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
+import { endUnreportedKill } from "./seat-unreported-kill.service.ts";
 
 /** How often a stuck seat retries stopping its wedged scope in the background once fast retries give up. */
 const STUCK_SCOPE_HEAL_MS = 30_000;
@@ -49,22 +49,17 @@ function runningLeaderOf(generation: SeatGeneration): number | undefined {
   return liveLeaderOf(generation.core.deps.registry.get(generation.seat)?.state);
 }
 
-/** Whether the seat's leader is proven gone: its recorded life ended, or it is proven gone from `scope`. */
-function isLeaderProvenGone(generation: SeatGeneration, scope: ScopeName, leader: number): boolean {
-  return isLeaderGone(placeOfLeader(generation, { scope, pid: leader }));
-}
-
 /**
  * Settles once the leader is proven ended: its handle reports its exit; the seat's state no longer has it running, as
  * when another path read its end first; or its handle can no longer report it, the holder having stopped answering,
- * and it is proven gone from its scope. Each of those is an event this waits on; nothing is polled.
+ * and its recorded life has ended. Each of those is an event this waits on, the holder's each failed reconnect
+ * among them, at which the life is read again; nothing is polled.
  */
-function leaderEnded(generation: SeatGeneration, process: SeatProcess, scope: ScopeName): Promise<void> {
+function leaderEnded(generation: SeatGeneration, process: SeatProcess): Promise<void> {
   const isProven = (): boolean => {
     const leader = runningLeaderOf(generation);
     return (
-      leader === undefined ||
-      (process.isReportable?.() === false && isLeaderProvenGone(generation, scope, leader))
+      leader === undefined || (process.isReportable?.() === false && isLeaderLifeEnded(generation, leader))
     );
   };
   if (isProven()) {
@@ -89,36 +84,21 @@ function leaderEnded(generation: SeatGeneration, process: SeatProcess, scope: Sc
 }
 
 /**
- * Ends a killed seat whose stop has answered without the exit its process would report, once that report cannot come
- * as it happens, its holder having stopped answering, and its leader is proven gone from its scope: what is proven
- * then is that it ended, and nobody saw how. A process whose exit is reported, or a leader not proven gone, is left to
- * its exit.
+ * Sends SIGKILL through the process's own handle: true where delivery is confirmed. A handle whose holder stopped
+ * answering delivers nothing, so the kill goes to the leader's recorded life itself, and to nothing else.
  */
-function endUnreportedKill(generation: SeatGeneration, onEvent: (event: SeatLifecycleEvent) => void): void {
-  const state = generation.core.deps.registry.get(generation.seat)?.state;
-  if (
-    !isCurrent(generation) ||
-    state?.kind !== "killing" ||
-    !state.isScopeStopConfirmed ||
-    state.scope === undefined
-  ) {
-    return;
-  }
-  if (generation.runtime.process?.isReportable?.() !== false) {
-    return;
-  }
-  if (isLeaderProvenGone(generation, state.scope, state.pid)) {
-    onEvent({ kind: "leaderVanished" });
-  }
-}
-
-/** Sends SIGKILL through the process's own handle: true where delivery is confirmed. */
-async function killedByHandle(process: SeatProcess, clock: Clock): Promise<boolean> {
+async function killedByHandle(generation: SeatGeneration, process: SeatProcess): Promise<boolean> {
+  let isDelivered = false;
   if (process.stopExact === undefined) {
     process.signal("SIGKILL");
-    return false;
+  } else {
+    isDelivered = await process.stopExact(generation.core.deps.clock);
   }
-  return await process.stopExact(clock);
+  const leader = runningLeaderOf(generation);
+  if (isDelivered === true || process.isReportable?.() !== false || leader === undefined) {
+    return isDelivered;
+  }
+  return killLeaderLife(generation, leader);
 }
 
 /**
@@ -126,11 +106,11 @@ async function killedByHandle(process: SeatProcess, clock: Clock): Promise<boole
  * episode, is the same kill, and its answer is this one's. Its exit is classified once the delivery is known.
  */
 async function sharedHandleKill(generation: SeatGeneration, process: SeatProcess): Promise<boolean> {
-  const { core, runtime } = generation;
+  const { runtime } = generation;
   if (runtime.exactStop !== undefined) {
     return await runtime.exactStop;
   }
-  const delivery = killedByHandle(process, core.deps.clock);
+  const delivery = killedByHandle(generation, process);
   runtime.exactStop = delivery;
   try {
     return await delivery;
@@ -151,7 +131,7 @@ async function endedThroughHandle(generation: SeatGeneration, scope: ScopeName):
     return "gone";
   }
   const isDelivered = await sharedHandleKill(generation, process);
-  await leaderEnded(generation, process, scope);
+  await leaderEnded(generation, process);
   const after = await invokeScopeStop(generation, scope, undefined);
   if (after === "gone" && isDelivered) {
     return "stopped";
@@ -162,11 +142,12 @@ async function endedThroughHandle(generation: SeatGeneration, scope: ScopeName):
 /**
  * What a "gone" from the scope's stop comes to while the seat's leader may still run. systemd having no unit says
  * only that none was there when it looked: `systemd-run` asks for the scope after it starts, and makes it even after
- * such a stop. So the "gone" counts only once the leader is proven ended, and each step follows the answer before it,
- * the leader's placement read after the stop answered. A leader whose life has ended, or that is proven gone from its
- * scope (the one table every seat question uses), leaves the "gone" as it is. A leader now inside its scope had it made since, so the scope's stop is
- * asked again. Any other leader, still entering or one the host cannot place, or one a second stop still finds no
- * unit for, is ended through its own handle, and the stop is answered at its exit.
+ * such a stop. So the "gone" counts only once the leader is proven dead, and each step follows the answer before it,
+ * the leader's life read after the stop answered. A leader whose recorded life has ended leaves the "gone" as it is.
+ * Where a live leader is placed proves nothing of its death: one the holder's end reparented reads outside its scope
+ * and may still enter it. A leader now inside its scope had it made since, so the scope's stop is asked again. Any
+ * other, still entering, outside, or one the host cannot place, or one a second stop still finds no unit for, is
+ * ended through its own handle, and the stop is answered at its end, asked again, which also stops a scope it entered.
  */
 async function answerOfGone(
   generation: SeatGeneration,
@@ -174,7 +155,7 @@ async function answerOfGone(
   leader: number,
 ): Promise<ScopeStopOutcome> {
   const placed = placeOfLeader(generation, { scope, pid: leader });
-  if (isLeaderGone(placed)) {
+  if (placed === "ended") {
     return "gone";
   }
   if (placed === "inside") {
@@ -299,5 +280,3 @@ export function scheduleStuckHeal(
     );
   });
 }
-
-export { endUnreportedKill };

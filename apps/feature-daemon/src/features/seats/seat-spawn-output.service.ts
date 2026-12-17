@@ -4,8 +4,8 @@ import type { SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import { countOutputGap } from "./seat-pressure.service.ts";
-import { endUnreportedKill } from "./seat-scope-stop.service.ts";
 import type { SpawnFailure } from "./seat-service-deps.port.ts";
+import { endUnreportedKill } from "./seat-unreported-kill.service.ts";
 
 /** Open before launch so the requested log receives the process's first output byte. */
 export function openSpawnLog(generation: SeatGeneration, request: SpawnRequest): Result<void, SpawnFailure> {

@@ -117,6 +117,73 @@ async function stoppedOf(
   return { isKilled: killed.ok, isEndedInTime, end, running };
 }
 
+/** How long after the holder dies the launcher that outlived it opens its gate and goes on to enter its scope. */
+const GATE_AFTER_HOLDER_MS = 1000;
+
+/**
+ * Opens the gate `GATE_AFTER_HOLDER_MS` after the holder died, and waits until nothing the seat started can run: the
+ * launcher's life ended, and the program, where it ran, ended too. Answers what still runs after `END_WAIT_MS`.
+ */
+async function leftRunningPastGate(
+  gate: string,
+  seat: { readonly leader: ExactProcess | PidOnly; readonly mark: string },
+): Promise<readonly string[]> {
+  await Bun.sleep(GATE_AFTER_HOLDER_MS);
+  await Bun.write(gate, "");
+  const deadline = Date.now() + END_WAIT_MS;
+  let running: string[] = [];
+  do {
+    const program = await programAt(seat.mark);
+    running = [];
+    if (mayRun(seat.leader)) {
+      running.push("leader");
+    }
+    if (program !== undefined && mayRun({ pid: program })) {
+      running.push("program");
+    }
+    await Bun.sleep(POLL_MS);
+  } while (running.length > 0 && Date.now() < deadline);
+  return running;
+}
+
+/**
+ * A Stop of a seat whose launcher outlives its holder and has not entered its scope: asked in flight to the stalled
+ * holder that is then killed, or once the holder was killed. What the Stop came to, what still ran past the gate's
+ * opening, and whether the launcher could still run when the seat's end was heard.
+ */
+async function stopPastLostHolder(order: "inFlight" | "afterHolder"): Promise<Record<string, unknown>> {
+  const gated = await gatedSystemd(await scratch.folderWith(), "lasting");
+  const mark = `${gated.folder}/program-pid`;
+  const shape = { binaries: gated.folder, maxSeats: 2, isHeld: true };
+  let seen: Record<string, unknown> = {};
+  await withDaemon(shape, async (control, watcher, holder) => {
+    const leader = await startSleeper(control, mark);
+    const life = holderLife(holder.holderPid());
+    const { ended: ending } = await endHeard(watcher, SEAT);
+    const wasLeaderRunning = isLeaderRunningAtEnd(ending, leader);
+    if (order === "inFlight") {
+      signals.signal(life, "SIGSTOP");
+    } else {
+      signals.signal(life, "SIGKILL");
+    }
+    const asked = Date.now();
+    const killing = control.kill(SEAT);
+    if (order === "inFlight") {
+      await untilMade(gated.stopRan, "the seat's scope stop");
+      signals.signal(life, "SIGKILL");
+    }
+    const left = await leftRunningPastGate(gated.gate, { leader, mark });
+    const stopped = await stoppedOf({ asked, killing, ending }, { leader, mark });
+    seen = { ...stopped, left, wasLeaderRunning: await wasLeaderRunning };
+  });
+  return seen;
+}
+
+/** Whether the seat's leader could still run when the seat's end was heard. */
+function isLeaderRunningAtEnd(ending: Promise<unknown>, leader: ExactProcess | PidOnly): Promise<boolean> {
+  return ending.then(() => mayRun(leader));
+}
+
 const ENDED_CLEAN: Stopped = {
   isKilled: true,
   isEndedInTime: true,
@@ -158,6 +225,20 @@ testsOn("linux", () => {
         expect(stopped).toMatchObject(ENDED_CLEAN);
       });
       expect(await programAt(mark)).toBeUndefined();
+    });
+  });
+});
+
+testsOn("linux", () => {
+  describe.skipIf(!canStartRealScopes())("a Stop of a seat whose launcher outlives its lost holder", () => {
+    const endedWithItsLauncher = { ...ENDED_CLEAN, left: [], wasLeaderRunning: false };
+
+    test("in flight to the stalled holder that is then killed, ends the launcher and then the seat, and no program runs without it", async () => {
+      expect(await stopPastLostHolder("inFlight")).toMatchObject(endedWithItsLauncher);
+    });
+
+    test("asked once the holder was killed, ends the launcher and then the seat, and no program runs without it", async () => {
+      expect(await stopPastLostHolder("afterHolder")).toMatchObject(endedWithItsLauncher);
     });
   });
 });

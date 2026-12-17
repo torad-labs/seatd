@@ -35,9 +35,10 @@ interface GatedSystemd {
 /**
  * How the gate opens: by the daemon's first scope stop, once it has answered ("onStop"); by that stop too, which then
  * answers only once the leader has moved into its scope, so the daemon looks at a leader already inside after a stop
- * that found no unit ("moved"); or only by the test ("byTest").
+ * that found no unit ("moved"); only by the test ("byTest"); or only by the test, with a launcher that ignores the
+ * hangup of its terminal closing, so it outlives a holder that dies and enters its scope after ("lasting").
  */
-type GateOpening = "onStop" | "moved" | "byTest";
+type GateOpening = "onStop" | "moved" | "byTest" | "lasting";
 
 /**
  * What `systemctl` runs after a stop: it marks that one ran, which opens a gate that opens on a stop, and where asked it
@@ -58,9 +59,13 @@ function afterStop(paths: { readonly folder: string; readonly stopRan: string },
 /** Gated programs in the empty `folder`, opened as `opens` says. */
 async function gatedSystemd(folder: string, opens: GateOpening): Promise<GatedSystemd> {
   const stopRan = `${folder}/stop-ran`;
-  let gate = `${folder}/opened`;
-  if (opens !== "byTest") {
-    gate = stopRan;
+  let gate = stopRan;
+  let hangup = "";
+  if (opens === "byTest" || opens === "lasting") {
+    gate = `${folder}/opened`;
+  }
+  if (opens === "lasting") {
+    hangup = "trap '' HUP\n";
   }
   const shell = `${folder}/shell/systemd-run`;
   await Bun.write(shell, Bun.file(realProgram("sh")));
@@ -71,7 +76,7 @@ async function gatedSystemd(folder: string, opens: GateOpening): Promise<GatedSy
   );
   await installScript(
     `${folder}/systemd-run`,
-    `#!${shell}\necho $$ > "${folder}/leader-pid"\nwhile [ ! -e "${gate}" ]; do sleep 0.02; done\nexec "${realProgram("systemd-run")}" "$@"\n`,
+    `#!${shell}\n${hangup}echo $$ > "${folder}/leader-pid"\nwhile [ ! -e "${gate}" ]; do sleep 0.02; done\nexec "${realProgram("systemd-run")}" "$@"\n`,
   );
   return { folder, gate, stopRan };
 }

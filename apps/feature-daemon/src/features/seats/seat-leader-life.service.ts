@@ -71,5 +71,28 @@ function isLeaderGone(place: LeaderPlace): boolean {
   return place === "ended" || provesLeaderGone(place);
 }
 
+/**
+ * Whether the seat's leader is proven dead: its recorded life has ended. Where it is placed proves nothing of that,
+ * and a leader whose life was never read, or one the host will not answer for, is never proven dead.
+ */
+function isLeaderLifeEnded(owner: LeaderOwner, pid: number): boolean {
+  const life = leaderLifeOf(owner.runtime, pid);
+  const { lives } = owner.core.deps;
+  return life !== undefined && lives !== undefined && lives.presenceOf(life) === "gone";
+}
+
+/**
+ * Sends SIGKILL to the leader's recorded life, and to nothing else: never to a pid alone, and nothing where its life
+ * was never read. True where the system took the signal.
+ */
+function killLeaderLife(owner: LeaderOwner, pid: number): boolean {
+  const life = leaderLifeOf(owner.runtime, pid);
+  const signals = owner.core.deps.lives;
+  if (life === undefined || signals === undefined) {
+    return false;
+  }
+  return signals.signal(life, "SIGKILL") === "sent";
+}
+
 export type { LeaderPlace };
-export { isLeaderGone, leaderLifeOf, placeOfLeader, recordLeader };
+export { isLeaderGone, isLeaderLifeEnded, killLeaderLife, leaderLifeOf, placeOfLeader, recordLeader };
