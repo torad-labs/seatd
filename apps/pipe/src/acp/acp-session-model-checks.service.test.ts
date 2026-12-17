@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
 import { answer, card, drawn, frame, result, stop, withdrawal } from "./_acp-model-trace-lines.ts";
-import { CONFIG_BROKEN } from "./_acp-session-config-broken.ts";
+import { MORE_BROKEN } from "./_acp-session-broken.ts";
 import { INVARIANTS, type Invariant } from "./_acp-session-invariants.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import { EXCEPTIONS, isExcepted } from "./_acp-session-model-exceptions.ts";
@@ -180,7 +180,7 @@ const BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
     "every text agy streams reaches Desktop once, in order",
     [{ kind: "said", launch: 0, text: "[said 1]" }, SETTLED],
   ],
-  ...CONFIG_BROKEN,
+  ...MORE_BROKEN,
 ]);
 
 function brokenBy(trace: Trace): readonly Invariant[] {

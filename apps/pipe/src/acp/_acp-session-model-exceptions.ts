@@ -9,6 +9,7 @@ import {
   isCancelledAsSuccess,
   isOpenerRefusedAfterSteer,
   isOpenerResentOverSteer,
+  isSentNowAhead,
   isSteerLostToRelaunch,
 } from "./_acp-session-model-conditions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
@@ -118,6 +119,25 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "ask", method: "session/request_permission", isIdReused: false },
       { kind: "finish", end: "end_turn" },
       { kind: "user" },
+    ],
+  },
+  {
+    invariant: "messages first reach agy in the order Desktop sent them",
+    subject: "a message overtook one sent before it",
+    verdict: "intended",
+    why:
+      "Desktop's Send now on a waiting message (update_queued_message, priority now) asks for that message to go " +
+      'first. It is queued as a message sent at priority "now" is: ahead of the messages still waiting, never past ' +
+      "a mode change it waits for or a message a Stop reached, and the work agy is doing is stopped for it. A line " +
+      'Desktop sends at priority "now" goes ahead the same way.',
+    cite: "handleSendNowControl, enqueuePriorityNow, sendNowBarrierOf",
+    holdsFor: isSentNowAhead,
+    minimal: [
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "send_now", pick: 0 },
     ],
   },
   ...CONFIG_EXCEPTIONS,

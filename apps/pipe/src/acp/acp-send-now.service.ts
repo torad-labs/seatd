@@ -14,9 +14,9 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
  * other outcome on an `agy` session it waits for a lifecycle notice this session does not send, so `applied` is the
  * only answer that moves a message, and it is given exactly when one is moved. Served as a message sent at priority
  * "now" is (`enqueuePriorityNow`):
- * - a person's message still waiting here goes ahead of the other waiting messages, never past a mode change it waits
- *   for nor a message a Stop reached, and the work `agy` is doing (Desktop's turn, one `agy` began itself, a prompt it
- *   still holds) is stopped for it: `applied`;
+ * - a person's message still waiting here goes ahead of the messages waiting before it, never past a mode change it
+ *   waits for nor a message a Stop reached, and never behind anything sent after it, and the work `agy` is doing
+ *   (Desktop's turn, one `agy` began itself, a prompt it still holds) is stopped for it: `applied`;
  * - a message `agy` was already given, one the action runner has taken, one a Stop or a withdrawal reached, one that
  *   is not the person's, and one this session never held (still held by the launcher behind a model switch or a
  *   clear) has nothing more to do here: `too_late`. `agy` reads a message steered into its turn at its next step, and
@@ -43,14 +43,15 @@ function sendWaitingNow(state: AcpSessionState, waiting: QueuedUserAction): void
   if (stringField(waiting.line, "priority") === "now") {
     return;
   }
-  state.queuedActions.splice(state.queuedActions.indexOf(waiting), 1);
+  const sentAt = state.queuedActions.indexOf(waiting);
+  state.queuedActions.splice(sentAt, 1);
   const line: JsonRecord = { ...waiting.line, priority: "now" };
   const admission = state.hookState.admissions.get(waiting.line);
   if (admission !== undefined) {
     state.hookState.admissions.set(line, admission);
   }
   const isBusy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-  enqueuePriorityNow(state, { ...waiting, line }, isBusy);
+  enqueuePriorityNow(state, { ...waiting, line }, { isBusy, sentAt });
   state.kickActions();
 }
 

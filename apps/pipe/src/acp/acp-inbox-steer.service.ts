@@ -30,12 +30,15 @@ const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
 
 /**
  * Puts a steered message `agy` turned away back ahead of waiting non-`now` user messages, never ahead of a queued
- * control or `priority: "now"` interrupt, keeping send order among refused steers.
+ * control, keeping send order among refused steers. One to run again stays behind a `priority: "now"` message; one a
+ * Stop reached only needs its stopped answer, which belongs to the turn it was shown in, so it goes ahead of a `now`
+ * message sent after that turn.
  */
 function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): void {
   const order = entry.steerOrder ?? 0;
+  const isStopped = state.stoppedMessages?.has(entry.uuid) === true;
   const at = state.queuedActions.findIndex((queued) => {
-    if (queued.kind !== "user" || stringField(queued.line, "priority") === "now") {
+    if (queued.kind !== "user" || (stringField(queued.line, "priority") === "now" && !isStopped)) {
       return false;
     }
     return queued.steerOrder === undefined || queued.steerOrder > order;
@@ -188,8 +191,8 @@ function retireRefusedSteer(
     if (!isUnshown) {
       requeued = { ...requeued, isQueued: false, isReplayed: true };
     }
-    requeueInSendOrder(state, requeued);
     stopRefusedSteer(state, requeued);
+    requeueInSendOrder(state, requeued);
     state.kickActions();
   }
   state.deps.log(`seatd-pipe: agy refused a steered prompt (${refused.reason})`);

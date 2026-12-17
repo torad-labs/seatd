@@ -37,6 +37,13 @@ function requestBodyForSubtype(
       ["task_id", options?.taskId ?? "task-live-1"],
     ]);
   }
+  if (subtype === "update_queued_message") {
+    return wireObject([
+      ["subtype", subtype],
+      ["message_uuid", "msg-none"],
+      ["priority", "now"],
+    ]);
+  }
   if (subtype === "background_tasks") {
     return wireObject([
       ["subtype", subtype],
