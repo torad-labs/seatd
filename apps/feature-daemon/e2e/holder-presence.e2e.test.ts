@@ -19,11 +19,14 @@ import type { SeatProcess } from "#features/seats/seat-launcher.port.ts";
  * the whole reconnect window (20-terminal-holder.md section 6.4), through the host's own answer about a real process.
  * The holder is the one edge stood in for: a framed peer on the holder's socket, whose welcome names a real process
  * of this test's as the holder's. The seats end at the first retry past the window when that process is gone, live on
- * while it runs, and live on when the host cannot say, which is reported and never read as gone.
+ * while it runs, and live on when the host cannot say, which is reported and never read as gone. A welcome whose pid
+ * could name no process is a broken line from the holder, and keeps the answer it always had: its seats end.
  */
 
-/** A pid no kernel gives a process: one past what `pid_t` holds. The host can say nothing of it. */
-const PID_NO_HOST_NAMES = 2_147_483_648;
+/** The first process, which this user may not signal: the host will not say whether it is the holder. */
+const INIT_PID = 1;
+/** A pid no kernel gives a process: one past what `pid_t` holds. */
+const PAST_LARGEST_PID = 2_147_483_648;
 /** Long enough that a seat the holding ended has had its exit delivered. */
 const SETTLE_MS = 50;
 const SEAT = "eli-1";
@@ -162,7 +165,7 @@ describe("a holder unreachable past the reconnect window, whose process the host
 
 describe("a holder unreachable past the reconnect window, whose process the host cannot answer for", () => {
   test("keeps every seat, and the log says its process is unknown", async () => {
-    await using rig = await sessionPeerRig({ holderPid: PID_NO_HOST_NAMES });
+    await using rig = await sessionPeerRig({ holderPid: INIT_PID });
     const { holding, seat } = await heldSeat(rig);
     using lifetime = new DisposableStack();
     lifetime.defer(() => holding.detach());
@@ -175,5 +178,22 @@ describe("a holder unreachable past the reconnect window, whose process the host
     expect(await exitSoFar(seat)).toBe("running");
     expect(rig.logger.errors()).not.toContain(ENDED);
     expect(warningsSaying(rig, "cannot be told")).toBe(1);
+  });
+});
+
+describe("a holder whose welcome names a pid no process can have, unreachable past the window", () => {
+  test("ends every seat at the first retry past the window, as before: a broken welcome is not an unknown answer", async () => {
+    await using rig = await sessionPeerRig({ holderPid: PAST_LARGEST_PID });
+    const { holding, seat } = await heldSeat(rig);
+    using lifetime = new DisposableStack();
+    lifetime.defer(() => holding.detach());
+
+    await holderLost(rig);
+    await retriesInsideTheWindow(rig);
+    expect(await exitSoFar(seat)).toBe("running");
+    await oneRetry(rig, DEFAULT_HOLDING_LIMITS.retryMs);
+
+    expect(await exitSoFar(seat)).toEqual(HUNG_UP_UNSEEN);
+    expect(rig.logger.errors()).toContain(ENDED);
   });
 });

@@ -14,7 +14,7 @@ import {
   type Link,
   receive,
 } from "./held-terminal-entries.service.ts";
-import { holderPresence, holderProcessOf, logKept } from "./holder-presence.service.ts";
+import { holderPidOf, holderProcessOf, holderReading, logKept } from "./holder-presence.service.ts";
 import type { SeatExit } from "./seat.types.ts";
 import type {
   HeldTerminal,
@@ -149,9 +149,9 @@ function scheduleRetry(holding: Holding): void {
 }
 
 /**
- * Past the window, seats end ONLY when the host says the holder's process is gone. A live holder stalled on a loaded
- * machine keeps every seat alive while retrying in the background, and so does one the host cannot answer for: an
- * answer that says nothing is never read as gone.
+ * Past the window, seats end ONLY when the host says no process has the holder's pid, or the welcome's pid could name
+ * none (`holder-presence.service.ts`). A live holder stalled on a loaded machine keeps every seat alive while retrying
+ * in the background, and so does one the host cannot answer for: an answer that says nothing is never read as gone.
  */
 function endIfWindowPassed(holding: Holding): void {
   const { state, deps } = holding;
@@ -162,14 +162,14 @@ function endIfWindowPassed(holding: Holding): void {
   if (deps.clock.monotonicMs() - outage.since < deps.limits.reconnectWindowMs) {
     return;
   }
-  const presence = holderPresence(holding);
-  if (presence !== "gone") {
-    logKept(holding, presence);
+  const reading = holderReading(holding);
+  if (reading !== "gone") {
+    logKept(holding, reading);
     return;
   }
   outage.hasEndedSeats = true;
   deps.logger.error("the terminal holder stayed unreachable; every seat it held has ended", {
-    pid: state.holderProcess?.pid,
+    pid: holderPidOf(holding),
     windowMs: deps.limits.reconnectWindowMs,
   });
   endEveryProcess(holding);
@@ -219,7 +219,7 @@ function disconnected(holding: Holding, cause: HolderDisconnect): void {
     since: deps.clock.monotonicMs(),
     loggedWrites: new Set(),
     hasEndedSeats: false,
-    loggedPresences: new Set(),
+    loggedReadings: new Set(),
   };
   void tryReconnect(holding).catch((error: unknown) => {
     handleReconnectFailure(holding, error);

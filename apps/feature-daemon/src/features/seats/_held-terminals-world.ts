@@ -77,17 +77,19 @@ export interface World {
   readonly processes: ProcessSignalsMemory;
 }
 
-export function createWorld(): World {
+/** `holderPid`: the pid the memory holder's welcome names it by, `HOLDER_PID` unless a test names another. */
+export function createWorld(options: { readonly holderPid?: number } = {}): World {
+  const { holderPid = HOLDER_PID } = options;
   const clock = createManualClock();
   const logger = createMemoryLogger();
   const holder = createTerminalHolderMemory({
     firstPid: 7000,
-    holderPid: HOLDER_PID,
+    holderPid,
     replayBytes: 1024,
     now: () => clock.now(),
   });
   const processes = createProcessSignalsMemory();
-  processes.run(HOLDER_PID);
+  processes.run(holderPid);
   const holding = createHeldTerminals({ holder, clock, logger, limits: DEFAULT_HOLDING_LIMITS, processes });
   const heard: Heard = { stops: [], endings: [], rebuilds: [], answers: [] };
   holding.listen({
@@ -121,8 +123,8 @@ export async function settle(): Promise<void> {
   }
 }
 
-export async function connected(): Promise<World> {
-  const world = createWorld();
+export async function connected(options: { readonly holderPid?: number } = {}): Promise<World> {
+  const world = createWorld(options);
   const taken = await world.holding.takeOver();
   if (!taken.ok) {
     throw new Error(taken.error.reason);

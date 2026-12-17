@@ -32,6 +32,8 @@ interface ProcessSignalsMemory extends ProcessSignals {
   end(pid: number): void;
   /** The host stops answering for `pid`: whether a process has it, and which, cannot be read. */
   obscure(pid: number): void;
+  /** The host answers for `pid` again. */
+  reveal(pid: number): void;
   /** Every signal the host took, in order. */
   readonly sent: readonly SentSignal[];
 }
@@ -123,6 +125,9 @@ export function createProcessSignalsMemory(): ProcessSignalsMemory {
     },
     obscure: (pid: number): void => {
       state.obscured.add(pid);
+    },
+    reveal: (pid: number): void => {
+      state.obscured.delete(pid);
     },
     lifeOf: (pid: number): Read<ExactProcess> => lifeIn(state, pid),
     presenceOf: (target: ExactProcess | PidOnly): Presence => presenceIn(state, target),
