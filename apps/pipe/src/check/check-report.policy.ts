@@ -1,3 +1,4 @@
+import { shortCommit } from "@seatd/protocol/build-identity";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { CheckRecord } from "./check-record.types.ts";
 import type { Measure, QuestionResult } from "./check-result.types.ts";
@@ -56,7 +57,11 @@ function questionLine(question: QuestionResult): string {
 
 function headLine(facts: ReportFacts): string {
   const { agent, build } = facts.record;
-  let built = `seatd-pipe ${build.version} (${build.commit ?? "no commit"})`;
+  let commit = "no commit";
+  if (build.commit !== undefined) {
+    commit = shortCommit(build.commit);
+  }
+  let built = `seatd-pipe ${build.version} (${commit})`;
   if (build.file === undefined) {
     built = `seatd-pipe ${build.version} from source`;
   }

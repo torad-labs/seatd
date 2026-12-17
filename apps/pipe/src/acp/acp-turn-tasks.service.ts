@@ -288,6 +288,7 @@ export {
   completeKilledSubagents,
   completeTrackedTask,
   emitTaskProgress,
+  endFrameOf,
   hasBackgroundTasks,
   isTerminalToolStatus,
   retireTrackedTask,

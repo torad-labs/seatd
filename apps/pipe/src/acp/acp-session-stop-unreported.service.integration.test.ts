@@ -9,11 +9,11 @@ import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField } from "./acp-json.policy.ts";
 
 /*
- * A command `agy` left running that is seen gone, of which `agy` never reports an end. Its row is not left listed for
- * good: once a Stop has found it gone, or the watch of a Stop that may or may not have signalled it has, `agy` is
+ * A command `agy` left running that is seen gone, of which `agy` reports no end in time. Its row is not left listed
+ * for good: once a Stop has found it gone, or the watch of a Stop that may or may not have signalled it has, `agy` is
  * left a moment to report, and then the row is told once that it no longer runs and leaves the list. It is told no
- * terminal status, and is never called stopped: nothing here is known to have stopped it. Through the real session,
- * drawer, connection stop and watch, hook, shims and real shells.
+ * terminal status, and is never called stopped: nothing here is known to have stopped it. What `agy` reports of it
+ * after all is its end. Through the real session, drawer, connection stop and watch, hook, shims and real shells.
  */
 
 afterAll(endOwned);
@@ -46,7 +46,7 @@ function errorOf(world: SessionScene, requestId: string): JsonRecord | undefined
   return recordField(findControlReply(world.emitted, requestId), "response");
 }
 
-test("a command that ended by itself, of which agy reports nothing, is retired after a Stop found it gone: told once that it no longer runs, listed no longer, never stopped", async () => {
+test("a command that ended by itself, of which agy reports nothing in time, is retired after a Stop found it gone: told once that it no longer runs, listed no longer, never stopped, and told agy's later report as its end", async () => {
   await inSessionScene(async (world) => {
     const shell = await served(world, {
       callId: "call-a",
@@ -66,9 +66,10 @@ test("a command that ended by itself, of which agy reports nothing, is retired a
     expect(world.ends(STEP)).toEqual([]);
     expect(saidOf(world, row)).toEqual([GONE]);
     expect(shell.signalCode).toBeNull();
-    // A report that comes after adds no end and brings no row back.
+    // A report that comes after is the command's own outcome: the row's one end, and no row comes back.
     world.endTask(STEP, "failed");
-    expect(world.ends(STEP)).toEqual([]);
+    await waitUntil(() => world.ends(STEP).length > 0, "agy's late report told");
+    expect(world.ends(STEP)).toEqual(["failed"]);
     expect(listedNow(world)).toEqual([]);
   });
 });

@@ -19,6 +19,7 @@ import {
   type HolderState,
   HUNG_UP,
   heldOf,
+  identityOf,
   live,
   releaseTerminal,
   resizeTerminal,
@@ -33,15 +34,6 @@ import {
 
 /** How long a stopping holder gives its processes before SIGKILL, as the real one does (section 3). */
 const STOP_DEADLINE_MS = 10_000;
-
-function identityOf(options: TerminalHolderMemoryOptions, life: number): HolderIdentity {
-  return {
-    instance: `memory-holder-${life}`,
-    pid: options.holderPid + life - 1,
-    startedAt: options.now(),
-    replayBytes: options.replayBytes,
-  };
-}
 
 /** The calls of one connection. Each does nothing once the connection is closed. */
 function connectionOf(state: HolderState, controller: Controller): HolderConnection {

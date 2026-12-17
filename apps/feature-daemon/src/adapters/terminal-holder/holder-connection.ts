@@ -9,7 +9,7 @@ import {
   encodeStopExact,
   encodeWrite,
 } from "@seatd/holder-protocol/holder-encoders";
-import type { WelcomeFields } from "@seatd/holder-protocol/holder-messages.types";
+import type { WelcomeHeard } from "@seatd/holder-protocol/holder-messages.types";
 import {
   EXACT_STOP_CAPABILITY,
   isHolderSignal,
@@ -165,7 +165,7 @@ function stopExact(session: Session, id: number): Promise<boolean> {
 
 export function connectionOf(
   session: Session,
-  handed: { readonly welcome: WelcomeFields; readonly held: readonly HeldTerminal[] },
+  handed: { readonly welcome: WelcomeHeard; readonly held: readonly HeldTerminal[] },
 ): HolderConnection {
   const { welcome, held } = handed;
   const canCheckpoint = welcome.capabilities.includes(OUTPUT_GAP_CAPABILITY);
@@ -191,6 +191,7 @@ export function connectionOf(
       pid: welcome.holder.pid,
       startedAt: welcome.holder.startedAt,
       replayBytes: welcome.replayBytes,
+      build: welcome.build,
     },
     held,
     spawn: (request: TerminalSpawn) => spawn(session, request),

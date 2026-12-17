@@ -50,7 +50,7 @@
       ]
     },
     "apps/pipe": {
-      "entry": ["src/**/*.test.ts"],
+      "entry": ["src/**/*.test.ts", "src/check/_check-lock-writer.adapter.ts"],
       "project": ["src/**/*.ts!"]
     },
     "apps/web": {
