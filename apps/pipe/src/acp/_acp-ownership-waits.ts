@@ -1,6 +1,6 @@
+import { hostProcesses } from "../composition/platform.ts";
 import { isRunning } from "./_acp-launch-witness-scene.ts";
 import type { DeskState, Run, Shell } from "./_acp-ownership-run.ts";
-import { hasNoneRunning } from "./_acp-unreaped-processes.ts";
 import { errorCode } from "./acp-error.policy.ts";
 
 /*
@@ -88,10 +88,34 @@ function turnsOver(desk: DeskState): number {
 }
 
 /**
- * Whether no process of the command's group runs any more, by the system's own word: signal 0 finds no such group,
- * or the group it finds has no member that has not exited. A group whose members have all exited and wait to be
- * reaped is one the system still has (Linux takes the signal for it, and macOS refuses it with `EPERM`), and its
- * command runs no longer.
+ * Whether the host reads a process of the group that runs, as a stop does before it signals a group
+ * (`ProcessSignals.signalGroup`): the leader first, then every process of this user. A table read in part, or none at
+ * all, may have left one out, so it is read as one that runs.
+ */
+function hasLiveMember(pgid: number): boolean {
+  const facts = hostProcesses();
+  if (facts === undefined) {
+    return true;
+  }
+  const leader = facts.fact(pgid);
+  if (leader.kind === "known" && leader.value.group === pgid) {
+    return true;
+  }
+  const mine = facts.ofUser();
+  if (mine.kind !== "known") {
+    return true;
+  }
+  return mine.value.some((pid: number): boolean => {
+    const fact = facts.fact(pid);
+    return fact.kind === "unreadable" || (fact.kind === "known" && fact.value.group === pgid);
+  });
+}
+
+/**
+ * Whether no process of the command's group runs any more. Signal 0 finds no such group, or is refused for it: every
+ * process of a command is the test's own, so a refusal is the system's for a group whose processes have all exited
+ * (macOS refuses those). A group it takes the signal for may also be one of exited processes alone (Linux takes it
+ * for those), so then the host's read of the processes that run says.
  */
 function isGone(run: Run, shell: Shell): boolean {
   const pgid = shell.child.pid;
@@ -99,14 +123,12 @@ function isGone(run: Run, shell: Shell): boolean {
     run.host.kill(-pgid, 0);
   } catch (error: unknown) {
     const code = errorCode(error);
-    if (code === "ESRCH") {
+    if (code === "ESRCH" || code === "EPERM") {
       return true;
     }
-    if (code !== "EPERM") {
-      throw error;
-    }
+    throw error;
   }
-  return hasNoneRunning(pgid);
+  return !hasLiveMember(pgid);
 }
 
 /**
