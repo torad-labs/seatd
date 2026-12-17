@@ -6,6 +6,7 @@ import { launchOf } from "./acp-task-launch.service.ts";
 import { lifecycleOfName, logLifecycle } from "./acp-task-lifecycle.service.ts";
 import type { TurnEnding } from "./acp-task-lifecycle.types.ts";
 import { keepUnfinishedCommand } from "./acp-task-release.service.ts";
+import { keepUnreportedEnd } from "./acp-task-unreported.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
 import { isDrawerClosed } from "./acp-turn-stop.service.ts";
@@ -30,9 +31,13 @@ import { completeTrackedTask, retireTrackedTask } from "./acp-turn-tasks.service
 /** Who saw the launch's group gone: the watch begun at the turn's end, or a Desktop stop with nothing to signal. */
 type SeenBy = "watch" | "stop";
 
-/** Ends the row as one whose command no longer runs and whose outcome nobody reported: no terminal status. */
+/**
+ * Ends the row as one whose command no longer runs and whose outcome nobody reported: no terminal status. What `agy`
+ * reports of it later is still its end (`acp-task-unreported.service.ts`).
+ */
 function endUnreported(state: DrawerState, taskId: string, outcome: string): boolean {
   const record = lifecycleOfName(state, taskId);
+  keepUnreportedEnd(state, taskId);
   if (!completeTrackedTask(state, taskId, { status: "unreported", summary: GONE_SUMMARY })) {
     return false;
   }
