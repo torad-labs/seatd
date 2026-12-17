@@ -70,20 +70,29 @@ function triggers(
   };
 }
 
+// Each spelling parses and fires as its fields say; "* * * * *", "0 9 * * 1-5", "0 0 29 2 *" and "0 0 30 2 1" are
+// pinned by the trigger cases below. 2026-01-01 is a Thursday; 2026-06-28 and 2026-12-27 are Sundays.
+const LISTS_AND_STEPS = "0,15,30,45 8-18/2 1,15,28-31 1-6,9 0,3,7";
+const SPELLINGS: readonly Case[] = [
+  // Star steps in every field: a starred day of month and week stay wild and AND, so Jan 2 and 3 are skipped.
+  [CHICAGO, "*/5 */2 */3 */4 */2", "2026-01-01T22:55", ["2026-01-04T00:00", "2026-01-04T00:05"]],
+  // Lists, ranges and steps, month days and weekdays joined by OR (the 29th by its day), months 1-6 and 9 only.
+  [CHICAGO, LISTS_AND_STEPS, "2026-06-28T18:30", ["2026-06-28T18:45", "2026-06-29T08:00"]],
+  [CHICAGO, LISTS_AND_STEPS, "2026-06-30T18:45", ["2026-09-01T08:00"]],
+  // The top of every field with Sunday as 7: any December Sunday or the 31st.
+  [CHICAGO, "59 23 31 12 7", "2026-12-27T12:00", ["2026-12-27T23:59", "2026-12-31T23:59"]],
+  // Leading zeros: a leap day only in a leap year, and January 1 or a January Sunday written 00.
+  [CHICAGO, "00 00 29 02 *", "2026-12-02T12:00", ["2028-02-29T00:00", "2032-02-29T00:00"]],
+  [CHICAGO, "05 09 01 01 00", "2026-12-02T12:00", ["2027-01-01T09:05", "2027-01-03T09:05"]],
+  // Blanks around the fields, tabs between them, and a newline after the last.
+  [CHICAGO, "  0\t 9   * * *  ", "2026-12-02T09:00", ["2026-12-03T09:00", "2026-12-04T09:00"]],
+  [CHICAGO, "0 0 * * *\n", "2026-12-02T00:00", ["2026-12-03T00:00", "2026-12-04T00:00"]],
+];
+
 describe("parseOwnedCron accepts standard five-field numeric cron", () => {
-  test.each([
-    "* * * * *",
-    "0 9 * * 1-5",
-    "*/5 */2 */3 */4 */2",
-    "0,15,30,45 8-18/2 1,15,28-31 1-6,9 0,3,7",
-    "59 23 31 12 7",
-    "0 0 29 2 *",
-    "05 09 01 01 00",
-    "  0\t 9   * * *  ",
-    "0 0 * * *\n",
-    "0 0 30 2 1",
-  ])("accepts %j", (expression) => {
-    expect(parseOwnedCron(expression)).toBeDefined();
+  test.each(SPELLINGS)("%s | %j | after %s", (zone, expression, after, expected) => {
+    const { found, wanted } = triggers(zone, expression, after, expected);
+    expect(found).toEqual(wanted);
   });
 
   test("returns plain readable data, Sunday folded to 0", () => {
