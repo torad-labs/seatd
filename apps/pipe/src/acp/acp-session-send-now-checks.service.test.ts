@@ -96,8 +96,20 @@ test("the stop is owed to the turn, even while agy is opened again to be given t
 test("too_late on the message next to run is reported, and on one waiting behind another message is not", () => {
   const next: Trace = [OPENED, USER_1, PROMPT_1, LATER_2, ...sendNow("too_late"), SETTLED];
   const behind: Trace = [OPENED, USER_1, LATER_2, ...sendNow("too_late"), SETTLED];
-  expect([subjectsOf(next), subjectsOf(behind)]).toEqual([
+  // `user-0`, steered into the turn, is given to `agy` and not yet read: Desktop still shows it before `user-2`.
+  const behindUnread: Trace = [
+    OPENED,
+    USER_1,
+    PROMPT_1,
+    { kind: "user", uuid: "user-0" },
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-0" },
+    LATER_2,
+    ...sendNow("too_late"),
+    SETTLED,
+  ];
+  expect([next, behind, behindUnread].map(subjectsOf)).toEqual([
     ["it was answered too late while it was the next message to run"],
+    [],
     [],
   ]);
 });
