@@ -1,4 +1,5 @@
 import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
+import { tellCardsSettled } from "./acp-card-settled.service.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { elicitationPlanOf } from "./acp-elicitation.policy.ts";
@@ -224,7 +225,7 @@ function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boole
  * `agy` takes no message while one is open. A question is cancelled ("Answered in chat."), a tool permission is
  * denied, and a place approval is refused. "later" leaves the cards open, and so does a message from an agent here.
  */
-function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord, isBusy: boolean): void {
+function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void {
   if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {
     return;
   }
@@ -242,11 +243,7 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord, isBusy
     state.deps.writeLine(controlCancelRequest(questionId));
   }
   state.pendingPermissions.clear();
-  if (state.live !== undefined && isBusy) {
-    state.deps.writeLine(
-      sessionStateChangedFrame({ sessionId: state.live.sessionId, uuid: () => state.deps.uuid() }, "running"),
-    );
-  }
+  tellCardsSettled(state);
 }
 
 export { closeOpenCardsForHuman, handleElicitationRequest, settleElicitationCard, settleElicitationResponse };

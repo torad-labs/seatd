@@ -246,6 +246,7 @@ export {
   exitAgent,
   finishPrompt,
   initialize,
+  isHolding,
   liveAgent,
   liveLaunch,
   settle,

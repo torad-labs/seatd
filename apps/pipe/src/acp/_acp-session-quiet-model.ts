@@ -4,7 +4,7 @@ import { SESSION_UPDATES } from "./_acp-agent-surface-rows.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { framesOf } from "./_acp-model-trace.ts";
-import { closeAndSettle, liveLaunch, settle, startModelSession } from "./_acp-model-world.ts";
+import { closeAndSettle, isHolding, liveLaunch, settle, startModelSession } from "./_acp-model-world.ts";
 import { applyOp, type ModelRun, openCards } from "./_acp-session-model.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
@@ -14,12 +14,14 @@ import { stringField, wireObject } from "./acp-json.policy.ts";
 /*
  * The session model with `agy`'s transcript and the clock a turn waits on, for one invariant, quiescence: once the
  * transcript's last model step is a reply, `agy` has read every prompt it was given, no card is open, and nothing
- * arrives after the reply but ACP lines, of any kind, number and order, Desktop has been told the turn ended
- * (`idle`) within two settle waits of the last of them. Its operations are those of the session model that bear on
- * where a turn ends (messages, every kind of ACP update, cards and their answers, `agy` ending its prompt, Desktop
- * saying a message waits or no longer does), and `agy`'s transcript: it reads its prompts, works a step with a
- * command and its result, or replies with what ACP streamed of the reply; and time passing with nothing said. The
- * session model's own draw is left as it is, so the seeds it printed still replay.
+ * arrives after the reply but ACP lines (of any kind, number and order) and cards `agy` asks and Desktop settles,
+ * Desktop has been told the turn ended (`idle`) within two settle waits of the last of them. Run with no transcript
+ * watched, the same holds once `agy` holds no prompt: nothing ACP alone says leaves Desktop told `running`. Its
+ * operations are those of the session model that bear on where a turn ends (messages, every kind of ACP update,
+ * cards and their answers, `agy` ending its prompt, Desktop saying a message waits or no longer does), and `agy`'s
+ * transcript: it reads its prompts, works a step with a command and its result, or replies with what ACP streamed of
+ * the reply; and time passing with nothing said. The session model's own draw is left as it is, so the seeds it
+ * printed still replay.
  */
 
 /** The settle wait after a reply, on the run's clock. */
@@ -29,6 +31,8 @@ const QUIET_MS: number = 2 * SETTLE_WAIT_MS;
 const OFTEN = 4;
 const SOMETIMES = 2;
 const CARD_METHODS = ["session/request_permission", "elicitation/create"] as const;
+/** What may come after a reply without taking it back: ACP lines, and a card `agy` asks and Desktop settles. */
+const AFTER_A_REPLY: ReadonlySet<QuietOp["kind"]> = new Set(["update", "ask", "answer"]);
 
 type QuietOp =
   | ModelOp
@@ -87,13 +91,15 @@ interface QuietRun {
   readonly broken: string[];
   /** How many quiet spells came where the invariant applied: a run that never reaches one shows nothing. */
   checked: number;
+  /** Whether `agy`'s transcript is watched; without it, only a prompt's answer ends a turn. */
+  readonly hasTranscript: boolean;
 }
 
-function startQuietRun(): QuietRun {
+function startQuietRun(hasTranscript: boolean): QuietRun {
   const clock = manualPipeTimer();
   const transcript = createFakeWakeupWatch();
   const world = startModelSession(undefined, {
-    wakeupWatch: transcript.port,
+    ...(hasTranscript && { wakeupWatch: transcript.port }),
     turnTimer: clock,
     replySettleMs: SETTLE_WAIT_MS,
   });
@@ -108,6 +114,7 @@ function startQuietRun(): QuietRun {
     serial: 0,
     broken: [],
     checked: 0,
+    hasTranscript,
   };
 }
 
@@ -169,24 +176,35 @@ function lastStateOf(quiet: QuietRun): string | undefined {
     .at(-1);
 }
 
-/** After two settle waits with nothing said: a reply whose turn had nothing left to wait for has ended it. */
+/**
+ * Whether nothing is left that could end a turn Desktop is shown running: with a transcript, a reply every prompt was
+ * read before; without one, `agy` holding no prompt. Either way no card is open.
+ */
+function isWorkOver(quiet: QuietRun): boolean {
+  if (openCards(quiet.run).length > 0 || quiet.run.world.isInputClosed) {
+    return false;
+  }
+  if (!quiet.hasTranscript) {
+    return !isHolding(quiet.run.world);
+  }
+  const given = givenCount(quiet);
+  return quiet.isAfterReply && given > 0 && quiet.readCount === given;
+}
+
+/** After two settle waits with nothing said: once nothing is left to end it, Desktop has been told the turn ended. */
 async function passQuietly(quiet: QuietRun, at: number): Promise<void> {
   await settle(quiet.run.world);
   quiet.clock.advance(QUIET_MS);
   await settle(quiet.run.world);
-  const given = givenCount(quiet);
-  const isUnblocked =
-    quiet.isAfterReply &&
-    given > 0 &&
-    quiet.readCount === given &&
-    openCards(quiet.run).length === 0 &&
-    !quiet.run.world.isInputClosed;
-  if (isUnblocked) {
-    quiet.checked += 1;
+  if (!isWorkOver(quiet)) {
+    return;
   }
+  quiet.checked += 1;
   const state = lastStateOf(quiet);
-  if (isUnblocked && state !== "idle") {
-    quiet.broken.push(`op ${at}: Desktop still shows "${state}" two settle waits after agy's reply`);
+  if (state !== undefined && state !== "idle") {
+    quiet.broken.push(
+      `op ${at}: Desktop still shows "${state}" two settle waits after the work it shows ended`,
+    );
   }
 }
 
@@ -195,7 +213,7 @@ async function applyQuietOp(quiet: QuietRun, op: QuietOp, at: number): Promise<v
     await passQuietly(quiet, at);
     return;
   }
-  quiet.isAfterReply = (quiet.isAfterReply && op.kind === "update") || op.kind === "reply";
+  quiet.isAfterReply = (quiet.isAfterReply && AFTER_A_REPLY.has(op.kind)) || op.kind === "reply";
   if (op.kind === "read") {
     readPrompts(quiet);
   } else if (op.kind === "work" || op.kind === "reply") {
@@ -216,11 +234,15 @@ function noteStreamed(quiet: QuietRun, op: QuietOp): void {
   }
 }
 
-/** Runs `ops` on a session Desktop has initialized: where quiescence broke, and how often it applied. */
+/**
+ * Runs `ops` on a session Desktop has initialized, its transcript watched unless `hasTranscript` is false: where
+ * quiescence broke, and how often it applied.
+ */
 async function runQuietModel(
   ops: readonly QuietOp[],
+  hasTranscript = true,
 ): Promise<{ readonly broken: readonly string[]; readonly checked: number }> {
-  const quiet = startQuietRun();
+  const quiet = startQuietRun(hasTranscript);
   applyOp(quiet.run, { kind: "initialize" });
   await settle(quiet.run.world);
   for (const [at, op] of ops.entries()) {

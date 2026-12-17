@@ -4,9 +4,10 @@ import { type QuietOp, quietOpArb, runQuietModel } from "./_acp-session-quiet-mo
 
 /*
  * Quiescence over a whole session (`_acp-session-quiet-model.ts`): whatever Desktop and `agy` did before, once
- * `agy`'s transcript replied, every prompt it was given is read, no card is open and only ACP lines follow, Desktop
- * is told the turn ended within two settle waits. A failure is shrunk to its shortest sequence and printed with the
- * command that replays it; the seed is in the property's name, as in `acp-session-model.service.test.ts`.
+ * `agy`'s transcript replied, every prompt it was given is read, no card is open and only ACP lines and settled cards
+ * follow, Desktop is told the turn ended within two settle waits. A failure is shrunk to its shortest sequence and
+ * printed with the command that replays it; the seed is in the property's name, as in
+ * `acp-session-model.service.test.ts`.
  */
 
 const MAX_OPS = 30;
@@ -69,10 +70,22 @@ const A_REPLY_AFTER_A_CARD_AT_REST: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
+/** A card `agy` asks after the turn ended, which the person answers, and nothing after it. */
+const A_CARD_ANSWERED_AT_REST: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "ask", method: "session/request_permission", isIdReused: false },
+  { kind: "answer", pick: 0, isAllowed: true },
+  { kind: "quiet" },
+];
+
 test.each([
   ["one thought after the reply", ONE_THOUGHT_AFTER_THE_REPLY],
   ["an unrecorded call after the reply", AN_UNRECORDED_CALL_AFTER_THE_REPLY],
   ["a reply after a card answered at rest", A_REPLY_AFTER_A_CARD_AT_REST],
+  ["a card answered at rest", A_CARD_ANSWERED_AT_REST],
 ])("%s: Desktop is told the turn ended within two settle waits", async (_name, ops) => {
   const found = await runQuietModel(ops);
   expect(found.broken).toEqual([]);
@@ -97,21 +110,32 @@ test(
   TIMEOUT_MS,
 );
 
+/**
+ * Runs the property over drawn sessions, with `agy`'s transcript watched or not; a find is thrown with how to replay
+ * it. Says how many sessions were run.
+ */
+async function checkQuiescence(hasTranscript: boolean): Promise<number> {
+  const details = await fc.check(
+    fc.asyncProperty(fc.array(quietOpArb, { maxLength: MAX_OPS, size: "max" }), async (ops) => {
+      const { broken } = await runQuietModel(ops, hasTranscript);
+      if (broken.length > 0) {
+        throw new Error(broken.join("; "));
+      }
+    }),
+    { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: BUDGET_MS, timeout: RUN_TIMEOUT_MS },
+  );
+  if (details.failed) {
+    const report = fc.defaultReportMessage(details) ?? "";
+    const replay = `ACP_QUIET_SEED=${details.seed} bun test ${THIS_FILE}`;
+    throw new Error(`${report}\n${String(details.errorInstance)}\n\nReplay: ${replay}`);
+  }
+  return details.numRuns;
+}
+
 test(
-  `over any session, a reply nothing but ACP follows ends the turn within two settle waits (ACP_QUIET_SEED=${SEED})`,
+  `over any session, a reply nothing but ACP and settled cards follow ends the turn within two settle waits (ACP_QUIET_SEED=${SEED})`,
   async () => {
-    const details = await fc.check(
-      fc.asyncProperty(fc.array(quietOpArb, { maxLength: MAX_OPS, size: "max" }), async (ops) => {
-        expect((await runQuietModel(ops)).broken).toEqual([]);
-      }),
-      { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: BUDGET_MS, timeout: RUN_TIMEOUT_MS },
-    );
-    if (details.failed) {
-      const report = fc.defaultReportMessage(details) ?? "";
-      const replay = `ACP_QUIET_SEED=${details.seed} bun test ${THIS_FILE}`;
-      throw new Error(`${report}\n${String(details.errorInstance)}\n\nReplay: ${replay}`);
-    }
-    expect(details.numRuns).toBeGreaterThanOrEqual(MIN_RUNS);
+    expect(await checkQuiescence(true)).toBeGreaterThanOrEqual(MIN_RUNS);
   },
   TIMEOUT_MS,
 );

@@ -1,4 +1,5 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
+import { tellCardsSettled } from "./acp-card-settled.service.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
@@ -152,9 +153,7 @@ function requestPlaceApproval(
     if (state.pendingPermissions.delete(requestId)) {
       state.deps.writeLine(controlCancelRequest(requestId));
       if (state.pendingPermissions.size === 0 && !state.isClosed && state.live === live) {
-        state.deps.writeLine(
-          sessionStateChangedFrame({ sessionId: live.sessionId, uuid: state.deps.uuid }, "running"),
-        );
+        tellCardsSettled(state);
         state.wakeup?.onTurnReadyToEnd();
       }
       resolved("Desktop session approval timed out.");

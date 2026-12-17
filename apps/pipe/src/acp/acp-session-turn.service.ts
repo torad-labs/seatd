@@ -257,7 +257,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   const origin = queuedOriginOf(parsed);
   const isBusy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
   if (!isHeldByHooks(state.hookState, parsed)) {
-    closeOpenCardsForHuman(state, parsed, isBusy);
+    closeOpenCardsForHuman(state, parsed);
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
