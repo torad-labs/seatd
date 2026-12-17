@@ -15,6 +15,7 @@ import { forgetEndedPipeSeatNames } from "./seat-pipe-names.service.ts";
 import { noPressure } from "./seat-pressure.service.ts";
 import { listen } from "./seat-spawn-output.service.ts";
 import { readSeatTag, type SeatTag } from "./seat-tag.policy.ts";
+import { endUnowned } from "./seat-unowned-end.service.ts";
 
 /*
  * Taking over, at start, the seats an earlier daemon left running in the terminal holder
@@ -35,13 +36,20 @@ function openEpisodeOf(core: SeatCore, seat: SeatName, pid: number): StoredEpiso
   return undefined;
 }
 
-/** A terminal no open episode accounts for is released, which hangs its process up: no seat can own it now. */
-function releaseUnowned(core: SeatCore, taken: TakenTerminal, why: string): void {
-  core.deps.logger.warn(`a held terminal is released: ${why}`, {
+/**
+ * A terminal no open episode accounts for: no seat can own it now, so its process is ended on proof and its terminal
+ * released (`seat-unowned-end.service.ts`). A hang-up alone would leave a process that ignores it running unowned.
+ */
+function releaseUnowned(
+  core: SeatCore,
+  taken: TakenTerminal,
+  unowned: { readonly seat: SeatName; readonly why: string },
+): void {
+  core.deps.logger.warn(`a held terminal is ended and released: ${unowned.why}`, {
     terminal: taken.terminal.id,
     pid: taken.terminal.pid,
   });
-  taken.process[Symbol.dispose]();
+  endUnowned(core, { taken, seat: unowned.seat });
 }
 
 /**
@@ -188,15 +196,15 @@ function adoptTerminal(core: SeatCore, holding: SeatHolding, taken: TakenTermina
     return;
   }
   if (registry.get(seat) !== undefined) {
-    releaseUnowned(core, taken, `seat ${seat} is already held by another terminal`);
+    releaseUnowned(core, taken, { seat, why: `seat ${seat} is already held by another terminal` });
     return undefined;
   }
   if (episode === undefined) {
-    const { recoveryAttempt } = tag.value;
-    if (recoveryAttempt !== undefined && core.deps.isRecoveryCancelled?.(seat, recoveryAttempt) === true) {
-      taken.process.signal("SIGKILL");
-    }
-    releaseUnowned(core, taken, `seat ${seat} has no open episode for pid ${taken.terminal.pid}`);
+    // A cancelled automatic restoration whose episode never opened lands here too, and ends the same way.
+    releaseUnowned(core, taken, {
+      seat,
+      why: `seat ${seat} has no open episode for pid ${taken.terminal.pid}`,
+    });
     return undefined;
   }
   adoptSeat(core, taken, { tag: tag.value, episode });
