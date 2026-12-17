@@ -16,11 +16,13 @@ const BUILD_ADAPTER = `${HERE}/_acp-product-build.adapter.ts`;
 const OTHER_ZONE = "Pacific/Kiritimati";
 const RUNTIME: string = Bun.argv[0] ?? "bun";
 /** The folder is claimed, said on a line, and the process then waits for its input to close. */
-const CLAIMS = `
+function claimsIn(root: string | undefined): string {
+  return `
 import { claimBuildFolder } from "${ADAPTER}";
-console.log(await claimBuildFolder());
+console.log(await claimBuildFolder(${JSON.stringify(root)}));
 for await (const ignored of Bun.stdin.stream()) {}
 `;
+}
 const SAYS_FAILURE_ONCE = `
 import { packagedPipe } from "${BUILD_ADAPTER}";
 const outcomes = await Promise.allSettled([packagedPipe(), packagedPipe(), packagedPipe()]);
@@ -44,7 +46,6 @@ const CLAIMS_AND_ENDS = `
 import { claimBuildFolder } from "${ADAPTER}";
 await claimBuildFolder();
 `;
-const ROOT_VARIABLE = "SEATD_PIPE_TEST_BUILD_ROOT";
 const BUILDER_COUNT = 2;
 const SWEEPER_COUNT = 6;
 const CLAIMS_EACH = 15;
@@ -85,8 +86,9 @@ function run(
   });
 }
 
-async function claimer(env: Readonly<Record<string, string>> = {}): Promise<Claimer> {
-  const child = run(CLAIMS, env);
+/** A process that claims its folder in `root` (the default place when none is given) with `env` added to its own. */
+async function claimer(root?: string, env: Readonly<Record<string, string>> = {}): Promise<Claimer> {
+  const child = run(claimsIn(root), env);
   return { process: child, folder: await firstLine(child.stdout) };
 }
 
@@ -148,7 +150,7 @@ test("a folder whose owner is gone is removed by the next build, and one whose o
   const ownerThere = await leftFolder("there", `${process.pid} ${startOf(process.pid)}`);
   const noRecord = await leftFolder("unrecorded", undefined);
   const garbled = await leftFolder("garbled", "not an owner");
-  const elsewhere = await claimer(Object.fromEntries([["TZ", OTHER_ZONE]]));
+  const elsewhere = await claimer(undefined, Object.fromEntries([["TZ", OTHER_ZONE]]));
   const next = await claimer();
   try {
     expect([ownerGone, reusedNumber].map(exists)).toEqual([false, false]);
@@ -212,12 +214,7 @@ interface Claimed {
 
 /** One claim made in `root` by a process started with `path` for its `PATH`, and the lines it said on stderr. */
 async function claimedWith(root: string, path: string): Promise<Claimed> {
-  const claimed = await claimer(
-    Object.fromEntries([
-      [ROOT_VARIABLE, root],
-      ["PATH", path],
-    ]),
-  );
+  const claimed = await claimer(root, Object.fromEntries([["PATH", path]]));
   claimed.process.stdin.end();
   const [text, code] = await Promise.all([
     new Response(claimed.process.stderr).text(),
