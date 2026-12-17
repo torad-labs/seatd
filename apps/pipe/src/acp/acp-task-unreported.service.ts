@@ -1,5 +1,10 @@
 import type { TrackedTaskMeta } from "./acp-task.types.ts";
-import { type ExternalTaskCompletion, lifecycleOfName, logLifecycle } from "./acp-task-lifecycle.service.ts";
+import {
+  confirmedEnd,
+  type ExternalTaskCompletion,
+  lifecycleOfName,
+  logLifecycle,
+} from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { endFrameOf } from "./acp-turn-tasks.service.ts";
@@ -7,8 +12,10 @@ import { endFrameOf } from "./acp-turn-tasks.service.ts";
 /*
  * A row told that its command no longer runs, with no terminal status (`acp-task-unconfirmed.service.ts`), was told no
  * end: nobody had said how the command ended. When `agy` says so after all, that is the command's own outcome, and it
- * is told as the row's one end, however long after the row left the list it comes. Only while the name still means
- * the invocation the row was: a name another invocation has taken since is that one's.
+ * is told as the row's one end, however long after the row left the list it comes. The report owed is the ended
+ * command's, whatever the name has been tied to since: that command exited before anything newer bore its name, so the
+ * first report of the name after its end is of it. It is asked before any row the name may mean now, so a report
+ * ends the row of the command it was made for and never a newer one's.
  */
 
 /** A row told that its command no longer runs, with no terminal status: what it was, and whose. */
@@ -29,11 +36,15 @@ function endsOf(state: DrawerState): Map<string, UnreportedEnd> {
   return ends;
 }
 
-/** Keeps what the row was as it is told that its command no longer runs. */
-function keepUnreportedEnd(state: DrawerState, taskId: string): void {
+/**
+ * Keeps what the row was as it is about to be told `end`, when that is that its command no longer runs. A row a stop
+ * of this session signalled is told it stopped instead: that is a terminal status, its one end, and nothing is owed.
+ */
+function keepUnreportedEnd(state: DrawerState, taskId: string, end: ExternalTaskCompletion): void {
   const tracked = state.trackedTasks.get(taskId);
   const record = lifecycleOfName(state, taskId);
-  if (tracked !== undefined && record !== undefined) {
+  const isUnreported = confirmedEnd(state, taskId, end)?.status === "unreported";
+  if (tracked !== undefined && record !== undefined && isUnreported) {
     endsOf(state).set(taskId, { tracked, record });
   }
 }
@@ -46,9 +57,6 @@ function endReportedLate(state: DrawerState, name: string, completion: ExternalT
     return false;
   }
   ends.delete(name);
-  if (lifecycleOfName(state, name) !== ended.record) {
-    return false;
-  }
   let summary = completion.summary.trim();
   if (summary.length === 0) {
     summary = ended.tracked.description;

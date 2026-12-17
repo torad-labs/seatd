@@ -259,7 +259,7 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     progressExternalTask: (taskId: string, summary: string): boolean =>
       progressTrackedTask(state, taskId, summary),
     completeExternalTask: (taskId: string, completion: ExternalTaskCompletion): boolean =>
-      completeReportedTask(state, taskId, completion) || endReportedLate(state, taskId, completion),
+      endReportedLate(state, taskId, completion) || completeReportedTask(state, taskId, completion),
     close: (): void => closeTasks(state),
   };
 }
