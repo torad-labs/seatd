@@ -31,7 +31,8 @@ type Stop = "now" | "when-admitted" | "none";
  * Queues `entry` as a message sent at priority "now" at `sentAt` in the queue (its end for a line just sent, its
  * place for one Send now moves): ahead of the messages waiting before it, never past a barrier among them
  * (`priorityNowPlaceOf`), and never behind anything queued after it. `stop` is what it does to the work running:
- * stops it now, once its hooks or mode admit it (only that same work, `stopsFor`), or nothing.
+ * stops it now, once its hooks or mode admit it (only that same work, `stopsFor`), or nothing. A message the runner
+ * took for `agy` and has not given it yet is work about to run: stopped now, it is stopped as its turn starts.
  */
 function enqueuePriorityNow(
   state: AcpSessionState,
@@ -40,12 +41,15 @@ function enqueuePriorityNow(
 ): void {
   const { stop, sentAt = state.queuedActions.length } = options;
   const at = priorityNowPlaceOf(state, stop !== "none", sentAt);
+  const taken = takenMessageOf(state);
   let queued = entry;
   if (stop === "when-admitted") {
     queued = { ...entry, stopsFor: { work: state.dispatching?.entry } };
+  } else if (stop === "now" && taken !== undefined) {
+    queued = { ...entry, stopsFor: { work: taken, isAtStart: true } };
   }
   state.queuedActions.splice(at, 0, queued);
-  if (stop === "now") {
+  if (stop === "now" && isTurnInProgress(state)) {
     interruptAcpTurn(state);
   }
 }
@@ -101,10 +105,6 @@ function positionOf(
   if (admission?.verdict?.kind === "block") {
     return "blocked";
   }
-  // The message the runner took goes first unless it yields; its turn is stopped as it starts (`stopsFor`).
-  if (takenMessageOf(state) !== undefined) {
-    return "behind-taken";
-  }
   if (isFree) {
     return "free";
   }
@@ -144,8 +144,9 @@ function sendNowStopOf(
   state: AcpSessionState,
   named: { readonly waiting: QueuedUserAction | undefined; readonly taken: QueuedUserAction | undefined },
 ): Stop | undefined {
+  // A message the runner took for `agy` is work about to run: Send now on another decides as it would once that runs.
   let phase: SendNowPhase = "idle";
-  if (isTurnInProgress(state)) {
+  if (isTurnInProgress(state) || (named.waiting !== undefined && takenMessageOf(state) !== undefined)) {
     phase = "busy";
   }
   let position: SendNowPosition = "not-waiting";

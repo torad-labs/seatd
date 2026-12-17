@@ -12,8 +12,10 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   table's `next-stop-when-admitted`: while the moved message's UserPromptSubmit hooks are still deciding, the turn
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
- *   `agy` refused at the door waits again until it is given again. Pressed with no turn open, one message already on
- *   its way to `agy` may open a turn first, if that turn is stopped, as the table's `behind-taken` row has it.
+ *   `agy` refused at the door and given again later waits again until then; one never given again is the outcome
+ *   rule's (`_acp-session-outcome-checks.ts`: given again, or its turn says it failed), not a message waiting to run.
+ *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
+ *   stopped: the table counts that message's turn as work about to run.
  * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
  * once the message is answered without reaching `agy`, as one that could not run.
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
@@ -45,6 +47,8 @@ interface Pressed {
 }
 
 interface SendNowWalk {
+  /** The last prompt that carried each message, over the whole run. */
+  readonly lastPromptOf: ReadonlyMap<string, number>;
   readonly sent: string[];
   readonly given: Set<string>;
   /** The message each prompt carried. */
@@ -179,13 +183,23 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   }
 }
 
-/** `agy` refused a prompt at the door: its message waits to be given again, unless it is answered instead. */
+/** `agy` refused a prompt at the door: its message waits again, if a later prompt gives it again. */
 function onRefused(walk: SendNowWalk, prompt: number): void {
   walk.open?.refused.add(prompt);
   const message = walk.carried.get(prompt);
-  if (message !== undefined) {
+  if (message !== undefined && (walk.lastPromptOf.get(message) ?? prompt) > prompt) {
     walk.given.delete(message);
   }
+}
+
+function lastPromptsOf(trace: Trace): ReadonlyMap<string, number> {
+  const last = new Map<string, number>();
+  for (const event of trace) {
+    if (event.kind === "prompt" && event.message !== undefined) {
+      last.set(event.message, event.prompt);
+    }
+  }
+  return last;
 }
 
 /** A Stop ends the open turn; with none open it reaches every message waiting. */
@@ -255,6 +269,7 @@ function onEvent(walk: SendNowWalk, event: TraceEvent): void {
  */
 function sendNowViolations(trace: Trace): readonly Violation[] {
   const walk: SendNowWalk = {
+    lastPromptOf: lastPromptsOf(trace),
     sent: [],
     given: new Set(),
     carried: new Map(),

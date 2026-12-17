@@ -27,7 +27,12 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * `applied` while stopping nothing. The eighth (hosted seeds -619005974 and -115357261): a steer `agy` refused after
  * Send now stopped its turn went back in the queue and held a message typed during the next turn out of it, until
  * the refused one had a turn of its own. The ninth (seed -1727828004): Send now on that refused steer was right, and
- * the checker, which took the message as given at its first try, said a waiting message went ahead of it.
+ * the checker, which took the message as given at its first try, said a waiting message went ahead of it. The tenth
+ * (seeds 2048233306, 875441550, -2110606834 and -1943763133): Send now on a message behind a mode change, while the
+ * message sent before that change opened `agy`, was `applied` and stopped nothing, where a moment later it stops the
+ * turn at once. The eleventh (seeds 1141072416, -1282484260, -65263938, -685282721, -1098086430 and 1639332840): `agy`
+ * refused a turn's opening message after a steer was sent, which the session drops (#89), and the checker took the
+ * dropped message for one waiting to be given again, so Send now's `too_late` on it was called wrong.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -146,6 +151,23 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       USER,
       { kind: "finish", end: "failed" },
       { kind: "send_now", pick: 299_449_350 },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "Send now behind a mode change, as the message sent before it opens agy, stops that message's turn as it starts",
+    ops: [SLOW_OPEN, USER, { kind: "mode", mode: "default" }, USER, { kind: "send_now", pick: 0 }],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now on an opening message agy refused after a steer, which is not given again, is too late",
+    ops: [
+      { kind: "control", subtype: "mcp_reconnect" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      LATER,
+      USER,
+      DELIVER,
+      { kind: "send_now", pick: 1_816_013_091 },
     ],
     flags: { model: NEON_NAME, effort: undefined },
   },

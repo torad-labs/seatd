@@ -193,6 +193,22 @@ const SEND_NOW_ORDERINGS: readonly SendNowOrdering[] = [
     seen: answersOrderAndStops,
     expected: { outcomes: ["applied"], given: [0, 1, 2], stops: 1 },
   },
+  {
+    name: "Send now behind a mode change, as the message sent before it opens agy, is applied and stops that turn",
+    ops: [
+      SLOW_OPEN,
+      USER,
+      { kind: "mode", mode: "default" },
+      USER,
+      SEND_NOW_LATEST,
+      DELIVER,
+      DELIVER,
+      END_TURN,
+      END_TURN,
+    ],
+    seen: answersOrderAndStops,
+    expected: { outcomes: ["applied"], given: [0, 1], stops: 1 },
+  },
 ];
 
 export type { SendNowOrdering };

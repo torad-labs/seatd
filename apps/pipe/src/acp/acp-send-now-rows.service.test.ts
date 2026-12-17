@@ -21,6 +21,12 @@ const NO_HOOKS: Holding = {
   isHeld: false,
   why: "the generated model and the named sequences run no UserPromptSubmit hooks, so no message stands here",
 };
+const TAKEN_WHILE_BUSY: Holding = {
+  isHeld: false,
+  why:
+    "no ordering or regression has the runner take a message while a turn is in progress (a prompt agy still holds, " +
+    "a turn it began), so changing this row fails none; whether the generated model reaches it is not shown",
+};
 const DECIDES_NOTHING: Holding = {
   isHeld: false,
   why: "the handler answers too_late whenever the message is not waiting, whatever this row says",
@@ -47,8 +53,15 @@ const HOLDING = new Map<SendNowPair, Holding>(
     ["idle:behind-waiting-mode-then-hooks", NO_HOOKS],
     ["idle:behind-sent-mode-then-hooks", NO_HOOKS],
     ["idle:hooks-deciding", NO_HOOKS],
-    ["idle:behind-message", HELD],
-    ["idle:behind-taken", HELD],
+    [
+      "idle:behind-message",
+      {
+        isHeld: false,
+        why:
+          "no sequence leaves a message waiting ahead of another while nothing runs: the runner takes the first at " +
+          "once, and Send now counts its turn as work about to run (`busy`)",
+      },
+    ],
     ["idle:taken", HELD],
     ["idle:blocked", NO_HOOKS],
     ["idle:not-waiting", DECIDES_NOTHING],
@@ -58,20 +71,7 @@ const HOLDING = new Map<SendNowPair, Holding>(
     ["busy:behind-sent-mode-then-hooks", NO_HOOKS],
     ["busy:hooks-deciding", NO_HOOKS],
     ["busy:behind-message", HELD],
-    [
-      "busy:behind-taken",
-      {
-        isHeld: false,
-        why: "no sequence has the runner take a message while a turn is in progress (a prompt agy holds, a turn it began)",
-      },
-    ],
-    [
-      "busy:taken",
-      {
-        isHeld: false,
-        why: "no sequence has the runner take a message while a turn is in progress (a prompt agy holds, a turn it began)",
-      },
-    ],
+    ["busy:taken", TAKEN_WHILE_BUSY],
     ["busy:blocked", NO_HOOKS],
     ["busy:not-waiting", DECIDES_NOTHING],
   ]),
@@ -125,16 +125,12 @@ async function firstFailing(rows: SendNowRows, at = 0): Promise<string | undefin
 }
 
 /**
- * The decisions that act otherwise than `right` for `pair`. With no work in progress a stop now stops nothing, so
- * `next-stop-running` acts as `next`; so does `next-stop-when-admitted`, except behind a message the runner took,
- * whose turn it stops as it starts.
+ * The decisions that act otherwise than `right` for `pair`. With no work in progress or about to run a stop stops
+ * nothing, so `next-stop-running` and `next-stop-when-admitted` act as `next`.
  */
 function wrongDecisionsOf(pair: SendNowPair, right: SendNowDecision): readonly SendNowDecision[] {
   if (pair.startsWith("busy:")) {
     return ALL_DECISIONS.filter((wrong) => wrong !== right);
-  }
-  if (pair === "idle:behind-taken") {
-    return ["next", "too-late"];
   }
   if (right === "too-late") {
     return ["next"];

@@ -12,20 +12,28 @@ import { beginSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts
 /* The start of a person's or a peer's turn, once `agy` has been given its prompt. */
 
 /**
- * Whether a message sent now while message `uuid` was on its way to `agy` owes its turn a stop as it starts: one
- * Send now moved ahead of it (`stopsFor`), admitted and still waiting. One already given went first, and owes nothing.
+ * Takes the stop a message sent now while message `uuid` was on its way to `agy` owes that message's turn as it
+ * starts: one Send now moved ahead of it (`stopsFor`), still waiting, and admitted or owed the stop at the start
+ * whatever holds it (`isAtStart`). Taken, the stop is spent, so the message's admission later stops nothing again. One
+ * already given went first, and owes nothing.
  */
-function isStopOwedAtStart(state: AcpSessionState, uuid: string): boolean {
+function takeStopOwedAtStart(state: AcpSessionState, uuid: string): boolean {
   const work = state.dispatching?.entry;
   if (work?.uuid !== uuid) {
     return false;
   }
-  return state.queuedActions.some(
+  const at = state.queuedActions.findIndex(
     (action) =>
       action.kind === "user" &&
       action.stopsFor?.work === work &&
-      !isHeldByHooks(state.hookState, action.line),
+      (action.stopsFor.isAtStart === true || !isHeldByHooks(state.hookState, action.line)),
   );
+  const owing = state.queuedActions[at];
+  if (owing?.kind !== "user") {
+    return false;
+  }
+  state.queuedActions[at] = { ...owing, stopsFor: undefined };
+  return true;
 }
 
 function beginPromptTurn(
@@ -47,7 +55,7 @@ function beginPromptTurn(
     live.drawer.showCompacting();
   }
   beginSteerableTurn(state, prompt.answered, prompt.uuid);
-  if (!prompt.isResent && isStopOwedAtStart(state, prompt.uuid)) {
+  if (!prompt.isResent && takeStopOwedAtStart(state, prompt.uuid)) {
     interruptAcpTurn(state);
   }
   markWaitingEnqueued(state, live);

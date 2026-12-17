@@ -8,7 +8,6 @@ type SendNowPosition =
   | "behind-sent-mode-then-hooks"
   | "hooks-deciding"
   | "behind-message"
-  | "behind-taken"
   | "taken"
   | "blocked"
   | "not-waiting";

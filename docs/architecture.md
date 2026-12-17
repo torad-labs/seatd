@@ -228,18 +228,18 @@ now (`update_queued_message`, priority `now`), and a message sent at priority "n
 turn is in progress is one definition, `isTurnInProgress` (`acp-turn-progress.service.ts`), that a
 Stop reads too: Desktop's turn, one `agy` began itself, a prompt it still holds, or a message given
 to `agy` until Desktop has its result, also while `agy` is opened again to be given a lost turn's
-prompt. The ast-grep rule `turn-in-progress-from-one-place` refuses a second one. The message
+prompt. The ast-grep rule `turn-in-progress-from-one-place` refuses a second one. For Send now on
+a message still waiting, a message the runner has taken for `agy`, no Stop or withdrawal having
+reached it, counts as a turn in progress too: its turn is about to run. The message
 stands free, behind a mode change, behind a mode change and then its UserPromptSubmit hooks (that
-change still queued, or already sent to `agy`), with its hooks deciding, behind a message, behind
-the message the runner has taken for `agy`, itself taken, blocked by its hooks, or not waiting
+change still queued, or already sent to `agy`), with its hooks deciding, behind a message, itself taken, blocked by its hooks, or not waiting
 (given, stopped, withdrawn, not the person's, or unknown). It is answered `applied` only when it
 becomes the next message `agy` is given, ahead of the messages waiting before it but never past a
 mode change it waits for; during a turn, the turn is stopped for it at once, or, while hooks still
 decide (its own, or those that run once a mode change already sent is in), once they admit it and
 only if that same work still runs. When the person presses does not change what Send now does: a
-message the runner has taken, no Stop or withdrawal having reached it, yields to the one sent now if
-it can, and its turn is stopped as it starts if it cannot, as the turn running a moment later would
-be stopped at once. Send now on the taken message itself is `applied` and moves nothing, unless it
+message the runner has taken yields to the one sent now if it can, and otherwise the stop Send now
+owes its turn, the one the turn running a moment later would get, is made as that turn starts. Send now on the taken message itself is `applied` and moves nothing, unless it
 yields to a message sent now. A message that would still follow another message, that waits on a
 mode change still queued behind the running work and then on its hooks, or that is not waiting is
 answered `too_late`, keeps its place and stops nothing. A steer `agy` refused goes back in the
