@@ -21,9 +21,9 @@ import { FORKED_ID, NEXT, NEXT_WORDS, onClaudeSession, resultsFor } from "./_pip
  * running, the messages the person sent before the Stop are each answered once as stopped, in the order sent, and
  * neither program is given them; one sent after the Stop runs. A turn running when the Stop comes is the Stop's to
  * end, in this wait and in the answer's (there, by a turn the new program is made to start on its own, a case built to
- * test the rule, not one seen from a real program), and what is held runs after it. A typed clear's wait is not a switch's, and
- * what is held behind it is left as it is. The translator before the switch and plain Claude after it are the test's
- * hand.
+ * test the rule, not one seen from a real program), and what is held runs after it. The same holds while a typed
+ * clear is in progress (#172): the messages held behind it are answered as stopped and the clear itself, asked for
+ * before the Stop, finishes. The translators and plain Claude are the test's hand.
  */
 
 const STOP = '{"type":"control_request","request_id":"stop-1","request":{"subtype":"interrupt"}}';
@@ -31,6 +31,7 @@ const STOP_TAKEN = '{"type":"control_response","response":{"subtype":"success","
 const FABLE_TAKEN = '{"type":"control_response","response":{"subtype":"success","request_id":"r-fable"}}';
 const STOPPED = '"stop_reason":"cancelled"';
 const OWNER = /"user_message_uuid":"(?<id>[^"]+)"/u;
+const CLEAR = typed("/clear", "", "clear-1");
 const NEXT_TWO_WORDS = "And then this.";
 const NEXT_TWO = typed(NEXT_TWO_WORDS, "", "next-2");
 const LATER_WORDS = "Then this.";
@@ -154,13 +155,42 @@ test("a Stop while the new program runs a turn before it answers the switch is t
   );
 });
 
-test("a Stop while a typed clear waits for the translator is not a switch's: the message held behind the clear is left as it is", async () => {
+test("a Stop with nothing running while a typed clear waits stops the message held behind it once, the clear finishes, and neither program is given the message", async () => {
   await onSession(launchArgsOn(GEMINI), async (session) => {
     const { first, host, seen } = session;
     first?.say(initOf(OLD_ID, GEMINI));
-    host.send(`${typed("/clear", "", "clear-1")}\n${NEXT}\n${STOP}\n`);
+    host.send(`${CLEAR}\n${NEXT}\n${STOP}\n`);
     await until(() => inputOf(first).includes('"stop-1"'), "the Stop reached the translator");
     first?.say(STOP_TAKEN);
+    await answerDrain(first);
+    await until(() => inputOf(host.started[1]).length > 0, "the fresh translator read its initialize");
+    const [, fresh] = host.started;
+    fresh?.say(initOf(freshIdOf(fresh) ?? "", GEMINI));
+    answerInitialize(fresh);
+    await until(() => resultsFor(seen(), "clear-1").length > 0, "Desktop heard the clear finish");
+    host.send(`${LATER}\n`);
+    await until(() => inputOf(fresh).includes(LATER_WORDS), "a later message reached the fresh translator");
+    expect(resultsFor(seen(), "next-1")).toEqual([expect.stringContaining(STOPPED)]);
+    expect(resultsFor(seen(), "clear-1")).toEqual([expect.not.stringContaining(STOPPED)]);
+    expect(seen().filter((line) => line.includes('"conversation_reset"'))).toHaveLength(1);
+    expect(inputOf(first)).not.toContain(NEXT_WORDS);
+    expect(inputOf(fresh)).not.toContain(NEXT_WORDS);
+    expect(await endOn(session, fresh)).toBe(0);
+  });
+});
+
+test("a Stop while a typed clear waits for the translator's running turn is that turn's: the held message runs on the fresh conversation", async () => {
+  await onSession(launchArgsOn(GEMINI), async (session) => {
+    const { first, host, seen } = session;
+    first?.say(initOf(OLD_ID, GEMINI));
+    host.send(`${FIRST}\n`);
+    await until(() => inputOf(first).includes("first-1"), "the translator read the first message");
+    first?.say(FIRST_ECHO);
+    await until(() => seen().includes(FIRST_ECHO), "Desktop saw the turn begin");
+    host.send(`${CLEAR}\n${NEXT}\n${STOP}\n`);
+    await until(() => inputOf(first).includes('"stop-1"'), "the Stop reached the running turn");
+    first?.say(STOP_TAKEN);
+    first?.say(FIRST_RESULT);
     await answerDrain(first);
     await until(() => inputOf(host.started[1]).length > 0, "the fresh translator read its initialize");
     const [, fresh] = host.started;

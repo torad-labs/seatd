@@ -1,5 +1,4 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import fc from "fast-check";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
 import { awsKey } from "./_export-oss-key.ts";
 import {
@@ -12,15 +11,16 @@ import {
 } from "./_export-oss-rig.ts";
 
 /**
- * That no encoding hides a marker or a credential from the export, as an adversarial reading found some did: a
- * property over each encoding and each place a file can lie, and the cases that stand alone. Each runs the real
- * export over a small git tree (_export-oss-rig.ts). PERSON is the marker throughout, and no report may print it.
+ * That no encoding hides a marker or a credential from the export, as an adversarial reading found some did: every
+ * encoding in every place a file can lie, every composition of the layers, and the cases that stand alone. Each runs
+ * the real export over a small git tree (_export-oss-rig.ts), one export for all the files of a case, each of which
+ * is read apart. PERSON is the marker throughout, and no report may print it.
  */
 
-/** A property runs the export once a case, so it is given the time of several tests. */
-const PROPERTY_TESTS = 4;
-const PROPERTY_TIMEOUT_MS: number = TEST_TIMEOUT_MS * PROPERTY_TESTS;
-setDefaultTimeout(PROPERTY_TIMEOUT_MS);
+/** One export holds every case of a test, so it is given the time of several tests. */
+const MANY_CASES_TESTS = 4;
+const MANY_CASES_TIMEOUT_MS: number = TEST_TIMEOUT_MS * MANY_CASES_TESTS;
+setDefaultTimeout(MANY_CASES_TIMEOUT_MS);
 
 const HEX = 16;
 const HEX_BYTE_DIGITS = 2;
@@ -29,8 +29,6 @@ const UNICODE_DIGITS = 4;
 const NAME_CUT = 3;
 /** Where the split credential's two chunks cut it, so neither holds it whole. */
 const KEY_CUT = 10;
-/** How many encodings and places the property tries: each is a whole export. */
-const ENCODING_RUNS = 12;
 /** A binary file's bytes before the marker, past any probe of a file's start, then the NUL that makes it binary. */
 const BINARY_LEAD = 8000;
 const NOT_TEXT = 0xff;
@@ -79,16 +77,21 @@ const PLACES = [
   "src/a.txt",
 ];
 
+/** `path` with `index` before its file name, so each encoding has a file of its own in each place. */
+function numbered(path: string, index: number): string {
+  const folder = path.slice(0, path.lastIndexOf("/") + 1);
+  return `${folder}${index}-${path.slice(folder.length)}`;
+}
+
 test("finds a marker however it is encoded, wherever the file lies", async () => {
-  const encoding = fc.integer({ min: 0, max: ENCODINGS.length - 1 });
-  await fc.assert(
-    fc.asyncProperty(encoding, fc.constantFrom(...PLACES), async (index, path) => {
-      const result: Outcome = await exportOf(new Map([[path, ENCODINGS[index]?.(PERSON) ?? ""]]));
-      expect(result.hits, `encoding ${index} at ${path}`).toContain(`person\t${path}`);
-      expect(result.printed).not.toContain(PERSON);
-    }),
-    { numRuns: ENCODING_RUNS },
+  const files = ENCODINGS.flatMap((encoding, index) =>
+    PLACES.map((place): [string, string] => [numbered(place, index), encoding(PERSON)]),
   );
+  const result: Outcome = await exportOf(new Map(files));
+  for (const [path] of files) {
+    expect(result.hits, path).toContain(`person\t${path}`);
+  }
+  expect(result.printed).not.toContain(PERSON);
 });
 
 test("finds a marker in UTF-16 past the start of a binary file, and reports the binary", async () => {
@@ -143,38 +146,63 @@ function base64Form(
 /** UTF-16's byte order mark, little end first, which marks a decoded payload as UTF-16. */
 const UTF16LE_MARK: readonly number[] = [NOT_TEXT, NOT_TEXT - 1];
 
-/** How many encoded payloads the closure property tries: each is a whole export. */
-const CLOSURE_RUNS = 24;
-/** The deepest layering the closure property composes, within the views' bound of four. */
+/** The deepest layering the closure test composes, within the views' bound of four. */
 const MOST_LAYERS = 3;
 
+/** One layer wrapped around a payload: base64 (URL-safe or not, padded or not), percent-encoding, or UTF-16 with a BOM. */
+interface Layer {
+  readonly kind: "base64" | "percent" | "utf16";
+  readonly isUrlSafe: boolean;
+  readonly isPadded: boolean;
+}
+
+/** Every layer there is: percent-encoding has no form, and base64 and UTF-16 each have all four. */
+const LAYERS: readonly Layer[] = [
+  { kind: "percent", isUrlSafe: false, isPadded: false },
+  ...(["base64", "utf16"] as const).flatMap((kind) =>
+    [false, true].flatMap((isUrlSafe) => [false, true].map((isPadded) => ({ kind, isUrlSafe, isPadded }))),
+  ),
+];
+
+/** Every composition of exactly `depth` layers of LAYERS, the innermost first. */
+function compositions(depth: number): Layer[][] {
+  if (depth === 0) {
+    return [[]];
+  }
+  return compositions(depth - 1).flatMap((inner) => LAYERS.map((layer) => [...inner, layer]));
+}
+
+/** Every composition of one to MOST_LAYERS layers. */
+const COMPOSED: readonly Layer[][] = Array.from({ length: MOST_LAYERS }, (_, at) =>
+  compositions(at + 1),
+).flat();
+
+/** The marker's text wrapped in `layers`, the innermost first. */
+function payloadOf(layers: readonly Layer[]): string {
+  let bytes = encoder.encode(`see ${PERSON} here`);
+  for (const { kind, isUrlSafe, isPadded } of layers) {
+    if (kind === "percent") {
+      bytes = encoder.encode(percentAll(new TextDecoder().decode(bytes)));
+    } else if (kind === "utf16") {
+      const text = new TextDecoder().decode(bytes);
+      const units = [...text].flatMap((letter) => [letter.codePointAt(0) ?? 0, 0]);
+      bytes = encoder.encode(
+        base64Form(Uint8Array.from([...UTF16LE_MARK, ...units]), { isUrlSafe, isPadded }),
+      );
+    } else {
+      bytes = encoder.encode(base64Form(bytes, { isUrlSafe, isPadded }));
+    }
+  }
+  return `data: ${new TextDecoder().decode(bytes)}\n`;
+}
+
 test("finds a marker through base64 in any form, percent-encoding around it, and a UTF-16 payload, composed", async () => {
-  // Each layer wraps the one inside: base64 (URL-safe or not, padded or not), percent-encoding, or UTF-16 with a BOM.
-  const layer = fc.record({
-    kind: fc.constantFrom("base64", "percent", "utf16"),
-    isUrlSafe: fc.boolean(),
-    isPadded: fc.boolean(),
-  });
-  await fc.assert(
-    fc.asyncProperty(fc.array(layer, { minLength: 1, maxLength: MOST_LAYERS }), async (layers) => {
-      let bytes = encoder.encode(`see ${PERSON} here`);
-      for (const { kind, isUrlSafe, isPadded } of layers) {
-        if (kind === "percent") {
-          bytes = encoder.encode(percentAll(new TextDecoder().decode(bytes)));
-        } else if (kind === "utf16") {
-          const text = new TextDecoder().decode(bytes);
-          const units = [...text].flatMap((letter) => [letter.codePointAt(0) ?? 0, 0]);
-          bytes = encoder.encode(
-            base64Form(Uint8Array.from([...UTF16LE_MARK, ...units]), { isUrlSafe, isPadded }),
-          );
-        } else {
-          bytes = encoder.encode(base64Form(bytes, { isUrlSafe, isPadded }));
-        }
-      }
-      const payload = `data: ${new TextDecoder().decode(bytes)}\n`;
-      const result: Outcome = await exportOf(new Map([["notes/payload.txt", payload]]));
-      expect(result.hits, JSON.stringify(layers)).toContain("person\tnotes/payload.txt");
-    }),
-    { numRuns: CLOSURE_RUNS },
-  );
+  const files = COMPOSED.map((layers, index): [string, string] => [
+    `notes/payload-${index}.txt`,
+    payloadOf(layers),
+  ]);
+  const result: Outcome = await exportOf(new Map(files));
+  for (const [index, [path]] of files.entries()) {
+    expect(result.hits, JSON.stringify(COMPOSED[index])).toContain(`person\t${path}`);
+  }
 });
