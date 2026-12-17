@@ -140,7 +140,8 @@ function writeStep(quiet: QuietRun, isReply: boolean): void {
   if (isReply) {
     if (chunks.length === 0) {
       content = OWN_REPLY.join("");
-      quiet.isReplyOwed = desktopViewOf(quiet.run.world.trace).personTurn !== undefined;
+      // A copy still owed stays owed past a step the translator passes over while `agy` holds the prompt.
+      quiet.isReplyOwed = quiet.isReplyOwed || desktopViewOf(quiet.run.world.trace).personTurn !== undefined;
       const isAllRead =
         quiet.readLaunch === liveLaunch(quiet.run.world)?.index && quiet.readCount === givenCount(quiet);
       quiet.isEchoable =

@@ -22,6 +22,7 @@ import { observeInputRead } from "./acp-turn-steer.service.ts";
 import { isChatQuestionStep } from "./acp-wakeup.policy.ts";
 import { drawUnsolicitedLine, releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
 import { noteBackgroundTask } from "./acp-wakeup-background.service.ts";
+import { discardLateReply } from "./acp-wakeup-copies.service.ts";
 import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
 import { isQuarantinedResult, noteReport } from "./acp-wakeup-quarantine.service.ts";
 import { beginReportGeneration, createTaskReports, type TaskReports } from "./acp-wakeup-reports.service.ts";
@@ -170,6 +171,19 @@ function endSelfTurnForUser(state: WakeupState): void {
   closeSelfTurn(state, "end_turn", { shouldKick: false });
 }
 
+/**
+ * `agy` answered the prompt it held, or the cancel a Stop sent it: ACP sends a prompt's lines before its answer, so
+ * what was withheld as the owed end of the reply belonged to the turn the transcript drew, and is discarded, and a
+ * turn of `agy`'s own ACP opened since, of that prompt's work, is over. It ends here even when it said only thoughts
+ * or calls, which no quiet ends once a step of the transcript was read.
+ */
+function endHeldPromptWork(state: WakeupState): void {
+  discardLateReply(state);
+  if (state.selfTurnSource === "acp") {
+    closeSelfTurn(state, "end_turn");
+  }
+}
+
 /** A person's turn ended, or `agy` was opened: the watcher looks on from the transcript's end. */
 async function finishUserTurn(state: WakeupState): Promise<void> {
   clearReplySettleTimer(state);
@@ -220,10 +234,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     onUserTurnEnded: (): void => tellUnreadOnce(state),
     isSelfTurnActive: (): boolean => state.selfTurnSource !== "none",
     onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state),
-    // ACP sends a prompt's lines before its answer: a copy still owed will not come, and what was withheld is drawn.
-    onHeldPromptAnswered: (): void => {
-      releaseOwedReply(state);
-    },
+    onHeldPromptAnswered: (): void => endHeldPromptWork(state),
     onHostMessageWaiting: (isWaiting: boolean): void => handleHostMessageWaiting(state, isWaiting),
     onHostMessage: (line: JsonRecord): void => handleHostMessage(state, line),
     onTurnAcpUpdate: (update: JsonRecord): void => onUserTurnAcpUpdate(state, update),

@@ -207,7 +207,8 @@ function closeSelfTurn(
 /** Quiet settles an ACP reply; with no transcript step ever read it settles any turn ACP opened, as nothing else can. */
 function armAcpIdleTimer(state: WakeupState): void {
   clearAcpIdleTimer(state);
-  // With a transcript read, a thought or a call is not the end of anything; without one, any line's quiet ends the turn.
+  // With a transcript read, a thought or a call ends at the next reply or at agy's answer to the prompt it held, not at
+  // quiet; without one, any line's quiet ends the turn.
   const isQuietAnEnd = state.hasAcpTextOutput || !state.hasReadTranscript;
   if (!isQuietAnEnd || state.selfTurnSource !== "acp" || state.openAcpTools.size > 0) {
     return;

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
 import {
+  A_CALL_THEN_THE_HELD_PROMPT_ANSWERED,
   A_CARD_ANSWERED_AT_REST,
   A_REPLY_ACP_SENDS_AFTER_ITS_TURN,
   A_REPLY_AFTER_A_CARD_AT_REST,
@@ -8,8 +9,12 @@ import {
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
+  A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
   A_THOUGHT_AFTER_A_DRAWN_REPLY,
+  A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
+  A_THOUGHT_THEN_THE_HELD_PROMPT_ANSWERED,
+  A_THOUGHT_WITH_NO_PROMPT_HELD,
   AN_EXIT_WITH_A_CARD_OPEN,
   AN_UNRECORDED_CALL_AFTER_THE_REPLY,
   MORE_TEXT_AFTER_A_RECORDED_REPLY,
@@ -20,6 +25,7 @@ import {
   THE_SAME_WORDS_PAST_A_RECORDED_REPLY,
   WORDS_WHILE_A_CALL_RUNS,
 } from "./_acp-session-quiet-cases.ts";
+import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import { QUIET_EXCEPTIONS } from "./_acp-session-quiet-drains.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import { type QuietOp, quietOpArb } from "./_acp-session-quiet-ops.ts";
@@ -30,10 +36,10 @@ import { type QuietOp, quietOpArb } from "./_acp-session-quiet-ops.ts";
  * input mid-run, and `agy`'s transcript), Desktop is never told `idle` while a person's turn is open, shows
  * `requires_action` exactly while a card is open, sees every text `agy` streams drawn once and in order, has every
  * request answered but the known drain (#86, excused by name), and once `agy`'s transcript replied, every prompt it
- * was given is read, no card is open and only ACP lines and settled cards follow, is told the turn ended within two
- * settle waits; with no transcript watched, once `agy` holds no prompt and no card is open, it is not left told
- * `running`. A failure is shrunk to its shortest sequence and printed with the command that replays it; the seed is in
- * each property's name, as in `acp-session-model.service.test.ts`.
+ * was given is read, no card is open and only ACP lines, answers and settled cards follow, and any turn of `agy`'s own
+ * since has ended, is told the turn ended within two settle waits; with no transcript watched, once `agy` holds no
+ * prompt and no card is open, it is not left told `running`. A failure is shrunk to its shortest sequence and printed
+ * with the command that replays it; the seed is in each property's name, as in `acp-session-model.service.test.ts`.
  */
 
 const MAX_OPS = 30;
@@ -90,6 +96,11 @@ test.each([
   ],
   ["more text after a reply the transcript recorded in the turn", MORE_TEXT_AFTER_A_RECORDED_REPLY, true],
   ["the reviewer's seeds 1601757251 and -1598450967, shrunk", THE_REVIEWERS_SEEDS, true],
+  [
+    "a Stop between words said while a copy is owed (seed -49158804, shrunk)",
+    A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
+    true,
+  ],
 ] satisfies [string, readonly QuietOp[], boolean][])(
   "%s: every invariant holds",
   async (_name, ops, hasTranscript) => {
@@ -106,6 +117,12 @@ test.each([
   [
     "a person's reply the transcript wrote first, which ACP sends whole after the turn",
     A_REPLY_ACP_SENDS_AFTER_ITS_TURN,
+  ],
+  ["a thought of agy's own, then its answer to the prompt it held", A_THOUGHT_THEN_THE_HELD_PROMPT_ANSWERED],
+  ["a call of agy's own, then its answer to the prompt it held", A_CALL_THEN_THE_HELD_PROMPT_ANSWERED],
+  [
+    "a thought after a reply ACP streamed whole, then agy's answer to the prompt it held",
+    A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
   ],
 ])("%s: Desktop is told the turn ended within two settle waits", async (_name, ops) => {
   const found = await runQuietModel(ops);
@@ -144,6 +161,17 @@ test.each([
   const found = await runQuietModel(ops);
   expect(found.broken).toEqual([]);
   expect(found.reached.has("texts said")).toBe(true);
+});
+
+test("a thought of agy's own with no prompt held stays running until agy's next reply, which ends it", async () => {
+  const open = await runQuietModel(A_THOUGHT_WITH_NO_PROMPT_HELD);
+  const opsEnd = open.trace.findIndex((event) => event.kind === "ops_end");
+  expect(open.broken).toEqual([]);
+  expect(desktopViewOf(open.trace.slice(0, opsEnd)).told).toBe("running");
+  const ended = await runQuietModel([...A_THOUGHT_WITH_NO_PROMPT_HELD, { kind: "reply" }, { kind: "quiet" }]);
+  const endedOpsEnd = ended.trace.findIndex((event) => event.kind === "ops_end");
+  expect(ended.broken).toEqual([]);
+  expect(desktopViewOf(ended.trace.slice(0, endedOpsEnd)).told).toBe("idle");
 });
 
 test.each([
@@ -234,7 +262,7 @@ async function checkQuietModel(hasTranscript: boolean): Promise<number> {
 }
 
 test(
-  `over any session, Desktop's state, text and answers hold, and a reply nothing but ACP and settled cards follow ends the turn within two settle waits (ACP_QUIET_SEED=${SEED})`,
+  `over any session, Desktop's state, text and answers hold, and a reply nothing but ACP, answers and settled cards follow ends the turn, and any of agy's own, within two settle waits (ACP_QUIET_SEED=${SEED})`,
   async () => {
     expect(await checkQuietModel(true)).toBeGreaterThanOrEqual(MIN_RUNS);
   },

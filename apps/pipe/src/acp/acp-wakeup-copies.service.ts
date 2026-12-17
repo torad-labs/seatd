@@ -10,10 +10,13 @@ import type { WakeupState } from "./acp-wakeup-state.service.ts";
  * `agy` streams a step's text over ACP and then writes the step to its transcript: in every capture of a real `agy`
  * the stream was whole before the step could be read, and no text was ever streamed twice. So the transcript records
  * later what ACP drew, and that record is passed over (`pastRecentTurn`). The one copy ACP can owe is the end of a
- * reply the transcript drew because ACP had not streamed it yet when the person's turn ended (`oweReplyTail`). A chunk
- * that may be its start, or a thought before it, is withheld, never dropped: it is drawn in order the moment the text
- * goes elsewhere or anything else comes, `agy`'s answer to the prompt it held included (ACP sends a prompt's lines
- * before its answer), and is discarded only once the whole owed end has come. Nothing owed outlives a new turn.
+ * reply the transcript drew because ACP's copy had not been read yet when the person's turn ended (`oweReplyTail`).
+ * The captures show the order `agy` sends in, not the order this reads in: ACP's pipe and the transcript file are two
+ * channels read apart, and under load the file can be read first. That is the case this record covers, so the
+ * captures are no reason to remove it. A chunk that may be its start, or a thought before it, is withheld: it is drawn
+ * in order the moment the text goes elsewhere or something shows it is new (another line, a transcript step, a wake,
+ * a person's turn), and is discarded once the whole owed end has come, or when `agy` answers the prompt it held (ACP
+ * sends a prompt's lines before its answer, so they were the drawn turn's). Nothing owed outlives a new turn.
  */
 
 /** ACP still owes `tail`, which the transcript drew in its place. */
@@ -28,6 +31,16 @@ function releaseLateReply(state: WakeupState): JsonRecord[] {
   state.lateReplyTail = "";
   state.hasReadLateReply = false;
   return state.lateReplyWithheld.splice(0);
+}
+
+/**
+ * `agy` answered the prompt it held, or the cancel a Stop sent it: ACP sends a prompt's lines before its answer, so what
+ * was withheld as the start of the owed end belonged to the turn the transcript drew, and is discarded with it.
+ */
+function discardLateReply(state: WakeupState): void {
+  state.lateReplyTail = "";
+  state.hasReadLateReply = false;
+  state.lateReplyWithheld.length = 0;
 }
 
 /**
@@ -91,4 +104,4 @@ function pastRecentTurn(state: WakeupState, step: PlannerStep): PlannerStep | un
   return undefined;
 }
 
-export { oweReplyTail, passLateReply, pastRecentTurn, releaseLateReply };
+export { discardLateReply, oweReplyTail, passLateReply, pastRecentTurn, releaseLateReply };

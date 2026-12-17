@@ -21,7 +21,8 @@ import { stringField } from "./acp-json.policy.ts";
  */
 
 const QUIET_INVARIANTS = {
-  quiet: "a reply nothing but ACP and settled cards follow ends the turn within two settle waits",
+  quiet:
+    "a reply nothing but ACP, answers and settled cards follow ends the turn, and any of agy's own, within two settle waits",
   personTurn: "never idle while a person's turn is open",
   cards: "never requires_action with no card open, never idle or running with one open",
   text: "every text agy streams is drawn exactly once, in order",

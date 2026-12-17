@@ -34,8 +34,6 @@ const SLEEP = "sleep 420";
 const STATUS = "git status --short";
 const CLEAN = "nothing to commit, working tree clean";
 const REPLY = "It is running; I will report when it finishes.";
-/** The bytes of a long reply `agy` left out of its transcript. */
-const CUT_BYTES = 64;
 function thought(text: string): JsonRecord {
   return updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
 }
@@ -99,31 +97,6 @@ test("a command's turn ended at the transcript's reply before ACP streamed agy's
     expect(timesDrawn(world, REPLY)).toBe(1);
     expect(resultsOf(world.harness.emitted)).toHaveLength(1);
     expect(await nextMessageGoesIn(world)).toBe(2);
-  } finally {
-    await closeTurn(world);
-  }
-});
-
-test("a long reply agy cut short in its transcript ends the turn while ACP still streams it: ACP's late chunks are the ended turn's, never drawn again and never a turn of agy's own", async () => {
-  const { world, lines } = await openTurn();
-  const start = "Here is the long report. ";
-  const middle = "m".repeat(CUT_BYTES);
-  const end = " That is the whole report.";
-  try {
-    written(world, lines.plan([SLEEP]));
-    await announced(world, "call-bg", SLEEP);
-    written(world, lines.background(SLEEP));
-    world.agy.emit(said(start));
-    await waitUntil(() => wasDrawn(world, start), "the reply's start drawn");
-    written(world, lines.reply(`${start}\n<truncated ${middle.length} bytes>\n${end}`));
-    await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's reply");
-    const statesAtTheEnd = sessionStates(world).length;
-    world.agy.emit(said(middle));
-    world.agy.emit(said(end));
-    await quiet(world);
-    expect(sessionStates(world).slice(statesAtTheEnd)).not.toContain("running");
-    expect(timesDrawn(world, middle)).toBe(0);
-    expect(resultsOf(world.harness.emitted)).toHaveLength(1);
   } finally {
     await closeTurn(world);
   }

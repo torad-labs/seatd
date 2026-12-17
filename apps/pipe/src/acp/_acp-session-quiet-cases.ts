@@ -126,6 +126,79 @@ const A_THOUGHT_AFTER_A_DRAWN_REPLY: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
+/**
+ * A person's turn ended at its reply while `agy` holds the prompt; `agy` then thinks, and answers the prompt: the
+ * thought opened a turn of `agy`'s own, which that answer ends, as ACP sends a prompt's lines before its answer.
+ */
+const A_THOUGHT_THEN_THE_HELD_PROMPT_ANSWERED: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "update", update: "agent_thought_chunk" },
+  { kind: "finish", end: "end_turn" },
+  { kind: "quiet" },
+];
+
+/** As above, with a call `agy` runs and finishes instead of a thought. */
+const A_CALL_THEN_THE_HELD_PROMPT_ANSWERED: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "update", update: "tool_call" },
+  { kind: "update", update: "tool_call_update" },
+  { kind: "finish", end: "end_turn" },
+  { kind: "quiet" },
+];
+
+/** As above, after a reply ACP streamed whole, so nothing is owed: the thought is drawn, and the answer ends it. */
+const A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "say", word: 0 },
+  { kind: "say", word: 1 },
+  { kind: "say", word: 2 },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "update", update: "agent_thought_chunk" },
+  { kind: "finish", end: "end_turn" },
+  { kind: "quiet" },
+];
+
+/**
+ * The reviewer's seed (`ACP_QUIET_SEED=-49158804`), shrunk: a person's reply the transcript wrote first, so ACP owes
+ * it; a second reply step while `agy` holds the prompt, which the translator passes over; words said with no turn open,
+ * a Stop, more words, `agy`'s cancelled answer, and a reply. What was withheld as the owed copy's start goes with the
+ * answer, and the reply step draws what was said once.
+ */
+const A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "reply" },
+  { kind: "say", word: 0 },
+  { kind: "interrupt" },
+  { kind: "say", word: 1 },
+  { kind: "finish", end: "end_turn" },
+  { kind: "reply" },
+];
+
+/**
+ * The one turn of `agy`'s own nothing ends on its own: a thought with no prompt held, the transcript read and no step
+ * after it. Desktop shows it running until `agy`'s next reply, a person's message, a Stop or an exit.
+ */
+const A_THOUGHT_WITH_NO_PROMPT_HELD: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "finish", end: "end_turn" },
+  { kind: "quiet" },
+  { kind: "update", update: "agent_thought_chunk" },
+  { kind: "quiet" },
+];
+
 /** The model's find: a reply the transcript drew in the turn, more text ACP said after it, then that text recorded. */
 const MORE_TEXT_AFTER_A_RECORDED_REPLY: readonly QuietOp[] = [
   { kind: "user" },
@@ -219,6 +292,7 @@ const THE_SAME_WORDS_PAST_A_RECORDED_REPLY: readonly QuietOp[] = [
 ];
 
 export {
+  A_CALL_THEN_THE_HELD_PROMPT_ANSWERED,
   A_CARD_ANSWERED_AT_REST,
   A_REPLY_ACP_SENDS_AFTER_ITS_TURN,
   A_REPLY_AFTER_A_CARD_AT_REST,
@@ -226,8 +300,12 @@ export {
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
   A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
+  A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
   A_THOUGHT_AFTER_A_DRAWN_REPLY,
+  A_THOUGHT_AFTER_A_WHOLE_REPLY_THEN_THE_ANSWER,
+  A_THOUGHT_THEN_THE_HELD_PROMPT_ANSWERED,
+  A_THOUGHT_WITH_NO_PROMPT_HELD,
   AN_EXIT_WITH_A_CARD_OPEN,
   AN_UNRECORDED_CALL_AFTER_THE_REPLY,
   MORE_TEXT_AFTER_A_RECORDED_REPLY,

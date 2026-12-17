@@ -13,8 +13,8 @@ import {
  * What `agy` says over ACP while no person's turn is open (`acp-wakeup.service.ts`): a line that begins `agy` saying
  * something of its own opens its own turn at once and is drawn live, but for ACP's copy of a reply the transcript drew
  * in its place (`acp-wakeup-copies.service.ts`). The quiet after its text ends that turn, as the quiet after any line
- * does while no step of the transcript was read; otherwise the transcript's next step does. A step read later
- * records what was drawn and is passed over.
+ * does while no step of the transcript was read; otherwise the transcript's next reply does, or `agy`'s answer to the
+ * prompt it held (`acp-wakeup.service.ts`). A step read later records what was drawn and is passed over.
  */
 
 /** The updates with which `agy` begins saying something of its own. */

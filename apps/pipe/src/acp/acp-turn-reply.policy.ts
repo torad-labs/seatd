@@ -52,27 +52,6 @@ function streamedPastAttempt(drawn: string, attempt: string): string {
   return text.slice(at + said.length);
 }
 
-/**
- * How many bytes of `agy`'s own text a tail it cut short stands for: what the tail keeps and what its mark says was
- * left out. Undefined for a tail with no cut mark.
- */
-function cutTailBytes(tail: string): number | undefined {
-  const cut = CUT_MARK.exec(tail);
-  if (cut === null) {
-    return undefined;
-  }
-  const kept = tail.slice(0, cut.index) + tail.slice(cut.index + cut[0].length);
-  return encoder.encode(kept).length + Number(cut.groups?.omitted);
-}
-
-/** A tail that stands only for `bytes` still to come: what ACP has to repeat of a reply `agy` cut short. */
-function cutTailOf(bytes: number): string {
-  if (bytes <= 0) {
-    return "";
-  }
-  return `\n<truncated ${bytes} bytes>\n`;
-}
-
 interface LateReply {
   /** What of the drawn tail ACP has still to repeat. */
   readonly tail: string;
@@ -94,11 +73,6 @@ function matchPrefix(tail: string, piece: string): LateReply | undefined {
 function lateReplyOf(tail: string, text: string, hasRead: boolean): LateReply {
   if (text.length === 0) {
     return { tail, isLate: true };
-  }
-  // ACP streams what the transcript cut whole, so a cut tail is matched by how much comes, not by its words.
-  const bytes = cutTailBytes(tail);
-  if (bytes !== undefined) {
-    return { tail: cutTailOf(bytes - encoder.encode(text).length), isLate: true };
   }
   const exact = matchPrefix(tail, text);
   if (exact !== undefined) {
