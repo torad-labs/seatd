@@ -63,6 +63,11 @@ async function drainBeforeClose(
   if (state.isClosed) {
     return;
   }
+  // Desktop's input is closed, so no one can answer a card now: one left open between turns, which no turn's end will
+  // close, holds no message waiting behind it (`nextRunnableActionIndex`); `agy` is told no, as the close would.
+  if (!state.isTurnRunning) {
+    dropPendingPermissions(state);
+  }
   if (nextRunnableActionIndex(state) >= 0) {
     drain.kick();
   }

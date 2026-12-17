@@ -22,11 +22,6 @@ const DRAIN_HELD: Violation = {
   subject: "seatd_drain_before_replace",
   about: "d-1",
 };
-const OPENER_REFUSED: Violation = {
-  invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
-  subject: "the opening message agy refused, in a turn that ended as a success",
-  about: "user-1",
-};
 
 /** A drain sent before `agy` began a turn of its own, while another control waited; `isAnswered` when it then was. */
 function drainBehindControl(isAnswered: boolean): Trace {
@@ -64,21 +59,4 @@ test("#86 reads past a Stop's answer for a message agy was never given, which en
     true,
     false,
   ]);
-});
-
-test("#89 judges the result of the turn the message's last prompt opened, not an earlier one", () => {
-  const refusedLaterFailed: Trace = [
-    { kind: "user", uuid: "user-1" },
-    { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    result("user-1"),
-    { kind: "prompt", launch: 0, prompt: 2, message: "user-1" },
-    { kind: "user", uuid: "user-2" },
-    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
-    { kind: "prompt_end", prompt: 2, ending: "refused" },
-    { kind: "prompt_end", prompt: 3, ending: "done" },
-    result("user-1", true),
-    SETTLED,
-  ];
-  expect(isExcepted(OPENER_REFUSED, refusedLaterFailed)).toBe(false);
 });

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import fc from "fast-check";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
+import { OPENER_REGRESSIONS } from "./_acp-session-model-opener-regressions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
@@ -157,7 +158,11 @@ test.each(REGRESSIONS.map((regression) => [regression.name, regression] as const
   },
 );
 
-test.each(SEND_NOW_REGRESSIONS.map((regression) => [regression.name, regression] as const))(
+test.each(
+  [...SEND_NOW_REGRESSIONS, ...OPENER_REGRESSIONS].map(
+    (regression) => [regression.name, regression] as const,
+  ),
+)(
   "%s: the sequence that showed it breaks no invariant but the Send now it excuses",
   async (_name, regression) => {
     expect(unexcused(await runModel(regression.ops, regression.flags))).toEqual([]);

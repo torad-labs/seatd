@@ -31,9 +31,9 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * The tenth (seeds 2048233306, 875441550, -2110606834 and -1943763133): Send now on a message behind a mode change,
  * while the message sent before that change opened `agy`, was `applied` and stopped nothing, where a moment later it
  * stops the turn at once. The eleventh (seeds 1141072416, -1282484260, -65263938, -685282721, -1098086430 and
- * 1639332840): `agy` refused a turn's opening message after a steer was sent, which the session drops (#89), and the
- * checker took the dropped message for one waiting to be given again, so Send now's `too_late` on it was called
- * wrong. The twelfth (seed 2076434425): that stop was made as the taken message's turn started, `agy` was then lost
+ * 1639332840): `agy` refused a turn's opening message after a steer was sent, which the session then dropped (#89),
+ * and the checker took the dropped message for one waiting to be given again, so Send now's `too_late` on it was
+ * called wrong; the message now waits for the card that made `agy` refuse it. The twelfth (seed 2076434425): that stop was made as the taken message's turn started, `agy` was then lost
  * holding it, and the turn's result said stopped, which the stop ledger heard only from a Send now pressed while a
  * turn was open.
  */
@@ -163,7 +163,7 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON_NAME, effort: "low" },
   },
   {
-    name: "Send now on an opening message agy refused after a steer, which is not given again, is too late",
+    name: "Send now on a message sent later, which opened its turn once a message typed after it closed the card, is too late",
     ops: [
       { kind: "control", subtype: "mcp_reconnect" },
       { kind: "ask", method: "session/request_permission", isIdReused: false },

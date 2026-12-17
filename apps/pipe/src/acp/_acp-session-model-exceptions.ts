@@ -1,4 +1,3 @@
-import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { closeAndSettle, settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
@@ -8,7 +7,6 @@ import { applyOp, startModelRun } from "./_acp-session-model.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import {
   isCancelledAsSuccess,
-  isOpenerRefusedAfterSteer,
   isOpenerResentOverSteer,
   isSentNowAhead,
   isSteerLostToRelaunch,
@@ -99,32 +97,6 @@ const EXCEPTIONS: readonly Exception[] = [
     cite: "endPromptTurn, resultFrame",
     holdsFor: isCancelledAsSuccess,
     minimal: [{ kind: "user" }, { kind: "interrupt" }, { kind: "finish", end: "cancelled" }],
-  },
-  {
-    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
-    subject: "the opening message agy refused, in a turn that ended as a success",
-    verdict: "defect",
-    why:
-      "agy refuses a turn's opening message at the door, but its refusal reaches the translator only after a message " +
-      "was steered into the turn (here the open was held while agy ended and came back). The opening message is " +
-      "neither given again nor reported, and the turn ends with the steered message's success. #89.",
-    cite: "executePromptTurn, submitSteer, endPromptTurn",
-    holdsFor: isOpenerRefusedAfterSteer,
-    // An effort change queued while agy opened is served once the turn runs, and agy refuses the steered messages.
-    minimal: [
-      { kind: "slow_open", isSlow: true },
-      { kind: "user" },
-      { kind: "initialize" },
-      { kind: "effort", level: "low" },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "finish", end: "end_turn" },
-      { kind: "finish", end: "end_turn" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false },
-      { kind: "deliver" },
-      { kind: "answer", pick: 0, isAllowed: false },
-    ],
-    flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: "low" },
   },
   {
     invariant: "messages first reach agy in the order Desktop sent them",

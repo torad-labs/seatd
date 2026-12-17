@@ -136,6 +136,7 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
     );
     steerQueuedUser(state);
     state.wakeup?.onTurnReadyToEnd();
+    state.kickActions();
   }
 }
 
