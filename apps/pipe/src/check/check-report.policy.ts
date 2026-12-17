@@ -1,3 +1,4 @@
+import { shortCommit } from "@seatd/protocol/build-identity";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import type { CheckRecord } from "./check-record.types.ts";
 import type { Measure, QuestionResult } from "./check-result.types.ts";
@@ -21,6 +22,8 @@ interface ReportFacts {
   readonly left: readonly { readonly pid: number; readonly args: string }[];
   readonly recordFile: string | undefined;
   readonly kept: string | undefined;
+  /** A stop signal ended the run before it finished. */
+  readonly isInterrupted: boolean;
 }
 
 function secondsOf(ms: number): string {
@@ -54,7 +57,11 @@ function questionLine(question: QuestionResult): string {
 
 function headLine(facts: ReportFacts): string {
   const { agent, build } = facts.record;
-  let built = `seatd-pipe ${build.version} (${build.commit ?? "no commit"})`;
+  let commit = "no commit";
+  if (build.commit !== undefined) {
+    commit = shortCommit(build.commit);
+  }
+  let built = `seatd-pipe ${build.version} (${commit})`;
   if (build.file === undefined) {
     built = `seatd-pipe ${build.version} from source`;
   }
@@ -69,6 +76,9 @@ function conversationClause(record: CheckRecord): string {
     return "";
   }
   const { name } = record.agent;
+  if (conversation.id === undefined) {
+    return `; a ${name} conversation it may have opened is not known by id and may still be in ${name}'s history: ${conversation.reason ?? "no reason recorded"}`;
+  }
   if (conversation.isRemoved) {
     return `; its ${name} conversation ${conversation.id} was deleted by ${name}'s own delete command`;
   }

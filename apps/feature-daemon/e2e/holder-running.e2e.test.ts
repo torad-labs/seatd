@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
+import { readBuildsResult } from "@seatd/protocol/verb-builds";
 import { createTestRoot } from "#composition/test-root.ts";
 import { HOLDER_ENDED_CAUSE } from "#features/seats/seat.types.ts";
 import { awaitValue } from "./_awaits.ts";
@@ -128,5 +129,31 @@ describe("a daemon that cannot reach its holder", () => {
     });
     expect(await drive(root, root.run())).toBe(1);
     expect(await Bun.file(root.config.hostTokenPath).exists()).toBe(false);
+  });
+});
+
+describe("the builds a running daemon names", () => {
+  test("builds names its own build and the build its holder's welcome named, through the real socket", async () => {
+    const holderBuild = {
+      kind: "built",
+      version: "0.1.1",
+      commit: "74dc550",
+      dirty: false,
+      bun: "1.4.5",
+      id: "kept-holder",
+    } as const;
+    const daemon = await bootOver(await freshHome(), memoryHolder(holderBuild));
+
+    expect(daemon.host.hello.capabilities).toContain("builds");
+    expect(unwrap(await daemon.host.call("builds", { read: readBuildsResult }))).toEqual({
+      daemon: { kind: "source", bun: Bun.version },
+      holder: holderBuild,
+    });
+  });
+
+  test("a holder older than build identities is named as one that names none", async () => {
+    const daemon = await bootOver(await freshHome(), memoryHolder());
+
+    expect(unwrap(await daemon.host.call("builds", { read: readBuildsResult })).holder).toBeNull();
   });
 });

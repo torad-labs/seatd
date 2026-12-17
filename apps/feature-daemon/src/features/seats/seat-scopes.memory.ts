@@ -136,7 +136,6 @@ function membershipOf(table: Table, canLeave: boolean): ContainmentMembership {
         return { kind: "unreadable", reason: `the leader ${leader} is not in ${id}` };
       }
       const pids = [...new Set([leader, ...held.pids])].sort((left, right) => left - right);
-      // A read of memory takes no time, so only the count can run past the budget.
       if (pids.length > budget.processes) {
         return { kind: "unreadable", reason: `${id} holds more than its budget can read` };
       }

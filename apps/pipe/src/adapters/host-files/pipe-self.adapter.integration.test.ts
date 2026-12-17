@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { selfCommandOf } from "./pipe-self.adapter.ts";
 
@@ -11,7 +11,7 @@ import { selfCommandOf } from "./pipe-self.adapter.ts";
 
 const scratchDirs: string[] = [];
 
-afterEach(async () => {
+afterAll(async () => {
   await Promise.all(scratchDirs.splice(0).map((dir) => Bun.$`rm -rf ${dir}`.quiet()));
 });
 

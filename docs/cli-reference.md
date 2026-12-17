@@ -1719,9 +1719,17 @@ comes after the reply or the turn's end passes only when the later message's ans
 result, that is, within the turn.
 
 A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
-runs in a private folder of its own, with its own Claude config folder. When it ends, that folder, its lock and every
-process it started are removed, unless `--keep DIR` keeps the folder: the timeline, the recorder's wire record, the
-translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
+runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
+process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
+end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
+pid and command line), gives them up to a second to go, removes the folder and exits 130, without asking the agent's
+delete. Each read of the process table it makes is given three seconds; if `ps` cannot be read in that time, it ends
+the translator through its own handle, kills those of the run the last reading (taken every two seconds while the run
+goes on) showed running, on Linux only each that still has the start time that reading saw, leaves the folder with a
+note naming them as not confirmed ended, or saying that no reading had finished, and still exits 130. A folder left any of these ways is named on
+stderr with what may still run, since that may still use it, and holds a note of who its run was. The next check's start removes such a folder once it can prove that run
+is gone: its own process and every process of it the run knew have ended (by pid and command line) and, on Linux, no
+process carries its mark. A run killed outright writes no note, and its folder stays for you to remove. A kept folder holds the timeline, the recorder's wire record, the translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
 header, field or environment entry named as one, a `Bearer` or `Basic` value, a token in a URL); the bytes between the
 translator and the agent pass unchanged.
 
@@ -1731,9 +1739,16 @@ with the command the check data's `forget` names (for agy, `agy conversations cl
 the run's `session/new`), and agy removes the conversation's file, its annotations and its index rows together; agy
 itself keeps the conversation's `brain/<id>` folder and its cached metadata. The delete is asked once per run, however
 many stop signals arrive, and has an end the check controls: it is ended after `times.forgetMs`, and a process it
-leaves holding its output never holds the run. A first stop signal lets the run end in order and write its record; a
-second ends it at once, ending the delete, and the record says the conversation may still be there. A kept run asks nothing, so its conversation stays, and so does a run a process of which
-outlived its end, since agy may still be writing that conversation. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
+leaves holding its output never holds the run. The delete is started with the translator's environment: seatd's
+variables (a seat's identity and token among them) and the calling session's are not passed to it, so a check run
+from inside a seat hands the agent none of that seat's. A first stop signal lets the run end in order and write its
+record; a second ends it at once, ending the delete, and the record says the conversation may still be there. Either
+way the run gives its lock back and exits 130; the run takes its stop signals before its lock, so a signal at any
+moment the lock is held ends it this way. A kept run asks nothing, so its conversation stays, and so does a run a
+process of which outlived its end, since agy may still be writing that conversation. A run whose end fails part way
+still writes its record, saying the conversation was not deleted and why. A run that ends before agy named the
+conversation it may have opened records one with no id, not deleted; it can be found in agy's list by its first
+prompt. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
 that conversation and say whether agy deleted it, and why not; when the delete fails, agy's words go to the run's
 stderr. Every
 prompt's first line begins `Seatd check`, so the conversation is recognizable in agy's list. To remove one yourself:
@@ -1786,7 +1801,8 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
   file changed since its latest check and no run was started for that file yet. A root with no record is left to
   the person or the install, so a session never starts the first check. Its output is appended to
   `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
-  the first's. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's
+  the first's. Each file is created readable and writable by its owner alone (0600) whatever the umask, so the next
+  start can open it. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's
   `doctor` line names that file (such as a conversation agy could not delete); a later run of the check clears it.
 
 | Exit | Meaning |
@@ -1795,6 +1811,7 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
 | 1 | A question failed or went unanswered |
 | 2 | Bad invocation or no root |
 | 3 | The agent could not be run, another run holds the lock, or a process outlived the run |
+| 130 | A stop signal ended the run; its record was written and its lock given back, and no further check is run |
 
 ## Maintenance
 
@@ -1804,7 +1821,7 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
 seatd doctor
 ```
 
-Runs seven checks in order, then, for an installed `seatd`, the agent lines below, and lists all failures:
+Runs eight checks in order, then, for an installed `seatd`, the agent lines below, and lists all failures:
 
 | Check | What it verifies |
 |---|---|
@@ -1815,6 +1832,7 @@ Runs seven checks in order, then, for an installed `seatd`, the agent lines belo
 | `profiles` | Harness profiles: a verdict, the profile count, and any warnings or model switches — from the daemon's own `harnessProfilesCheck` when available; otherwise, when the root is known, a local check of the built-in names, `SEATD_HARNESS_PROFILES` and `<root>/harness-profiles.json`, labeled as not the daemon's verdict. |
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
+| `build` | The daemon is this seatd's build, as its `builds` verb names it. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). The holder's build is said on the same line and never warned of: it keeps its build across daemon upgrades by design, and the daemon refuses a holder of another holder protocol at its welcome, so the holder it names always serves it. Builds run from source are not compared, and a daemon that lists `builds` but could not be asked is skipped with the reason, never taken for an older one. Commits are compared whole and shown by their first seven characters. |
 | `agent-check`, `pipe-builds` | Only for an installed `seatd` with `seatd-pipe` beside it: what that pipe's [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
@@ -1832,7 +1850,7 @@ same release. `doctor` does not reload profiles or start a test program; it asks
 reads records and runs no agent.
 
 ```json
-{"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 7 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}
+{"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 8 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null},{"name":"build","status":"skipped","detail":"needs the hello","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}
 ```
 
 Exit 4 if any check fails, otherwise 0.
@@ -1843,17 +1861,22 @@ Exit 4 if any check fails, otherwise 0.
 seatd version
 ```
 
-Human output prints the CLI version and the daemon's protocol version and capability count, or why the daemon was
-unreachable. JSON adds this build's `commit`, `platform`, `arch`, `bun` and the `protocol` it speaks, the
+Human output prints the CLI version and its build, the daemon's protocol version and capability count, or why the
+daemon was unreachable, and the daemon's build, marked when it is not this seatd's, and its holder's, said as kept by
+design when it differs. JSON adds this build's `commit`, its `build` (a build as the `builds` verb names one, see
+[agent-integration.md](agent-integration.md#handshake)), `platform`, `arch`, `bun` and the `protocol` it speaks, the
 `capabilities` this build's daemon advertises, the database `schema` its daemon opens (the `seatd.db` schema it
 migrates to; it refuses a database at a higher one), whether the `screenLibrary` beside this build loads here
 (`{"loads":true,"path":"..."}` or `{"loads":false,"reason":"..."}`), and the running daemon's capability names; an
 unreachable daemon is
-`{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.version` is `null`, because the daemon's hello carries
-no version. Always exit 0.
+`{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.build` and `daemon.holderBuild` are the builds its
+`builds` verb names, `null` where it names none; `daemon.version` is the version its build names, `null` for a daemon run from
+source or one older than build identities. `seat`, `seatd-daemon`, `seatd-holder`, `seatd-pipe`, `seatd-web`,
+`seatd-attach` and `seatd-send` also answer `--version` with their version on the first line and their build on the second; `seatd`
+itself has no `--version` and answers `seatd version`. Always exit 0.
 
 ```json
-{"ok":true,"command":"version","result":{"version":"...","commit":"...","platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":21,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":null,"protocol":1}}}
+{"ok":true,"command":"version","result":{"version":"...","commit":"...","build":{"kind":"built","version":"...","commit":"...","dirty":false,"bun":"...","id":"..."},"platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":21,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":"...","protocol":1,"build":{"kind":"built","...":"..."},"holderBuild":{"kind":"built","...":"..."}}}}
 ```
 
 **Checking compatibility from another program.** A program that runs seatd (Splice, a script, a service manager)

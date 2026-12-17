@@ -79,11 +79,13 @@ test("what an earlier save of the same original left half done goes when a save 
     mkdirSync(dir, { recursive: true });
     const stale = [
       `.conv.trajectory_metadata_blob.${crypto.randomUUID()}`,
-      `.conv.trajectory_metadata_blob.${crypto.randomUUID()}`,
+      `.conv.trajectory_metadata_blob.${crypto.randomUUID()}.tmp`,
     ];
     const others = [
       `.other.trajectory_metadata_blob.${crypto.randomUUID()}`,
+      `.other.trajectory_metadata_blob.${crypto.randomUUID()}.tmp`,
       ".conv.trajectory_metadata_blob.not-a-save",
+      ".conv.trajectory_metadata_blob.not-a-save.tmp",
       "conv.trajectory_metadata_blob.notes",
     ];
     for (const name of [...stale, ...others]) {

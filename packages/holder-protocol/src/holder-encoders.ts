@@ -1,3 +1,4 @@
+import { buildIdentityWire } from "@seatd/protocol/build-identity";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { Result } from "@seatd/protocol/protocol-result";
 import { encodeRawFrame, type FrameTooLarge } from "./holder-frames.ts";
@@ -23,6 +24,7 @@ import type {
   TerminalRef,
   WaitObservedFields,
   WelcomeFields,
+  WelcomeHeard,
 } from "./holder-messages.types.ts";
 import { HOLDER_FRAME_KIND, MAX_TERMINAL_ID, TERMINAL_ID_BYTES } from "./holder-protocol.ts";
 
@@ -52,6 +54,22 @@ function bytesFrame(kind: number, fields: BytesFields): EncodedFrame {
 
 function exitJson(exit: HolderExit): JsonObject {
   return { code: exit.code ?? null, signal: exit.signal ?? null };
+}
+
+/** A `welcome` as it was heard, with no build when the holder that sent it named none, as an older one does. */
+function welcomeFrameOf(fields: WelcomeHeard): EncodedFrame {
+  const { protocol, capabilities, holder, replayBytes, build } = fields;
+  const { pid, instance, startedAt } = holder;
+  const payload: Record<string, JsonValue> = {
+    protocol,
+    capabilities,
+    holder: { pid, instance, startedAt },
+    replayBytes,
+  };
+  if (build !== undefined) {
+    payload.build = buildIdentityWire(build);
+  }
+  return jsonFrame(HOLDER_FRAME_KIND.welcome, payload);
 }
 
 /** One encoded frame, or `oversized` when it would pass 4 MiB. */
@@ -94,15 +112,9 @@ export function encodeDetach(): EncodedFrame {
   return jsonFrame(HOLDER_FRAME_KIND.detach, NO_FIELDS);
 }
 
+/** The holder's `welcome`, which always names its build. */
 export function encodeWelcome(fields: WelcomeFields): EncodedFrame {
-  const { protocol, capabilities, holder, replayBytes } = fields;
-  const { pid, instance, startedAt } = holder;
-  return jsonFrame(HOLDER_FRAME_KIND.welcome, {
-    protocol,
-    capabilities,
-    holder: { pid, instance, startedAt },
-    replayBytes,
-  });
+  return welcomeFrameOf(fields);
 }
 
 export function encodeRefused(fields: RefusedFields): EncodedFrame {
@@ -214,7 +226,7 @@ export function encodeControllerMessage(message: ControllerMessage): EncodedFram
 export function encodeHolderMessage(message: HolderMessage): EncodedFrame {
   switch (message.kind) {
     case "welcome":
-      return encodeWelcome(message);
+      return welcomeFrameOf(message);
     case "refused":
       return encodeRefused(message);
     case "superseded":

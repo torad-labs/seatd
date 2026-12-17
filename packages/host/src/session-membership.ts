@@ -21,8 +21,6 @@ import { leaderPlacement, memberPlacement, ownTerminalOf } from "./session-evide
 /** What session membership reads the host through. */
 interface SessionDeps {
   readonly facts: ProcessFacts;
-  /** The clock budgets are given on, in ms; the wall clock unless given. */
-  now?(): number;
 }
 
 /** One pass over the user's processes: where each one whose environment could be read says it was placed. */
@@ -38,10 +36,6 @@ interface SweepRequest {
 
 /** What a read of a scope's members found: its processes and the mark of its leader, or that the leader is gone. */
 type Found = Read<Members>;
-
-function clockOf(deps: SessionDeps): () => number {
-  return deps.now ?? Date.now;
-}
 
 /**
  * The leader, when the containment may hold it: alive, and placed here or where its environment cannot be read (a
@@ -79,11 +73,7 @@ function treeOf(
   deps: SessionDeps,
   request: { readonly id: string; readonly root: number; readonly budget: MemberBudget },
 ): Read<readonly number[]> {
-  const { budget } = request;
-  return walkTree(request.root, {
-    visit: visitOf(deps.facts, request.id),
-    budget: { processes: budget.processes, until: budget.until, now: clockOf(deps) },
-  });
+  return walkTree(request.root, { visit: visitOf(deps.facts, request.id), budget: request.budget });
 }
 
 /** Whether a process on the seat's terminal is not another scope's. */
@@ -94,6 +84,40 @@ function isOurs(facts: ProcessFacts, request: { readonly id: string; readonly pi
     placement.value.scope !== undefined &&
     placement.value.scope !== request.id
   );
+}
+
+/**
+ * The processes on the seat's own terminal that are not another scope's, none when it has none. Unreadable, before any
+ * of them is read, when the tree and the terminal together hold more processes than the budget.
+ */
+function matesOf(
+  facts: ProcessFacts,
+  request: {
+    readonly containment: ContainmentKey;
+    readonly leader: ProcessFact;
+    readonly tree: readonly number[];
+    readonly budget: MemberBudget;
+  },
+): Read<readonly number[]> {
+  const { containment, tree, budget } = request;
+  const terminal = ownTerminalOf(facts, request.leader);
+  if (terminal === 0) {
+    return { kind: "known", value: [] };
+  }
+  const onTerminal = facts.onTerminal(terminal);
+  if (onTerminal.kind !== "known") {
+    return onTerminal;
+  }
+  if (new Set([...tree, ...onTerminal.value]).size > budget.processes) {
+    return {
+      kind: "unreadable",
+      reason: `${containment.id}'s tree and terminal hold more than its budget can read`,
+    };
+  }
+  return {
+    kind: "known",
+    value: onTerminal.value.filter((pid) => isOurs(facts, { id: containment.id, pid })),
+  };
 }
 
 /** The leader, every process on its own terminal and every descendant, less any that carries another scope's id. */
@@ -107,24 +131,15 @@ function membersOf(
   if (root.kind !== "known") {
     return root;
   }
-  const walkBudget = { processes: budget.processes, until: budget.until, now: clockOf(deps) };
-  const tree = walkTree(containment.leader, { visit: visitOf(facts, containment.id), budget: walkBudget });
+  const tree = walkTree(containment.leader, { visit: visitOf(facts, containment.id), budget });
   if (tree.kind !== "known") {
     return tree;
   }
-  const terminal = ownTerminalOf(facts, root.value);
-  let mates: readonly number[] = [];
-  if (terminal !== 0) {
-    const onTerminal = facts.onTerminal(terminal);
-    if (onTerminal.kind !== "known") {
-      return onTerminal;
-    }
-    mates = onTerminal.value.filter((pid) => isOurs(facts, { id: containment.id, pid }));
+  const mates = matesOf(facts, { containment, leader: root.value, tree: tree.value, budget });
+  if (mates.kind !== "known") {
+    return mates;
   }
-  const pids = [...new Set([...tree.value, ...mates])].sort((left, right) => left - right);
-  if (pids.length > budget.processes || walkBudget.now() > budget.until) {
-    return { kind: "unreadable", reason: `${containment.id} holds more than its budget can read` };
-  }
+  const pids = [...new Set([...tree.value, ...mates.value])].sort((left, right) => left - right);
   return { kind: "known", value: { mark: `${root.value.pid}:${root.value.start}`, pids } };
 }
 

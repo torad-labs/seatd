@@ -1,3 +1,5 @@
+import { isVersionAsked, ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
+import manifest from "../package.json" with { type: "json" };
 import page from "./browser/terminal.html";
 import { requestWebLink, revokeWebAccess } from "./control/web-control-client.adapter.ts";
 import { startGateway } from "./server/gateway.adapter.ts";
@@ -47,6 +49,10 @@ async function startWeb(args: readonly string[]): Promise<void> {
 }
 
 async function runWebEntry(args: readonly string[]): Promise<void> {
+  if (isVersionAsked(args)) {
+    await Bun.stdout.write(versionText(ownBuildIdentity(Bun.version), manifest.version));
+    return;
+  }
   try {
     await startWeb(args);
   } catch (error) {

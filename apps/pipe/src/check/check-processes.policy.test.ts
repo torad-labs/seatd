@@ -5,13 +5,15 @@ import {
   processRowsOf,
   runAgentsOf,
   stillRunning,
+  treeOf,
 } from "./check-processes.policy.ts";
 
 /*
  * A check ends every process it started, and only those. This protects that everything under the translator is
  * found at any depth, the agent's commands included, that a pid the system has since given to another program
- * is never taken for one of the check's own, and that a process of the agent's program its recorder did not start,
- * such as a server the agent started for itself that other sessions share, is never taken for the run's agent.
+ * is never taken for one of the check's own, nor what runs under the translator's pid once another program has it,
+ * and that a process of the agent's program its recorder did not start, such as a server the agent started for
+ * itself that other sessions share, is never taken for the run's agent.
  */
 
 const TRANSLATOR_PID = 100;
@@ -65,4 +67,25 @@ test("the run's agent is the agent process its recorder started; one the agent s
   });
 
   expect(agents.map((row) => row.args)).toEqual(["/opt/agy/agy acp"]);
+});
+
+test("what runs under the translator's pid is the run's only while that pid is still the translator, same parent", () => {
+  const translator: ProcessRow = {
+    pid: TRANSLATOR_PID,
+    ppid: 1,
+    args: "seatd-pipe --acp --output-format stream-json",
+  };
+  const reused = processRowsOf(
+    ["  100     1 /usr/bin/python3 server.py", "  104   100 /usr/bin/python3 worker.py"].join("\n"),
+  );
+
+  const rows = processRowsOf(TABLE);
+
+  expect(treeOf(rows, translator)).toEqual([translator, ...descendantsOf(rows, TRANSLATOR_PID)]);
+  const anotherCheck = processRowsOf(
+    ["  100   900 seatd-pipe --acp --output-format stream-json", "  101   100 agy acp"].join("\n"),
+  );
+
+  expect(treeOf(reused, translator)).toEqual([]);
+  expect(treeOf(anotherCheck, translator)).toEqual([]);
 });
