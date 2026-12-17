@@ -116,6 +116,41 @@ describe("the handshake", () => {
   });
 });
 
+describe("the daemon's builds", () => {
+  test("the hello keeps its four fields and lists builds, and the builds verb names the daemon's and its holder's", async () => {
+    const daemon = {
+      kind: "built",
+      version: "0.2.0",
+      commit: "a054e54",
+      dirty: false,
+      bun: "1.4.5",
+      id: "d",
+    } as const;
+    const world = await startedWorld({ builds: { daemon, holder: null } });
+    const peer = await hostPeer(world);
+    const hello = okResult(onlyResponse(peer.messages()));
+    expect(Object.keys(hello)).toEqual(["authenticated", "protocolVersion", "capabilities", "writeEnc"]);
+    expect(arrayOf(hello.capabilities ?? [])).toContain("builds");
+
+    peer.verb("builds");
+    await untilUnread(peer, 1);
+    // A holder that named no build is an older one: said as null, not left out.
+    expect(okResult(onlyResponse(peer.messages()))).toEqual({ daemon, holder: null });
+    await world.server.close();
+  });
+
+  test("a daemon with no holder names no holder's build", async () => {
+    const world = await startedWorld();
+    const peer = await hostPeer(world);
+    peer.messages();
+
+    peer.verb("builds");
+    await untilUnread(peer, 1);
+    expect(okResult(onlyResponse(peer.messages()))).toEqual({ daemon: { kind: "source", bun: "1.4.5" } });
+    await world.server.close();
+  });
+});
+
 describe("closing the server", () => {
   test("close destroys the open connections and stops accepting", async () => {
     const world = await startedWorld();

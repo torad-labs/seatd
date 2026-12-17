@@ -13,7 +13,7 @@
  * | Number | Kind           | From       | Payload                                                                  |
  * |-------:|----------------|------------|--------------------------------------------------------------------------|
  * |      1 | `hello`        | controller | `{ protocol: 1, token, capabilities }`                                   |
- * |      2 | `welcome`      | holder     | `{ protocol: 1, capabilities, holder: { pid, instance, startedAt }, replayBytes }` |
+ * |      2 | `welcome`      | holder     | `{ protocol: 1, capabilities, holder: { pid, instance, startedAt }, replayBytes, build }` |
  * |      3 | `refused`      | holder     | `{ reason }`                                                             |
  * |      4 | `superseded`   | holder     | `{}`                                                                     |
  * |      5 | `terminal`     | holder     | `{ id, pid, cols, rows, tag, spawnedAt, offset, exit?, replay: { cols, rows, isTruncated } }` |
@@ -40,6 +40,9 @@
  *
  * Kind 26, `outputGap` (holder to controller, output-gap-v1): `{ id }` precedes the remaining output
  * or exit when this controller missed bytes from that terminal. Only a new hand-over restores continuity.
+ *
+ * `build` in `welcome` is the holder's build identity (`@seatd/protocol/build-identity`), which a holder built before
+ * it leaves out: a controller reads its absence as an older build, never as a refusal.
  *
  * Kind 0 is never a frame. `exit` in a `terminal` frame is `{ code, signal }` as in `exited`, and is left out while
  * the process runs.

@@ -1,3 +1,4 @@
+import { type BuildIdentity, ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import { ROOT_VARIABLE } from "@seatd/protocol/root-folder";
 import { SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
@@ -16,6 +17,9 @@ const COMPILED_MODULE_ROOT = "/$bunfs/";
 /** The source tree's apps folder, from this file's folder. */
 const APPS_FROM_HERE = "../../..";
 const STANDALONE_DAEMON_NAME = "seatd-daemon";
+
+/** This daemon's build, which `builds` answers, its `--version` prints and its seat readers are told. */
+const DAEMON_BUILD: BuildIdentity = ownBuildIdentity(Bun.version);
 
 function isMulticallBinary(): boolean {
   return typeof SEATD_MULTICALL === "boolean" && SEATD_MULTICALL;
@@ -85,15 +89,20 @@ function holderLaunch(rootDir: AbsolutePath, managerVariables: readonly string[]
   return { command: launch.command, env: { ...launch.env, [ROOT_VARIABLE.current]: rootDir } };
 }
 
-/** The seat reader: the daemon's own executable with SEAT_READER_FLAG. */
+/**
+ * The seat reader: the daemon's own executable with SEAT_READER_FLAG, told this daemon's build, since an install can
+ * replace that executable while the daemon runs. The holder is not told: its welcome names its build.
+ */
 function seatReaderLaunch(managerVariables: readonly string[]): ChildLaunch {
-  return launchOf({
+  const launch = launchOf({
     executable: undefined,
     multicallSubcommand: "daemon",
     sourceEntry: "feature-daemon/src/main.ts",
     args: [SEAT_READER_FLAG],
     without: managerVariables,
   });
+  const [variable, build] = starterBuildEntry(DAEMON_BUILD);
+  return { command: launch.command, env: { ...launch.env, [variable]: build } };
 }
 
-export { holderLaunch, ownCommandOf, seatReaderLaunch };
+export { DAEMON_BUILD, holderLaunch, ownCommandOf, seatReaderLaunch };
