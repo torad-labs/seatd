@@ -14,6 +14,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { stopRefusedSteer } from "./acp-stop-steers.service.ts";
 import { isNativeEndTurn, omitPrompt } from "./acp-turn-end.service.ts";
 import { recordEnqueued, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -188,6 +189,7 @@ function retireRefusedSteer(
       requeued = { ...requeued, isQueued: false, isReplayed: true };
     }
     requeueInSendOrder(state, requeued);
+    stopRefusedSteer(state, requeued);
     state.kickActions();
   }
   state.deps.log(`seatd-pipe: agy refused a steered prompt (${refused.reason})`);

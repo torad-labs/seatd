@@ -1,0 +1,172 @@
+import {
+  controlLine,
+  createFakeAgy,
+  createLineStream,
+  createSessionHarness,
+  type FakeAgy,
+  findControlReply,
+  type LineStream,
+  ROSTER_RESULT,
+  type SessionHarness,
+} from "./_acp-fake.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { AcpAnswer, AcpSessionDeps, AcpSessionMapping, JsonRecord } from "./acp.types.ts";
+import { stringField } from "./acp-json.policy.ts";
+import { runAcpSession } from "./acp-session.service.ts";
+
+/*
+ * The scene the Stop-during-a-reopen tests share: a session on the real translator whose each start of `agy` gives the
+ * next `agy` of a list, or fails, with only the edges faked, and what Desktop and each `agy` were told.
+ */
+
+type StartAgy = AcpSessionDeps["startAgy"];
+
+const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
+const TURN_END: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
+const CANCELLED: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+/** What a prompt gets when the `agy` holding it is lost: its connection ends before it answers. */
+const LOST: AcpAnswer = { kind: "ended" };
+
+interface Outcome {
+  readonly uuid: string | undefined;
+  readonly isError: unknown;
+  readonly stopReason: string | undefined;
+}
+
+function resultsOf(emitted: readonly JsonRecord[]): readonly Outcome[] {
+  return emitted
+    .filter((line) => line.type === "result")
+    .map((line) => ({
+      uuid: stringField(line, "user_message_uuid"),
+      isError: line.is_error,
+      stopReason: stringField(line, "stop_reason"),
+    }));
+}
+
+function stopped(uuid: string): Outcome {
+  return { uuid, isError: false, stopReason: "cancelled" };
+}
+
+function done(uuid: string): Outcome {
+  return { uuid, isError: false, stopReason: "end_turn" };
+}
+
+/** The words of each prompt `agy` was given. */
+function promptsOf(agy: FakeAgy): readonly string[] {
+  return agy.calls
+    .filter((call) => call.method === "session/prompt")
+    .map((call) => JSON.stringify(call.params.prompt));
+}
+
+function methodsOf(agy: FakeAgy): readonly string[] {
+  return agy.calls.map((call) => call.method);
+}
+
+/**
+ * An `agy` that opens once `opens` lets it, answering the open with `opened`, and answers each prompt with what
+ * `answer` gives for it, by its number from 1.
+ */
+function scriptedAgy(
+  answer: (prompt: number) => Promise<AcpAnswer> | AcpAnswer,
+  options: { readonly opens?: Promise<void>; readonly opened?: JsonRecord } = {},
+): FakeAgy {
+  let prompts = 0;
+  return createFakeAgy(async (method) => {
+    if (method === "session/new" || method === "session/resume") {
+      await options.opens;
+      return { kind: "result", result: options.opened ?? ROSTER_RESULT };
+    }
+    if (method === "session/prompt") {
+      prompts += 1;
+      return await answer(prompts);
+    }
+    return { kind: "result", result: {} };
+  });
+}
+
+/** One start of `agy`: the `agy` it gives, or a start that fails once `fails` lets it. */
+type Start = FakeAgy | { readonly fails: Promise<void> };
+
+interface ReopenScene {
+  readonly harness: SessionHarness;
+  readonly stdin: LineStream;
+  readonly running: Promise<void>;
+  /** Whether the session has started `agy` more than once. */
+  hasStartedAgain(): boolean;
+  /** Settles once the session starts `agy` for the second time. */
+  readonly reopening: Promise<void>;
+  /** Desktop's Stop, read and answered. */
+  pressStop(): Promise<void>;
+}
+
+/**
+ * A session whose starts of `agy` give `starts` in order, `first` sent at once. The first start is the harness's own,
+ * so its `agy` connects the session's relayed servers as any does.
+ */
+function startReopenScene(
+  starts: readonly [FakeAgy, ...Start[]],
+  options: {
+    readonly first: JsonRecord;
+    readonly argv?: readonly string[];
+    readonly existingTranscript?: string;
+    readonly initialMappings?: ReadonlyMap<string, AcpSessionMapping>;
+    /** Whether the session steers a message sent during a turn into it (`canSteerTurns`). */
+    readonly canSteer?: boolean;
+  },
+): ReopenScene {
+  const [opener] = starts;
+  const harness = createSessionHarness({
+    argv: options.argv ?? [MODEL_ARG],
+    agy: opener,
+    ...(options.existingTranscript !== undefined && { existingTranscript: options.existingTranscript }),
+    ...(options.initialMappings !== undefined && { initialMappings: options.initialMappings }),
+  });
+  const reopening = Promise.withResolvers<void>();
+  let count = 0;
+  const deps: AcpSessionDeps = {
+    ...harness.deps,
+    canSteerTurns: options.canSteer === true,
+    startAgy: async (...args: Parameters<StartAgy>): ReturnType<StartAgy> => {
+      const start = starts[count];
+      count += 1;
+      if (count === 1) {
+        return await harness.deps.startAgy(...args);
+      }
+      reopening.resolve();
+      if (start === undefined || !("connection" in start)) {
+        await start?.fails;
+        throw new Error("agy could not be started");
+      }
+      return { connection: start.connection, reason: "" };
+    },
+  };
+  const stdin = createLineStream();
+  const running = runAcpSession(deps, stdin.iterable);
+  stdin.push(options.first);
+  const stop = controlLine("stop-1", { subtype: "interrupt" });
+  return {
+    harness,
+    stdin,
+    running,
+    hasStartedAgain: (): boolean => count > 1,
+    reopening: reopening.promise,
+    pressStop: async (): Promise<void> => {
+      stdin.push(stop);
+      await waitUntil(() => findControlReply(harness.emitted, "stop-1") !== undefined, "the Stop answered");
+    },
+  };
+}
+
+export {
+  CANCELLED,
+  done,
+  LOST,
+  MODEL_ARG,
+  methodsOf,
+  promptsOf,
+  resultsOf,
+  scriptedAgy,
+  startReopenScene,
+  stopped,
+  TURN_END,
+};

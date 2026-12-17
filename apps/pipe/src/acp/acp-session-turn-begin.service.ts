@@ -16,7 +16,11 @@ function beginPromptTurn(
 ): void {
   state.isTurnRunning = true;
   state.hasTurnDrawnOutput = false;
-  state.promptStop = { uuid: prompt.uuid, isStopped: false };
+  // The same message given again to an `agy` opened in place of a lost one is the same turn, its steers kept.
+  if (state.promptStop?.uuid !== prompt.uuid) {
+    const steersFrom = state.steer.steerCount;
+    state.promptStop = { uuid: prompt.uuid, isStopped: false, steersFrom, steersUntil: undefined };
+  }
   writeTurnSessionState(state, live, "running");
   live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
   if (compactsBeforeAnswering(state)) {

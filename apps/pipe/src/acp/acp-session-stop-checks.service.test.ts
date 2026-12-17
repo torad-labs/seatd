@@ -148,3 +148,32 @@ test("a turn a Stop reached while agy still held its prompt ends as agy answered
   ];
   expect(brokenBy(trace)).toEqual([]);
 });
+
+test("a steer agy refused in a turn a Stop ended, before the Stop or after it, is owed one stopped answer of its own", () => {
+  const steeredThenStopped = (isRefusedAfterStop: boolean): Trace => {
+    const refused: TraceEvent = { kind: "prompt_end", prompt: 2, ending: "refused" };
+    const stopping = stop("d-3");
+    let middle: readonly TraceEvent[] = [refused, ...stopping];
+    if (isRefusedAfterStop) {
+      middle = [...stopping, refused];
+    }
+    return [
+      USER_1,
+      USER_2,
+      { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+      { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+      ...middle,
+      { kind: "prompt_end", prompt: 1, ending: "done" },
+      result("user-1"),
+    ];
+  };
+  const answered = [false, true].map((isAfter) =>
+    brokenBy([...steeredThenStopped(isAfter), stoppedResult("user-2"), SETTLED]),
+  );
+  const unanswered = brokenBy([...steeredThenStopped(false), SETTLED]);
+  expect(answered).toEqual([[], []]);
+  expect(unanswered).toEqual([
+    LOST_AS_SUCCESS,
+    "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
+  ]);
+});

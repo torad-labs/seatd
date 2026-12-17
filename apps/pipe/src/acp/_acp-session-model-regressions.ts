@@ -119,6 +119,10 @@ const REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON_NAME, effort: undefined },
   },
   {
+    name: "a steer agy refused after the person stopped the turn it was steered into is answered as stopped, never run",
+    ops: [{ kind: "user" }, { kind: "user" }, STOP, { kind: "finish", end: "failed" }],
+  },
+  {
     name: "#104: a model sent while agy opens, which the agy that opens refuses, and the settings read after it",
     ops: [...RECONNECT_OPENING, TO_XENON, { kind: "deliver" }, { kind: "get_settings" }],
   },

@@ -136,6 +136,25 @@ async function reportUnavailableTurn(
   }
 }
 
+/**
+ * Opens `agy` again for the turn's prompt. An open that fails after the person stopped the turn gives no `agy`, and the
+ * turn ends as stopped (`stoppedAnswerOf`); without a Stop the failure is the turn's, as before.
+ */
+async function reopenUnlessStopped(
+  state: AcpSessionState,
+  entry: QueuedUserAction,
+): Promise<LiveSession | undefined> {
+  try {
+    return await state.ensureLive(state.lastParsedMcp);
+  } catch (error: unknown) {
+    if (!isPromptStopped(state, entry.uuid)) {
+      throw error;
+    }
+    state.deps.log(`seatd-pipe: agy could not be opened again for a stopped turn: ${describeError(error)}`);
+    return undefined;
+  }
+}
+
 async function reviveAndResendPrompt(
   state: AcpSessionState,
   deadLive: LiveSession,
@@ -157,15 +176,10 @@ async function reviveAndResendPrompt(
   state.isTurnRunning = false;
   dropPendingPermissions(state);
   detachDeadAcpSession(state, deadLive.connection);
-  const revived = await state.ensureLive(state.lastParsedMcp);
+  const revived = await reopenUnlessStopped(state, options.entry);
   restorePromptContext(state, options.saved);
   if (revived === undefined || state.isClosed) {
     return undefined;
-  }
-  // The open is not undone by a Stop that came while it ran: the `agy` it gave stays, idle, for the next message.
-  const stopped = { live: revived, answered: options.answered, answer: CANCELLED_ANSWER };
-  if (isPromptStopped(state, options.entry.uuid)) {
-    return stopped;
   }
   if (options.pending !== undefined) {
     options.pending.onTaken = (): void => recordInboxOutcome(revived, options.entry.uuid, "inbox_entered");
@@ -177,9 +191,11 @@ async function reviveAndResendPrompt(
       return undefined;
     }
   }
-  // In the same tick as the prompt: a Stop is either this turn's before `agy` has the prompt, or the new `agy`'s.
+  // In the same tick as the prompt: a Stop is either this turn's before `agy` has the prompt, or the new `agy`'s. One
+  // that came while `agy` opened is seen here too; the open is not undone, and that `agy` stays, idle, for the next
+  // message.
   if (isPromptStopped(state, options.entry.uuid)) {
-    return stopped;
+    return { live: revived, answered: options.answered, answer: CANCELLED_ANSWER };
   }
   const answered = sendUserPrompt(state, revived, options.entry);
   options.beginTurn(revived, { answered, uuid: options.entry.uuid });

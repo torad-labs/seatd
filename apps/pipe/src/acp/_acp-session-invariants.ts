@@ -23,6 +23,7 @@ const INVARIANTS = [
   "a message a Stop reached before agy was given it never reaches agy",
   "a message a Stop reached while agy was idle gets one result saying it was stopped",
   "a Stop during a turn ends it: its message is not given to agy again, and its result says stopped if agy was lost",
+  "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
   "a message reaches agy again only after agy refused or lost it",
   "messages first reach agy in the order Desktop sent them",
   "each Desktop turn ends with one result, naming the message that opened it",

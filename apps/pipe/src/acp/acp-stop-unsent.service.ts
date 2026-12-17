@@ -121,4 +121,4 @@ function sendNowBarrierOf(state: AcpSessionState): number {
   );
 }
 
-export { forgetStop, isAnsweredAsStopped, sendNowBarrierOf, stopUnsentMessages };
+export { forgetStop, isAnsweredAsStopped, isPersonsMessage, sendNowBarrierOf, stopUnsentMessages };
