@@ -1,3 +1,4 @@
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import { openStorage } from "#composition/daemon-storage.ts";
 import { createUserManagerMemory } from "#features/daemon/user-manager.memory.ts";
 import type { EpisodeRepository, OpenEpisode, TerminalStamp } from "#features/seats/episode.repository.ts";
@@ -99,12 +100,14 @@ export function memoryHolderRig(cleanups: Cleanups): MemoryHolderRig {
   };
 }
 
-export function memoryHolder(): TerminalHolderMemory {
+/** A memory holder whose welcome names `build`, or none, as a holder older than build identities. */
+export function memoryHolder(build?: BuildIdentity): TerminalHolderMemory {
   return createTerminalHolderMemory({
     firstPid: 960_000,
     holderPid: 4100,
     replayBytes: 1_048_576,
     now: () => Date.now(),
+    build,
   });
 }
 

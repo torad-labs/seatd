@@ -28,8 +28,8 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
  * Decisions, and Desktop's answer to each:
  * - `next`: it becomes the next message Codex is given, and nothing runs to be stopped: `applied`;
  * - `next-stop-running`: it becomes next, and the running turn is stopped for it (`turn/interrupt`), at once once Codex
- *   has named the turn, else as soon as it does: `applied`;
- * - `next-stop-when-started`: it becomes next, and the message being given to Codex is stopped as soon as Codex names
+ *   has said `turn/started` for the turn, else as soon as it does (`codex-interrupt.service.ts`): `applied`;
+ * - `next-stop-when-started`: it becomes next, and the message being given to Codex is stopped as soon as Codex starts
  *   its own turn, never its silent handoff, so that message ends cancelled and stays in Codex's thread: `applied`.
  *   Until the stop is sent it stays owed by the message sent now, and withdrawing that message takes it back
  *   (`codex-stop.policy.ts`);

@@ -4,6 +4,8 @@ import {
   namedTurnIdOf,
   type RunningTurn,
   runningTurn,
+  type StartedTurn,
+  startedTurnOf,
   type TurnOutcome,
 } from "./codex-running-turn.policy.ts";
 
@@ -13,10 +15,18 @@ import {
  * turn's id: a completion that comes then is kept by the id it names, and ends the turn only if `turn/start` then names
  * that id; any other is dropped. A completion naming no turn, or another turn, ends nothing. Codex's `error` notice for
  * a turn is kept with that turn's outcome; whether it is why the turn ended is `codex-turn-outcomes.policy.ts`'s to say.
+ *
+ * A named turn is started once Codex says `turn/started` for it, which it sends after `turn/start`'s answer (130-260 ms
+ * later on a thread's first turn with codex-cli 0.170.0): only then does Codex take `turn/interrupt` for it. A
+ * `turn/started` that comes before the answer is kept by the id it names, as an early completion is.
  */
 
+function noReports(): NonNullable<CodexLineState["turnReports"]> {
+  return { early: new Map(), started: new Set(), errors: new Map(), stopsRefused: new Map() };
+}
+
 function reportsOf(state: CodexLineState): NonNullable<CodexLineState["turnReports"]> {
-  state.turnReports ??= { early: new Map(), errors: new Map() };
+  state.turnReports ??= noReports();
   return state.turnReports;
 }
 
@@ -26,24 +36,53 @@ function endActiveTurn(state: CodexLineState, outcome: TurnOutcome): void {
   }
   state.activeTurnDone = undefined;
   state.activeTurnId = undefined;
+  state.activeTurnStarted = undefined;
   state.isInterruptAsked = false;
 }
 
 function withNoticedReason(state: CodexLineState, turnId: string, outcome: TurnOutcome): TurnOutcome {
-  return { ...outcome, noticed: reportsOf(state).errors.get(turnId) };
+  const { errors, stopsRefused } = reportsOf(state);
+  return { ...outcome, noticed: errors.get(turnId), stopRefused: stopsRefused.get(turnId) };
 }
 
 /** A turn is about to be started: it is the running turn, and nothing Codex said of earlier turns carries over to it. */
 function beginTurn(state: CodexLineState): RunningTurn {
   const turn = runningTurn();
   state.activeTurnDone = turn;
-  state.turnReports = { early: new Map(), errors: new Map() };
+  state.turnReports = noReports();
   return turn;
 }
 
 /** Codex's `error` notice for `turnId`, after which it will not retry: kept with that turn's outcome. */
 function noteTurnError(state: CodexLineState, turnId: string, message: string): void {
   reportsOf(state).errors.set(turnId, message);
+}
+
+/**
+ * Codex refused to stop `turn`, which it does only for a turn that has already ended: kept with the turn's outcome, it
+ * is the turn's reason only if Codex's own end for it does not say it completed (`codex-turn-outcomes.policy.ts`).
+ */
+function noteStopRefused(state: CodexLineState, turn: StartedTurn, why: string): void {
+  if (state.activeTurnStarted?.id === turn.id) {
+    reportsOf(state).stopsRefused.set(turn.id, why);
+  }
+}
+
+/**
+ * Codex said `turn/started` for `turnId`: the running turn, when it is that one, is started now; before `turn/start` is
+ * answered it is kept until the answer names it. Any other turn's start changes nothing.
+ */
+function markTurnStarted(state: CodexLineState, turnId: string): void {
+  if (state.activeTurnDone === undefined) {
+    return;
+  }
+  if (state.activeTurnId === undefined) {
+    reportsOf(state).started.add(turnId);
+    return;
+  }
+  if (turnId === state.activeTurnId.value) {
+    state.activeTurnStarted = startedTurnOf(state.activeTurnId);
+  }
 }
 
 /** A completion Codex sent for the turn it names `turnId`. */
@@ -65,14 +104,19 @@ function completeNamedTurn(state: CodexLineState, turnId: string, outcome: TurnO
  * ends it now. An answer naming no turn leaves a turn no completion could ever end, so it ends at once as failed.
  */
 function nameStartedTurn(state: CodexLineState, turnId: string | undefined): void {
-  const { early } = reportsOf(state);
+  const { early, started } = reportsOf(state);
   const completed = early.get(turnId ?? "");
+  const isStarted = started.has(turnId ?? "");
   early.clear();
+  started.clear();
   if (turnId === undefined) {
     endActiveTurn(state, { status: "failed", error: "codex started the turn without naming it" });
     return;
   }
   state.activeTurnId = namedTurnIdOf(turnId);
+  if (isStarted) {
+    state.activeTurnStarted = startedTurnOf(state.activeTurnId);
+  }
   if (completed !== undefined) {
     endActiveTurn(state, withNoticedReason(state, turnId, completed));
   }
@@ -83,4 +127,12 @@ function endTurnAsLost(state: CodexLineState, reason: string): void {
   endActiveTurn(state, { status: "failed", error: reason });
 }
 
-export { beginTurn, completeNamedTurn, endTurnAsLost, nameStartedTurn, noteTurnError };
+export {
+  beginTurn,
+  completeNamedTurn,
+  endTurnAsLost,
+  markTurnStarted,
+  nameStartedTurn,
+  noteStopRefused,
+  noteTurnError,
+};

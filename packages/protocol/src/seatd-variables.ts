@@ -105,15 +105,17 @@ const SEATD_VARIABLE = {
 
   // The build and the release checks.
   releaseCommit: { current: "SEATD_RELEASE_COMMIT", former: [] },
+  // Set by a program on the programs it starts: its own build, so a started program can say it is another build.
+  starterBuild: { current: "SEATD_STARTER_BUILD", former: [] },
   pipeUnderTest: { current: "SEATD_PIPE_UNDER_TEST", former: [] },
 } as const;
 
 /**
  * The constants the build defines into a program in seatd's namespace (`bun build --define`), which the program
- * declares as globals and never reads from its environment: the commit `seatd version` reports, and whether the
- * program is the one multicall binary.
+ * declares as globals and never reads from its environment: the build identity every program reports
+ * (`build-identity.ts`), and whether the program is the one multicall binary.
  */
-const SEATD_BUILD_DEFINE = { commit: "SEATD_BUILD_COMMIT", multicall: "SEATD_MULTICALL" } as const;
+const SEATD_BUILD_DEFINE = { identity: "SEATD_BUILD", multicall: "SEATD_MULTICALL" } as const;
 
 /**
  * The prefixes of seatd's own authority and settings: its current namespace, and the former families its settings,

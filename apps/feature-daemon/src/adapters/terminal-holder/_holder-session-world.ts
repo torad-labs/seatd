@@ -110,6 +110,7 @@ const WELCOME: WelcomeFields = {
   holder: { pid: 100, instance: "i1", startedAt: 1 },
   capabilities: [EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY],
   replayBytes: 1024,
+  build: { kind: "source", bun: "1.4.5" },
 };
 
 export { CHECKPOINT_GRID, createFakeSocket, type FakeSocket, liveSession, SPAWN_REQUEST, WELCOME };

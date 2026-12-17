@@ -7,8 +7,8 @@ import type { SendNowPhase } from "./codex-send-now.policy.ts";
  * (`codex-send-now.policy.ts`). Every phase has a row in each table (`namingEvery`).
  *
  * Stop:
- * - `stop-running`: a person's turn runs on Codex, and it is stopped (`turn/interrupt`, sent as soon as Codex names the
- *   turn); it ends cancelled.
+ * - `stop-running`: a person's turn runs on Codex, and it is stopped (`turn/interrupt`, sent once Codex has said
+ *   `turn/started` for the turn, which it takes no stop before: `codex-interrupt.service.ts`); it ends cancelled.
  * - `end-before-turn`: a person's message is being prepared (Codex starting, its silent handoff, the moment before its
  *   turn), and no turn of its own exists to stop. It ends cancelled at once, in the same pass, and its own turn is never
  *   started (`turn/start` is never sent for it), so Codex never begins on a message the person stopped. The handoff is
@@ -22,8 +22,9 @@ import type { SendNowPhase } from "./codex-send-now.policy.ts";
  *
  * A withdrawal:
  * - `drop-owed-stop`: the message being given to Codex owes a stop for the withdrawn message, because Codex has not
- *   named its turn yet (it is prepared, or its `turn/start` is not answered); it no longer does, unless a Stop or
- *   another Send now still asks for it. Once Codex names the turn, the owed stop is sent, and taking it back is too late.
+ *   started its turn yet (it is prepared, or Codex has not said `turn/started`); it no longer does, unless a Stop or
+ *   another Send now still asks for it. Once Codex starts the turn, the owed stop is sent, and taking it back is too
+ *   late.
  * - `nothing-owed`: no stop is owed in this phase, so withdrawing the message changes only the queue.
  */
 

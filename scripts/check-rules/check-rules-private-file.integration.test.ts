@@ -1,6 +1,13 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { TEST_TIMEOUT_MS } from "../test-timeout.ts";
-import { astGrepFindings, dependencyViolations, filesReportedBy } from "./_check-rules-tree.ts";
+import {
+  astGrepFindings,
+  dependencyViolations,
+  expectedLinesOf,
+  filesReportedBy,
+  type SourceLine,
+  sourceOf,
+} from "./_check-rules-tree.ts";
 
 /*
  * A file is written whole in one place, @seatd/host's private-file module. ast-grep holds it at the import, where call
@@ -9,7 +16,8 @@ import { astGrepFindings, dependencyViolations, filesReportedBy } from "./_check
  * one-atomic-replace-open lets only the named files that read, create exclusively or append import openSync;
  * one-atomic-replace-flags refuses a truncating flag in any of them; one-atomic-replace-promises lets only two reading
  * files import promises, and one-atomic-replace-promises-reads holds them to its reads. dependency-cruiser lets
- * node:fs into that one module and lets only an app's host-files adapters reach it.
+ * node:fs into that one module and lets only an app's host-files adapters reach it. Inside the module,
+ * private-file-opens-only-temporaries lets it open a file to write only at a temporary name derived in the call.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -21,6 +29,8 @@ const RULES: readonly string[] = [
   "one-atomic-replace-promises",
   "one-atomic-replace-promises-reads",
 ];
+const OPENS_ONLY_TEMPORARIES = "private-file-opens-only-temporaries";
+const FS_NAMES = "private-file-fs-names";
 const MODULE = "packages/host/src/files/private-file.ts";
 const ADAPTERS = "apps/pipe/src/adapters/host-files";
 
@@ -211,5 +221,61 @@ describe("the private-file module's boundaries", () => {
       [feature, "private-file-for-host-files-only"],
       [composition, "private-file-for-host-files-only"],
     ]);
+  });
+});
+
+describe("private-file-opens-only-temporaries", () => {
+  const lines: readonly SourceLine[] = [
+    { code: 'import { constants, openSync } from "node:fs";' },
+    { code: "openSync(temporaryOf(path, write), CREATE_NEW, write.mode);" },
+    { code: "openSync(folder, OPEN_FOLDER);" },
+    // The module as it made a new file: the target's own name, created and then filled.
+    { code: "descriptor = openSync(path, CREATE_NEW, mode);", reports: 1 },
+    { code: "openSync(temporary, CREATE_NEW, mode);", reports: 1 },
+    { code: "openSync(temporaryOf(path, write), constants.O_WRONLY + constants.O_CREAT, mode);", reports: 1 },
+    { code: 'openSync(path, "w");', reports: 1 },
+    { code: "const openFile = openSync;", reports: 1 },
+    { code: "[[path, CREATE_NEW]].map(([name, flags]) => openSync(name, flags));", reports: 1 },
+  ];
+
+  test("the module opens to write only a temporary named in the call, and opens its folder to sync it", async () => {
+    const findings = await astGrepFindings({ [MODULE]: sourceOf(lines) });
+
+    expect(
+      findings.filter((finding) => finding.ruleId === OPENS_ONLY_TEMPORARIES).map((finding) => finding.line),
+    ).toEqual(expectedLinesOf(lines));
+  });
+
+  test("it holds the module alone: an adapter's exclusive create is one-atomic-replace-open's to judge", async () => {
+    const findings = await astGrepFindings({ [`${ADAPTERS}/peer-files.adapter.ts`]: sourceOf(lines) });
+
+    expect(findings.filter((finding) => finding.ruleId === OPENS_ONLY_TEMPORARIES)).toEqual([]);
+  });
+});
+
+describe("private-file-fs-names", () => {
+  const used =
+    "closeSync, constants, fchmodSync, fsyncSync, linkSync, openSync, renameSync, unlinkSync, writeSync";
+  const lines: readonly SourceLine[] = [
+    { code: `import { ${used} } from "node:fs";` },
+    { code: "renameSync(temporary, path);" },
+    { code: 'import { openSync as openFile } from "node:fs";', reports: 1 },
+    { code: 'import * as fs from "node:fs";', reports: 1 },
+    { code: 'import fs from "node:fs";', reports: 1 },
+    { code: 'import { writeFileSync } from "node:fs";', reports: 1 },
+    { code: 'import { copyFileSync } from "fs";', reports: 1 },
+    { code: 'import { open } from "node:fs/promises";', reports: 1 },
+    { code: 'import { linkSync } from "node:fs/promises";', reports: 1 },
+    { code: 'export { writeFileSync } from "node:fs";', reports: 1 },
+    { code: 'await Bun.write(path, "x");', reports: 1 },
+    { code: 'Bun.file(path).writer().write("x");', reports: 1 },
+  ];
+
+  test("the module imports from node:fs only the names it uses, by their own names, and reaches no Bun API", async () => {
+    const findings = await astGrepFindings({ [MODULE]: sourceOf(lines) });
+
+    expect(findings.filter((finding) => finding.ruleId === FS_NAMES).map((finding) => finding.line)).toEqual(
+      expectedLinesOf(lines),
+    );
   });
 });

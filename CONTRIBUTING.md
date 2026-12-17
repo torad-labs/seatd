@@ -197,6 +197,11 @@ knip, ast-grep, the workspace and package declaration type checks, and the
 native build. The full test suite and tmux parity corpus use the native
 library. The check reports failures together rather than stopping at the first.
 
+`bun run build` runs only on the Bun `.tool-versions` pins: on any other it
+stops before doing anything, names both versions and says how to install the
+pinned one, since a compiled program carries the Bun that compiled it. Every
+bun it starts is the one running it, never another found on `PATH`.
+
 CI (`.github/workflows/ci.yml`) runs the same gates on Linux and macOS,
 with whole-tree Biome on both. Each platform splits the suite across runners.
 Every shard checks its own JUnit report for skipped and todo tests. Both

@@ -1,4 +1,6 @@
+import { isVersionAsked, versionText } from "@seatd/protocol/build-identity";
 import { parseAttachInvocation } from "./cli/args.policy.ts";
+import { CLI_BUILD, CLI_VERSION } from "./cli/cli-version.ts";
 import { createProcessEnvironment } from "./cli/process-environment.adapter.ts";
 import { uncaughtErrorText } from "./cli/terminal-safe.policy.ts";
 import {
@@ -24,6 +26,10 @@ async function runCli(argv: readonly string[]): Promise<AttachExitCode | typeof 
 }
 
 async function runAttachEntry(args: readonly string[]): Promise<never> {
+  if (isVersionAsked(args)) {
+    await Bun.stdout.write(versionText(CLI_BUILD, CLI_VERSION));
+    process.exit(0);
+  }
   try {
     const code = await runCli(["seatd-attach", "seatd-attach", ...args]);
     process.exitCode = code;

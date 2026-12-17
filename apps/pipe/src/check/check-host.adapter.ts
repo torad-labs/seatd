@@ -1,3 +1,4 @@
+import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import { BRIDGE_VERSION } from "../acp/acp-client-info.policy.ts";
 import { parseJsonRecordLine } from "../acp/acp-json.policy.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
@@ -18,9 +19,6 @@ import type { ErrorsLog, RunningPipe } from "./check-status.policy.ts";
  * root, and, where the system shows it (Linux's /proc), which file each running `seatd-pipe` runs.
  */
 
-/** The commit scripts/build.ts compiled this program from; absent from source. */
-declare const SEATD_BUILD_COMMIT: string | undefined;
-
 const COMPILED_MODULE_ROOT = "/$bunfs/";
 const RECORDS_FOLDER = "agent-checks";
 const PROC = "/proc";
@@ -28,11 +26,13 @@ const PIPE_NAME = "seatd-pipe";
 const MULTICALL_NAME = "seatd";
 const MULTICALL_APPLET = "pipe";
 
+/** The commit scripts/build.ts compiled this program from, as its build identity names it; absent from source. */
 function commitOf(): string | undefined {
-  if (typeof SEATD_BUILD_COMMIT === "string" && SEATD_BUILD_COMMIT !== "") {
-    return SEATD_BUILD_COMMIT;
+  const build = ownBuildIdentity(Bun.version);
+  if (build.kind === "source" || build.commit === null) {
+    return undefined;
   }
-  return undefined;
+  return build.commit;
 }
 
 /** This build: its version, its commit, and, compiled, the file it runs from. */

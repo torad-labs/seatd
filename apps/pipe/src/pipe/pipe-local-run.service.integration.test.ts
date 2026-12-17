@@ -198,18 +198,22 @@ test("a capable daemon keeps its own plan, with launcher flags prepended before 
   });
 });
 
-test.each(["--version", "-V"])("%s prints the package version on stdout with no program", async (flag) => {
-  const { host, deps, lines } = hostDeps(CALLER_ENV);
-  const written: string[] = [];
-  const code = await runPipe([flag], {
-    ...deps,
-    resolve: () => undefined,
-    writeStdout: (bytes: Uint8Array): void => {
-      written.push(new TextDecoder().decode(bytes));
-    },
-  });
-  expect(code).toBe(0);
-  expect(written.join("")).toBe(`${manifest.version}\n`);
-  expect(lines).toEqual([]);
-  expect(host.started).toEqual([]);
-});
+test.each(["--version", "-V"])(
+  "%s prints the package version, then the build, on stdout with no program",
+  async (flag) => {
+    const { host, deps, lines } = hostDeps(CALLER_ENV);
+    const written: string[] = [];
+    const code = await runPipe([flag], {
+      ...deps,
+      resolve: () => undefined,
+      writeStdout: (bytes: Uint8Array): void => {
+        written.push(new TextDecoder().decode(bytes));
+      },
+    });
+    expect(code).toBe(0);
+    // Run from source, the build is the Bun this runs on and no more.
+    expect(written.join("")).toBe(`${manifest.version}\nfrom source (Bun ${Bun.version})\n`);
+    expect(lines).toEqual([]);
+    expect(host.started).toEqual([]);
+  },
+);

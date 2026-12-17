@@ -1,17 +1,18 @@
-import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "../acp/acp.types.ts";
+import type { JsonRecord, JsonValue, ToolCard } from "../acp/acp.types.ts";
 import { canUseToolRequest } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import type { CodexLineState, CodexState } from "./codex.types.ts";
+import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
 import { compactCodexThread } from "./codex-compaction.service.ts";
 import { detachDeadCodexSession, JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
+import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { itemShownOf } from "./codex-items.policy.ts";
 import { type LiveLine, liveLineOf } from "./codex-live-line.service.ts";
-import { type NoticeDecision, noticeDecisionOf } from "./codex-notifications.policy.ts";
+import { loggedNoticeLineOf, type NoticeDecision, noticeDecisionOf } from "./codex-notifications.policy.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
 import { requestDecisionOf } from "./codex-server-requests.policy.ts";
-import { completeNamedTurn, noteTurnError } from "./codex-turn-completion.service.ts";
+import { completeNamedTurn, markTurnStarted, noteTurnError } from "./codex-turn-completion.service.ts";
 import { turnOutcomeOf } from "./codex-turn-outcomes.policy.ts";
 import { codexUsageOf, contextTokensOf } from "./codex-usage.policy.ts";
 
@@ -118,6 +119,17 @@ function noteError(state: CodexLineState, line: LiveLine): void {
   }
 }
 
+/** Codex started the turn it names: a stop owed to it is sent now, on the Codex that runs it. */
+function startNamedTurn(state: CodexLineState, line: LiveLine): void {
+  const turnId = stringField(recordField(line.params, "turn"), "id");
+  if (turnId === undefined) {
+    state.deps.log("seatd-pipe --codex: ignoring a turn start that names no turn");
+    return;
+  }
+  markTurnStarted(state, turnId);
+  sendOwedStop(state, line.live);
+}
+
 function endNamedTurn(state: CodexLineState, line: LiveLine): void {
   const { turnId, outcome } = turnOutcomeOf(line.params);
   if (turnId === undefined) {
@@ -181,6 +193,12 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
       },
     ],
     [
+      "turn-started",
+      (state: CodexLineState, line: LiveLine): undefined => {
+        startNamedTurn(state, line);
+      },
+    ],
+    [
       "turn-completed",
       (state: CodexLineState, line: LiveLine): undefined => {
         endNamedTurn(state, line);
@@ -200,7 +218,7 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
       "logged",
       (state: CodexLineState, line: LiveLine, decision: NoticeDecision): undefined => {
         if (decision.kind === "logged") {
-          state.deps.log(`seatd-pipe --codex: codex sent ${line.method}: ${decision.why}`);
+          state.deps.log(loggedNoticeLineOf(line.method, decision.why, line.params));
         }
       },
     ],
@@ -230,7 +248,7 @@ function dispatchCodexLine(state: CodexLineState, line: LiveLine): Promise<void>
   return HANDLERS(decision.kind)(state, line, decision);
 }
 
-function drainCodexIncoming(state: CodexState, connection: AcpConnection): void {
+function drainCodexIncoming(state: CodexState, connection: CodexConnection): void {
   void (async (): Promise<void> => {
     try {
       let hasBeenLive = false;
