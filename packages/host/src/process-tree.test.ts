@@ -11,8 +11,8 @@ const GRANDCHILD = 13;
 const STRANGER = 14;
 const ROOMY = 64;
 
-function roomy(): { readonly processes: number; readonly until: number; now(): number } {
-  return { processes: ROOMY, until: Number.MAX_SAFE_INTEGER, now: () => 0 };
+function roomy(): { readonly processes: number } {
+  return { processes: ROOMY };
 }
 
 /** A leader with two children, the first of which has a child, and a stranger beside them. */
@@ -39,11 +39,9 @@ describe("the walk of a process's tree", () => {
     });
   });
 
-  test("past its count or its time is unreadable, never a short list", () => {
-    const { facts } = family();
-    const few = descendantsOf(facts, { root: LEADER, budget: { ...roomy(), processes: 2 } });
-    const late = descendantsOf(facts, { root: LEADER, budget: { ...roomy(), until: -1 } });
-    expect([few.kind, late.kind]).toEqual(["unreadable", "unreadable"]);
+  test("past its count is unreadable, saying so, never a short list", () => {
+    const few = descendantsOf(family().facts, { root: LEADER, budget: { processes: 2 } });
+    expect(few.kind === "unreadable" && few.reason).toContain("more than its budget can read");
   });
 
   test("a read the host refused makes it unreadable", () => {

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -41,7 +41,7 @@ const ADAPTER = `${import.meta.dir}/pipe-escape-handoff.adapter.ts`;
 
 const scratchDirs: string[] = [];
 
-afterEach(async () => {
+afterAll(async () => {
   await Promise.all(scratchDirs.splice(0).map((dir) => Bun.$`rm -rf ${dir}`.quiet()));
 });
 

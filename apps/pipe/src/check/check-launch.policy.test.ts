@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { checkEnvOf } from "./check-env.policy.ts";
 import { translatorEnvOf } from "./check-launch.policy.ts";
 
 /*
@@ -19,14 +20,16 @@ const FOLDERS = {
 
 test("a check's translator carries no seat or session of the person's, and the run's own marks by the table", () => {
   const env = translatorEnvOf(
-    Object.fromEntries([
-      ["HOME", "/home/person"],
-      ["PATH", "/usr/bin"],
-      [SEATD_VARIABLE.seat.current, "person-seat"],
-      [SEATD_VARIABLE.seatToken.former[0], "person-token"],
-      [SEATD_VARIABLE.root.current, "/srv/seatd"],
-      ["CLAUDE_CODE_SESSION_NAME", "person-session"],
-    ]),
+    checkEnvOf(
+      Object.fromEntries([
+        ["HOME", "/home/person"],
+        ["PATH", "/usr/bin"],
+        [SEATD_VARIABLE.seat.current, "person-seat"],
+        [SEATD_VARIABLE.seatToken.former[0], "person-token"],
+        [SEATD_VARIABLE.root.current, "/srv/seatd"],
+        ["CLAUDE_CODE_SESSION_NAME", "person-session"],
+      ]),
+    ),
     {
       folders: FOLDERS,
       runMark: "run-1",

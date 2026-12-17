@@ -34,8 +34,6 @@ const SCAN_PROCESS_BUDGET = 64;
 const SCAN_THREAD_BUDGET = 256;
 const OWNER_CHURN = 300;
 const LATER_TICKS = 9;
-/** Time enough for the test's own read of the scope's mark. */
-const MARK_READ_MS = 1000;
 
 /** A scripted process: its parent, its start when not the table's own for it, and what else it holds. */
 type Holding = MemoryProcess & { readonly parent: number; readonly start?: number };
@@ -105,10 +103,7 @@ function coverageTests(): void {
     const inScope = observer.observe(scoped, { isFresh: true });
     expect(inScope).toMatchObject({ kind: "known", coverage: "scope" });
     expect(pidsOf(inScope)).toEqual([LEADER, CHILD, DETACHED]);
-    const mark = membership.members(
-      { id: SCOPE, leader: LEADER },
-      { processes: SCAN_PROCESS_BUDGET, until: Date.now() + MARK_READ_MS },
-    );
+    const mark = membership.members({ id: SCOPE, leader: LEADER }, { processes: SCAN_PROCESS_BUDGET });
     expect(
       inScope.kind === "known" && mark.kind === "known" && inScope.scopeIdentity === mark.value.mark,
     ).toBe(true);

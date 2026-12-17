@@ -8,6 +8,7 @@ import {
   readSync,
   writeSync,
 } from "node:fs";
+import { createOwnedSync, openOwnedSync } from "./append-file.adapter.ts";
 
 /*
  * Reads and writes of the records `seatd-pipe` keeps for itself in a folder of its own (a launch witness's folder,
@@ -28,8 +29,6 @@ const READ_FLAGS: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants
 /** Written at its end only, no link followed to it, and opening a pipe nobody reads does not wait. */
 const APPEND_FLAGS: number =
   constants.O_WRONLY + constants.O_APPEND + constants.O_NOFOLLOW + constants.O_NONBLOCK;
-/** What a record is made with: its owner's alone. */
-const PRIVATE_FILE = 0o600;
 /** The permission bits of anybody but the owner are the mode's remainder by this. */
 const OTHERS = 0o100;
 const ABSENT: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"]);
@@ -177,10 +176,11 @@ function placeStatSync(path: string): PlaceStat | "absent" | "unread" {
   }
 }
 
-const OPEN_FLAGS: Readonly<Record<RecordMaking, number>> = {
-  new: APPEND_FLAGS + constants.O_CREAT + constants.O_EXCL,
-  kept: APPEND_FLAGS,
-  either: APPEND_FLAGS + constants.O_CREAT,
+/** How a record is opened for each making; one that is made is the owner's alone whatever the umask. */
+const OPENERS: Readonly<Record<RecordMaking, (path: string) => number>> = {
+  new: (path: string): number => createOwnedSync(path, APPEND_FLAGS),
+  kept: (path: string): number => openSync(path, APPEND_FLAGS),
+  either: (path: string): number => openOwnedSync(path, APPEND_FLAGS),
 };
 
 /** Why an open file is not a record that may be written to; nothing when it is one. */
@@ -227,7 +227,7 @@ function appendPrivateRecordSync(
   }
   let descriptor: number;
   try {
-    descriptor = openSync(place.path, OPEN_FLAGS[write.making], PRIVATE_FILE);
+    descriptor = OPENERS[write.making](place.path);
   } catch (error: unknown) {
     if (ABSENT.has(codeOf(error) ?? "")) {
       return { kind: "absent" };

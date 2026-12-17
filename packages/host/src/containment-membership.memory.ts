@@ -21,10 +21,9 @@ export interface ContainmentMembershipMemory extends ContainmentMembership {
 }
 
 export function createContainmentMembershipMemory(
-  options: { readonly canLeave?: boolean; now?(): number } = {},
+  options: { readonly canLeave?: boolean } = {},
 ): ContainmentMembershipMemory {
   const table = new Map<string, Held>();
-  const now = options.now ?? Date.now;
   let made = 0;
   return {
     canLeave: options.canLeave ?? false,
@@ -33,7 +32,7 @@ export function createContainmentMembershipMemory(
       if (containment === undefined || !containment.pids.has(leader)) {
         return { kind: "unreadable", reason: `the leader ${leader} is not in ${id}` };
       }
-      if (containment.pids.size > budget.processes || now() > budget.until) {
+      if (containment.pids.size > budget.processes) {
         return { kind: "unreadable", reason: `${id} holds more than its budget can read` };
       }
       const pids = [...containment.pids].sort((left, right) => left - right);

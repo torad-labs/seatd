@@ -1,9 +1,9 @@
-import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { afterAll, expect, test } from "@seatd/host/_seated-tests";
 import { createCleanups } from "./_cleanups.ts";
 import { createRecording, lastSpecOf, recordingLauncher, scriptOf, unwrap } from "./_harness.ts";
 
 const cleanups = createCleanups();
-afterEach(cleanups.runAll);
+afterAll(cleanups.runAll);
 
 test("local and shell are literal PATH commands, and openclaw needs no declared endpoint", async () => {
   const recording = createRecording();
