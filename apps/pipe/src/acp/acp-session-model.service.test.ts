@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
@@ -150,7 +151,9 @@ test("each named exception still happens, so the table never outlives the behavi
 });
 
 test.each(
-  [...REGRESSIONS, ...RESENT_REGRESSIONS].map((regression) => [regression.name, regression] as const),
+  [...REGRESSIONS, ...RESENT_REGRESSIONS, ...CHANGE_REGRESSIONS].map(
+    (regression) => [regression.name, regression] as const,
+  ),
 )("%s: the sequence that showed it holds every invariant", async (_name, regression) => {
   // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
   const { violations } = await runModel(regression.ops, regression.flags);

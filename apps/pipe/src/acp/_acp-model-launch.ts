@@ -2,6 +2,7 @@ import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
 import { endingOf, messageOfPrompt, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
+import { stringField } from "./acp-json.policy.ts";
 
 /*
  * Each launch of `agy` in the session model, which handles prompts as agy 1.5.17 was seen to:
@@ -211,6 +212,11 @@ function respondTo(
     return slowly(world, self, answerConfig(world.trace, self, request.params));
   }
   if (request.method === "session/set_mode") {
+    world.trace.push({
+      kind: "mode_set",
+      launch: self.index,
+      mode: stringField(request.params, "modeId") ?? "",
+    });
     return slowly(world, self, { kind: "result", result: {} });
   }
   if (request.method !== "session/prompt") {

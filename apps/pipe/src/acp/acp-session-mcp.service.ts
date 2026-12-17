@@ -44,6 +44,8 @@ interface QueuedControlAction {
   readonly request: JsonRecord;
   /** Sent again under the id of the same request while that one was served: it holds no message past its answer. */
   readonly isRepeat?: boolean;
+  /** Set while it is served from its place, until `agy` was sent it; settles as it leaves the queue (`acp-served-change.service.ts`). */
+  serving?: PromiseWithResolvers<void>;
   beginMode?(): void;
 }
 
@@ -179,7 +181,7 @@ interface AcpSessionState {
 function releaseReadyHead(state: AcpSessionState): void {
   while (state.isTurnRunning && !state.isClosed) {
     const [head] = state.queuedActions;
-    if (head?.kind !== "control") {
+    if (head?.kind !== "control" || head.serving !== undefined) {
       return;
     }
     if (head.beginMode === undefined) {

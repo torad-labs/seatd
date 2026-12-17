@@ -1,0 +1,77 @@
+import { isSettingsChange } from "./acp-request-decisions.policy.ts";
+import type { AcpSessionState, QueuedControlAction } from "./acp-session-mcp.service.ts";
+import { steerQueuedUser } from "./acp-turn-steer.service.ts";
+
+/*
+ * A change of model or effort (`isSettingsChange`) keeps its place in the queue while it is served, until
+ * `agy` was sent it or it was answered another way, so that place holds the messages sent after it: a change waits
+ * behind the one before it (`configureSession`), and taking it out of the queue as it is served would let a message
+ * sent after it reach `agy` first. Sending it and freeing the messages behind it are one step.
+ */
+
+/** A change of model or effort, served from its place in the queue; not the same one sent again under its id. */
+function isHeldWhileServed(action: QueuedControlAction): boolean {
+  return action.isRepeat !== true && isSettingsChange(action.request);
+}
+
+/**
+ * Serves `action` by `serve`: a change of model or effort kept in its place in the queue, holding the messages after
+ * it until `agy` is sent it (`releaseServedChange`) or `serve` ends; any other request taken out of the queue first.
+ */
+function serveQueuedControl(
+  state: AcpSessionState,
+  action: QueuedControlAction,
+  serve: () => Promise<void>,
+): Promise<void> {
+  if (!isHeldWhileServed(action)) {
+    const at = state.queuedActions.indexOf(action);
+    if (at >= 0) {
+      state.queuedActions.splice(at, 1);
+    }
+    return serve();
+  }
+  // Marked before `serve` runs, so a change sent to `agy` at once is still found and released.
+  action.serving = Promise.withResolvers<void>();
+  return serve().finally((): void => {
+    release(state, state.queuedActions.indexOf(action));
+  });
+}
+
+function release(state: AcpSessionState, at: number): void {
+  if (at < 0) {
+    return;
+  }
+  const [action] = state.queuedActions.splice(at, 1);
+  if (action?.kind === "control") {
+    action.serving?.resolve();
+  }
+  // Not a step's end: a steer `agy` refused in this turn still waits for one (`steerAtStepEnd`).
+  steerQueuedUser(state, { isFreshOnly: true });
+  state.kickActions();
+}
+
+/**
+ * Takes the change under `requestId` that is being served out of the queue, once `agy` was sent it or it was answered
+ * another way, and lets the messages it held go: into the running turn, or to the action runner.
+ */
+function releaseServedChange(state: AcpSessionState, requestId: string): void {
+  const at = state.queuedActions.findIndex(
+    (action) => action.kind === "control" && action.serving !== undefined && action.requestId === requestId,
+  );
+  release(state, at);
+}
+
+/**
+ * Settles when the first change served from its place in the queue leaves it, if one is there: input closing waits
+ * for it, since what waits behind it runs after.
+ */
+function servedChangeOf(state: AcpSessionState): Promise<void> | undefined {
+  for (const action of state.queuedActions) {
+    if (action.kind === "control" && action.serving !== undefined) {
+      return action.serving.promise;
+    }
+  }
+  return undefined;
+}
+
+export { isHeldWhileServed, releaseServedChange, servedChangeOf, serveQueuedControl };

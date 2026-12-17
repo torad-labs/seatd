@@ -51,6 +51,8 @@ type TraceEvent =
       readonly value: string;
       readonly refusal: string | undefined;
     }
+  /** `agy` was asked to set its mode to `mode`. */
+  | { readonly kind: "mode_set"; readonly launch: number; readonly mode: string }
   /** `agy` exited on its own. */
   | { readonly kind: "exited"; readonly launch: number }
   /** `agy` holds its answer to the session's open, as a slow open does, and later gives it. */

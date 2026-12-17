@@ -1,6 +1,7 @@
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { resultFrame } from "./acp-frames.policy.ts";
 import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
+import { isSettingsChange } from "./acp-request-decisions.policy.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { STOPPED_REASON } from "./acp-stop-reason.policy.ts";
@@ -92,16 +93,16 @@ function forgetStop(state: AcpSessionState, entry: QueuedUserAction): void {
 
 /** A queued action no message at priority "now" goes past: a mode change, or a message a Stop reached. */
 function isSendNowBarrier(state: AcpSessionState, action: QueuedAction): boolean {
-  return (
-    (action.kind === "control" && action.beginMode !== undefined) ||
-    (action.kind === "user" && state.stoppedMessages?.has(action.uuid) === true)
-  );
+  if (action.kind === "control") {
+    return action.beginMode !== undefined || (action.isRepeat !== true && isSettingsChange(action.request));
+  }
+  return state.stoppedMessages?.has(action.uuid) === true;
 }
 
 /**
  * How far forward a message at priority "now" sent at `sentAt` in the queue may go, -1 for all the way: never past
- * the mode change it waits for, nor past a message a Stop reached, whose result comes first. Only what was queued
- * before it counts: a mode change sent after the message is not one the message waits for.
+ * a change of mode, model or effort it was written for, nor past a message a Stop reached, whose result comes first.
+ * Only what was queued before it counts: a change sent after the message is not one the message was written for.
  */
 function sendNowBarrierOf(state: AcpSessionState, sentAt: number): number {
   return state.queuedActions.slice(0, sentAt).findLastIndex((action) => isSendNowBarrier(state, action));

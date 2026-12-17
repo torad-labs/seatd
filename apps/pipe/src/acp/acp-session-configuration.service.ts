@@ -8,6 +8,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 import { launchRuleChange, launchRuleRefusalOf } from "./acp-launch-rules.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
+import { releaseServedChange } from "./acp-served-change.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
@@ -133,7 +134,9 @@ async function makeChange(state: AcpSessionState, requestId: string, change: Cha
     await applyWithoutAgent(state, requestId, change.stage());
     return;
   }
-  const answer = await change.ask(live);
+  const asked = change.ask(live);
+  releaseServedChange(state, requestId);
+  const answer = await asked;
   if (answer.kind === "ended") {
     detachDeadAcpSession(state, live.connection);
     await makeChange(state, requestId, change);
@@ -247,19 +250,25 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
 }
 
 /** One ordered configuration channel even while a turn owns the action drain. A second switch never
- * borrows the first one's reopening promise as proof that its own model was applied. */
+ * borrows the first one's reopening promise as proof that its own model was applied. The channel is taken before the
+ * request runs: sending a change to `agy` frees what waited behind it (`releaseServedChange`), and a read freed then
+ * waits for that change's answer. */
 async function configureSession(
   state: AcpSessionState,
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
-  const run = (): Promise<void> => apply(state, requestId, request);
-  const pending = state.pendingConfig?.then(run, run) ?? run();
-  state.pendingConfig = pending;
+  const previous = state.pendingConfig;
+  const done = Promise.withResolvers<void>();
+  state.pendingConfig = done.promise;
   try {
-    await pending;
+    if (previous !== undefined) {
+      await previous;
+    }
+    await apply(state, requestId, request);
   } finally {
-    if (state.pendingConfig === pending) {
+    done.resolve();
+    if (state.pendingConfig === done.promise) {
       state.pendingConfig = undefined;
     }
   }
