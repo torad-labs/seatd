@@ -78,6 +78,35 @@ function identityIn(
 }
 
 /**
+ * The start a `kinfo_proc` of `pid` says where the process has exited and is left unreaped (`SZOMB`): macOS keeps a
+ * zombie's start in it, and a process with a thread still running is never one. A live process, or no process, is
+ * absent.
+ */
+function exitedIn(
+  pid: number,
+  read: { readonly bytes: Uint8Array; readonly length: number },
+): Read<ProcessStart> {
+  if (read.length === 0) {
+    return { kind: "absent" };
+  }
+  if (read.length !== KINFO_PROC_BYTES) {
+    return { kind: "unreadable", reason: `kinfo_proc is ${read.length} bytes, not ${KINFO_PROC_BYTES}` };
+  }
+  const view = viewOf(read.bytes);
+  if (view.getUint8(STATUS) !== STATUS_ZOMBIE) {
+    return { kind: "absent" };
+  }
+  const start = startFrom({
+    seconds: view.getBigInt64(START_SECONDS, true),
+    micros: BigInt(view.getInt32(START_MICROS, true)),
+  });
+  if (start === undefined || view.getInt32(PID, true) !== pid) {
+    return { kind: "unreadable", reason: "kinfo_proc names another pid, or no start" };
+  }
+  return { kind: "known", value: start };
+}
+
+/**
  * The first field of the reading process's own `kinfo_proc` that disagrees with what it knows of itself, named, or
  * undefined when the layout holds. A structure that moved reads garbage, and this is what refuses it.
  */
@@ -102,4 +131,4 @@ function kinfoRefusal(
 }
 
 export type { OwnIdentity };
-export { identityIn, KINFO_PROC_BYTES, kinfoMib, kinfoRefusal };
+export { exitedIn, identityIn, KINFO_PROC_BYTES, kinfoMib, kinfoRefusal };
