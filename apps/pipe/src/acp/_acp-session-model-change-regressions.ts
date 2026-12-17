@@ -10,8 +10,8 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * answered before `agy` answered the change ahead of it, a change waiting behind two being served went unanswered
  * when input closed, and a result came while `agy` still held a message steered in after the last prompt was
  * answered. The eighth is Send now on a message sent after a change still being sent: it goes ahead of what waits,
- * and the change goes ahead with it (`carryServedChanges`). Each holds every invariant, run on every check as
- * `REGRESSIONS` are.
+ * and the change goes ahead with it (`carryServedChanges`); the ninth, the same with three changes in flight, which
+ * go ahead in their order. Each holds every invariant, run on every check as `REGRESSIONS` are.
  */
 
 const NEON: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
@@ -128,6 +128,22 @@ const CHANGE_REGRESSIONS: readonly Regression[] = [
       END_TURN,
       { kind: "effort", level: "low" },
       { kind: "effort", level: "low" },
+      { kind: "update", update: "agent_thought_chunk" },
+      USER,
+      { kind: "send_now", pick: 0 },
+    ],
+    flags: { model: NEON, effort: undefined },
+  },
+  {
+    name: "Send now during agy's own turn moves a message ahead with three changes still being sent, in their order",
+    ops: [
+      SLOW_OPEN,
+      USER,
+      END_TURN,
+      END_TURN,
+      { kind: "effort", level: "low" },
+      { kind: "effort", level: "medium" },
+      { kind: "effort", level: "high" },
       { kind: "update", update: "agent_thought_chunk" },
       USER,
       { kind: "send_now", pick: 0 },
