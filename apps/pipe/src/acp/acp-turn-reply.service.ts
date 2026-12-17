@@ -135,16 +135,31 @@ function finishPendingReplyIfReady(state: WakeupState): void {
 }
 
 /**
- * Closes an active unsolicited self-turn, or, in a person's turn, remembers that a message waits, so the reply ends
- * the turn as soon as it can: at once if it is already pending.
+ * Desktop says whether a person's message waits. One that waits closes an active unsolicited self-turn, or, in a
+ * person's turn, is remembered so the reply ends the turn as soon as it can: at once if it is already pending.
  */
-function handleHostMessageWaiting(state: WakeupState): void {
+function handleHostMessageWaiting(state: WakeupState, isWaiting: boolean): void {
+  if (!isWaiting) {
+    state.isMessageWaiting = false;
+    return;
+  }
   if (!state.session.isTurnRunning && state.selfTurnSource !== "none") {
     closeSelfTurn(state, "end_turn");
     return;
   }
   state.isMessageWaiting = state.session.isTurnRunning;
+  state.promptsBeforeWaiting = new Set(state.session.steer.unreadPrompts);
   finishPendingReplyIfReady(state);
+}
+
+/**
+ * `agy` read a prompt of the turn. One the turn was given after Desktop said a message waits is that message, now
+ * part of the turn, so no message waits any more: the turn's end has nothing to make way for.
+ */
+function noteMessageRead(state: WakeupState, read: string | undefined): void {
+  if (read !== undefined && !state.promptsBeforeWaiting.has(read)) {
+    state.isMessageWaiting = false;
+  }
 }
 
 /**
@@ -268,5 +283,6 @@ export {
   flushUserTurnPlannerStep,
   handleHostMessageWaiting,
   isLateReplyRepeat,
+  noteMessageRead,
   onUserTurnAcpUpdate,
 };

@@ -203,9 +203,7 @@ function handleStatusImmediateControl(
       );
       return true;
     }
-    if (request.waiting === true) {
-      state.wakeup?.onHostMessageWaiting();
-    }
+    state.wakeup?.onHostMessageWaiting(request.waiting);
     state.deps.writeLine(controlOk(requestId));
     return true;
   }

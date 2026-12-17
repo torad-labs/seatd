@@ -43,8 +43,13 @@ interface WakeupState {
   pendingReplyDrawn: string;
   /** ACP activity after the pending reply has already put off its end once, by the settle wait. */
   isReplyDelayed: boolean;
-  /** Desktop said a person's message waits for the running turn to end; forgotten when a turn begins or ends. */
+  /**
+   * Desktop said a person's message waits for the running turn to end. Forgotten when Desktop says none does, when
+   * `agy` reads a message the turn was given after it, and when a turn begins or ends.
+   */
   isMessageWaiting: boolean;
+  /** The turn's prompts `agy` had still to read when Desktop said a message waits: none of them is that message. */
+  promptsBeforeWaiting: ReadonlySet<string>;
   /** The end of a reply drawn from `agy`'s transcript, which ACP may still repeat after the turn ended. */
   lateReplyTail: string;
   hasReadLateReply: boolean;
@@ -246,6 +251,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     pendingReplyDrawn: "",
     isReplyDelayed: false,
     isMessageWaiting: false,
+    promptsBeforeWaiting: new Set(),
     lateReplyTail: "",
     hasReadLateReply: false,
   };

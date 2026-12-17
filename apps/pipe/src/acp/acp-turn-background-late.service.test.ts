@@ -15,23 +15,35 @@ import {
   QUIET_MS,
   STILL_RUNNING,
 } from "./_acp-background-turn-world.ts";
-import { updateEnvelope } from "./_acp-fake.ts";
-import { type SteerWorld, sessionStates } from "./_acp-steer-scene.ts";
+import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import {
+  agyReads,
+  createSteerableAgy,
+  promptCalls,
+  type SteerWorld,
+  sessionStates,
+  startTurn,
+  wasDrawn,
+} from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 
 /*
  * What can still move a person's turn on `agy` once `agy` replied (`acp-turn-reply.service.ts`). `agy`'s transcript
  * and its ACP stream arrive in either order, so an ACP line read after the reply may tell of what came before it: it
  * puts the turn's end off by the settle wait at most. Only `agy` going on past its reply takes the reply back: its
  * transcript's record of going back to work, or, on ACP, a thought after the whole reply was streamed, which is how
- * `agy` goes on on its own, with no read.
+ * `agy` goes on on its own, with no read. And a person's message that waits ends the turn at the reply at once, but
+ * only while it still waits: not once Desktop says it no longer does, nor once it was given to `agy` inside the turn.
  */
 
 const SLEEP = "sleep 420";
 const STATUS = "git status --short";
 const CLEAN = "nothing to commit, working tree clean";
 const REPLY = "It is running; I will report when it finishes.";
+/** Past any test here: a turn that ends ended without waiting for the reply to settle. */
+const NEVER_SETTLES_MS = 600_000;
+const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
 
 function thought(text: string): JsonRecord {
   return updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } });
@@ -42,6 +54,12 @@ function timesDrawn(world: SteerWorld, text: string): number {
   return world.harness.emitted.filter(
     (line) => line.type === "assistant" && JSON.stringify(line).includes(text),
   ).length;
+}
+
+/** Desktop says whether a person's message waits, and has its answer. */
+async function messageWaits(world: SteerWorld, id: string, isWaiting: boolean): Promise<void> {
+  world.stdin.push(controlLine(id, { subtype: "set_message_waiting", waiting: isWaiting }));
+  await waitUntil(() => findControlReply(world.harness.emitted, id) !== undefined, `${id} answered`);
 }
 
 test("ACP announces a command after agy's reply, though the transcript said before it that the command still runs: the turn ends at the reply, the command's card answered in it", async () => {
@@ -125,5 +143,59 @@ test("agy goes on past its reply on its own, with no read: its thought after the
     expect(await nextMessageGoesIn(world)).toBe(2);
   } finally {
     await closeTurn(world);
+  }
+});
+
+test("a message Desktop said waits, then said no longer waits, does not end the turn at agy's reply", async () => {
+  const { world, lines } = await openTurn(NEVER_SETTLES_MS);
+  try {
+    await messageWaits(world, "wait-1", true);
+    await messageWaits(world, "wait-2", false);
+    await replied(world, lines, "Woke the subagent; it reports later.");
+    await Bun.sleep(QUIET_MS);
+    expect(resultsOf(world.harness.emitted)).toHaveLength(0);
+  } finally {
+    await closeTurn(world);
+  }
+});
+
+test("a message that waited and was then given to agy inside the turn no longer waits: agy's reply to it ends the turn only as any reply does", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const steeredPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => {
+    firstPrompt.resolve(END_TURN);
+    return steeredPrompt.promise;
+  });
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, replySettleMs: NEVER_SETTLES_MS });
+  try {
+    await messageWaits(world, "wait-1", true);
+    world.stdin.push({
+      type: "user",
+      uuid: "u-2",
+      message: { role: "user", content: [{ type: "text", text: "Also check linux" }] },
+    });
+    await waitUntil(() => promptCalls(agy).length === 2, "the waiting message given to agy");
+    agyReads(world, 2);
+    world.agy.emit(
+      updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Linux too." } }),
+    );
+    await waitUntil(() => wasDrawn(world, "Linux too."), "the reply drawn");
+    world.wakeup.emit({
+      kind: "planner",
+      thinking: "",
+      content: "Linux too.",
+      toolCalls: [],
+      usage: undefined,
+    });
+    await Bun.sleep(QUIET_MS);
+    const atTheReply = resultsOf(world.harness.emitted).length;
+    steeredPrompt.resolve(END_TURN);
+    await waitUntil(() => resultsOf(world.harness.emitted).length === 1, "the turn's end at agy's answer");
+    expect(atTheReply).toBe(0);
+  } finally {
+    firstPrompt.resolve(END_TURN);
+    steeredPrompt.resolve(END_TURN);
+    world.stdin.end();
+    await world.running;
   }
 });

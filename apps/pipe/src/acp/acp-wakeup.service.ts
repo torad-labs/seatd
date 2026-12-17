@@ -15,6 +15,7 @@ import {
   flushUserTurnPlannerStep,
   handleHostMessageWaiting,
   isLateReplyRepeat,
+  noteMessageRead,
   onUserTurnAcpUpdate,
 } from "./acp-turn-reply.service.ts";
 import { observeInputRead } from "./acp-turn-steer.service.ts";
@@ -79,9 +80,11 @@ function handleUserTurnStep(
   const { live, isTurnRunning } = state.session;
   if (readPrompt !== undefined) {
     clearReplySettleTimer(state);
+    noteMessageRead(state, readPrompt);
     observeInputRead(state.session, readPrompt);
   } else if (step.kind === "user_input" || isChatQuestionStep(step)) {
     clearReplySettleTimer(state);
+    noteMessageRead(state, state.session.steer.unreadPrompts[0]);
     observeInputRead(state.session, undefined);
   }
   if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
@@ -178,7 +181,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     },
     isSelfTurnActive: (): boolean => state.selfTurnSource !== "none",
     onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state),
-    onHostMessageWaiting: (): void => handleHostMessageWaiting(state),
+    onHostMessageWaiting: (isWaiting: boolean): void => handleHostMessageWaiting(state, isWaiting),
     onTurnAcpUpdate: (update: JsonRecord): void => onUserTurnAcpUpdate(state, update),
     beforeTurnEnd: async (): Promise<void> => {
       clearReplySettleTimer(state);
