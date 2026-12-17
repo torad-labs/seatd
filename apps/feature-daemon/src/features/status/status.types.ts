@@ -1,4 +1,5 @@
 import type { ActivityRecord, ActivityState } from "#kernel/activity-record.ts";
+import type { InputRefusal } from "#kernel/input-refusal.ts";
 import type { IsolationSummary } from "#kernel/isolation.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -53,6 +54,21 @@ export interface StatusProcessSnapshot {
 
 export interface StatusScreenSnapshot {
   readonly hash: ScreenHash;
+  /** Output the terminal produced never reached this screen; true until a whole replay rebuilds it. */
+  readonly isIncomplete: boolean;
+}
+
+/**
+ * The pressure on the seat's current run, as the seats service counted it since the run began in this daemon: whether
+ * input would be refused now, the input its terminal refused, and how often the terminal holder dropped its output.
+ */
+export interface StatusPressureSnapshot {
+  /** Why a keystroke written now would be refused; undefined when it would be taken. */
+  readonly inputBlocked: InputRefusal | undefined;
+  /** Caller input refused since the run began, by reason, each in the order it first happened. */
+  readonly inputRefused: ReadonlyMap<InputRefusal, number>;
+  /** How often the terminal holder reported dropping output this daemon never received. */
+  readonly outputGaps: number;
 }
 
 export interface StatusEpisodeSnapshot {
@@ -147,6 +163,8 @@ export interface StatusResult {
   readonly work: string | undefined;
   /** What the seat runs and who started it; undefined for a seat with no generation of its own. */
   readonly launch?: StatusLaunchSnapshot | undefined;
+  /** The pressure on the seat's run; undefined for a seat with no generation of its own. */
+  readonly pressure?: StatusPressureSnapshot | undefined;
 }
 
 export interface StatusFailure {

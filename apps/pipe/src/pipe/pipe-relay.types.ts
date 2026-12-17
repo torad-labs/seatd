@@ -51,17 +51,22 @@ type SwapResult = RelaySink | { readonly sink: RelaySink; readonly isRolledBack?
 /**
  * A held line goes on, is taken, waits, or swaps the program. A line that waits is kept from the program until `later`
  * settles and is then decided again, while the lines after it go on. A swap's line goes on to the replacement unless
- * `shouldSendLine` is false. A failed swap closes the relay, every waiting line said unwritten, before `onFailed` is
- * told, so seatd hears which lines were not written before the launcher stops asking.
+ * `shouldSendLine` is false, and is decided again once what `untilAnswered` gives settles, as when the replacement can
+ * still refuse it. A failed swap closes the relay, every waiting line said unwritten, before `onFailed` is told, so
+ * seatd hears which lines were not written before the launcher stops asking. A line that answers held lines goes on
+ * once each held line `answersHeld` says it answered, asked in the order they came, is taken out of the hold, never to
+ * be written.
  */
 type ControlDecision =
   | "pass"
   | "consume"
   | { readonly later: Promise<unknown>; readonly inquiry?: Uint8Array }
+  | { answersHeld(held: string): boolean }
   | {
       prepare?(): Promise<void>;
       swap(): Promise<SwapResult>;
       onFailed?(): void;
+      untilAnswered?(): Promise<unknown> | undefined;
       readonly shouldSendLine?: boolean;
     };
 
@@ -73,7 +78,7 @@ interface RelayOptions {
   isInitLine?(line: string): boolean;
   /** Returns the replay key for stateful post-init control requests replayed across swaps. */
   replayStateKeyOf?(line: string): string | undefined;
-  afterAcceptance?(): ((line: string, accept: () => void) => void) | undefined;
+  afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
   /** Rewrites a replayed control line (e.g. with a synthetic request_id) before sending to a replacement. */
   prepareReplayLine?(line: string): string;
   /** Lines that open with this, from the caller or put in, are user messages: each is told as it goes to the program. */

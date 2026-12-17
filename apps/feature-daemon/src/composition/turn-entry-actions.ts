@@ -1,5 +1,9 @@
-import type { TurnErase, TurnInterrupt } from "#features/messaging/turn-entry.port.ts";
+import type { TurnEntryRequest, TurnErase, TurnInterrupt } from "#features/messaging/turn-entry.port.ts";
+import type { SeatKeyboard } from "#features/submit/seat-keyboard.port.ts";
+import { createTurnEntryService, type TurnEntryService } from "#features/submit/turn-entry.service.ts";
 import { splitTurnText, squeezed } from "#features/submit/turn-pieces.policy.ts";
+import { type InputRefusal, refusalEffect } from "#kernel/input-refusal.ts";
+import { err } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { Bridge } from "./turn-bridge-state.ts";
 import { boxOf, frameOf, isWorking, ruleOf, type TurnFrame, viewOf } from "./turn-frame.ts";
@@ -23,6 +27,55 @@ function eraseTarget(turn: TurnFrame, of: EraseOf): string {
   }
   const pieces = splitTurnText(of.text, rule) ?? [of.text];
   return pieces.slice(0, of.typedPieces).join("");
+}
+
+/** What the terminal did with the keys of one entry: how many writes it took, and why it refused one, if it did. */
+interface KeysTaken {
+  accepted: number;
+  refusal: InputRefusal | undefined;
+}
+
+/**
+ * The entry service for one request: its keyboard refuses every key once the request's queue has closed, so an entry
+ * that waited behind the input gate while its queue ended types nothing when the gate frees, and one under way
+ * sends no further key, Enter included. `taken` says what the terminal did with the keys that were sent.
+ */
+function serviceFor(
+  bridge: Bridge,
+  request?: TurnEntryRequest,
+): { service: TurnEntryService; taken: KeysTaken } {
+  const taken: KeysTaken = { accepted: 0, refusal: undefined };
+  const { deps } = bridge;
+  const service = createTurnEntryService({
+    keyboard: {
+      sendBytes: (seat: SeatName, bytes: Uint8Array): ReturnType<SeatKeyboard["sendBytes"]> => {
+        if (request?.signal.aborted || request?.isCurrent?.() === false) {
+          return err({ kind: "seatGone", seat });
+        }
+        const sent = deps.seats.writeNow(seat, bytes);
+        if (sent.ok) {
+          taken.accepted += 1;
+        } else if (sent.error.kind === "inputRefused") {
+          taken.refusal = sent.error.reason;
+        }
+        return sent;
+      },
+    },
+    screen: bridge.screen,
+    clock: deps.clock,
+    limits: deps.limits,
+  });
+  return { service, taken };
+}
+
+function refusalReason(
+  reason: InputRefusal,
+  accepted = 0,
+): "terminal-input-uncertain" | "terminal-input-refused" {
+  if (refusalEffect(reason, accepted > 0) === "uncertain") {
+    return "terminal-input-uncertain";
+  }
+  return "terminal-input-refused";
 }
 
 function notErased(detail: string): TurnErase {
@@ -49,7 +102,11 @@ async function eraseExact(bridge: Bridge, seat: SeatName, of: EraseOf): Promise<
   if (!(isSame || isPartialEnd)) {
     return notErased("the box holds more than that text");
   }
-  const erased = await bridge.service.eraseInHeldTurn(seat, target);
+  const { service, taken } = serviceFor(bridge);
+  const erased = await service.eraseInHeldTurn(seat, target);
+  if (taken.refusal !== undefined) {
+    return notErased(refusalReason(taken.refusal, taken.accepted));
+  }
   if (erased === "seatGone") {
     return { kind: "seatGone" };
   }
@@ -75,10 +132,13 @@ function interruptNow(bridge: Bridge, seat: SeatName): TurnInterrupt {
     return interruptRefusal("not-working");
   }
   const sent = bridge.deps.seats.writeNow(seat, encoder.encode(keys));
+  if (!sent.ok && sent.error.kind === "inputRefused") {
+    return interruptRefusal(refusalReason(sent.error.reason));
+  }
   if (!sent.ok) {
     return interruptRefusal("seat-gone");
   }
   return { kind: "sent" };
 }
 
-export { eraseExact, interruptNow };
+export { eraseExact, interruptNow, serviceFor };

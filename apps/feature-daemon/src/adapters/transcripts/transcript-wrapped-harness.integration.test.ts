@@ -37,10 +37,14 @@ function holdSeat(home: string, children: number): Promise<Held> {
   });
 }
 
-/** The seat the holder runs, its leader's children, and the adapter that looks for its transcript. */
+/**
+ * The seat the holder runs, its leader's children, and the adapter that looks for its transcript. The children are in
+ * the seat's scope unless `hasStrayedKids` says they left it.
+ */
 function wrappedSeat(
   home: string,
   harness: Held,
+  hasStrayedKids = false,
 ): {
   readonly leader: number;
   readonly kids: readonly number[];
@@ -49,7 +53,11 @@ function wrappedSeat(
 } {
   const { pid, startedAtMs } = harness.process;
   const kids = childrenOf(pid);
-  const scope = processScopeFixture([harness.process, ...kids.map((child) => ({ pid: child, startedAtMs }))]);
+  const members = [harness.process];
+  if (!hasStrayedKids) {
+    members.push(...kids.map((child) => ({ pid: child, startedAtMs })));
+  }
+  const scope = processScopeFixture(members);
   const adapter = createTranscriptAdapter({
     homeDir: home,
     processObserver: scope.observer,
@@ -84,6 +92,16 @@ test("a seat whose wrapper runs Claude Code as its child finds the transcript th
       sessionId: "wrapped-session",
     });
     expect(seat.adapter.locate(seatNamed("claude-eli-2"))?.path).toBe(transcript);
+  });
+});
+
+test("a recorded child outside the seat's scope is not taken for its harness", async () => {
+  await withAsyncHome(async (home) => {
+    await using harness = await holdSeat(home, 1);
+    const seat = wrappedSeat(home, harness, true);
+    expect(seat.kids).toHaveLength(1);
+    recordSession(home, { configDir: seat.configDir, pid: seat.kids[0] ?? 0, sessionId: "strayed-session" });
+    expect(seat.adapter.locate(seatNamed("strayed-seat"))).toBeUndefined();
   });
 });
 

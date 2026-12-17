@@ -44,7 +44,7 @@ export function createDaemonAccess(deps: DaemonAccessDeps): AccessService {
   const { config, ids, journal, clock, logger } = deps;
   return createAccessService({
     tokens: createTokenRepositoryMemory(),
-    clientTokens: createClientTokenRepository({ root: config.rootDir, ids }),
+    clientTokens: createClientTokenRepository({ root: config.rootDir, ids, logger }),
     roles: config.roles,
     journal,
     ids,
@@ -103,8 +103,6 @@ export function createServerAccess(access: AccessService, post: RevocationPost):
   return {
     authenticate: (token: string): Result<Principal, AuthenticationFailure> => access.authenticate(token),
     authorize: (request: AuthorizationRequest): AuthorizationDecision => access.authorize(request),
-    authorizeExtension: (request: AuthorizationRequest): AuthorizationDecision =>
-      access.authorizeExtension(request),
     identify: (token: string): SeatName | undefined => access.identify(token),
     mintAttachToken: (command: AttachMintCommand): Result<MintedToken, MintRefusal> =>
       access.mintAttachToken(command),

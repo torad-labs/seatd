@@ -32,6 +32,12 @@ function settleToolPermission(
   if (state.isTurnRunning && choice === "allow" && picked !== undefined && pending.placeKey !== undefined) {
     state.approvedSessionPlaces.add(pending.placeKey);
   }
+  if (choice === "allow" && picked !== undefined) {
+    // `agy` is told it may run the call: from here the command may be running, whatever more is heard of it.
+    state.live?.drawer.noteLeaveGiven(pending.toolUseId);
+  } else {
+    state.live?.drawer.noteLeaveRefused(pending.toolUseId);
+  }
   state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(picked));
 }
 

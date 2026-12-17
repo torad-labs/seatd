@@ -7,6 +7,7 @@ import { NO_REPLY_FIELDS } from "./episode-extensions.port.ts";
 import { judgeProvider, type ProviderVerdict, refusalClassOf } from "./provider-trust.policy.ts";
 import type { SeatRecord, SeatTransition, SpawnRequest } from "./seat.types.ts";
 import { describeCapacityRefusal, isCapacityOpen } from "./seat-capacity.policy.ts";
+import { capacityCount } from "./seat-capacity.service.ts";
 import {
   type Admission,
   appendJournal,
@@ -15,12 +16,14 @@ import {
   type SeatRuntime,
 } from "./seat-core.service.ts";
 import { dispatch, runAdmissionEffects } from "./seat-dispatch.service.ts";
+import { isLeaderGone, placeOfLeader } from "./seat-leader-life.service.ts";
 import { transitionSeat } from "./seat-lifecycle.machine.ts";
 import { endedSeatCalled, isCalledByAnotherSeat } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
+import { noPressure } from "./seat-pressure.service.ts";
 import type { SpawnFailure } from "./seat-service-deps.port.ts";
 import { retryPendingStamps } from "./seat-stamps.service.ts";
-import { capacityCount, scanSurvivors } from "./seat-survivors.service.ts";
+import { scanSurvivors } from "./seat-survivors.service.ts";
 
 type TrustedProvider = Extract<ProviderVerdict, { readonly kind: "trusted" }>;
 
@@ -45,9 +48,9 @@ function reconcileVanished(core: SeatCore, seat: SeatName): void {
   ) {
     return;
   }
-  // Only a proof that the leader is outside its scope ends the seat; a membership the host cannot tell never does.
-  const membership = core.deps.membership.membership({ id: state.scope, leader: state.pid }, state.pid);
-  if (membership === "outside") {
+  // Only a proof that the leader's life ended, or that it left its scope, ends the seat; an answer the host cannot
+  // give never does.
+  if (isLeaderGone(placeOfLeader({ core, runtime }, { scope: state.scope, pid: state.pid }))) {
     dispatch({ core, seat, runtime }, { kind: "leaderVanished" });
   }
 }
@@ -191,6 +194,7 @@ function registerAdmitted(
     isRetainedOnExit: request.shouldRemainOnExit === true,
     outputLog: undefined,
     external: admitted.external,
+    pressure: noPressure(),
   };
   const record: SeatRecord = {
     seat,
@@ -227,6 +231,29 @@ function hasStuckSeatNamed(core: SeatCore, seat: SeatName): boolean {
 }
 
 /**
+ * At the ceiling, asks again what may have freed a slot without telling: a survivor or stuck scope that ended, and a
+ * seat whose leader left its scope. Once a scan has answered, rescan only when survivors or stuck scopes hold slots,
+ * so a flood of refusals at a ceiling this daemon's live seats hold asks the containment nothing
+ * (`server/Dispatch.kt:866-884`).
+ */
+async function reconcileAtCeiling(
+  core: SeatCore,
+  options: { readonly adoptedScope?: ScopeName | undefined; readonly isScanned: boolean },
+): Promise<void> {
+  const count = capacityCount(core, options);
+  if (isCapacityOpen(count)) {
+    return;
+  }
+  const hasStuckOccupant = count.occupied.some((state) => state.kind === "stuck");
+  if (!options.isScanned && (count.survivors.length > 0 || hasStuckOccupant)) {
+    await scanSurvivors(core);
+  }
+  for (const record of core.deps.registry.live()) {
+    reconcileVanished(core, record.seat);
+  }
+}
+
+/**
  * The awaited half of a spawn: everything that asks the host's containment happens before admission. `adoptedScope`
  * is the surviving scope a launch registers its running process in again, which holds its own slot already.
  */
@@ -243,19 +270,19 @@ export async function prepareAdmission(
     await scanSurvivors(core);
   }
   reconcileVanished(core, seat);
-  const count = capacityCount(core, options);
-  if (isCapacityOpen(count)) {
-    return;
-  }
-  // Once a scan has answered, rescan only when survivors or stuck scopes hold slots, so a flood of
-  // refusals at a ceiling this daemon's live seats hold asks the containment nothing (`server/Dispatch.kt:866-884`).
-  const hasStuckOccupant = count.occupied.some((state) => state.kind === "stuck");
-  if (!isScanned && (count.survivors.length > 0 || hasStuckOccupant)) {
+  await reconcileAtCeiling(core, { ...options, isScanned });
+}
+
+/**
+ * What a spawn asks the host's containment before it is judged, for a caller that names no seat: a caller waiting for
+ * a slot asks it as it arrives and again while it waits, so it learns of a slot no seat's transition announces.
+ */
+export async function prepareCapacity(core: SeatCore): Promise<void> {
+  const isScanned = !core.isSurvivorSetKnown;
+  if (isScanned) {
     await scanSurvivors(core);
   }
-  for (const record of core.deps.registry.live()) {
-    reconcileVanished(core, record.seat);
-  }
+  await reconcileAtCeiling(core, { isScanned });
 }
 
 /**

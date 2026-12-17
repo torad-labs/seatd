@@ -2,7 +2,12 @@ import { beforeAll, expect, test } from "@seatd/host/_seated-tests";
 import type { Page, Response } from "playwright";
 import { chromium } from "playwright";
 import { journeyContexts } from "./_browser-lifetime.adapter.ts";
-import { delayAuthentication, observeConnections, remainsSignedOut } from "./_browser-reconnect.adapter.ts";
+import {
+  delayAuthentication,
+  observeConnections,
+  overflowOutcome,
+  remainsSignedOut,
+} from "./_browser-reconnect.adapter.ts";
 import { startBrowserWorld } from "./_browser-world.adapter.ts";
 import { typeMarker, waitForTerminal } from "./_terminal-journey.adapter.ts";
 
@@ -10,6 +15,10 @@ const FIXTURE_TIMEOUT_MS = 300_000;
 const JOURNEY_TIMEOUT_MS = 90_000;
 const HTTP_OK = 200;
 const OVERLAPPING_ATTEMPTS = 8;
+/** The view's window is 1 MiB of characters and a chunk is 64 KiB: what an observer counts of its own limit. */
+const CHUNKS_IN_WINDOW = 16;
+const OVERFLOW_ROUNDS = 6;
+const IN_FLIGHT_ROUNDS = 3;
 const LIVE_ACTIVITY = /idle|working|waiting|running|unknown/u;
 let world: Awaited<ReturnType<typeof startBrowserWorld>> | undefined;
 
@@ -138,6 +147,61 @@ test(
     } finally {
       await Promise.all([handshakingContext.close(), restoredContext.close()]);
     }
+  },
+  JOURNEY_TIMEOUT_MS,
+);
+
+/** What each round should report: the whole window of chunks taken. */
+function fullWindows(rounds: number): readonly number[] {
+  return Array.from({ length: rounds }, () => CHUNKS_IN_WINDOW);
+}
+
+/** The overflow scenarios need a blank page of their own, not the seat. */
+async function overflowOf(scenario: string): Promise<unknown> {
+  const context = await newBrowserContext();
+  try {
+    return await overflowOutcome(await context.newPage(), scenario);
+  } finally {
+    await context.close();
+  }
+}
+
+test(
+  "a view that refused a chunk gets its whole window back once the accepted writes drain, round after round",
+  async () => {
+    expect(await overflowOf("overflowRounds")).toEqual({
+      ok: true,
+      result: {
+        accepted: fullWindows(OVERFLOW_ROUNDS),
+        afterDrain: Array.from({ length: OVERFLOW_ROUNDS }, () => true),
+      },
+    });
+  },
+  JOURNEY_TIMEOUT_MS,
+);
+
+test(
+  "reconnects while accepted writes are still in flight leave the outstanding limit in force",
+  async () => {
+    // The streams of one page task share one window, however many reconnects there are.
+    expect(await overflowOf("reconnectsInFlight")).toEqual({
+      ok: true,
+      result: {
+        accepted: fullWindows(IN_FLIGHT_ROUNDS),
+        afterDrain: Array.from({ length: IN_FLIGHT_ROUNDS }, () => true),
+      },
+    });
+  },
+  JOURNEY_TIMEOUT_MS,
+);
+
+test(
+  "a healthy pane keeps painting what it is sent, before and after a reconnect",
+  async () => {
+    expect(await overflowOf("healthyPane")).toMatchObject({
+      ok: true,
+      result: { overflows: 0, shown: expect.stringContaining("after reconnect") },
+    });
   },
   JOURNEY_TIMEOUT_MS,
 );

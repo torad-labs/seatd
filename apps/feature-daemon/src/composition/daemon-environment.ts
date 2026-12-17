@@ -5,6 +5,7 @@ import {
   pathInRoot,
   settleRoot,
 } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import {
   describeVariableConflict,
   readVariable,
@@ -48,11 +49,6 @@ const SCOPE_STOP_RETRY_DELAY_MS = 2000;
 const SURVIVOR_SCAN_TIMEOUT_MS = 5000;
 /** How often a seat whose screen changed sends the terminal holder a checkpoint (20-terminal-holder.md section 5). */
 const CHECKPOINT_INTERVAL_MS = 30_000;
-/** How the daemon reaches the user's systemd, as `userRuntimeOf` works it out. */
-interface UserRuntime {
-  readonly userBus: UserBus;
-  readonly systemdCommandEnv: Readonly<Record<string, string>> | undefined;
-}
 
 function maxSeatsOf(env: Env): number {
   const read = setting(env, SEAT_SETTINGS.maxSeats);
@@ -105,12 +101,6 @@ function absolute(raw: string, what: string): AbsolutePath {
     throw new Error(`${what} must be an absolute path (got '${raw}')`);
   }
   return parsed.value;
-}
-
-/** The daemon's own ways to the user's systemd, which a capped seat's `systemd-run` is given. */
-export interface UserBus {
-  readonly xdgRuntimeDir: string | undefined;
-  readonly dbusSessionBusAddress: string | undefined;
 }
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -246,24 +236,27 @@ export function seatLimitsOf(env: Env, options: { readonly cwd: string }): Omit<
     maxSeats: maxSeatsOf(env),
     scopeStops: {
       attemptLimit: numberSettingOf(env, {
-        name: "SEATD_SCOPE_STOP_ATTEMPTS",
+        name: SEATD_VARIABLE.scopeStopAttempts.current,
         fallback: SCOPE_STOP_ATTEMPT_LIMIT,
       }),
       retryDelayMs: numberSettingOf(env, {
-        name: "SEATD_SCOPE_STOP_RETRY_MS",
+        name: SEATD_VARIABLE.scopeStopRetryMs.current,
         fallback: SCOPE_STOP_RETRY_DELAY_MS,
       }),
     },
     scopeLimits: {
-      cpuQuota: envValue(env, "SEATD_SEAT_CPU_QUOTA") ?? "800%",
-      tasksMax: numberSettingOf(env, { name: "SEATD_SEAT_TASKS_MAX", fallback: SCOPE_DEFAULTS.tasksMax }),
+      cpuQuota: envValue(env, SEATD_VARIABLE.seatCpuQuota.current) ?? "800%",
+      tasksMax: numberSettingOf(env, {
+        name: SEATD_VARIABLE.seatTasksMax.current,
+        fallback: SCOPE_DEFAULTS.tasksMax,
+      }),
       oomScoreAdjust: numberSettingOf(env, {
-        name: "SEATD_SEAT_OOM_SCORE_ADJUST",
+        name: SEATD_VARIABLE.seatOomScoreAdjust.current,
         fallback: SCOPE_DEFAULTS.oomScoreAdjust,
         minimum: SCOPE_DEFAULTS.minimumOomScoreAdjust,
       }),
       stopTimeoutSeconds: numberSettingOf(env, {
-        name: "SEATD_SCOPE_STOP_TIMEOUT_SECONDS",
+        name: SEATD_VARIABLE.scopeStopTimeoutSeconds.current,
         fallback: SCOPE_DEFAULTS.stopTimeoutSeconds,
       }),
       memoryHigh: memoryValueOf(env, SEAT_SETTINGS.memoryHigh, {
@@ -277,44 +270,14 @@ export function seatLimitsOf(env: Env, options: { readonly cwd: string }): Omit<
       }),
     },
     survivorScanTimeoutMs: numberSettingOf(env, {
-      name: "SEATD_SURVIVOR_SCAN_TIMEOUT_MS",
+      name: SEATD_VARIABLE.survivorScanTimeoutMs.current,
       fallback: SURVIVOR_SCAN_TIMEOUT_MS,
     }),
     checkpointIntervalMs: numberSettingOf(env, {
-      name: "SEATD_CHECKPOINT_INTERVAL_MS",
+      name: SEATD_VARIABLE.checkpointIntervalMs.current,
       fallback: CHECKPOINT_INTERVAL_MS,
     }),
     defaultWorkDir: absolute(options.cwd, "the daemon's working directory"),
-  };
-}
-
-/**
- * How the daemon reaches the user's systemd. systemd's user commands find it through
- * `DBUS_SESSION_BUS_ADDRESS`, else through `XDG_RUNTIME_DIR`, and with neither they refuse to run, so
- * no seat could start in a scope. A daemon started outside a login session, by a test harness or a
- * cron job, often has neither, so it uses the folder systemd-logind made for its user, as the user's
- * own systemd does, and gives it to systemd's commands and to capped seats. With neither and no
- * such folder, nothing is added, and a capped spawn is refused naming both variables.
- */
-export function userRuntimeOf(env: Env, findUserRuntimeDir: () => string | undefined): UserRuntime {
-  const xdgRuntimeDir = envValue(env, "XDG_RUNTIME_DIR");
-  const dbusSessionBusAddress = envValue(env, "DBUS_SESSION_BUS_ADDRESS");
-  let found: string | undefined;
-  if (xdgRuntimeDir === undefined && dbusSessionBusAddress === undefined) {
-    found = findUserRuntimeDir();
-  }
-  if (found === undefined) {
-    return { userBus: { xdgRuntimeDir, dbusSessionBusAddress }, systemdCommandEnv: undefined };
-  }
-  const inherited: (readonly [string, string])[] = [];
-  for (const [key, present] of Object.entries(env)) {
-    if (present !== undefined) {
-      inherited.push([key, present]);
-    }
-  }
-  return {
-    userBus: { xdgRuntimeDir: found, dbusSessionBusAddress: undefined },
-    systemdCommandEnv: Object.fromEntries([...inherited, ["XDG_RUNTIME_DIR", found]]),
   };
 }
 

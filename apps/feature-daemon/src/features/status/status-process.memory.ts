@@ -1,5 +1,5 @@
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { StatusLaunchSnapshot } from "./status.types.ts";
+import type { StatusLaunchSnapshot, StatusPressureSnapshot } from "./status.types.ts";
 import type { StatusProcessPort } from "./status-process.port.ts";
 
 interface ProcessRecord {
@@ -17,11 +17,14 @@ interface ProcessRecord {
 
 export interface StatusProcessMemory extends StatusProcessPort {
   set(seat: SeatName, record: ProcessRecord): void;
+  /** The pressure the seat's run reads as, until it is set again or the seat is removed. */
+  setPressure(seat: SeatName, pressure: StatusPressureSnapshot): void;
   remove(seat: SeatName): void;
 }
 
 export function createStatusProcessMemory(): StatusProcessMemory {
   const entries = new Map<SeatName, ProcessRecord>();
+  const pressures = new Map<SeatName, StatusPressureSnapshot>();
   return {
     describe: (seat: SeatName): ReturnType<StatusProcessPort["describe"]> => {
       const record = entries.get(seat);
@@ -30,11 +33,16 @@ export function createStatusProcessMemory(): StatusProcessMemory {
       }
       return { ...record, work: record.work, launch: record.launch };
     },
+    pressure: (seat: SeatName): StatusPressureSnapshot | undefined => pressures.get(seat),
     set: (seat: SeatName, record: ProcessRecord): void => {
       entries.set(seat, record);
     },
+    setPressure: (seat: SeatName, pressure: StatusPressureSnapshot): void => {
+      pressures.set(seat, pressure);
+    },
     remove: (seat: SeatName): void => {
       entries.delete(seat);
+      pressures.delete(seat);
     },
   };
 }

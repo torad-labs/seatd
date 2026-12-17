@@ -91,5 +91,18 @@ function lateReplyOf(tail: string, text: string, hasRead: boolean): LateReply {
   return { tail: "", isLate: false };
 }
 
+/**
+ * What the turn's text holds past a step of calls that `agy` wrote `content` in: what ACP said after that step's
+ * text, which may follow text no step holds. All of it where the step's text is not found.
+ */
+function textPastStep(text: string, content: string): string {
+  const said = content.trim();
+  const at = text.indexOf(said);
+  if (said.length === 0 || at === -1) {
+    return text;
+  }
+  return text.slice(at + said.length);
+}
+
 export type { LateReply };
-export { lateReplyOf, replyTailOf, streamedPastAttempt };
+export { lateReplyOf, replyTailOf, streamedPastAttempt, textPastStep };

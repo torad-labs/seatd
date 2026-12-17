@@ -10,6 +10,7 @@ import {
   CHANNEL_PACING_INDEX_MIGRATION_SQL,
   DELIVERY_CHOICE_MIGRATION_SQL,
   DELIVERY_EPISODE_MIGRATION_SQL,
+  DELIVERY_SESSION_MIGRATION_SQL,
   NATIVE_TARGET_MIGRATION_SQL,
 } from "./delivery-schema.sqlite.ts";
 import { SEAT_DONE_MIGRATION_SQL } from "./done.sqlite.ts";
@@ -21,7 +22,7 @@ import {
 } from "./episode-schema.sqlite.ts";
 import { RECOVERY_SCOPES_MIGRATION_SQL } from "./recovery-scopes.sqlite.ts";
 import { RESOURCE_HOLDER_MIGRATION_SQL, RESOURCES_MIGRATION_SQL } from "./seat-isolation.sqlite.ts";
-import { SEAT_NAMES_MIGRATION_SQL } from "./seat-name.sqlite.ts";
+import { SEAT_NAME_PIPE_MIGRATION_SQL, SEAT_NAMES_MIGRATION_SQL } from "./seat-name.sqlite.ts";
 import { PENDING_RECOVERY_MIGRATION_SQL, RECOVERY_ATTEMPT_MIGRATION_SQL } from "./seat-recovery.sqlite.ts";
 import { SESSION_BINDING_MIGRATION_SQL } from "./session-binding.sqlite.ts";
 import { TURN_INBOX_MIGRATION_SQL } from "./turn-inbox.sqlite.ts";
@@ -132,4 +133,6 @@ export const SEATD_MIGRATIONS: readonly string[] = [
   RESOURCES_MIGRATION_SQL,
   RESOURCE_HOLDER_MIGRATION_SQL,
   SEAT_DONE_MIGRATION_SQL,
+  SEAT_NAME_PIPE_MIGRATION_SQL,
+  DELIVERY_SESSION_MIGRATION_SQL,
 ];

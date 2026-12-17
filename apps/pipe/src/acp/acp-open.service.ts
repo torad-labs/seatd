@@ -1,7 +1,7 @@
 import type { AcpConnection, AcpSessionDeps, AcpSessionMapping } from "./acp.types.ts";
 import { DEFAULT_CONTEXT_WINDOW, rosterOfSession } from "./acp-args.policy.ts";
 import { bridgeClientInfoOf } from "./acp-client-info.policy.ts";
-import { unusableReasonOf } from "./acp-control.policy.ts";
+import { unopenedReasonOf, unusableReasonOf } from "./acp-control.policy.ts";
 import { supportsNativeSystemPromptAppend } from "./acp-guidance.policy.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { Handshaken, OpenedAcpResult, OpenSessionOptions } from "./acp-open.types.ts";
@@ -75,6 +75,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
     parentSessionId: options.acpSessionId,
     // A conversation asked for again, by a replacement or a resume, may hold children that finished unseen.
     isResumedConversation: options.resumeId !== undefined,
+    connection: options.connection,
   });
   drawer.setParentUuid(lastUuid);
   await sessionOptions.sessionRecord.identify({
@@ -110,6 +111,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
     currentModel: nextModel,
     pendingHandoff: pendingHandoffOf(existingTranscript, options),
     unusableReason: undefined,
+    effortRefusal: settled.effortRefusal,
   };
 }
 
@@ -209,7 +211,7 @@ async function openLiveAcpSession(
   if (opened.answer.kind !== "result" || opened.acpSessionId === undefined) {
     return failedOpen(connection, {
       currentModel: options.currentModel,
-      reason: unusableReasonOf(opened.answer, connection.lastWords()),
+      reason: unopenedReasonOf(opened.answer, connection.lastWords()),
     });
   }
   logUnresumed(deps, {

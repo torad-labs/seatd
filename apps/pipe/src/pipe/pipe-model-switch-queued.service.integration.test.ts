@@ -23,6 +23,7 @@ import {
   resultFor,
   SET_GEMINI,
 } from "./_pipe-switch-queued-scene.ts";
+import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 const CANCEL =
   '{"type":"control_request","request_id":"withdraw-M","request":{"subtype":"cancel_async_message","message_uuid":"queued-M"}}';
@@ -43,11 +44,12 @@ test("a model switch lets the queued message finish once in the original program
       await oldProgramAnswers(scene, "during-M");
       first?.say(resultFor(MESSAGE));
       await answerDrain(first);
-      await until(() => inputOf(host.started[1]).includes(LATER), "later message reached the replacement");
+      await until(() => inputOf(host.started[1]).includes(SET_FABLE), "the replacement read the switch");
       const [, fresh] = host.started;
       const answer = '{"type":"control_response","response":{"subtype":"success","request_id":"r-fable"}}';
       fresh?.say(answer);
       await until(() => seen().includes(answer), "Desktop received the model selection answer");
+      await until(() => inputOf(fresh).includes(LATER), "later message reached the replacement");
       expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([
         resultFor("brief-1"),
         resultFor(MESSAGE),
@@ -72,9 +74,11 @@ for (const source of [GEMINI, FABLE]) {
         const { first, host, seen, running } = scene;
         await queueMessage(scene, source);
         let change = SET_FABLE;
+        let changeId = "r-fable";
         let detail = '{"cancelled":true,"message_uuid":"queued-M"}';
         if (source === FABLE) {
           change = SET_GEMINI;
+          changeId = "r-gemini";
           detail = '{"cancelled":true}';
         }
         await askToSwitch(scene, change);
@@ -90,6 +94,7 @@ for (const source of [GEMINI, FABLE]) {
         expect(seen()).toContain(answer);
         expect(seen().filter((line) => line.includes('"type":"result"'))).toEqual([resultFor("brief-1")]);
         expect(inputOf(host.started[1])).not.toContain(MESSAGE);
+        await acceptSwitch(host.started[1], changeId);
         host.started[1]?.end({ code: 0, signal: undefined });
         expect(await running).toBe(0);
       },
@@ -174,6 +179,7 @@ test("a switch requested between results waits for both messages left in the que
         resultFor("assigned-by-program"),
       ]);
       expect(inputOf(host.started[1])).not.toContain(anonymous);
+      await acceptSwitch(host.started[1], "r-fable");
       host.started[1]?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
     },

@@ -1,4 +1,5 @@
 import type { SeatExit, SeatSignal } from "#features/seats/seat.types.ts";
+import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type {
   ProcessSpawnFailure,
   ProcessSpec,
@@ -29,16 +30,17 @@ function createSimProcess(options: { script: SimScript; pid: number }): SeatProc
     // Each write of the caller's plays the next turn; writes after the last turn do nothing
     // (`backends/sim/SimBackend.kt:132-142`). A terminal reply is the screen answering a query in a
     // turn's own output, not input, so it plays no turn.
-    write: (_bytes: Uint8Array, origin: WriteOrigin): void => {
+    write: (_bytes: Uint8Array, origin: WriteOrigin): WriteOutcome => {
       const turn = script.turns[cursor];
       if (hasExited || turn === undefined || origin === "terminalReply") {
-        return;
+        return ok();
       }
       cursor += 1;
       listener?.(turn.output);
       if (turn.exitCode !== undefined) {
         exit({ code: turn.exitCode, signal: undefined });
       }
+      return ok();
     },
     resize: () => undefined,
     // SIGKILL ends a sim seat, as the kernel ends any process and as the seat service's kill sends it;

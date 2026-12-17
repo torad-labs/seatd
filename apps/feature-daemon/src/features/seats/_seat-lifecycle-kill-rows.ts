@@ -15,7 +15,7 @@ import {
   STOPPED,
   VANISHED_CAUSE,
 } from "./_seat-lifecycle-states.ts";
-import { UNOBSERVED_EXIT } from "./seat.types.ts";
+import { HOLDER_ENDED_CAUSE, PROVEN_UNSEEN_EXIT, UNOBSERVED_EXIT } from "./seat.types.ts";
 
 /**
  * What a kill may stamp. A request to kill is not a kill that landed, so `killed` is written only on proof: a scope stop
@@ -139,6 +139,31 @@ export const killRows: readonly Row[] = [
       { kind: "publishExit", exit: UNOBSERVED_EXIT },
       { kind: "closeScreen" },
     ],
+  },
+  {
+    name: "killing, its lost holder's leader's life ended, the stop answered gone: stamp faultTruncated with the holder's cause, publish the proven unseen exit, as no unit and no leader is left",
+    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true }),
+    event: { kind: "leaderVanished", cause: HOLDER_ENDED_CAUSE, isLifeEnded: true },
+    to: { kind: "settled", seat: SEAT, exit: PROVEN_UNSEEN_EXIT },
+    effects: [
+      { kind: "stampEpisode", reason: "faultTruncated", cause: HOLDER_ENDED_CAUSE },
+      { kind: "publishExit", exit: PROVEN_UNSEEN_EXIT },
+      { kind: "closeScreen" },
+    ],
+  },
+  {
+    name: "killing, its lost holder's leader's life ended after a stop emptied the scope: settled with its killed stamp, publish the proven unseen exit",
+    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
+    event: { kind: "leaderVanished", cause: HOLDER_ENDED_CAUSE, isLifeEnded: true },
+    to: { kind: "settled", seat: SEAT, exit: PROVEN_UNSEEN_EXIT },
+    effects: [{ kind: "publishExit", exit: PROVEN_UNSEEN_EXIT }, { kind: "closeScreen" }],
+  },
+  {
+    name: "killing, leaderVanished by its place after a stop emptied the scope, its life not proven ended: publish the unobserved exit",
+    from: killing({ scope: SCOPE, attempts: 1, isConfirmed: true, isStamped: true }),
+    event: { kind: "leaderVanished" },
+    to: { kind: "settled", seat: SEAT, exit: UNOBSERVED_EXIT },
+    effects: [{ kind: "publishExit", exit: UNOBSERVED_EXIT }, { kind: "closeScreen" }],
   },
   {
     name: "killing, leaderVanished before the scope stop answers: name stays blocked until it does, with the faultTruncated candidate",

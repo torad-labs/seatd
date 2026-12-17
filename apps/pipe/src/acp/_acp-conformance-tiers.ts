@@ -3,19 +3,28 @@ import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * Pure capability-tier classifier for Desktop `control_request` conformance suites (`acp` and `codex`),
- * distinguishing `supported`, partial (`rewind_files`), `noop`, and `unsupported_request` responses from
- * unexpected replies without placing `expect()` calls inside helpers or branches.
+ * distinguishing `supported`, partial (`rewind_files`), `noop`, `unsupported_request` and, for a runner that names
+ * every request Desktop sends (`known`), `broken_line` responses from unexpected replies without placing `expect()`
+ * calls inside helpers or branches.
  */
 
-type ExpectedSubtypeTier = "supported" | "rewind_files" | "noop" | "unsupported_request";
+type ExpectedSubtypeTier = "supported" | "rewind_files" | "noop" | "unsupported_request" | "broken_line";
 type SubtypeTier = ExpectedSubtypeTier | "unexpected";
 
 interface RunnerTierSets {
   readonly supported: ReadonlySet<string>;
   readonly noop: ReadonlySet<string>;
+  /** Every request Desktop sends, for a runner that refuses any other name as a broken line. */
+  readonly known?: ReadonlySet<string>;
 }
 
+/** What a runner that names every Desktop request says to a line naming none: a plain error, never queued. */
+const BROKEN_LINE_TEXT = "names no request Claude Desktop sends";
+
 function expectedSubtypeTierOf(subtype: string, tiers: RunnerTierSets): ExpectedSubtypeTier {
+  if (tiers.known !== undefined && !tiers.known.has(subtype)) {
+    return "broken_line";
+  }
   if (tiers.supported.has(subtype)) {
     return "supported";
   }
@@ -56,6 +65,9 @@ function hasExpectedShape(subtype: string, body: JsonRecord): boolean {
   if (subtype === "cancel_async_message") {
     return body.cancelled === false;
   }
+  if (subtype === "update_queued_message") {
+    return body.outcome === "too_late";
+  }
   return true;
 }
 
@@ -90,8 +102,12 @@ function actualSubtypeTierOf(
     return "unexpected";
   }
   const errorText = stringField(inner, "error") ?? "";
-  if (stringField(inner, "error_code") === "unsupported_request" && errorText.includes(subtype)) {
+  const errorCode = stringField(inner, "error_code");
+  if (errorCode === "unsupported_request" && errorText.includes(subtype)) {
     return "unsupported_request";
+  }
+  if (errorCode === undefined && errorText.includes(subtype) && errorText.includes(BROKEN_LINE_TEXT)) {
+    return "broken_line";
   }
   return "unexpected";
 }

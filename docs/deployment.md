@@ -353,7 +353,8 @@ Without systemd (macOS), restart the daemon as in step 3. See
 4. Run `seatd doctor`.
 
 The new **holder** takes effect only at the holder's next restart, and restarting the holder ends the PTYs it
-owns. Choose when to do that:
+owns. Until then `seatd version` and the `build` check of `seatd doctor` show its build as kept by design, which is no
+fault; only a daemon a restart missed is warned of. Choose when to do that:
 
 ```sh
 systemctl --user restart seatd-holder                          # Linux
@@ -375,6 +376,160 @@ upgrade does not change). After an upgrade, that path names the new build while 
 the switch starts the new translator under the old launcher. If the two builds disagree on how they talk, the switch
 fails and the session it was serving can be lost. On macOS, end or let finish the pipe seats whose model you will
 switch before you upgrade, or start them again after it.
+
+**Rollout and rollback of per-task Stop in Desktop Gemini sessions.** The build in which Stop on a background task
+answers only for an end it has seen
+([Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#background-tasks-and-stop-with-agy))
+changes `seatd-pipe` alone: the daemon, the database and the wire protocol are as they were, and nothing is
+migrated. What changed is what a translator keeps in its private runtime folder: one
+`seatd-pipe-launches-<uuid>` folder for each connection to `agy`, in `seatd-pipe-recovery-<uid>` under
+`$XDG_RUNTIME_DIR`, else `$TMPDIR`, else `/tmp`, as the translator's own environment has them (each folder mode
+0700, each record 0600; the shell shims, which are run, 0700). Where a folder cannot be made there, or its lease
+cannot be taken, the connection's folder is temporary: its commands can be stopped while the connection lasts, it
+goes with the connection, and nothing of it is carried. Where no folder can be made at all, or launches are not
+witnessed (`--acp-launch-witness=off`), the connection records no launch and Stop on its commands is refused. In
+each of these cases a command row still shown when the connection closes is not dropped: it stays listed as "State
+unknown", with its Stop refused, for as long as that translator runs. In a folder that is kept:
+
+- The record of each command it launches is now one line, `v1 <pid> <form> <start>`: a version, the shell's pid
+  and that pid's start in the host's own form (`ticks`, clock ticks since boot, on Linux; `micros`, microseconds,
+  on macOS), where it held the pid and a second. The shim does not write that line. It has `seatd-pipe` itself
+  record it (`seatd-pipe --acp-launch-start`), which reads the start from the host; where that cannot be done the
+  launch's record names no process, and the command runs all the same. One line is still the shim's to write:
+  where the file at the translator's path was replaced by a build without that helper, the shim appends the
+  earlier `<pid> <seconds>` itself, as that build's shim did. A Stop takes such a line only on the connection that
+  witnessed the launch, by parentage and age (the pid is a process under this translator that leads its own group
+  and did not begin after the recorded second), which is weaker than the start a `v1` line names. It is never
+  taken beside a `v1` line, where the two together are ambiguous, and never by a later translator, which answers
+  as for any older build's record. A start to the second (`ctime`), as an
+  earlier build's shim could write, is still read. It is never grounds for a signal, nor for calling a command
+  gone, after a reboot either. The hook's records and the
+  shell's arrival are written under the same private-file rule they are read under, and what cannot be written
+  under it is written nowhere else. A command call the hook could not record is denied: `agy` is told nothing was
+  started. An arrival that could not be recorded leaves the launch unidentified, and Stop on that command is
+  refused.
+- New: `owner.json` (the connection the folder was made for, where its launches were recorded (the pid space,
+  which on Linux names the machine by its `/etc/machine-id`, and the boot), and, where each is
+  known, the session whose commands these are now and the launcher that ran it, as a pid and its exact start), one
+  `rows/<row>.json` for each command row Desktop is still shown whose record could be written (with the launch that
+  row is bound to, once it is, and whether it may still be found by name), and `signalled/<launch>` for a command a
+  Stop has begun to signal: it is written before the signal and completed after it, and no later Stop signals a
+  command whose mark is there, finished or not, or cannot be read. Until then the command has `unsignalled/<launch>`,
+  made by the hook when it announces the launch: a command announced with that record that has neither has lost
+  what was done to it, and no Stop signals it. A launch announced with no such record, by an earlier build's hook
+  or in a folder with no place for one, is read by its mark alone, as before. `disputed/<launch>` says a launch is
+  nobody's, because rows of more than one invocation claimed it: it is one record, no row's record is rewritten
+  for it, and nothing removes it but the folder's removal. They hold ids alone: no command line, description or
+  prompt is written in them.
+- A folder has one holder, the translator that has its lease: on Linux an abstract socket name of the folder's
+  path, on macOS a lock on `<folder>.lock` beside the folder. The system gives the lease back when the translator
+  ends, however it ends, and never because time has passed. Nothing in a kept folder is written, taken over or
+  removed without it, and a folder whose owner record or any of whose rows its holder cannot read whole is kept as
+  it is, not removed, one that records no row included. It is held as unproven for as long as that translator
+  runs, whatever a later read shows: its rows are shown as "State unknown", and nothing is signalled or removed
+  through it. A launch's record that cannot be read refuses the Stop that needed it, and keeps its folder out of
+  the cleanup of folders nobody holds. What cannot be read is never taken for what is not there.
+- A folder used to be removed when its connection ended. It now stays while it records a row, with its hook and
+  shims removed, and goes with its last row. A later translator may also remove a folder nobody holds, as it
+  starts, once every command it records is verified gone and all its records could be read. A folder is
+  removed this way only when its launches are proven to be this machine's: recorded on this boot, or, on Linux, on
+  an earlier boot under this machine's id. A boot counts only when it is named as the system names one, a UUID, in
+  the folder's record and on the host alike: a boot given empty, cut short or in any other words is not another
+  boot, proves no reboot, and keeps the folder. After such a reboot a command is said to have ended only when its
+  launch was recorded as a Linux machine records one (`v1 <pid> ticks <start>`): a `ctime` line, which gives the
+  start to the second, and a `micros` line, which a Mac writes, stay "State unknown" and keep the folder. So does
+  a command whose launch record is no longer there. On macOS the pid space has one name on every Mac, so a folder
+  from another boot cannot be told from another Mac's (a runtime folder that is shared, or was moved): it is not
+  removed, and its commands are not said to have ended. Such folders stay until you remove them (see "Removing a
+  recovery folder by hand" below). That cleanup is opportunistic: at one start it goes through at most 64 of the
+  folders nobody holds and reads at most 4096 records of them in all (row records and launch records). A folder's
+  records are counted before any is read, and a folder with more than the start has left is not read and is left
+  for a later start. It promises no folder's removal by any time. Looking for a session's own folders, to take
+  them over or to stop a command, is separate and complete: every folder is looked at, a bounded batch at a time,
+  and a root or a folder that cannot be read leaves what was not found unknown, never absent.
+
+So:
+
+- A session open across the upgrade keeps its old translator, and the old Stop, until it has a fresh one: close the
+  session and open it again, or quit and reopen Desktop. Until then that translator keeps writing its own older
+  records, which hold each command's line as they did before the upgrade.
+- Commands the old build's translator left running are not carried into the fresh one: the old build removed its
+  records as it closed. A folder a crash of the old build left is directly under the runtime folder, where this
+  build does not look: it stays, and a Stop that names one of its rows is answered as no such task, not as an
+  older build's record. Under `seatd-pipe-recovery-<uid>`, a folder with no `owner.json` this build reads is not
+  taken over and not removed by it.
+- A launcher of this build tells the translator it starts which process it is (`--acp-launcher=<pid>.<start>`) and,
+  at `/clear`, which conversation the new one succeeds (`--acp-succeeds=<session id>`). A launcher of the previous
+  build says neither, and a translator takes over a session's commands only under a launcher it can validate.
+  Under a previous build's launcher, then, a translator of this build takes nothing over, at `/clear` or on a
+  resume: a command the earlier conversation left running keeps running, and a Stop of its row is refused as
+  unknown, started by another session. It also learns of that launcher's death only from its own parent's pid
+  changing after its first look at it, which misses a launcher already dead by then and one behind a wrapper that
+  lives on. Both end once the session runs under a launcher of this build: quit and reopen Desktop. The
+  same holds for a translator started with no launcher at all. A launcher's flag given empty, with no value, or
+  twice with two different values is not read as a flag left out: the translator takes nothing over, on a resume
+  that names the session too. A translator refused a handover on what it was told says why in one line of its log
+  ("no earlier commands of the session are taken over: ..."): no launcher it could validate, a launcher flag it
+  could not use, more than one session to resume, a resume together with a session to succeed, or a fork told
+  that it succeeds a session. The line names the flag or the reason, and no session, process or command. A plain
+  fork, which was told of no session to take over, writes none, and neither does a translator that was free to
+  take a session's folders over and found none that was its to take.
+- A launch record with no version, in a folder this build reads, is never grounds for a signal, and nothing read
+  of its process says its command has ended, after a reboot either: Stop for such a command is refused as
+  "unknown, record from an older build".
+- Rolling back is installing the previous build (in the repository, reverting the one pull request). Running
+  sessions keep working in both directions. The previous build does not read a `v1` record, so it refuses Stop for
+  a command the newer build launched, and it neither carries nor removes the folders the newer build kept. Leave
+  them where they are. Installing the newer build again makes their later cleanup possible and does not promise
+  it: a session resumed under it takes up the folders that are its own, and any other is removed only when the
+  opportunistic cleanup above reaches it and can prove every command it records gone.
+
+**Removing a recovery folder by hand.** Prefer to leave these folders alone: `seatd-pipe` removes one itself,
+under the folder's lease and on proof, and a person can only approximate both. A folder under
+`seatd-pipe-recovery-<uid>` can be the only record of which process a still-running command is and whether a Stop
+already signalled it. No Desktop session being open is not a reason to remove one: a command can outlive its
+session, its translator and its launcher. Remove a folder by hand only when all of the following hold, checked in
+this order. On any doubt, leave it.
+
+1. **Nobody holds the folder or can still write to it.** No `seatd-pipe` of yours is running, and no `agy` that
+   one of them started. A running translator holds the folders of its connections, one it has just made and that
+   is still empty included, and an `agy` that outlived its translator can still have its hook write to one.
+2. **The folder was recorded here, on this boot.** Its `owner.json` says where its launches were recorded, as
+   `origin.pidDomain` and `origin.bootId`, and both must be this machine's now. On Linux those are
+   `linux:<the contents of /etc/machine-id>:<what /proc/self/ns/pid links to>` and the contents of
+   `/proc/sys/kernel/random/boot_id`; on macOS, `darwin` and what `sysctl -n kern.bootsessionuuid` prints. A
+   folder that is shared between machines, or was moved, can record commands that run where this machine cannot
+   see them, and a pid asked of this machine says nothing of those. If `owner.json` is missing, cannot be read or
+   names anywhere else, stop here.
+3. **Every command it records is verified ended.** Each file in its `launches/` is one command, and each line of
+   it reads `v1 <pid> <form> <start>`. That command is over only when the system has no process group of that
+   number, which `kill -0 -- -<pid>` says with "No such process". A launch file with no such line, a record of an
+   older build, or anything that cannot be read this way is not verified.
+
+One case needs no check of pids: after a reboot of the very machine a folder was recorded on, none of its commands
+is left. The first condition still applies, and the machine must be proven. On Linux, `origin.pidDomain` names
+this machine's id as above, and the boot id differs, as it should. On a Mac nothing in the folder says which Mac
+recorded it, so remove one only if you know the folder never left this Mac. On Linux the build reaches that
+conclusion itself, for each launch recorded in the `ticks` form under a boot named by a UUID. On a Mac it cannot
+yet, so after a restart it keeps such folders, unresolved, and removing them is yours to do.
+
+What a release proves of this behavior: its workflow runs the Desktop Stop product check
+([CONTRIBUTING.md](../CONTRIBUTING.md#tests)) on every platform it builds, against both forms `seatd-pipe` ships
+in, and a failure in either stops the release. One form is the `seatd-pipe-<version>-<platform>.tar.gz` archive's
+own file. The other is the full archive's `seatd-pipe`, a symlink to the multi-call `seatd`, which is what the
+install lines above leave in `~/.local/lib/seatd`. Both are the one multi-call program; under each name it runs
+itself again, as its translator and as its launch hook, by a different path, so each is checked as it was
+unpacked. The Intel Mac archive's programs run under Rosetta 2 there; no run of them on an Intel Mac is recorded.
+Before a tag, the repository's automation runs the check on the two macOS archives alone, for each pull request
+(`.github/workflows/macos-packaged.yml`, which publishes nothing). The Linux archives are checked only in the
+release workflow, when a tag is pushed, and no run of the `linux-aarch64` archive's check outside it is recorded.
+The check proves only the forms it is named: run by hand,
+name both. It drives a stand-in `agy` and never Desktop, so it does not prove the live pair: what no recorded run
+has observed is listed under
+[Known limits](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#known-limits). No macOS run of the
+revision that last changed this behavior is recorded yet: the whole check on Apple silicon and the packaged check
+of both forms, on Apple silicon and of the Intel archive under Rosetta 2, are outstanding, and the macOS runs that
+are recorded are of an earlier revision.
 
 ## Installing seatd on its own
 
@@ -442,7 +597,11 @@ the remote host through SSH. Attach uses a TTY; other commands use pipes. The ro
 are the remote host's, and SSH handles authentication and host keys.
 
 **In a browser.** `seatd-web` is an optional gateway that serves a terminal page. It listens on `127.0.0.1:8789` by
-default. Install it like the other units:
+default. A slow browser can reconnect the same pane after an output overflow. Only writes accepted by
+the terminal count against its pending limit; reconnecting neither charges rejected chunks nor forgets
+writes the terminal is still processing.
+
+Install it like the other units:
 
 ```sh
 install -m 0644 seatd-web.service ~/.config/systemd/user/

@@ -42,7 +42,10 @@ function failureOf(refusal: SeatRenameRefusal): SeatRenameFailure {
   return refusal;
 }
 
-/** Moves the declaration of `from` to `to`, unless `to` has one of its own. Answers whether it moved. */
+/**
+ * Moves the declaration of `from` to `to`, unless `to` has one of its own, in one write, so a refused write leaves it
+ * under `from` alone. Answers whether it moved.
+ */
 function moveDeclaration(
   parts: Pick<SeatRenamesParts, "declarations" | "now">,
   rename: { readonly from: SeatName; readonly to: SeatName },
@@ -52,11 +55,30 @@ function moveDeclaration(
   if (read === undefined || !read.ok) {
     return false;
   }
-  if (!declarations.insertIfAbsent({ ...read.value, seat: rename.to, updatedAt: parts.now() })) {
-    return false;
+  return declarations.move(rename.from, { ...read.value, seat: rename.to, updatedAt: parts.now() });
+}
+
+/**
+ * Runs one step that follows a rename already kept. The rename took effect and is answered so, whatever the step
+ * does, so a step that throws is logged rather than reported as the rename's failure.
+ */
+function afterRename<T>(
+  parts: Pick<SeatRenamesParts, "logger">,
+  step: {
+    readonly what: string;
+    readonly rename: { readonly from: SeatName; readonly to: SeatName };
+    run(): T;
+  },
+): T | undefined {
+  try {
+    return step.run();
+  } catch (stepError) {
+    parts.logger.warn(`a renamed seat's ${step.what} could not follow its rename`, {
+      ...step.rename,
+      error: stepError,
+    });
+    return undefined;
   }
-  declarations.remove(rename.from);
-  return true;
 }
 
 function savePanes(
@@ -68,8 +90,12 @@ function savePanes(
   },
 ): void {
   const { workspace, renamed, rename } = change;
-  const stored = parts.workspaces.put({ workspace: renamed, expectedRevision: workspace.revision });
-  if (stored !== "saved") {
+  const stored = afterRename(parts, {
+    what: "workspace panes",
+    rename,
+    run: () => parts.workspaces.put({ workspace: renamed, expectedRevision: workspace.revision }),
+  });
+  if (stored !== undefined && stored !== "saved") {
     parts.logger.warn("a workspace's panes kept a renamed seat's old name", {
       workspace: workspace.id,
       stored,
@@ -78,12 +104,17 @@ function savePanes(
   }
 }
 
-/** Every workspace pane that shows `from` shows `to`, each workspace saved at its next revision. */
+/**
+ * Every workspace pane that shows `from` shows `to`, each workspace saved at its next revision. A workspace the store
+ * will not read or save keeps the old name, and is logged.
+ */
 function renamePanes(
   parts: Pick<SeatRenamesParts, "workspaces" | "logger">,
   rename: { readonly from: SeatName; readonly to: SeatName },
 ): void {
-  for (const workspace of parts.workspaces.list()) {
+  const workspaces =
+    afterRename(parts, { what: "workspaces", rename, run: () => parts.workspaces.list() }) ?? [];
+  for (const workspace of workspaces) {
     const renamed = workspaceWithSeatRenamed(workspace, rename);
     if (renamed !== undefined) {
       savePanes(parts, { workspace, renamed, rename });
@@ -118,6 +149,11 @@ function renameRunning(
   rename: { readonly seat: SeatName; readonly to: SeatName; readonly cause: RenameCause },
 ): Result<SeatRenameOutcome, SeatRenameFailure> {
   const { seat, to, cause } = rename;
+  // A pipe seat's session is its caller's, so the caller's name for it moves no seat, and a rename writes nothing to it.
+  const isPipe = parts.seats.isPipeSeat(seat);
+  if (isPipe && cause === "session") {
+    return err({ kind: "pipeSeat", seat });
+  }
   const isOwnName = to === seat || to === parts.seats.nameOf(seat);
   if (!isOwnName && parts.declarations.has(to)) {
     return err({ kind: "nameTaken", name: to });
@@ -130,12 +166,17 @@ function renameRunning(
   if (from === to) {
     return ok({ seat, from, to, isSessionNamed: false });
   }
-  parts.renamed?.(seat);
+  afterRename(parts, { what: "observers", rename: { from, to }, run: () => parts.renamed?.(seat) });
   renamePanes(parts, { from, to });
   // A rename the session asked for keeps the person's own wording in the session (section 4).
   let isSessionNamed = false;
-  if (cause === "caller") {
-    isSessionNamed = parts.sessions?.nameSession(seat, to) === true;
+  if (cause === "caller" && !isPipe) {
+    isSessionNamed =
+      afterRename(parts, {
+        what: "harness session",
+        rename: { from, to },
+        run: () => parts.sessions?.nameSession(seat, to),
+      }) === true;
   }
   return ok({ seat, from, to, isSessionNamed });
 }

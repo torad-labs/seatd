@@ -3,7 +3,9 @@ import type { SpawnRequest } from "./seat.types.ts";
 import type { SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
+import { countOutputGap } from "./seat-pressure.service.ts";
 import type { SpawnFailure } from "./seat-service-deps.port.ts";
+import { endUnreportedKill } from "./seat-unreported-kill.service.ts";
 
 /** Open before launch so the requested log receives the process's first output byte. */
 export function openSpawnLog(generation: SeatGeneration, request: SpawnRequest): Result<void, SpawnFailure> {
@@ -44,6 +46,13 @@ export function copyToLog(generation: SeatGeneration, chunk: Uint8Array): void {
 export function listen(generation: SeatGeneration, seatProcess: SeatProcess): void {
   const { core, seat, runtime } = generation;
   const { clock, logger, screens } = core.deps;
+  seatProcess.onOutputGap?.(() => {
+    countOutputGap(runtime);
+    if (runtime.isFeeding) {
+      logger.warn("terminal output is incomplete; waiting for a clean replay", { seat });
+      screens.markTruncated(seat);
+    }
+  });
   seatProcess.onData((chunk) => {
     copyToLog(generation, chunk);
     if (!runtime.isFeeding) {
@@ -75,6 +84,7 @@ export function listen(generation: SeatGeneration, seatProcess: SeatProcess): vo
       seatProcess.write(replies, "terminalReply");
     }
   });
+  seatProcess.onUnreportable?.(() => endUnreportedKill(generation, (event) => dispatch(generation, event)));
   void seatProcess.exited
     .then(
       async (exit) => {

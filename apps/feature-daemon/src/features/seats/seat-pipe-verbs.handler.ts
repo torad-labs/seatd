@@ -7,13 +7,13 @@ import { invalidSeatNameFailure } from "@seatd/protocol/wire-refusals";
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { NO_LABELS } from "#kernel/label-map.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import { parseScopeName, type ScopeName } from "#kernel/scope-name.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { FirstLaunchBypass } from "./first-launch-bypass.service.ts";
 import type { SeatService } from "./seat.service.ts";
 import type { SpawnRequest } from "./seat.types.ts";
-import type { PipeEvent, PipeLaunch, PipePlan } from "./seat-pipes.service.ts";
+import { isRegisteringHeld, launchOf } from "./seat-pipe-launch.handler.ts";
+import type { PipeEvent, PipeLaunch, PipePlan } from "./seat-pipe-launch.port.ts";
 import { parsePlacement } from "./seat-placement.policy.ts";
 import { spawnFailureOf, workDirFailure } from "./seat-refusals.handler.ts";
 
@@ -67,10 +67,6 @@ function planResult(
   return result;
 }
 
-function deniedFailure(reason: string): WireFailure {
-  return { code: "BACKEND_DENIED", reason };
-}
-
 /** The spawn a pipe seat goes through: no environment, labels or terminal of its caller's reach the daemon. */
 function requestOf(
   context: PipeContext,
@@ -101,32 +97,6 @@ function requestOf(
     requester: context.principal,
     ...placement.value,
   });
-}
-
-/** The launch for the process: a new one, or the one the caller already runs, found where it says. */
-async function launchOf(
-  context: PipeContext,
-  args: PipeSpawnArguments,
-  seat: SeatName,
-): Promise<Result<PipeLaunch, WireFailure>> {
-  const { pipes } = context.features.seats;
-  const { adopt } = args;
-  if (adopt === undefined) {
-    return ok(pipes.launch());
-  }
-  let scope: ScopeName | undefined;
-  if (adopt.scope !== undefined) {
-    const parsed = parseScopeName(adopt.scope);
-    if (!parsed.ok) {
-      return err({ code: "MALFORMED", reason: `adopt.scope is not a seat scope: ${adopt.scope}` });
-    }
-    scope = parsed.value;
-  }
-  const adopted = await pipes.adopt({ seat, pid: adopt.pid, scope, token: adopt.token });
-  if (!adopted.ok) {
-    return err(deniedFailure(`pipeSpawn adopt refused: ${adopted.error}`));
-  }
-  return adopted;
 }
 
 /** The plan a process its caller already runs is answered with: it starts nothing, so it spends no bypass. */
@@ -164,9 +134,12 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   if (!request.ok) {
     return { kind: "refused", failure: request.error };
   }
-  const launch = await launchOf(context, args, seat.value);
+  const launch = await launchOf(seats.pipes, args, { seat: seat.value, requester: context.principal });
   if (!launch.ok) {
     return { kind: "refused", failure: launch.error };
+  }
+  if (!("external" in launch.value)) {
+    return { kind: "reply", result: planResult(launch.value, NOT_BYPASSED) };
   }
   const spawning = seats.spawn(request.value, { ...launch.value.external, hostSession: args.hostSession });
   if (args.adopt !== undefined) {
@@ -263,7 +236,11 @@ export interface PipeVerbs {
 
 export function pipeVerbs(features: PipeVerbPorts): PipeVerbs {
   return {
-    pipeSpawn: handlerOf(features, { run: runPipeSpawn, isSeatLaunch: true }),
+    pipeSpawn: handlerOf(features, {
+      run: runPipeSpawn,
+      isSeatLaunch: (ports: PipeVerbPorts, args: PipeSpawnArguments): boolean =>
+        !isRegisteringHeld(ports.seats.pipes, args),
+    }),
     pipeReport: handlerOf(features, { run: runPipeReport }),
     pipeInput: handlerOf(features, { run: runPipeInput }),
   };

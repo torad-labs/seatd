@@ -1,3 +1,5 @@
+import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { SeatExitNotice } from "#features/events/event.types.ts";
 import type { MemoryObserver } from "#features/events/seat-observer.memory.ts";
 import { createEpisodeRepositoryMemory } from "#features/seats/episode.repository.memory.ts";
@@ -8,6 +10,7 @@ import type { SeatNameFold, SeatServiceDeps } from "#features/seats/seat.service
 import type { SeatExit, SpawnRequest } from "#features/seats/seat.types.ts";
 import type { SeatHolding } from "#features/seats/seat-holding.port.ts";
 import { createSeatLauncherMemory, type SeatLauncherMemory } from "#features/seats/seat-launcher.memory.ts";
+import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import { createSeatNameRepositoryMemory } from "#features/seats/seat-name.repository.memory.ts";
 import type { SeatNameRepository } from "#features/seats/seat-name.repository.ts";
 import type { SeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
@@ -26,6 +29,7 @@ import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory
 import { type Principal, parseRoleName } from "#kernel/principal.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createFaultyEngines, type FaultyEngines } from "./_seat-world-engines.ts";
+import { launchingOn } from "./_seat-world-lives.ts";
 import {
   createCountingIds,
   createWorldProbes,
@@ -34,9 +38,8 @@ import {
   WORLD_START_MS,
   type WorldProbes,
   wireSeatServices,
-  withHeldSurvivorScan,
 } from "./_seat-world-parts.ts";
-import { type WorldScopeOptions, worldScopes } from "./_seat-world-scopes.ts";
+import { servedScopes, type WorldScopeOptions, worldScopes } from "./_seat-world-scopes.ts";
 
 /*
  * The seats feature as the daemon root composes it (`daemon-root.ts`), for the seat service's tests:
@@ -88,6 +91,14 @@ function createRefusingJournal(inner: JournalRepository): RefusingJournal {
   return journal;
 }
 
+/** The launcher the seat service is handed: one whose processes run on `lives`, where the world has them. */
+function launcherOn(launcher: SeatLauncher, lives: ProcessSignalsMemory | undefined): SeatLauncher {
+  if (lives === undefined) {
+    return launcher;
+  }
+  return launchingOn(launcher, lives);
+}
+
 /** The memory repositories, under a transaction that undoes both. */
 function memoryStores(clock: ManualClock): SeatWorldStores {
   const episodes = createEpisodeRepositoryMemory();
@@ -115,6 +126,15 @@ export interface SeatWorldOptions extends WorldScopeOptions {
   readonly episodeExtensions?: EpisodeExtensions;
   readonly seatNames?: SeatNameRepository;
   readonly pipeModelSwitchOf?: SeatServiceDeps["pipeModelSwitchOf"];
+  /** What the root does with a fold, run after the world records it; absent, the fold is only recorded. */
+  onNameFolded?(fold: SeatNameFold): void;
+  /**
+   * The host's processes, on which each process the launcher starts runs as a life of its pid. Absent, the seat
+   * service knows each seat's leader by its pid alone.
+   */
+  readonly lives?: ProcessSignalsMemory;
+  /** Where the host places processes, read in place of the scopes' own table, as over a written /proc. */
+  readonly membership?: ContainmentMembership;
 }
 
 /** The journal on disk, with a switch that refuses appends as a disk that went away does. */
@@ -226,16 +246,20 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
     journal,
     episodes: stores.episodes,
     storage: stores.storage,
-    launcher,
+    launcher: launcherOn(launcher, options.lives),
     holding: options.holding,
-    scopes: withHeldSurvivorScan(scopes, options.survivorScan),
+    scopes: servedScopes(scopes, { heldScan: options.survivorScan, membership: options.membership }),
     engines,
     limits: { ...seatLimitsOf(options.maxSeats), nameMaxBytes: options.nameMaxBytes },
     extensions: options.episodeExtensions,
     names: {
       seatNames,
-      onNameFolded: folds.push.bind(folds),
+      onNameFolded: (fold: SeatNameFold): void => {
+        folds.push(fold);
+        options.onNameFolded?.(fold);
+      },
       pids,
+      lives: options.lives,
       pipeModelSwitchOf: options.pipeModelSwitchOf,
     },
   });

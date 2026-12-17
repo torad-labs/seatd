@@ -185,6 +185,14 @@ async function runRestart(context: DeclarationsContext, args: ResumeArguments): 
   return startedReply(restarted.value);
 }
 
+/** A recovered row's warnings: only a row that warned carries the key, so every other is as earlier daemons sent it. */
+function warningsField(warnings: readonly string[] | undefined): JsonObject {
+  if (warnings === undefined) {
+    return {};
+  }
+  return { warnings: [...warnings] };
+}
+
 async function runRecover(context: DeclarationsContext): Promise<VerbReply> {
   const outcome = await context.features.declarations.recover();
   return {
@@ -194,6 +202,7 @@ async function runRecover(context: DeclarationsContext): Promise<VerbReply> {
         seat: row.seat,
         pid: row.pid,
         wakeSent: row.isWakeSent,
+        ...warningsField(row.warnings),
       })),
       failed: outcome.failed.map((row) => ({ seat: row.seat, reason: row.reason })),
     },

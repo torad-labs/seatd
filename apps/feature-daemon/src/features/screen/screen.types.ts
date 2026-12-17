@@ -72,14 +72,80 @@ export type ScreenReplayStep =
 export interface ScreenReplay {
   readonly size: GridSize;
   readonly steps: readonly ScreenReplayStep[];
+  /**
+   * Older output was dropped before the first step, so the screen it builds can differ from the terminal's.
+   * Absent means the replay is whole. The screen built from a truncated one is marked incomplete
+   * (`ScreenService.markTruncated`) until a whole replay rebuilds it.
+   */
+  readonly isTruncated?: boolean;
+}
+
+/** One cursor of a checkpoint, in the canonical grid: where it stands, whether the next character wraps first, and its pen. */
+export interface ScreenCheckpointCursor {
+  readonly col: number;
+  readonly row: number;
+  /** The last column was just written with autowrap on, so the next printed character goes to the next row. */
+  readonly isWrapPending: boolean;
+  readonly pen: CellStyle;
+}
+
+/** The primary screen under an alternate one: what leaving the alternate screen returns to. */
+export interface ScreenCheckpointPrimary {
+  readonly cursor: ScreenCheckpointCursor;
+  readonly cells: readonly SnapshotRow[];
+}
+
+/**
+ * What a redraw needs beyond the visible cells, the modes and the input modes: the state the program's
+ * next bytes act on that no cell shows. A checkpoint is correct when a screen built from it and then fed
+ * what follows matches the screen that kept parsing.
+ */
+export interface ScreenCheckpointState {
+  /**
+   * False when the next bytes would act on state no redraw can say: the parser is inside a string it has
+   * already acted on or one too long to keep, a character set other than ASCII is selected, or the tab
+   * stops are not the defaults. No checkpoint is drawn then, and the holder keeps the raw replay.
+   */
+  readonly isRedrawable: boolean;
+  /** Autowrap (DECAWM). */
+  readonly isAutowrap: boolean;
+  /** Origin mode (DECOM): cursor addresses count from the scroll region's first row. */
+  readonly isOriginMode: boolean;
+  /** Insert mode (IRM). */
+  readonly isInsertMode: boolean;
+  /** The scroll region (DECSTBM) as zero-based rows: the first and one past the last. */
+  readonly scrollRegion: { readonly top: number; readonly bottom: number };
+  /** The active cursor, whose column is the last one, not past it, while a wrap is pending. */
+  readonly cursor: ScreenCheckpointCursor;
+  /** The cursor DECRC restores. */
+  readonly savedCursor: ScreenCheckpointCursor;
+  /**
+   * The bytes the parser has taken in part, from their first: the rest of a UTF-8 character, an escape,
+   * CSI or OSC sequence. The redraw is followed by them, so the output after the checkpoint finishes what
+   * the parser began. Empty between sequences.
+   */
+  readonly pending: Uint8Array;
+  /**
+   * The newest complete rows of the primary screen's scrollback, oldest first, whichever screen is active and
+   * not counting the visible rows. At most 10,000 rows, stopping once they alone reach the 128 KiB a capture
+   * returns, so a screen rebuilt from them reads as truncated exactly when this one does.
+   */
+  readonly history: readonly string[];
+  /** The primary screen while the alternate one is active, or undefined. */
+  readonly primary: ScreenCheckpointPrimary | undefined;
+}
+
+/** A raw attach needs the current display and pen, not a replayable parser checkpoint. */
+export interface RawPaintState {
+  readonly size: GridSize;
+  readonly isAlternateScreen: boolean;
+  readonly pen: CellStyle;
 }
 
 /** Bytes that redraw a screen as it stands, at its size, and the revision it stood at. */
 export interface ScreenDrawing {
   readonly screen: Uint8Array;
   readonly size: GridSize;
-  /** The active SGR pen after the drawing's cursor, from the native terminal state rather than replay. */
-  readonly pen: CellStyle;
   readonly revision: number;
 }
 

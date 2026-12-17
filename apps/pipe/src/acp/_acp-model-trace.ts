@@ -40,8 +40,23 @@ type TraceEvent =
   | { readonly kind: "update"; readonly launch: number; readonly update: string }
   /** `agy` streamed this text, as an agent message or thought chunk. */
   | { readonly kind: "said"; readonly launch: number; readonly text: string }
+  /** `agy` was asked to set `option` (`model` or `thought_level`) to `value`, and took it or refused in these words. */
+  | {
+      readonly kind: "config";
+      readonly launch: number;
+      readonly option: string;
+      readonly value: string;
+      readonly refusal: string | undefined;
+    }
   /** `agy` exited on its own. */
   | { readonly kind: "exited"; readonly launch: number }
+  /** `agy` holds its answer to the session's open, as a slow open does, and later gives it. */
+  | { readonly kind: "open_held"; readonly launch: number }
+  | { readonly kind: "open_released"; readonly launch: number }
+  /** `agy` answered the session's open (`session/new` or `session/resume`): what the open asks next is the open's. */
+  | { readonly kind: "opened"; readonly launch: number }
+  /** The session closed this launch's connection. */
+  | { readonly kind: "closed"; readonly launch: number }
   /** The session tried to start `agy`, and it could not start. */
   | { readonly kind: "start_failed" }
   /** The session's promise settled; `failure` when it rejected. */
@@ -111,12 +126,21 @@ function withdrawnOf(line: JsonRecord): string | undefined {
   return stringField(body, "message_uuid");
 }
 
-/** A `result` frame's `user_message_uuid`: a Desktop message's, `null` for a turn `agy` began itself. */
-function resultOf(line: JsonRecord): { readonly uuid: string | null; readonly isError: boolean } | undefined {
+/**
+ * A `result` frame's `user_message_uuid` (a Desktop message's, `null` for a turn `agy` began itself), whether it is an
+ * error, and whether it says the turn was stopped (stop reason `cancelled`).
+ */
+function resultOf(
+  line: JsonRecord,
+): { readonly uuid: string | null; readonly isError: boolean; readonly isStopped: boolean } | undefined {
   if (typeOf(line) !== "result") {
     return undefined;
   }
-  return { uuid: stringField(line, "user_message_uuid") ?? null, isError: line.is_error === true };
+  return {
+    uuid: stringField(line, "user_message_uuid") ?? null,
+    isError: line.is_error === true,
+    isStopped: line.stop_reason === "cancelled",
+  };
 }
 
 /** Frames of the translator's own bookkeeping about a turn, as opposed to `agy`'s work in it. */

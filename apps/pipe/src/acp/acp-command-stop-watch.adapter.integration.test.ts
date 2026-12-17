@@ -1,0 +1,202 @@
+import { afterAll, expect, test } from "bun:test";
+import { hostProcesses } from "../composition/platform.ts";
+import { stopNamed, stopsUnder, watchNamed } from "./_acp-launch-stops-scene.ts";
+import {
+  heard,
+  inScene,
+  isProcessRunning,
+  type Launched,
+  launchCall,
+  ownGroup,
+  type Scene,
+} from "./_acp-launch-witness-scene.ts";
+import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
+import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
+import type { CommandStopResult } from "./acp-session-deps.types.ts";
+
+/*
+ * The watch of a witnessed launch that signals nothing (`watchCommand`), with its real parts: the hook, the shim, real
+ * jobs and the real process table. It is for a command whose turn was interrupted, which no Stop named. What the watch
+ * says is checked against what the system says of the processes the test itself started, and against what the job
+ * says it was sent.
+ */
+
+afterAll(endOwned);
+
+const PLAIN = { isScheduleDenied: false };
+/** A stop given this long answers a command that does not end as still running, at once. */
+const AT_ONCE_MS = 20;
+/** Long enough for several looks of a watch at a group that still runs. */
+const SEVERAL_LOOKS_MS = 150;
+/** Says each stop signal it is sent, and goes on. */
+const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; done";
+/** Ends at the first stop signal it is sent. */
+const ENDS_AT_ONCE = "echo ready; exec sleep 30";
+/** A stop's wait shorter than the longest a watch leaves between two looks. */
+const SHORTER_THAN_A_LOOK_MS = 1000;
+/** How long a watch has run once its looks are as far apart as they grow, and its next look is not yet due. */
+const LOOKS_AT_LONGEST_MS = 2700;
+/** That test's own limit: it waits for the watch to age on purpose, which Bun's default leaves little room beside. */
+const LONG_WATCHED_TEST_MS = 15_000;
+
+function launchesOf(scene: Scene): WitnessLaunches {
+  return stopsUnder({ witnessDir: scene.witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
+}
+
+/** One call as `agy` makes it, once its job has said it is under way; what it says is read as it comes. */
+async function serving(
+  scene: Scene,
+  callId: string,
+): Promise<{ readonly child: Launched; readonly said: ReturnType<typeof heard> }> {
+  const child = await launchCall(scene, { callId, command: COUNTING });
+  const said = heard(child);
+  await said.until("ready");
+  return { child, said };
+}
+
+/** What the watch has settled with after `ms`, or `"watching"` while it has not. */
+async function after(watched: Promise<boolean> | undefined, ms: number): Promise<boolean | "watching"> {
+  if (watched === undefined) {
+    throw new Error("the launch was not watched");
+  }
+  return await Promise.race([watched, Bun.sleep(ms).then((): "watching" => "watching")]);
+}
+
+/** The watch a stop that did not see its command end is left waiting on. */
+function watchOf(result: CommandStopResult): Promise<boolean> {
+  if (result.outcome !== "pending") {
+    throw new Error(`the stop answered ${result.outcome}, not pending`);
+  }
+  return result.ended;
+}
+
+function signalsIn(said: string): readonly string[] {
+  return said.split("\n").filter((line) => line === "term");
+}
+
+test("a watch signals nothing, and says the command gone only once every process of it has ended", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const { child, said } = await serving(scene, "call-watch");
+    const endGroup = ownGroup(process, child);
+    try {
+      const watched = watchNamed(launchesOf(scene), "call-watch");
+      expect(await after(watched, SEVERAL_LOOKS_MS)).toBe("watching");
+      expect(isProcessRunning(child.pid)).toBe(true);
+      // The test's own end of it: the watch says the exit when it happens.
+      endGroup();
+      expect(await watched).toBe(true);
+      expect(isProcessRunning(child.pid)).toBe(false);
+      expect(signalsIn(await said.rest())).toEqual([]);
+    } finally {
+      endGroup();
+    }
+  });
+});
+
+test("a stop of a command already watched still signals it, once, and both wait on the one watch", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const { child, said } = await serving(scene, "call-both");
+    const endGroup = ownGroup(process, child);
+    try {
+      const launches = launchesOf(scene);
+      const target = "call-both";
+      const watched = watchNamed(launches, target);
+      const first = await stopNamed(launches, target);
+      await said.until("term");
+      const second = await stopNamed(launches, target);
+      // The stop's watch is the one begun before it, and a watch asked for after the stop is the same again.
+      expect(watchOf(first)).toBe(watchOf(second));
+      expect(watched).toBe(watchOf(first));
+      expect(watchNamed(launches, target)).toBe(watchOf(first));
+      expect(isProcessRunning(child.pid)).toBe(true);
+      endGroup();
+      expect(await watched).toBe(true);
+      expect(signalsIn(await said.rest())).toHaveLength(1);
+    } finally {
+      endGroup();
+    }
+  });
+});
+
+test(
+  "a stop of a command watched for a while sees it end inside its wait, however far apart the watch's looks have grown",
+  async () => {
+    await inScene(PLAIN, async (scene) => {
+      const target = "call-long-watched";
+      const child = await launchCall(scene, { callId: target, command: ENDS_AT_ONCE });
+      const endGroup = ownGroup(process, child);
+      try {
+        await heard(child).until("ready");
+        const launches = stopsUnder({
+          witnessDir: scene.witness.dir,
+          facts: hostProcesses,
+          observeMs: SHORTER_THAN_A_LOOK_MS,
+        });
+        // A carried row's watch is begun when it is drawn, long before Desktop's Stop: by then it looks only now and
+        // then. That the watch still settles once its command is gone is the test before this one's.
+        expect(watchNamed(launches, target)).toBeDefined();
+        await Bun.sleep(LOOKS_AT_LONGEST_MS);
+        // The command ends as soon as it is signalled, so its end comes well inside the stop's wait, and is said.
+        expect(await stopNamed(launches, target)).toEqual({ outcome: "stopped" });
+        await child.exited;
+        expect(child.signalCode).toBe("SIGTERM");
+      } finally {
+        endGroup();
+      }
+    });
+  },
+  LONG_WATCHED_TEST_MS,
+);
+
+test("a command that had ended by itself is seen gone at once, and a launch no hook announced is not watched", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const child = await launchCall(scene, { callId: "call-done", command: "echo ready" });
+    await child.exited;
+    const launches = launchesOf(scene);
+    expect(await watchNamed(launches, "call-done")).toBe(true);
+    expect(watchNamed(launches, "call-never")).toBeUndefined();
+  });
+});
+
+test("a watch whose connection closes ends with nothing seen, and its command runs on", async () => {
+  await inScene(PLAIN, async (scene) => {
+    const { child } = await serving(scene, "call-closing");
+    const endGroup = ownGroup(process, child);
+    try {
+      const launches = launchesOf(scene);
+      const watched = watchNamed(launches, "call-closing");
+      launches.close();
+      expect(await watched).toBe(false);
+      expect(isProcessRunning(child.pid)).toBe(true);
+    } finally {
+      endGroup();
+    }
+  });
+});
+
+test("what a shell left running after it exited is watched until it has ended too, and is sent no signal", async () => {
+  const folder = `${Bun.env.TMPDIR ?? "/tmp"}/seatd-watch-orphan-${crypto.randomUUID()}`;
+  const endFolder = ownFolder(folder);
+  try {
+    await inScene(PLAIN, async (scene) => {
+      // What the shell leaves behind runs only as long as the test's own file exists: the test ends it by that alone.
+      const keep = `${folder}/keep`;
+      await Bun.write(keep, "");
+      const command = `(trap 'echo term' TERM; while [ -e ${keep} ]; do sleep 0.05; done) & echo $!; echo ready`;
+      const child = await launchCall(scene, { callId: "call-orphan", command });
+      const said = heard(child);
+      const left = Number((await said.until("ready")).split("\n")[0]);
+      expect(Number.isSafeInteger(left) && left > 1).toBe(true);
+      await child.exited;
+      const watched = watchNamed(launchesOf(scene), "call-orphan");
+      expect(await after(watched, SEVERAL_LOOKS_MS)).toBe("watching");
+      expect(isProcessRunning(left)).toBe(true);
+      endFolder();
+      expect(await watched).toBe(true);
+      expect(isProcessRunning(left)).toBe(false);
+      expect(signalsIn(await said.rest())).toEqual([]);
+    });
+  } finally {
+    endFolder();
+  }
+});

@@ -1,6 +1,7 @@
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
+import { statusPressureFields } from "@seatd/protocol/status-pressure";
 import type {
   DeclareResult,
   RecoverResult,
@@ -28,10 +29,13 @@ function orNull<Value extends JsonValue>(value: Value | undefined): Value | null
   return value ?? null;
 }
 
-/** The screen section: its hash, or `null` where the seat has no screen yet. */
+/** The screen section: its hash and any missing-output flag, or `null` where the seat has no screen yet. */
 function screenWire(screen: StatusScreen | undefined): JsonObject | null {
   if (screen === undefined) {
     return null;
+  }
+  if (screen.isIncomplete === true) {
+    return { hash: screen.hash, isIncomplete: true };
   }
   return { hash: screen.hash };
 }
@@ -63,6 +67,14 @@ function namedOrNull(value: string): string | null {
     return null;
   }
   return value;
+}
+
+/** A recovered row's warnings, as the daemon sent them: only for a seat whose start warned. */
+function warningsField(warnings: readonly string[] | undefined): JsonObject {
+  if (warnings === undefined) {
+    return {};
+  }
+  return { warnings: [...warnings] };
 }
 
 export function declareWire(result: DeclareResult): JsonObject {
@@ -108,6 +120,7 @@ export function recoverWire(result: RecoverResult): JsonObject {
       seat: row.seat,
       pid: row.pid,
       wakeSent: row.isWakeSent,
+      ...warningsField(row.warnings),
     })),
     failed: result.failed.map((row) => ({ seat: row.seat, reason: row.reason })),
   };
@@ -177,14 +190,17 @@ export function statusWire(result: StatusResult): JsonObject {
     declarationSource: result.declarationSource,
     lastAssistant: { text: result.lastAssistant.text, source: result.lastAssistant.source },
   };
+  // The run's pressure follows `launch`, as the daemon sent it, and is left out where the daemon left it out.
+  const pressure = statusPressureFields(result.pressure);
   if (result.activity === undefined) {
-    return { ...wire, work: orNull(result.work), launch: launchWire(result.launch) };
+    return { ...wire, work: orNull(result.work), launch: launchWire(result.launch), ...pressure };
   }
   return {
     ...wire,
     activity: statusActivityWire(result.activity),
     work: orNull(result.work),
     launch: launchWire(result.launch),
+    ...pressure,
   };
 }
 

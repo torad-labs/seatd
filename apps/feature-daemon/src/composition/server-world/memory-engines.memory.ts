@@ -63,6 +63,7 @@ function faultingEngine(engine: ScreenEngine, faults: EngineFaults): ScreenEngin
     cursor: () => engine.cursor(),
     modes: () => engine.modes(),
     inputModes: () => engine.inputModes(),
+    checkpointState: () => engine.checkpointState(),
     syncDeadlineMs: () => engine.syncDeadlineMs(),
     tick: () => engine.tick(),
     [Symbol.dispose]: () => engine[Symbol.dispose](),

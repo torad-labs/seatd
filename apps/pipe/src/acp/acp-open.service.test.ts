@@ -6,11 +6,13 @@ import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts"
 
 /*
  * Behavioral tests for `openLiveAcpSession` + `applyInitialConfig`:
- * - `currentEffort` overrides `launch.effort` so runtime effort changes survive `agy` reopens, while omitting
- *   `currentEffort` falls back to `launch.effort`.
+ * - The open asks `agy` for the effort the session holds (`currentEffort`), so runtime effort changes survive `agy`
+ *   reopens, and for none when the session holds none, not the launch's.
  * - If `agy` exits (`{ kind: "ended" }`) during any initial config RPC (`model`, `thought_level`, `session/set_mode`),
  *   the open fails cleanly, closes the dead connection, skips remaining config calls, and never emits `system init`.
- * - Config refusals (`{ kind: "refused" }`) log clearly without failing the open.
+ * - A refused initial model or permission mode fails the open: the session would run something other than what was
+ *   chosen. A refused initial effort does not: `agy` opens at the level it has, and the open says the effort was not
+ *   taken.
  */
 
 const REFUSED_CODE = -32_602;
@@ -91,7 +93,7 @@ function okResponder(method: string): AcpAnswer {
   return { kind: "result", result: {} };
 }
 
-test("applies currentEffort over launch.effort on reopen, and defaults to launch.effort when omitted", async () => {
+test("an open asks agy for the effort the session holds, over the launch's, and for none when it holds none", async () => {
   const overridden = await openWithFake({
     argv: ["--effort=low"],
     currentModel: "claude-antigravity--gem-4-neon",
@@ -106,18 +108,19 @@ test("applies currentEffort over launch.effort on reopen, and defaults to launch
     )?.params,
   ).toMatchObject({ configId: "thought_level", value: "high" });
 
-  const fallback = await openWithFake({
+  // A session that holds no effort (agy refused the one it had) is not asked for the launch's again at a reopen.
+  const holdingNone = await openWithFake({
     argv: ["--effort=low"],
     currentModel: "claude-antigravity--gem-4-neon",
     permissionMode: "default",
     responder: okResponder,
   });
-  expect(fallback.result.live).toBeDefined();
+  expect(holdingNone.result.live).toBeDefined();
   expect(
-    fallback.calls.find(
+    holdingNone.calls.filter(
       (call) => call.method === "session/set_config_option" && call.params.configId === "thought_level",
-    )?.params,
-  ).toMatchObject({ configId: "thought_level", value: "low" });
+    ),
+  ).toEqual([]);
 });
 
 test("fails open cleanly without emitting system init when agy dies during model, effort, or mode config", async () => {
@@ -164,9 +167,30 @@ test("fails open cleanly without emitting system init when agy dies during model
   }
 });
 
+test("a refused initial effort leaves agy open at the level it has, and the open says the effort was not taken", async () => {
+  const attempt = await openWithFake({
+    argv: [],
+    currentModel: "claude-antigravity--gem-4-neon",
+    currentEffort: "max",
+    permissionMode: "plan",
+    responder: (method: string, params: JsonRecord): AcpAnswer => {
+      if (method === "session/set_config_option" && params.configId === "thought_level") {
+        return { kind: "refused", code: REFUSED_CODE, message: "effort max unsupported" };
+      }
+      return okResponder(method);
+    },
+  });
+  expect(attempt.result.live).toBeDefined();
+  expect(attempt.result.unusableReason).toBeUndefined();
+  expect(attempt.result.effortRefusal).toBe("effort max unsupported");
+  expect(attempt.isClosed()).toBe(false);
+  expect(attempt.logs.some((line) => line.includes("effort max unsupported"))).toBe(true);
+  expect(attempt.calls.some((call) => call.method === "session/set_mode")).toBe(true);
+  expect(attempt.emitted.some((line) => line.type === "system" && line.subtype === "init")).toBe(true);
+});
+
 test.each([
   ["model", "initial model"],
-  ["thought_level", "initial effort"],
   ["mode", "permission mode plan"],
 ])("a refused initial %s cannot appear to Desktop as an applied configuration", async (option, reason) => {
   const attempt = await openWithFake({
@@ -186,6 +210,21 @@ test.each([
   });
   expect(attempt.result.live).toBeUndefined();
   expect(attempt.result.unusableReason).toContain(reason);
+  expect(attempt.isClosed()).toBe(true);
+  expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
+});
+
+// The channel reads a `result: null` reply as a success with an empty result, so this is what a null reply opens with.
+test("an agy whose session/new reply names no session fails the open saying so, not asking for a sign-in", async () => {
+  const attempt = await openWithFake({
+    argv: [],
+    currentModel: "claude-antigravity--gem-4-neon",
+    permissionMode: "default",
+    responder: (): AcpAnswer => ({ kind: "result", result: {} }),
+  });
+  expect(attempt.result.live).toBeUndefined();
+  expect(attempt.result.unusableReason).toContain("without a session id");
+  expect(attempt.result.unusableReason).not.toContain("signed in");
   expect(attempt.isClosed()).toBe(true);
   expect(attempt.emitted.filter((line) => line.type === "system")).toHaveLength(0);
 });

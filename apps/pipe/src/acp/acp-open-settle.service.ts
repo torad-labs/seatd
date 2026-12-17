@@ -10,6 +10,9 @@ import { applyInitialConfig } from "./acp-open-handshake.service.ts";
  * effort and mode, the connecting of the MCP folder's servers, and how each server is watched from here.
  */
 
+/** The MCP folder settled, and what `agy` said when it opened without taking the effort asked for. */
+type ConfiguredAndSettled = McpFolderSettled & { readonly effortRefusal: string | undefined };
+
 /**
  * Applies the session's model, effort and mode, then has `agy` connect the servers of its MCP folder; none when
  * `agy` ended on the way.
@@ -18,14 +21,14 @@ async function configureAndSettle(
   deps: AcpSessionDeps,
   options: Handshaken,
   chosen: { readonly roster: AgyRoster; readonly model: string | undefined },
-): Promise<McpFolderSettled | { readonly reason: string } | undefined> {
+): Promise<ConfiguredAndSettled | { readonly reason: string } | undefined> {
   const { sessionOptions } = options;
   const configured = await applyInitialConfig(options.connection, {
     acpSessionId: options.acpSessionId,
     roster: chosen.roster,
     deps,
     model: chosen.model,
-    effort: sessionOptions.currentEffort ?? deps.launch.effort,
+    effort: sessionOptions.currentEffort,
     permissionMode: sessionOptions.permissionMode,
   });
   if (configured.kind === "refused") {
@@ -48,7 +51,7 @@ async function configureAndSettle(
   if (settled.isEnded) {
     return undefined;
   }
-  return settled;
+  return { ...settled, effortRefusal: configured.effortRefusal };
 }
 
 /**

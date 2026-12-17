@@ -5,6 +5,7 @@ const POLL_MS = 20;
 const SESSION_URL = "**/api/session";
 const SIGNOUT_OBSERVATION_MS = 500;
 const DISCONNECTED = /^Disconnected$/u;
+const OVERFLOW_RESULT_MS = 100_000;
 
 interface HeldResponse {
   readonly route: Route;
@@ -31,6 +32,21 @@ async function deliver(held: HeldResponse): Promise<void> {
   } finally {
     await held.response.dispose();
   }
+}
+
+/** The real terminal view, bundled once, for the scenarios that drive it in a page of their own. */
+let overflowDriver: Promise<string> | undefined;
+
+async function bundledOverflowDriver(): Promise<string> {
+  const built = await Bun.build({
+    entrypoints: [Bun.fileURLToPath(new URL("_terminal-overflow.adapter.ts", import.meta.url))],
+    target: "browser",
+    format: "esm",
+  });
+  if (!built.success) {
+    throw new AggregateError(built.logs, "The terminal view did not bundle.");
+  }
+  return (await built.outputs[0]?.text()) ?? "";
 }
 
 /** Observe the settled signed-out view over the interval in which a released local reply can act. */
@@ -137,4 +153,18 @@ export async function observeConnections(page: Page): Promise<{
       }
     },
   };
+}
+
+/**
+ * Runs one of `_terminal-overflow.adapter.ts`'s scenarios on a blank page, over the real TerminalView and xterm, and
+ * returns the outcome it wrote to the page.
+ */
+export async function overflowOutcome(page: Page, scenario: string): Promise<unknown> {
+  overflowDriver ??= bundledOverflowDriver();
+  await page.setContent(
+    `<div style="width:800px;height:600px"><div id="app" data-scenario="${scenario}"></div></div>`,
+  );
+  await page.addScriptTag({ content: await overflowDriver, type: "module" });
+  await page.locator("#result").waitFor({ state: "attached", timeout: OVERFLOW_RESULT_MS });
+  return JSON.parse((await page.locator("#result").textContent()) ?? "null");
 }

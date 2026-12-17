@@ -1,8 +1,10 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { ATTEMPT_USAGE } from "./attempt-leases-help.policy.ts";
 import { canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-line.policy.ts";
 import { DONE_USAGE } from "./done-help.policy.ts";
 import { INBOX_USAGE_LINE } from "./inbox-usage.policy.ts";
+import { WAIT_USAGE } from "./wait-help.policy.ts";
 import { WORKSPACE_USAGE_LINE } from "./workspace-usage.policy.ts";
 
 /** One line per command: its arguments, then what it does. */
@@ -14,7 +16,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
   undeclare: ["undeclare <seat>", "delete the seat's declaration; a live seat keeps running"],
   rename: [
     "rename <seat> <new-name>",
-    "call the seat by a new name, its harness session too; a running seat still answers to the name its process was launched under",
+    "call the seat by a new name, its harness session too (not a pipe seat's, which its caller keeps); a running seat still answers to the name its process was launched under, and a pipe seat keeps the new name when its launcher connects again or seatd restarts",
   ],
   setModel: [
     "set-model <seat> <model>",
@@ -128,10 +130,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "subscribe <seat> [--until-stdin-closes]",
     "print one line when the daemon accepts, then one line for each event of the seat as it comes (output, screen-hash-change, exit, diverged), until stopped; the lines name what happened and carry none of the seat's text; ends when its output is closed, and exits 4 when the connection ends; with --until-stdin-closes it also ends when its standard input ends, so a caller that hands it a pipe takes it along when the caller dies",
   ],
-  wait: [
-    "wait <seat> [--until <states>] [--timeout <duration>]",
-    "subscribe and block at zero polling cost until the seat reaches one of the states (idle, waiting, working, dead/exited; default idle,waiting,dead), returning its status and latest reply",
-  ],
+  ...WAIT_USAGE,
   sendKey: ["send-key <seat> <key>", "type one named key, then Enter (Enter, Escape, Up, C-c, y, ...)"],
   sendKeys: [
     "send-keys <seat> <key...>",
@@ -266,18 +265,18 @@ export const GENERAL_OPTIONS: readonly (readonly [option: string, summary: strin
   ["--json", "print {ok, command, result} or {ok:false, command, error, reason} as one JSON line"],
   [
     "--root <dir>",
-    "the daemon's root folder (default: $SEATD_ROOT; else ~/.torad where a daemon has run; else $XDG_STATE_HOME/seatd, by default ~/.local/state/seatd)",
+    `the daemon's root folder (default: $${SEATD_VARIABLE.root.current}; else ~/.torad where a daemon has run; else $XDG_STATE_HOME/seatd, by default ~/.local/state/seatd)`,
   ],
   [
     "--color <when>",
-    "auto (the default) colors a terminal unless NO_COLOR is set or TERM is dumb; always or never decide for every stream. SEATD_ASCII=1, or a locale that is not UTF-8, draws boxes and marks in ASCII",
+    `auto (the default) colors a terminal unless NO_COLOR is set or TERM is dumb; always or never decide for every stream. ${SEATD_VARIABLE.ascii.current}=1, or a locale that is not UTF-8, draws boxes and marks in ASCII`,
   ],
   ["--no-color", "same as --color never"],
   ["-h, --help", "print this help"],
 ];
 /** What every command shares besides its options: where it finds the daemon, and how far `--remote` reaches. */
 export const HELP_NOTES: readonly string[] = [
-  "The daemon is found at <root>/seatd.sock. The token is $SEATD_SEAT_TOKEN when set, else <root>/host.token. The old names TORAD_FLEET_ROOT and TORAD_SEAT_TOKEN still work. Tokens are never printed.",
+  `The daemon is found at <root>/seatd.sock. The token is $${SEATD_VARIABLE.seatToken.current} when set, else <root>/host.token. The old names ${SEATD_VARIABLE.root.former.join(" and ")} and ${SEATD_VARIABLE.seatToken.former.join(" and ")} still work. Tokens are never printed.`,
   "With --remote, roots, tokens and the launch environment come from the remote host. SSH handles authentication and host keys. Example: seatd --remote user@host attach build --read-only",
 ];
 export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: string])[] = [

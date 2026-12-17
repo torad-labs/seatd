@@ -1,6 +1,7 @@
 import type { ContainmentKey, ContainmentMembership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import { collectProcesses, MAX_PROCESSES, topologyOf } from "./observed-processes.ts";
+import { coverageOf, harnessScan, reasonOf } from "./harness-processes.ts";
+import { collectProcesses, MAX_PROCESSES, ownReadOf, topologyOf } from "./observed-processes.ts";
 import { resolveOwnedEnvironment } from "./process-environment.adapter.ts";
 import { lineageLeaderIdentity, traceLineage } from "./process-lineage.adapter.ts";
 import type {
@@ -31,24 +32,11 @@ import { isExpectedFsError } from "./transcript-files.ts";
 
 const MAX_CACHE = 256;
 const CACHE_MS = 200;
-const SCAN_MS = 50;
 
 /** What the observer reads the host through. */
 interface Host {
   readonly facts: ProcessFacts;
   readonly membership: ContainmentMembership;
-}
-
-/**
- * What a seat's scope covers: all of its processes where the host keeps the grouping, and only its leader's terminal
- * and tree where a process can leave it (session containment), which reads as a tree: "detached processes may be
- * unobserved", and never the complete scope a quiet seat or an exclusive writer is judged by.
- */
-function coverageOf(host: Host): "scope" | "tree" {
-  if (host.membership.canLeave) {
-    return "tree";
-  }
-  return "scope";
 }
 
 function sameIds(left: readonly (number | string)[], right: readonly (number | string)[]): boolean {
@@ -57,22 +45,36 @@ function sameIds(left: readonly (number | string)[], right: readonly (number | s
 
 /** The scope's members as the containment reads them now, within the scan's budget. */
 function membersOf(host: Host, containment: ContainmentKey): ReturnType<ContainmentMembership["members"]> {
-  return host.membership.members(containment, { processes: MAX_PROCESSES, until: Date.now() + SCAN_MS });
+  return host.membership.members(containment, { processes: MAX_PROCESSES });
 }
 
+/** Whether a process read again is the one read, with the same threads where they bound what was read. */
+function isSameLife(
+  facts: ProcessFacts,
+  before: ObservedProcess,
+  after: Pick<ObservedProcess, "identity" | "tasks">,
+): boolean {
+  if (before.identity !== after.identity) {
+    return false;
+  }
+  // Where facts are read thread by thread (ProcessFacts), the threads bound what was read of them: each one's
+  // terminal-input wait and descriptors, and in a tree its children list. A scope's children come from its members.
+  return !facts.isReadByThread || sameIds(before.tasks, after.tasks);
+}
+
+/** Whether `before` is still the process read, with the same threads; in a tree, the same children too. */
 function sameProcess(facts: ProcessFacts, before: ObservedProcess, coverage: "scope" | "tree"): boolean {
+  // A scope's members are compared whole (`validate`), so a child that came or went is seen there, never here.
+  if (coverage === "scope") {
+    const after = ownReadOf(facts, before.pid);
+    return after.kind === "known" && isSameLife(facts, before, after.value.process);
+  }
   const after = topologyOf(facts, before.pid);
-  if (after.kind !== "known") {
-    return false;
-  }
-  if (before.identity !== after.value.identity) {
-    return false;
-  }
-  // Threads bound what was read only where children and descriptors are read thread by thread (ProcessFacts).
-  if (facts.isReadByThread && !sameIds(before.tasks, after.value.tasks)) {
-    return false;
-  }
-  return coverage === "scope" || sameIds(before.children, after.value.children);
+  return (
+    after.kind === "known" &&
+    isSameLife(facts, before, after.value) &&
+    sameIds(before.children, after.value.children)
+  );
 }
 
 /**
@@ -102,13 +104,6 @@ function validate(host: Host, owner: ProcessOwner, observation: ProcessObservati
   return observation.processes.every((before) => sameProcess(host.facts, before, observation.coverage));
 }
 
-function reasonOf(error: unknown, otherwise: string): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return otherwise;
-}
-
 /** Every process in the seat's scope, or, for a seat without one, in its leader's tree. */
 function scan(host: Host, owner: ProcessOwner): ProcessObservation {
   const sampledAt = Date.now();
@@ -118,20 +113,12 @@ function scan(host: Host, owner: ProcessOwner): ProcessObservation {
     let pending = [owner.pid];
     let coverage: "scope" | "tree" = "tree";
     if (scope !== undefined) {
-      const members = knownValue(
-        host.membership.members(
-          { id: scope, leader: owner.pid },
-          { processes: MAX_PROCESSES, until: sampledAt + SCAN_MS },
-        ),
-      );
+      const members = knownValue(membersOf(host, { id: scope, leader: owner.pid }));
       scopeIdentity = members.mark;
       pending = [...members.pids];
       coverage = coverageOf(host);
     }
-    const processes = collectProcesses(host.facts, pending, {
-      isTree: scope === undefined,
-      deadline: sampledAt + SCAN_MS,
-    });
+    const processes = collectProcesses(host.facts, pending, { isTree: scope === undefined, coverage });
     const observation: ProcessObservation = { kind: "known", sampledAt, coverage, scopeIdentity, processes };
     if (!validate(host, owner, observation)) {
       throw new Error("process or scope identity changed during observation");
@@ -139,58 +126,6 @@ function scan(host: Host, owner: ProcessOwner): ProcessObservation {
     return observation;
   } catch (error) {
     return { kind: "unknown", sampledAt, reason: reasonOf(error, "process observation failed") };
-  }
-}
-
-/** The direct child as its topology, or none when it is outside the leader's scope or ended before it was read. */
-function childOf(
-  host: Host,
-  child: { readonly containment: ContainmentKey | undefined; readonly pid: number },
-): ObservedProcess[] {
-  const { containment, pid } = child;
-  // A child that cannot be shown to be in the seat's scope cannot be shown to be the seat's.
-  if (containment !== undefined && host.membership.membership(containment, pid) !== "inside") {
-    return [];
-  }
-  const topology = topologyOf(host.facts, pid);
-  if (topology.kind === "absent") {
-    return [];
-  }
-  return [knownValue(topology)];
-}
-
-/**
- * The leader and its direct children in its scope (in its tree without one): all that choosing whose environment
- * names the harness's paths reads (process-environment.adapter.ts). It walks no scope and counts no other
- * process's threads, so the browsers, servers and tests a seat's tools run beside its harness never put that
- * choice past a budget, as the walk of the whole scope is when a seat holds more than 64 processes or 256
- * threads. That walk stays what the seat's activity, descriptors and peers are read from. It reads no scope's
- * members, so it has no scope mark.
- */
-function harnessScan(host: Host, owner: ProcessOwner): ProcessObservation {
-  const sampledAt = Date.now();
-  try {
-    const scope = seatScopeOf(owner);
-    let containment: ContainmentKey | undefined;
-    let coverage: "scope" | "tree" = "tree";
-    if (scope !== undefined) {
-      containment = { id: scope, leader: owner.pid };
-      coverage = coverageOf(host);
-      if (host.membership.membership(containment, owner.pid) !== "inside") {
-        throw new Error("the leader is outside its authoritative seat scope");
-      }
-    }
-    const leader = knownValue(topologyOf(host.facts, owner.pid));
-    const children = leader.children.flatMap((pid) => childOf(host, { containment, pid }));
-    return {
-      kind: "known",
-      sampledAt,
-      coverage,
-      scopeIdentity: undefined,
-      processes: [{ ...leader, children: children.map((child) => child.pid) }, ...children],
-    };
-  } catch (error) {
-    return { kind: "unknown", sampledAt, reason: reasonOf(error, "harness observation failed") };
   }
 }
 

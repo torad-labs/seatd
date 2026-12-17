@@ -198,7 +198,8 @@ function readActivityHistoryResult(result: JsonValue): ParseResult<ActivityHisto
  * another's, or a list of seats, or every seat.
  */
 const ACTIVITY_HISTORY_VERB: VerbSpec<ActivityHistoryArguments, ActivityHistoryResult> = {
-  verbClass: "ordinary",
+  access: { callers: "everyone", attach: "ownSeat", web: "control" },
+  waits: false,
   targetArgument: "seat",
   isTargetOptional: true,
   capability: ACTIVITY_HISTORY_CAPABILITY,

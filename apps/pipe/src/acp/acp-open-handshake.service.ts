@@ -86,23 +86,30 @@ async function openOrResumeAcp(
   return { acpSessionId, isResumed: false, isBriefed: briefed.kind === "result", answer: created };
 }
 
-type InitialConfigResult =
+type SentConfig =
   | { readonly kind: "ok" }
   | { readonly kind: "ended" }
-  | { readonly kind: "refused"; readonly reason: string };
+  | { readonly kind: "refused"; readonly reason: string; readonly message: string };
+
+/** How the initial configuration went; `effortRefusal` is what `agy` said when it opened without the effort asked for. */
+type InitialConfigResult =
+  | Exclude<SentConfig, { kind: "ok" }>
+  | { readonly kind: "ok"; readonly effortRefusal: string | undefined };
 
 async function sendInitialConfig(
   connection: AcpConnection,
   deps: AcpSessionDeps,
   options: { readonly method: string; readonly params: JsonRecord; readonly refusalPrefix: string },
-): Promise<InitialConfigResult> {
+): Promise<SentConfig> {
   const answer = await connection.request(options.method, options.params);
   if (answer.kind === "ended") {
     return answer;
   }
   if (answer.kind === "refused") {
-    deps.log(`${options.refusalPrefix}: ${answer.message}`);
-    return { kind: "refused", reason: options.refusalPrefix };
+    // The reason a failed open gives Desktop: what was refused, in agy's own words.
+    const reason = `${options.refusalPrefix}: ${answer.message}`;
+    deps.log(reason);
+    return { kind: "refused", reason, message: answer.message };
   }
   return { kind: "ok" };
 }
@@ -110,7 +117,10 @@ async function sendInitialConfig(
 /**
  * Applies the session's model, effort and permission mode to a newly opened `agy` session: the model, effort and mode
  * the session holds now, which a reopen after `agy` died keeps, not only those it was launched with. Returns
- * `{ kind: "ended" }` if `agy` exits mid-configuration so the caller fails the open cleanly.
+ * `{ kind: "ended" }` if `agy` exits mid-configuration so the caller fails the open cleanly. A refused model or
+ * permission mode fails the open: the session would run something other than what was chosen. A refused effort does
+ * not: a level the model does not offer (a session at `max` switched to a model without it) leaves `agy` at the
+ * level it has, and the caller is told the effort was not taken so the session stops reporting it.
  */
 async function applyInitialConfig(
   connection: AcpConnection,
@@ -123,7 +133,7 @@ async function applyInitialConfig(
     readonly permissionMode: string;
   },
 ): Promise<InitialConfigResult> {
-  const { launch, prefix } = options.deps;
+  const { prefix } = options.deps;
   if (options.model?.startsWith(prefix) === true) {
     const upstream = upstreamModelOf(options.model, options.roster, prefix);
     const modelResult = await sendInitialConfig(connection, options.deps, {
@@ -135,26 +145,32 @@ async function applyInitialConfig(
       return modelResult;
     }
   }
-  const effort = options.effort ?? launch.effort;
-  if (effort !== undefined) {
+  let effortRefusal: string | undefined;
+  if (options.effort !== undefined) {
     const effortResult = await sendInitialConfig(connection, options.deps, {
       method: "session/set_config_option",
-      params: { sessionId: options.acpSessionId, configId: "thought_level", value: effort },
-      refusalPrefix: `seatd-pipe: agy refused initial effort ${effort}`,
+      params: { sessionId: options.acpSessionId, configId: "thought_level", value: options.effort },
+      refusalPrefix: `seatd-pipe: agy refused initial effort ${options.effort}`,
     });
-    if (effortResult.kind !== "ok") {
+    if (effortResult.kind === "ended") {
       return effortResult;
+    }
+    if (effortResult.kind === "refused") {
+      effortRefusal = effortResult.message;
     }
   }
   const mode = agyModeOf(options.permissionMode);
   if (mode !== undefined) {
-    return await sendInitialConfig(connection, options.deps, {
+    const modeResult = await sendInitialConfig(connection, options.deps, {
       method: "session/set_mode",
       params: { sessionId: options.acpSessionId, modeId: mode },
       refusalPrefix: `seatd-pipe: agy did not take permission mode ${mode}`,
     });
+    if (modeResult.kind !== "ok") {
+      return modeResult;
+    }
   }
-  return { kind: "ok" };
+  return { kind: "ok", effortRefusal };
 }
 
 function resolveInitialModel(

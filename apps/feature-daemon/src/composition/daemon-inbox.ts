@@ -1,3 +1,4 @@
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import { createInboxFolder } from "#adapters/host-files/inbox-folder.adapter.ts";
 import { createPidControl } from "#adapters/process-signals/pid-control.adapter.ts";
 import { createUnixSocketListener } from "#adapters/unix-socket/socket-listener.adapter.ts";
@@ -68,7 +69,7 @@ function inboxSeatsOf(deps: InboxWiringDeps): InboxSeats {
   } = deps;
   const nameMaxBytes = config.seatLimits.nameMaxBytes ?? SEAT_NAME_MAX_BYTES;
   const bootId = deps.bootId ?? base.host.machine.bootId();
-  const pids = createPidControl({ facts: base.processFacts });
+  const pids = createPidControl({ signals: createProcessSignals({ facts: base.processFacts }) });
   return {
     runOf: (seat: SeatName): number | undefined => {
       const summary = seats.summary(seat);
@@ -156,7 +157,6 @@ function buildInbox(deps: InboxWiringDeps): InboxRuntime {
       seats: seatsGraph.seats,
       harnessOf: seatsGraph.harnessOf,
       transcripts,
-      clock: base.clock,
       newId: (): string => base.ids.uuid(),
     }),
     inbox: base.storage.turnInbox,

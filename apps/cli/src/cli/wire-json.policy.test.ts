@@ -172,6 +172,25 @@ describe("--json speaks the wire's names for a recovery", () => {
       failed: [{ seat: "d", reason: "spawn failed" }],
     });
   });
+
+  test("a recovered seat whose start warned carries its warnings, and one that did not carries no key", () => {
+    const recovered: RecoverResult = {
+      recovered: [
+        { seat: "a", pid: 10, isWakeSent: true, warnings: ["sessionNotRecordedWarning"] },
+        { seat: "b", pid: 11, isWakeSent: false },
+      ],
+      failed: [],
+    };
+    const wire = recoverWire(recovered);
+    expect(wire).toEqual({
+      recovered: [
+        { seat: "a", pid: 10, wakeSent: true, warnings: ["sessionNotRecordedWarning"] },
+        { seat: "b", pid: 11, wakeSent: false },
+      ],
+      failed: [],
+    });
+    expect(JSON.stringify(wire)).not.toContain('"pid":11,"wakeSent":false,"warnings"');
+  });
 });
 
 /** A status from the daemon with nothing for its screen or episode. */
@@ -204,6 +223,14 @@ describe("--json speaks the wire's names for a status", () => {
       work: null,
       launch: null,
     });
+  });
+
+  test("a screen missing output keeps its flag under the daemon's key, and a whole screen carries none", () => {
+    expect(statusWire({ ...status, screen: { hash: "9f2c", isIncomplete: true } }).screen).toEqual({
+      hash: "9f2c",
+      isIncomplete: true,
+    });
+    expect(statusWire({ ...status, screen: { hash: "9f2c" } }).screen).toEqual({ hash: "9f2c" });
   });
 
   test("a seat's work label follows every older field, and what it runs follows that, last", () => {
@@ -244,5 +271,25 @@ describe("--json speaks the wire's names for whoami", () => {
   test("the caller's kind follows its seat field when the daemon named it, and is left out when it did not", () => {
     expect(JSON.stringify(whoamiWire({ seat: "host", kind: "seat" }))).toBe('{"seat":"host","kind":"seat"}');
     expect(JSON.stringify(whoamiWire({ seat: "host" }))).toBe('{"seat":"host"}');
+  });
+});
+
+describe("--json speaks the wire's names for a seat's pressure", () => {
+  test("a seat's pressure follows launch under the daemon's keys, and a quiet seat carries none", () => {
+    const pressed = statusWire({
+      ...status,
+      pressure: {
+        inputBlocked: "holderBacklogged",
+        inputRefused: [{ reason: "holderBacklogged", count: 3 }],
+        outputGaps: 1,
+      },
+    });
+    expect(pressed.pressure).toEqual({
+      inputBlocked: "holderBacklogged",
+      inputRefused: { holderBacklogged: 3 },
+      outputGaps: 1,
+    });
+    expect(Object.keys(pressed).at(-1)).toBe("pressure");
+    expect(statusWire(status)).not.toHaveProperty("pressure");
   });
 });

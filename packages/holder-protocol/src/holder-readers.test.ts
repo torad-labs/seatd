@@ -40,6 +40,7 @@ const STABLE_NUMBERS = {
   waitObserved: 23,
   stopExact: 24,
   stopAnswered: 25,
+  outputGap: 26,
 };
 
 /** Cuts, ids and lengths the tests below use. */
@@ -48,7 +49,7 @@ const INVALID_START_LENGTH = 33;
 const INVALID_INSTANCE_LENGTH = 129;
 const SPELLED_ID = 0x01_02_03_04;
 /** Kind 0, the first number past the table, one far past it, and the last a byte holds. */
-const UNKNOWN_KINDS: readonly number[] = Array.from(Uint8Array.fromHex("001a63ff"));
+const UNKNOWN_KINDS: readonly number[] = Array.from(Uint8Array.fromHex("001b63ff"));
 const SHORT_OF_AN_ID = 3;
 const ZERO_ID_AND_TWO_BYTES = 6;
 
@@ -79,9 +80,10 @@ describe("every holder frame kind round-trips", () => {
   });
 
   test("the fixtures hold every kind in the table, each in the direction that sends it", () => {
-    const kinds: string[] = [...CONTROLLER_FIXTURES, ...HOLDER_FIXTURES]
-      .map((message) => message.kind)
-      .sort(byName);
+    // A kind can have more than one fixture: a welcome from a holder older than build identities is one too.
+    const kinds: string[] = [
+      ...new Set([...CONTROLLER_FIXTURES, ...HOLDER_FIXTURES].map((message) => message.kind)),
+    ].sort(byName);
     expect(kinds).toEqual(Object.keys(STABLE_NUMBERS).sort(byName));
   });
 
@@ -171,12 +173,31 @@ describe("what a reader reads past", () => {
         capabilities: [],
         holder: { pid: 1, instance: "a", startedAt: 2 },
         replayBytes: 3,
+        build: { kind: "source", bun: "1.4.5" },
       }),
     );
     const widened = new TextDecoder()
       .decode(onlyFrame(welcome).payload)
       .replace('"pid":1', '"pid":1,"host":"h"');
     expect(readHolderFrame(onlyFrame(handFrame(STABLE_NUMBERS.welcome, widened))).ok).toBe(true);
+  });
+
+  test("a welcome whose build this reader cannot read is still a welcome, from a holder of an unknown build", () => {
+    const later =
+      '{"protocol":1,"capabilities":[],"holder":{"pid":1,"instance":"a","startedAt":2},"replayBytes":3,';
+    for (const build of ['"build":{"kind":"signed","digest":"ab"}}', '"build":"0.9.0"}']) {
+      expect(readHolderFrame(onlyFrame(handFrame(STABLE_NUMBERS.welcome, `${later}${build}`)))).toEqual({
+        ok: true,
+        value: {
+          kind: "welcome",
+          protocol: 1,
+          capabilities: [],
+          holder: { pid: 1, instance: "a", startedAt: 2 },
+          replayBytes: 3,
+          build: undefined,
+        },
+      });
+    }
   });
 });
 

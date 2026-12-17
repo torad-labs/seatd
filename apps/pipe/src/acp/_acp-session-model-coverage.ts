@@ -9,13 +9,15 @@ import {
   type TraceEvent,
   withdrawnOf,
 } from "./_acp-model-trace.ts";
+import { CONFIG_SITUATIONS, configSituationsOf } from "./_acp-session-config-coverage.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField } from "./acp-json.policy.ts";
 
 /*
  * The situations the generated model must reach to be worth its runs, each read from a run's trace: the interleavings
  * where an ordering bug would live. The coverage test counts, over a fixed seed, how many runs reach each one. Each
- * is counted only in the state the invariant it feeds is about.
+ * is counted only in the state the invariant it feeds is about. The model picker's are in
+ * `_acp-session-config-coverage.ts`.
  */
 
 const SITUATIONS = [
@@ -33,11 +35,14 @@ const SITUATIONS = [
   "a drain that may not interrupt",
   "a drain answered as interruptible",
   "a drain answered as drained",
+  "a Send now that moved a waiting message",
+  "a Send now with nothing left to move",
   "Desktop's input closing while a turn runs",
   "a turn agy began itself",
   "agy exiting, and a message given to the next agy",
   "a Desktop request id used twice",
   "an agy request id used twice",
+  ...CONFIG_SITUATIONS,
 ] as const;
 type Situation = (typeof SITUATIONS)[number];
 
@@ -82,6 +87,19 @@ function onControl(walk: Walk, event: Extract<TraceEvent, { readonly kind: "cont
   }
 }
 
+/** What an answer to Desktop says: a drain's answer, or Send now's outcome. */
+function onAnswerBody(walk: Walk, body: JsonRecord | undefined): void {
+  if (body?.interruptible === true) {
+    walk.reached.add("a drain answered as interruptible");
+  } else if (body?.drained === true) {
+    walk.reached.add("a drain answered as drained");
+  } else if (body?.outcome === "applied") {
+    walk.reached.add("a Send now that moved a waiting message");
+  } else if (body?.outcome === "too_late") {
+    walk.reached.add("a Send now with nothing left to move");
+  }
+}
+
 function onFrame(walk: Walk, line: JsonRecord): void {
   const card = cardIdOf(line);
   if (card !== undefined) {
@@ -95,12 +113,7 @@ function onFrame(walk: Walk, line: JsonRecord): void {
   if (answered !== undefined) {
     walk.unanswered.set(answered, (walk.unanswered.get(answered) ?? 0) - 1);
   }
-  const body = recordField(recordField(line, "response"), "response");
-  if (body?.interruptible === true) {
-    walk.reached.add("a drain answered as interruptible");
-  } else if (body?.drained === true) {
-    walk.reached.add("a drain answered as drained");
-  }
+  onAnswerBody(walk, recordField(recordField(line, "response"), "response"));
   if (withdrawnOf(line) !== undefined) {
     walk.reached.add("a message Desktop withdrew");
   }
@@ -230,6 +243,9 @@ function situationsOf(trace: Trace): ReadonlySet<Situation> {
   };
   for (const event of trace) {
     onEvent(walk, event);
+  }
+  for (const situation of configSituationsOf(trace)) {
+    walk.reached.add(situation);
   }
   return walk.reached;
 }

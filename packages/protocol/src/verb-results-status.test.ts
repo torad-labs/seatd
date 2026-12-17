@@ -92,6 +92,21 @@ const statusRows: readonly Row[] = [
     expected: refusal(`reply has no ${section}`),
   })),
   {
+    name: "a screen output never reached carries isIncomplete, which a whole screen leaves out",
+    result: { ...fullStatus, screen: { hash: "9f2c", isIncomplete: true } },
+    expected: accepts({ ...readStatus, screen: { hash: "9f2c", isIncomplete: true } }),
+  },
+  {
+    name: "an isIncomplete that is false reads as a whole screen",
+    result: { ...fullStatus, screen: { hash: "9f2c", isIncomplete: false } },
+    expected: accepts(readStatus),
+  },
+  {
+    name: "an isIncomplete that is not a boolean is refused, never read as a whole screen",
+    result: { ...fullStatus, screen: { hash: "9f2c", isIncomplete: "true" } },
+    expected: refusal("isIncomplete must be a boolean"),
+  },
+  {
     name: "a declaration the daemon holds but cannot read is a null section whose source says damaged",
     result: { ...fullStatus, declaration: null, declarationSource: "damaged" },
     expected: accepts({ ...readStatus, declaration: undefined, declarationSource: "damaged" }),

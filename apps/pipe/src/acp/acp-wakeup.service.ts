@@ -1,34 +1,38 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
+import { notificationFrame } from "./acp-notifications.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
-import { forgetContextSize, noteStepUsage } from "./acp-session-context.service.ts";
+import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
-import { awaitRetry, discardSelfTurnAttempt, readRetryNote } from "./acp-turn-discard.service.ts";
-import { isPromptHeld } from "./acp-turn-end.service.ts";
+import {
+  backgroundedCallOf,
+  observeStepCalls,
+  observeToolBackgrounded,
+} from "./acp-turn-background.service.ts";
+import { awaitRetry, readRetryNote } from "./acp-turn-discard.service.ts";
+import { textPastStep } from "./acp-turn-reply.policy.ts";
 import {
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
+  handleHostMessage,
   handleHostMessageWaiting,
-  isLateReplyRepeat,
   onUserTurnAcpUpdate,
-  readSelfTurnPlannerStep,
 } from "./acp-turn-reply.service.ts";
-import { observeInputRead, observeToolBackgrounded } from "./acp-turn-steer.service.ts";
-import { isChatQuestionStep, plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
+import { observeInputRead } from "./acp-turn-steer.service.ts";
+import { isChatQuestionStep } from "./acp-wakeup.policy.ts";
+import { drawUnsolicitedLine, releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
+import { noteBackgroundTask } from "./acp-wakeup-background.service.ts";
+import { discardLateReply } from "./acp-wakeup-copies.service.ts";
+import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
+import { isQuarantinedResult, noteReport } from "./acp-wakeup-quarantine.service.ts";
+import { beginReportGeneration, createTaskReports, type TaskReports } from "./acp-wakeup-reports.service.ts";
+import { readSelfTurnStep } from "./acp-wakeup-self-turn.service.ts";
 import {
-  armAcpIdleTimer,
-  clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   createWakeupState,
-  isDuplicateRecentPlanner,
   openSelfTurn,
   recordRecentTurnDedup,
-  registerBackgroundTask,
-  settleOpenAcpTool,
-  trackAcpUpdateState,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 import {
@@ -41,117 +45,43 @@ import {
 
 /* Coordinates reactive between-turn wakeups and transcript reconciliation for `seatd-pipe --acp`. */
 
-const SELF_TURN_TRIGGERS = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call"]);
-function handleAcpTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): void {
-  const { live } = state.session;
-  if (live === undefined) {
-    return;
-  }
-  if (step.kind === "tool_result") {
-    if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      const backgrounded = backgroundedToolOf(state.openAcpTools, step.backgroundDescription);
-      registerBackgroundTask(live, step, backgrounded);
-      if (backgrounded !== undefined) {
-        settleOpenAcpTool(state, live, backgrounded, step);
-        armAcpIdleTimer(state);
-      }
-    }
-    return;
-  }
-  if (step.kind === "planner" && !isDuplicateRecentPlanner(state, step)) {
-    readSelfTurnPlannerStep(state, live, step);
-  }
-}
-
-function handleTranscriptPlanner(
-  state: WakeupState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
-): void {
-  // While agy holds or cancels a prompt it streams over ACP; the transcript step would draw it twice.
-  if (isPromptHeld(state.session) || state.session.steer.cancellingPrompt !== undefined) {
-    return;
-  }
-  if (step.isDiscarded === true) {
-    discardSelfTurnAttempt(state);
-    return;
-  }
-  if (isDuplicateRecentPlanner(state, step)) {
-    return;
-  }
-  const live = openSelfTurn(state, "transcript");
-  if (live === undefined) {
-    return;
-  }
-  // A step that stands ends the wait a thrown-away attempt began.
-  clearAcpIdleTimer(state);
-  if (step.usage !== undefined) {
-    noteStepUsage(state.session, step.usage);
-  }
-  const projected = plannerUpdatesOf(step, () => `wakeup_${state.session.deps.uuid()}`);
-  state.pendingTranscriptTools.push(...projected.toolCallIds);
-  for (const update of projected.updates) {
-    live.drawer.onUpdate(update);
-  }
-  if (step.toolCalls.length === 0) {
-    closeSelfTurn(state, "end_turn");
-  }
-}
-
-function handleTranscriptToolResult(
-  state: WakeupState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>,
-): void {
-  const { live } = state.session;
-  if (live === undefined || state.selfTurnSource !== "transcript") {
-    return;
-  }
-  const toolCallId = state.pendingTranscriptTools.shift();
-  // The paired card still holds its task until `onUpdate` ends it, which is what the background task inherits.
-  registerBackgroundTask(live, step, toolCallId);
-  if (toolCallId !== undefined) {
-    live.drawer.onUpdate(toolResultUpdateOf(toolCallId, step));
-  }
-}
-
-type WakeupMessageStep = Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" }>;
-
-/** The task the message reports on shows its progress or its end. */
-function noteTaskReport(state: WakeupState, step: WakeupMessageStep): void {
-  const targetId = step.taskId ?? step.sender;
-  if (targetId === undefined) {
-    return;
-  }
-  if (step.status === "running") {
-    state.session.live?.drawer.progressExternalTask(targetId, step.summary);
-    return;
-  }
-  state.session.live?.drawer.completeExternalTask(targetId, { status: step.status, summary: step.summary });
-}
+/** Told once, when a person's turn ends and no step of `agy`'s transcript has been read in this session. */
+const UNREAD_NOTICE =
+  "agy's transcript has not been read in this session, so the work agy does on its own is shown from ACP alone: " +
+  "its turns end when agy falls quiet.";
 
 /**
  * The message that wakes `agy`: a task of its reported, or a schedule fired. Read outside the person's turn, it
  * begins a turn of `agy`'s own, which works from this step on, though `agy` may say nothing for seconds yet. `agy`
- * does not always answer, so the turn ends if it stays silent as long as it is given to try again.
+ * does not always answer, so the turn ends if it stays silent as long as it is given to try again. Whose the message
+ * is is decided first: one set aside (`acp-wakeup-quarantine.service.ts`) is no word of this connection's work. It
+ * begins no turn and holds back no reply. What `agy` then says of its own accord begins a turn as it always does.
  */
-function handleWakeupMessage(state: WakeupState, step: WakeupMessageStep): void {
+function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: WakeupMessageStep): void {
+  if (noteReport(state.session, reports, step) === "quarantined") {
+    return;
+  }
+  clearReplySettleTimer(state);
   const isAtRest = !(state.session.isTurnRunning || state.isResumingTurn);
   if (isAtRest) {
     state.recentTurnDedup = undefined;
   }
-  noteTaskReport(state, step);
   const isWaking = state.selfTurnSource === "none" || state.selfTurnSource === "wakeup";
   // While `agy` cancels a prompt nothing it says is drawn, so a turn opened then could only wait out its silence.
   const canWake = isAtRest && isWaking && state.session.steer.cancellingPrompt === undefined;
   if (canWake && openSelfTurn(state, "wakeup") !== undefined) {
     awaitRetry(state);
+    // A turn begins: nothing ACP owed survives it, and what was withheld as its start is the woken turn's first words.
+    releaseOwedReply(state);
   }
 }
 
 function handleUserTurnStep(
   state: WakeupState,
-  step: WakeupTranscriptStep,
-  readPrompt: string | undefined,
+  reports: TaskReports,
+  options: { readonly step: WakeupTranscriptStep; readonly readPrompt: string | undefined },
 ): void {
+  const { step, readPrompt } = options;
   const { live, isTurnRunning } = state.session;
   if (readPrompt !== undefined) {
     clearReplySettleTimer(state);
@@ -160,18 +90,17 @@ function handleUserTurnStep(
     clearReplySettleTimer(state);
     observeInputRead(state.session, undefined);
   }
-  if (step.kind === "tool_result" && live !== undefined) {
+  if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
     let origin: string | undefined;
     if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      origin = backgroundedToolOf(state.session.steer.openForegroundTools, step.backgroundDescription);
-      registerBackgroundTask(live, step, origin);
-    } else {
-      registerBackgroundTask(live, step);
+      origin = backgroundedCallOf(state.session, step);
     }
+    noteBackgroundTask(reports, live, { step, origin });
     if (isTurnRunning && step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
       observeToolBackgrounded(state.session, step, origin);
     }
   } else if (isTurnRunning && step.kind === "planner") {
+    observeStepCalls(state.session, step);
     flushUserTurnPlannerStep(state, step);
   }
 }
@@ -179,11 +108,11 @@ function handleUserTurnStep(
 /** A step that is no part of a turn's exchange: a task's report, a compaction, or `agy` saying it tries again. */
 function readNoteStep(
   state: WakeupState,
+  reports: TaskReports,
   step: Extract<WakeupTranscriptStep, { readonly kind: "wakeup_message" | "checkpoint" | "retry_note" }>,
 ): void {
   if (step.kind === "wakeup_message") {
-    clearReplySettleTimer(state);
-    handleWakeupMessage(state, step);
+    handleWakeupMessage(state, reports, step);
   } else if (step.kind === "checkpoint") {
     forgetContextSize(state.session);
     state.session.live?.drawer.compact(step);
@@ -192,74 +121,122 @@ function readNoteStep(
   }
 }
 
-function handleTranscriptStep(state: WakeupState, step: WakeupTranscriptStep): void {
+function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: WakeupTranscriptStep): void {
   if (state.session.isClosed || isStaleStepIndex(state, step.stepIndex)) {
     return;
   }
+  state.hasReadTranscript = true;
   const readPrompt = observeStepRead(state, step);
   if (step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "retry_note") {
-    readNoteStep(state, step);
+    readNoteStep(state, reports, step);
     return;
   }
   if (state.session.isTurnRunning || state.isResumingTurn) {
-    handleUserTurnStep(state, step, readPrompt);
+    handleUserTurnStep(state, reports, { step, readPrompt });
     return;
   }
-  if (state.selfTurnSource === "acp") {
-    handleAcpTranscriptStep(state, step);
-    return;
-  }
-  if (step.kind === "user_input") {
-    state.recentTurnDedup = undefined;
-  } else if (step.kind === "planner") {
-    handleTranscriptPlanner(state, step);
-  } else {
-    handleTranscriptToolResult(state, step);
-  }
+  readSelfTurnStep(state, reports, step);
 }
 
 function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): void {
   const { live, isClosed, steer } = state.session;
   const isBlocked = live === undefined || isClosed || steer.cancellingPrompt !== undefined;
-  if (isBlocked || isLateReplyRepeat(state, update)) {
+  if (isBlocked) {
     return;
   }
-  const kind = stringField(update, "sessionUpdate") ?? "";
-  if (kind === "tool_call_update" && state.selfTurnSource !== "acp") {
-    live.drawer.onAcpUpdateOutsideTurn(update);
+  drawUnsolicitedLine(state, update);
+}
+
+/**
+ * Desktop's Stop ends the turn `agy` began on its own, as stopped. The transcript's record of what an ended turn drew
+ * is still known for what it is.
+ */
+function stopSelfTurn(state: WakeupState): void {
+  clearReplySettleTimer(state);
+  closeSelfTurn(state, "cancelled");
+}
+
+/**
+ * A person's turn is about to begin: the turn `agy` began on its own ends, and nothing ACP owed survives it; what was
+ * withheld as its start is drawn first, in that turn of `agy`'s own.
+ */
+function endSelfTurnForUser(state: WakeupState): void {
+  clearReplySettleTimer(state);
+  releaseOwedReply(state);
+  state.isMessageWaiting = false;
+  state.userTurnText = "";
+  state.hasUserTurnTextOutput = false;
+  state.recentTurnDedup = undefined;
+  state.turnStepText = "";
+  closeSelfTurn(state, "end_turn", { shouldKick: false });
+}
+
+/**
+ * `agy` answered the prompt it held, or the cancel a Stop sent it: ACP sends a prompt's lines before its answer, so
+ * what was withheld as the owed end of the reply belonged to the turn the transcript drew, and is discarded, and a
+ * turn of `agy`'s own ACP opened since, of that prompt's work, is over. It ends here even when it said only thoughts
+ * or calls, which no quiet ends once a step of the transcript was read.
+ */
+function endHeldPromptWork(state: WakeupState): void {
+  discardLateReply(state);
+  if (state.selfTurnSource === "acp") {
+    closeSelfTurn(state, "end_turn");
+  }
+}
+
+/** A person's turn ended, or `agy` was opened: the watcher looks on from the transcript's end. */
+async function finishUserTurn(state: WakeupState): Promise<void> {
+  clearReplySettleTimer(state);
+  state.isMessageWaiting = false;
+  // The transcript's record of what ACP said past its last step, or of the reply, is passed over however late.
+  const past = textPastStep(state.userTurnText, state.turnStepText);
+  if (past.trim().length > 0) {
+    recordRecentTurnDedup(state, past);
+  } else {
+    recordRecentTurnDedup(state, state.userTurnText);
+  }
+  state.turnStepText = "";
+  state.userTurnText = "";
+  state.hasUserTurnTextOutput = false;
+  if (!state.session.isClosed && state.selfTurnSource === "none") {
+    await resumeWatcher(state);
+  }
+}
+
+/** A person's turn ended with no step of the transcript read yet: Desktop is told once how `agy`'s own work shows. */
+function tellUnreadOnce(state: WakeupState): void {
+  const { live, isClosed, deps } = state.session;
+  if (state.hasReadTranscript || state.hasToldUnread || live === undefined || isClosed) {
     return;
   }
-  if (!SELF_TURN_TRIGGERS.has(kind) && state.selfTurnSource !== "acp") {
-    return;
-  }
-  if (state.selfTurnSource === "transcript") {
-    closeSelfTurn(state, "end_turn", { shouldKick: false });
-  }
-  if (openSelfTurn(state, "acp") === undefined) {
-    return;
-  }
-  trackAcpUpdateState(state, kind, update);
-  live.drawer.onUpdate(update, "acp");
-  armAcpIdleTimer(state);
+  state.hasToldUnread = true;
+  deps.writeLine(
+    notificationFrame(live.sessionId, deps.uuid(), {
+      subtype: "informational",
+      level: "notice",
+      content: UNREAD_NOTICE,
+    }),
+  );
 }
 
 function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
   const state = createWakeupState(session);
+  const reports = createTaskReports();
   return {
-    attachLive: (live: LiveSession): void =>
-      watchConversation(state, live, (step: WakeupTranscriptStep): void => handleTranscriptStep(state, step)),
-    detachLive: (): void => detachLiveWakeup(state),
-    beforeUserTurn: (): void => {
-      clearReplySettleTimer(state);
-      state.userTurnText = "";
-      state.hasUserTurnTextOutput = false;
-      state.recentTurnDedup = undefined;
-      state.lateReplyTail = "";
-      closeSelfTurn(state, "end_turn", { shouldKick: false });
+    attachLive: (live: LiveSession): void => {
+      beginReportGeneration(reports, live.connection.generation);
+      watchConversation(state, live, (step: WakeupTranscriptStep): void =>
+        handleTranscriptStep(state, reports, step),
+      );
     },
+    detachLive: (): void => detachLiveWakeup(state),
+    beforeUserTurn: (): void => endSelfTurnForUser(state),
+    onUserTurnEnded: (): void => tellUnreadOnce(state),
     isSelfTurnActive: (): boolean => state.selfTurnSource !== "none",
-    onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state, false),
-    onHostMessageWaiting: (): void => handleHostMessageWaiting(state),
+    onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state),
+    onHeldPromptAnswered: (): void => endHeldPromptWork(state),
+    onHostMessageWaiting: (isWaiting: boolean): void => handleHostMessageWaiting(state, isWaiting),
+    onHostMessage: (line: JsonRecord): void => handleHostMessage(state, line),
     onTurnAcpUpdate: (update: JsonRecord): void => onUserTurnAcpUpdate(state, update),
     beforeTurnEnd: async (): Promise<void> => {
       clearReplySettleTimer(state);
@@ -270,21 +247,14 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
         state.isResumingTurn = false;
       }
     },
-    afterUserTurn: async (): Promise<void> => {
-      clearReplySettleTimer(state);
-      recordRecentTurnDedup(state, state.userTurnText);
-      state.userTurnText = "";
-      state.hasUserTurnTextOutput = false;
-      if (!session.isClosed && state.selfTurnSource === "none") {
-        await resumeWatcher(state);
-      }
-    },
+    afterUserTurn: (): Promise<void> => finishUserTurn(state),
     onUnsolicitedAcpUpdate: (update: JsonRecord): void => handleUnsolicitedAcpUpdate(state, update),
     reconcileNow: (): Promise<void> => state.watcher?.pollNow?.() ?? Promise.resolve(),
-    onInterrupt: (): void => {
-      clearReplySettleTimer(state);
-      state.recentTurnDedup = undefined;
-      closeSelfTurn(state, "cancelled");
+    onInterrupt: (): void => stopSelfTurn(state),
+    drawWithheld: (): void => {
+      if (releaseOwedReply(state)) {
+        closeSelfTurn(state, "end_turn", { shouldKick: false });
+      }
     },
     close: (): void => detachLiveWakeup(state),
   };

@@ -1,3 +1,4 @@
+import type { ExactProcess } from "@seatd/host/process-signals.port";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { TimerId } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
@@ -9,6 +10,8 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { TerminalStamp } from "./episode.repository.ts";
 import type { ReplyFields } from "./episode-extensions.port.ts";
 import type { EpisodeEnd, SpawnRequest } from "./seat.types.ts";
+import type { CapacityWaiter } from "./seat-capacity-wait.types.ts";
+import type { SeatPressureCounts } from "./seat-input.types.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import type { OutputLogSink } from "./seat-output-log.port.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
@@ -32,6 +35,11 @@ export interface SeatRuntime {
   /** Set once the generation's process exists; undefined while it is still being launched, or never was. */
   launched: SeatLaunched | undefined;
   process: SeatProcess | undefined;
+  /**
+   * The life of the process that became this generation's leader, read when it did, while its pid was still its own.
+   * Undefined until then, and where the host could not read it.
+   */
+  leader?: ExactProcess | undefined;
   token: string | undefined;
   extensionFields: ReplyFields;
   isScreenOpen: boolean;
@@ -71,6 +79,8 @@ export interface SeatRuntime {
    * (32-pipe-seats.md). Undefined for a seat on a terminal.
    */
   readonly external?: ExternalLaunch | undefined;
+  /** What pressure cost this generation since it began: refused input and dropped output (`seat-pressure.service.ts`). */
+  readonly pressure: SeatPressureCounts;
 }
 
 export type Admission = Result<{ readonly runtime: SeatRuntime }, SpawnFailure>;
@@ -123,6 +133,24 @@ export interface SeatCore {
   isSurvivorSetKnown: boolean;
   /** The scan in flight, which concurrent admissions join instead of starting another. */
   survivorScan: Promise<void> | undefined;
+  /** Callers held until a spawn would be admitted (`waitCapacity`). Each leaves the set as it is answered. */
+  readonly capacityWaiters: Set<CapacityWaiter>;
+  /** The next time the held callers' slots are asked of the host again, as a refused spawn asks; only while any wait. */
+  capacityRecheck: TimerId | undefined;
+  /**
+   * The held callers' question to the host while it is out, which arriving callers join instead of asking again. It
+   * answers whether a scan another path had in flight as it began has answered since.
+   */
+  capacityAsk: Promise<boolean> | undefined;
+  /**
+   * Whether a change asked while the question was out, or a scan in flight as the question began has answered since,
+   * so one more is asked once it is answered.
+   */
+  isCapacityAskDue: boolean;
+  /** When the host last answered the callers' question, on the monotonic clock; an arrival within a period reuses it. */
+  capacityAnsweredAtMs: number | undefined;
+  /** Set at the quiesce: every caller waiting for a slot is answered `quiesced`, held or arriving. */
+  isCapacityWaitClosed: boolean;
   isDraining: boolean;
   /**
    * Whether the drain under way hands the seats to the terminal holder for the next daemon instead
@@ -170,6 +198,12 @@ export function createSeatCore(deps: SeatServiceDeps): SeatCore {
     survivors: [],
     isSurvivorSetKnown: false,
     survivorScan: undefined,
+    capacityWaiters: new Set<CapacityWaiter>(),
+    capacityRecheck: undefined,
+    capacityAsk: undefined,
+    isCapacityAskDue: false,
+    capacityAnsweredAtMs: undefined,
+    isCapacityWaitClosed: false,
     isDraining: false,
     isHandingOver: false,
     stampRetry: undefined,

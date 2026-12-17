@@ -5,8 +5,10 @@ import type {
   Membership,
 } from "@seatd/host/containment-membership.port";
 import type { HostPlatform } from "@seatd/host/host-platform";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { realPathOf } from "#adapters/host-files/root-folder.adapter.ts";
 import { createUserManagerLaunchd } from "#adapters/launchd/user-manager.adapter.ts";
 import { createPidControl } from "#adapters/process-signals/pid-control.adapter.ts";
@@ -190,7 +192,7 @@ function sessionContainment(config: DaemonConfig, deps: ContainmentDeps): Contai
       parts.scopes ??
       createSessionScopes({
         facts: host.facts,
-        pids: createPidControl({ facts: host.facts }),
+        pids: createPidControl({ signals: createProcessSignals({ facts: host.facts }) }),
         ids: deps.ids,
         logger: deps.logger,
         root: scopeRootOf(config),
@@ -263,7 +265,7 @@ function containmentOf(config: DaemonConfig, deps: ContainmentDeps): Containment
     if (plan.fallbackReason !== undefined) {
       deps.logger.warn(
         "SECURITY WARNING: systemd user scopes are unavailable; falling back to session containment " +
-          "(SEATD_ALLOW_UNCAPPED=1): seats run without per-seat resource caps",
+          `(${SEATD_VARIABLE.allowUncapped.current}=1): seats run without per-seat resource caps`,
         { reason: plan.fallbackReason },
       );
     }

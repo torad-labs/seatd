@@ -43,7 +43,10 @@ const PIPE_PEER_SOCKET_CAPABILITY = "pipe-peer-socket";
 const MAX_REASON_LENGTH = 1024;
 const MAX_EXIT_CODE = 255;
 
-/** A process its caller already runs, registered again after a restart of the daemon took its seat. */
+/**
+ * A process its caller already runs, registered again after a restart of the daemon took its seat, or after the
+ * caller lost its connection to a daemon that still runs it as a seat called by a new name.
+ */
 interface PipeAdoption {
   readonly pid: number;
   readonly scope: string | undefined;
@@ -271,7 +274,8 @@ function pipeReportArgumentsOf(args: PipeReportArguments): JsonObject {
  * The host, a role or a seat may call it.
  */
 const PIPE_SPAWN_VERB: VerbSpec<PipeSpawnArguments, PipeSpawnResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: undefined,
   capability: PIPE_SEATS_CAPABILITY,
   addedCapabilities: [
@@ -285,7 +289,8 @@ const PIPE_SPAWN_VERB: VerbSpec<PipeSpawnArguments, PipeSpawnResult> = {
 
 /** Behind `pipe-seats`: what became of a pipe seat's process, from the caller that runs it. */
 const PIPE_REPORT_VERB: VerbSpec<PipeReportArguments, PipeReportResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: "seat",
   capability: PIPE_SEATS_CAPABILITY,
   parseArguments: parsePipeReport,

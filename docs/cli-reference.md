@@ -46,6 +46,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [seatd-web](#seatd-web)
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
   - [set-model and answer](#set-model-and-answer)
+  - [Agent checks: seatd-pipe --check](#agent-checks-seatd-pipe---check)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [upgrade](#upgrade) · [logOutput](#logoutput) · [legacy](#legacy)
   - [seatd-daemon and seatd-holder](#seatd-daemon-and-seatd-holder)
@@ -127,8 +128,8 @@ see which socket was chosen.
 | `1` | Attach setup failed or the connection was lost while attached; uncaught program error. |
 | `2` | Usage: invalid command, flags or standard input. No command verb was sent (a connection may already have been attempted). |
 | `3` | Unknown seat (`UNKNOWN_SEAT`), unknown message id, or a `resolve` reference that names no seat. |
-| `4` | Any other refusal; no root, no token, unreachable daemon, protocol failure; failed `doctor`; any failed row in `recover`; lost `wait`/`subscribe` connection; missing inbox. |
-| `5` | `wait` timed out (`WAIT_TIMEOUT`); delivery failed, was unverifiable, or did not settle (`sendMessage --wait`); or inbox send reported `uncertain`. |
+| `4` | Any other refusal; no root, no token, unreachable daemon, protocol failure; failed `doctor`; any failed row in `recover`; lost `wait`/`subscribe` connection; `wait --capacity` against a daemon that went away (`DAEMON_LOST`), quiesced for a restart (`QUIESCED`) or does not offer it (`UNSUPPORTED`); missing inbox. |
+| `5` | `wait` timed out (`WAIT_TIMEOUT`), on a seat or for a slot; delivery failed, was unverifiable, or did not settle (`sendMessage --wait`); or inbox send reported `uncertain`. |
 | `255` / other | With `--remote`: SSH could not be started (255, with no JSON envelope), otherwise the remote command's exit status as SSH reports it. |
 
 Some programs keep their own conventions; they are listed in their sections (`seatd-attach`, `seatd-send`,
@@ -150,7 +151,7 @@ With `--json` placed before the command, an ordinary invocation prints one envel
   `"command":"start"`.
 - `error` is the daemon's error code (`UNKNOWN_SEAT`, `SPAWN_FAILED`, `BACKEND_DENIED`, `PRINCIPAL_DENIED`,
   `MALFORMED`, `DECLARATION_EXISTS`) or a CLI code. Examples: `USAGE`, `NO_ROOT`, `NO_TOKEN`, `TOKEN_UNREADABLE`,
-  `NAME_CONFLICT`, `UNREACHABLE`, `PROTOCOL`, `REFUSED`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
+  `NAME_CONFLICT`, `UNREACHABLE`, `DAEMON_LOST`, `QUIESCED`, `UNSUPPORTED`, `PROTOCOL`, `REFUSED`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
   `DELIVERY_UNSETTLED`, `DOCTOR_FAILED`, `LEGACY_START_FAILED`, `LEGACY_FAILED`, and the named `resolve` and inbox
   refusals. The list is not exhaustive: read the code first and the `reason` for detail.
 - A refusal can still carry `result` (for example `doctor`'s checks, the row of a failed delivery, or the detail of a
@@ -418,7 +419,9 @@ Tries fresh launches for declarations that aren't live. JSON result:
 {"ok":true,"command":"recover","result":{"recovered":[{"seat":"build","pid":5120,"wakeSent":false}],"failed":[{"seat":"worker-2","reason":"..."}]}}
 ```
 
-Exit 4 when `failed` is non-empty, even though `ok` is `true`.
+Exit 4 when `failed` is non-empty, even though `ok` is `true`. A recovered row carries `warnings`, as `start`'s
+result does, only when its start warned: `sessionNotRecordedWarning` means the seat runs but its declaration still
+names the session it ran before, so a later `resume` continues that one.
 
 ### rename
 
@@ -426,10 +429,22 @@ Exit 4 when `failed` is non-empty, even though `ok` is `true`.
 seatd rename SEAT TO
 ```
 
-Changes the display name. A running process keeps its launch identity (`launchedAs` in `list`). On exit, the daemon
+Changes the display name. A running process keeps its launch identity (`launchedAs` in `list`), and that name still
+reaches the seat while the process runs. On exit, the daemon
 moves the declaration to the new name unless another declaration already holds that name; in that case it keeps the
 old declaration and logs a warning. A declaration with no tracked seat moves immediately. `sessionNamed` is `true` only if naming the
 program's session succeeded. JSON result: `{"seat":"...","from":"...","launchedAs":"...","sessionNamed":true}`.
+
+A running [pipe seat](#pipe-seats-seatd-pipe) is renamed the same way (daemons whose `hello` lists
+`pipe-seat-rename`). Its launcher keeps registering under its launch name, and the seat keeps the new name when the
+launcher connects again, including while seatd is stopping, or registers the same process with a restarted daemon;
+launchers of every version do. Its session belongs to its caller, so `sessionNamed` is `false`, and a name the caller
+gives that session does not rename the seat. A new process launched under the old name starts without the new name,
+and a daemon that starts after the process ended forgets the rename.
+
+A name another seat holds or answers to, or a declaration holds, is refused `DECLARATION_EXISTS`; a name no seat may
+have, `MALFORMED`; an unknown seat, `UNKNOWN_SEAT` (exit 3). Every other refusal exits 4, and a refused rename changes
+nothing. A daemon without `pipe-seat-rename` refuses a pipe seat with `BACKEND_DENIED`.
 
 ### resize
 
@@ -471,6 +486,14 @@ options (`cols`, `rows`, `unsetEnv`, `remainOnExit`, `outputLog`, `outputLogMaxB
 launch request is available, omitted settings keep their prior values, except that the old episode label is dropped
 and the CLI defaults `detached` to `true`. If it is unavailable, supply `argv` and the settings you need. Pipe seats
 cannot be respawned.
+
+A launch at the seat ceiling (`SEATD_MAX_SEATS`) is refused, exit 4, with `BACKEND_DENIED` and a reason that begins
+`SEAT_CAPACITY_EXHAUSTED:` and counts the slots taken. A program reads that prefix to tell the ceiling from any other
+refusal, then waits for a slot with [`wait --capacity`](#wait) rather than retrying on a timer:
+
+```json
+{"ok":false,"command":"spawn","error":"BACKEND_DENIED","reason":"SEAT_CAPACITY_EXHAUSTED: 1/1 seats occupied (1 live, 0 exited-with-pending-scope)"}
+```
 
 ```sh
 printf '%s\n' '{"seat":"job-1","argv":["/usr/bin/printf","%s\\n","literal; text"],"remainOnExit":true}' | seatd --json spawn
@@ -652,6 +675,43 @@ source (`process`, `profile` or `output`) and, when available, `evidence`. An un
 `working` for compatibility, with `unknown` retained in `activity.evidence.state`. Timestamps are milliseconds since
 the epoch. `lastAssistant` is the latest assistant text from the transcript, the last non-blank screen line, or a
 placeholder; its `source` is `transcript`, `screen` or `none`. Program profiles improve activity detection; see [harness-profiles.md](harness-profiles.md).
+`screen` gains `"isIncomplete":true` while output the terminal produced has not reached the screen (a flood the holder
+dropped, or a replay that was cut or failed): the hash, `readScreen` and the last screen line may not match what the program drew until
+a whole replay rebuilds it, as a daemon restart does when the holder still holds the missed output. `capture` sets its `isTruncated` for this
+condition too, as well as when it clips the requested output.
+
+`pressure` follows `launch` only when something in it is set, so a quiet seat's reply is unchanged. It says whether
+the seat is under pressure now and whether its run lost input or output, without reading the terminal or the log:
+
+```json
+"pressure":{"inputBlocked":"holderBacklogged","inputRefused":{"holderBacklogged":3,"holderLost":1},"outputGaps":1}
+```
+
+- `inputBlocked`: a keystroke written now would be refused, and why. It answers for a keystroke only: while the
+  holder's queue is near its limit, larger input can be refused when this is absent. `holderBacklogged` (the holder
+  is not reading the input already queued for it) and `holderUnreachable` (no connection to the holder) clear by
+  themselves: wait, then send again. `holderDetached` (this daemon's connection to the holder is ending, as it stops
+  or hands over) clears only once the next daemon takes the seat over. Nothing refused this way was typed.
+- `inputRefused`: input written to the seat (keys, submits, messages, attach input) that its terminal refused during
+  this run, counted by reason. Every reason but `holderLost` means none of that write's bytes were typed;
+  `holderLost` means the connection failed while they were being handed over, so part may be typed: read the screen
+  before sending again. A request that writes more than once, such as a submit, says in its own refusal whether its
+  earlier writes were taken. The count includes keys queued behind a submit whose caller was told they were taken.
+  The terminal's replies to the program's own queries are not counted.
+- `outputGaps`: how often output never reached the daemon, for either of two reasons:
+  - the holder dropped this seat's unread output because the daemon fell behind a flooding terminal (at most once per
+    connection to the holder). Observers and attach clients never saw those bytes. The screen is missing them too
+    while `screen.isIncomplete` is set, and a daemon restart rebuilds it from the holder's replay if that replay still
+    holds them;
+  - a daemon taking the seat over, after a restart, found the holder's replay cut: more output arrived since the last
+    checkpoint than the holder keeps, as when a seat floods while the daemon is down. The dropped output is gone, so
+    no restart rebuilds it, and the screen reads `isIncomplete`.
+
+Each member is left out when it is zero or empty. The counts start from zero with each new run of the seat, and are
+kept in the daemon's memory, so a daemon that takes over a running seat after a restart starts them from zero
+too, except `outputGaps`, which starts at 1 when that takeover finds the replay cut.
+`seatd status` shows the section as a `pressure` row, as a warning, only when the daemon sent it; `--json` prints it
+as sent.
 
 ### seatInfo
 
@@ -680,7 +740,9 @@ seatd capture SEAT [--lines COUNT]
 ```
 
 Plain text of scrollback plus screen, the latest 1000 rows by default (`--lines` 1–10000), bounded to 128 KiB.
-JSON result: `{"text":"...","isTruncated":false}`.
+JSON result: `{"text":"...","isTruncated":false}`. The flag is true when the requested output was clipped or
+the daemon knows the screen is missing terminal output. A complete replay can restore the missing bytes
+if the holder still has them. Live gap detection requires a holder and daemon supporting `output-gap-v1`.
 
 ### screenState
 
@@ -724,11 +786,13 @@ $ seatd --json subscribe worker-1
 
 ```
 seatd wait SEAT [--until STATES] [--timeout DURATION]
+seatd wait --capacity [--timeout DURATION]
 ```
 
 Blocks until the seat's activity matches one of `STATES` (default `idle,waiting,dead`; any of
 `idle,waiting,working,dead`, with `exited` as an alias for `dead`). No timeout unless given. Event-driven, with a
-2.5-second status recheck while waiting for a live state.
+2.5-second status recheck while waiting for a live state. The timeout covers the daemon handshake, subscription,
+waiting for events and all status reads together. A status arriving after the deadline cannot turn a timeout into a match.
 
 - `DURATION`: a positive integer with optional `ms`, `s`, `m` or `h` (bare number = milliseconds), up to `24h`.
 - Result: `{"seat":"worker-1","matched":"idle","status":{...}}`, where `status` is the [`status`](#status) summary
@@ -741,6 +805,40 @@ Blocks until the seat's activity matches one of `STATES` (default `idle,waiting,
 
 ```sh
 seatd --json wait worker-1 --until idle --timeout 10m
+```
+
+**`wait --capacity`** names no seat. It returns once a spawn would be admitted, so a program refused
+`SEAT_CAPACITY_EXHAUSTED` waits for a slot instead of retrying on a timer. The daemon answers it by its own admission
+test: at once when a spawn would be admitted now, otherwise at the first change that frees a slot (a seat ending, a
+failed launch, a stuck seat's scope proven empty, a survivor scope of an earlier daemon ending). It is a hint, not a
+reservation: one opening answers every caller waiting, and the next spawn decides, so a refused spawn waits again. A
+caller whose connection closes is let go, and the daemon keeps nothing for it. No timeout unless given; the CLI asks
+in rounds of up to a minute, which is invisible to the caller, and counts `--timeout` on its own monotonic clock.
+
+- Result: `{"capacity":{"state":"available","occupied":0,"survivors":0,"maxSeats":1,"waited":true}}`. `occupied` is
+  this daemon's seats that hold a slot, `survivors` an earlier daemon's seat scopes still running, `maxSeats` the
+  ceiling, and `waited` whether it was held (`false` when a slot was already free).
+- Timeout: `WAIT_TIMEOUT`, exit 5, with the count in `reason` and in `result.capacity` (`"state":"full"`).
+- A daemon that cannot be reached at the start, or that goes away while waiting: `DAEMON_LOST`, exit 4.
+- A daemon that quiesced for a restart, while the caller waited or before it asked: `QUIESCED`, exit 4. The daemon
+  is alive but takes no spawn and answers no verb; ask the daemon that replaces it once it serves.
+- A daemon whose `hello` lacks the `capacity-wait` capability: `UNSUPPORTED`, exit 4, and nothing is sent to it.
+
+```json
+{"ok":true,"command":"wait","result":{"capacity":{"state":"available","occupied":0,"survivors":0,"maxSeats":1,"waited":true}}}
+{"ok":false,"command":"wait","error":"WAIT_TIMEOUT","reason":"no seat slot opened within 30000ms: 1/1 seats occupied","result":{"capacity":{"state":"full","occupied":1,"survivors":0,"maxSeats":1,"waited":true}}}
+{"ok":false,"command":"wait","error":"DAEMON_LOST","reason":"the connection to the daemon ended while waiting for a seat slot: ..."}
+{"ok":false,"command":"wait","error":"QUIESCED","reason":"the daemon quiesced for a restart and takes no spawn; ask the next daemon once it serves"}
+{"ok":false,"command":"wait","error":"UNSUPPORTED","reason":"the daemon does not advertise capacity-wait; a newer daemon answers wait --capacity"}
+```
+
+```sh
+until out=$(seatd --json spawn < request.json); do
+  case "$out" in
+    *'SEAT_CAPACITY_EXHAUSTED:'*) seatd --json wait --capacity --timeout 30m || exit ;;
+    *) printf '%s\n' "$out" >&2; exit 1 ;;
+  esac
+done
 ```
 
 ### seatProcessCheck
@@ -1262,7 +1360,11 @@ when the input box or turn state allows. It uses filesystem permissions, not a t
   ahead of the running turn after acceptance; it can be refused while leaving the item queued.
 - **pending**: `count` counts non-final items; `messages` holds receipt records and can contain more entries.
 - **cancel** an item, request promotion with **now**, or ask the running turn to stop with **stop** (an interrupt
-  through the inbox; the seat keeps running). Cancelling a returned PTY item leaves its words in the input box.
+  through the inbox; the seat keeps running). On a pipe seat on an `agy` model with no turn running, **stop** also
+  reaches each message the person sent that the translator holds and has not given `agy` yet: it gets one result saying
+  it was stopped and does not run. Inbox and peer messages still run, and so do messages the launcher holds while a
+  model switch is in progress, which only Desktop's Stop reaches. Cancelling a returned PTY item leaves its words
+  in the input box.
   Control replies use `done` or `refused`.
 
 ```json
@@ -1512,7 +1614,8 @@ plan can wrap the command or add arguments.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the
   daemon's plan.
 - SIGTERM, SIGINT, SIGHUP and SIGQUIT are forwarded. After a daemon restart, the launcher tries to re-register a
-  still-running child; a permanent refusal ends those attempts. A queued message addressed to that
+  still-running child; a permanent refusal ends those attempts. A seat renamed with [`seatd rename`](#rename) keeps
+  its new name through a reconnect and a re-registration. A queued message addressed to that
   episode waits up to the input wait window for re-registration. Only a matching continuous session
   can receive it. A replacement with the same name cannot. Check the original receipt before deciding
   whether to send again; a message already in flight may have reached the program.
@@ -1526,7 +1629,7 @@ plan can wrap the command or add arguments.
 | 127 | Program not found, or could not be spawned unseated |
 
 A leading `--acp` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
-transcripts without launching a pipe seat. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
+transcripts without launching a pipe seat, leaving out conversations held in an agent check's own folder. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
 
 ### set-model and answer
 
@@ -1575,6 +1678,141 @@ reason. Direct protocol 1 clients that can decode `status: "uncertain"` opt in w
 keep the original failure response for requests that omit it. `seat` is the seat a daemon's answer names; if no
 result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat that is not running.
 
+### Agent checks: seatd-pipe --check
+
+```
+seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] [--trigger install|agentChange]
+seatd-pipe --check --status [--json] [--root DIR]
+seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]
+```
+
+Plays the person's questions about a Desktop bridge against the real agent, through this build's own translator,
+and says which pass. It starts the translator as Desktop starts it, with the agent on `PATH` and a recorder in its
+place that passes every byte through and keeps a timeline, then sends each scenario's messages as Desktop sends
+them. The questions, for `antigravity` (`agy`):
+
+| Question | Asks |
+|---|---|
+| `turn-ends-at-reply` | After a reply with a background command still running, is Desktop told the turn ended, and is the next message read promptly? |
+| `parallel-commands` | With several commands started in one step, one in the background, does the turn end at the reply? |
+| `mid-turn-foreground` | Is a message sent mid-turn given to the agent and read promptly, with no background command? |
+| `mid-turn-background` | The same while a background command runs. |
+| `mid-turn-waiting` | The same while the agent waits on its background command. |
+| `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
+
+Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
+question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
+waiting behind when its bound ran out. `--json` prints the same as one JSON line.
+
+Giving a message to the agent is seatd's part, measured from Desktop sending it. Reading it is the agent's: an agent
+reads a message that arrives mid-turn when the step it is in ends, before its next model step. So a mid-turn read is
+measured from the end of the step the agent was in when the message was given (`read after the agent's "sleep 45"
+ended`), against `afterStepMs`, and it must also come before the agent went on without it: before it started a step
+after that one ended, before the turn's reply, and before the turn's end. A read that comes only after one of these
+fails, saying which came first, whatever its time. The time from the send is printed beside it as information and
+never judged, so a long command of the agent's own never fails a question. A message given while the agent was in
+no step is measured from when it was given. The agent writes its transcript in batches at a step's boundary, so a
+read seen within `times.sameMomentMs` of a step started at that boundary counts as the same moment. No such allowance
+holds against the reply and the turn's end: an idle agent reads a message handed to it at the turn's end a fraction
+of a second later, so there the transcript cannot tell the two apart. There what Desktop shows decides: a read that
+comes after the reply or the turn's end passes only when the later message's answer was shown before the turn's
+result, that is, within the turn.
+
+A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
+runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
+process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
+end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
+pid and command line), gives them up to a second to go, removes the folder and exits 130, without asking the agent's
+delete. Each read of the process table it makes is given three seconds; if `ps` cannot be read in that time, it ends
+the translator through its own handle, kills those of the run the last reading (taken every two seconds while the run
+goes on) showed running, on Linux only each that still has the start time that reading saw, leaves the folder with a
+note naming them as not confirmed ended, or saying that no reading had finished, and still exits 130. A folder left any of these ways is named on
+stderr with what may still run, since that may still use it, and holds a note of who its run was. The next check's start removes such a folder once it can prove that run
+is gone: its own process and every process of it the run knew have ended (by pid and command line) and, on Linux, no
+process carries its mark. A run killed outright writes no note, and its folder stays for you to remove. A kept folder holds the timeline, the recorder's wire record, the translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
+header, field or environment entry named as one, a `Bearer` or `Basic` value, a token in a URL); the bytes between the
+translator and the agent pass unchanged.
+
+**Each run leaves one conversation in agy's own history** until agy deletes it. The check never writes agy's files or
+its index of conversations; only agy knows which of them a conversation is. A run that is not kept asks agy itself,
+with the command the check data's `forget` names (for agy, `agy conversations clean --yes <id>`, with the id agy gave
+the run's `session/new`), and agy removes the conversation's file, its annotations and its index rows together; agy
+itself keeps the conversation's `brain/<id>` folder and its cached metadata. The delete is asked once per run, however
+many stop signals arrive, and has an end the check controls: it is ended after `times.forgetMs`, and a process it
+leaves holding its output never holds the run. The delete is started with the translator's environment: seatd's
+variables (a seat's identity and token among them) and the calling session's are not passed to it, so a check run
+from inside a seat hands the agent none of that seat's. A first stop signal lets the run end in order and write its
+record; a second ends it at once, ending the delete, and the record says the conversation may still be there. Either
+way the run gives its lock back and exits 130; the run takes its stop signals before its lock, so a signal at any
+moment the lock is held ends it this way. A kept run asks nothing, so its conversation stays, and so does a run a
+process of which outlived its end, since agy may still be writing that conversation. A run whose end fails part way
+still writes its record, saying the conversation was not deleted and why. A run that ends before agy named the
+conversation it may have opened records one with no id, not deleted; it can be found in agy's list by its first
+prompt. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
+that conversation and say whether agy deleted it, and why not; when the delete fails, agy's words go to the run's
+stderr. Every
+prompt's first line begins `Seatd check`, so the conversation is recognizable in agy's list. To remove one yourself:
+
+```
+agy conversations clean <id>
+```
+
+**A kept run is private.** Only credentials are scrubbed. It holds your home path and folders, the agent's whole
+conversation, and the context the agent loaded (such as its list of skills), and the translator's stderr is kept as
+text. Keep it on the machine that made it to read or answer again; do not publish it, attach it to an issue, or use
+it as a test fixture.
+
+The folder the agent works in holds a `.seatd-agent-check` mark, and `seatd-pipe --sync-agy` copies no conversation
+from a marked folder, so a check's conversation never joins the person's project list. Every process the run started
+is ended when it ends: those under the translator by pid and command line, read every two seconds, and on Linux
+also those the system gave to another parent, by the run's own environment mark, `SEATD_AGENT_CHECK_RUN`. So on
+Linux only a process that both clears its environment and leaves the translator's tree within two seconds of
+starting can outlive a run. macOS shows no other process's environment, so there any process that leaves the tree
+within two seconds of starting (a background command whose shell exits at once) can. A process of the agent's own
+program that the run's recorder did not start is never ended: an agent may start a server of its own that other
+sessions then share, which carries the mark. The outcome is appended
+to `<root>/agent-checks/<harness>.jsonl` with the agent's version and file and this build's version, commit and
+file. One run of a check holds its lock at a time. A lock is put in place already holding its holder's pid, and one
+whose holder has died is taken over by exactly one run; a run that died while taking one over is taken over the same
+way, so no run is refused for good by one that is gone. A lock is written under a draft named for its writer's
+pid first; a draft whose writer died before putting it in place is removed by the next run.
+
+`--answer KEPT_RUN` starts no agent: it answers a kept run's questions again from its timeline with the check data in
+force now, so a changed bound or rule can be judged against what was once measured. Its exit is a run's.
+
+The scenarios, prompts, what counts as read (a transcript record rule) and every bound are data: the built-in check
+in the pipe, overridden by `pipeHarnessMap.harnesses.<id>.check` in `<root>/harness-profiles.json`
+([harness-profiles.md](harness-profiles.md)).
+
+`--status` runs nothing: it reads the records and says, for each check, whether the agent as installed passed on
+this build and when, failed (naming the questions), changed since its check, or was never checked on this build. An
+agent that is not installed is an ordinary line, not a warning: most people never run one. Check data that does not
+read (a malformed override, or a profiles file the daemon would refuse) is a `check-data` warning saying what is wrong,
+since a check it names is not run, by a person or a trigger. On Linux it also says which running `seatd-pipe`
+processes run the installed file as it was before it was replaced on disk (`/proc/<pid>/exe` shows it deleted), and
+counts apart those that run an install at another path or whose file cannot be read, such as another user's.
+[`seatd doctor`](#doctor) shows these lines.
+
+Two starts are automatic, each on unless its switch in the check's data is `false`:
+
+- `--trigger install` (`onInstall`): an installer runs it after putting a build in place; it runs only when this
+  build was never checked with the agent installed now.
+- `--trigger agentChange` (`onAgentChange`): a translator starting for a session starts it, detached, when the agent's
+  file changed since its latest check and no run was started for that file yet. A root with no record is left to
+  the person or the install, so a session never starts the first check. Its output is appended to
+  `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
+  the first's. Each file is created readable and writable by its owner alone (0600) whatever the umask, so the next
+  start can open it. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's
+  `doctor` line names that file (such as a conversation agy could not delete); a later run of the check clears it.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Every question passed, or the start was not due |
+| 1 | A question failed or went unanswered |
+| 2 | Bad invocation or no root |
+| 3 | The agent could not be run, another run holds the lock, or a process outlived the run |
+| 130 | A stop signal ended the run; its record was written and its lock given back, and no further check is run |
+
 ## Maintenance
 
 ### doctor
@@ -1583,7 +1821,7 @@ result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat
 seatd doctor
 ```
 
-Runs seven checks in order and lists all failures:
+Runs eight checks in order, then, for an installed `seatd`, the agent lines below, and lists all failures:
 
 | Check | What it verifies |
 |---|---|
@@ -1594,13 +1832,25 @@ Runs seven checks in order and lists all failures:
 | `profiles` | Harness profiles: a verdict, the profile count, and any warnings or model switches — from the daemon's own `harnessProfilesCheck` when available; otherwise, when the root is known, a local check of the built-in names, `SEATD_HARNESS_PROFILES` and `<root>/harness-profiles.json`, labeled as not the daemon's verdict. |
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
+| `build` | The daemon is this seatd's build, as its `builds` verb names it. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). The holder's build is said on the same line and never warned of: it keeps its build across daemon upgrades by design, and the daemon refuses a holder of another holder protocol at its welcome, so the holder it names always serves it. Builds run from source are not compared, and a daemon that lists `builds` but could not be asked is skipped with the reason, never taken for an older one. Commits are compared whole and shown by their first seven characters. |
+| `agent-check`, `pipe-builds` | Only for an installed `seatd` with `seatd-pipe` beside it: what that pipe's [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
-carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. `doctor` does
-not reload profiles or start a test program.
+carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. A start command
+is named only for a service that is installed: where the user manager does not know the holder's or the daemon's unit
+(Linux), or its launch agent is not in `~/Library/LaunchAgents` (macOS), the step says the seatd service is not
+installed and points to the install steps in [deployment.md](deployment.md); for the holder it also offers running
+`seatd-holder` by hand. When doctor cannot ask (no user bus or `XDG_RUNTIME_DIR`, no `systemctl`, or a manager that
+does not answer within a few seconds) or there is no absolute `HOME`, it prints the start commands as before. When
+something answers on the socket with a reply that is not seatd's hello, `hello` fails saying a daemon that is not
+seatd answers on this root's socket, naming the root and the socket, and the step is to give seatd a root of its own
+or retire that program, then install or start the seatd service. When a seatd daemon answers with another protocol
+version, `hello` keeps `PROTOCOL: unsupported protocol version: N` and says to install the CLI and the daemon from the
+same release. `doctor` does not reload profiles or start a test program; it asks `seatd-pipe --check --status`, which
+reads records and runs no agent.
 
 ```json
-{"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 7 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}
+{"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 8 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null},{"name":"build","status":"skipped","detail":"needs the hello","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}
 ```
 
 Exit 4 if any check fails, otherwise 0.
@@ -1611,17 +1861,22 @@ Exit 4 if any check fails, otherwise 0.
 seatd version
 ```
 
-Human output prints the CLI version and the daemon's protocol version and capability count, or why the daemon was
-unreachable. JSON adds this build's `commit`, `platform`, `arch`, `bun` and the `protocol` it speaks, the
+Human output prints the CLI version and its build, the daemon's protocol version and capability count, or why the
+daemon was unreachable, and the daemon's build, marked when it is not this seatd's, and its holder's, said as kept by
+design when it differs. JSON adds this build's `commit`, its `build` (a build as the `builds` verb names one, see
+[agent-integration.md](agent-integration.md#handshake)), `platform`, `arch`, `bun` and the `protocol` it speaks, the
 `capabilities` this build's daemon advertises, the database `schema` its daemon opens (the `seatd.db` schema it
 migrates to; it refuses a database at a higher one), whether the `screenLibrary` beside this build loads here
 (`{"loads":true,"path":"..."}` or `{"loads":false,"reason":"..."}`), and the running daemon's capability names; an
 unreachable daemon is
-`{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.version` is `null`, because the daemon's hello carries
-no version. Always exit 0.
+`{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.build` and `daemon.holderBuild` are the builds its
+`builds` verb names, `null` where it names none; `daemon.version` is the version its build names, `null` for a daemon run from
+source or one older than build identities. `seat`, `seatd-daemon`, `seatd-holder`, `seatd-pipe`, `seatd-web`,
+`seatd-attach` and `seatd-send` also answer `--version` with their version on the first line and their build on the second; `seatd`
+itself has no `--version` and answers `seatd version`. Always exit 0.
 
 ```json
-{"ok":true,"command":"version","result":{"version":"...","commit":"...","platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":21,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":null,"protocol":1}}}
+{"ok":true,"command":"version","result":{"version":"...","commit":"...","build":{"kind":"built","version":"...","commit":"...","dirty":false,"bun":"...","id":"..."},"platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":21,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":"...","protocol":1,"build":{"kind":"built","...":"..."},"holderBuild":{"kind":"built","...":"..."}}}}
 ```
 
 **Checking compatibility from another program.** A program that runs seatd (Splice, a script, a service manager)

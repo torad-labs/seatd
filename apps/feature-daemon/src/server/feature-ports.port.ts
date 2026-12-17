@@ -1,4 +1,5 @@
-import type { VerbArgumentMap, VerbName } from "@seatd/protocol/verb-set.types";
+import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
+import type { VerbArgumentMap, VerbName, WaitingVerbName } from "@seatd/protocol/verb-set.types";
 import type { AttachMintCommand, AuthenticationFailure } from "#features/access/access.service.ts";
 import type { MintedToken, MintRefusal } from "#features/access/attach-token.types.ts";
 import type { AuthorizationDecision, AuthorizationRequest } from "#features/access/authorization.types.ts";
@@ -31,8 +32,8 @@ import type { TurnInboxRepository } from "#features/messaging/turn-inbox.reposit
 import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
 import type {
   NoScreen,
+  RawPaintState,
   ScreenCapture,
-  ScreenDrawing,
   ScreenPaintOptions,
   ScreenText,
   SnapshotRow,
@@ -52,7 +53,9 @@ import type {
   SpawnFailure,
 } from "#features/seats/seat.service.ts";
 import type { SeatGone, SeatSignal, SpawnRequest } from "#features/seats/seat.types.ts";
+import type { CapacityWaitOutcome, CapacityWaitRequest } from "#features/seats/seat-capacity-wait.types.ts";
 import type { EpisodeStop } from "#features/seats/seat-control.service.ts";
+import type { SeatWriteFailure, WriteOptions } from "#features/seats/seat-input.types.ts";
 import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
 import type { ExternalLaunch } from "#features/seats/seat-pipe.port.ts";
 import type { PipeLaunches } from "#features/seats/seat-pipes.service.ts";
@@ -74,7 +77,7 @@ import type { GridSize } from "#kernel/grid-size.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { VerbContext, VerbHandler } from "#kernel/verb-handler.ts";
+import type { VerbContext, VerbHandler, WaitingVerbHandler } from "#kernel/verb-handler.ts";
 import type { ServerAttribution } from "./attribution.port.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import type { VerbExtension } from "./verb-extension.port.ts";
@@ -92,9 +95,8 @@ import type { VerbExtension } from "./verb-extension.port.ts";
  */
 export interface ServerAccess {
   authenticate(token: string): Result<Principal, AuthenticationFailure>;
+  /** Whether a principal may call a core verb or a running extension's verb, by the access its row gives it. */
   authorize(request: AuthorizationRequest): AuthorizationDecision;
-  /** Whether a principal may call a running extension's verb, by the class the extension declares. */
-  authorizeExtension(request: AuthorizationRequest): AuthorizationDecision;
   /** The live seat a token names, without spending it, or undefined (17-evaluation-layer.md section 3). */
   identify(token: string): SeatName | undefined;
   mintAttachToken(command: AttachMintCommand): Result<MintedToken, MintRefusal>;
@@ -120,7 +122,8 @@ export interface ServerSeats {
   readonly pipes: PipeLaunches;
   /** Whether the seat is a pipe seat, whose input is its caller's: write and submit refuse it. */
   isPipeSeat(seat: SeatName): boolean;
-  write(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  /** `options.beforeTyping` runs once the terminal is known to take the bytes, and before they go (`SeatService.write`). */
+  write(seat: SeatName, bytes: Uint8Array, options?: WriteOptions): Result<void, SeatWriteFailure>;
   resize(seat: SeatName, size: GridSize): Result<void, SeatGone>;
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
   /** With `episodeLabel`, only a seat whose current generation was spawned under it (`SeatService.kill`). */
@@ -172,6 +175,10 @@ export interface ServerSeats {
   respawn(seat: SeatName, change: RespawnChange): Promise<Result<SpawnedSeat, RespawnFailure>>;
   /** Recorded exit facts for a seat name or `seat_<episode>` id that is no longer running. */
   exitedFacts?(target: string): ExitedSeatFacts | undefined;
+  /** Answers once a spawn would be admitted, at its deadline, or as its caller's connection closes (`waitCapacity`). */
+  waitCapacity(request: CapacityWaitRequest): Promise<CapacityWaitOutcome>;
+  /** Answers every caller waiting for a slot `quiesced`, now and from now on, so none holds the quiesce. */
+  endCapacityWaits(): void;
 }
 
 /**
@@ -184,8 +191,8 @@ export interface ServerSeats {
  */
 export interface ServerScreens {
   inputModes(seat: SeatName): string | undefined;
-  /** A complete terminal drawing at the canonical grid, or none while the engine holds a synchronized update. */
-  checkpoint(seat: SeatName): ScreenDrawing | undefined;
+  /** The raw display state, or none while the engine holds a synchronized update. */
+  rawPaintState(seat: SeatName): RawPaintState | undefined;
   sizeOf(seat: SeatName): GridSize | undefined;
   capture(seat: SeatName, lines: number): Result<ScreenCapture, NoScreen>;
   readFrame(seat: SeatName): Result<ScreenText, NoScreen>;
@@ -316,6 +323,8 @@ export interface FeatureServices {
   readonly firstLaunchBypass: FirstLaunchBypass;
   /** The daemon's verdict on its profiles file, which `harnessProfilesCheck` answers. */
   readonly harnessProfiles: HarnessProfilesCheck;
+  /** This daemon's build and its holder's while it has one, which `builds` answers. */
+  builds(): DaemonBuilds;
   /** What each seat's own scope uses (28-seat-groups.md). */
   readonly usage: SeatUsageService;
   /** Each seat's record of the activity status reports (09-wire-protocol.md). */
@@ -331,13 +340,19 @@ export interface FeatureServices {
   readonly turnInbox: Pick<TurnInboxRepository, "find">;
 }
 
+/** Every core verb's handler as the dispatch runs it, keyed by the protocol table's verb names. */
+export type CoreVerbRunners = {
+  readonly [Name in VerbName]: VerbHandler<VerbArgumentMap[Name], DispatchOutcome>;
+};
+
 /**
  * The daemon's record of core verbs, keyed by the protocol table's verb names and typed over every verb's
  * own arguments: a verb added to the table is not built until a block hands it a handler, and each
- * handler reads the shape its parser produces (04-dependency-injection.md, Blocks).
+ * handler reads the shape its parser produces (04-dependency-injection.md, Blocks). A waiting verb's
+ * handler is a waiting one, so its body is given the lifetime of the connection it answers.
  */
-export type CoreVerbHandlers = {
-  readonly [Name in VerbName]: VerbHandler<VerbArgumentMap[Name], DispatchOutcome>;
+export type CoreVerbHandlers = CoreVerbRunners & {
+  readonly [Name in WaitingVerbName]: WaitingVerbHandler<VerbArgumentMap[Name], DispatchOutcome>;
 };
 
 /**

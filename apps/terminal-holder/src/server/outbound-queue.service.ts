@@ -144,24 +144,6 @@ function _send(state: QueueState, frame: Uint8Array): void {
   }
 }
 
-/**
- * A terminal that ended: its healthy unread tail moves, in order, to the control queue, so it is written before the
- * control frame queued next (its `exited`); a flooding terminal's, or one past `maxTailBytes`, is dropped.
- */
-function _endTerminal(state: QueueState, terminalId: number, maxTailBytes: number): number {
-  const tail = state.liveQueues.takeTail(terminalId, maxTailBytes);
-  if (tail === undefined) {
-    const dropped = state.liveQueues.dropTerminal(terminalId);
-    _settleIfEmpty(state);
-    return dropped;
-  }
-  for (const frame of tail) {
-    state.control.push(frame);
-  }
-  _pumpSafely(state);
-  return 0;
-}
-
 function _clear(state: QueueState): void {
   state.control.clear();
   state.liveQueues.clear();
@@ -213,8 +195,8 @@ export interface OutboundQueue {
   sendLazily(frames: Iterator<Uint8Array, undefined>): void;
   sendLive(terminalId: number, frame: Uint8Array): void;
   dropTerminal(terminalId: number): number;
-  /** Ends a terminal's live output: a healthy tail of at most `maxTailBytes` is kept ahead of what follows. */
-  endTerminal(terminalId: number, maxTailBytes: number): number;
+  /** True when the exit waits behind this terminal's live data instead of taking control priority. */
+  appendExit(id: number, frame: Uint8Array): boolean;
   drained(): void;
   unsentBytes(): number;
   controlUnsentBytes(): number;
@@ -247,8 +229,7 @@ export function createOutboundQueue(transport: Transport, options: OutboundQueue
       _settleIfEmpty(state);
       return dropped;
     },
-    endTerminal: (terminalId: number, maxTailBytes: number): number =>
-      _endTerminal(state, terminalId, maxTailBytes),
+    appendExit: (id: number, frame: Uint8Array): boolean => state.liveQueues.appendExit(id, frame),
     drained: (): void => {
       state.isBackpressured = false;
       _pumpSafely(state);

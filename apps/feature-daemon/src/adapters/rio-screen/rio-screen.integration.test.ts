@@ -11,6 +11,8 @@ const CANONICAL: GridSize = { cols: 20, rows: 4 };
 const FNV_OFFSET_BASIS = 0x81_1c_9d_c5;
 const FNV_PRIME = 0x01_00_01_93;
 const DEADLINE_WAIT_BOUND_MS = 2000;
+const SYNCHRONIZED_UPDATE_MODE = 2026;
+const BEGIN_UPDATE = `\u001b[?${SYNCHRONIZED_UPDATE_MODE}h`;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -127,5 +129,42 @@ describe("the rio-screen adapter, its cells", () => {
     const glyphs = cells.slice(1).filter((cell) => cell.chars.trim().length > 0);
     expect(glyphs.map((cell) => cell.chars).join("")).toBe(placeholder.replaceAll(" ", ""));
     expect(glyphs.every((cell) => cell.style.isDim)).toBe(true);
+  });
+});
+
+// A synchronized update hands its held bytes to the parser only when it flushes, so a checkpoint taken after the
+// flush must carry what the flush left the parser inside of, though no feed ever held it.
+describe("the checkpoint state after a synchronized update flushes at its real deadline", () => {
+  async function flushedAfter(held: Uint8Array): Promise<ScreenEngine> {
+    const engine = createEngines().create(CANONICAL);
+    engine.feed(encoder.encode(BEGIN_UPDATE));
+    engine.feed(held);
+    await reachSyncDeadline(engine);
+    engine.tick();
+    return engine;
+  }
+
+  test("an escape sequence cut inside the held bytes is carried for the output that finishes it", async () => {
+    using engine = await flushedAfter(encoder.encode("ab\u001b[3"));
+
+    const state = engine.checkpointState();
+
+    expect(state.isRedrawable).toBe(true);
+    expect(decoder.decode(state.pending)).toBe("\u001b[3");
+  });
+
+  test("a character cut inside the held bytes is carried", async () => {
+    const euro = encoder.encode("€");
+    using engine = await flushedAfter(euro.slice(0, 2));
+
+    expect(engine.checkpointState().pending).toEqual(euro.slice(0, 2));
+  });
+
+  test("a string already acted on inside the held bytes is not redrawable until it ends", async () => {
+    using engine = await flushedAfter(encoder.encode("\u001bP1$r"));
+
+    expect(engine.checkpointState().isRedrawable).toBe(false);
+    engine.feed(encoder.encode("\u001b\\"));
+    expect(engine.checkpointState().isRedrawable).toBe(true);
   });
 });

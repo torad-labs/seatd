@@ -17,8 +17,9 @@ import { runPipe } from "./pipe-run.service.ts";
 
 /*
  * Desktop <-> CLI protocol conformance suite for `seatd-pipe`'s relay (32-pipe-seats.md section 7):
- * - validates the checked-in recorded corpus against the 62 host requests, 50 CLI frames, and 14 CLI->app
- *   control requests mapped for Desktop 6.28899.6 / CLI 2.1.330;
+ * - validates the checked-in recorded corpus against the 62 host requests, 51 CLI frames, and 14 CLI->app
+ *   control requests mapped for Desktop 6.28899.6 / CLI 2.1.330. One of the 51, `system/background_tasks_changed`,
+ *   was not in that recording: it was added later, from the frames seatd itself sends Desktop;
  * - replays the recorded corpus verbatim through `seatd-pipe` (recorder off and on) and asserts a clean
  *   zero-diff frame comparison in both directions;
  * - proves unfamiliar future frames and control subtypes pass through untouched while `checkCorpusContract`
@@ -31,7 +32,7 @@ const DESKTOP_SESSION = "local_11111111-2222-4333-8444-555555555555";
 const CLOCK_START_MS = 1_764_000_000_000;
 const CLOCK_TICK_MS = 5;
 const EXPECTED_APP_SUBTYPES = 62;
-const EXPECTED_CLI_FRAMES = 50;
+const EXPECTED_CLI_FRAMES = 51;
 const EXPECTED_CLI_SUBTYPES = 14;
 const EXPECTED_INIT_REQUEST_FIELDS = 32;
 const EXPECTED_INIT_RESPONSE_FIELDS = 21;
@@ -173,7 +174,7 @@ function corpusInitResponseOf(corpus: readonly RecordedProtocolLine[]): Readonly
   return {};
 }
 
-test("corpus satisfies the 62/50/14 contract map and covers required lifecycle, live-capture, and CLI->app frames", async () => {
+test("corpus satisfies the 62/51/14 contract map and covers required lifecycle, live-capture, and CLI->app frames", async () => {
   const { contract, corpus } = await loadContractAndCorpus();
   expect(contract.appToCliControlRequests).toHaveLength(EXPECTED_APP_SUBTYPES);
   expect(contract.cliToAppFrames).toHaveLength(EXPECTED_CLI_FRAMES);

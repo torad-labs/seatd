@@ -77,6 +77,7 @@ function openingTests(create: () => EpisodeRepository): void {
     const id = repository.open(episodeFor("eli-1", "ep-1"));
     expect(repository.listOpen()).toEqual([{ id, seat: seatNamed("eli-1"), label: "ep-1", startedAt: 1000 }]);
     expect(repository.get(id)).toEqual({ ...episodeFor("eli-1", "ep-1"), id, terminal: undefined });
+    expect(repository.openOf(seatNamed("eli-1"))[0]).toEqual(repository.get(id));
   });
 
   test("an episode keeps the labels it was opened with, a __proto__ key among them", () => {
@@ -105,6 +106,7 @@ function openingTests(create: () => EpisodeRepository): void {
     const second = repository.open(episodeFor("eli-1", undefined));
     expect(first).not.toBe(second);
     expect(repository.listOpen()).toHaveLength(2);
+    expect(repository.openOf(seatNamed("eli-1")).map((episode) => episode.id)).toEqual([first, second]);
   });
 }
 
@@ -123,6 +125,7 @@ function stampTests(create: () => EpisodeRepository): void {
     const open = repository.open(episodeFor("eli-2", undefined));
     repository.stampTerminal(stamped, TRUNCATED);
     expect(repository.listOpen().map((episode) => episode.id)).toEqual([open]);
+    expect(repository.openOf(seatNamed("eli-1"))).toEqual([]);
     expect(repository.get(stamped)?.terminal).toEqual(TRUNCATED);
   });
 

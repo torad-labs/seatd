@@ -1,3 +1,4 @@
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { GROUP_SETTINGS } from "#features/groups/groups-settings.policy.ts";
 import type { ScopeLimits } from "#features/seats/seat-scopes.port.ts";
 import { SEAT_SETTINGS } from "#features/seats/seat-settings.policy.ts";
@@ -92,8 +93,8 @@ export function seatCapCeilingsOf(
       name: nameOf(env, SEAT_SETTINGS.memoryMax),
       hostMemoryBytes,
     }),
-    cpuQuota: quotaCeiling(scopeLimits.cpuQuota, "SEATD_SEAT_CPU_QUOTA"),
-    tasksMax: { amount: scopeLimits.tasksMax, setting: "SEATD_SEAT_TASKS_MAX" },
+    cpuQuota: quotaCeiling(scopeLimits.cpuQuota, SEATD_VARIABLE.seatCpuQuota.current),
+    tasksMax: { amount: scopeLimits.tasksMax, setting: SEATD_VARIABLE.seatTasksMax.current },
     cpuWeight: { amount: scopeLimits.cpuWeight ?? DEFAULT_WEIGHT, setting: SEAT_SETTINGS.cpuWeight.current },
     ioWeight: { amount: scopeLimits.ioWeight ?? DEFAULT_WEIGHT, setting: SEAT_SETTINGS.ioWeight.current },
   };

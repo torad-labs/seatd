@@ -49,14 +49,13 @@ async function recoverRow(
   // row undeclared while its seat waits to be admitted is skipped as one removed before.
   const result = await startWhenSettled(state, seat, { deadline, launchFrom: freshLaunchFrom(state) });
   if (result.ok) {
-    return {
-      kind: "recovered",
-      recovered: {
-        seat,
-        pid: result.value.outcome.pid,
-        isWakeSent: sendWake(state, { seat, provider: result.value.declaration.provider }),
-      },
-    };
+    const isWakeSent = sendWake(state, { seat, provider: result.value.declaration.provider });
+    const { warnings } = result.value;
+    // A row warned of nothing keeps the reply as earlier daemons sent it.
+    if (warnings.length === 0) {
+      return { kind: "recovered", recovered: { seat, pid: result.value.outcome.pid, isWakeSent } };
+    }
+    return { kind: "recovered", recovered: { seat, pid: result.value.outcome.pid, isWakeSent, warnings } };
   }
   if (result.error.kind === "undeclared") {
     return SKIPPED;

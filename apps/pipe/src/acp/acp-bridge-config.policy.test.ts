@@ -23,6 +23,7 @@ test("parseAcpBridgeConfig keeps default agy settings when no --acp-* flags are 
     peerSocket: undefined,
     extraSettingsPaths: [],
     isLaunched: false,
+    unsettled: [],
     restArgv: ["--model=claude-antigravity--gem-4-neon", "--resume=sess-1"],
   });
 });
@@ -53,6 +54,7 @@ test("parseAcpBridgeConfig configures any external ACP binary and prefix from tr
     peerSocket: undefined,
     extraSettingsPaths: [],
     isLaunched: true,
+    unsettled: [],
     restArgv: ["--stands-in-for=/usr/bin/claude", "--model=claude-goose--2.5"],
   });
 });
@@ -168,19 +170,65 @@ test("--extra-settings names settings files whose hooks run too, each one kept, 
   expect(parseCodexBridgeConfig(["--extra-settings=/x.json"]).restArgv).toEqual(["--extra-settings=/x.json"]);
 });
 
-test.each([parseAcpBridgeConfig, parseCodexBridgeConfig])(
-  "each translator keeps agy reads in its own arguments (#%#)",
-  (parse) => {
-    expect(parse([]).agyReads).toBe("session");
-    expect(parse(["--agy-reads=off"]).agyReads).toBe("off");
-    expect(parse(["--agy-reads", "off"]).agyReads).toBe("off");
-    expect(parse(["--agy-reads=session"]).agyReads).toBe("session");
-    expect(parse(["--", "--agy-reads=off"]).restArgv).toEqual(["--", "--agy-reads=off"]);
-    expect(parse(["--stands-in-for=x", "--agy-reads=off"]).agyReads).toBe("session");
-    expect(() => parse(["--agy-reads=all"])).toThrow("--agy-reads must be session or off");
-    expect(() => parse(["--agy-reads", "--"])).toThrow("--agy-reads must be session or off");
+test.each([
+  { translator: "ACP", parse: parseAcpBridgeConfig },
+  { translator: "Codex", parse: parseCodexBridgeConfig },
+])("the $translator translator keeps agy reads in its own arguments", ({ parse }) => {
+  expect(parse([]).agyReads).toBe("session");
+  expect(parse(["--agy-reads=off"]).agyReads).toBe("off");
+  expect(parse(["--agy-reads", "off"]).agyReads).toBe("off");
+  expect(parse(["--agy-reads=session"]).agyReads).toBe("session");
+  expect(parse(["--", "--agy-reads=off"]).restArgv).toEqual(["--", "--agy-reads=off"]);
+  expect(parse(["--stands-in-for=x", "--agy-reads=off"]).agyReads).toBe("session");
+  expect(() => parse(["--agy-reads=all"])).toThrow("--agy-reads must be session or off");
+  expect(() => parse(["--agy-reads", "--"])).toThrow("--agy-reads must be session or off");
+});
+
+/** What Desktop gave `claude`, after the translator's own flags: passed on as given, whatever the launcher said. */
+const CLAUDE_ARGS = ["--stands-in-for", "claude", "--resume", "session-a"];
+
+test.each([
+  {
+    label: "two conversations it succeeds",
+    flags: ["--acp-launcher=4141.9000001", "--acp-succeeds=session-a", "--acp-succeeds=session-b"],
+    rest: CLAUDE_ARGS,
+    unsettled: ["--acp-succeeds"],
+  },
+  {
+    label: "the conversation it succeeds bare, before the program it stands in for",
+    flags: ["--acp-launcher=4141.9000001", "--acp-succeeds"],
+    rest: CLAUDE_ARGS,
+    unsettled: ["--acp-succeeds"],
+  },
+  {
+    label: "the conversation it succeeds bare, as its last argument",
+    flags: ["--acp-launcher=4141.9000001", "--acp-succeeds"],
+    rest: [],
+    unsettled: ["--acp-succeeds"],
+  },
+  {
+    label: "itself bare, before the stood-in program's arguments",
+    flags: ["--acp-launcher"],
+    rest: ["--", "--resume", "session-a"],
+    unsettled: ["--acp-launcher"],
+  },
+])(
+  "a launcher that gives $label is read as having said it in no usable way, never as not having said it",
+  ({ flags, rest, unsettled }) => {
+    const config = parseAcpBridgeConfig([...flags, ...rest]);
+    expect(config.succeeds).toBeUndefined();
+    expect(config.unsettled).toEqual(unsettled);
+    expect(config.restArgv).toEqual(rest);
   },
 );
+
+test("a launcher that gives each of its flags once, in words that can be read, leaves nothing unsettled", () => {
+  const config = parseAcpBridgeConfig(["--acp-launcher=4141.9000001", "--acp-succeeds=session-a"]);
+  expect(config.launcher).toEqual({ pid: 4141, start: "9000001" });
+  expect(config.succeeds).toBe("session-a");
+  expect(config.unsettled).toEqual([]);
+  expect(parseAcpBridgeConfig([]).unsettled).toEqual([]);
+});
 
 test("only a launcher's own flag says whether the record names the peer socket", () => {
   // Nothing said: the bridge falls back to its environment, so a daemon from before the route rule keeps the record

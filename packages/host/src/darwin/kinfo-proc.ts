@@ -78,6 +78,18 @@ function identityIn(
 }
 
 /**
+ * Whether a `kinfo_proc` of `pid` shows the process exited and left unreaped (`SZOMB`): on macOS a process with a thread
+ * still running is never one. A structure of another size, or naming another pid, proves nothing.
+ */
+function isExitedIn(pid: number, read: { readonly bytes: Uint8Array; readonly length: number }): boolean {
+  if (read.length !== KINFO_PROC_BYTES) {
+    return false;
+  }
+  const view = viewOf(read.bytes);
+  return view.getUint8(STATUS) === STATUS_ZOMBIE && view.getInt32(PID, true) === pid;
+}
+
+/**
  * The first field of the reading process's own `kinfo_proc` that disagrees with what it knows of itself, named, or
  * undefined when the layout holds. A structure that moved reads garbage, and this is what refuses it.
  */
@@ -102,4 +114,4 @@ function kinfoRefusal(
 }
 
 export type { OwnIdentity };
-export { identityIn, KINFO_PROC_BYTES, kinfoMib, kinfoRefusal };
+export { identityIn, isExitedIn, KINFO_PROC_BYTES, kinfoMib, kinfoRefusal };

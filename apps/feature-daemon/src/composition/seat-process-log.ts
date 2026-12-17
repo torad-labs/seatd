@@ -204,6 +204,8 @@ function createLoggingEpisodes(deps: {
     },
     stampTerminal: (id: EpisodeId, stamp: TerminalStamp): boolean => stored.stampTerminal(id, stamp),
     listOpen: (): readonly OpenEpisode[] => stored.listOpen(),
+    listOpenEpisodes: (): readonly StoredEpisode[] => stored.listOpenEpisodes(),
+    openOf: (seat: SeatName): readonly StoredEpisode[] => stored.openOf(seat),
     hasLabel: (label: string): boolean => stored.hasLabel(label),
     get: (id: EpisodeId): StoredEpisode | undefined => stored.get(id),
     latestOf: (seat: SeatName): ReturnType<EpisodeRepository["latestOf"]> => stored.latestOf(seat),

@@ -7,10 +7,11 @@ import { createInFlightTracker, type InFlightTracker } from "#features/daemon/in
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { Principal } from "#kernel/principal.ts";
+import { returnUnclaimed } from "#kernel/reply-handover.ts";
 import { checkExtensionVerb, parseCoreVerb, targetSpellingOf } from "./dispatch-checks.service.ts";
 import type { DispatchOutcome, DispatchRequest } from "./dispatch-outcome.types.ts";
 import type { WaitSession } from "./extension-waits.service.ts";
-import type { FeaturePorts } from "./feature-ports.port.ts";
+import type { CoreVerbRunners, FeaturePorts } from "./feature-ports.port.ts";
 import { spelledAsCalled } from "./target-spelling.policy.ts";
 import { enrichUnknownSeatFailure, targetInUnknownSeatReason } from "./unknown-seat-detail.policy.ts";
 import { extensionVerbOf } from "./verb-extensions.policy.ts";
@@ -92,13 +93,16 @@ async function runQuiesce(features: FeaturePorts): Promise<DispatchOutcome> {
   return { kind: "reply", result };
 }
 
-/** The refusal a closed gate answers a verb with, or undefined when the verb may go on. */
-function gateRefusalOf(runtime: DispatchRuntime, verb: VerbName): WireFailure | undefined {
+/** The refusal a closed gate answers a call with, or undefined when the call may go on. */
+function gateRefusalOf(
+  runtime: DispatchRuntime,
+  call: { readonly verb: VerbName; readonly isSeatLaunch: boolean },
+): WireFailure | undefined {
   const { features, gates } = runtime;
-  if (verb !== "quiesce" && (gates.isVerbRefused || features.daemon.isQuiesced())) {
+  if (call.verb !== "quiesce" && (gates.isVerbRefused || features.daemon.isQuiesced())) {
     return quiesceGateFailure();
   }
-  if (features.verbs[verb].isSeatLaunch && gates.isAdmissionClosed) {
+  if (call.isSeatLaunch && gates.isAdmissionClosed) {
     return spawnAdmissionFailure();
   }
   return undefined;
@@ -152,7 +156,11 @@ async function executeCoreVerb<Name extends VerbName>(
   if (!parsed.ok) {
     return { kind: "refused", failure: parsed.error };
   }
-  const gateRefusal = gateRefusalOf(runtime, verb);
+  // A waiting verb's handler runs as any other; the record's type is what holds each waiting verb to one.
+  const runners: CoreVerbRunners = features.verbs;
+  const handler = runners[verb];
+  const isSeatLaunch = handler.launchesSeat(parsed.value);
+  const gateRefusal = gateRefusalOf(runtime, { verb, isSeatLaunch });
   if (gateRefusal !== undefined) {
     return { kind: "refused", failure: gateRefusal };
   }
@@ -160,16 +168,21 @@ async function executeCoreVerb<Name extends VerbName>(
     return runQuiesce(features);
   }
   const leave = inFlight.enter(verb);
+  let ran: DispatchOutcome;
   try {
-    const outcome = await features.verbs[verb].run({
-      principal,
-      args: parsed.value,
-      connectionLost: request.connectionLost,
-    });
-    const spelled = spelledAsCalled(outcome, targetSpellingOf({ features, verb, args }));
-    return withUnknownSeatDetail(runtime, { verb, rawArgs: args, resolvedArgs: parsed.value }, spelled);
-  } finally {
+    ran = await handler.run({ principal, args: parsed.value, connectionLost: request.connectionLost });
+  } catch (error) {
     leave();
+    throw error;
+  }
+  try {
+    leave();
+    const spelled = spelledAsCalled(ran, targetSpellingOf({ features, verb, args }));
+    return withUnknownSeatDetail(runtime, { verb, rawArgs: args, resolvedArgs: parsed.value }, spelled);
+  } catch (error) {
+    // The dispatch owns the answer until it returns it: a handover it held goes back with the throw.
+    returnUnclaimed(ran);
+    throw error;
   }
 }
 
@@ -199,7 +212,10 @@ export interface DispatcherDeps {
 
 export interface Dispatcher {
   execute(request: DispatchRequest): Promise<DispatchOutcome>;
-  /** Closes the quiesce gate, and ends every waiting call with the quiesce's refusal, so none holds the drain. */
+  /**
+   * Closes the quiesce gate, and ends every waiting call, an extension's or a caller waiting for a seat slot, with the
+   * quiesce's refusal, so none holds the drain.
+   */
   refuseVerbs(): void;
   closeAdmission(): void;
   inFlightSettled(): Promise<void>;
@@ -229,6 +245,7 @@ export function createDispatcher(deps: DispatcherDeps): Dispatcher {
       for (const session of [...runtime.sessions]) {
         session.end("quiesced");
       }
+      runtime.features.seats.endCapacityWaits();
     },
     closeAdmission: (): void => {
       runtime.gates.isAdmissionClosed = true;

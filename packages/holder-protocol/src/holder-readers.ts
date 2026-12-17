@@ -1,3 +1,4 @@
+import { readBuildIdentity } from "@seatd/protocol/build-identity";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { RawFrame } from "./holder-frames.ts";
 import type { BytesFields, ControllerMessage, HolderExit, HolderMessage } from "./holder-messages.types.ts";
@@ -132,6 +133,7 @@ function _welcomeMessage(scope: FieldScope): Extract<HolderMessage, { readonly k
       startedAt: count(holder, "startedAt"),
     },
     replayBytes: count(scope, "replayBytes"),
+    build: readBuildIdentity(scope.fields.build),
   };
 }
 
@@ -224,6 +226,8 @@ const HOLDER_READERS: KindReaders<HolderMessage> = Object.freeze({
       id: terminalId(scope),
       ...exitOf(scope),
     })),
+  outputGap: (frame: RawFrame) =>
+    _jsonMessage(frame, (scope: FieldScope) => ({ kind: "outputGap" as const, id: terminalId(scope) })),
   stopping: (frame: RawFrame) =>
     _jsonMessage(frame, (scope: FieldScope) => ({
       kind: "stopping" as const,

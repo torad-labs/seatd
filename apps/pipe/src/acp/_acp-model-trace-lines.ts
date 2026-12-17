@@ -17,6 +17,15 @@ function answer(id: string, body: JsonRecord = {}): TraceEvent {
   return frame({ type: "control_response", response });
 }
 
+function refusal(id: string, error: string): TraceEvent {
+  const response = wireObject([
+    ["subtype", "error"],
+    ["request_id", id],
+    ["error", error],
+  ]);
+  return frame({ type: "control_response", response });
+}
+
 function result(uuid: string | null, isError = false): TraceEvent {
   return frame(
     wireObject([
@@ -26,6 +35,24 @@ function result(uuid: string | null, isError = false): TraceEvent {
       ["is_error", isError],
     ]),
   );
+}
+
+/** The result of a message a Stop reached before `agy` was given it, as the translator ends a stopped turn. */
+function stoppedResult(uuid: string): TraceEvent {
+  return frame(
+    wireObject([
+      ["type", "result"],
+      ["subtype", "success"],
+      ["user_message_uuid", uuid],
+      ["is_error", false],
+      ["stop_reason", "cancelled"],
+    ]),
+  );
+}
+
+/** Desktop's Stop, under request id `id`, and its answer. */
+function stop(id: string): readonly TraceEvent[] {
+  return [{ kind: "control", id, request: { subtype: "interrupt" } }, answer(id)];
 }
 
 function drawn(text: string): TraceEvent {
@@ -57,4 +84,4 @@ function withdrawal(id: string, uuid: string): readonly TraceEvent[] {
   return [{ kind: "control", id, request }, answer(id, body)];
 }
 
-export { answer, card, drawn, frame, result, withdrawal };
+export { answer, card, drawn, frame, refusal, result, stop, stoppedResult, withdrawal };

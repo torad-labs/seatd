@@ -15,7 +15,7 @@ import { runPipe } from "./pipe-run.service.ts";
  * (`_pipe-scripted-daemon.ts`); the program is the host's process table (`_pipe-host.ts`).
  */
 
-const REGISTERED_AGAIN = `seatd-pipe: seat ${SEAT} registered again after seatd restarted`;
+const REGISTERED_AGAIN = `seatd-pipe: seat ${SEAT} registered again with seatd`;
 const TAKEN: JsonValue = { ok: true, result: {} };
 const QUIESCED: JsonValue = {
   ok: false,

@@ -131,7 +131,8 @@ const SPEC_TABLE = {
   readScreen: spec({ operands: ["seat"], valueFlags: ["--since"] }),
   capture: spec({ operands: ["seat"], valueFlags: ["--lines"] }),
   subscribe: spec({ operands: ["seat"], switchFlags: ["--until-stdin-closes"] }),
-  wait: spec({ operands: ["seat"], valueFlags: ["--until", "--timeout"] }),
+  // `wait <seat>`, or `wait --capacity` with no seat: the seat is checked by the command, not the spec.
+  wait: spec({ isOperandList: true, valueFlags: ["--until", "--timeout"], switchFlags: ["--capacity"] }),
   sendKey: spec({ operands: ["seat", "key"] }),
   sendKeys: spec({ operands: ["seat"], isVariadic: true }),
   type: spec({ operands: ["seat"], isVariadic: true, switchFlags: ["--paste", "--enter"], tail: "words" }),

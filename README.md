@@ -190,6 +190,8 @@ flowchart LR
 PTY seat's output through the Rust rio-vt engine to keep a live screen model. `seatd-holder` is a deliberately small
 second process that only owns PTYs and a replay of recent output. With the separate holder running, a daemon restart
 or crash ends none of the PTYs it owns: the next daemon adopts them. Restarting the holder ends the PTYs it owns.
+If the holder reports lost output, `seatd --json capture SEAT` reports `isTruncated` until a complete replay.
+If the daemon knows it cannot queue a terminal write, it refuses the write rather than silently dropping it.
 Pipe seats (`seatd-pipe`) keep their caller's stdin and stdout, with no PTY or screen. Their wrapper owns the program,
 keeps it running through a daemon restart and can re-register it, if admitted, when the daemon returns. They are listed and stoppable like any other seat,
 which is how Claude Desktop's Code sessions become seats. The target launcher handles messages, questions and
@@ -223,7 +225,7 @@ The [wiki](wiki/Home.md) has task-oriented pages:
 - **Contributing:** see [CONTRIBUTING.md](https://github.com/torad-labs/seatd/blob/main/CONTRIBUTING.md). To develop
   from source, run `bun install --frozen-lockfile --ignore-scripts`, `bun run build-native`, then
   `bun apps/feature-daemon/src/main.ts`. The full project check is `bun run check` (Biome, dependency-cruiser, knip,
-  ast-grep, TypeScript and the tests). No Node binary is needed or used.
+  ast-grep, TypeScript, tests and terminal parity). Use `bun run test` for the full parallel suite alone. No Node binary is needed or used.
 - **Security:** please report vulnerabilities privately as described in
   [SECURITY.md](https://github.com/torad-labs/seatd/blob/main/SECURITY.md).
 - **Code of conduct:** [CODE_OF_CONDUCT.md](https://github.com/torad-labs/seatd/blob/main/CODE_OF_CONDUCT.md).

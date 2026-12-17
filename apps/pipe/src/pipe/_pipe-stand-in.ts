@@ -44,6 +44,8 @@ function helloOf(script: Script): JsonValue {
     result: { authenticated: true, protocolVersion: 1, capabilities, writeEnc: ["latin1"] },
   };
 }
+/** The verbs whose unanswered request the stand-in remembers, for `offer` to answer later. */
+const HELD_VERBS: readonly string[] = ["pipeInput", "fleetMeter", "pipeSpawn"];
 const ACCEPTED: JsonValue = { ok: true, result: {} };
 const NO_SEATS: JsonValue = { ok: true, result: { seats: [] } };
 
@@ -90,7 +92,7 @@ interface StandIn {
   requests(verb: string): readonly Request[];
   /** What each `pipeReport` said became of the program, as the daemon reads it. */
   reports(): readonly PipeReportEvent[];
-  /** Answer the oldest held request, or queue a line for the next pipeInput. */
+  /** Answer the oldest held request (a `pipeSpawn` it left unanswered too), or queue a line for the next pipeInput. */
   offer(answer: JsonValue): void;
   /** The daemon goes away, closing every connection, and a new one with `script` answers in its place. */
   restart(script: Script): void;
@@ -151,7 +153,7 @@ function answerOf(
   const request = { verb: payload.verb, args, connection: state.connections.get(socket) ?? 0 };
   state.requests.push(request);
   const answer = answerTo(request, state.script);
-  if (answer === "never" && (request.verb === "pipeInput" || request.verb === "fleetMeter")) {
+  if (answer === "never" && HELD_VERBS.includes(request.verb)) {
     state.heldAsks.push(socket);
   }
   return answer;

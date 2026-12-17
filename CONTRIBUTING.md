@@ -65,8 +65,9 @@ Supported development and runtime platforms:
   the screen library links.
 - **macOS 13 or newer on Apple silicon**, where launchd runs the daemon and
   the terminal holder for the logged-in user. A release also carries an Intel
-  Mac archive, cross-built on Apple silicon and only run under Rosetta 2
-  before release, so no Intel Mac has proven it; develop on Apple silicon.
+  Mac archive, cross-built on Apple silicon. The workflows run it
+  only under Rosetta 2, and no run of it on an Intel Mac is recorded;
+  develop on Apple silicon.
 
 Bun and Rust are needed to build, not to run the compiled programs. Build
 the Rust crate with the pinned 1.94.1 toolchain from
@@ -190,20 +191,30 @@ being fetched at an unpinned version.
 bun run check
 ```
 
-`scripts/check.ts` runs, in order: `bun install --frozen-lockfile
---ignore-scripts`, Biome, dependency-cruiser, knip, ast-grep, `tsc --noEmit`
-over the whole tree, `tsc --noEmit` over the packages alone (for
-`isolatedDeclarations`), the native build, `bun test` over every test, and
-the tmux parity corpus. It reports every failure rather than stopping at the
-first. Run it before opening a pull request.
+Run this before opening a pull request. After the frozen install,
+`scripts/check.ts` overlaps independent checks: Biome, dependency-cruiser,
+knip, ast-grep, the workspace and package declaration type checks, and the
+native build. The full test suite and tmux parity corpus use the native
+library. The check reports failures together rather than stopping at the first.
 
-CI (`.github/workflows/ci.yml`) does not invoke `bun run check` itself. It
-runs the same tools as named steps on `ubuntu-latest` and `macos-latest`:
-the install, the native build, Biome in CI mode over the whole tree,
-ast-grep, dependency-cruiser, knip, both type checks, the full test suite
-(followed by the same skipped-test check), and parity. `bun run check` is
-the closest single local equivalent, and CI must be green on both systems
-before a change merges.
+`bun run build` runs only on the Bun `.tool-versions` pins: on any other it
+stops before doing anything, names both versions and says how to install the
+pinned one, since a compiled program carries the Bun that compiled it. Every
+bun it starts is the one running it, never another found on `PATH`.
+
+CI (`.github/workflows/ci.yml`) runs the same gates on Linux and macOS,
+with whole-tree Biome on both. Each platform splits the suite across runners.
+Every shard checks its own JUnit report for skipped and todo tests. Both
+platform checks must pass before merging.
+
+The macOS packaged check (`.github/workflows/macos-packaged.yml`) also runs
+on every pull request, and by hand. On `macos-15` it builds the
+`darwin-arm64` and `darwin-x86_64` archives with the release's own
+`scripts/build-pinned.sh`, unpacks them, and runs the Desktop Stop product
+check (see [Tests](#tests)) through `scripts/product-check.ts` against both
+forms of each archive's `seatd-pipe`, the Intel programs under Rosetta 2. It
+builds the pull request's head commit and publishes nothing: its logs and
+the archives it checked are the run's artifacts.
 
 The full test suite needs two more programs installed:
 
@@ -251,6 +262,20 @@ bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 
 ### Tests
 
+After installing dependencies and building the native library, run the
+whole suite without repeating the static checks:
+
+```sh
+bun run test
+```
+
+The local check and test commands run four Bun workers. Each worker shares
+its module registry across files, as the serial runner does. CI uses two
+workers per shard. `scripts/test-timings.json` helps Bun start long files
+early and balance the shards. Its values are scheduling hints in milliseconds,
+not a list of tests to run. New files participate through normal discovery.
+For a serial comparison, use `bun test --timeout=30000` instead.
+
 Run the test files that cover your change by naming them:
 
 ```sh
@@ -268,9 +293,58 @@ Integration and end-to-end tests spawn real processes, so they need the
 supported platform from the prerequisites above: a systemd user session on
 Linux, launchd on macOS.
 
+One group of integration tests is a product check: what Stop on a background
+task does in a Claude Desktop session on `agy`.
+
+```sh
+bun test acp-stop-product
+```
+
+It runs the `acp-stop-product*.integration.test.ts` files in
+`apps/pipe/src/acp/`. They start the packaged `seatd-pipe` the way Desktop
+starts a session, with a stand-in `agy` first on `PATH` and real shell jobs,
+and no daemon. What each Stop did is read from the process table and what
+Desktop was told from the stream, neither on the other's word. Without
+`SEATD_PIPE_UNDER_TEST` each file builds the launcher once; set it to the path
+of a built `seatd-pipe` to check that program instead. The stand-in is not
+`agy` and nothing here starts Desktop, so a pass proves neither. Run it after
+changing anything under `apps/pipe/src/acp`; `bun run check` runs it with
+every other test. The behavior it holds is described in the wiki's
+[Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats#background-tasks-and-stop-with-agy).
+
+A release ships `seatd-pipe` in two forms, and `bun test` alone checks
+neither: the slim archive holds it as a file named `seatd-pipe`, and the
+full archive holds `seatd-pipe` as a symlink to the multi-call `seatd`. In
+a release both are the one multi-call program, which runs its translator
+and its launch hook again by a different path under each name. To check
+both as a release does, build the two archives, unpack them, and name each
+form's `seatd-pipe` by a label:
+
+```sh
+scripts/build-pinned.sh --archive seatd-full --pipe-archive seatd-pipe-slim
+proof="$(mktemp -d)" && mkdir "$proof/slim"
+tar -xzf dist/rig-archive/seatd-full.tar.gz -C "$proof"
+tar -xzf dist/rig-archive/seatd-pipe-slim.tar.gz -C "$proof/slim"
+".toolchain/bun-$(sh scripts/bun-pin.sh)/bin/bun" scripts/product-check.ts \
+  "slim=$proof/slim/seatd-pipe" "full=$proof/seatd-full/seatd-pipe"
+```
+
+`scripts/build-pinned.sh` fetches the pinned Bun and Rust into `.toolchain/`
+in the tree and replaces `dist/rig-archive/`.
+
+`scripts/product-check.ts` runs the same files once for each form named,
+one form after another, and prints one line for each under its label. It
+exits 1 unless, for every form, the launcher named is there, each of the
+check's files is, and exactly its 27 scenarios ran, all passing and none
+skipped. Name the full archive's `seatd-pipe` as it was unpacked: a copy or
+a renamed `seatd` is the other form. The script checks only the forms it
+is named and refuses to run with none; it does not itself require both, so
+name both: a pass with one named says nothing of the other, and a
+`SEATD_PIPE_UNDER_TEST` set around the script names none.
+
 ### The session model
 
-`seatd-pipe`'s ACP translator has two generated checks in `apps/pipe/src/acp`.
+`seatd-pipe`'s ACP translator has three generated checks in `apps/pipe/src/acp`.
 
 - `acp-session-model.service.test.ts` drives the real `runAcpSession`, with
   steering on as in production, through random orderings of what Desktop and
@@ -284,18 +358,53 @@ Linux, launchd on macOS.
   Desktop's input closes, the invariants in `_acp-session-invariants.ts` are
   checked over that trace: the protocol ones (each request answered once,
   every frame in the contract, a clean close) and the data-flow ones (every
-  Desktop message reaches `agy` once and in order unless Desktop withdrew it
-  or was told it could not run, each turn ends with one result naming its
+  Desktop message reaches `agy` once and in order unless Desktop withdrew it,
+  was told it could not run, or stopped it before `agy` was given it, in
+  which case it has one result saying so, owed when nothing of `agy`'s ran,
+  and never reaches `agy`
+  (`_acp-session-stop-checks.ts`), each turn ends with one result naming its
   message once `agy` has answered every prompt of the turn, that result is an
   error exactly when `agy` refused, lost or stopped the turn's messages and
   none was given again, a message `agy` was lost holding is given again only
   if none of its turn's work reached Desktop, and every text `agy` streams
   reaches Desktop once, in order). The headers of
   `_acp-session-flow-checks.ts` and `_acp-session-outcome-checks.ts` say which
-  rules come from Desktop's side and which two restate the translator. A
+  rules come from Desktop's side and which two restate the translator.
+  Each run is launched with a drawn `--model` and `--effort`, and Desktop's
+  model and effort pickers act at any point: before `initialize`, during an
+  open (the model's `agy` can be slow to answer one), mid-turn, after `agy`
+  exited and after an open failed, with `set_model` to a model the roster
+  offers or one it does not, `apply_flag_settings` with an `effortLevel` the
+  model may not offer, and `get_settings`. Its `agy` takes or refuses each
+  model and level as `_acp-model-config.ts` says, in agy's words for a level.
+  The picker's invariants (`_acp-session-config-checks.ts`) hold that a model
+  the roster offers is taken whenever `agy` can be started, that what Desktop
+  is shown names the model the running `agy` holds (read from the agent's side
+  of the trace) and, once Desktop's choice is taken, that one, that no answer
+  claims a model or effort `agy` refused or does not hold, and that a refused
+  change's error carries `agy`'s own reason. A request counts as an open's
+  when it comes right after `agy` answers the open, as the open's first for
+  its option (`_acp-session-config-opens.ts`); an `agy` that refuses the model
+  its open asked for counts as not started. Desktop also withdraws a message
+  it sent or presses Send now on one (`update_queued_message`) at any point,
+  and `_acp-session-join-checks.ts` holds that a message that can join the
+  running turn (no question open and no change unanswered ahead of it) is
+  given to `agy` before that turn's result. A
   second test counts, over a fixed seed, how many runs reach each interleaving
   the model names (`_acp-session-model-coverage.ts`), and fails if one is never
   reached.
+- `acp-turn-background-model.service.test.ts` drives the real `runAcpSession`
+  through one person's turn in which `agy` makes a step of calls, some sent to
+  the background in words the translator knows or not, in the orders `agy`'s
+  loop allows (`_acp-background-turn-model.ts`). It holds that the turn ends
+  once `agy` replied with no card open, whatever is still running, and not
+  before, that the next message is given to `agy`, and that every call's card
+  is answered once. Replay a failure with
+  `ACP_BACKGROUND_MODEL_SEED=<seed>`. The law the end rests on, that `agy`
+  writes no step while a call of the step before has no result, is checked
+  against the conversations `agy` recorded on a machine by
+  `bun scripts/agy-reply-law.ts [brain folder]`, which prints counts and exits
+  non-zero on a breach. Run it after `agy` updates.
 - `acp-session-model-checks.service.test.ts` tests the checker alone: for each
   invariant, a hand-built trace that breaks it and nothing else, and for the
   exceptions, that each excuses only the request or message it concerns.
@@ -316,14 +425,17 @@ test fails if it checks fewer than 1,000.
 **A violation.** Decide from the code whether it is intended. Either fix the
 translator, or add the violation to `EXCEPTIONS` in
 `_acp-session-model-exceptions.ts` with its condition
-(`_acp-session-model-conditions.ts`): the state of the run that produces it,
+(`_acp-session-model-conditions.ts`, `_acp-session-drain-conditions.ts`, or
+`_acp-session-config-conditions.ts` for the picker's): the state of the run that produces it,
 read from the trace for the one request or message the violation is about, so
 the same violation about anything else, or anywhere else, still fails. Give a
 verdict (`intended`, with the reason the code or the protocol gives, or
 `defect`, with its issue), the translator functions that decide it, and the
 minimal sequence.
 A test checks that every exception still happens in its state, so the table
-never outlives the behavior it excuses.
+never outlives the behavior it excuses. When a defect is fixed, its exception
+goes, and the sequences that showed it move to
+`_acp-session-model-regressions.ts`, which the model runs on every check.
 
 **Adding an operation.** Add a variant to `ModelOp` and its arbitrary in
 `_acp-session-model-ops.ts`. Then apply it in `_acp-session-model.ts`, logging
@@ -348,8 +460,16 @@ updates from the same examples.
 | Model, drain held by a turn `agy` began itself, at close (#86) | `closeAcpSession` never answers or refuses the held `seatd_drain_before_replace`. |
 | Model, drain held by a turn `agy` began itself, when `agy` exits (#86) | The turn ends without the action runner running again, so the drain stays held. |
 | Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
-| `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. Found by an earlier model whose `agy` could refuse a prompt late; the model's `agy` now refuses only at the door, as the real one does, so the refusal must reach the translator after it steered, and no generated run has shown that yet. |
+| Model, `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. The model's `agy` refuses only at the door, as the real one does; a generated run reaches it when the opening message's open is held while `agy` ends and comes back, so its refusal arrives after the translator steered. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
+
+What the model picker's checks do not cover: a permission mode `agy` refuses
+(every Desktop mode maps to one of `agy`'s own, and no refusal has been
+measured), `agy`'s words for a model it does not offer (not measured; the
+checks need only that they reach Desktop), what `agy` does to its level when
+its model changes (the model's `agy` keeps it), and a change answered before
+`initialize` that the open then has `agy` refuse, which is answered success as a
+launch flag (an `intended` exception, the owner's call).
 
 ### Parity
 
@@ -500,6 +620,27 @@ by their version alone. So a version names exactly one build:
   than the release workflow's tag check.
 - To release, land the bump on `main` through a pull request, then push the
   tag `v<version>` on that commit. The tag starts the release workflow.
+- The release workflow (`.github/workflows/release.yml`) runs the Desktop
+  Stop product check (see [Tests](#tests)) on every platform it builds,
+  with the pinned Bun, against both forms `seatd-pipe` ships in, each as
+  unpacked from that platform's archives: the slim archive's file, and the
+  full archive's symlink to the multi-call `seatd`, which the workflow
+  first checks is that symlink. So the launcher that ships is the one
+  checked, by either name an install can give it. It runs both through
+  `scripts/product-check.ts`, which reports each form under its label and
+  fails the release unless, for each, that launcher is there, each of the
+  check's files is, and exactly its 27 scenarios ran, all passing and none
+  skipped. A scenario added or removed changes that number in
+  `scripts/product-check-verdict.ts` with it. The Intel Mac archive's
+  programs run under Rosetta 2 there, as in its other checks. The release
+  workflow runs only when a tag is pushed. Before a tag, the macOS packaged
+  check runs the same check on the two macOS archives for each pull
+  request, and no workflow checks a Linux archive: run it as
+  [Tests](#tests) shows, on each platform you can. An archive is checked
+  only on its own platform, so one with no such machine to hand is proven
+  by the workflows alone. So far that is `linux-aarch64`: the release
+  workflow's arm64 runner is the only place the repository's automation
+  checks it, and no other run of it is recorded.
 
 ## What is in scope, and what is not
 

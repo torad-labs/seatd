@@ -5,12 +5,14 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { HelloMessage, ResponseFrame } from "@seatd/protocol/messages.types";
 import { err, ok, type ParseResult, type Result } from "@seatd/protocol/protocol-result";
 import { readResizeResult } from "@seatd/protocol/verb-results-seat-input";
-import { readHelloResult } from "@seatd/protocol/verb-results-streams";
+import { otherHelloVersion, readHelloResult } from "@seatd/protocol/verb-results-streams";
 import type { VerbName, VerbResultMap } from "@seatd/protocol/verb-set.types";
 import { VERB_TABLE } from "@seatd/protocol/verbs";
 import {
   type ClientFailure,
   closedFailure,
+  type HelloMismatch,
+  helloFailure,
   protocolFailure,
   refusedFailure,
   transportFailure,
@@ -18,6 +20,7 @@ import {
 import { EventQueue } from "./event-queue.ts";
 import {
   abandon,
+  CLIENT_EVENT_LIMITS,
   type ConnectionState,
   exchange,
   failConnection,
@@ -73,6 +76,15 @@ async function sendVerbReadBy<Value>(
   return ok(read.value);
 }
 
+/** How a hello this build refused differs from seatd's: another protocol version, or another program's reply. */
+function helloMismatchOf(result: JsonValue): HelloMismatch {
+  const protocolVersion = otherHelloVersion(result);
+  if (protocolVersion === undefined) {
+    return { kind: "notSeatd" };
+  }
+  return { kind: "otherVersion", protocolVersion };
+}
+
 /** Presents the token and reads the hello the daemon answers with, on the socket just opened. */
 async function presentToken(
   state: ConnectionState,
@@ -88,7 +100,7 @@ async function presentToken(
   }
   const hello = readHelloResult(tokenReply.value.result);
   if (!hello.ok) {
-    return err(protocolFailure(hello.error.reason));
+    return err(helloFailure(hello.error.reason, helloMismatchOf(tokenReply.value.result)));
   }
   return ok({ socket, hello: hello.value });
 }
@@ -240,7 +252,7 @@ export async function openSeatdConnection(
 ): Promise<Result<SeatdConnection, ClientFailure>> {
   const state: ConnectionState = {
     waitingForReply: [],
-    eventQueue: new EventQueue<ClientEvent>(),
+    eventQueue: new EventQueue<ClientEvent>(CLIENT_EVENT_LIMITS),
     replyTimeoutMs: options.replyTimeoutMs,
     transport: undefined,
     failure: undefined,

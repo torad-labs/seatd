@@ -12,6 +12,7 @@ import {
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { createFakeSubagentWatch, type FakeSubagentControl } from "./_acp-fake-stores.ts";
+import { STOP_NOT_CONFIRMED, UNCONFIRMED_AT_ONCE_MS } from "./_acp-stop-connection-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AcpAnswer,
@@ -89,7 +90,6 @@ function createDrainableWakeupPort(): DrainableWakeup {
       watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
         sink = options.onStep;
         return {
-          pause: (): void => undefined,
           resumeFromEnd: (): Promise<void> => {
             for (const step of queuedDrain.splice(0)) {
               sink?.(step);
@@ -235,7 +235,7 @@ async function runGuardScenario(): Promise<{
     wakeupWatch: wakeup.port,
   });
   const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
+  const running = runAcpSession({ ...harness.deps, stopConfirmMs: UNCONFIRMED_AT_ONCE_MS }, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run checks" } });
   await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
@@ -280,7 +280,9 @@ test("N3/N4/N6/N7: requests cancellation only for the bound subagent, overrides 
     expect.objectContaining({ status: "completed", summary: "Real C" }),
   ]);
   expect(taskNotificationsFor(harness.emitted, "sub-out")).toHaveLength(0);
-  expect(findControlReply(harness.emitted, "stop-sub")).toMatchObject({ response: { subtype: "success" } });
+  expect(findControlReply(harness.emitted, "stop-sub")).toMatchObject({
+    response: { subtype: "error", error: STOP_NOT_CONFIRMED },
+  });
   const cancels = agy.calls.filter((call) => call.method === "session/cancel");
   expect(cancels.map((call) => call.params.sessionId)).toEqual([SUB_CONV_A]);
   expect(taskNotificationsFor(harness.emitted, "sub-1")).toEqual([]);

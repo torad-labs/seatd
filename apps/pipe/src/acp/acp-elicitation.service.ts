@@ -1,6 +1,7 @@
 import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { elicitationPlanOf } from "./acp-elicitation.policy.ts";
 import type {
   AnsweredQuestionSummary,
@@ -11,7 +12,6 @@ import {
   formatAskUserQuestionResult,
   parseElicitationBatchAnswer,
 } from "./acp-elicitation-answers.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -77,9 +77,7 @@ function emitElicitationBatch(
     summaries: next.summaries,
   };
   state.pendingPermissions.set(questionId, pending);
-  state.deps.writeLine(
-    sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, "requires_action"),
-  );
+  tellSessionState(state, live);
   state.deps.writeLine(canUseToolRequest(questionId, { toolUseId: batchToolUseId, card }));
 }
 
@@ -224,7 +222,7 @@ function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boole
  * `agy` takes no message while one is open. A question is cancelled ("Answered in chat."), a tool permission is
  * denied, and a place approval is refused. "later" leaves the cards open, and so does a message from an agent here.
  */
-function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord, isBusy: boolean): void {
+function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void {
   if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {
     return;
   }
@@ -236,16 +234,13 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord, isBusy
       pending.resolve("Session approval cancelled by a new chat message.");
     } else {
       const denied = pickPermissionOption(pending.options, "reject");
+      state.live?.drawer.noteLeaveRefused(pending.toolUseId);
       state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(denied));
     }
     state.deps.writeLine(controlCancelRequest(questionId));
   }
   state.pendingPermissions.clear();
-  if (state.live !== undefined && isBusy) {
-    state.deps.writeLine(
-      sessionStateChangedFrame({ sessionId: state.live.sessionId, uuid: () => state.deps.uuid() }, "running"),
-    );
-  }
+  tellSessionState(state);
 }
 
 export { closeOpenCardsForHuman, handleElicitationRequest, settleElicitationCard, settleElicitationResponse };

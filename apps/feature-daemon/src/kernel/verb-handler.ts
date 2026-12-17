@@ -1,11 +1,17 @@
 import type { Principal } from "./principal.ts";
 
+/**
+ * The mark of a waiting verb's handler. It is not exported, so only `waitingHandlerOf` makes a handler that bears
+ * it: a handler spread from `handlerOf` with a mark added by hand does not type-check as a waiting one.
+ */
+const CONNECTION_LIFETIME: unique symbol = Symbol("connection lifetime");
+
 /** One call a verb's handler answers: who called, and the arguments the protocol's parser produced. */
 export interface VerbCall<Arguments> {
   readonly principal: Principal;
   readonly args: Arguments;
-  /** Aborts when the caller's connection closes, for a verb whose answer waits; absent off the wire. */
-  readonly connectionLost?: AbortSignal | undefined;
+  /** Aborts when the caller's connection closes. A call made off the wire, as a test makes one, gives its own. */
+  readonly connectionLost: AbortSignal;
 }
 
 /**
@@ -15,10 +21,12 @@ export interface VerbCall<Arguments> {
  */
 export interface VerbHandler<Arguments, Answer> {
   /**
-   * Whether the verb starts a seat process. Once the daemon closes admission no launching verb may start
-   * one, so a lifecycle verb cannot slip a seat past the shutdown that `spawn` is already held back by.
+   * Whether this call starts a seat process. Once the daemon closes admission no launching call may start
+   * one, so a lifecycle verb cannot slip a seat past the shutdown that `spawn` is already held back by. A call of a
+   * launching verb that starts none, as a pipe seat's caller registering again a process this daemon still runs, is
+   * no launch.
    */
-  readonly isSeatLaunch: boolean;
+  launchesSeat(args: Arguments): boolean;
   run(call: VerbCall<Arguments>): Promise<Answer>;
 }
 
@@ -29,16 +37,53 @@ export interface VerbContext<Ports> {
   readonly connectionLost?: AbortSignal | undefined;
 }
 
+/** What a waiting verb's handler runs against: its connection's lifetime is always there, for its wait to end with. */
+export interface WaitingVerbContext<Ports> extends VerbContext<Ports> {
+  readonly connectionLost: AbortSignal;
+}
+
+/**
+ * The handler of a verb whose row in the protocol's table says it waits (09-wire-protocol.md, Waiting verbs). The
+ * daemon's record of handlers takes nothing else for such a verb, and only `waitingHandlerOf` makes one, so the
+ * body of every waiting verb has its connection's lifetime in hand.
+ */
+export interface WaitingVerbHandler<Arguments, Answer> extends VerbHandler<Arguments, Answer> {
+  readonly [CONNECTION_LIFETIME]: true;
+}
+
 /** One verb's handler, its body written over a block's ports and the caller, bound to the ports the root hands in. */
 export function handlerOf<Ports, Arguments, Answer>(
   features: Ports,
   verb: {
     run(context: VerbContext<Ports>, args: Arguments): Promise<Answer>;
-    readonly isSeatLaunch?: boolean;
+    /** True for a verb every call of which launches, or the test of each call's arguments. Absent, none launches. */
+    readonly isSeatLaunch?: boolean | ((features: Ports, args: Arguments) => boolean);
   },
 ): VerbHandler<Arguments, Answer> {
+  const { isSeatLaunch } = verb;
   return {
-    isSeatLaunch: verb.isSeatLaunch === true,
+    launchesSeat: (args: Arguments): boolean => {
+      if (typeof isSeatLaunch === "function") {
+        return isSeatLaunch(features, args);
+      }
+      return isSeatLaunch === true;
+    },
+    run: (call: VerbCall<Arguments>): Promise<Answer> =>
+      verb.run({ features, principal: call.principal, connectionLost: call.connectionLost }, call.args),
+  };
+}
+
+/**
+ * A waiting verb's handler, its body written over a block's ports, the caller and the lifetime of the
+ * connection the call came on. A waiting verb starts no seat.
+ */
+export function waitingHandlerOf<Ports, Arguments, Answer>(
+  features: Ports,
+  verb: { run(context: WaitingVerbContext<Ports>, args: Arguments): Promise<Answer> },
+): WaitingVerbHandler<Arguments, Answer> {
+  return {
+    [CONNECTION_LIFETIME]: true,
+    launchesSeat: (): boolean => false,
     run: (call: VerbCall<Arguments>): Promise<Answer> =>
       verb.run({ features, principal: call.principal, connectionLost: call.connectionLost }, call.args),
   };

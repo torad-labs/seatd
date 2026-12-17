@@ -3,7 +3,7 @@ import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
-import { cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION, INITIALIZE, PLAIN_ARGS, SESSION_ID, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
 import { runPipe } from "./pipe-run.service.ts";
 
@@ -140,6 +140,7 @@ test("a Desktop session whose stdout init reports a /clear beats a lagging sessi
     await until(() => host.started.length === SECOND_LAUNCH, "swapped");
     const [, translator] = host.started;
     expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -160,6 +161,7 @@ test("a Desktop session with no session record on disk still switches into the c
     await until(() => host.started.length === SECOND_LAUNCH, "swapped");
     const [, translator] = host.started;
     expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -177,11 +179,13 @@ test("multiple clears across model swaps always resume the newest conversation",
 
     host.send(`${SET_TRANSLATOR}\n`);
     await until(() => host.started.length === SECOND_LAUNCH, "first swap to translator");
+    await acceptSwitch(host.started[1], "r1");
     host.send(`${SET_PLAIN}\n`);
     await answerDrain(host.started[1]);
     await until(() => host.started.length === THIRD_LAUNCH, "swap back to plain Claude");
     host.started[2]?.say(initFrame(SECOND_CLEARED_ID));
     await until(() => desktop.seen().some((line) => line.includes(SECOND_CLEARED_ID)), "second clear init");
+    await acceptSwitch(host.started[2], "r2");
 
     host.send(`${SET_TRANSLATOR_AGAIN}\n`);
     await until(() => host.started.length === FOURTH_LAUNCH, "second swap to translator");
@@ -189,6 +193,7 @@ test("multiple clears across model swaps always resume the newest conversation",
     expect(resumedBy(firstTranslator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
     expect(resumedBy(plain?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
     expect(resumedBy(secondTranslator?.argv)).toEqual([`--resume=${SECOND_CLEARED_ID}`]);
+    await acceptSwitch(secondTranslator, "r3");
     secondTranslator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -212,6 +217,7 @@ test("a fresh Desktop session cleared before post-clear init reaches stdout stil
     await until(() => host.started.length === SECOND_LAUNCH, "swapped");
     const [, translator] = host.started;
     expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
@@ -236,6 +242,7 @@ test("a fresh Desktop session whose post-clear init reaches stdout beats a laggi
     await until(() => host.started.length === SECOND_LAUNCH, "swapped");
     const [, translator] = host.started;
     expect(resumedBy(translator?.argv)).toEqual([`--resume=${CLEARED_ID}`]);
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });

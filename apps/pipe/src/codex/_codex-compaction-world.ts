@@ -1,14 +1,9 @@
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  type FakeAgy,
-  parsedRecord,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, parsedRecord } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { createFakeCodex, type FakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
@@ -31,7 +26,7 @@ const CLOCK_LEAD_MS = 60_000;
 const CLOCK_STEP_MS = 10;
 
 interface CodexWorld {
-  readonly codex: FakeAgy;
+  readonly codex: FakeCodex;
   readonly emitted: JsonRecord[];
   readonly transcriptLines: string[];
   readonly stdin: ReturnType<typeof createLineStream>;
@@ -40,7 +35,7 @@ interface CodexWorld {
 }
 
 function harnessDeps(options: {
-  readonly codex: FakeAgy;
+  readonly codex: FakeCodex;
   rollout(): string | undefined;
   readonly emitted: JsonRecord[];
   readonly transcriptLines: string[];
@@ -89,7 +84,7 @@ async function startTurn(
   options?: { readonly isStartHeld: boolean },
 ): Promise<CodexWorld> {
   const turn = Promise.withResolvers<AcpAnswer>();
-  const codex = createFakeAgy((method) => {
+  const codex = createFakeCodex((method) => {
     if (method === "thread/start" || method === "thread/read") {
       return { kind: "result", result: { thread: { id: "thread-codex-1", path: ROLLOUT_PATH } } };
     }
@@ -110,6 +105,7 @@ async function startTurn(
   };
   if (options?.isStartHeld !== true) {
     answerTurnStart();
+    await waitUntil(() => codex.hasStarted("turn-1"), "Codex start the turn");
   }
   return { codex, emitted, transcriptLines, stdin, running, answerTurnStart };
 }

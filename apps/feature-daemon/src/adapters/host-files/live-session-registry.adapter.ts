@@ -9,6 +9,17 @@ import { readBoundedJsonRecord } from "./bounded-record.ts";
 
 const PID_RECORD = /^(?<pid>[1-9][0-9]*)\.json$/u;
 const MAX_RECORD_BYTES = 65_536;
+/** The errors a registry record's read takes as no record; the registry's own catch below takes the rest it expects. */
+const EXPECTED_RECORD_CODES: ReadonlySet<string> = new Set([
+  "ENOENT",
+  "ELOOP",
+  "ENOTDIR",
+  "EISDIR",
+  "EACCES",
+  "EPERM",
+  "ENXIO",
+  "ENAMETOOLONG",
+]);
 const EXPECTED_REGISTRY_CODES: ReadonlySet<string> = new Set([
   "ENOENT",
   "ENOTDIR",
@@ -25,6 +36,15 @@ function isExpectedRegistryError(error: unknown): boolean {
     "code" in error &&
     typeof error.code === "string" &&
     EXPECTED_REGISTRY_CODES.has(error.code)
+  );
+}
+
+function isExpectedRecordError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    EXPECTED_RECORD_CODES.has(error.code)
   );
 }
 
@@ -106,7 +126,9 @@ function matchingRecord(
     return undefined;
   }
   try {
-    const record = readBoundedJsonRecord(path, MAX_RECORD_BYTES);
+    const record = readBoundedJsonRecord(path, MAX_RECORD_BYTES, {
+      isExpectedFsError: isExpectedRecordError,
+    });
     if (record === undefined || record[options.registry.sessionIdField] !== options.sessionId) {
       return undefined;
     }

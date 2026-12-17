@@ -1,7 +1,8 @@
 /*
  * The invariants the session model checks over a run's trace: the protocol ones (`_acp-session-model-checks.ts`)
  * and the data-flow ones, from Desktop to `agy` and back (`_acp-session-flow-checks.ts`,
- * `_acp-session-outcome-checks.ts`, `_acp-session-text-checks.ts`). A violation names its invariant, a subject (the
+ * `_acp-session-outcome-checks.ts`, `_acp-session-text-checks.ts`), and the model picker's
+ * (`_acp-session-config-checks.ts`). A violation names its invariant, a subject (the
  * Desktop subtype, agent method, frame or kind of message it concerns) and what it is about (the request id, message
  * uuid or text), so a known one can be excused for the one request or message it concerns and any other still fails.
  */
@@ -19,8 +20,13 @@ const INVARIANTS = [
   "every prompt agy is given carries a message Desktop sent",
   "every Desktop message reaches agy, unless Desktop withdrew it",
   "a withdrawn message never reaches agy",
+  "a message a Stop reached before agy was given it never reaches agy",
+  "a message a Stop reached while agy was idle gets one result saying it was stopped",
+  "a Stop during a turn ends it: its message is not given to agy again, and its result says stopped if agy was lost",
+  "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
   "a message reaches agy again only after agy refused or lost it",
   "messages first reach agy in the order Desktop sent them",
+  "a person's message that can join the running turn is given to agy before that turn ends",
   "each Desktop turn ends with one result, naming the message that opened it",
   "Desktop is told a message could not run only when agy could not start",
   "a message agy refused or lost is given to it again, or its turn's result is an error",
@@ -29,6 +35,11 @@ const INVARIANTS = [
   "a turn's result comes only once agy has answered every prompt of the turn",
   "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
   "every text agy streams reaches Desktop once, in order",
+  "a model agy's roster offers is taken whenever agy can be started",
+  "what Desktop is shown names the model agy holds",
+  "once a model is taken, what Desktop is shown names it",
+  "no answer claims a model or an effort agy refused or does not hold",
+  "a refused change's error carries agy's own reason",
 ] as const;
 type Invariant = (typeof INVARIANTS)[number];
 

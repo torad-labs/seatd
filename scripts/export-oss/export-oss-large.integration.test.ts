@@ -12,24 +12,27 @@ import { exportOf, isWithoutGitleaks, redactedAs } from "./_export-oss-rig.ts";
  * those cuts, at any place in it, in a file of any length past it, so a check that hands gitleaks whole files fails.
  */
 
-/** A property runs the export once a case, so it is given the time of several tests. */
-const PROPERTY_TESTS = 4;
-setDefaultTimeout(TEST_TIMEOUT_MS * PROPERTY_TESTS);
+/** One export holds every case, so it is given the time of several tests. */
+const MANY_CASES_TESTS = 4;
+const MANY_CASES_TIMEOUT_MS: number = TEST_TIMEOUT_MS * MANY_CASES_TESTS;
+setDefaultTimeout(MANY_CASES_TIMEOUT_MS);
 
 const FIRST_CUT = 125_000;
 const LATER_CUTS = 28_672;
-/** How many of gitleaks' cuts the key may be put across. */
+/** How many of gitleaks' cuts the key is put across. */
 const CUTS = 3;
 /** What stands before the key on its line. */
 const LEAD = "AWS_ACCESS_KEY_ID=";
 const KEY_LENGTH = 20;
-/** Where the recording's two chunks cut the key, so only the stream they make, decoded, holds it whole. */
+/** Where the recording's chunks cut the key, so only the stream they make, decoded, holds it whole. */
 const CHUNK_CUT = 10;
 /** The longest run of a filler line before its line feed. */
 const LINE = 63;
-/** How many whole exports the property runs. */
-const RUNS = 4;
 const LONGEST_TAIL = 40_000;
+/** How far into the key a cut falls: after its first letter, its middle, and before its last. */
+const KEY_SPLITS: readonly number[] = [1, KEY_LENGTH / 2, KEY_LENGTH - 1];
+/** The bytes after the key, a few, a good many and the longest, one for each of KEY_SPLITS. */
+const TAILS: readonly number[] = [2, LONGEST_TAIL / 2, LONGEST_TAIL];
 
 /** `length` bytes of plain lines that end in a line feed and hold no blank line, so gitleaks finds no place to cut. */
 function filler(length: number): string {
@@ -58,39 +61,67 @@ function textAcross({
   return `${filler(cut - before - LEAD.length)}${LEAD}${key}\n${filler(tail)}`;
 }
 
-test("finds a credential however a large file is cut, in the copy and in a decoded view", async () => {
-  await fc.assert(
-    fc.asyncProperty(
-      fc.integer({ min: 0, max: CUTS - 1 }),
-      fc.integer({ min: 1, max: KEY_LENGTH - 1 }),
-      fc.integer({ min: 2, max: LONGEST_TAIL }),
-      async (which, before, tail) => {
-        const key = awsKey();
-        const text = textAcross({ key, cut: FIRST_CUT + which * LATER_CUTS, before, tail });
-        // The same text as a recording's stream, in two base64 chunks that cut the key: gitleaks decodes each chunk
-        // apart, so only the export's decoded view, which starts with the stream joined, holds the key whole.
-        const chunkCut = text.indexOf(key) + CHUNK_CUT;
-        const chunks = [text.slice(0, chunkCut), text.slice(chunkCut)];
-        const tracked = new Map([
-          ["fixtures/large.txt", text],
-          [
-            "fixtures/large.json",
-            JSON.stringify(chunks.map((chunk) => new TextEncoder().encode(chunk).toBase64())),
-          ],
-        ]);
-        const result = await exportOf(tracked);
-        const found = [
-          `gitleaks:aws-access-token\t${redactedAs("credential", "fixtures/large.json")}`,
-          `gitleaks:aws-access-token\t${redactedAs("credential", "fixtures/large.txt")}`,
-        ].sort();
-        // With the stand-in gitleaks, which finds nothing, nothing is expected.
-        const expected = [found, []][Number(isWithoutGitleaks)] ?? found;
-        expect(result.hits.filter((hit) => hit.startsWith("gitleaks:")).sort()).toEqual(expected);
-        expect(result.printed).not.toContain(key.slice("AKIA".length));
-      },
-    ),
-    { numRuns: RUNS },
+/** `text` as a recording of two chunks holds it, cut through the key, so each is one long run of base64. */
+function recorded(text: string, key: string): string {
+  const keyCut = text.indexOf(key) + CHUNK_CUT;
+  return JSON.stringify(
+    [text.slice(0, keyCut), text.slice(keyCut)].map((chunk) => new TextEncoder().encode(chunk).toBase64()),
   );
+}
+
+/** One case: the byte gitleaks cuts at, how far into the key it falls, and how many bytes follow the key. */
+interface Across {
+  readonly cut: number;
+  readonly before: number;
+  readonly tail: number;
+}
+
+/** At each cut, the key split three ways with tails of three lengths, and once with a split and a tail at random. */
+function acrossAll(): Across[] {
+  const random = fc.sample(
+    fc.record({
+      before: fc.integer({ min: 1, max: KEY_LENGTH - 1 }),
+      tail: fc.integer({ min: 2, max: LONGEST_TAIL }),
+    }),
+    CUTS,
+  );
+  return random.flatMap((chosen, which) => [
+    ...KEY_SPLITS.map((before, at) => ({
+      cut: FIRST_CUT + which * LATER_CUTS,
+      before,
+      tail: TAILS[at] ?? 0,
+    })),
+    { cut: FIRST_CUT + which * LATER_CUTS, ...chosen },
+  ]);
+}
+
+/** A file a case holds: where it lies in the tree and what it holds. */
+type Entry = readonly [path: string, text: string];
+
+test("finds a credential however a large file is cut, in the copy and in a decoded view", async () => {
+  // One export holds every case, each as a file of its own and as a recording of the same text in two chunks, and each
+  // one's finding is read apart: a case that is missed names itself.
+  const cases = acrossAll().map((across, at) => {
+    const key = awsKey();
+    const text = textAcross({ key, ...across });
+    const files: Entry[] = [
+      [`fixtures/large/${at}.txt`, text],
+      [`fixtures/large/${at}.json`, recorded(text, key)],
+    ];
+    return { key, label: `case ${at}: ${JSON.stringify(across)}`, files };
+  });
+  const tracked = new Map(cases.flatMap(({ files }) => files));
+  const result = await exportOf(tracked);
+  const found = result.hits.filter((hit) => hit.startsWith("gitleaks:"));
+  for (const { key, label, files } of cases) {
+    for (const [path] of files) {
+      const hit = `gitleaks:aws-access-token\t${redactedAs("credential", path)}`;
+      // With the stand-in gitleaks, which finds nothing, nothing is expected.
+      expect(found.includes(hit), `${label}, ${path}`).toBe(!isWithoutGitleaks);
+    }
+    expect(result.printed).not.toContain(key.slice("AKIA".length));
+  }
+  expect(found).toHaveLength([tracked.size, 0][Number(isWithoutGitleaks)] ?? 0);
 });
 
 /** A long folder name, under the 255 bytes a file system holds in one. */

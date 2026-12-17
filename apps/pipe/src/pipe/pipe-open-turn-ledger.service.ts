@@ -3,6 +3,7 @@ import {
   anonymousEchoOf,
   type DesktopRequest,
   type InputKey,
+  type RequestAnswer,
   resultOwnerOf,
   type SeatLine,
   seatLineOf,
@@ -42,10 +43,14 @@ interface Ledger {
 }
 
 /** First-line controls pass through without interception; register their receipts here too. */
-function rememberOnSuccess(ledger: Ledger, line: string, accept: () => void): void {
+function rememberOnSuccess(ledger: Ledger, line: string, answer: RequestAnswer): void {
   const read = seatLineOf(line);
   if (read.kind === "request") {
-    ledger.desktopAsked.set(read.requestId, { ...read, onAccepted: accept });
+    ledger.desktopAsked.set(read.requestId, {
+      ...read,
+      onAccepted: (): void => answer.accept(),
+      onRefused: (): void => answer.refuse?.(),
+    });
   }
 }
 
@@ -185,6 +190,8 @@ function readOutput(ledger: Ledger, line: string, read: SeatLine): TurnUsage["ki
     ledger.desktopAsked.delete(read.requestId);
     if (read.isSuccess === true) {
       asked?.onAccepted?.();
+    } else if (read.isSuccess === false) {
+      asked?.onRefused?.();
     }
     const target = asked?.withdraws;
     if (
@@ -252,16 +259,21 @@ function closeOut(
   stdout.insertLine(JSON.stringify(frames.sessionStateChangedFrame(context, "idle")));
 }
 
+/** Answers Desktop's request `line` with an error saying `reason`; a line that asks nothing is answered nothing. */
+function refuseRequest(stdout: StdoutRelay, frames: DesktopTurnFrames, line: string, reason: string): void {
+  const asked = seatLineOf(line);
+  if (asked.kind === "request") {
+    stdout.insertLine(JSON.stringify(frames.controlError(asked.requestId, reason)));
+  }
+}
+
 function emitFailedSwitchError(
   stdout: StdoutRelay,
   frames: DesktopTurnFrames,
   failedSwitch: { readonly line: string; readonly model: string },
 ): void {
-  const asked = seatLineOf(failedSwitch.line);
-  if (asked.kind === "request") {
-    const error = unstartedWords(failedSwitch.model, "modelChange").unanswered;
-    stdout.insertLine(JSON.stringify(frames.controlError(asked.requestId, error)));
-  }
+  const { unanswered } = unstartedWords(failedSwitch.model, "modelChange");
+  refuseRequest(stdout, frames, failedSwitch.line, unanswered);
 }
 
 export type { Ledger, TurnUsage };
@@ -275,6 +287,7 @@ export {
   openTurn,
   payOwedOf,
   readOutput,
+  refuseRequest,
   rememberOnSuccess,
   settleControls,
 };

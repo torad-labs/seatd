@@ -1,5 +1,6 @@
 import { DONE_EXAMPLES } from "./done-help.policy.ts";
 import type { HelpTopic } from "./usage.policy.ts";
+import { WAIT_EXAMPLES } from "./wait-help.policy.ts";
 
 /** An example as a page shows it (`text`) and as a script runs it (`argv`, after `seatd`). */
 interface HelpExample {
@@ -210,11 +211,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["subscribe", "demo", "--until-stdin-closes"],
     ["subscribe", "demo", "--json"],
   ],
-  wait: [
-    ["wait", "demo"],
-    ["wait", "demo", "--until", "idle", "--timeout", "5m"],
-    ["wait", "demo", "--json"],
-  ],
+  ...WAIT_EXAMPLES,
   sendKey: [
     ["send-key", "demo", "Enter"],
     ["send-key", "demo", "y"],

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import type { Read } from "@seatd/host/process-facts.port";
+import type { ExactProcess } from "@seatd/host/process-signals.port";
+import { parseProcessStart } from "@seatd/host/process-start";
 import { GENERATOR_SEED, generatedEnvOf, ROUND_COUNT, seeded } from "./_pipe-escape-generated.ts";
 import { ESCAPE_MARKER } from "./pipe-escape.policy.ts";
 import {
@@ -7,8 +10,11 @@ import {
   handoffDirPrefixOf,
   handoffFileOf,
   handoffTextOf,
+  type ReadyRead,
   readyFileOf,
   readyPidOf,
+  readyRunOf,
+  readyStartFileOf,
   restoredEnvOf,
 } from "./pipe-escape-handoff.policy.ts";
 
@@ -94,7 +100,7 @@ describe("the hand-off file's text", () => {
   });
 });
 
-describe("the ready file's pid", () => {
+describe("the ready file's pid, as every build reads it", () => {
   test.each([
     ["a pid with its newline", `${READY_PID}\n`, READY_PID],
     ["a padded pid", ` ${PADDED_PID} `, PADDED_PID],
@@ -106,6 +112,74 @@ describe("the ready file's pid", () => {
     ["a fraction", "1.5", undefined],
   ])("reads %s as %s", (_case, text, expected) => {
     expect(readyPidOf(text)).toBe(expected);
+  });
+});
+
+/** One life of `pid`, by the start written as `text`. */
+function lifeNamed(pid: number, text: string): ExactProcess {
+  const start = parseProcessStart(text);
+  if (start === undefined) {
+    throw new Error(`${text} is no start`);
+  }
+  return { pid, start };
+}
+
+describe("the run a ready file names, with the start beside it or without", () => {
+  const readyPath = `${HANDOFF_DIR}/ready`;
+  const read = (files: Readonly<Record<string, string>>, life: Read<ExactProcess>): ReadyRead => ({
+    readyText: files[readyPath],
+    startTextOf: (pid: number): string | undefined => files[readyStartFileOf(readyPath, pid)],
+    lifeOf: (): Read<ExactProcess> => life,
+  });
+  const running: Read<ExactProcess> = { kind: "known", value: lifeNamed(READY_PID, "9002") };
+  const startFile = readyStartFileOf(readyPath, READY_PID);
+
+  test.each([
+    [
+      "the start written beside it",
+      { [readyPath]: `${READY_PID}\n`, [startFile]: "9001\n" },
+      running,
+      "9001",
+    ],
+    [
+      "no start beside it, an earlier build's: the life the pid names now",
+      { [readyPath]: `${READY_PID}\n` },
+      running,
+      "9002",
+    ],
+    [
+      "a start written for another pid: the life the pid names now",
+      { [readyPath]: `${READY_PID}\n`, [readyStartFileOf(readyPath, PADDED_PID)]: "9001\n" },
+      running,
+      "9002",
+    ],
+    [
+      "no start beside it, and no process has the pid: the pid alone",
+      { [readyPath]: `${READY_PID}\n` },
+      { kind: "absent" },
+      undefined,
+    ],
+    [
+      "no start beside it, and the host will not say: the pid alone",
+      { [readyPath]: `${READY_PID}\n` },
+      { kind: "unreadable", reason: "test" },
+      undefined,
+    ],
+    [
+      "a start that is not one: the pid alone",
+      { [readyPath]: `${READY_PID}\n`, [startFile]: "09\n" },
+      running,
+      undefined,
+    ],
+  ] as const)("reads %s", (_case, files, life, start) => {
+    const run = readyRunOf(read(files, life));
+    expect(run?.pid).toBe(READY_PID);
+    expect<string | undefined>(run?.start).toBe(start);
+  });
+
+  test("a ready file that names no pid names no run", () => {
+    expect(readyRunOf(read({ [readyPath]: "0\n" }, running))).toBeUndefined();
+    expect(readyRunOf(read({}, running))).toBeUndefined();
   });
 });
 

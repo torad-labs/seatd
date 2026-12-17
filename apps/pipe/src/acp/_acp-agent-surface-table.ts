@@ -25,11 +25,15 @@ const INFORMATIONAL: Disposition = { kind: "forwarded", frames: ["system/informa
 const REFUSED: Disposition = { kind: "refused", code: METHOD_NOT_FOUND };
 /** One drawn message: its `assistant` frame and the six stream events of its content block. */
 const DRAWN: readonly string[] = ["assistant", ...Array.from({ length: 6 }, () => "stream_event")];
-/** A question card: the tool call drawn, the state change, and the card cancelled when the session ends unanswered. */
+/**
+ * A question card: the tool call drawn, the state it asks of Desktop, and the card cancelled when the session ends
+ * unanswered, with the state that leaves (`acp-desktop-state.service.ts`).
+ */
 const ASKED: readonly string[] = [
   ...DRAWN,
   "control_cancel_request",
   "control_request:can_use_tool",
+  "system/session_state_changed",
   "system/session_state_changed",
   "user",
 ];

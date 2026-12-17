@@ -1,6 +1,7 @@
 import type { AcpConnection } from "./acp.types.ts";
 import { permissionOutcomeOf } from "./acp-control.policy.ts";
 import { controlCancelRequest } from "./acp-control-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { settleElicitationCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
@@ -33,6 +34,8 @@ function cancelPendingPermission(
     pending.resolve(reason);
     return;
   }
+  // The card is withdrawn, and `agy` is told so: it was never told it may run the call.
+  state.live?.drawer.noteLeaveRefused(pending.toolUseId);
   state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
 }
 
@@ -47,9 +50,21 @@ function dropPendingPermissions(state: AcpSessionState, isModeChange = false): v
   state.approvedSessionPlaces.clear();
 }
 
-/** Stops the running turn or held background prompt, disarms reply-end, cancels `agy`, and resets wakeup state. */
+/** Drops every card and tells Desktop the state that leaves, while the session can still tell it. */
+function dropCards(state: AcpSessionState, isModeChange = false): void {
+  const hasCards = state.pendingPermissions.size > 0;
+  dropPendingPermissions(state, isModeChange);
+  if (hasCards && !state.isClosed) {
+    tellSessionState(state);
+  }
+}
+
+/**
+ * Stops the running turn or held background prompt, disarms reply-end, cancels `agy`, notes the Stop for the turn's
+ * prompt, and resets wakeup state.
+ */
 function interruptAcpTurn(state: AcpSessionState): void {
-  dropPendingPermissions(state);
+  dropCards(state);
   state.steer.replied = undefined;
   if (!state.isTurnRunning && state.steer.heldPrompt !== undefined) {
     const cancelling = state.steer.heldPrompt.answer;
@@ -60,6 +75,10 @@ function interruptAcpTurn(state: AcpSessionState): void {
       }
     };
     void cancelling.then(clear, clear);
+  }
+  // Kept for when no `agy` holds the prompt to hear the cancel: one lost, or one opened to be given it again.
+  if (state.promptStop !== undefined) {
+    state.promptStop.isStopped = true;
   }
   state.live?.connection.notify("session/cancel", { sessionId: state.live.acpSessionId });
   state.wakeup?.onInterrupt();
@@ -78,7 +97,7 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
       content: "The connection to the agent closed unexpectedly.",
     }),
   );
-  dropPendingPermissions(state);
+  dropCards(state);
   resetAcpMcp(state);
   state.wakeup?.detachLive?.();
   state.steer.heldPrompt = undefined;
@@ -103,4 +122,4 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   state.live = undefined;
 }
 
-export { detachDeadAcpSession, dropPendingPermissions, interruptAcpTurn };
+export { detachDeadAcpSession, dropCards, dropPendingPermissions, interruptAcpTurn };

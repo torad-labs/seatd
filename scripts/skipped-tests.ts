@@ -93,6 +93,16 @@ export function skippedTests(report: string): SkippedTest[] {
   return skipped;
 }
 
+/** Every test case the report lists, whatever became of it, by the file it is declared in. */
+export function reportedTests(report: string): { readonly file: string; readonly name: string }[] {
+  const reported: { readonly file: string; readonly name: string }[] = [];
+  for (const match of report.matchAll(TESTCASE)) {
+    const attributes = attributesOf(match.groups?.tag ?? "");
+    reported.push({ file: attributes.get("file") ?? "", name: nameOf(attributes) });
+  }
+  return reported;
+}
+
 export interface FailedTest {
   /** The test file, relative to where bun test ran. */
   readonly file: string;

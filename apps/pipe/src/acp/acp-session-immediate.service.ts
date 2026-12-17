@@ -1,6 +1,8 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
+import { UNSUPPORTED_CODE } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
 import { binaryVersionResponse, sessionUsageResponse } from "./acp-frames.policy.ts";
 import {
   cancelInboxPrompt,
@@ -9,21 +11,22 @@ import {
   recordWithdrawal,
   replyWithdrawn,
 } from "./acp-inbox-cancel.service.ts";
-import { stringField } from "./acp-json.policy.ts";
-import { writeMcpStatus } from "./acp-mcp-status.service.ts";
-import { reloadSkills } from "./acp-session-commands.service.ts";
-import { contextWindowOf, writeContextUsage } from "./acp-session-context.service.ts";
+import { stringField, wireObject } from "./acp-json.policy.ts";
+import type { ServedOn } from "./acp-request-decisions.policy.ts";
+import { handleSendNowControl } from "./acp-send-now.service.ts";
+import { answerRewindFiles, reloadSkills } from "./acp-session-commands.service.ts";
+import { contextWindowOf } from "./acp-session-context.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { scheduleMode } from "./acp-session-mode.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
+import { stopRefusedSteers } from "./acp-stop-steers.service.ts";
+import { stopUnsentMessages } from "./acp-stop-unsent.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
- * Immediate (non-queued) control-plane handlers for `seatd-pipe --acp`: `get_binary_version`, `get_usage`,
- * `get_context_usage`, `mcp_status`, `interrupt`, `cancel_async_message`, `stop_task`, `background_tasks`,
- * `set_permission_mode` and `reload_skills`. These answer immediately even before `initialize` finishes or
- * mid-turn.
+ * Immediate (non-queued) control-plane handlers for `seatd-pipe --acp`: the requests the decision table serves
+ * `at-once` (`acp-request-decisions.policy.ts`), answered even before `initialize` finishes or mid-turn.
  */
 
 /** How long shutdown lingers for an immediate reply still being prepared, once the session is fully withdrawn. */
@@ -96,6 +99,7 @@ async function cancelQueuedMessage(
     return;
   }
   const [cancelled] = state.queuedActions.splice(matchIndex, 1);
+  state.stoppedMessages?.delete(messageUuid);
   if (cancelled?.kind === "user" && cancelled.peerDelivery !== undefined) {
     cancelled.peerDelivery.drop("message cancelled");
   } else {
@@ -107,16 +111,42 @@ async function cancelQueuedMessage(
   }
 }
 
+/**
+ * Answers Desktop's request to move running work to the background. No ACP request makes `agy` let go of a call it
+ * holds in the foreground, so nothing is moved here and no row is changed: the answer is `backgrounded: true` only
+ * for work `agy` has itself released, and otherwise an explicit `backgrounded: false` with the reason, in the terms
+ * of a request this session does not serve. Desktop reads a missing `backgrounded` as true, so it is never left out.
+ * Whether the turn can end, and a prompt `agy` still holds, are decided by what `agy` does (`acp-turn-end.service.ts`),
+ * never by this request.
+ */
 function handleBackgroundTasksControl(state: AcpSessionState, requestId: string, request: JsonRecord): void {
   const toolUseId = stringField(request, "tool_use_id");
-  const isCancelling =
-    (state.isTurnRunning && state.steer.replied === undefined) || state.steer.cancellingPrompt !== undefined;
-  const isBackgrounded = !isCancelling && (state.live?.drawer.backgroundTasks(toolUseId) ?? false);
-  if (toolUseId === undefined) {
-    state.deps.writeLine(controlOk(requestId));
+  let answer = state.live?.drawer.backgroundingOf({ requestId, toolUseId }) ?? {
+    isReleased: false,
+    reason: "the session has no agent connection",
+    hasTask: false,
+  };
+  // A command that outlived its connection holds no turn: it is in the background, with an `agy` open or none.
+  const carried = (state.deps.carriedLaunches?.rows() ?? []).filter(
+    (row) => toolUseId === undefined || row.toolUseId === toolUseId,
+  );
+  if (!answer.hasTask && carried.length > 0) {
+    answer = { isReleased: true, reason: "", hasTask: true };
+  }
+  if (answer.isReleased) {
+    state.deps.writeLine(controlOk(requestId, { backgrounded: true }));
     return;
   }
-  state.deps.writeLine(controlOk(requestId, { backgrounded: isBackgrounded }));
+  state.deps.writeLine(
+    controlOk(
+      requestId,
+      wireObject([
+        ["backgrounded", false],
+        ["error_code", UNSUPPORTED_CODE],
+        ["reason", `background_tasks: ${answer.reason}`],
+      ]),
+    ),
+  );
 }
 
 async function writeSessionUsage(state: AcpSessionState, requestId: string): Promise<void> {
@@ -135,51 +165,23 @@ async function writeSessionUsage(state: AcpSessionState, requestId: string): Pro
   );
 }
 
-function handleStatusImmediateControl(
-  state: AcpSessionState,
-  requestId: string,
-  request: JsonRecord,
-): boolean {
-  const subtype = stringField(request, "subtype");
-  if (subtype === "get_binary_version") {
-    state.deps.writeLine(binaryVersionResponse(requestId, state.deps.launch.version));
-    return true;
+/** Desktop's Stop: what has not reached `agy` is stopped here, and `agy` is told to cancel what it runs. */
+function interruptNow(state: AcpSessionState, requestId: string): void {
+  stopUnsentMessages(state);
+  stopRefusedSteers(state);
+  interruptAcpTurn(state);
+  state.deps.writeLine(controlOk(requestId));
+}
+
+function answerMessageWaiting(state: AcpSessionState, requestId: string, request: JsonRecord): void {
+  if (typeof request.waiting !== "boolean") {
+    state.deps.writeLine(
+      controlError(requestId, "Invalid set_message_waiting: waiting must be true or false"),
+    );
+    return;
   }
-  if (subtype === "get_usage") {
-    trackImmediate(state, writeSessionUsage(state, requestId), { requestId });
-    return true;
-  }
-  const isInitialized =
-    state.live !== undefined || state.hasEmittedSystemInit || state.unusableReason !== undefined;
-  if (subtype === "get_context_usage" && isInitialized) {
-    trackImmediate(state, writeContextUsage(state, requestId, request), { requestId });
-    return true;
-  }
-  if (subtype === "mcp_status" && isInitialized) {
-    trackImmediate(state, writeMcpStatus(state, requestId), { requestId });
-    return true;
-  }
-  if (subtype === "host_sleep_notice") {
-    void state.wakeup?.reconcileNow().catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: could not reconcile on host_sleep_notice: ${describeError(error)}`);
-    });
-    state.deps.writeLine(controlOk(requestId));
-    return true;
-  }
-  if (subtype === "set_message_waiting") {
-    if (typeof request.waiting !== "boolean") {
-      state.deps.writeLine(
-        controlError(requestId, "Invalid set_message_waiting: waiting must be true or false"),
-      );
-      return true;
-    }
-    if (request.waiting === true) {
-      state.wakeup?.onHostMessageWaiting();
-    }
-    state.deps.writeLine(controlOk(requestId));
-    return true;
-  }
-  return false;
+  state.wakeup?.onHostMessageWaiting(request.waiting);
+  state.deps.writeLine(controlOk(requestId));
 }
 
 /**
@@ -191,37 +193,87 @@ async function finishImmediateControls(state: AcpSessionState): Promise<void> {
   await Promise.race([landed, Bun.sleep(IMMEDIATE_REPLY_GRACE_MS)]);
 }
 
-function handleImmediateControl(state: AcpSessionState, requestId: string, request: JsonRecord): boolean {
-  if (handleStatusImmediateControl(state, requestId, request)) {
-    return true;
-  }
-  const subtype = stringField(request, "subtype");
-  if (subtype === "interrupt") {
-    interruptAcpTurn(state);
-    state.deps.writeLine(controlOk(requestId));
-    return true;
-  }
-  if (subtype === "cancel_async_message") {
-    trackImmediate(state, cancelQueuedMessage(state, requestId, request), { requestId });
-    return true;
-  }
-  if (subtype === "stop_task") {
-    trackImmediate(state, handleStopTaskControl(state, requestId, request), { requestId });
-    return true;
-  }
-  if (subtype === "background_tasks") {
-    handleBackgroundTasksControl(state, requestId, request);
-    return true;
-  }
-  if (subtype === "set_permission_mode") {
-    scheduleMode(state, requestId, request);
-    return true;
-  }
-  if (subtype === "reload_skills") {
-    trackImmediate(state, reloadSkills(state, requestId), { requestId });
-    return true;
-  }
-  return false;
+interface Asked {
+  readonly requestId: string;
+  readonly request: JsonRecord;
 }
 
-export { finishImmediateControls, handleImmediateControl };
+type AtOnce = (state: AcpSessionState, asked: Asked) => void;
+
+/** How each request the table serves `at-once` is served (`acp-request-decisions.policy.ts`). */
+const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
+  namingEvery<ServedOn<"at-once">, AtOnce>()([
+    [
+      "get_binary_version",
+      (state: AcpSessionState, { requestId }: Asked): void => {
+        state.deps.writeLine(binaryVersionResponse(requestId, state.deps.launch.version));
+      },
+    ],
+    [
+      "get_usage",
+      (state: AcpSessionState, { requestId }: Asked): void => {
+        trackImmediate(state, writeSessionUsage(state, requestId), { requestId });
+      },
+    ],
+    [
+      "host_sleep_notice",
+      (state: AcpSessionState, { requestId }: Asked): void => {
+        void state.wakeup?.reconcileNow().catch((error: unknown): void => {
+          state.deps.log(`seatd-pipe: could not reconcile on host_sleep_notice: ${describeError(error)}`);
+        });
+        state.deps.writeLine(controlOk(requestId));
+      },
+    ],
+    [
+      "set_message_waiting",
+      (state: AcpSessionState, { requestId, request }: Asked): void =>
+        answerMessageWaiting(state, requestId, request),
+    ],
+    ["interrupt", (state: AcpSessionState, { requestId }: Asked): void => interruptNow(state, requestId)],
+    [
+      "cancel_async_message",
+      (state: AcpSessionState, { requestId, request }: Asked): void => {
+        trackImmediate(state, cancelQueuedMessage(state, requestId, request), { requestId });
+      },
+    ],
+    [
+      "update_queued_message",
+      (state: AcpSessionState, { requestId, request }: Asked): void =>
+        handleSendNowControl(state, requestId, request),
+    ],
+    [
+      "stop_task",
+      (state: AcpSessionState, { requestId, request }: Asked): void => {
+        trackImmediate(state, handleStopTaskControl(state, requestId, request), { requestId });
+      },
+    ],
+    [
+      "background_tasks",
+      (state: AcpSessionState, { requestId, request }: Asked): void =>
+        handleBackgroundTasksControl(state, requestId, request),
+    ],
+    [
+      "set_permission_mode",
+      (state: AcpSessionState, { requestId, request }: Asked): void =>
+        scheduleMode(state, requestId, request),
+    ],
+    [
+      "reload_skills",
+      (state: AcpSessionState, { requestId }: Asked): void => {
+        trackImmediate(state, reloadSkills(state, requestId), { requestId });
+      },
+    ],
+    [
+      "rewind_files",
+      (state: AcpSessionState, { requestId }: Asked): void => answerRewindFiles(state, requestId),
+    ],
+  ]),
+);
+
+/** Serves a request the table serves `at-once`, in any state of the session. */
+function serveAtOnce(state: AcpSessionState, name: ServedOn<"at-once">, asked: Asked): void {
+  AT_ONCE(name)(state, asked);
+}
+
+export type { Asked };
+export { finishImmediateControls, serveAtOnce };

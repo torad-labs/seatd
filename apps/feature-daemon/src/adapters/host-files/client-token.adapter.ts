@@ -1,10 +1,12 @@
-import { chmodSync, closeSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
+import { type PrivateFileStep, replacePrivateFile } from "@seatd/host/files/private-file";
 import type {
   ClientTokenRepository,
   ClientTokenWriteFailure,
 } from "#features/access/client-token.repository.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
 import { type ClientPrincipal, formatPrincipal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 
@@ -26,25 +28,12 @@ function describeFailure(error: unknown): string {
   return error.message;
 }
 
-const EXPECTED_CLEANUP_CODES: ReadonlySet<string> = new Set(["ENOENT", "EACCES", "EPERM", "EROFS", "EBUSY"]);
-
-function removeTempSibling(sibling: string): void {
-  try {
-    // After a successful rename the sibling is gone, and force makes that a no-op.
-    rmSync(sibling, { force: true });
-  } catch (error) {
-    // The write has already been reported. A leftover 0600 sibling in a 0700 root is no leak.
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      typeof error.code === "string" &&
-      EXPECTED_CLEANUP_CODES.has(error.code)
-    ) {
-      return;
-    }
-    throw error;
-  }
-}
+/** The repository's name for each step of the shared whole-file write. */
+const STEP_NAMES: Readonly<Record<PrivateFileStep, ClientTokenWriteFailure["step"]>> = {
+  write: "writeTemp",
+  check: "rename",
+  rename: "rename",
+};
 
 /** Runs one step of the write, and names the step and the file if it throws. */
 function attempt(options: {
@@ -64,6 +53,8 @@ interface ClientTokenRepositoryDeps {
   /** The daemon's root folder, which holds `host.token` and each role's `<role>.token`. */
   readonly root: AbsolutePath;
   readonly ids: IdSource;
+  /** Told once for each token that is in place but whose folder could not be synced. */
+  readonly logger: Logger;
 }
 
 /**
@@ -85,20 +76,17 @@ function clientTokenPathOf(root: AbsolutePath, client: ClientPrincipal): Absolut
 
 /**
  * The client token files on disk, the host's and each role's. The root folder is created or
- * tightened to 0700, the token is written to a sibling that only this call can have created, at
- * 0600 from the instant it exists, and the sibling is renamed over the real file. A reader never
- * sees an empty or partial token, and never a token readable by anyone else
- * (`server/auth/HostToken.kt:57-71`). `Bun.write` takes no mode, so this is the `node:fs`
- * exception in 11-bun-native-policy.md.
+ * tightened to 0700, and the token is written through the one whole-file write every app uses
+ * (`@seatd/host/files/private-file`): a sibling only this call can have created, at 0600 whatever the
+ * umask, synced, renamed over the real file, and the folder synced. A reader never sees an empty or
+ * partial token, and never a token readable by anyone else (`server/auth/HostToken.kt:57-71`), a
+ * power cut included.
  */
 function createClientTokenRepository(deps: ClientTokenRepositoryDeps): ClientTokenRepository {
-  const { root, ids } = deps;
+  const { root, ids, logger } = deps;
   return {
     write(client: ClientPrincipal, token: string): Result<void, ClientTokenWriteFailure> {
       const path = clientTokenPathOf(root, client);
-      const sibling = `${path}.tmp-${ids.token(TEMP_NAME_BYTES)}`;
-      let isSiblingOurs = false;
-
       const prepared = attempt({
         step: "prepareRoot",
         path,
@@ -111,34 +99,26 @@ function createClientTokenRepository(deps: ClientTokenRepositoryDeps): ClientTok
       if (!prepared.ok) {
         return prepared;
       }
-
-      try {
-        const written = attempt({
-          step: "writeTemp",
-          path,
-          run: () => {
-            // "wx" is O_CREAT|O_EXCL: it never truncates a file that was already there, and the
-            // file is 0600 from the instant it exists. From here on the sibling is ours to remove.
-            const descriptor = openSync(sibling, "wx", OWNER_ONLY_FILE_MODE);
-            isSiblingOurs = true;
-            try {
-              writeFileSync(descriptor, token, "utf8");
-            } finally {
-              closeSync(descriptor);
-            }
-            // A restrictive umask can only remove bits, but a token the owner cannot read is no token.
-            chmodSync(sibling, OWNER_ONLY_FILE_MODE);
-          },
-        });
-        if (!written.ok) {
-          return written;
+      const replaced = replacePrivateFile(path, new TextEncoder().encode(token), {
+        mode: OWNER_ONLY_FILE_MODE,
+        unique: ids.token(TEMP_NAME_BYTES),
+      });
+      if (replaced.ok) {
+        if (replaced.value.folderSync === "unconfirmed") {
+          logger.warn("the client token is written, but its folder could not be synced", {
+            path,
+            reason: describeFailure(replaced.value.cause),
+          });
         }
-        return attempt({ step: "rename", path, run: () => renameSync(sibling, path) });
-      } finally {
-        if (isSiblingOurs) {
-          removeTempSibling(sibling);
-        }
+        return ok();
       }
+      const { step, cause, leftover } = replaced.error;
+      let reason = describeFailure(cause);
+      if (leftover !== undefined) {
+        // A leftover 0600 sibling in a 0700 root is no leak, but it is said.
+        reason = `${reason}; temp sibling cleanup failed: ${leftover}`;
+      }
+      return err({ step: STEP_NAMES[step], path, reason });
     },
   };
 }

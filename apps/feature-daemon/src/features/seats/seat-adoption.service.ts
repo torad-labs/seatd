@@ -9,7 +9,10 @@ import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
-import { restoreSeatNames } from "./seat-names.service.ts";
+import { recordLeader } from "./seat-leader-life.service.ts";
+import { restoreSeatNames } from "./seat-names-restore.service.ts";
+import { forgetEndedPipeSeatNames } from "./seat-pipe-names.service.ts";
+import { noPressure } from "./seat-pressure.service.ts";
 import { listen } from "./seat-spawn-output.service.ts";
 import { readSeatTag, type SeatTag } from "./seat-tag.policy.ts";
 
@@ -98,6 +101,7 @@ function runtimeOf(
     workDir: tag.cwd,
     isRetainedOnExit: tag.launch?.shouldRemainOnExit === true,
     outputLog: reopenedLog(core, tag),
+    pressure: noPressure(),
   };
 }
 
@@ -132,6 +136,7 @@ function adoptSeat(
     isKillRequested: false,
   };
   const generation: SeatGeneration = { core, seat, runtime };
+  recordLeader(generation, taken.terminal.pid);
   core.runtimes.set(seat, runtime);
   deps.registry.put(record);
   // The new generation exists for events before anything of it can be heard, as a spawn's does.
@@ -231,6 +236,7 @@ export async function takeOverSeats(core: SeatCore): Promise<readonly AdoptedSea
   const { holding, logger } = core.deps;
   if (holding === undefined) {
     restoreSeatNames(core);
+    await forgetEndedPipeSeatNames(core);
     return [];
   }
   const taken = await holding.takeOver();
@@ -246,6 +252,7 @@ export async function takeOverSeats(core: SeatCore): Promise<readonly AdoptedSea
   }
   // A seat renamed under an earlier daemon is called by its new name again before anything can address it.
   restoreSeatNames(core);
+  await forgetEndedPipeSeatNames(core);
   await Promise.all(adopted.map((seat) => cancelInterruptedRecovery(core, seat)));
   await core.deps.cleanupCancelledRecoveryScopes?.();
   logger.info("took over the seats the terminal holder held", {

@@ -1,4 +1,10 @@
-import { isTracked, releaseUntracked, unclaimedOf } from "./held-terminal-claims.service.ts";
+import {
+  isTracked,
+  markGap,
+  releaseUntracked,
+  replayOffset,
+  unclaimedOf,
+} from "./held-terminal-claims.service.ts";
 import {
   type Entry,
   endEveryProcess,
@@ -8,6 +14,7 @@ import {
   type Link,
   receive,
 } from "./held-terminal-entries.service.ts";
+import { holderPidOf, holderProcessOf, holderReading, logKept } from "./holder-presence.service.ts";
 import type { SeatExit } from "./seat.types.ts";
 import type {
   HeldTerminal,
@@ -49,7 +56,7 @@ function resumeEntry(
     // terminal go, and the release reaches the holder now that it answers.
     return;
   }
-  entry.offset = terminal.offset;
+  entry.offset = replayOffset(terminal);
   entry.waiting.length = 0;
   holding.state.listener?.rebuilt(entry.process, terminal.replay);
   if (terminal.exit !== undefined) {
@@ -92,7 +99,7 @@ function reconnected(holding: Holding, connection: HolderConnection): void {
     isSameHolder,
   });
   state.connection = connection;
-  state.pid = connection.identity.pid;
+  state.holderProcess = holderProcessOf(holding, connection.identity.pid);
   state.outage = undefined;
   if (isSameHolder) {
     resumeSameHolder(holding, connection);
@@ -141,17 +148,10 @@ function scheduleRetry(holding: Holding): void {
   });
 }
 
-function isHolderProvenDead(holding: Holding): boolean {
-  const { pid } = holding.state;
-  if (pid === undefined) {
-    return false;
-  }
-  return !holding.deps.isPidAlive(pid);
-}
-
 /**
- * Past the window, seats end ONLY when there is proof the holder process died (`!isPidAlive(pid)`).
- * A live holder stalled on a loaded machine keeps every seat alive while retrying in the background.
+ * Past the window, seats end ONLY when the host says no process has the holder's pid, or the welcome's pid could name
+ * none (`holder-presence.service.ts`). A live holder stalled on a loaded machine keeps every seat alive while retrying
+ * in the background, and so does one the host cannot answer for: an answer that says nothing is never read as gone.
  */
 function endIfWindowPassed(holding: Holding): void {
   const { state, deps } = holding;
@@ -162,19 +162,14 @@ function endIfWindowPassed(holding: Holding): void {
   if (deps.clock.monotonicMs() - outage.since < deps.limits.reconnectWindowMs) {
     return;
   }
-  if (!isHolderProvenDead(holding)) {
-    if (!outage.hasLoggedStillAlive) {
-      outage.hasLoggedStillAlive = true;
-      deps.logger.warn(
-        "the terminal holder stayed unreachable past the window, but its process is still alive; keeping seats alive and retrying",
-        { pid: state.pid, windowMs: deps.limits.reconnectWindowMs },
-      );
-    }
+  const reading = holderReading(holding);
+  if (reading !== "gone") {
+    logKept(holding, reading);
     return;
   }
   outage.hasEndedSeats = true;
   deps.logger.error("the terminal holder stayed unreachable; every seat it held has ended", {
-    pid: state.pid,
+    pid: holderPidOf(holding),
     windowMs: deps.limits.reconnectWindowMs,
   });
   endEveryProcess(holding);
@@ -201,8 +196,18 @@ async function tryReconnect(holding: Holding): Promise<void> {
     return;
   }
   state.link = undefined;
+  tellUnreportable(holding);
   endIfWindowPassed(holding);
   scheduleRetry(holding);
+}
+
+/** Tells whoever listens that no terminal's exit is reportable now: the holder stopped answering. */
+function tellUnreportable(holding: Holding): void {
+  for (const entry of [...holding.state.entries.values()]) {
+    for (const listener of [...entry.unreportable]) {
+      listener();
+    }
+  }
 }
 
 function disconnected(holding: Holding, cause: HolderDisconnect): void {
@@ -224,8 +229,10 @@ function disconnected(holding: Holding, cause: HolderDisconnect): void {
     since: deps.clock.monotonicMs(),
     loggedWrites: new Set(),
     hasEndedSeats: false,
-    hasLoggedStillAlive: false,
+    loggedReadings: new Set(),
   };
+  // No exit is reported until a holder answers again: a seat waiting on one only to settle a proven end need not.
+  tellUnreportable(holding);
   void tryReconnect(holding).catch((error: unknown) => {
     handleReconnectFailure(holding, error);
   });
@@ -260,6 +267,7 @@ export function openLink(holding: Holding): { readonly link: Link; readonly even
   const link: Link = { isBound: false, early: [] };
   holding.state.link = link;
   const events: HolderEvents = {
+    outputGap: (id: number): void => hear(holding, link, () => markGap(holding, id)),
     output: (id: number, chunk: Uint8Array): void =>
       hear(holding, link, () => {
         const entry = holding.state.entries.get(id);

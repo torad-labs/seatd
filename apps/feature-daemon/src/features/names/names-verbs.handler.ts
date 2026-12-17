@@ -23,7 +23,7 @@ function renameRefusal(failure: SeatRenameFailure): WireFailure {
     case "pipeSeat":
       return {
         code: "BACKEND_DENIED",
-        reason: `seat ${failure.seat} is a pipe seat, which its caller names`,
+        reason: `seat ${failure.seat} is a pipe seat, which follows no session's name: its caller names it`,
       };
     case "nameTaken":
       return { code: "DECLARATION_EXISTS", reason: `seat name already in use: ${failure.name}` };

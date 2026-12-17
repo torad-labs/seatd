@@ -17,6 +17,7 @@ import {
 } from "./_pipe-clear-scene.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { SCOPE, until } from "./_pipe-scene.ts";
+import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
  * What Desktop is owed for a clear on a translated session is the launcher's to give, whatever becomes of the fresh
@@ -112,6 +113,7 @@ for (const scene of [
         initFrameOf(cleared.id, FABLE),
       ]);
       expect(answersTo(seen(), CLEAR_UUID)).toHaveLength(SECOND);
+      await acceptSwitch(plain, "r-fable");
       plain?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);
     });

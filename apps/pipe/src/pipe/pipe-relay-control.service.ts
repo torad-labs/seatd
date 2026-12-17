@@ -12,12 +12,16 @@ import { type BufferedStep, describeError, lineTextOf, opensUserFrame } from "./
  * Held-line dispatch and post-swap replay for `pipe-relay.service.ts`: decides control frames, and user messages when
  * the options decide them, replays `initialize` and stateful post-init control lines onto a replacement sink, and
  * routes both swap and post-swap write failures through `onFailed` so `seatd-pipe` never deadlocks. A line told to
- * wait is put back in line once its wait ends, and the lines after it go on meanwhile.
+ * wait is put back in line once its wait ends, and the lines after it go on meanwhile; a line after it may answer it
+ * first, and it is then never written.
  */
 
 const decoder = new TextDecoder();
 
-type SwapDecision = Exclude<ControlDecision, "pass" | "consume" | { readonly later: Promise<unknown> }>;
+type SwapDecision = Exclude<
+  ControlDecision,
+  "pass" | "consume" | { readonly later: Promise<unknown> } | { answersHeld(held: string): boolean }
+>;
 
 interface RelayControlHost extends ReplayStore, RelayControlActions {
   sink: RelaySink;
@@ -79,6 +83,15 @@ function unwrapSwap(swapped: Exclude<SwapResult, undefined>): {
   return { sink: swapped, isRolledBack: false };
 }
 
+/** Sends a swap's line on to the replacement, held to be decided again once its answer comes, when one is awaited. */
+async function sendSwapLine(host: RelayControlHost, decision: SwapDecision, line: Uint8Array): Promise<void> {
+  await host.send(line);
+  const answered = decision.untilAnswered?.();
+  if (answered !== undefined) {
+    host.holdUntil(line, answered);
+  }
+}
+
 async function runSwapDecision(
   host: RelayControlHost,
   options: RelayOptions,
@@ -113,7 +126,7 @@ async function runSwapDecision(
     host.sink = sink;
     await sendEach(host, collectReplayLines(host, options), 0);
     if (!(host.isClosed() || isRolledBack) && decision.shouldSendLine !== false) {
-      await host.send(line);
+      await sendSwapLine(host, decision, line);
     }
   } catch (error) {
     host.close();
@@ -140,6 +153,11 @@ async function completeControlLine(host: RelayControlHost, line: Uint8Array, tex
   }
   const decision = decideHeldLine(host, options, held);
   if (decision === "pass") {
+    await passHeldLine(host, line, held);
+    return;
+  }
+  if (decision !== "consume" && "answersHeld" in decision) {
+    host.withdrawHeld((heldText: string): boolean => decision.answersHeld(heldText));
     await passHeldLine(host, line, held);
     return;
   }
@@ -200,6 +218,8 @@ interface RelayControlActions {
   sendCaller(bytes: Uint8Array, marker?: Uint8Array): Promise<void>;
   putWaiting(): Promise<void>;
   holdUntil(line: Uint8Array, wait: Promise<unknown>): void;
+  /** Takes out of the hold each held line `answers` says it answered, in the order they came. */
+  withdrawHeld(answers: (line: string) => boolean): void;
 }
 
 function controlHostOf(state: RelayControlState, actions: RelayControlActions): RelayControlHost {

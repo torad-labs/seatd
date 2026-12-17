@@ -2,6 +2,7 @@ import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { RawInitialGrid } from "@seatd/protocol/spawn-options";
 import { launchRefusalOf } from "@seatd/protocol/wire-refusals";
 import { type GridSize, parseGridSize } from "#kernel/grid-size.ts";
+import type { InputRefusal } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { newSeatNameRefusalReason, type SeatName } from "#kernel/seat-name.ts";
 import type { SpawnFailure } from "./seat.service.ts";
@@ -42,6 +43,44 @@ function writeEncodingFailure(): WireFailure {
 }
 
 /**
+ * A write the seat's terminal did not take. The seat is live and, but for `holderLost`, none of the bytes were sent,
+ * so the caller may send them again once the reason has passed: it is a refusal, never an acknowledgement. After
+ * `holderLost` some may have arrived, and the caller reads the seat before sending anything again.
+ */
+function inputRefusedFailure(seat: SeatName, reason: InputRefusal): WireFailure {
+  switch (reason) {
+    case "holderUnreachable":
+      return {
+        code: "BACKEND_DENIED",
+        reason: `input to ${seat} was not sent: the terminal holder is unreachable`,
+      };
+    case "holderBacklogged":
+      return {
+        code: "BACKEND_DENIED",
+        reason: `input to ${seat} was not sent: the terminal holder is not reading its queue`,
+      };
+    case "holderDetached":
+      return {
+        code: "BACKEND_DENIED",
+        reason: `input to ${seat} was not sent: the connection to the terminal holder is ending`,
+      };
+    case "holderLost":
+      return {
+        code: "BACKEND_DENIED",
+        reason: `input to ${seat} may or may not have been sent: the connection to the terminal holder failed while sending it`,
+      };
+    case "terminalClosed":
+      return { code: "BACKEND_DENIED", reason: `input to ${seat} was not sent: its terminal is closed` };
+    case "tooLarge":
+      return { code: "MALFORMED", reason: `input to ${seat} was not sent: it is more than one frame holds` };
+    default: {
+      const unreachable: never = reason;
+      throw new Error(`unreachable input refusal ${String(unreachable)}`);
+    }
+  }
+}
+
+/**
  * The grid a spawn or respawn asks its PTY and screen to be born at, checked by the one grid validator before
  * anything is admitted. Undefined when neither cols nor rows was sent; one without the other is refused.
  */
@@ -68,6 +107,7 @@ function initialGridOf(raw: RawInitialGrid | undefined): Result<GridSize | undef
 
 export {
   initialGridOf,
+  inputRefusedFailure,
   pipeSeatFailure,
   spawnFailureOf,
   unknownSignalFailure,

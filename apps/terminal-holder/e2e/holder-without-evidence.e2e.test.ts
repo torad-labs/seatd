@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { encodeHello, encodeObserveWait, encodeSpawn } from "@seatd/holder-protocol/holder-encoders";
 import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
-import { EXACT_STOP_CAPABILITY, HOLDER_CAPABILITIES } from "@seatd/holder-protocol/holder-protocol";
+import {
+  EXACT_STOP_CAPABILITY,
+  HOLDER_CAPABILITIES,
+  OUTPUT_GAP_CAPABILITY,
+} from "@seatd/holder-protocol/holder-protocol";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { SEATED_PLATFORMS } from "@seatd/host/host-platform";
 import { connect, freshHome, startHolder } from "./_holder-controller.ts";
@@ -31,7 +35,7 @@ testsOn(SEATED_PLATFORMS, () => {
         if (welcome.kind !== "welcome") {
           throw new Error("No welcome");
         }
-        expect(welcome.capabilities).toEqual([EXACT_STOP_CAPABILITY]);
+        expect(welcome.capabilities).toEqual([EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY]);
         controller.send(
           encodeSpawn({
             request: 1,

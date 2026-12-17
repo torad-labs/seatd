@@ -99,9 +99,12 @@ export function declaredHarnessesOf(harnesses: HarnessCatalog): HarnessRules {
   };
 }
 
-/** Status's process section: the seats service's own row for the seat, tombstones included. */
-export function createStatusProcessBridge(seats: Pick<SeatService, "summary">): StatusProcessPort {
+/** Status's process section: the seats service's own row for the seat, tombstones included, and its run's pressure. */
+export function createStatusProcessBridge(
+  seats: Pick<SeatService, "summary" | "pressure">,
+): StatusProcessPort {
   return {
+    pressure: (seat: SeatName): ReturnType<StatusProcessPort["pressure"]> => seats.pressure(seat),
     describe: (seat: SeatName): ReturnType<StatusProcessPort["describe"]> => {
       const row = seats.summary(seat);
       if (row === undefined) {
@@ -113,7 +116,7 @@ export function createStatusProcessBridge(seats: Pick<SeatService, "summary">): 
   };
 }
 
-/** Status's screen section: the frame's hash, and the last line with anything on it. */
+/** Status's screen section: the frame's hash, the last line with anything on it, and whether output is missing. */
 export function createStatusScreenBridge(screens: ScreenService): StatusScreenPort {
   return {
     readHash: (seat: SeatName): ReturnType<StatusScreenPort["readHash"]> => {
@@ -130,6 +133,7 @@ export function createStatusScreenBridge(screens: ScreenService): StatusScreenPo
       }
       return contentRows(frame.value.frame).at(-1)?.trim();
     },
+    isIncomplete: (seat: SeatName): boolean => screens.isIncomplete(seat),
   };
 }
 
@@ -191,8 +195,8 @@ export function createStatusEpisodesBridge(episodes: EpisodeRepository): StatusE
   return {
     openFor: (seat: SeatName): ReturnType<StatusEpisodesPort["openFor"]> => {
       const open = episodes
-        .listOpen()
-        .filter((episode) => episode.seat === seat && episode.label !== undefined)
+        .openOf(seat)
+        .filter((episode) => episode.label !== undefined)
         .at(-1);
       if (open === undefined) {
         return undefined;
@@ -249,7 +253,7 @@ export function createStatusTranscriptBridge(transcripts: TranscriptReads): Stat
  */
 export function createSeatProcessReader(deps: {
   readonly seats: Pick<SeatService, "summary">;
-  readonly episodes: EpisodeRepository;
+  readonly episodes: Pick<EpisodeRepository, "openOf">;
   /** How the kernel dates a seat's leader; without it a process is dated by its episode. */
   readonly leaderStart?: LeaderStart | undefined;
 }): (seat: SeatName) => SeatProcess | undefined {
@@ -261,14 +265,21 @@ export function createSeatProcessReader(deps: {
     if (row === undefined || row.hasExited || pid === undefined) {
       return undefined;
     }
+    // Only this seat's open episodes: the seat table asks this of every seat, from one read of the store
+    // (seat-table-reads.ts).
     const opened = episodes
-      .listOpen()
-      .filter((open) => open.seat === seat && episodes.get(open.id)?.pid === pid)
+      .openOf(seat)
+      .filter((open) => open.pid === pid)
       .at(-1);
     if (opened === undefined) {
       return undefined;
     }
-    const scope = episodes.get(opened.id)?.scope;
-    return dated(seat, { pid, startedAtMs: opened.startedAt, scope, episode: String(opened.id) });
+    return dated(seat, {
+      pid,
+      startedAtMs: opened.startedAt,
+      leaderStart: row.leaderStart,
+      scope: opened.scope,
+      episode: String(opened.id),
+    });
   };
 }

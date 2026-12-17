@@ -1,8 +1,10 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
-import { type ActiveTaskSummary, backgroundTasksChangedFrame } from "./acp-control-frames.policy.ts";
+import { backgroundTasksChangedFrame } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "./acp-frames.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
+import type { ActiveTaskSummary } from "./acp-task.types.ts";
+import { createLifecycleLedger } from "./acp-task-lifecycle.service.ts";
 import { transcriptLineOf } from "./acp-transcript.policy.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
 
@@ -21,8 +23,12 @@ const ZERO_USAGE: JsonRecord = wireObject([
   ["output_tokens", 0],
 ]);
 
+/**
+ * Lists the rows still running. The rows of commands that outlived an earlier connection are listed with this
+ * connection's own (`acp-carried-launches.service.ts`): a list without them would tell Desktop they had ended.
+ */
 function emitBackgroundTasksSnapshot(state: DrawerState): void {
-  const tasks: ActiveTaskSummary[] = [];
+  const tasks: ActiveTaskSummary[] = [...(state.deps.carriedRows?.() ?? [])];
   for (const task of state.trackedTasks.values()) {
     if (task.taskType === "local_agent" || task.isBackgrounded) {
       tasks.push({ taskId: task.rowId, taskType: task.taskType, description: task.description });
@@ -258,6 +264,7 @@ function createDrawerState(
     deps,
     frameContext: { sessionId: deps.owner.sessionId, uuid: () => deps.uuid() },
     trackedTasks: new Map(),
+    lifecycle: createLifecycleLedger(deps.generation),
     subagentWatchers: new Map(),
     subagentTaskByConversationId: new Map(),
     authoritativeSubagentTasks: new Set(),

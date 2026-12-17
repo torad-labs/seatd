@@ -37,7 +37,7 @@ interface WakeOptions {
 }
 
 const SYSTEM_WAIT_CLOCK: WaitClock = {
-  now: (): number => Date.now(),
+  now: (): number => performance.now(),
   sleep: (ms: number): { readonly done: Promise<void>; cancel(): void } => {
     const timer = startRealTimer(ms);
     return { done: timer.expired, cancel: timer.stop };

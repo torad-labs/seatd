@@ -1,3 +1,4 @@
+import type { HelloMismatch } from "@seatd/client/client-failure";
 import { socketPathIn } from "@seatd/client/fleet-connection";
 import { chooseTokenSource, describeTokenSource } from "@seatd/client/fleet-root";
 import { fileErrorCause, isMissingFile, placeRoot } from "@seatd/client/root-finder";
@@ -6,18 +7,29 @@ import { err, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE, type RootRefusal } from "@seatd/protocol/root-folder";
 import { describeVariableConflict } from "@seatd/protocol/variable-names";
 import type { Environment } from "../cli/cli-environment.types.ts";
+import { CLI_BUILD } from "../cli/cli-version.ts";
 import { type DoctorCheck, type DoctorStatus, missingCapabilities } from "../cli/doctor.policy.ts";
-import { withRemediation } from "../cli/doctor-remediation.policy.ts";
+import { buildCheck, type HeardBuilds } from "../cli/doctor-build.policy.ts";
+import {
+  type InstalledServices,
+  notSeatdHello,
+  otherVersionHello,
+  restartDaemonCommand,
+  withRemediation,
+} from "../cli/doctor-remediation.policy.ts";
 import { failureOf, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
-import { holderAnswers, userBus } from "./diagnostics-host.adapter.ts";
+import { daemonBuildsOf } from "./daemon-builds.service.ts";
+import { holderAnswers, installedServices, userBus } from "./diagnostics-host.adapter.ts";
+import { agentCheckLines } from "./doctor-agents.adapter.ts";
 import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
 
 /*
  * `seatd doctor`'s checks, in order: socket, token, hello, capabilities and profiles, then the terminal holder and the
- * user's systemd, which a seat needs to start. A check that needs an earlier one that failed is skipped, and each
- * check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
+ * user's systemd, which a seat needs to start, then what the `seatd-pipe` installed beside `seatd` knows of its agent
+ * checks. Whether the daemon is this seatd's build comes before the agent lines. A check that needs an earlier one that failed is skipped, and
+ * each check that failed or warned carries what a new user does about it (doctor-remediation.policy.ts).
  */
 
 /** The terminal holder's socket in the root (20-terminal-holder.md section 4). */
@@ -100,24 +112,39 @@ function capabilitiesCheck(advertised: readonly string[]): DoctorCheck {
   return check("capabilities", "fail", `missing ${missing.join(", ")}`);
 }
 
-/** The handshake, the capabilities it advertised, and the daemon's verdict on its profiles when it gives one. */
+/**
+ * The handshake, the capabilities it advertised, the daemon's verdict on its profiles when it gives one, and the builds
+ * its hello named, undefined where there was no hello.
+ */
 interface Handshake {
   readonly checks: readonly DoctorCheck[];
   readonly profiles: DoctorCheck | undefined;
   readonly isAnswered: boolean;
+  readonly builds: HeardBuilds | undefined;
 }
 
 async function handshakeChecks(input: { readonly root: string; readonly token: string }): Promise<Handshake> {
-  const connected = await createSeatdClient({ socketPath: socketPathIn(input.root), token: input.token });
+  const socketPath = socketPathIn(input.root);
+  const connected = await createSeatdClient({ socketPath, token: input.token });
   if (!connected.ok) {
     const failure = failureOf(connected.error);
+    let hello = check("hello", "fail", `${failure.error}: ${failure.reason}`);
+    let mismatch: HelloMismatch | undefined;
+    if (connected.error.kind === "protocol") {
+      // It answered, so something listens there; the client says how its hello differs from seatd's.
+      mismatch = connected.error.hello;
+    }
+    if (mismatch?.kind === "notSeatd") {
+      hello = notSeatdHello({ root: input.root, socketPath, reason: failure.reason });
+    }
+    if (mismatch?.kind === "otherVersion") {
+      hello = otherVersionHello({ protocolVersion: mismatch.protocolVersion, reason: failure.reason });
+    }
     return {
-      checks: [
-        check("hello", "fail", `${failure.error}: ${failure.reason}`),
-        check("capabilities", "skipped", "needs the hello"),
-      ],
+      checks: [hello, check("capabilities", "skipped", "needs the hello")],
       profiles: undefined,
       isAnswered: false,
+      builds: undefined,
     };
   }
   const client = connected.value;
@@ -129,6 +156,7 @@ async function handshakeChecks(input: { readonly root: string; readonly token: s
       ],
       profiles: await daemonProfilesCheck(client),
       isAnswered: true,
+      builds: await daemonBuildsOf(client),
     };
   } finally {
     client.close();
@@ -188,6 +216,23 @@ function blockerOf(socket: DoctorCheck): "token" | "socket" {
   return "socket";
 }
 
+/**
+ * Which services are installed, asked only when the socket or the holder is not ok: those are the checks whose next
+ * step is a command that starts a service, and a healthy host is not asked.
+ */
+function installedFor(
+  env: Environment,
+  checks: readonly DoctorCheck[],
+): Promise<InstalledServices | undefined> {
+  const needsStart = checks.some(
+    (entry) => (entry.name === "socket" || entry.name === "holder") && entry.status !== "ok",
+  );
+  if (!needsStart) {
+    return Promise.resolve(undefined);
+  }
+  return installedServices(env);
+}
+
 /** Every check in order, each that failed or warned with what to do about it on this host. */
 export async function runChecks(input: {
   readonly env: Environment;
@@ -204,6 +249,7 @@ export async function runChecks(input: {
     ],
     profiles: undefined,
     isAnswered: false,
+    builds: undefined,
   };
   if (root.ok && socket.status === "ok" && reading.token !== undefined) {
     handshake = await handshakeChecks({ root: root.value, token: reading.token });
@@ -212,5 +258,10 @@ export async function runChecks(input: {
   checks.push(handshake.profiles ?? (await offlineProfilesCheck(root, input.env)));
   checks.push(await holderCheck(root, handshake.isAnswered), await systemdCheck(input.env));
   const platform = hostPlatform();
-  return checks.map((entry) => withRemediation(entry, platform));
+  checks.push(
+    buildCheck({ own: CLI_BUILD, builds: handshake.builds, restart: restartDaemonCommand(platform) }),
+  );
+  checks.push(...(await agentCheckLines(input.env, root)));
+  const installed = await installedFor(input.env, checks);
+  return checks.map((entry) => withRemediation(entry, platform, { installed }));
 }

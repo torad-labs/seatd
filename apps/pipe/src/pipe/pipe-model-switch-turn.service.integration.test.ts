@@ -3,7 +3,14 @@ import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { inScene, PROGRAM, SCOPE, until } from "./_pipe-scene.ts";
-import { cliArgv, desktopInputOf, replayedLinesMatch, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
+import {
+  acceptSwitch,
+  cliArgv,
+  desktopInputOf,
+  replayedLinesMatch,
+  switchPlan,
+  wireHost,
+} from "./_pipe-switch-scene.ts";
 import {
   BRIEF,
   DESKTOP_SESSION,
@@ -22,7 +29,8 @@ import { runPipe } from "./pipe-run.service.ts";
  * driven through the whole launcher: Desktop sees the stopped program's lines, one `result` that ends the turn, and
  * then the replacement's own output, and its next message reaches the replacement. What the stopped program left open
  * is closed: Desktop's requests it never answered are answered, and its own requests to Desktop are withdrawn. A line
- * seatd puts in while the swap runs reaches the replacement, or is said unwritten when no replacement takes over.
+ * seatd puts in before the replacement answers the switch is handed back, and reaches the replacement once it has; it
+ * is said unwritten when no replacement takes over. A second switch waits for the replacement's answer to the first.
  */
 
 const NEXT = '{"type":"user","message":{"role":"user","content":"And then?"}}';
@@ -66,7 +74,8 @@ test("a switch while a turn runs ends that turn once, between the stopped progra
     await until(() => host.started.length === 2, "the translator started");
     const [, translator] = host.started;
     translator?.say(NEW_INIT);
-    await until(() => desktop.seen().includes(NEW_INIT), "the translator's own output");
+    await acceptSwitch(translator, "r1");
+    await until(() => desktop.seen().includes(answer("r1")), "the translator's answer to the switch");
     host.send(`${NEXT}\n`);
     await until(() => translator?.read?.join("").endsWith(`${NEXT}\n`) === true, "the next message");
 
@@ -74,9 +83,9 @@ test("a switch while a turn runs ends that turn once, between the stopped progra
     expect(seen.slice(0, TURN_LINES.length)).toEqual([...TURN_LINES]);
     const [ended, idle, ...after] = seen.slice(TURN_LINES.length);
     expect(summaryOf(ended)).toBe(`result error_during_execution ${SESSION_ID}`);
-    expect(ended).toContain("The model was changed while this turn was running");
+    expect(ended).toContain("This turn was stopped to switch models.");
     expect(summaryOf(idle)).toBe(`system session_state_changed idle ${SESSION_ID}`);
-    expect(after).toEqual([NEW_INIT]);
+    expect(after).toEqual([NEW_INIT, answer("r1")]);
     expect(replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, NEXT])).toBe(true);
     expect(first?.read?.join("")).not.toContain(NEXT);
 
@@ -124,14 +133,15 @@ test("what the stopped program left open is closed: Desktop's asks answered, its
       `result error_during_execution ${SESSION_ID}`,
       `system session_state_changed idle ${SESSION_ID}`,
     ]);
-    expect(closed[1]).toContain("The model was changed before the program answered");
+    expect(closed[1]).toContain("The session was switching models before the program answered");
 
+    await acceptSwitch(translator, "r1");
     translator?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
 });
 
-test("a line seatd puts in while the swap runs reaches the replacement, and seatd hears it was written", async () => {
+test("a line seatd puts in before the replacement answers the switch is handed back, then reaches the replacement", async () => {
   await inScene(
     { pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS), pipeInput: [] },
     async ({ daemon, host, deps }) => {
@@ -167,11 +177,22 @@ test("a line seatd puts in while the swap runs reaches the replacement, and seat
       host.releaseLooks();
 
       await until(
+        () => daemon.sent("pipeInput").some((args) => args.unwritten === SEATD_LINE_ID),
+        "seatd heard the line waits for the switch's answer",
+      );
+      await acceptSwitch(translator, "r1");
+      daemon.offer({ ok: true, result: { id: SEATD_LINE_ID, line: SEATD_LINE } });
+      await until(
         () => replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, SEATD_LINE]),
         "seatd's line reached the translator",
       );
-      await until(() => daemon.sent("pipeInput").length === 2, "the ask that says the line was written");
-      expect(daemon.sent("pipeInput").at(-1)).toMatchObject({ written: SEATD_LINE_ID });
+      await until(
+        () => daemon.sent("pipeInput").some((args) => args.written === SEATD_LINE_ID),
+        "the ask that says the line was written",
+      );
+      expect(daemon.sent("pipeInput").find((args) => args.unwritten === SEATD_LINE_ID)).toMatchObject({
+        unwrittenReason: expect.stringContaining("has not answered the switch"),
+      });
       expect(first?.read?.join("")).not.toContain(SEATD_LINE);
 
       translator?.end({ code: 0, signal: undefined });
@@ -223,7 +244,7 @@ test("a line seatd puts in while a swap runs is said unwritten when the replacem
   );
 });
 
-test("a set_model the replacement has not answered when it is swapped again is answered for it", async () => {
+test("a second switch waits for the replacement to answer the first, and Desktop hears that answer once", async () => {
   const setPlain =
     '{"type":"control_request","request_id":"r2","request":{"subtype":"set_model","model":"claude-fable-5-2"}}';
   await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
@@ -239,10 +260,19 @@ test("a set_model the replacement has not answered when it is swapped again is a
     await until(() => desktop.seen().includes(NEW_INIT), "the translator's own output");
 
     host.send(`${setPlain}\n`);
+    await Bun.sleep(PAUSE_FOR_LINE_MS);
+    const isStartedBeforeAnswer = host.started.length === THIRD_LAUNCH;
+    await acceptSwitch(host.started[1], "r1");
     await answerDrain(host.started[1]);
     await until(() => host.started.length === THIRD_LAUNCH, "plain Claude started again");
-    await until(() => desktop.seen().length === THIRD_LAUNCH, "what the translator left open");
-    expect(desktop.seen().map(summaryOf).at(-1)).toBe("control_response error r1");
+    expect(isStartedBeforeAnswer).toBe(false);
+    expect(
+      desktop
+        .seen()
+        .filter((line) => line.includes('"r1"'))
+        .map(summaryOf),
+    ).toEqual(["control_response success r1"]);
+    await acceptSwitch(host.started[2], "r2");
     host.started[2]?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });

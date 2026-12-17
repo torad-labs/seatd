@@ -6,6 +6,7 @@ import { ADMIT_DEADLINE_MS } from "./pipe-admit.service.ts";
 import { EXIT_REPORT_MS } from "./pipe-registration.service.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { SCOPE_POLL_MS } from "./pipe-scope.service.ts";
+import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /*
  * Test processes start in the caller's containment and move, become unreadable or exit on cue. The host reports
@@ -76,7 +77,7 @@ interface Host {
 function membershipIn(
   units: ReadonlyMap<number, string | undefined>,
   asked: { readonly scope: string; readonly pid: number },
-): Membership {
+): Exclude<Membership, "entering"> {
   if (!units.has(asked.pid)) {
     return "outside";
   }
@@ -267,6 +268,7 @@ function hostDeps(env: Readonly<Record<string, string>>): {
     connect: connectToStandIn,
     start: table.start,
     callerInput: table.callerInput,
+    timer: SYSTEM_TIMER,
     resolve: (command: string) => command,
     nameFor: () => Promise.reject(new Error("the tests name their seat")),
     self: () => ({ path: "/test/bin/bun", leadingArgs: ["/test/seatd-pipe.ts"] }),

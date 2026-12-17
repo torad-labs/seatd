@@ -6,8 +6,10 @@ import {
   type TraceEvent,
   withdrawnOf,
 } from "./_acp-model-trace.ts";
+import { startFailureCounter } from "./_acp-session-config-opens.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
+import { createStopLedger, type StopLedger } from "./_acp-session-stop-checks.ts";
 import { textViolations } from "./_acp-session-text-checks.ts";
 
 /*
@@ -17,7 +19,12 @@ import { textViolations } from "./_acp-session-text-checks.ts";
  *   `cancelled: true`) or was told by an error result that it could not run, and a withdrawn one never does;
  * - messages first reach `agy` in the order Desktop sent them, and every prompt carries a message Desktop sent;
  * - Desktop is told a message could not run, by an error result of its own outside a turn, only when `agy` could not
- *   be started since the message was sent;
+ *   be started since the message was sent. An `agy` that refused the model it was opened with did not start: the open
+ *   fails on it (`applyInitialConfig`), as it would on a missing binary, and neither did one that exited before
+ *   answering its open;
+ * - a Stop while no Desktop turn is open reaches the messages `agy` has not been given: each may be answered, once,
+ *   as stopped, and must be when nothing of `agy`'s runs, and is then never given to `agy`; a Stop while one is open
+ *   ends it, its message not given again and its result saying stopped (`_acp-session-stop-checks.ts`);
  * - a turn's result comes only once `agy` has answered every prompt of the turn: a person is not shown a finished
  *   turn while `agy` still holds one of its messages. Production has one exception, a turn ended at `agy`'s reply
  *   while background work holds its prompt (`endTurnAtReply`); it needs `agy`'s transcript, which the model does not
@@ -51,16 +58,24 @@ interface FlowState {
   /** How many times `agy` had failed to start when each message was sent. */
   readonly failuresAtSend: Map<string, number>;
   startFailures: number;
+  /** Counts the times `agy` could not be started, as Desktop sees it (`startFailureCounter`). */
+  countStartFailures(event: TraceEvent): number;
   readonly turns: Turn[];
   readonly turnOfPrompt: Map<number, Turn>;
   /** Prompts `agy` was lost holding after their turn's work had reached Desktop. */
   readonly lostAfterWork: Set<number>;
   open: Turn | undefined;
+  readonly stops: StopLedger;
   readonly found: Violation[];
 }
 
 function isAccounted(state: FlowState, message: string): boolean {
-  return state.prompts.has(message) || state.withdrawn.has(message) || state.reported.has(message);
+  return (
+    state.prompts.has(message) ||
+    state.withdrawn.has(message) ||
+    state.reported.has(message) ||
+    state.stops.stopped.has(message)
+  );
 }
 
 function checkFirstDelivery(state: FlowState, message: string): void {
@@ -114,6 +129,7 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
       about: message,
     });
   }
+  state.found.push(...state.stops.promptViolations(message));
   const earlier = state.prompts.get(message) ?? [];
   const last = earlier.at(-1);
   if (last === undefined) {
@@ -165,9 +181,9 @@ function onReported(state: FlowState, uuid: string): void {
 
 function onResult(
   state: FlowState,
-  result: { readonly uuid: string | null; readonly isError: boolean },
+  result: { readonly uuid: string | null; readonly isError: boolean; readonly isStopped: boolean },
 ): void {
-  const { uuid, isError } = result;
+  const { uuid, isError, isStopped } = result;
   if (uuid === null) {
     return;
   }
@@ -177,6 +193,10 @@ function onResult(
     const endings = new Map(open.prompts.map(({ prompt }) => [prompt, state.endings.get(prompt)]));
     open.closed = { isError, endings };
     state.open = undefined;
+    return;
+  }
+  const isTold = state.withdrawn.has(uuid) || state.reported.has(uuid) || state.stops.stopped.has(uuid);
+  if (open === undefined && state.stops.isStoppedAnswer({ uuid, isStopped }, isTold)) {
     return;
   }
   if (open === undefined && isError && state.sent.includes(uuid) && isResendable(state, uuid)) {
@@ -195,11 +215,16 @@ function onResult(
 }
 
 function onEvent(state: FlowState, event: TraceEvent): void {
+  state.startFailures = state.countStartFailures(event);
+  state.stops.note(event, {
+    opener: state.open?.opener,
+    unsent: (): readonly string[] => state.sent.filter((sent) => !isAccounted(state, sent)),
+    givenBack: (): readonly string[] =>
+      state.sent.filter((sent) => state.prompts.has(sent) && isResendable(state, sent)),
+  });
   if (event.kind === "user") {
     state.sent.push(event.uuid);
     state.failuresAtSend.set(event.uuid, state.startFailures);
-  } else if (event.kind === "start_failed") {
-    state.startFailures += 1;
   } else if (event.kind === "prompt") {
     onPrompt(state, event);
   } else if (event.kind === "prompt_end") {
@@ -223,7 +248,7 @@ function onEvent(state: FlowState, event: TraceEvent): void {
 }
 
 function endViolations(state: FlowState): readonly Violation[] {
-  const told = new Set([...state.withdrawn, ...state.reported]);
+  const told = new Set([...state.withdrawn, ...state.reported, ...state.stops.stopped]);
   const found: Violation[] = [...outcomeViolations({ turns: state.turns, told })];
   if (state.open !== undefined) {
     found.push({
@@ -232,7 +257,9 @@ function endViolations(state: FlowState): readonly Violation[] {
       about: state.open.opener,
     });
   }
-  for (const message of state.sent.filter((sent) => !isAccounted(state, sent))) {
+  found.push(...state.stops.endViolations((message) => isAccounted(state, message)));
+  const unsettled = state.sent.filter((sent) => !(isAccounted(state, sent) || state.stops.owed.has(sent)));
+  for (const message of unsettled) {
     found.push({
       invariant: "every Desktop message reaches agy, unless Desktop withdrew it",
       subject: "a message that never reached agy",
@@ -251,16 +278,18 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     reported: new Set(),
     failuresAtSend: new Map(),
     startFailures: 0,
+    countStartFailures: startFailureCounter(),
     turns: [],
     turnOfPrompt: new Map(),
     lostAfterWork: new Set(),
     open: undefined,
+    stops: createStopLedger(),
     found: [],
   };
   for (const event of trace) {
     onEvent(state, event);
   }
-  const found = [...state.found, ...textViolations(trace)];
+  const found = [...state.found, ...state.stops.found, ...textViolations(trace)];
   if (options.isEnd) {
     found.push(...endViolations(state));
   }

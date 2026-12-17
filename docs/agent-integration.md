@@ -215,12 +215,16 @@ Never log the token.
 | Inspection | `list()`, `alive(seat)`, `status(seat)`, `whoami()`, `seatUsage(seats?)`, `activityHistory(request?)`, `sessionInspect`, `sessionBind`, `sessionClear` |
 | Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `resolveSession(ref)`, `inboxStatus(seat, id)` |
 | A run's end | `done({ result, workId? })` from a seat's own token, `result({ seat, episode? })` (both need `seat-done`) |
-| Groups & names | `groupSet(group, caps)`, `groupStatus(group)`, `seatRename(seat, to)` |
+| A seat slot | `call("waitCapacity", { args: { timeoutMs }, read: CAPACITY_WAIT_VERB.readResult })` (needs `capacity-wait`) |
+| Groups & names | `groupSet(group, caps)`, `groupStatus(group)`, `seatRename(seat, to)` (a running pipe seat too, with `pipe-seat-rename`) |
 | Workspaces | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete` |
 | Attach tokens | `mintAttachToken(seat)`, `identify(token)` |
 | Anything else | `call(verb, { args, read })` — e.g. `capture`, `readStyledScreen`, `seatInfo`, `seatProcessCheck` |
 
-`events()` has a single consumer and ends when the socket closes. For blocking verbs such as `waitFor`, use the free
+`events()` has a single consumer and ends when the socket closes. Drain it while subscribed. If more than
+8,192 events or an estimated 16 MiB would accumulate, the Bun client closes that connection rather than
+skipping events. Check `client.failure` after the stream ends. After overload, reconnect and read current
+state before continuing. For blocking verbs such as `waitFor`, use the free
 function `callWaiting({ socketPath, token, handshakeTimeoutMs? }, { verb, args?, timeoutMs, read, signal?, replySlackMs? })`.
 It uses a dedicated connection and adds `timeoutMs` to the wire arguments. For `waitFor`, pass `args: { channel }` and
 `read: readWaitForResult` from `@seatd/protocol/verb-channels`.
@@ -283,6 +287,21 @@ The reply:
 {"ok":true,"result":{"authenticated":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc","..."],"writeEnc":["latin1","base64"]}}
 ```
 
+**Which build answers.** The hello names no build, so every existing client reads the same four fields it always
+has. A daemon that lists `builds` answers the verb `builds` (no arguments) with its own build and its terminal
+holder's:
+
+```json
+{"ok":true,"result":{"daemon":{"kind":"built","version":"0.2.0","commit":"a054e54571989009bc321090412d06fc4fc51b22","dirty":false,"bun":"1.4.5","id":"3f9c2a1b04de"},"holder":null}}
+```
+
+A build names its release version, the whole commit it was compiled from (`null` without git; programs show its first
+seven characters), whether the tree had changes
+beyond that commit, the Bun it runs on, and an id every program of that one build shares; a daemon run from source
+answers `{"kind":"source","bun":"…"}`. `holder` is `null` for a holder older than build identities and absent while the
+daemon has no holder. `seatd version` and `seatd doctor` ask it, since an install replaces files, not the programs
+already running.
+
 ### Requests, replies and events
 
 ```json
@@ -307,6 +326,11 @@ attach output frame carries `data`, a JSON string containing decoded terminal ou
 TypeScript client calls it `chunk`). An attach exit carries `exitCode` and `signal`.
 
 `write` takes `{"seat","bytes"}` as UTF-8 text, or `"enc":"latin1"` / `"enc":"base64"` for raw bytes.
+Success acknowledges admission, not that the application read the bytes. An unavailable or backlogged
+holder can refuse input with `BACKEND_DENIED` before it is sent. If the connection fails during a write,
+the same error code can carry a warning that delivery is uncertain. A lost reply also does not prove
+refusal. Inspect the seat before deciding whether to send input again. Keys admitted behind an active
+submit wait their turn; if delivery later fails the daemon logs it and does not replay the keys.
 
 Error codes: `MALFORMED`, `PRINCIPAL_DENIED`, `UNKNOWN_SEAT`, `SPAWN_FAILED`, `BACKEND_DENIED`, `DECLARATION_EXISTS`.
 Treat unknown codes as a generic refusal and always keep the `reason`.
@@ -333,11 +357,12 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 |---|---|
 | Launch & lifecycle | `spawn`, `respawn`, `declare`, `undeclare`, `start`, `stop`, `resume`, `restart`, `recover`, `kill`, `quiesce`, `bypassOnFirstLaunch` |
 | Terminal & streams | `write`, `submit`, `submitDraft`, `readScreen`, `readStyledScreen`, `resize`, `signal`, `attach`, `subscribe`, `capture`, `watch`, `watchResize`, `logOutput` |
-| Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck` |
+| Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck`, `builds` |
 | Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
 | A run's end | [`done`](#a-seats-own-done), [`result`](cli-reference.md#result) (requires `seat-done`) |
+| A seat slot | [`waitCapacity`](cli-reference.md#wait) (requires `capacity-wait`) |
 | Fleet management | [`fleet`](cli-reference.md#fleet), `fleetMeter` (registered launchers only; requires `fleet-v1`) |
 | Isolated environments | [`attemptLeases`](cli-reference.md#attempt-leases) (local host only; requires `attempt-leases-v1`) |
 | Local host extension | [`taskSignals`](cli-reference.md#task-signals) (requires `task-signals-v1`) |
@@ -452,7 +477,7 @@ typed but unconfirmed. A retry of an accepted message by its idempotency key ans
 work, also while the seat is closing, and a key a `workId` message was accepted under answers that message across the
 seat's runs: the sender decides whether to send the work again. A `sendMessage` to a run that has recorded its Done is refused
 `BACKEND_DENIED` `seat-closing`, and a new turn-inbox message to it is refused with `reason` `seat-closing`. Raw
-`write` and attach input are terminal writes and are not refused.
+`write` and attach input are terminal writes and are not refused merely because the seat recorded Done.
 
 `spawn`, `respawn`, `spawnIsolated`, `start`, `resume` and `restart` replies carry `episode`, the run the launch
 began as `seat_<episode>`, when the daemon advertises `seat-done`; the TypeScript client reads it as
@@ -465,6 +490,25 @@ began as `seat_<episode>`, when the daemon advertises `seat-done`; the TypeScrip
 (with `result`, `doneAt`, `workId`), `exited` (with `end`: `reason`, `at`, `exitCode`, `signal`) or `unknown` (with
 `reason`); see the [CLI reference](cli-reference.md#result). The `exit` event and `wait` are unchanged: a Done run's
 exit reads as the stop it is, and `result` is where its Done is read.
+
+### Waiting for a seat slot
+
+A launch at the seat ceiling is refused `BACKEND_DENIED` with a reason that begins `SEAT_CAPACITY_EXHAUSTED:`. Rather
+than retrying on a timer, wait for a slot with `waitCapacity` (capability `capacity-wait`). It names no seat and takes
+only `timeoutMs`, from 0 to `MAX_WAIT_MS` (300000, the default); 0 only looks:
+
+```json
+{"verb":"waitCapacity","args":{"timeoutMs":60000}}
+{"ok":true,"result":{"state":"available","occupied":0,"survivors":0,"maxSeats":1,"survivorsKnown":true,"waited":true,"waiters":0}}
+```
+
+The daemon answers by its own admission test, at once when a spawn would be admitted now, otherwise when a slot
+opens; `state` is `full` when the deadline came first. `waited` says whether the caller was held, and `waiters` how many
+other callers were held as it answered. It is a hint, not a reservation: one opening answers every caller, and the next
+spawn decides. Ask again on `full`, as `seatd wait --capacity` does in rounds; close the connection to stop waiting, and
+the daemon keeps nothing for the caller. A daemon without the capability does not know the verb, so check `hello`
+first. At a quiesce for a restart every held caller is refused `BACKEND_DENIED`, `server is quiesced — not accepting
+new frames`, as any verb after it is; ask the next daemon once it serves. See [Waiting for a seat slot](architecture.md#waiting-for-a-seat-slot) for what releases a caller.
 
 ### Attempt leases
 
@@ -670,6 +714,11 @@ seatd --json inbox pending worker-1
 seatd inbox now worker-1 review-1      # request promotion ahead of the running turn
 seatd inbox stop worker-1              # interrupt the running turn (the seat keeps running)
 ```
+
+On a pipe seat on an `agy` model with no turn running, `inbox stop` also reaches each message the person sent that the
+translator holds and has not given `agy` yet: it gets one result saying it was stopped and does not run. Inbox and peer
+messages still run, and so do messages the launcher holds while a model switch is in progress, which only
+Desktop's Stop reaches.
 
 The inbox socket speaks **one JSON object per line** (LF-terminated; not protocol-1 framing). The entire request,
 including metadata, must fit in 65,536 UTF-8 bytes excluding the LF:

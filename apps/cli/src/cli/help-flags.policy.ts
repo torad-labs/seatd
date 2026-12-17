@@ -2,6 +2,7 @@ import { ATTEMPT_FLAGS, ATTEMPT_VALUES } from "./attempt-leases-help.policy.ts";
 import { COMMAND_SPECS, type CommandName } from "./command-spec.policy.ts";
 import { DONE_FLAG_WORDS } from "./done-help.policy.ts";
 import { FLAG_VALUE_NAMES } from "./help-flag-values.policy.ts";
+import { CAPACITY_FLAG_WORDS, WAIT_OPERAND } from "./wait-help.policy.ts";
 
 /*
  * What each command's own flags and operands mean, in one line each. The set of flags itself comes
@@ -83,6 +84,7 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--check": "only say whether a newer release exists; nothing is downloaded or replaced",
   "--rollback": "put back the build the last upgrade or rollback replaced",
   ...DONE_FLAG_WORDS,
+  ...CAPACITY_FLAG_WORDS,
 };
 /** Flags whose shared words would mislead on one command. */
 const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string>>>> = {
@@ -183,6 +185,7 @@ const EXTRA_OPERANDS: Partial<Record<CommandName, readonly HelpOperand[]>> = {
     { label: "[<seat>]", description: "the seat to log; omit every operand for a JSON request on stdin" },
     { label: "[<path>]", description: "append output to this file; no path stops the logging" },
   ],
+  wait: [WAIT_OPERAND],
   waitFor: [
     { label: "[<channel>]", description: "the channel to wait for; omit it for a JSON request on stdin" },
   ],

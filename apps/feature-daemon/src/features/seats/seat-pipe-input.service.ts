@@ -68,18 +68,11 @@ function notTaken(reason: string): Promise<PipeOffer> {
   return Promise.resolve({ kind: "notTaken", reason });
 }
 
-function refusalOf(
-  lanes: Lanes,
-  seat: SeatName,
-  input: { readonly sentAt: number; readonly token: string; readonly startedAt: number },
-): string | undefined {
-  if (input.startedAt >= input.sentAt) {
-    return "the turn was sent before the seat's session started, so it is not that session's";
-  }
+function refusalOf(lanes: Lanes, seat: SeatName, token: string): string | undefined {
   if (lanes.pending.has(seat)) {
     return "another line for the seat waits for its launcher";
   }
-  return lanes.waiters.livenessRefusal(seat, { token: input.token, goneAfterMs: PIPE_GONE_AFTER_MS });
+  return lanes.waiters.livenessRefusal(seat, { token, goneAfterMs: PIPE_GONE_AFTER_MS });
 }
 
 function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> {
@@ -87,7 +80,13 @@ function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions
   if (running === undefined) {
     return notTaken("the seat runs no process");
   }
-  const refusal = refusalOf(lanes, seat, { sentAt: sent.at, ...running });
+  // The line is its session's by the session it was sent to, never by when: no clock reading decides it.
+  if (sent.session !== running.session) {
+    return notTaken(
+      "the turn was sent to another session of the seat, or while none ran, so it is not this session's",
+    );
+  }
+  const refusal = refusalOf(lanes, seat, running.token);
   if (refusal !== undefined) {
     return notTaken(refusal);
   }
@@ -270,6 +269,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       offerControl(lanes, seat, command),
     target: (seat: SeatName): PipeTarget | undefined =>
       lanes.waiters.targetOf(seat, lanes.deps.runningOf(seat)?.token),
+    sessionOf: (seat: SeatName): SentLineOptions["session"] => lanes.deps.runningOf(seat)?.session,
     takeInput: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> =>
       takeInput(lanes, seat, ask),
     take: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>> =>
@@ -278,6 +278,10 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
     isStarting: (seat: SeatName): boolean => {
       const running = lanes.deps.runningOf(seat);
       return running !== undefined && !lanes.waiters.hasAsked(seat, running.token);
+    },
+    isLauncherPresent: (seat: SeatName): boolean => {
+      const token = lanes.deps.runningOf(seat)?.token;
+      return lanes.waiters.isPresent(seat, { token, slackMs: PIPE_RECONNECT_SLACK_MS });
     },
     hasCapability: (seat: SeatName, capability: PipeControlCapabilityName): boolean => {
       const running = lanes.deps.runningOf(seat);

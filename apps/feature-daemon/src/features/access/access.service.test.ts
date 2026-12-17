@@ -12,6 +12,7 @@ import {
   seat,
   TOKEN_LENGTH,
 } from "./_access-world.ts";
+import { OPEN } from "./_authorization-fixtures.ts";
 
 describe("access service: revoking a seat's credentials", () => {
   test("retires the seat's own token", () => {
@@ -136,14 +137,14 @@ describe("access service: authorization", () => {
   test("answers through the policy", () => {
     const { access } = createFixture();
 
-    expect(
-      access.authorize({ principal: host, verb: "spawn", verbClass: "reserved", target: seat }).kind,
-    ).toBe("allowed");
+    expect(access.authorize({ principal: host, verb: "spawn", access: OPEN, target: seat }).kind).toBe(
+      "allowed",
+    );
     expect(
       access.authorize({
         principal: { kind: "seat", seat },
         verb: "spawn",
-        verbClass: "reserved",
+        access: OPEN,
         target: seat,
       }),
     ).toEqual({ kind: "allowed", reason: `seat:${seat} principal is unrestricted` });
@@ -151,7 +152,7 @@ describe("access service: authorization", () => {
       access.authorize({
         principal: { kind: "attach", seat, mintId: "0000000000000001" },
         verb: "spawn",
-        verbClass: "reserved",
+        access: OPEN,
         target: seat,
       }),
     ).toEqual({

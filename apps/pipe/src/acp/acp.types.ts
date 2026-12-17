@@ -1,3 +1,4 @@
+import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { CheckpointStep } from "./acp-compaction.types.ts";
 import type { DeliveryEdges } from "./acp-delivery.types.ts";
 import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
@@ -7,6 +8,7 @@ import type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest } from "./acp-sd
 import type { AcpSessionEdges, ConnectionLaunches } from "./acp-session-deps.types.ts";
 import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 import type { SubagentWatchPort } from "./acp-subagent.types.ts";
+import type { LaunchBindings } from "./acp-task-lifecycle.types.ts";
 
 /*
  * Shapes for `seatd-pipe --acp` (Claude Desktop stream-json <-> ACP bridge): protocol records, parsed CLI flags,
@@ -92,6 +94,20 @@ interface AcpConnection {
   lastWords(): string;
   /** Stops the commands this connection's `agy` ran, through its own launch witness and no other's. */
   readonly launches?: ConnectionLaunches | undefined;
+  /**
+   * Which `agy` connection this is: its translator's own random name and which of that translator's connections it
+   * is, counted from 1 (`generationOf`, `acp-carried-records.policy.ts`). It is a value, written with the records
+   * of the connection's commands, so it names the same connection to a later translator. A task's row belongs to
+   * one connection, so it tells two rows of one task id apart in the diagnostics.
+   */
+  readonly generation?: string | undefined;
+  /** What this connection's own launch witness recorded of each command its `agy` launched. */
+  readonly bindings?: LaunchBindings | undefined;
+  /**
+   * Ends the agent's process at once, through the handle this connection holds on the process it started: that one
+   * process, never a group, and nothing found by a pid. For a translator whose launcher is gone.
+   */
+  kill?(): void;
   close(): void;
 }
 
@@ -198,7 +214,6 @@ type WakeupTranscriptStep =
   | { readonly kind: "retry_note"; readonly stepIndex?: number | undefined };
 
 interface WakeupWatcher {
-  pause(): void;
   resumeFromEnd(): Promise<void>;
   pollNow?(): Promise<void>;
   stop(): void;
@@ -231,6 +246,11 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly subagentWatch?: SubagentWatchPort | undefined;
   readonly wakeupWatch?: WakeupWatchPort | undefined;
   readonly unsolicitedIdleMs?: number | undefined;
+  /**
+   * The clock a turn's waits run on: the reply's settle wait, the quiet that ends a turn `agy` began over ACP, and the
+   * wait for `agy` to try again. The system's when none is given; tests move a manual one.
+   */
+  readonly turnTimer?: PipeTimer | undefined;
   /** How long (ms) a turn waits for `agy` to try again after it threw an attempt at its reply away. */
   readonly retryWaitMs?: number | undefined;
   /** A second `session/prompt` steers a running one (`agy`); `yieldedIdleMs` is the quiet that means waiting. */

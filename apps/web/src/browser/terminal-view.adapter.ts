@@ -139,11 +139,12 @@ export class TerminalView {
   ): void {
     const mouse = this.#mouse;
     const firstPaint = this.#firstPaint;
-    this.#pendingBytes += chunk.length;
-    if (this.#pendingBytes > MAX_PENDING_CHARACTERS) {
+    // Only a chunk xterm accepts is charged: a refused one never gets a completion callback to refund it.
+    if (this.#pendingBytes + chunk.length > MAX_PENDING_CHARACTERS) {
       this.#options.onOverflow();
       return;
     }
+    this.#pendingBytes += chunk.length;
     if (paint?.viewportPaint === "start" || paint?.viewportPaint === "complete") {
       this.#mouse.beginPaint();
       this.#paintGenerations.push(this.#geometry.paintGeneration);

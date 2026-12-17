@@ -84,7 +84,6 @@ function countingWakeupPort(): { readonly port: WakeupWatchPort; readonly stops:
     stops,
     port: {
       watch: (): WakeupWatcher => ({
-        pause: (): void => undefined,
         resumeFromEnd: (): Promise<void> => Promise.resolve(),
         pollNow: (): Promise<void> => Promise.resolve(),
         stop: (): void => {
@@ -122,6 +121,7 @@ test("detachLive closes an active unsolicited self-turn, writes idle/not-busy, a
     brief: () => undefined,
     mcp: { applied: [], toolsListedAt: () => undefined },
     currentModel: state.currentModel,
+    currentEffort: state.currentEffort,
     permissionMode: state.permissionMode,
     sessionRecord: state.sessionRecord,
     commands: () => [],

@@ -1,4 +1,5 @@
-import { createFakeAgy, type FakeAgy, ROSTER_RESULT } from "./_acp-fake.ts";
+import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
+import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
 import { endingOf, messageOfPrompt, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
 
@@ -14,9 +15,16 @@ import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } 
  *   waits in that channel until the model delivers it, so the translator may act before it sees an answer already
  *   given; `finish` decides the running prompt and delivers everything written;
  * - a launch that exits first delivers what it wrote and then ends the running prompt; one the session closes ends
- *   everything, as a closed channel ends the requests it still holds.
+ *   everything, as a closed channel ends the requests it still holds. A prompt sent to a launch that exited or was
+ *   closed is given and ends at once, unanswered: the translator gave it, and no `agy` was there to take it.
  * While the model holds starting down, a start fails as it does when `agy` cannot run, with no connection and its
- * reason (`openLiveAcpSession`). Every other request is answered at once.
+ * reason (`openLiveAcpSession`). A change of model or thinking level is taken or refused as `_acp-model-config.ts`
+ * says, and a session opened or resumed answers with that roster. While the model holds `agy` slow, its answer to an
+ * open or to a change of model or level waits, as a real one takes a while, until the model delivers what `agy`
+ * wrote, so Desktop and `agy` can act while one is in flight; a change of mode waits as well, once `agy` has run a
+ * prompt (the changes an open makes are part of the open, answered with it). A change is decided when it arrives.
+ * `agy` takes every mode: those Desktop's modes map to are all agy's own (agy 1.5.15).
+ * Every other request is answered at once.
  */
 
 /** What an `agy` that ended answers. */
@@ -51,6 +59,14 @@ interface Launch {
   readonly running: OpenPrompt[];
   /** Answers `agy` wrote that the translator has not read yet, in the order written. */
   readonly written: { readonly open: OpenPrompt; readonly answer: AcpAnswer }[];
+  /** The model and thinking level this launch holds. */
+  readonly held: Held;
+  /** Opens (`session/new`, `session/resume`) `agy` has yet to answer while it is slow. */
+  readonly opening: PromiseWithResolvers<AcpAnswer>[];
+  /** Whether this launch has taken a prompt: before that, its changes are the open's own. */
+  hasTakenPrompt: boolean;
+  /** Answers to changes of model or level `agy` decided and has yet to give while it is slow. */
+  readonly changing: { readonly done: PromiseWithResolvers<AcpAnswer>; readonly answer: AcpAnswer }[];
   isStopping: boolean;
   isClosed: boolean;
   hasExited: boolean;
@@ -63,6 +79,8 @@ interface LaunchWorld {
   promptCount: number;
   /** Whether `agy` starts when the session starts it. */
   canStart: boolean;
+  /** Whether `agy` holds its answer to an open or a change of settings until the model delivers it. */
+  isOpenSlow: boolean;
 }
 
 function endPrompt(world: Pick<LaunchWorld, "trace">, open: OpenPrompt, answer: AcpAnswer): void {
@@ -70,8 +88,26 @@ function endPrompt(world: Pick<LaunchWorld, "trace">, open: OpenPrompt, answer: 
   open.answer.resolve(answer);
 }
 
-/** The translator reads every answer `agy` has written, in order. */
+/** An `agy` that ends never answers an open or a change it held: the session sees its connection end. */
+function endOpens(launch: Launch): void {
+  for (const open of launch.opening.splice(0)) {
+    open.resolve(ENDED);
+  }
+  for (const { done } of launch.changing.splice(0)) {
+    done.resolve(ENDED);
+  }
+}
+
+/** The translator reads every answer `agy` has written, in order, its opens' first. */
 function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
+  for (const open of launch.opening.splice(0)) {
+    world.trace.push({ kind: "open_released", launch: launch.index });
+    world.trace.push({ kind: "opened", launch: launch.index });
+    open.resolve({ kind: "result", result: MODEL_ROSTER });
+  }
+  for (const { done, answer } of launch.changing.splice(0)) {
+    done.resolve(answer);
+  }
   for (const { open, answer } of launch.written.splice(0)) {
     endPrompt(world, open, answer);
   }
@@ -114,6 +150,7 @@ function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Pro
   const open: OpenPrompt = { prompt: world.promptCount, answer: Promise.withResolvers<AcpAnswer>() };
   const message = messageOfPrompt(params);
   world.trace.push({ kind: "prompt", launch: launch.index, prompt: open.prompt, message });
+  launch.hasTakenPrompt = true;
   const refusal = doorRefusalOf(world, launch);
   if (refusal !== undefined) {
     launch.written.push({ open, answer: refusal });
@@ -126,6 +163,35 @@ function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Pro
   return open.answer.promise;
 }
 
+/** A prompt sent to a launch that ended: given, and ended at once by the closed channel. */
+function losePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): void {
+  world.promptCount += 1;
+  const prompt = world.promptCount;
+  world.trace.push({ kind: "prompt", launch: launch.index, prompt, message: messageOfPrompt(params) });
+  world.trace.push({ kind: "prompt_end", prompt, ending: "ended" });
+}
+
+function openAnswer(world: LaunchWorld, launch: Launch): Promise<AcpAnswer> | AcpAnswer {
+  if (!world.isOpenSlow) {
+    world.trace.push({ kind: "opened", launch: launch.index });
+    return { kind: "result", result: MODEL_ROSTER };
+  }
+  const open = Promise.withResolvers<AcpAnswer>();
+  launch.opening.push(open);
+  world.trace.push({ kind: "open_held", launch: launch.index });
+  return open.promise;
+}
+
+/** A change's answer, held while `agy` is slow and past its open. */
+function slowly(world: LaunchWorld, launch: Launch, answer: AcpAnswer): Promise<AcpAnswer> | AcpAnswer {
+  if (!(world.isOpenSlow && launch.hasTakenPrompt)) {
+    return answer;
+  }
+  const done = Promise.withResolvers<AcpAnswer>();
+  launch.changing.push({ done, answer });
+  return done.promise;
+}
+
 function respondTo(
   world: LaunchWorld,
   launch: () => Launch,
@@ -133,10 +199,19 @@ function respondTo(
 ): Promise<AcpAnswer> | AcpAnswer {
   const self = launch();
   if (self.isClosed || self.hasExited) {
+    if (request.method === "session/prompt") {
+      losePrompt(world, self, request.params);
+    }
     return ENDED;
   }
-  if (request.method === "session/new") {
-    return { kind: "result", result: ROSTER_RESULT };
+  if (request.method === "session/new" || request.method === "session/resume") {
+    return openAnswer(world, self);
+  }
+  if (request.method === "session/set_config_option") {
+    return slowly(world, self, answerConfig(world.trace, self, request.params));
+  }
+  if (request.method === "session/set_mode") {
+    return slowly(world, self, { kind: "result", result: {} });
   }
   if (request.method !== "session/prompt") {
     return { kind: "result", result: {} };
@@ -181,10 +256,12 @@ function launchAgy(world: LaunchWorld): FakeAgy {
       },
       close: (): void => {
         launch.isClosed = true;
+        world.trace.push({ kind: "closed", launch: index });
         const held = [...launch.written.splice(0).map(({ open }) => open), ...launch.running.splice(0)];
         for (const open of held) {
           endPrompt(world, open, ENDED);
         }
+        endOpens(launch);
         base.connection.close();
       },
     },
@@ -194,6 +271,10 @@ function launchAgy(world: LaunchWorld): FakeAgy {
     agent,
     running: [],
     written: [],
+    held: startingHeld(),
+    opening: [],
+    changing: [],
+    hasTakenPrompt: false,
     isStopping: false,
     isClosed: false,
     hasExited: false,
@@ -214,4 +295,4 @@ function startAgyIn(world: LaunchWorld): AcpSessionDeps["startAgy"] {
 }
 
 export type { Launch, LaunchWorld };
-export { deliver, END_TURN, ENDED, endPrompt, finishRunning, startAgyIn };
+export { deliver, END_TURN, ENDED, endOpens, endPrompt, finishRunning, START_FAILURE, startAgyIn };

@@ -50,7 +50,7 @@ function startCodexProcess(
   },
 ): { readonly connection: AcpConnection | undefined; readonly reason: string } {
   const codexBinary = Bun.which(options.binary) ?? options.binary;
-  const mcpLaunch = codexMcpLaunchOf(start.mcpServers);
+  const mcpLaunch = codexMcpLaunchOf(start.mcpServers, options.env);
   const cmd: string[] = [codexBinary, "app-server", ...mcpLaunch.args];
   let proc: CodexProcess;
   try {
@@ -77,6 +77,7 @@ function startCodexProcess(
     stdin: proc.stdin,
     stdout: proc.stdout,
     stderr: proc.stderr,
+    exited: proc.exited,
     requestTimeoutMs: options.requestTimeoutMs,
     close: (): void => closeCodexProcess(proc, { killGraceMs: options.closeKillGraceMs }),
     onError: writeCodexStderr,

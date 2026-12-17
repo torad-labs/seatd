@@ -1,9 +1,9 @@
 import type { AcpConnection, JsonRecord, JsonValue } from "./acp.types.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { handleElicitationRequest } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
@@ -21,6 +21,42 @@ import { permissionInputKey, placeKeyOfCard } from "./acp-start-session-approval
  */
 
 const JSON_RPC_METHOD_NOT_FOUND = -32_601;
+
+/**
+ * What `agy` is answered here, with no card drawn: a refusal of a place the rules deny, or what the permission mode
+ * decides. A mode that allows cannot approve a place on Desktop's behalf, so that one is asked of Desktop.
+ */
+function ownAnswerOf(ask: {
+  /** The rules of the place the card asks for; none when the card asks for no place. */
+  readonly rules: AcpSessionState["launchRules"];
+  readonly unprompted: "allow" | "reject" | undefined;
+  readonly placeKey: string | undefined;
+}): "allow" | "reject" | undefined {
+  if (ask.rules?.isDenied === true) {
+    return "reject";
+  }
+  if (ask.unprompted === "allow" && ask.placeKey !== undefined) {
+    return undefined;
+  }
+  return ask.unprompted;
+}
+
+/**
+ * Answers `agy`'s ask with no card, and tells the drawer what `agy` was told of the call: it runs the call only when
+ * told it may, so a refused call was never run, and its turn's end ends its row (`DrawerLeaveMethods`).
+ */
+function answerItself(
+  live: NonNullable<AcpSessionState["live"]>,
+  ask: { readonly id: JsonValue; readonly call: JsonRecord; readonly options: readonly JsonValue[] },
+  answer: "allow" | "reject",
+): void {
+  const picked = pickPermissionOption(ask.options, answer);
+  const callId = stringField(ask.call, "toolCallId");
+  if (callId !== undefined) {
+    live.drawer.noteLeaveAnswered(callId, answer === "allow" && picked !== undefined);
+  }
+  live.connection.respond(ask.id, permissionOutcomeOf(picked));
+}
 
 function handlePermissionRequest(
   state: AcpSessionState,
@@ -45,24 +81,23 @@ function handlePermissionRequest(
   if (card.name === START_SESSION) {
     rules = state.launchRules;
   }
-  if (rules?.isDenied === true) {
-    connection.respond(request.id, permissionOutcomeOf(pickPermissionOption(options, "reject")));
-    return;
-  }
   const placeKey = placeKeyOfCard(card, rules?.shouldAsk);
-  if (unprompted !== undefined && !(unprompted === "allow" && placeKey !== undefined)) {
-    live.connection.respond(request.id, permissionOutcomeOf(pickPermissionOption(options, unprompted)));
+  const own = ownAnswerOf({ rules, unprompted, placeKey });
+  if (own !== undefined) {
+    answerItself(live, { id: request.id, call, options }, own);
     return;
   }
-  const toolUseId = stringField(call, "toolCallId");
-  if (toolUseId === undefined) {
+  const callId = stringField(call, "toolCallId");
+  if (callId === undefined) {
     live.connection.respond(request.id, permissionOutcomeOf(undefined));
     return;
   }
   if (state.isTurnRunning) {
     state.hasTurnDrawnOutput = true;
   }
-  live.drawer.presentToolCard(toolUseId, card);
+  // `agy` names the call by its own id, which it may use again for another call. Desktop is asked about the card it
+  // was shown, by the id that card was drawn with; `agy` is answered by its request's id, whatever the card's is.
+  const toolUseId = live.drawer.presentCallAwaitingLeave(callId, card);
   const questionId = state.deps.uuid();
   state.pendingPermissions.set(questionId, {
     kind: "permission",
@@ -72,9 +107,7 @@ function handlePermissionRequest(
     toolUseId,
     placeKey,
   });
-  state.deps.writeLine(
-    sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, "requires_action"),
-  );
+  tellSessionState(state, live);
   // In bypass ACP would allow this call, but the place still needs Desktop's decision.
   let origin: "desktop" | "acp" = "acp";
   if (unprompted === "allow" && placeKey !== undefined) {

@@ -6,17 +6,17 @@ import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatGone, SeatSignal, SpawnRequest } from "./seat.types.ts";
 import type { AdoptedSeat } from "./seat-adoption.service.ts";
+import { capacityCount } from "./seat-capacity.service.ts";
+import { endCapacityWaits, waitCapacity } from "./seat-capacity-wait.service.ts";
+import type { CapacityWaitOutcome, CapacityWaitRequest } from "./seat-capacity-wait.types.ts";
 import {
   delegateTerminalReplies,
   type EpisodeStop,
   forgetExitedSeat,
   killEpisode,
   killSeat,
-  replyToSeat,
   resizeSeat,
   signalSeat,
-  writeNowToSeat,
-  writeToSeat,
 } from "./seat-control.service.ts";
 import { createSeatCore, type SeatCore } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
@@ -24,7 +24,10 @@ import { recoverOpenEpisodes } from "./seat-drain.service.ts";
 import { exitedSeatFacts } from "./seat-exited.service.ts";
 import type { HolderReturnListener } from "./seat-handover.service.ts";
 import { holdingParts, type SeatDrainOptions } from "./seat-holding-parts.service.ts";
+import { seatWrites } from "./seat-input.service.ts";
+import type { SeatPressure, SeatWriteFailure, WriteOptions } from "./seat-input.types.ts";
 import { isolationControls } from "./seat-isolation-controls.service.ts";
+import { recordLeader } from "./seat-leader-life.service.ts";
 import {
   isNameTaken,
   namesOfSeat,
@@ -35,7 +38,9 @@ import {
   seatNameOf,
 } from "./seat-names.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
+import type { PipeAdoptRefusal } from "./seat-pipe-launch.port.ts";
 import { createPipeLaunches, type PipeLaunches } from "./seat-pipes.service.ts";
+import { seatPressure } from "./seat-pressure.service.ts";
 import { checkSeatProcess, type SeatProcessCheck } from "./seat-process-check.service.ts";
 import {
   isSeatAlive,
@@ -47,6 +52,7 @@ import {
   seatOfScope,
   seatSummary,
 } from "./seat-queries.service.ts";
+import { logRefusal } from "./seat-refusal-log.service.ts";
 import type {
   ExitedSeatFacts,
   SeatServiceDeps,
@@ -54,10 +60,11 @@ import type {
   SpawnedSeat,
   SpawnFailure,
 } from "./seat-service-deps.port.ts";
+import { sessionOfEpisode, sessionSentTo } from "./seat-session.service.ts";
 import { awaitSpawns, startSpawn } from "./seat-spawn.service.ts";
 import { reportUnheldDefaults } from "./seat-spawn-scope.service.ts";
 import { stampOwnershipLost } from "./seat-stamps.service.ts";
-import { capacityCount, scanSurvivors } from "./seat-survivors.service.ts";
+import { scanSurvivors } from "./seat-survivors.service.ts";
 import {
   type OutputLogRefusal,
   type RespawnChange,
@@ -75,8 +82,14 @@ interface OutputLogOptions {
 function pipeLaunchesOf(core: SeatCore): PipeLaunches {
   const { deps } = core;
   return createPipeLaunches({
-    // Input belongs to the continuous episode, not the daemon that most recently adopted it.
-    startedAtOf: (seat: SeatName): number | undefined => deps.registry.get(seat)?.run,
+    // Input belongs to the process's session, not to the daemon that most recently adopted it.
+    sessionOf: (seat: SeatName): EpisodeId | undefined => {
+      const episode = deps.registry.get(seat)?.episode;
+      if (episode === undefined) {
+        return undefined;
+      }
+      return sessionOfEpisode(core, episode);
+    },
     clock: deps.clock,
     logger: deps.logger,
     membership: deps.membership,
@@ -85,9 +98,13 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
     usageOf: deps.pipeUsageOf,
     modelSwitchOf: deps.pipeModelSwitchOf,
     modelSwitchesOf: deps.pipeModelSwitchesOf,
+    onAdoptRefused: (refusal: PipeAdoptRefusal): void => {
+      logRefusal(core, refusal);
+    },
     onProcessReplaced: (seat: SeatName, pid: number): void => {
       const runtime = core.runtimes.get(seat);
       if (runtime !== undefined) {
+        recordLeader({ core, runtime }, pid);
         dispatch({ core, seat, runtime }, { kind: "leaderReplaced", pid });
       }
     },
@@ -123,20 +140,24 @@ export interface SeatService {
    * Keys to a live seat, typed in the seat's input turn: at once when no closed-loop submit holds or waits for
    * the seat, otherwise right after the submits already asked for, so they never land inside one. It answers for
    * the seat as it is now; keys queued for a seat that ends before their turn are dropped, never typed into a
-   * later seat of the same name. The write and sendKey verbs and the wake turn type through this.
+   * later seat of the same name. The write and sendKey verbs and the wake turn type through this. Typed at once, an
+   * `inputRefused` answer means no bytes were sent unless its reason is `holderLost`, when delivery is uncertain.
+   * Queued behind a submit, the keys are admitted and a later failure is logged, never retried. A terminal that is
+   * known to refuse them now refuses before they queue. `options.beforeTyping` runs after that check and before the
+   * bytes go: a throw from it refuses the write with none sent.
    */
-  write(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  write(seat: SeatName, bytes: Uint8Array, options?: WriteOptions): Result<void, SeatWriteFailure>;
   /**
    * Bytes to a live seat at once, outside the input turn. Only the closed-loop submit may, since it holds the
    * turn already. The submit feature's `SeatKeyboard` is this.
    */
-  writeNow(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  writeNow(seat: SeatName, bytes: Uint8Array): Result<void, SeatWriteFailure>;
   /**
    * The screen's answers to the program's own queries, at once and outside the input turn, since they never wait
    * behind keys. They reach the process as terminal replies, never as input, so a scripted seat does not play a
    * turn for them. The screen's `SeatReplies` is this, for the replies a deadline flush releases.
    */
-  reply(seat: SeatName, bytes: Uint8Array): Result<void, SeatGone>;
+  reply(seat: SeatName, bytes: Uint8Array): Result<void, SeatWriteFailure>;
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
   resize(seat: SeatName, size: GridSize): Result<void, SeatGone>;
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
@@ -168,6 +189,11 @@ export interface SeatService {
   list(): readonly SeatSummary[];
   /** The one seat's row of `list`, or undefined for a seat the daemon does not hold. */
   summary(seat: SeatName): SeatSummary | undefined;
+  /**
+   * The pressure on the seat's current generation and what it cost since it began, or undefined for a seat the
+   * daemon holds no generation of (`seat-pressure.service.ts`).
+   */
+  pressure(seat: SeatName): SeatPressure | undefined;
   isAlive(seat: SeatName): boolean;
   /** True while the seat is starting or running: alive, and not being killed. */
   isAttachable(seat: SeatName): boolean;
@@ -197,6 +223,11 @@ export interface SeatService {
   executableOf(seat: SeatName): AbsolutePath | undefined;
   /** The live generation, without reading its launch data or requiring a caller-supplied label. */
   liveRun(seat: SeatName): EpisodeId | undefined;
+  /**
+   * The session a message sent to the seat now is sent to, fixed on its row: the pinned episode's, or the one the
+   * seat runs or waits for its launcher to register again. Undefined when it has none.
+   */
+  sessionSentTo(seat: SeatName, pinned: EpisodeId | undefined): EpisodeId | undefined;
   /** A running seat's labeled episode, which an attach client's writes into the seat are attributed to. */
   liveEpisode(seat: SeatName): { readonly episode: EpisodeId; readonly label: string } | undefined;
   /** The seat whose current generation runs in a scope, or undefined for a scope no seat of this daemon runs in. */
@@ -231,6 +262,14 @@ export interface SeatService {
   drain(options: SeatDrainOptions): Promise<{ readonly unsettled: number }>;
   /** The daemon's `ForeignScopes` scan: refresh the survivor scopes admission counts against. */
   scanForeignScopes(): Promise<void>;
+  /**
+   * Answers once a spawn would be admitted (`waitCapacity`): at once when one would be now, else at the first seat
+   * transition or survivor scan after which one would be, or at the deadline. The test is admission's own, checked
+   * and held in one turn. A hint, not a reservation; a caller whose connection closes is let go.
+   */
+  waitCapacity(request: CapacityWaitRequest): Promise<CapacityWaitOutcome>;
+  /** The quiesce: answers every caller waiting for a slot `quiesced`, now and from now on. */
+  endCapacityWaits(): void;
   /**
    * The daemon's `EmergencyStop`: stamps every unsettled seat's open episode, first-stamp-wins. With a
    * terminal holder the seats outlive the crash and the next daemon takes them over, so it stamps none.
@@ -283,9 +322,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     ...isolationControls(core),
     pipes: pipeLaunchesOf(core),
     isPipeSeat: (seat: SeatName) => core.runtimes.get(seat)?.external !== undefined,
-    write: (seat: SeatName, bytes: Uint8Array) => writeToSeat(core, { seat, bytes }),
-    writeNow: (seat: SeatName, bytes: Uint8Array) => writeNowToSeat(core, { seat, bytes }),
-    reply: (seat: SeatName, bytes: Uint8Array) => replyToSeat(core, { seat, bytes }),
+    ...seatWrites(core),
     delegateTerminalReplies: (seat: SeatName) => delegateTerminalReplies(core, seat),
     resize: (seat: SeatName, size: GridSize) => resizeSeat(core, { seat, size }),
     signal: (seat: SeatName, signal: SeatSignal) => signalSeat(core, { seat, signal }),
@@ -295,6 +332,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     forgetExited: (seat: SeatName) => forgetExitedSeat(core, seat),
     list: () => listSeats(core),
     summary: (seat: SeatName) => seatSummary(core, seat),
+    pressure: (seat: SeatName) => seatPressure(core, seat),
     isAlive: (seat: SeatName) => isSeatAlive(core, seat),
     isAttachable: (seat: SeatName) => isSeatAttachable(core, seat),
     isNameHeld: (seat: SeatName) => isSeatNameHeld(core, seat),
@@ -308,6 +346,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     executableOf: (seat: SeatName) => deps.registry.get(seat)?.executable,
     stampOwnershipLost: (episode: EpisodeId) => stampOwnershipLost(core, episode),
     liveRun: (seat: SeatName) => liveRunOf(core, seat),
+    sessionSentTo: (seat: SeatName, pinned: EpisodeId | undefined) => sessionSentTo(core, { seat, pinned }),
     liveEpisode: (seat: SeatName) => liveEpisodeOf(core, seat),
     seatOfScope: (scope: string) => seatOfScope(core, scope),
     ...parts,
@@ -315,6 +354,8 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
       recoverOpenEpisodes(core, options),
     liveCount: () => capacityCount(core).occupied.length,
     scanForeignScopes: () => scanSurvivors(core),
+    waitCapacity: (request: CapacityWaitRequest) => waitCapacity(core, request),
+    endCapacityWaits: () => endCapacityWaits(core),
     rename: (seat: SeatName, to: SeatName) => renameLiveSeat(core, { seat, to }),
     seatOf: (name: SeatName) => seatKeyOf(core, name),
     nameOf: (seat: SeatName) => seatNameOf(core, seat),

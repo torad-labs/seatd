@@ -5,8 +5,8 @@ import {
   parseProcessStart,
   type StartForm,
 } from "@seatd/host/process-start";
+import { readBoundedJsonRecord } from "#adapters/host-files/bounded-record.ts";
 import { isJsonRecord } from "#kernel/json-shape.ts";
-import { readBoundedJsonRecord } from "./bounded-record.ts";
 import { peerRouteOf } from "./peer-route.policy.ts";
 import type { ObservedProcess, ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
@@ -52,7 +52,7 @@ interface PeerTarget {
 }
 
 function recordOf(path: string, pidDomain: string | undefined): PeerRecord | undefined {
-  const row = readBoundedJsonRecord(path, MAX_RECORD_BYTES);
+  const row = readBoundedJsonRecord(path, MAX_RECORD_BYTES, { isExpectedFsError });
   if (pidDomain === undefined || row?.pidDomain !== pidDomain || !path.endsWith(`/${row.pid}.json`)) {
     return undefined;
   }
@@ -89,7 +89,7 @@ function tokenOf(lookup: PeerLookup, record: PeerRecord): string | undefined {
     if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode % OWNER_PERMISSIONS !== 0) {
       throw new InvalidPeerKeyError("native peer key is not private");
     }
-    const key = readBoundedJsonRecord(path, MAX_KEY_BYTES);
+    const key = readBoundedJsonRecord(path, MAX_KEY_BYTES, { isExpectedFsError });
     const token = key?.peerToken;
     if (typeof token === "string" && token.length > 0 && token.length <= MAX_TOKEN_LENGTH) {
       return token;

@@ -1,6 +1,6 @@
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
-import { GROUP, SCOPE, SEAT, SEAT_TOKEN, WRAPPER } from "./_pipe-scene.ts";
+import { GROUP, SCOPE, SEAT, SEAT_TOKEN, until, WRAPPER } from "./_pipe-scene.ts";
 import { isPlainRecord } from "./pipe-child-seats.policy.ts";
 
 /*
@@ -100,12 +100,24 @@ function wireHost(host: Host): void {
   });
 }
 
+/** The replacement reads the switch it was started for and accepts it, as a program that can run that model does. */
+async function acceptSwitch(program: FakeProcess | undefined, requestId: string): Promise<void> {
+  await until(
+    () => program?.read?.join("").includes(`"${requestId}"`) === true,
+    "the replacement read the switch",
+  );
+  program?.say(
+    `{"type":"control_response","response":{"subtype":"success","request_id":"${requestId}","response":{}}}`,
+  );
+}
+
 /** `seatd-pipe`'s own argv for the seat launching `executable args`. */
 function cliArgv(root: string, executable: string, args: readonly string[]): readonly string[] {
   return ["--root", root, "--name", SEAT, "--group", GROUP, "--", executable, ...args];
 }
 
 export {
+  acceptSwitch,
   cliArgv,
   desktopInputOf,
   REPLAY_ID_PREFIX,

@@ -1,3 +1,4 @@
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
@@ -68,6 +69,17 @@ export function live(state: HolderState): Controller | undefined {
   return undefined;
 }
 
+/** The holder's identity in its life `life`, as its welcome gives it. */
+export function identityOf(options: TerminalHolderMemoryOptions, life: number): HolderIdentity {
+  return {
+    instance: `memory-holder-${life}`,
+    pid: options.holderPid + life - 1,
+    startedAt: options.now(),
+    replayBytes: options.replayBytes,
+    build: options.build,
+  };
+}
+
 export function heldOf(terminal: TerminalState): HeldTerminal {
   return {
     id: terminal.id,
@@ -95,7 +107,7 @@ export function endTerminal(
 
 export function emitOutput(
   state: HolderState,
-  read: { readonly terminal: TerminalState; readonly chunk: Uint8Array },
+  read: { readonly terminal: TerminalState; readonly chunk: Uint8Array; readonly isEvicted?: boolean },
 ): void {
   const { terminal, chunk } = read;
   if (terminal.exit !== undefined || !terminal.isOpen || chunk.byteLength === 0) {
@@ -106,7 +118,11 @@ export function emitOutput(
   replay.entries.push({ kind: "output", bytes: chunk, endOffset: replay.endOffset });
   replay.heldBytes += chunk.byteLength;
   trimToCap(replay, state.options.replayBytes);
-  live(state)?.events.output(terminal.id, chunk);
+  if (read.isEvicted === true) {
+    live(state)?.events.outputGap?.(terminal.id);
+  } else {
+    live(state)?.events.output(terminal.id, chunk);
+  }
 }
 
 export function resizeTerminal(terminal: TerminalState, size: GridSize): void {
@@ -207,4 +223,6 @@ export interface TerminalHolderMemoryOptions {
   readonly replayBytes: number;
   /** Wall time in ms. */
   now(): number;
+  /** The build its welcome names; absent, a holder too old to name one. */
+  readonly build?: BuildIdentity | undefined;
 }

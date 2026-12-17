@@ -127,6 +127,42 @@ describe("status for a seat with nothing behind a section", () => {
   });
 });
 
+describe("status for a seat under pressure", () => {
+  test("names input refused now, counts what was refused and dropped this run, and puts the section last", async () => {
+    const world = harness();
+    const { process } = await world.features.spawnSeat("builder-a");
+    expect(replyOf(await world.run("status", { seat: "builder-a" }))).not.toHaveProperty("pressure");
+
+    process.refuseInput("holderBacklogged");
+    expect(refusalOf(await world.run("write", { seat: "builder-a", bytes: "hi" })).code).toBe(
+      "BACKEND_DENIED",
+    );
+    process.dropOutput();
+    const pressed = replyOf(await world.run("status", { seat: "builder-a" }));
+
+    expect(pressed.pressure).toEqual({
+      inputBlocked: "holderBacklogged",
+      inputRefused: { holderBacklogged: 1 },
+      outputGaps: 1,
+    });
+    expect(Object.keys(pressed).at(-1)).toBe("pressure");
+  });
+
+  test("once input is taken again, only what the run lost stays", async () => {
+    const world = harness();
+    const { process } = await world.features.spawnSeat("builder-a");
+    process.refuseInput("holderUnreachable");
+    expect(refusalOf(await world.run("write", { seat: "builder-a", bytes: "hi" })).code).toBe(
+      "BACKEND_DENIED",
+    );
+    process.refuseInput(undefined);
+
+    expect(replyOf(await world.run("status", { seat: "builder-a" })).pressure).toEqual({
+      inputRefused: { holderUnreachable: 1 },
+    });
+  });
+});
+
 describe("what status leaves out", () => {
   test("the declaration section never carries the extra args or the harness session id", async () => {
     const { world } = await describedWorld();

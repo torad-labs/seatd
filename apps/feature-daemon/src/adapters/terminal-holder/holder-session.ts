@@ -1,9 +1,9 @@
 import { encodeHello } from "@seatd/holder-protocol/holder-encoders";
 import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
-import type { HolderExit, HolderMessage, WelcomeFields } from "@seatd/holder-protocol/holder-messages.types";
+import type { HolderMessage, WelcomeHeard } from "@seatd/holder-protocol/holder-messages.types";
 import { HOLDER_CAPABILITIES, HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
 import { readHolderFrame } from "@seatd/holder-protocol/holder-readers";
-import type { SeatExit } from "#features/seats/seat.types.ts";
+import { describePeerBuild } from "@seatd/protocol/build-identity";
 import type {
   HeldTerminal,
   HolderConnection,
@@ -34,7 +34,7 @@ import {
  * exits, until a `detach`, a `superseded`, or the socket closing ends it.
  */
 
-function welcomed(session: Session, welcome: WelcomeFields): void {
+function welcomed(session: Session, welcome: WelcomeHeard): void {
   if (welcome.protocol !== HOLDER_PROTOCOL_VERSION) {
     session.answer.resolve(
       err({ kind: "refused", reason: `the terminal holder speaks protocol ${welcome.protocol}, not 1` }),
@@ -49,16 +49,9 @@ function welcomed(session: Session, welcome: WelcomeFields): void {
     protocol: welcome.protocol,
     capabilities: welcome.capabilities,
     replayBytes: welcome.replayBytes,
+    build: describePeerBuild(welcome.build),
   });
   session.phase = { kind: "handing", welcome, held: [] };
-}
-
-/** How a terminal that ended while no controller listened ended, if it did. */
-function heldExitOf(exit: HolderExit | undefined): SeatExit | undefined {
-  if (exit === undefined) {
-    return undefined;
-  }
-  return exitOf(exit);
 }
 
 function heldOf(handing: Handing): HeldTerminal {
@@ -70,7 +63,7 @@ function heldOf(handing: Handing): HeldTerminal {
     tag: fields.tag,
     spawnedAt: fields.spawnedAt,
     offset: fields.offset,
-    exit: heldExitOf(fields.exit),
+    exit: fields.exit && exitOf(fields.exit),
     replay: { size: sizeOf(fields.replay), steps: handing.steps, isTruncated: fields.replay.isTruncated },
   };
 }
@@ -118,6 +111,10 @@ function answerSpawn(session: Session, request: number, answer: SpawnAnswer): vo
 function readLive(session: Session, message: HolderMessage): void {
   const { events } = session;
   switch (message.kind) {
+    case "outputGap":
+      session.waits?.invalidate(message.id);
+      events.outputGap?.(message.id);
+      return;
     case "data":
       session.waits?.invalidate(message.id);
       events.output(message.id, message.bytes);

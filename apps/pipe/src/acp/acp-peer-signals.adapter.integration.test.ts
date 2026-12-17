@@ -1,10 +1,13 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 
+import { endOwned, ownChild } from "./_acp-owned-processes.ts";
 import { inboxKeyPath, peerFolder } from "./_acp-peer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
+
+afterAll(endOwned);
 
 async function stopsOnSignal(
   signal: "SIGTERM" | "SIGHUP" | "SIGINT",
@@ -24,6 +27,7 @@ async function stopsOnSignal(
     stdout: "ignore",
     stderr: "ignore",
   });
+  const end = ownChild(child);
   const record = `${root}/.claude/sessions/${child.pid}.json`;
   const socket = `${root}/cc-socks/${child.pid}.sock`;
   const key = inboxKeyPath(`${root}/.claude`, child.pid, socket);
@@ -37,10 +41,8 @@ async function stopsOnSignal(
     const code = await child.exited;
     return { isPublished, code, remaining: [socket, key, record].filter(peerPathExists) };
   } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGKILL");
-      await child.exited;
-    }
+    end();
+    await child.exited;
     await Bun.$`rm -rf ${root}`.quiet();
   }
 }

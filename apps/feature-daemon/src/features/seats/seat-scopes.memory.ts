@@ -17,6 +17,7 @@ import type {
   SeatScopes,
   SurvivorScan,
 } from "./seat-scopes.port.ts";
+import { type Failures, listSurvivors } from "./seat-scopes-scan.memory.ts";
 
 const HEX_RADIX = 16;
 const COUNTER_DIGITS = 8;
@@ -79,10 +80,24 @@ interface SeatScopesMemory extends SeatScopes {
   seedSurvivor(scope: ScopeName): void;
   /** Places processes in a running scope beside its leader, as a program started in it places its children. */
   enter(scope: ScopeName, pids: readonly number[]): void;
-  /** The scope's leader left it, or has not reached it yet, so it is outside until `takeLeader`. */
+  /** The scope's leader left it, so it is outside until `takeLeader`. */
   loseLeader(scope: ScopeName): void;
+  /** The scope's leader is still where it was started, not moved into the scope yet: entering until `takeLeader`. */
+  holdLeaderEntering(scope: ScopeName): void;
+  /**
+   * The scope's entering leader moves in as the next stop of it answers: that stop finds no unit yet and answers
+   * `gone`, and the scope holds its leader from then on, as a stop that lands just before systemd makes the scope.
+   */
+  enterAtNextStop(scope: ScopeName): void;
   /** The scope holds its leader again. */
   takeLeader(scope: ScopeName): void;
+  /**
+   * The next survivor scan lists the scopes running as it is asked, and answers only once `answer` is called, as a
+   * slow user bus does: a scope that ends meanwhile is still in its answer.
+   */
+  holdNextScan(): { answer(): void };
+  /** How often the host was asked: survivor scans, and reads of who is in a scope. */
+  readonly asked: { readonly scans: number; readonly memberships: number };
 }
 
 /** One running scope: its id, the mark that tells it from an earlier one of that id, and who is beside its leader. */
@@ -92,11 +107,14 @@ interface Held {
   readonly pids: Set<number>;
 }
 
-/** What the scopes hold: every running scope by its id, and those whose leader is not in them. */
+/** What the scopes hold: every running scope by its id, and those whose leader is not in them, with its answer. */
 interface Table {
   readonly running: Map<string, Held>;
-  readonly leaderless: Set<string>;
+  readonly leaderless: Map<string, "outside" | "entering">;
+  /** Scopes whose entering leader moves in as their next stop answers. */
+  readonly entersAtStop: Set<string>;
   made: number;
+  readonly asked: { scans: number; memberships: number };
 }
 
 function start(table: Table, scope: ScopeName): void {
@@ -109,7 +127,11 @@ function holdsLeader(table: Table, scope: string): boolean {
 }
 
 /** A non-leader's membership: placed beside a held leader is inside, not placed is outside, no leader is unknown. */
-function besideLeader(table: Table, containment: ContainmentKey, pid: number): Membership {
+function besideLeader(
+  table: Table,
+  containment: ContainmentKey,
+  pid: number,
+): Exclude<Membership, "entering"> {
   if (!holdsLeader(table, containment.id)) {
     return "unknown";
   }
@@ -128,29 +150,36 @@ function membershipOf(table: Table, canLeave: boolean): ContainmentMembership {
         return { kind: "unreadable", reason: `the leader ${leader} is not in ${id}` };
       }
       const pids = [...new Set([leader, ...held.pids])].sort((left, right) => left - right);
-      // A read of memory takes no time, so only the count can run past the budget.
       if (pids.length > budget.processes) {
         return { kind: "unreadable", reason: `${id} holds more than its budget can read` };
       }
       return { kind: "known", value: { mark: held.mark, pids } };
     },
     membership: (containment: ContainmentKey, pid: number): Membership => {
+      table.asked.memberships += 1;
       if (pid !== containment.leader) {
         return besideLeader(table, containment, pid);
       }
       if (holdsLeader(table, containment.id)) {
         return "inside";
       }
-      return "outside";
+      return table.leaderless.get(containment.id) ?? "outside";
     },
   };
 }
 
-/** What the next calls are to fail with. */
-interface Failures {
-  stops: number;
-  scans: number;
-  prepare: string | undefined;
+/** What a stop of a running scope finds: no unit while its leader is still entering it, as the scope is not made yet. */
+function stopOutcome(table: Table, scope: ScopeName): Exclude<ScopeStopOutcome, "failed"> {
+  if (table.leaderless.get(scope) === "entering") {
+    if (table.entersAtStop.delete(scope)) {
+      table.leaderless.delete(scope);
+    }
+    return "gone";
+  }
+  if (table.running.delete(scope)) {
+    return "stopped";
+  }
+  return "gone";
 }
 
 /** The test-only controls, over the table. */
@@ -159,7 +188,7 @@ function controlsOf(
   failures: Failures,
 ): Omit<
   SeatScopesMemory,
-  keyof SeatScopes | "running" | "stops" | "stopLeaders" | "limitsPrepared" | "membership"
+  keyof SeatScopes | "running" | "stops" | "stopLeaders" | "limitsPrepared" | "membership" | "asked"
 > {
   return {
     failNextPrepare: (message: string): void => {
@@ -180,10 +209,21 @@ function controlsOf(
       }
     },
     loseLeader: (scope: ScopeName): void => {
-      table.leaderless.add(scope);
+      table.leaderless.set(scope, "outside");
+    },
+    holdLeaderEntering: (scope: ScopeName): void => {
+      table.leaderless.set(scope, "entering");
+    },
+    enterAtNextStop: (scope: ScopeName): void => {
+      table.entersAtStop.add(scope);
     },
     takeLeader: (scope: ScopeName): void => {
       table.leaderless.delete(scope);
+    },
+    holdNextScan: (): { answer(): void } => {
+      const held = Promise.withResolvers<void>();
+      failures.heldScan = held.promise;
+      return { answer: (): void => held.resolve() };
     },
   };
 }
@@ -203,11 +243,17 @@ function createSeatScopesMemory(options: {
   readonly variables?: readonly string[];
 }): SeatScopesMemory {
   const capabilities = options.capabilities ?? EVERY_CAP_HELD;
-  const table: Table = { running: new Map(), leaderless: new Set(), made: 0 };
+  const table: Table = {
+    running: new Map(),
+    leaderless: new Map(),
+    entersAtStop: new Set(),
+    made: 0,
+    asked: { scans: 0, memberships: 0 },
+  };
   const stops: ScopeName[] = [];
   const stopLeaders: (number | undefined)[] = [];
   const limitsPrepared: ScopeLimits[] = [];
-  const failures: Failures = { stops: 0, scans: 0, prepare: undefined };
+  const failures: Failures = { stops: 0, scans: 0, prepare: undefined, heldScan: undefined };
   let prepared = 0;
   const envOf = options.envOf ?? ((): Readonly<Record<string, string>> => ({}));
   return {
@@ -219,6 +265,7 @@ function createSeatScopesMemory(options: {
     stops,
     stopLeaders,
     limitsPrepared,
+    asked: table.asked,
     membership: membershipOf(table, capabilities.canLeave),
     ...controlsOf(table, failures),
     prepare: (seat: SeatName, limits: ScopeLimits): ScopeLaunch | undefined => {
@@ -243,22 +290,10 @@ function createSeatScopesMemory(options: {
         failures.stops -= 1;
         return Promise.resolve<ScopeStopOutcome>("failed");
       }
-      if (table.running.delete(scope)) {
-        return Promise.resolve<ScopeStopOutcome>("stopped");
-      }
-      return Promise.resolve<ScopeStopOutcome>("gone");
+      return Promise.resolve(stopOutcome(table, scope));
     },
     reclaimCommandOf: (scopes: readonly ScopeName[]): string => `seatd-memory-scope stop ${scopes.join(" ")}`,
-    listSurvivors: (): Promise<SurvivorScan> => {
-      if (failures.scans > 0) {
-        failures.scans -= 1;
-        return Promise.resolve<SurvivorScan>({ kind: "unknown" });
-      }
-      return Promise.resolve<SurvivorScan>({
-        kind: "known",
-        scopes: [...table.running.values()].map((held) => held.scope),
-      });
-    },
+    listSurvivors: (): Promise<SurvivorScan> => listSurvivors(table, failures),
   };
 }
 

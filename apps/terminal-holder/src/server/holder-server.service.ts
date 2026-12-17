@@ -1,6 +1,6 @@
 import {
   type EncodedFrame,
-  encodeExited,
+  encodeHolderMessage,
   encodeRefused,
   encodeStopping,
   encodeSuperseded,
@@ -12,11 +12,11 @@ import {
   EXACT_STOP_CAPABILITY,
   FRAME_KIND_BYTES,
   FRAME_LENGTH_BYTES,
+  OUTPUT_GAP_CAPABILITY,
   TERMINAL_ID_BYTES,
   TERMINAL_WAIT_CAPABILITY,
 } from "@seatd/holder-protocol/holder-protocol";
 import { readControllerFrame } from "@seatd/holder-protocol/holder-readers";
-import type { TerminalExit } from "#features/terminals/terminal.types.ts";
 import { dispatchControllerFrame } from "./controller-dispatch.service.ts";
 import { handOverFrames } from "./hand-over.policy.ts";
 import { helloRefusal, isNegotiated } from "./hello.policy.ts";
@@ -24,8 +24,8 @@ import {
   createHolderConnection,
   encodeFrames,
   type HolderConnection,
+  liveObserver,
   sendEncodedFrame,
-  sendLiveChunks,
 } from "./holder-connection-io.service.ts";
 import type { HolderServer, HolderServerDeps } from "./holder-server.port.ts";
 import {
@@ -40,8 +40,6 @@ import type { ConnectionHooks, Transport } from "./socket-listener.port.ts";
  */
 
 const MAX_CONTROL_UNSENT_BYTES = 67_108_864;
-/** The most unread output a terminal that ends keeps ahead of its `exited`; more than this is a flood's, dropped. */
-const MAX_EXIT_TAIL_BYTES = 65_536;
 const DATA_FRAME_OVERHEAD_BYTES: number = FRAME_LENGTH_BYTES + FRAME_KIND_BYTES + TERMINAL_ID_BYTES;
 const HELLO_DEADLINE_MS = 5000;
 const MAX_UNAUTHENTICATED_CONNECTIONS = 16;
@@ -95,24 +93,14 @@ function _sendControl(state: ServerState, connection: HolderConnection, frame: E
   }
 }
 
-function _sendLiveData(
-  state: ServerState,
-  connection: HolderConnection,
-  id: number,
-  chunk: Uint8Array,
-): void {
-  if (_isActiveController(state, connection)) {
-    sendLiveChunks(connection, { id, chunk, maxPayloadBytes: state.livePayloadMaxBytes });
-  }
-}
-
-function _sendExited(state: ServerState, connection: HolderConnection, id: number, exit: TerminalExit): void {
-  if (!_isActiveController(state, connection)) {
+function _markGap(state: ServerState, connection: HolderConnection, id: number): void {
+  if (connection.incomplete.has(id)) {
     return;
   }
-  // The output it wrote before it ended goes ahead of `exited`, unless it is flooding or past a small tail.
-  connection.queue.endTerminal(id, MAX_EXIT_TAIL_BYTES);
-  _sendControl(state, connection, encodeExited({ id, code: exit.code, signal: exit.signal }));
+  connection.incomplete.add(id);
+  if (connection.canReportGap) {
+    _sendControl(state, connection, encodeHolderMessage({ kind: "outputGap", id }));
+  }
 }
 
 function _supersede(state: ServerState): void {
@@ -139,10 +127,18 @@ function _takeControl(state: ServerState, connection: HolderConnection): void {
   state.controller = connection;
   connection.phase = "controlling";
   const held = deps.table.snapshot();
-  deps.table.observe({
-    chunkRead: (id: number, chunk: Uint8Array): void => _sendLiveData(state, connection, id, chunk),
-    exited: (id: number, exit: TerminalExit): void => _sendExited(state, connection, id, exit),
-  });
+  for (const terminal of held) {
+    if (terminal.replay.isTruncated) {
+      connection.incomplete.add(terminal.id);
+    }
+  }
+  deps.table.observe(
+    liveObserver(connection, {
+      isActive: (): boolean => _isActiveController(state, connection),
+      control: (frame: EncodedFrame): void => _sendControl(state, connection, frame),
+      maxPayloadBytes: state.livePayloadMaxBytes,
+    }),
+  );
   sendEncodedFrame(
     connection,
     encodeWelcome({
@@ -150,6 +146,7 @@ function _takeControl(state: ServerState, connection: HolderConnection): void {
       capabilities: deps.capabilities,
       holder: deps.identity,
       replayBytes: deps.replayBytes,
+      build: deps.build,
     }),
   );
   connection.queue.sendLazily(encodeFrames(connection, handOverFrames(held)));
@@ -169,6 +166,7 @@ function _greet(state: ServerState, connection: HolderConnection, frame: RawFram
   _stopHelloTimer(state, connection);
   const hello: HelloMessage = read.value;
   const terms = { offered: hello.capabilities, advertised: state.deps.capabilities };
+  connection.canReportGap = isNegotiated(terms, OUTPUT_GAP_CAPABILITY);
   connection.canObserveWait = isNegotiated(terms, TERMINAL_WAIT_CAPABILITY);
   connection.canStopExact = isNegotiated(terms, EXACT_STOP_CAPABILITY);
   const refusal = helloRefusal({ token: state.deps.token, protocol: state.deps.protocol }, hello);
@@ -193,9 +191,11 @@ function _frameArrived(state: ServerState, connection: HolderConnection, frame: 
         holderInstance: state.deps.identity.instance,
         canObserveWait: connection.canObserveWait,
         canStopExact: connection.canStopExact,
+        incomplete: connection.incomplete,
         logger: state.deps.logger,
         answer: (answer: EncodedFrame): void => _sendControl(state, connection, answer),
         dropTerminal: (id: number): void => {
+          connection.incomplete.delete(id);
           connection.queue.dropTerminal(id);
         },
         detach: (): void => {
@@ -235,6 +235,7 @@ function _opened(state: ServerState, transport: Transport): ConnectionHooks {
     maxTerminalUnsentBytes: state.maxTerminalUnsentBytes,
     roundRobinQuantumBytes: state.roundRobinQuantumBytes,
     logger: state.deps.logger,
+    onGap: (id: number): void => _markGap(state, connection, id),
   });
   const greetings = [...state.connections].filter((existing) => existing.phase === "greeting").length;
   if (state.isClosed) {

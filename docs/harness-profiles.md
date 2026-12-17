@@ -269,6 +269,52 @@ and `harnesses` maps target IDs to route definitions. Those definitions take `pr
 `standInFlag`. A `null` entry removes a target definition. This is separate from PTY profile
 matching.
 
+A target may also carry `check`, the data `seatd-pipe --check` plays against the real agent
+([cli-reference.md](cli-reference.md#agent-checks-seatd-pipe---check)). The built-in check for
+`antigravity` ships with the pipe. A profile's `check` is laid over it field by field (objects
+merge, anything else replaces). The entry carrying it must be one the daemon takes, like any other:
+it patches the built-in `claude` profile by naming it as its `provider`, so the rest of that
+profile's `pipeHarnessMap` stays as shipped. This whole file changes one bound:
+
+<!-- agent-check-override-example -->
+```json
+[
+  {
+    "provider": "claude",
+    "pipeHarnessMap": {
+      "harnesses": {
+        "antigravity": { "check": { "bounds": { "givenMs": 8000 } } }
+      }
+    }
+  }
+]
+```
+
+`{"check":{"onInstall":false,"onAgentChange":false}}` in the same place turns off both automatic
+starts, and `"check": null` removes the check. An entry with no `provider` and no `executable` is
+refused by the daemon, which then refuses the whole file and does not start; the pipe reads no
+check override from such a file, and `seatd doctor` shows a `check-data` line saying why. So is an
+entry that patches a profile without the harness, such as `"provider": "codex"`, unless it gives the
+map whole (its `file`, and the harness's `prefixes` and `translator`): the check data's `profileNames` names the
+profile that ships each harness it checks. The bounds
+are `turnEndMs` (the turn's end after the reply), `givenMs` (a message given to the agent after
+Desktop sent it), `readMs` (a message read after a turn, from the send), `afterStepMs` (a message
+sent mid-turn read after the step the agent was in ended) and `answerMs` (Send now answered), each
+in milliseconds. The waits are `times`: `startMs` (the agent's start), `scenarioMs` (a scenario's
+turn), `quietMs` (rest between scenarios), `stopMs` (a turn the check stopped, to end),
+`forgetMs` (the agent's own delete of the run's conversation) and `sameMomentMs` (a transcript read counted as
+the step boundary it was written at). `forget` is the agent's own command that deletes one conversation, as
+arguments after the agent's program with `{session}` as one whole argument, once (for agy,
+`["conversations","clean","--yes","{session}"]`); `[]` asks nothing and leaves the conversation in the agent's
+history. An override may only rename the built-in command's words, argument by argument: it keeps as many arguments,
+`{session}` and every flag (an argument beginning with `-`) exactly where the built-in command has them, and in a word's
+place only a word. An added flag such as `--older-than`, a flag dropped or swapped (such as `--yes`, whose absence
+lets the agent ask instead), or a word where `{session}` goes could delete more than the run's own conversation, or
+another one, so such a check is refused, with a `check-data`
+warning saying which argument and why, and nothing is run or deleted. A harness with no built-in check may give only
+`[]`. The check never writes the agent's store itself. The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
+is needed. The daemon only accepts the key; it never reads its content.
+
 ## Environment and execution policy
 
 `SEATD_ENV_DENYLIST` is a startup setting: a JSON array of exact names or prefixes ending in

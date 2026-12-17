@@ -55,7 +55,7 @@ function finish(call: RunningCall): void {
       runtime.clock.clearTimer(timer);
     }
   }
-  call.run.request.connectionLost?.removeEventListener("abort", call.onLost);
+  call.run.request.connectionLost.removeEventListener("abort", call.onLost);
   runtime.sessions.delete(session);
   session.end("answered");
   call.leave();
@@ -118,8 +118,8 @@ function begin(call: RunningCall): void {
   call.deadline = runtime.clock.setTimer(run.timeoutMs, (): void => {
     session.end("deadline");
   });
-  lost?.addEventListener("abort", call.onLost, { once: true });
-  if (lost?.aborted === true) {
+  lost.addEventListener("abort", call.onLost, { once: true });
+  if (lost.aborted) {
     session.end("dropped");
     return;
   }

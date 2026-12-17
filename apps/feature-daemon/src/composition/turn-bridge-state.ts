@@ -2,7 +2,6 @@ import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import type { SubmitLimits } from "#features/submit/submit.types.ts";
-import type { TurnEntryService } from "#features/submit/turn-entry.service.ts";
 import type { TurnScreen } from "#features/submit/turn-screen.port.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
@@ -30,7 +29,6 @@ interface Memory {
 
 interface Bridge {
   readonly deps: TurnEntryBridgeDeps;
-  readonly service: TurnEntryService;
   readonly screen: TurnScreen;
   readonly memory: Memory;
 }

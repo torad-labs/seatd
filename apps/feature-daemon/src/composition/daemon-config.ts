@@ -1,5 +1,6 @@
 import type { ServiceManager } from "@seatd/host/host-service.port";
 import type { ProofFinding } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { longestSeatNameIn } from "#adapters/host-files/inbox-folder.adapter.ts";
 import type { LogLevel } from "#adapters/json-logger/json-logger.adapter.ts";
 import { type AttachTokenLimits, DEFAULT_ATTACH_TOKEN_LIMITS } from "#features/access/access.service.ts";
@@ -27,8 +28,6 @@ import {
   seatEnvOf,
   seatLimitsOf,
   setting,
-  type UserBus,
-  userRuntimeOf,
 } from "./daemon-environment.ts";
 import { rootFolderOf } from "./daemon-root-folder.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
@@ -39,6 +38,7 @@ import {
   executionPolicyOf,
   homeDirOf,
 } from "./runtime-settings.ts";
+import { type UserBus, userRuntimeOf } from "./user-runtime.ts";
 
 /** The longest name a new seat may have under `rootDir`: what its inbox socket leaves, never past 64 bytes. */
 function nameMaxBytesOf(rootDir: string, socketPathBytes: number | undefined): number | undefined {
@@ -131,7 +131,7 @@ function trustSettingsOf(overrides: {
   return {
     execPolicy: executionPolicyOf(overrides.env),
     searchPath: envValue(overrides.env, "PATH"),
-    seatPath: envValue(overrides.env, "SEATD_SEAT_PATH"),
+    seatPath: envValue(overrides.env, SEATD_VARIABLE.seatPath.current),
     allowlist: harnesses.allowlist,
     localHarnessBasename: harnesses.localHarnessBasename,
     localHarnessOverride: localHarnessBin,
@@ -316,7 +316,10 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
   const { catalog: harnesses, variable: harnessProfilesVariable } = harnessCatalogOf(env, envDenylist);
   const localHarnessBin = localHarnessBinOf(env, harnesses.localHarnessBasename);
   const providerBinDir = providerBinDirOf(env);
-  const runtime = userRuntimeOf(env, (): string | undefined => options.findUserRuntimeDir());
+  const runtime = userRuntimeOf(env, {
+    findUserRuntimeDir: (): string | undefined => options.findUserRuntimeDir(),
+    managerVariables: serviceManager.ownVariables,
+  });
   refuseExtensions(env);
   const { hostMemoryBytes } = options;
   const seatBase = seatLimitsOf(env, { cwd });
@@ -324,7 +327,7 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
 
   return {
     ...root,
-    isolationConfigPath: env.SEATD_ISOLATION_CONFIG,
+    isolationConfigPath: env[SEATD_VARIABLE.isolationConfig.current],
     roles: rolesOf(env),
     logLevel: logLevelOf(env),
     pid,

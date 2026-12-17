@@ -16,6 +16,7 @@ import { transitionSeat } from "./seat-lifecycle.machine.ts";
 import { releaseSeatName } from "./seat-names.service.ts";
 import { runScopeStop, scheduleScopeStop, scheduleStuckHeal } from "./seat-scope-stop.service.ts";
 import { stamp } from "./seat-stamps.service.ts";
+import { notifyStateWaiters } from "./seat-state-waiters.service.ts";
 
 /** The newest settled natural exits kept for `list` and `alive` (`pty/Lifecycle.kt:1073-1079`). */
 const MAX_EXITED_TOMBSTONES = 64;
@@ -216,12 +217,6 @@ function afterSettled(generation: SeatGeneration, record: SeatRecord): void {
   }
 }
 
-function notifySettleWaiters(core: SeatCore): void {
-  for (const waiter of [...core.settleWaiters]) {
-    waiter();
-  }
-}
-
 /** Runs a transition's effects in order. A throw keeps the bookkeeping done so far, then rethrows. */
 function runTransitionEffects(
   generation: SeatGeneration,
@@ -261,7 +256,7 @@ function afterStateChange(generation: SeatGeneration, record: SeatRecord, change
   if (change.to === "settled") {
     afterSettled(generation, record);
   }
-  notifySettleWaiters(generation.core);
+  notifyStateWaiters(generation.core);
 }
 
 function isKillEvent(state: SeatState, event: SeatLifecycleEvent): boolean {

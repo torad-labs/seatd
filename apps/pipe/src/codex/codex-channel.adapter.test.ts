@@ -1,9 +1,27 @@
 import { expect, test } from "bun:test";
+import { createJsonRpcChild } from "../_jsonrpc-child.ts";
+import { stringField } from "../acp/acp-json.policy.ts";
+import { jsonRpcChannelContract } from "../jsonrpc-channel.contract.ts";
 import { createCodexChannel } from "./codex-channel.adapter.ts";
 
 const FAST_TIMEOUT_MS = 25;
 const ERROR_CODE_REFUSED = -32_601;
 const SAMPLE_NUMERIC_RESULT = 42;
+/** Lines Codex wrote that nobody has taken yet. */
+const BUFFERED_LINES = 3;
+
+jsonRpcChannelContract("Codex", (options: { readonly requestTimeoutMs: number }) => {
+  const child = createJsonRpcChild();
+  const connection = createCodexChannel({
+    stdin: child.stdin,
+    stdout: child.stdout,
+    stderr: child.stderr,
+    exited: child.exited,
+    requestTimeoutMs: options.requestTimeoutMs,
+    close: (): void => child.stop(),
+  });
+  return { connection, child };
+});
 
 interface ChannelFixture {
   readonly connection: ReturnType<typeof createCodexChannel>;
@@ -27,6 +45,7 @@ function openChannel(options: {
     stderr: new ReadableStream<Uint8Array>({
       start: (controller: ReadableStreamDefaultController<Uint8Array>): void => controller.close(),
     }),
+    exited: Promise.withResolvers<number>().promise,
     requestTimeoutMs: options.requestTimeoutMs,
     close: (): void => {
       counts.closed += 1;
@@ -156,5 +175,40 @@ test("accepts null and primitive JSON-RPC result values instead of classifying t
     code: ERROR_CODE_REFUSED,
     message: "missing method",
   });
+  fixture.connection.close();
+});
+
+/** Codex's stdout carrying `count` notifications, read into the channel before anyone takes them. */
+async function channelHolding(count: number): Promise<ChannelFixture> {
+  const fixture = openChannel({ stdin: { write: (): number => 0, flush: (): number => 0 } });
+  const stdout = await fixture.stdout;
+  const lines = Array.from({ length: count }, (_, seq) =>
+    JSON.stringify({ jsonrpc: "2.0", method: `note/${seq}` }),
+  );
+  stdout.enqueue(new TextEncoder().encode(`${lines.join("\n")}\n`));
+  // A request answered after the notifications proves the channel has read every line before it.
+  const marker = fixture.connection.request("marker", {});
+  stdout.enqueue(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} })}\n`));
+  await marker;
+  return fixture;
+}
+
+test("a channel the session closed hands out none of the lines it had read, so none reaches a later Codex", async () => {
+  const fixture = await channelHolding(BUFFERED_LINES);
+  fixture.connection.close();
+  const incoming = fixture.connection.incoming()[Symbol.asyncIterator]();
+
+  expect((await incoming.next()).done).toBe(true);
+});
+
+test("a stdout that ends on its own still hands out every line it carried, in order", async () => {
+  const fixture = await channelHolding(BUFFERED_LINES);
+  (await fixture.stdout).close();
+  const methods: string[] = [];
+  for await (const line of fixture.connection.incoming()) {
+    methods.push(stringField(line, "method") ?? "");
+  }
+
+  expect(methods).toEqual(Array.from({ length: BUFFERED_LINES }, (_, seq) => `note/${seq}`));
   fixture.connection.close();
 });

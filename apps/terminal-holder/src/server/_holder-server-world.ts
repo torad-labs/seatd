@@ -7,8 +7,10 @@ import type {
 import {
   EXACT_STOP_CAPABILITY,
   HOLDER_PROTOCOL_VERSION,
+  OUTPUT_GAP_CAPABILITY,
   TERMINAL_WAIT_CAPABILITY,
 } from "@seatd/holder-protocol/holder-protocol";
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import {
   createMemoryTerminalLauncher,
   type MemoryLauncherOptions,
@@ -27,8 +29,21 @@ export const TOKEN = "holder-token-for-tests";
 export const STARTED_AT = 1_700_000_000_000;
 export const REPLAY_BYTES = 1024;
 /** What this holder advertises: a holder whose evidence proves input waits, as Linux's does, and that stops exactly. */
-export const CAPABILITIES: readonly string[] = [TERMINAL_WAIT_CAPABILITY, EXACT_STOP_CAPABILITY];
+export const CAPABILITIES: readonly string[] = [
+  TERMINAL_WAIT_CAPABILITY,
+  EXACT_STOP_CAPABILITY,
+  OUTPUT_GAP_CAPABILITY,
+];
 export const IDENTITY: HolderIdentity = { pid: 4242, instance: "holder-instance", startedAt: STARTED_AT };
+/** The build this holder names in its welcome. */
+export const BUILD: BuildIdentity = {
+  kind: "built",
+  version: "0.2.0",
+  commit: "a054e54",
+  dirty: false,
+  bun: "1.4.5",
+  id: "holder-build",
+};
 export const SPAWN: SpawnFields = {
   request: 1,
   argv: ["sh", "-c", "cat"],
@@ -68,6 +83,7 @@ export function holderWorld(options: HolderWorldOptions = {}): HolderWorld {
     protocol: HOLDER_PROTOCOL_VERSION,
     capabilities: options.capabilities ?? CAPABILITIES,
     identity: IDENTITY,
+    build: BUILD,
     replayBytes: REPLAY_BYTES,
     maxTerminalUnsentBytes: options.maxTerminalUnsentBytes,
     roundRobinQuantumBytes: options.roundRobinQuantumBytes,

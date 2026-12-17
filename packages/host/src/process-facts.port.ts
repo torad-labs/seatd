@@ -81,6 +81,12 @@ export interface ProcessFacts {
    * process too, whose fact it may refuse (macOS keeps that process's run state and CPU time from this user).
    */
   identity(pid: number): Read<ProcessIdentity>;
+  /**
+   * True only where the host shows `pid`'s row exited and left unreaped with every thread of it ended, the row a zombie
+   * leaves: whatever life had the pid, the one before it is over too. False proves nothing: a live process, one with a
+   * thread still running, none, or a row the host would not show. A host that cannot tell leaves this out.
+   */
+  isExitedUnreaped?(pid: number): boolean;
   /** Its threads, each an opaque id, sorted: compared and counted, never read. A read of its own, as it costs more. */
   threads(pid: number): Read<readonly string[]>;
   /** Its direct children, sorted. */
@@ -110,6 +116,11 @@ export interface ProcessFacts {
   onTerminal(device: number): Read<readonly number[]>;
   /** Every live process of the user this process runs as, sorted. */
   ofUser(): Read<readonly number[]>;
+  /**
+   * Every live process in group `pgid`, of any user, sorted: a process this user started under another effective
+   * user, as under sudo, is one. A process whose group cannot be read makes the list unreadable, as it may be one.
+   */
+  inGroup(pgid: number): Read<readonly number[]>;
   /**
    * One of this host's starts as a program writes it in `form`, so a record another program wrote can be compared
    * with it: undefined for a form this host does not write its starts in. The `start` form is the start itself.

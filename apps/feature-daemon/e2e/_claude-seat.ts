@@ -1,4 +1,5 @@
 import type { SeatExit, SeatSignal } from "#features/seats/seat.types.ts";
+import type { WriteOutcome } from "#features/seats/seat-input.types.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatProcess } from "#features/seats/seat-launcher.port.ts";
 import { ok, type Result } from "#kernel/result.ts";
 import { type ClaudeBox, createClaudeBox } from "../src/composition/server-world/_claude-box-program.ts";
@@ -29,7 +30,10 @@ function createClaudeSeat(pid: number): { readonly program: ClaudeBox; readonly 
     seatProcess: {
       pid,
       exited,
-      write: (bytes: Uint8Array): void => program.input(bytes),
+      write: (bytes: Uint8Array): WriteOutcome => {
+        program.input(bytes);
+        return ok();
+      },
       resize: () => undefined,
       signal: (signal: SeatSignal): void => {
         if (signal === "SIGKILL" || signal === "SIGTERM") {

@@ -1,5 +1,9 @@
 import { type Boundary, boundaryOf, drainRequest } from "../translator-drain.policy.ts";
+import { typedClearOf } from "./pipe-clear.policy.ts";
+import { isStopLine, stoppedResultLine, typedMessageUuidOf } from "./pipe-held-stop.policy.ts";
+import { modelOfControlLine } from "./pipe-model-switch.policy.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
+import type { ControlDecision } from "./pipe-relay.types.ts";
 
 const SWITCH_RUNS_FIRST =
   "the session is switching models after its queued messages finish; nothing of this line was written";
@@ -75,4 +79,39 @@ function finishSwapWait(state: SwitchState, line: string): void {
   }
 }
 
-export { afterQueuedTurns, askForDrain, behindSwap, finishSwapWait };
+/**
+ * Desktop's Stop while a model switch or a typed clear is in progress, in any of its waits (for the program before it
+ * to finish its queued work, or for the new program's answer), and no turn runs: each message the person typed that
+ * is held behind it is answered here as stopped, in the order sent, and no program is given it; the Stop goes on to
+ * whichever program takes input now. The launcher answers, not the program the switch leaves the session on, which may
+ * be plain Claude. The clear's own line is never answered: it was asked for before the Stop and finishes, and taking
+ * it out of the hold would leave its wait never ended and every later message held for good. A Stop while a turn runs
+ * is that turn's, and what is held runs after it. Undefined for any other line, or when none of this holds.
+ */
+function stopHeldMessages(state: SwitchState, line: string): ControlDecision | undefined {
+  const { openTurn, stdoutRelay, waitingSwap } = state;
+  if (
+    waitingSwap === undefined ||
+    (modelOfControlLine(waitingSwap.line) === undefined && typedClearOf(waitingSwap.line) === undefined) ||
+    openTurn === undefined ||
+    stdoutRelay === undefined ||
+    openTurn.isTurnOpen() ||
+    !isStopLine(line)
+  ) {
+    return undefined;
+  }
+  const waitedFor = typedMessageUuidOf(waitingSwap.line);
+  return {
+    answersHeld: (held: string): boolean => {
+      const userMessageUuid = typedMessageUuidOf(held);
+      if (userMessageUuid === undefined || userMessageUuid === waitedFor) {
+        return false;
+      }
+      const sessionId = stdoutRelay.sessionId() ?? state.sessionId ?? "";
+      stdoutRelay.insertLine(stoppedResultLine({ userMessageUuid, sessionId, uuid: crypto.randomUUID() }));
+      return true;
+    },
+  };
+}
+
+export { afterQueuedTurns, askForDrain, behindSwap, finishSwapWait, stopHeldMessages };

@@ -71,6 +71,7 @@ interface EpisodeStatements extends RecoveryQueries {
     [number, string, number | null, string | null, string | null, number]
   >;
   readonly selectOpen: Statement<EpisodeRow, []>;
+  readonly selectOpenOf: Statement<EpisodeRow, [string]>;
   readonly selectLabel: Statement<{ id: number }, [string]>;
   readonly selectEpisode: Statement<EpisodeRow, [number]>;
   readonly selectAdoption: Statement<EpisodeRow, [number]>;
@@ -96,6 +97,10 @@ function prepareStatements(database: Database): EpisodeStatements {
     ),
     selectOpen: database.query<EpisodeRow, []>(
       `SELECT ${EPISODE_COLUMNS} FROM episodes WHERE end_reason IS NULL ORDER BY id ASC`,
+    ),
+    // The open-episode index (episodes_open) keeps this to the open rows, however long the seat's history.
+    selectOpenOf: database.query<EpisodeRow, [string]>(
+      `SELECT ${EPISODE_COLUMNS} FROM episodes WHERE end_reason IS NULL AND seat = ? ORDER BY id ASC`,
     ),
     // Match migration 5’s partial index: a label is unique only among open episodes.
     selectLabel: database.query<{ id: number }, [string]>(
@@ -267,6 +272,8 @@ export function createEpisodeRepositorySqlite(options: {
       return written.changes === 1;
     },
     listOpen: (): readonly OpenEpisode[] => sql.selectOpen.all().map(toOpenEpisode),
+    listOpenEpisodes: (): readonly StoredEpisode[] => sql.selectOpen.all().map(toStoredEpisode),
+    openOf: (seat: SeatName): readonly StoredEpisode[] => sql.selectOpenOf.all(seat).map(toStoredEpisode),
     hasLabel: (label: string): boolean => sql.selectLabel.get(label) !== null,
     get: (id: EpisodeId): StoredEpisode | undefined => toOptionalEpisode(sql.selectEpisode.get(id)),
     latestOf: (seat: SeatName): ReturnType<EpisodeRepository["latestOf"]> =>

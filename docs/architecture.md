@@ -44,6 +44,15 @@ flowchart LR
   inherits stdout and stderr directly. When Claude Desktop launched the wrapper
   (`CLAUDE_CODE_HOST_SESSION_ID` set), it relays stdout instead so it can add its own
   stream-JSON events. The wrapper can re-register a live child after daemon restart.
+  A caller may rename the seat while it runs (capability `pipe-seat-rename`). The wrapper still registers and
+  reports under the launch name, which stays the seat's key: a re-registration of a process the daemon still holds,
+  under its token and scope, is answered with the plan it runs (`PipeLaunches.again`, which checks a new pid in the
+  seat's scope), so a wrapper whose `identify` hears the new name after a lost connection keeps the seat as it is.
+  Such a re-registration launches nothing, so the admission a stopping daemon closes does not refuse it (a verb's
+  `launchesSeat` judges each call). The stored rename is marked as a pipe seat's: the next daemon's takeover leaves
+  it waiting while the process still runs where its episode says, and drops it otherwise; the episode a
+  re-registration opens takes it up again when it continues the renamed process (`seat-pipe-names.service.ts`); any
+  other episode under the launch name drops it.
   For a typed clear on a translator, the wrapper sends a private drain request at the clear's
   position on stdin. The translator acknowledges only after its action queue has finished. A peer's
   replay, a withdrawal, or a single turn result is not that acknowledgement. Permission answers
@@ -53,7 +62,15 @@ flowchart LR
   A terminal child exit closes input before its remaining stdout is drained: real replies still reach
   Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
   closes only input; the current program can still speak. Plain Claude handles its own clear.
-  No holder or screen parser is involved.
+  A model switch stands once the program started for it accepts the switch. Until it answers, messages
+  and other switches wait while Desktop's other requests and answers go on to it. With no turn running,
+  Stop cancels the person's messages held behind a switch or a typed `/clear`. Each gets one stopped
+  result, in order, and neither program receives the message. The switch or clear itself continues.
+  Stop still reaches the current program. Messages sent afterward wait and run. During a running turn,
+  Stop targets that turn and the held messages run after it. A refusal of a switch, or the
+  program ending before it answers, starts the program it replaced again, as when the replacement
+  cannot start, so Desktop and the running program agree. If that program cannot start either, the
+  launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.
@@ -180,6 +197,71 @@ waits for its preceding change. If `agy` refuses the mode, the bridge reports th
 of running that message under the previous mode. A later accepted mode admits new messages.
 Approval replies and interrupts are still read while a change is pending.
 
+Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
+after it. A turn lasts from the moment `agy` is given its message until Desktop has its result, and
+covers a turn `agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
+is lost before it answers, a Stop that came for the turn still ends it, with one result saying it
+was stopped, and the prompt is not given to the `agy` opened in its place, which stays open, idle,
+for the next message. Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A
+message the person steered into the turn and `agy` refused was shown inside that turn, so it stops
+with it: whether the refusal came before the Stop or after, it gets one result of its own saying it
+was stopped, after the turn's, and `agy` is never given it. A steered message `agy` took ends with the
+turn; a peer's is given again. Stop while no turn runs reaches every message the person sent that
+`agy` has not been given, wherever it waits: behind an open of `agy`, a `UserPromptSubmit` hook, a
+change of mode, or the steps before its prompt. Each gets one result in its place in the queue,
+saying it was stopped as a stopped turn's does (stop reason `cancelled`), and `agy` is never given
+it, even when the open fails after the Stop. A message sent after the Stop runs. A model, effort or
+mode change is not a message: one waiting for the open is made of the `agy` that opens.
+
+Every request Claude Desktop can send has one decision in one table
+(`acp-request-decisions.policy.ts`), and the types refuse to build while a name in
+`acp-desktop-request-names.policy.ts` has none. A served request is answered at once, once the
+session is initialized, once `agy` is open, in its place in the queue, or by the drain before a
+replace; a request agy has no counterpart for is refused at once with `unsupported_request` and its
+reason; a request with nothing to do on agy is answered done. A line naming no request Desktop sends
+is a broken line: it is refused at once, like malformed input, with no `error_code`, and never
+queued. A control request never waits for a turn to end unless the person expects later messages to
+wait for it: a model, effort, MCP server or mode change still queued keeps its place ahead of later
+messages, and any other control left in the queue lets a later message join the running turn. Send
+now (`update_queued_message`, priority `now`) on a message `agy` has not been given stops the
+running turn and runs that message next, answering `applied`; on a message already given, stopped,
+withdrawn or unknown it answers `too_late`.
+
+Desktop offers a request that sits behind a feature only to a program whose initialize answer or
+`system/init` lists that feature in `capabilities`, and it keeps every feature a session's process
+ever listed. The translator lists exactly the features it serves (`update_queued_message_v1`). The
+names come from the installed Desktop: `scripts/desktop-requests.ts` reads its bundles and prints
+every request body it builds and the features it reads, and
+`fixtures/desktop-cli-protocol/desktop-requests.json` records them for the version installed. The
+table's test fails when a recorded name has no decision, when a table name is in no recorded list,
+or when a declared feature is not one Desktop reads; record a new Desktop version with the script
+before changing the table.
+
+The Codex translator decides the same names in a table of its own
+(`codex-request-decisions.policy.ts`), so a name Desktop gains does not build until both
+translators decide it. A request is served at once (Stop, Send now, withdrawal, tasks, mode,
+usage, version, checkpoints), at once once `initialize` is answered (context, MCP status, model,
+effort), in its place in the queue (`initialize`, rename) or by the drain; anything else is refused
+at once or answered done. Codex runs one message at a time, so a message sent during a turn waits
+for that turn; a request waits only when it is queued, and then holds the messages sent after it
+until it is answered. Send now, and a message sent at priority "now", is decided by
+`codex-send-now.policy.ts` from the phase the session is in (not initialized, Codex starting, the
+silent handoff turn, between it and the message's own turn, a turn running, the ended turn being
+recorded, idle with or without waiting work) and where the message stands (being given, next,
+behind messages only, behind a request, unknown). It is answered `applied` only when the message
+becomes the next one Codex is given; a running turn is stopped for it, and a message still being
+prepared is stopped as soon as Codex names its own turn, never during its handoff. A message that would
+still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
+decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends cancelled,
+never as an error. A message being prepared (Codex starting, its handoff, the moment before its
+turn) is answered cancelled at once and is never given to Codex as a turn; the handoff runs to its
+end, and the next message's turn carries the stopped message first, marked `[Request interrupted by
+user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
+running Stop changes nothing. Until the stop a Send now owes is sent, which is once Codex names the
+turn, withdrawing the message it was pressed for takes it back. The ast-grep rule
+`codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
+except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
+
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
 does not run the original call. A cancellation, timeout or failed approval is not a user denial.
@@ -188,7 +270,12 @@ For `apply_flag_settings`, the bridge accepts rule-only updates to `permissions.
 `permissions.deny` containing the exact name `mcp__ccd_session__start_session`. Deny wins;
 ask also covers suggestions that have no location. An empty list clears the corresponding
 restriction. A model switch keeps these updates separate from effort changes. Other permission
-writes, including mixed writes, return `unsupported_request` without a partial update.
+writes, including mixed writes, return `unsupported_request` without a partial update. So
+does a settings write that is not exactly `{ effortLevel }`. A refusal names what it did not
+apply: the write's top-level keys, the permission kinds, and whether a kind or a rule inside
+an accepted kind was refused. It gives names only, sorted, cut and capped; stripping can make
+two keys print alike, so the list is not a count of distinct keys. No rule text, folder or
+setting value is in the reply, because Desktop logs it.
 The bridge does not implement Claude's general file, shell or managed rules. It does not turn
 a suggestion into a saved rule or choose a standing ACP grant for a single approval.
 
@@ -203,7 +290,7 @@ a suggestion into a saved rule or choose a standing ACP grant for a single appro
 | `apps/web/` | Builds `seatd-web`: browser gateway and static xterm frontend. |
 | `packages/client/` | Bun/TypeScript client for wire protocol 1. |
 | `packages/holder-protocol/` | Frames and messages for the private daemon-to-holder socket. |
-| `packages/host/` | Host contracts and Linux/macOS adapters for host and process facts, containment membership, socket leases, and service readiness and watchdogs; also signal-number tables. |
+| `packages/host/` | Host contracts and Linux/macOS adapters for host and process facts, containment membership, socket leases, and service readiness and watchdogs; also signal-number tables, and `files/private-file.ts`, the one whole-file private write and replace every app's host-files adapters use. |
 | `packages/pipe-plan/` | Pure model-switch plan shared by the daemon and `seatd-pipe`. |
 | `packages/protocol/` | Client wire framing, verbs, error codes, capabilities and seatd root resolution. |
 | `packages/screen-engine/` | TypeScript bindings and the Rust rio-vt library for parsing and rendering terminal screens. |
@@ -386,6 +473,76 @@ declaration would hold a slot it never frees. If the stop fails while the run is
 until it says `done` again or its owner stops it. A run is read under the name the seat is called by, as the episode
 store keeps it across a rename.
 
+## Waiting for a seat slot
+
+A spawn at the seat ceiling is refused `SEAT_CAPACITY_EXHAUSTED`. `waitCapacity` (capability `capacity-wait`, the CLI's
+`seatd wait --capacity`) lets the refused program wait for a slot instead of retrying on a timer. The seats feature
+owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.service.ts` holds the callers.
+
+- **The admission test itself.** A caller first asks the host what a refused spawn asks (`prepareCapacity`, the
+  scan and the reconciliation `prepareAdmission` runs at the ceiling), then is judged by `isCapacityOpen` over the
+  same count admission uses, on a daemon still taking spawns. An unknown survivor set is never open. There is no
+  second predicate.
+- **Checked and held in one turn.** The test and the registration of the held caller run with nothing awaited
+  between them, so a slot that opens after the test is one the release then sees. Two callers can never both miss
+  an opening between their registrations.
+- **Released only by what frees a slot.** Every lifecycle transition ends in `afterStateChange`, which releases the
+  held callers once the test passes. Those that free a slot leave a slot-holding state for one that holds none:
+  `live`, `killing` or `exitedAwaitingScope` to `settled`, `spawning` or `stuck` to `removed`.
+  `seats-capacity-wait.test.ts` derives that list from the machine's table, and `seats-capacity-release.test.ts`
+  proves each one. A launch reaped without a transition, when its registry write failed, releases them as it goes. A
+  survivor scan that answers releases them too, since it can make an unknown set known or find that a previous
+  run's scope ended. When a change frees a slot but survivors or a stuck seat keep the test shut, the held callers
+  ask the host at once, as a spawn refused then would, since the last scan may still list a scope that just ended;
+  so they do when the survivor set is unknown. A survivor scope that ends, or a leader that leaves its scope,
+  announces itself to no one, so while any caller waits the service also asks every five seconds, and stops once no
+  one waits. A caller's deadline answers by the same test, so `full` is never said of an open slot.
+- **The host asked once, however many wait.** One question is out at a time. A change that asks while it is out
+  has one more asked once it answers, and so does a question whose scan was already in flight when it began and has
+  answered since, because that scan began before the question and may still list a scope that ended after: the
+  answer it gets is never older than the change. A scan merely still out adds no question, so questions cannot
+  repeat without the host being heard. A caller arriving within five seconds of the last answer reuses it rather
+  than asking again, so a crowd of callers, or the CLI's next round, costs the host one question per period. An
+  arriving caller whose question waited on such a scan asks once more before it is judged. A spawn's own admission
+  still asks as it always did.
+- **A hint, not a reservation.** One opening answers every caller held, and the next spawn decides. There is no
+  queue and no fairness promise, and admission itself is unchanged.
+- **Nothing kept for a caller that is gone.** A caller is held at most until its deadline (at most `MAX_WAIT_MS`, so
+  the CLI asks in rounds). It is let go when its connection closes: its deadline timer and listener are removed, and
+  the recheck stops with the last caller. A draining daemon releases no one; its callers see the connection end.
+- **Ended at the quiesce.** `waitCapacity` is a core verb counted in flight, so a held caller would hold the quiesce
+  to its deadline. The dispatcher's `refuseVerbs` calls the seats' `endCapacityWaits`, as it ends extensions'
+  waiting calls: every held caller is answered the quiesce's own refusal (`BACKEND_DENIED`, `server is quiesced —
+  not accepting new frames`) at once, one still asking the host is answered so when the host answers, and none is
+  answered `available` after it. The CLI prints that as `QUIESCED`, exit 4.
+
+## When a terminal falls behind
+
+Live output has a separate bounded queue per terminal, drained in round-robin turns. The holder keeps an
+independent replay. If a controller misses live bytes, its count of delivered bytes is no longer a valid replay
+offset. The holder ignores that controller's checkpoints for the affected terminal, including from old daemons.
+A new controller can checkpoint after a complete handover, but a truncated replay cannot certify itself complete.
+With an older holder that cannot report gaps, the daemon relies on bounded raw replay instead of sending
+potentially wrong checkpoints. Upgrade the holder when its PTYs can be stopped, not during live sessions.
+
+When both ends advertise `output-gap-v1` on the private holder socket, the holder also sends `outputGap`
+(kind 26, `{ id }`) before the remaining output or exit. The daemon marks that terminal's captures incomplete.
+No placeholder bytes are inserted into PTY output. A healthy terminal's already bounded backlog goes before
+its exit in the same round-robin queue, without a second, smaller tail limit. Flooding still affects only
+that terminal's live queue.
+
+A screen checkpoint must also preserve how the next bytes will be parsed. The native engine reports
+unfinished UTF-8 or control input and cursor, wrap, scrolling and alternate-screen state. If the daemon
+cannot represent that state it skips the drawing and relies on the holder's bounded replay instead.
+The checkpoint retains bounded plain-text history, not an archive of terminal output. Raw attach paints
+the current display directly, even if parser state prevents a checkpoint. Deploy the daemon with its matching
+native library. The holder still treats the drawing as opaque bytes.
+
+The reverse direction has a 4 MiB pending frame budget per holder connection. Input that does not fit is
+refused, and a skipped checkpoint leaves the previous replay intact. Small control frames have 64 KiB of
+additional headroom. Exhausting that reserve ends the connection; the daemon reconnects without replaying
+keystrokes whose delivery is uncertain.
+
 ## Wire protocol 1 at a glance
 
 The client socket carries UTF-8 JSON, prefixed with a 4-byte big-endian body length. Frame
@@ -472,6 +629,6 @@ frozen terminal cases through the real screen engine.
 | TypeScript | Type checking. |
 
 Install the pre-commit hook with `ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit`.
-It runs Biome and ast-grep on staged files. Run `bun test <paths>` for the tests relevant
-to your change and open a pull request. `bun run check` runs the tools, native build,
+It runs Biome and ast-grep on staged files. Use `bun test <paths>` for focused tests and
+`bun run test` for the full parallel suite. `bun run check` runs the tools, native build,
 test suite and parity corpus. Running the full Linux suite requires a systemd user manager.

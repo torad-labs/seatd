@@ -1,7 +1,10 @@
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
+import type { InputRefusal } from "#kernel/input-refusal.ts";
 import type { Result } from "#kernel/result.ts";
 import type { HeldTag, SeatExit, SeatSignal } from "./seat.types.ts";
+import type { WriteOutcome } from "./seat-input.types.ts";
 import type { TerminalWaitObservation, TerminalWaitRequest } from "./terminal-wait.port.ts";
 
 /*
@@ -20,6 +23,8 @@ export interface HolderIdentity {
   readonly startedAt: number;
   /** The most output a replay keeps after its checkpoint. */
   readonly replayBytes: number;
+  /** The holder's build, which it keeps across daemon upgrades; absent from a holder too old to name it. */
+  readonly build?: BuildIdentity | undefined;
 }
 
 /** One step of a replay: output as the terminal read it, or a resize, in the order they happened. */
@@ -95,6 +100,8 @@ export interface HolderRefusal {
  * never passes its exit. Nothing arrives after `disconnected`, and nothing after a `detach`.
  */
 export interface HolderEvents {
+  /** This controller cannot checkpoint this terminal until a new handover. */
+  outputGap?(id: number): void;
   output(id: number, chunk: Uint8Array): void;
   exited(id: number, exit: SeatExit): void;
   /** The holder is stopping and closes every terminal. Their exits follow. */
@@ -111,8 +118,16 @@ export interface HolderConnection {
   readonly held: readonly HeldTerminal[];
   /** Answers once the holder started the process or refused it. A connection that ends first fails it. */
   spawn(spawn: TerminalSpawn): Promise<Result<StartedTerminal, { readonly reason: string }>>;
-  /** Bytes for the terminal, as a keyboard sends them. */
-  write(id: number, bytes: Uint8Array): void;
+  /**
+   * Bytes for the terminal, as a keyboard sends them. Taken means queued for the holder in order behind what came
+   * before, and never sent again by this daemon. Only holderLost leaves it uncertain whether refused bytes arrived.
+   */
+  write(id: number, bytes: Uint8Array): WriteOutcome;
+  /**
+   * Why a write of this many bytes would be refused now, or undefined when it would be taken. Sends nothing. A holder
+   * that cannot say leaves it out, which reads as taken.
+   */
+  inputRefusal?(byteLength: number): InputRefusal | undefined;
   resize(id: number, size: GridSize): void;
   signal(id: number, signal: SeatSignal): void;
   /** Never queued across connections. A lost acknowledgement or an older holder answers false. */

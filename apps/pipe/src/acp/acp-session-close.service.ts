@@ -1,14 +1,16 @@
 import { controlError } from "./acp-control-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame } from "./acp-frames.policy.ts";
 import { runSessionEnd } from "./acp-hooks.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import type { PeerInbox } from "./acp-peer.types.ts";
 import { closeSdkBridge, settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
-import { dropPendingPermissions } from "./acp-session-detach.service.ts";
+import { dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
 
 /*
@@ -24,11 +26,13 @@ async function recoverFailedAction(
 ): Promise<void> {
   const message = describeError(error);
   state.deps.log(`seatd-pipe: queued ${action.kind} action failed: ${message}`);
+  dropCards(state);
   state.isTurnRunning = false;
   endSteerableTurn(state);
-  dropPendingPermissions(state);
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
-  if (!state.isClosed) {
+  // A message a Stop reached before `agy` was given it is answered as stopped, whatever failed after the Stop.
+  const isStopped = action.kind === "user" && isAnsweredAsStopped(state, action);
+  if (!(state.isClosed || isStopped)) {
     if (action.kind === "control") {
       state.deps.writeLine(controlError(action.requestId, message));
     } else if (action.peerDelivery === undefined) {
@@ -97,28 +101,57 @@ async function runAsyncCloseStep(
   }
 }
 
+/**
+ * Closes the live `agy`. In order, the transcript is flushed first and `agy` is then asked to end. A translator
+ * whose launcher is gone has nobody to wait for: `agy` is ended at once through the process handle the connection
+ * holds, and the connection is closed before the transcript is flushed, so neither outlives a stalled write. The
+ * commands `agy` ran lead groups of their own and are not touched; their launch records are kept.
+ */
+async function closeLive(
+  state: AcpSessionState,
+  live: NonNullable<AcpSessionState["live"]>,
+  isParentGone: boolean,
+): Promise<void> {
+  const { log } = state.deps;
+  runCloseStep(log, "drawer close", (): void => live.drawer.close());
+  if (isParentGone) {
+    runCloseStep(log, "end live agy", (): void => live.connection.kill?.());
+    runCloseStep(log, "close live agy", (): void => live.connection.close());
+  }
+  await runAsyncCloseStep(log, "flush transcript", (): Promise<void> => live.drawer.flushTranscript());
+  if (!isParentGone) {
+    runCloseStep(log, "close live agy", (): void => live.connection.close());
+  }
+}
+
 async function closeAcpSession(
   state: AcpSessionState,
   options: { readonly wakeup: WakeupCoordinator; readonly inbox: PeerInbox | undefined },
 ): Promise<void> {
   const { log } = state.deps;
+  runCloseStep(log, "draw withheld lines", (): void => options.wakeup.drawWithheld());
   state.isClosed = true;
   runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
   runCloseStep(log, "wakeup close", (): void => options.wakeup.close());
   runCloseStep(log, "close owned schedules", (): void => state.ownedSchedules?.close());
   runCloseStep(log, "end steerable turn", (): void => endSteerableTurn(state));
   runCloseStep(log, "settle pending MCP calls", (): void => settlePendingMcpCalls(state));
-  runCloseStep(log, "drop pending permissions", (): void => dropPendingPermissions(state));
+  runCloseStep(log, "drop pending permissions", (): void => {
+    dropPendingPermissions(state);
+    tellSessionState(state);
+  });
   runCloseStep(log, "close SDK bridge", (): void => closeSdkBridge(state));
   const { live } = state;
   state.live = undefined;
+  const isParentGone = state.deps.isLauncherGone?.() === true;
   if (live !== undefined) {
-    runCloseStep(log, "drawer close", (): void => live.drawer.close());
-    await runAsyncCloseStep(log, "flush transcript", (): Promise<void> => live.drawer.flushTranscript());
-    runCloseStep(log, "close live agy", (): void => live.connection.close());
+    await closeLive(state, live, isParentGone);
   }
   // An `agy` still answering `initialize`, or one whose open failed, is in no live session: closing ends its child.
   for (const connection of state.openingConnections) {
+    if (isParentGone) {
+      runCloseStep(log, "end opening agy", (): void => connection.kill?.());
+    }
     runCloseStep(log, "close opening agy", (): void => connection.close());
   }
   state.openingConnections.clear();

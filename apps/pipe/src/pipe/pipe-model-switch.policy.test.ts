@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import {
   initialProgramOf,
   isInitializeControlLine,
@@ -100,6 +101,27 @@ test("the session a launch runs is its --resume or --session-id value in either 
   expect(sessionIdOf(["--session-id", "s3"])).toBe("s3");
   expect(sessionIdOf(["--session-id=s4"])).toBe("s4");
   expect(sessionIdOf(["--input-format", "stream-json"])).toBeUndefined();
+});
+
+/*
+ * The launcher hands a session on at a clear by the id it reads here, and the translator it started recorded its
+ * commands under the id it read for itself. Read two ways, the clear would hand on another session's commands, or none.
+ */
+test.each([
+  { label: "one resume", args: ["--model=m", "--resume", "s1"] },
+  { label: "two different resumes", args: ["--resume=s1", "--resume=s2"] },
+  { label: "a session id before a resume", args: ["--session-id=s3", "--resume=s1"] },
+  { label: "a resume before a session id", args: ["--resume=s1", "--session-id=s3"] },
+  { label: "a resume that is another flag's value", args: ["--model", "--resume", "s1", "--session-id=s3"] },
+  { label: "a resume said blank after it was said", args: ["--resume=s1", "--resume=", "--session-id=s3"] },
+  { label: "no session", args: ["--model=m"] },
+])("the launcher reads the session of a launch given $label as the translator it starts does", ({ args }) => {
+  const translator = parseClaudeArgs(args);
+  expect(sessionIdOf(args)).toBe(translator.resume ?? translator.sessionId);
+});
+
+test("of two different resumes the launch runs the last, as `claude` reads a flag given twice", () => {
+  expect(sessionIdOf(["--resume=s1", "--resume=s2"])).toBe("s2");
 });
 
 test("resuming updates --resume, turns --session-id into --resume, or appends --resume", () => {

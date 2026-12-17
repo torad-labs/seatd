@@ -1,4 +1,5 @@
 import { DRAFT_ID_DIGITS } from "@seatd/protocol/verb-submit-draft";
+import type { SeatInputRefused } from "#kernel/input-refusal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -12,8 +13,8 @@ import type {
 import {
   type InputWatchDeps,
   observeInput,
-  sendKeys,
   startWaiting,
+  typeKeys,
   type Waiting,
 } from "./input-watch.service.ts";
 import type { InputLine, ScreenHash, SeatGone, SubmitLimits } from "./submit.types.ts";
@@ -22,7 +23,7 @@ import type { InputLine, ScreenHash, SeatGone, SubmitLimits } from "./submit.typ
 interface EffectsRun {
   readonly next: DraftSubmitInput | undefined;
   readonly waiting: Waiting | undefined;
-  readonly concluded: DraftSubmitMachineOutcome | undefined;
+  readonly concluded: DraftSubmitMachineOutcome | SeatInputRefused | undefined;
 }
 
 function runEffects(
@@ -34,10 +35,16 @@ function runEffects(
   let next: DraftSubmitInput | undefined;
   for (const effect of effects) {
     switch (effect.kind) {
-      case "sendKeys":
+      case "sendKeys": {
         waiting = undefined;
-        next = sendKeys(deps, { seat: options.seat, keys: effect.keys });
+        const sent = typeKeys(deps, { seat: options.seat, keys: effect.keys });
+        if (sent.kind === "inputRefused") {
+          // The seat lives: the machine's seatGone would say it ended. The submit ends with the refusal itself.
+          return { next, waiting, concluded: sent };
+        }
+        next = sent;
         break;
+      }
       case "awaitInput":
         waiting = startWaiting(deps, effect);
         break;
@@ -89,7 +96,7 @@ async function runMachine(
   deps: DraftSubmitServiceDeps,
   seat: SeatName,
   expected: string | undefined,
-): Promise<DraftSubmitMachineOutcome> {
+): Promise<DraftSubmitMachineOutcome | SeatInputRefused> {
   let state: DraftSubmitState = { kind: "idle" };
   let input: DraftSubmitInput = { kind: "requested", limits: deps.limits, expected };
   let waiting: Waiting | undefined;
@@ -122,6 +129,9 @@ async function submitInTurn(
     return err({ kind: "noInputBox" });
   }
   const outcome = await runMachine(deps, seat, request.draft);
+  if (outcome.kind === "inputRefused") {
+    return err(outcome);
+  }
   if (outcome.kind === "seatGone") {
     return err({ kind: "seatGone", seat });
   }
@@ -160,8 +170,11 @@ export type DraftSubmitReceipt = Exclude<DraftSubmitMachineOutcome, { readonly k
   readonly screenHash: ScreenHash;
 };
 
-/** The ends that are not a reply: the seat is gone before any key, or its profile names no input box. */
-export type DraftSubmitFailure = SeatGone | { readonly kind: "noInputBox" };
+/**
+ * The ends that are not a reply: the seat is gone before any key, its terminal refused the key while the seat lives
+ * (`holderLost` leaves it unknown whether the Enter arrived), or its profile names no input box.
+ */
+export type DraftSubmitFailure = SeatGone | SeatInputRefused | { readonly kind: "noInputBox" };
 
 export interface DraftSubmitService {
   /**

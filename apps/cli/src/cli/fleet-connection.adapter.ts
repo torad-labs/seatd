@@ -59,6 +59,7 @@ export async function findToken(source: TokenSource): Promise<Result<string | un
 export async function connectToDaemon(input: {
   readonly env: Environment;
   readonly rootFlag: string | undefined;
+  readonly deadlineMs?: number | undefined;
 }): Promise<Result<SeatdClient, CliFailure>> {
   const connected = await connectFromRoot(input);
   if (connected.ok) {

@@ -16,7 +16,8 @@ const DESKTOP_FIRST =
 const EXECUTABLE = "755";
 
 interface DesktopScene {
-  readonly daemon: FleetDaemon;
+  /** The daemon whose root the launcher connects to. */
+  readonly daemon: Pick<FleetDaemon, "home">;
   readonly workDir: string;
   readonly transcriptHome: string;
   readonly events?: string;

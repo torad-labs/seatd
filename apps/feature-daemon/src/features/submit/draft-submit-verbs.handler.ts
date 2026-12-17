@@ -31,6 +31,13 @@ function draftFailureOf(failure: DraftSubmitFailure, seat: string): WireFailure 
   if (failure.kind === "seatGone") {
     return { code: "UNKNOWN_SEAT", reason: `no screen for seat: ${seat}` };
   }
+  if (failure.kind === "inputRefused") {
+    // `holderLost` leaves it unknown whether the Enter arrived, so the reply never says nothing was pressed.
+    return {
+      code: "BACKEND_DENIED",
+      reason: `submit-draft refused: the terminal of seat ${seat} did not take the Enter (${failure.reason}); read the seat before pressing again`,
+    };
+  }
   return {
     code: "BACKEND_DENIED",
     reason:

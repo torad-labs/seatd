@@ -4,6 +4,7 @@ import type { Logger } from "#kernel/logger.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatSignal } from "./seat.types.ts";
+import { countsAsInScope } from "./seat-membership.service.ts";
 import type { PidControl, PidIdentity } from "./seat-pipe.port.ts";
 
 /*
@@ -31,6 +32,10 @@ interface LeaderWatch {
   readonly identity: Promise<PidIdentity | undefined> | undefined;
   readonly since: number;
   isSeenInScope: boolean;
+  /** Whether a look found the leader running where it belongs: in its scope, or, with none, as the process it was. */
+  isFound: boolean;
+  /** Whether this watch has logged that the host could not say whether the leader still runs. */
+  isUnknownLogged: boolean;
 }
 
 function identityOf(pids: PidControl | undefined, pid: number): Promise<PidIdentity | undefined> | undefined {
@@ -45,25 +50,39 @@ function identityOf(pids: PidControl | undefined, pid: number): Promise<PidIdent
   });
 }
 
+/**
+ * Whether the leader is still the process it was: kept while it is, and while the host will not say, which is never
+ * read as its end (logged once a watch). A leader whose start could not be read is asked of by its pid alone, and is
+ * ended only once no process has the pid.
+ */
 async function isStillRunning(
-  pids: PidControl | undefined,
-  identity: Promise<PidIdentity | undefined> | undefined,
+  deps: Pick<LeaderObservationDeps, "pids" | "logger">,
+  watch: LeaderWatch,
 ): Promise<boolean> {
-  if (pids === undefined || identity === undefined) {
+  const { pids } = deps;
+  if (pids === undefined || watch.identity === undefined) {
     return true;
   }
-  const known = await identity;
-  if (known === undefined) {
-    return false;
+  const known = await watch.identity;
+  const presence = await pids.presenceOf(known ?? { pid: watch.leader.pid });
+  if (presence !== "unknown") {
+    return presence === "alive";
   }
-  return (await pids.startOf(known.pid)) === known.start;
+  if (!watch.isUnknownLogged) {
+    watch.isUnknownLogged = true;
+    deps.logger.warn("a pipe seat's leader is kept: the host cannot say whether it is still running", {
+      seat: watch.leader.seat,
+      pid: watch.leader.pid,
+    });
+  }
+  return true;
 }
 
 function isInScope(
   membership: ContainmentMembership,
   leader: { readonly pid: number; readonly scope: ScopeName },
 ): boolean {
-  return membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid) !== "outside";
+  return countsAsInScope(membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid));
 }
 
 async function isLeaderThere(
@@ -82,16 +101,18 @@ async function isLeaderThere(
 async function isLeaderRunning(deps: LeaderObservationDeps, watch: LeaderWatch): Promise<boolean> {
   const { leader } = watch;
   if (leader.scope === undefined) {
-    return await isStillRunning(deps.pids, watch.identity);
+    watch.isFound = await isStillRunning(deps, watch);
+    return watch.isFound;
   }
   if (isInScope(deps.membership, { pid: leader.pid, scope: leader.scope })) {
     watch.isSeenInScope = true;
+    watch.isFound = true;
     return true;
   }
   if (watch.isSeenInScope || deps.clock.monotonicMs() - watch.since >= deps.scopeGraceMs) {
     return false;
   }
-  return await isStillRunning(deps.pids, watch.identity);
+  return await isStillRunning(deps, watch);
 }
 
 function signalLeader(
@@ -124,6 +145,8 @@ function watchOf(deps: Pick<LeaderObservationDeps, "clock" | "pids">, leader: Pi
     identity: identityOf(deps.pids, leader.pid),
     since: deps.clock.monotonicMs(),
     isSeenInScope: leader.isSeenInScope,
+    isFound: false,
+    isUnknownLogged: false,
   };
 }
 

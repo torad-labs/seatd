@@ -1,6 +1,6 @@
 import { lstatSync, realpathSync } from "node:fs";
+import { hasPasteEndMarker } from "@seatd/protocol/paste-end-marker.policy";
 import type { MessageChannelOutcome } from "#features/messaging/message-channel.port.ts";
-import { hasPasteEndMarker } from "#kernel/paste-end-marker.ts";
 import { incompletePeerWrite } from "./peer-write.policy.ts";
 
 const encoder = new TextEncoder();

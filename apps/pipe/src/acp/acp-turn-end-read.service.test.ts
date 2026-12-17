@@ -22,7 +22,6 @@ import { runAcpSession } from "./acp-session.service.ts";
 function watchWithUnread(steps: readonly WakeupTranscriptStep[]): WakeupWatchPort {
   return {
     watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => ({
-      pause: (): void => undefined,
       resumeFromEnd: (): Promise<void> => Promise.resolve(),
       pollNow: (): Promise<void> => {
         for (const step of steps) {

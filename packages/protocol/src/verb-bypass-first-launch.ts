@@ -56,7 +56,8 @@ export function readBypassFirstLaunchResult(result: JsonValue): ParseResult<Bypa
 
 /** The host, a role or a seat may record the fact; it names no seat, so it takes no target. */
 export const BYPASS_FIRST_LAUNCH_VERB: VerbSpec<BypassFirstLaunchArguments, BypassFirstLaunchResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: undefined,
   capability: FIRST_LAUNCH_BYPASS_CAPABILITY,
   addedCapabilities: [

@@ -2,6 +2,8 @@ import type { PipeModelSwitch, PipeSpawnResult } from "@seatd/protocol/verb-pipe
 import type { Boundary } from "../translator-drain.policy.ts";
 import type { InitialProgram } from "./pipe-model-switch.policy.ts";
 import type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
+import type { SwapResult } from "./pipe-relay.types.ts";
 import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
@@ -40,7 +42,31 @@ type SwitchOpenTurn = Pick<
   | "hasQueuedMessages"
   | "waitUntilIdle"
   | "payOwed"
+  | "untilOutputRead"
 >;
+
+/** What a switch's replacement made of the line it was started for; ending before it answered is refusing it. */
+type SwitchFate = "unanswered" | "accepted" | "refused";
+
+/** How the seat waits for a switch's replacement to answer: the model it was started for, and the way back. */
+interface AnswerWait {
+  readonly model: string;
+  /** Starts the program the replacement replaced again. */
+  goBack(): Promise<SwapResult>;
+}
+
+/** A model switch whose replacement runs in the seat but has not answered the line it was started for. */
+interface UnansweredSwitch extends AnswerWait {
+  readonly line: string;
+  readonly requestId: string;
+  fate: SwitchFate;
+  /** Settles once `fate` is known. */
+  readonly answered: Promise<void>;
+  /** The replacement's answer, or its end: the first one decides. */
+  settle(fate: Exclude<SwitchFate, "unanswered">): void;
+  /** Ends the session, once the replacement has ended, should the line be dropped before the seat goes back. */
+  endIfDropped?: (() => void) | undefined;
+}
 
 interface SwitchState {
   readonly deps: ModelSwitchDeps;
@@ -82,6 +108,38 @@ interface SwitchState {
         readonly drain?: { boundary: Boundary; cancel(): void };
       }
     | undefined;
+  unanswered?: UnansweredSwitch | undefined;
 }
 
-export type { ChildStartedOptions, OpeningLines, SwitchOpenTurn, SwitchState };
+interface SwapRequest {
+  readonly model: string;
+  readonly nextSwitch: PipeModelSwitch | undefined;
+  readonly line: string;
+  /** Why the program is replaced: a model change, or a clear that begins a new conversation on the same model. */
+  readonly cause: Exclude<ReplacedBy, "restart">;
+  /** A new conversation the replacement begins, resuming none; the rollback, if any, resumes the one left. */
+  readonly freshSessionId?: string | undefined;
+  readonly openingLines?: OpeningLines | undefined;
+  cancelScopeOf(argv: readonly string[]): string | undefined;
+  watch(child: PipeChild): void;
+  /** The replacement became the program the seat runs: the swap happened, whatever fails after. */
+  onTakenOver?(): void;
+}
+
+/** The program the seat ran before a swap, and how it ended when stopped. */
+interface PreviousProgram {
+  readonly previousSwitch: PipeModelSwitch | undefined;
+  readonly previousModel: string | undefined;
+  readonly oldExit: ChildExit;
+}
+
+export type {
+  AnswerWait,
+  ChildStartedOptions,
+  OpeningLines,
+  PreviousProgram,
+  SwapRequest,
+  SwitchOpenTurn,
+  SwitchState,
+  UnansweredSwitch,
+};

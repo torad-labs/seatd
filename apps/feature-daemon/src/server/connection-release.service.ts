@@ -52,6 +52,18 @@ function releaseHeldResources(ctx: ConnectionContext, hasUnauthenticatedSlot: bo
 }
 
 /**
+ * Returns the handover of every reply still queued, a frame begun but not finished included: none of them will
+ * reach the peer now, so what each carries goes back where it came from.
+ */
+function returnUnwrittenReplies(ctx: ConnectionContext): void {
+  for (const entry of ctx.outbound) {
+    const { handover } = entry;
+    entry.handover = undefined;
+    handover?.returned();
+  }
+}
+
+/**
  * Stamps every recorded generation `faultTruncated` for losing this connection and forgets
  * them, so the release stamps what it knows and a spawn completing after the release stamps
  * its own the same way. Each stamp is contained: one failure breaks nothing else.
@@ -76,7 +88,7 @@ export function releaseAttribution(ctx: ConnectionContext, released: Principal):
 
 /**
  * Releases everything the connection holds, once: the timers, the streams, the generations it spawned,
- * the rest, and last the waiting call it runs.
+ * the rest, the waiting call it runs, and last the replies it never wrote.
  */
 export function releaseEverything(ctx: ConnectionContext, hasUnauthenticatedSlot: boolean): void {
   if (ctx.hasReleased) {
@@ -93,4 +105,7 @@ export function releaseEverything(ctx: ConnectionContext, hasUnauthenticatedSlot
   releaseHeldResources(ctx, hasUnauthenticatedSlot);
   // A waiting call it runs stops waiting: no reply can reach the peer, and none holds the drain.
   ctx.lifetime.abort();
+  // Then the replies it never wrote give back what they carry, once its own waits are gone, so none of them is
+  // handed what this connection just gave back.
+  returnUnwrittenReplies(ctx);
 }

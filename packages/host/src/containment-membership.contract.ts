@@ -10,8 +10,6 @@ import type { Read } from "./process-facts.port.ts";
 
 /** A budget no containment of the suite's reaches. */
 const ROOMY = 64;
-/** Long enough for any read the suite makes. */
-const BUDGET_MS = 5000;
 /** How long a launch may take to place its process, as long as the pipe launcher waits for it (32-pipe-seats.md). */
 const ARRIVAL_MS = 20_000;
 /** How often a look for a launched process is made, as often as the pipe launcher looks. */
@@ -19,10 +17,7 @@ const LOOK_MS = 10;
 /** A test that waits for a launch has the arrival's time and some to spare. */
 const LAUNCH_TEST_MS = 30_000;
 
-const roomy = (): { readonly processes: number; readonly until: number } => ({
-  processes: ROOMY,
-  until: Date.now() + BUDGET_MS,
-});
+const roomy = (): { readonly processes: number } => ({ processes: ROOMY });
 
 /** The members a read knew, failing the test when it knew none. */
 function known(read: Read<Members>): Members {
@@ -70,6 +65,19 @@ function memberTests(makeWorld: () => ContainmentWorld): void {
       expect(world.membership.membership(made, made.child)).toBe("inside");
     }));
 
+  test("asked of a process outside it as if it were its leader, never places it inside or on its way in", () =>
+    inWorld(makeWorld, async (world: ContainmentWorld) => {
+      const made = await world.contain();
+      const outsider = await world.outsider();
+      // A pid the leader had, reused by another process: being where its parent is does not make it the leader. A host
+      // that keeps the grouping proves it outside; where a process can leave, one that names no scope may be unknown.
+      let answers: Membership[] = ["outside"];
+      if (world.membership.canLeave) {
+        answers = ["outside", "unknown"];
+      }
+      expect(answers).toContain(world.membership.membership({ id: made.id, leader: outsider }, outsider));
+    }));
+
   test("asked with a leader that is not in it, is unreadable with a reason", () =>
     inWorld(makeWorld, async (world: ContainmentWorld) => {
       const made = await world.contain();
@@ -81,24 +89,11 @@ function memberTests(makeWorld: () => ContainmentWorld): void {
 }
 
 function budgetTests(makeWorld: () => ContainmentWorld): void {
-  test("with a budget below its members is unreadable, never a short list", () =>
+  test("with a budget below its members is unreadable, saying so, never a short list", () =>
     inWorld(makeWorld, async (world: ContainmentWorld) => {
       const made = await world.contain();
-      const read = world.membership.members(made, {
-        processes: 1,
-        until: Date.now() + BUDGET_MS,
-      });
-      expect(read.kind).toBe("unreadable");
-    }));
-
-  test("with a budget whose time has passed is unreadable", () =>
-    inWorld(makeWorld, async (world: ContainmentWorld) => {
-      const made = await world.contain();
-      const read = world.membership.members(made, {
-        processes: ROOMY,
-        until: Date.now() - 1,
-      });
-      expect(read.kind).toBe("unreadable");
+      const read = world.membership.members(made, { processes: 1 });
+      expect(read.kind === "unreadable" && read.reason).toContain("more than its budget can read");
     }));
 }
 
@@ -139,19 +134,26 @@ async function lookUntilInside(look: () => Membership, until: number): Promise<M
 /** What the pipe launcher asks, its first caller: whether the process it started is in its containment yet. */
 function launchTests(makeWorld: () => ContainmentWorld): void {
   test(
-    "places a process started through its own launch inside within 20 s, and at the first look with no wrapper",
+    "places a process started through its own launch inside within 20 s, at the first look with no wrapper, and never outside while it runs, from its first look on",
     () =>
       inWorld(makeWorld, async (world: ContainmentWorld) => {
         const launched = await world.launch();
-        const look = (): Membership =>
-          world.membership.membership({ id: launched.id, leader: launched.pid }, launched.pid);
-        // With no wrapper there is nothing to wait for: the first look finds the process inside.
+        const answers: Membership[] = [];
+        const look = (): Membership => {
+          const answer = world.membership.membership({ id: launched.id, leader: launched.pid }, launched.pid);
+          answers.push(answer);
+          return answer;
+        };
+        // With no wrapper there is nothing to wait for: the first look finds the process inside. A wrapper is looked
+        // at at once too: until it has moved itself in, it is entering, never proof that it left.
+        const firstLook = look();
         let unwrappedFirstLook: Membership = "inside";
         if (!launched.hasWrapper) {
-          unwrappedFirstLook = look();
+          unwrappedFirstLook = firstLook;
         }
         expect(unwrappedFirstLook).toBe("inside");
         expect(await lookUntilInside(look, Date.now() + ARRIVAL_MS)).toBe("inside");
+        expect(answers).not.toContain("outside");
       }),
     LAUNCH_TEST_MS,
   );

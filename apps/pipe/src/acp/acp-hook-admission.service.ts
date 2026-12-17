@@ -1,7 +1,7 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import { promptVerdictOf } from "./acp-hook-admission.policy.ts";
 import { userPromptPayload } from "./acp-hook-payload.policy.ts";
 import { hooksOf, runCommands } from "./acp-hook-runs.service.ts";
@@ -146,7 +146,6 @@ async function answerBlockedPrompt(
   live: LiveSession,
   blocked: { readonly entry: QueuedUserAction; readonly reason: string; readonly error?: string },
 ): Promise<void> {
-  const context = { sessionId: live.sessionId, uuid: (): string => state.deps.uuid() };
   if (isInboxEntry(blocked.entry)) {
     live.drawer.recordQueueOperation({
       operation: "remove",
@@ -157,7 +156,9 @@ async function answerBlockedPrompt(
   } else {
     await presentUserEntry(state, live, blocked.entry);
   }
-  state.deps.writeLine(sessionStateChangedFrame(context, "running"));
+  // The blocked message's turn is drawn whole, at once: it runs only between these two lines.
+  state.isTurnRunning = true;
+  tellSessionState(state, live);
   live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
   live.drawer.onUpdate({
     sessionUpdate: "agent_message_chunk",
@@ -172,7 +173,8 @@ async function answerBlockedPrompt(
     model: state.currentModel,
     window: state.contextWindowOverride ?? live.roster.contextWindow,
   });
-  state.deps.writeLine(sessionStateChangedFrame(context, "idle"));
+  state.isTurnRunning = false;
+  tellSessionState(state, live);
   await state.wakeup?.afterUserTurn();
 }
 

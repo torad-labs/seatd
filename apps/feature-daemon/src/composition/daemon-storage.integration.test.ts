@@ -159,6 +159,21 @@ describe("the declarations an earlier daemon stored", () => {
     expect(JSON.parse(envCellOf(folder, "builder-a") ?? "null")).toEqual(OWN_ENV);
   });
 
+  test("a row holding only what is no authority, the role token's former name among it, stays byte for byte", async () => {
+    const folder = newFolder();
+    // Spaced as no rewrite would write it, so any rewrite of the cell shows.
+    const kept = '{ "TORAD_ROLE_TOKEN": "role", "TORAD_ATTACH_PREFIX": "b", "FOO": "bar" }';
+    storeRow(folder, "builder-a", kept);
+
+    await using stack = new AsyncDisposableStack();
+    const storage = openDaemonStorage(folder, stack);
+    const read = storage.declarations.get(seatNamed("builder-a"));
+    await stack.disposeAsync();
+
+    expect(read?.ok === true && read.value.env).toEqual(JSON.parse(kept));
+    expect(envCellOf(folder, "builder-a")).toBe(kept);
+  });
+
   test("a row whose env cell is damaged stays as it was stored", async () => {
     const folder = newFolder();
     storeRow(folder, "builder-a", DAMAGED_ENV);

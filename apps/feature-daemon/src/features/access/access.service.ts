@@ -7,7 +7,7 @@ import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type AttachLedger, createAttachLedger } from "./attach-ledger.service.ts";
 import type { MintedToken, MintRefusal, MintRequest } from "./attach-token.types.ts";
-import { authorize, authorizeExtension } from "./authorization.policy.ts";
+import { authorize } from "./authorization.policy.ts";
 import type { AuthorizationDecision, AuthorizationRequest } from "./authorization.types.ts";
 import type { ClientTokenRepository, ClientTokenWriteFailure } from "./client-token.repository.ts";
 import type { TokenRepository } from "./token.repository.ts";
@@ -233,8 +233,6 @@ export interface AccessService {
   authenticate(token: string): Result<Principal, AuthenticationFailure>;
   /** Whether a principal may call a verb on a target, by the pure policy. */
   authorize(request: AuthorizationRequest): AuthorizationDecision;
-  /** Whether a principal may call a running extension's verb, by the class the extension declares. */
-  authorizeExtension(request: AuthorizationRequest): AuthorizationDecision;
   /**
    * The live seat a token names, for `identify` (17-evaluation-layer.md section 3), or undefined
    * for every other token: unknown, empty, the host's, a role's, an attach token, or a seat token
@@ -294,7 +292,6 @@ export function createAccessService(deps: AccessServiceDeps): AccessService {
     authenticate: (token: string): Result<Principal, AuthenticationFailure> => authenticate(context, token),
     // The policy is the whole answer. The service exposes it so delivery never reaches into the domain.
     authorize,
-    authorizeExtension,
     identify: (token: string): SeatName | undefined => identify(context, token),
     mintSeatToken: (seat: SeatName): string => mintSeatToken(context, seat),
     restoreSeatToken: (seat: SeatName, token: string): void => {

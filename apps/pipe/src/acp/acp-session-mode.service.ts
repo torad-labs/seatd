@@ -1,24 +1,16 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { controlOk } from "./acp-control-frames.policy.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
 import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 
-async function reviveAfterEndedMode(state: AcpSessionState, requestId: string, mode: string): Promise<void> {
-  state.permissionMode = mode;
-  const revived = await state.ensureLive(state.lastParsedMcp);
-  if (state.isClosed) {
-    return;
-  }
-  if (revived === undefined) {
-    throw new Error(state.unusableReason ?? "agy is unavailable");
-  }
-  state.deps.writeLine(controlOk(requestId));
-}
-
-/** Sets the mode, and the `agy` mode that goes with it (`agyModeOf`); a mode `agy` refuses is not set. */
+/**
+ * Sets the mode, and the `agy` mode that goes with it (`agyModeOf`); a mode `agy` refuses is not set. An `agy` that
+ * ends under the change leaves the session as one that ended before it: the mode is the session's, and the next open,
+ * which the next message or change makes in its turn, puts `agy` in it. No `agy` is started here, outside that turn.
+ */
 async function handleSetPermissionMode(
   state: AcpSessionState,
   requestId: string,
@@ -37,10 +29,7 @@ async function handleSetPermissionMode(
     });
     if (answer.kind === "ended") {
       detachDeadAcpSession(state, live.connection);
-      await reviveAfterEndedMode(state, requestId, mode);
-      return;
-    }
-    if (answer.kind !== "result") {
+    } else if (answer.kind !== "result") {
       throw new Error(`set_permission_mode: agy did not take mode ${agyMode}`);
     }
   }
@@ -49,9 +38,7 @@ async function handleSetPermissionMode(
   if (mode === "dontAsk" && state.pendingPermissions.size > 0) {
     dropPendingPermissions(state, true);
     if (state.pendingPermissions.size === 0 && live !== undefined && !state.isClosed) {
-      state.deps.writeLine(
-        sessionStateChangedFrame({ sessionId: live.sessionId, uuid: state.deps.uuid }, "running"),
-      );
+      tellSessionState(state);
       state.wakeup?.onTurnReadyToEnd();
     }
   }
@@ -67,7 +54,7 @@ function scheduleMode(state: AcpSessionState, requestId: string, request: JsonRe
   const ordered = (): Promise<void> => previous?.then(apply, apply) ?? apply();
   let pending: Promise<void>;
   if (
-    (state.isDispatchingUser === true && !state.isTurnRunning) ||
+    (state.dispatching !== undefined && !state.isTurnRunning) ||
     state.queuedActions.some((action) => action.kind === "user" || action.beginMode !== undefined)
   ) {
     const ready = Promise.withResolvers<void>();

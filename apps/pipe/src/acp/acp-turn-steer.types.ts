@@ -1,4 +1,4 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import type { PromptReads } from "./acp-prompt-reads.policy.ts";
 
@@ -60,9 +60,23 @@ interface OpenTool {
   readonly scheduleKey?: string | undefined;
 }
 
+type BackgroundedStep = Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>;
+
+/** What ties a command `agy` sent to the background to its call (`acp-turn-background.service.ts`). */
+interface BackgroundTies {
+  /** Tasks the launch witness ties to a call `agy` has not announced yet, by that call's id, with their result. */
+  readonly awaited: Map<string, BackgroundedStep>;
+  /** The calls `agy` announced over ACP in the turn. */
+  readonly announced: Set<string>;
+  /** How many calls `agy`'s transcript says the turn made. */
+  callsMade: number;
+}
+
 interface TurnSteerState {
   /** Tool calls of the running turn that have not finished or been backgrounded, each with its command. */
   readonly openForegroundTools: Map<string, OpenTool>;
+  /** What ties a command of the turn `agy` sent to the background to its call. */
+  readonly background: BackgroundTies;
   /** Messages already steered into `agy` that Desktop is shown once no foreground tool awaits its result. */
   readonly unshown: QueuedUserAction[];
   readonly inboxPrompts: Map<string, InboxPrompt>;
@@ -92,4 +106,13 @@ interface TurnSteerState {
   cancellingPrompt: Promise<AcpAnswer> | undefined;
 }
 
-export type { ActivePrompt, InboxPrompt, OpenTool, QueuedOrigin, QueuedUserAction, TurnSteerState };
+export type {
+  ActivePrompt,
+  BackgroundedStep,
+  BackgroundTies,
+  InboxPrompt,
+  OpenTool,
+  QueuedOrigin,
+  QueuedUserAction,
+  TurnSteerState,
+};

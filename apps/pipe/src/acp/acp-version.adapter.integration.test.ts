@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { resolveInstalledClaudeVersion } from "./acp-version.adapter.ts";
 
 /*
@@ -8,7 +8,7 @@ import { resolveInstalledClaudeVersion } from "./acp-version.adapter.ts";
 
 const scratchDirs: string[] = [];
 
-afterEach(async () => {
+afterAll(async () => {
   await Promise.all(scratchDirs.splice(0).map((dir) => Bun.$`rm -rf ${dir}`.quiet()));
 });
 

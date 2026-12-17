@@ -1,6 +1,7 @@
 import type { GridSize } from "#kernel/grid-size.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
+import type { WriteOutcome } from "./seat-input.types.ts";
 import type {
   HolderConnection,
   HolderEvents,
@@ -18,6 +19,7 @@ import {
   type HolderState,
   HUNG_UP,
   heldOf,
+  identityOf,
   live,
   releaseTerminal,
   resizeTerminal,
@@ -28,26 +30,10 @@ import {
   takeCheckpoint,
 } from "./terminal-holder-terminals.memory.ts";
 
-/*
- * The terminal holder in memory, with the holder's own rules (20-terminal-holder.md sections 2 to 5):
- * one controller at a time, a new one superseding the last; every terminal and its replay kept across
- * a detach and a lost connection; an instance per holder life; and the replay of section 5, the last
- * checkpoint and then every chunk and resize after it, up to the cap, past which the oldest bytes and
- * the checkpoint go and the replay is marked truncated. The processes have no program behind them:
- * the test writes their output and ends them.
- */
+/* One controller per holder life at a time. The test supplies terminal output, eviction and exit. */
 
 /** How long a stopping holder gives its processes before SIGKILL, as the real one does (section 3). */
 const STOP_DEADLINE_MS = 10_000;
-
-function identityOf(options: TerminalHolderMemoryOptions, life: number): HolderIdentity {
-  return {
-    instance: `memory-holder-${life}`,
-    pid: options.holderPid + life - 1,
-    startedAt: options.now(),
-    replayBytes: options.replayBytes,
-  };
-}
 
 /** The calls of one connection. Each does nothing once the connection is closed. */
 function connectionOf(state: HolderState, controller: Controller): HolderConnection {
@@ -66,8 +52,13 @@ function connectionOf(state: HolderState, controller: Controller): HolderConnect
       }
       return Promise.resolve(startTerminal(state, spawn));
     },
-    write: (id: number, bytes: Uint8Array): void => {
-      terminalOf(id)?.written.push(bytes);
+    write: (id: number, bytes: Uint8Array): WriteOutcome => {
+      const terminal = terminalOf(id);
+      if (terminal === undefined) {
+        return err("terminalClosed");
+      }
+      terminal.written.push(bytes);
+      return ok();
     },
     resize: (id: number, size: GridSize): void => {
       const terminal = terminalOf(id);
@@ -161,12 +152,9 @@ function memoryTerminalOf(state: HolderState, terminal: TerminalState): MemoryTe
     get isOpen(): boolean {
       return terminal.isOpen;
     },
-    emit: (chunk: Uint8Array): void => {
-      emitOutput(state, { terminal, chunk });
-    },
-    end: (exit: SeatExit): void => {
-      endTerminal(state, { terminal, exit });
-    },
+    emit: (chunk: Uint8Array): void => emitOutput(state, { terminal, chunk }),
+    evict: (chunk: Uint8Array): void => emitOutput(state, { terminal, chunk, isEvicted: true }),
+    end: (exit: SeatExit): void => endTerminal(state, { terminal, exit }),
   };
 }
 
@@ -222,6 +210,8 @@ export interface MemoryTerminal {
   readonly isOpen: boolean;
   /** The process writes `chunk` to its terminal. Ignored once it has exited. */
   emit(chunk: Uint8Array): void;
+  /** The holder reads the bytes but evicts them from this controller's live queue. */
+  evict(chunk: Uint8Array): void;
   /** The process ends. Only the first end counts. */
   end(exit: SeatExit): void;
 }
@@ -279,9 +269,7 @@ export function createTerminalHolderMemory(options: TerminalHolderMemoryOptions)
     failNextSpawn: (reason: string): void => {
       state.spawnFailure = reason;
     },
-    dropConnection: (): void => {
-      loseController(state, "the connection to the terminal holder broke");
-    },
+    dropConnection: (): void => loseController(state, "the connection to the terminal holder broke"),
     // The holder is down before its controller hears the connection lost, as a real one's socket is gone
     // by then: a controller that reconnects at once is refused, and reaches only the holder's next life.
     stop: (): void => {
