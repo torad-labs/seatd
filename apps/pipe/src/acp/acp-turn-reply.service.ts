@@ -11,13 +11,15 @@ import {
   isReplyReadyToEnd,
   isReplyTheTurnsEnd,
 } from "./acp-turn-end.service.ts";
-import { isReplyStreamed, lateReplyOf, replyTailOf } from "./acp-turn-reply.policy.ts";
+import { lateReplyOf, replyTailOf } from "./acp-turn-reply.policy.ts";
 import { steerAtStepEnd } from "./acp-turn-steer.service.ts";
+import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 import {
   clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   continuedTurnText,
+  turnTimerOf,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 
@@ -27,13 +29,13 @@ import {
  * `session/prompt` open the Desktop turn ends there: at once when the drawer knows that work and ACP has caught up
  * with the transcript, or when a person's message waits; otherwise after a short settle wait.
  *
- * Once the reply is known, the transcript takes it back with `agy`'s own record of going back to work: a prompt or a
- * task's report read, or a step with calls written. ACP takes it back only with what can be nothing but `agy` going
- * on past its reply on its own, which `agy` does with no read (18 of 17,083 replies in recorded conversations), its
- * transcript silent until the next step is written: a thought, or a call the transcript never recorded, once ACP has
- * streamed the whole reply. ACP is one stream in `agy`'s order, so nothing of before the reply comes after it there.
- * Any other ACP activity may be ACP lagging the transcript, telling of what came before the reply: it puts off the
- * end by the settle wait, once, and never cancels it.
+ * Only the transcript decides where the turn ends. It takes the reply back with `agy`'s own record of going back to
+ * work: a prompt or a task's report read, or a step with calls written. No ACP line takes it back or holds the turn
+ * open: any ACP line after the reply, text, thought or call, announced or not, puts the end off by the settle wait,
+ * once in all, since it may be ACP lagging the transcript. `agy` does go on past a reply with nothing read (18 of
+ * 17,083 replies in recorded conversations); its next step then reaches the transcript inside the wait and takes the
+ * reply back, or after it, when the turn has ended and the work is drawn as a turn of `agy`'s own. Either way the
+ * person sees what happened and is never kept from sending.
  */
 
 const DEFAULT_REPLY_SETTLE_MS = 2000;
@@ -84,14 +86,12 @@ function settlePendingReply(state: WakeupState): void {
 }
 
 function scheduleReplySettle(state: WakeupState, _live: LiveSession): void {
-  if (state.replySettleTimer !== undefined) {
-    clearTimeout(state.replySettleTimer);
-  }
+  state.replySettleTimer?.();
   const delayMs = state.session.deps.replySettleMs ?? DEFAULT_REPLY_SETTLE_MS;
-  state.replySettleTimer = setTimeout(() => {
+  state.replySettleTimer = turnTimerOf(state.session).after(delayMs, (): void => {
     state.replySettleTimer = undefined;
     settlePendingReply(state);
-  }, delayMs);
+  });
 }
 
 /**
@@ -106,7 +106,7 @@ function isReplyDueNow(state: WakeupState): boolean {
   return state.isMessageWaiting && isReplyReadyToEnd(state.session) && isAcpCaughtUp(state.session);
 }
 
-/** ACP activity that may tell of what came before the reply puts its end off by the settle wait, once. */
+/** An ACP line after the reply puts its end off by the settle wait, once in all: it may tell of before the reply. */
 function delayPendingReply(state: WakeupState): void {
   const { live } = state.session;
   if (state.replySettleTimer === undefined || state.isReplyDelayed || live === undefined) {
@@ -148,42 +148,24 @@ function handleHostMessageWaiting(state: WakeupState, isWaiting: boolean): void 
     return;
   }
   state.isMessageWaiting = state.session.isTurnRunning;
-  state.promptsBeforeWaiting = new Set(state.session.steer.unreadPrompts);
   finishPendingReplyIfReady(state);
 }
 
 /**
- * `agy` read a prompt of the turn. One the turn was given after Desktop said a message waits is that message, now
- * part of the turn, so no message waits any more: the turn's end has nothing to make way for.
+ * Desktop wrote a message line. A person's typed message is the one Desktop held, if it held one: no message waits
+ * any more. A message from seatd's inbox, or one Desktop sent for something other than the person, is not that one.
  */
-function noteMessageRead(state: WakeupState, read: string | undefined): void {
-  if (read !== undefined && !state.promptsBeforeWaiting.has(read)) {
+function handleHostMessage(state: WakeupState, line: JsonRecord): void {
+  if (line.seatdInbox !== true && isTypedTurn({ origin: queuedOriginOf(line) })) {
     state.isMessageWaiting = false;
   }
-}
-
-/**
- * A thought or a call ACP tells of while a reply is pending: `agy` going on past the reply takes it back, and
- * anything that may be of before it puts the end off (the header says how they are told apart).
- */
-function readAcpAfterReply(state: WakeupState, kind: string): void {
-  const content = state.pendingReplyContent;
-  if (content === undefined) {
-    return;
-  }
-  const { background } = state.session.steer;
-  const isRecordedCall = kind === "tool_call" && background.announced.size < background.callsMade;
-  if (!isRecordedCall && isReplyStreamed(state.pendingReplyDrawn, content)) {
-    clearReplySettleTimer(state);
-    return;
-  }
-  delayPendingReply(state);
 }
 
 /** Tracks user-turn ACP updates for reply-tail alignment, and puts off a pending reply's end by the settle wait. */
 function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
   // Whatever `agy` sends, it is at work: a wait for it to try again is over.
   clearAcpIdleTimer(state);
+  delayPendingReply(state);
   const kind = stringField(update, "sessionUpdate");
   if (kind === "agent_message_chunk") {
     const text = stringField(recordField(update, "content"), "text") ?? "";
@@ -192,15 +174,11 @@ function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
       state.hasUserTurnTextOutput = true;
       if (state.replySettleTimer !== undefined) {
         state.pendingReplyDrawn += text;
-        delayPendingReply(state);
       }
     }
-  } else if (kind === "tool_call" || kind === "agent_thought_chunk") {
-    readAcpAfterReply(state, kind);
-    if (kind === "tool_call") {
-      state.userTurnText = "";
-      state.hasUserTurnTextOutput = false;
-    }
+  } else if (kind === "tool_call") {
+    state.userTurnText = "";
+    state.hasUserTurnTextOutput = false;
   }
 }
 
@@ -273,7 +251,7 @@ function isLateReplyRepeat(state: WakeupState, update: JsonRecord): boolean {
   const before = state.lateReplyTail;
   const late = lateReplyOf(before, text, state.hasReadLateReply);
   state.lateReplyTail = late.tail;
-  state.hasReadLateReply = state.hasReadLateReply || late.tail.length < before.length;
+  state.hasReadLateReply = state.hasReadLateReply || late.tail !== before;
   return late.isLate;
 }
 
@@ -281,8 +259,8 @@ export {
   DEFAULT_REPLY_SETTLE_MS,
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
+  handleHostMessage,
   handleHostMessageWaiting,
   isLateReplyRepeat,
-  noteMessageRead,
   onUserTurnAcpUpdate,
 };

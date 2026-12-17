@@ -13,7 +13,7 @@ import {
   startTurn,
   wasDrawn,
 } from "./_acp-steer-scene.ts";
-import { waitUntil } from "./_acp-wait.ts";
+import { linesRead, waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 
 /*
@@ -93,7 +93,8 @@ test("agy's own reply step landing after the next turn began does not end that t
       content: { type: "text", text: "Half the suite passed." },
     }),
   );
-  await waitUntil(() => wasDrawn(world, "Half the suite passed."));
+  // ACP alone opens no turn: the person's message draws what agy said in a turn of its own, and ends it.
+  await linesRead();
   queueFollowUp(world);
   await waitUntil(() => promptCalls(world.agy).length === 2);
   world.wakeup.emit({
@@ -126,7 +127,7 @@ test("a turn of agy's own closed by a new message answers the call it was runnin
       kind: "execute",
     }),
   );
-  await waitUntil(() => wasDrawn(world, "cmd-own"));
+  await linesRead();
   queueFollowUp(world);
   await waitUntil(() => promptCalls(world.agy).length === 2);
   await waitUntil(() => answersTo(world, "cmd-own").length === 1);

@@ -6,6 +6,7 @@ import { discardSelfTurnAttempt } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import { plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
+import { drawHeldAcp, forgetHeldAcp } from "./acp-wakeup-held-acp.service.ts";
 import type { TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
@@ -87,19 +88,51 @@ function handleAcpTranscriptStep(state: WakeupState, reports: TaskReports, step:
   }
 }
 
-function handleTranscriptPlanner(
+/**
+ * A step read outside a turn while `agy` holds a prompt, before ACP said anything of it. `agy` streams that prompt's
+ * work over ACP, and the step would draw it twice, so ACP draws it when it comes: true when the step is left to it. A
+ * reply is drawn from the step, which ends the turn, and ACP's lagging stream of it is known as the repeat.
+ */
+function isLeftToAcp(
   state: WakeupState,
   step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
+): boolean {
+  if (step.toolCalls.length > 0) {
+    state.isTranscriptAhead = true;
+    return true;
+  }
+  state.isTranscriptAhead = false;
+  state.lateReplyTail = step.content;
+  state.hasReadLateReply = false;
+  return false;
+}
+
+function handleTranscriptPlanner(
+  state: WakeupState,
+  reports: TaskReports,
+  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
 ): void {
-  // While agy holds or cancels a prompt it streams over ACP; the transcript step would draw it twice.
-  if (isPromptHeld(state.session) || state.session.steer.cancellingPrompt !== undefined) {
+  if (state.session.steer.cancellingPrompt !== undefined) {
     return;
   }
+  const isHeld = isPromptHeld(state.session);
   if (step.isDiscarded === true) {
-    discardSelfTurnAttempt(state);
+    // An attempt ACP streamed first is `agy` at work: the turn shows what it said and waits for the next try.
+    const isDrawn = drawHeldAcp(state);
+    if (!isHeld || isDrawn) {
+      discardSelfTurnAttempt(state);
+    }
     return;
   }
   if (isDuplicateRecentPlanner(state, step)) {
+    return;
+  }
+  // `agy` is at work on its own, and ACP said something of it first: the turn is drawn from that, live.
+  if (drawHeldAcp(state)) {
+    handleAcpTranscriptStep(state, reports, step);
+    return;
+  }
+  if (isHeld && isLeftToAcp(state, step)) {
     return;
   }
   const live = openSelfTurn(state, "transcript");
@@ -142,8 +175,9 @@ function readSelfTurnStep(state: WakeupState, reports: TaskReports, step: Wakeup
   }
   if (step.kind === "user_input") {
     state.recentTurnDedup = undefined;
+    forgetHeldAcp(state);
   } else if (step.kind === "planner") {
-    handleTranscriptPlanner(state, step);
+    handleTranscriptPlanner(state, reports, step);
   } else if (step.kind === "tool_result") {
     handleTranscriptToolResult(state, reports, step);
   }

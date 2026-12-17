@@ -77,6 +77,7 @@ function dispatchInputLine(state: AcpSessionState, rawLine: string, sealInbox: (
   } else if (kind === "control_request") {
     dispatchControlRequest(state, parsed, sealInbox);
   } else if (kind === "user") {
+    state.wakeup?.onHostMessage(parsed);
     admitUser(state, parsed);
   }
 }

@@ -52,6 +52,8 @@ interface WakeupHooks {
   onTurnReadyToEnd(): void;
   /** Desktop says whether it holds a person's message: one that waits ends a self-turn, or the turn at its reply. */
   onHostMessageWaiting(isWaiting: boolean): void;
+  /** Desktop wrote a message line: a person's typed one is the message Desktop held, if it held one, now given. */
+  onHostMessage(line: JsonRecord): void;
   /** Reads what `agy` has written of the turn so far, so a compaction it made is drawn before the turn's end. */
   beforeTurnEnd(): Promise<void>;
   afterUserTurn(): Promise<void>;

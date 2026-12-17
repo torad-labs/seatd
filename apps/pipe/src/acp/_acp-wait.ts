@@ -17,4 +17,19 @@ async function waitUntil(predicate: () => boolean, what = "what the test waited 
   }
 }
 
-export { WAIT_BOUND_MS, waitUntil };
+/** Turns of the event loop past what reading a line sent over an in-memory channel takes. */
+const READ_TURNS = 20;
+
+/**
+ * Lets the translator read what was sent to it over an in-memory channel, where reading it shows Desktop nothing
+ * a test could wait for: `agy`'s ACP lines held while no turn is open.
+ */
+async function linesRead(): Promise<void> {
+  for (let turn = 0; turn < READ_TURNS; turn += 1) {
+    await new Promise<void>((resolve: () => void): void => {
+      setImmediate(resolve);
+    });
+  }
+}
+
+export { linesRead, WAIT_BOUND_MS, waitUntil };

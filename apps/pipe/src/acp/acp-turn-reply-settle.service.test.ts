@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { settled } from "./_acp-background-turn-world.ts";
 import { controlLine, findControlReply, taskRowId, updateEnvelope } from "./_acp-fake.ts";
 import {
   createSteerableAgy,
@@ -68,16 +70,20 @@ test("ends the turn after replySettleMs when agy holds session/prompt open for u
   expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
 });
 
-test("cancels the reply-settle timer if agy starts a new tool call or thought before the grace window expires", async () => {
+test("a tool call and a thought agy streams after its reply put the turn's end off by the settle wait, once in all, and the turn then ends", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
+  const turnTimer = manualPipeTimer();
   const world = await startTurn(agy, {
     firstPrompt,
     canSteerTurns: true,
     replySettleMs: LONG_REPLY_SETTLE_MS,
+    turnTimer,
   });
 
   await emitReply(world, "Checking one more thing.");
+  await settled(world);
+  turnTimer.advance(LONG_REPLY_SETTLE_MS - 1);
   world.agy.emit(
     updateEnvelope({
       sessionUpdate: "tool_call",
@@ -86,25 +92,21 @@ test("cancels the reply-settle timer if agy starts a new tool call or thought be
       kind: "execute",
     }),
   );
-  await waitUntil(() => wasDrawn(world, "cmd-late"));
-  await Bun.sleep(PAST_SETTLE_MS);
-  const resultsWhileRunningTool = resultsOf(world).length;
-
   world.agy.emit(
-    updateEnvelope({
-      sessionUpdate: "tool_call_update",
-      toolCallId: "cmd-late",
-      status: "completed",
-      rawOutput: "clean",
-    }),
+    updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm." } }),
   );
+  await settled(world);
+  turnTimer.advance(LONG_REPLY_SETTLE_MS - 1);
+  await settled(world);
+  const resultsInsideTheDelay = resultsOf(world).length;
+  turnTimer.advance(1);
+  await settled(world);
+  const resultsAfterIt = resultsOf(world).length;
   firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  await waitUntil(() => resultsOf(world).length === 1);
   world.stdin.end();
   await world.running;
 
-  expect(resultsWhileRunningTool).toBe(0);
-  expect(resultsOf(world)).toHaveLength(1);
+  expect([resultsInsideTheDelay, resultsAfterIt]).toEqual([0, 1]);
   expect(sessionStates(world)).toEqual(["running", "idle"]);
 });
 

@@ -53,21 +53,24 @@ function streamedPastAttempt(drawn: string, attempt: string): string {
 }
 
 /**
- * True once ACP has streamed the whole of a reply as `agy`'s transcript holds it, counting what `agy` cut from a long
- * one: `drawn` is the turn's text ACP streamed since its last call.
+ * How many bytes of `agy`'s own text a tail it cut short stands for: what the tail keeps and what its mark says was
+ * left out. Undefined for a tail with no cut mark.
  */
-function isReplyStreamed(drawn: string, content: string): boolean {
-  const said = content.trim();
-  const text = drawn.trimStart();
-  const cut = CUT_MARK.exec(said);
+function cutTailBytes(tail: string): number | undefined {
+  const cut = CUT_MARK.exec(tail);
   if (cut === null) {
-    return text.includes(said);
+    return undefined;
   }
-  const head = said.slice(0, cut.index);
-  const at = text.indexOf(head);
-  const length =
-    encoder.encode(head + said.slice(cut.index + cut[0].length)).length + Number(cut.groups?.omitted);
-  return at !== -1 && encoder.encode(text.slice(at)).length >= length;
+  const kept = tail.slice(0, cut.index) + tail.slice(cut.index + cut[0].length);
+  return encoder.encode(kept).length + Number(cut.groups?.omitted);
+}
+
+/** A tail that stands only for `bytes` still to come: what ACP has to repeat of a reply `agy` cut short. */
+function cutTailOf(bytes: number): string {
+  if (bytes <= 0) {
+    return "";
+  }
+  return `\n<truncated ${bytes} bytes>\n`;
 }
 
 interface LateReply {
@@ -92,6 +95,11 @@ function lateReplyOf(tail: string, text: string, hasRead: boolean): LateReply {
   if (text.length === 0) {
     return { tail, isLate: true };
   }
+  // ACP streams what the transcript cut whole, so a cut tail is matched by how much comes, not by its words.
+  const bytes = cutTailBytes(tail);
+  if (bytes !== undefined) {
+    return { tail: cutTailOf(bytes - encoder.encode(text).length), isLate: true };
+  }
   const exact = matchPrefix(tail, text);
   if (exact !== undefined) {
     return exact;
@@ -110,4 +118,4 @@ function lateReplyOf(tail: string, text: string, hasRead: boolean): LateReply {
 }
 
 export type { LateReply };
-export { isReplyStreamed, lateReplyOf, replyTailOf, streamedPastAttempt };
+export { lateReplyOf, replyTailOf, streamedPastAttempt };

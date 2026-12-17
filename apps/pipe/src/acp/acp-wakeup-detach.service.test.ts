@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createFakeAgy, createSessionHarness, ROSTER_RESULT } from "./_acp-fake.ts";
-import type { AcpSessionDeps, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
+import type { AcpSessionDeps, WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
-import { stringField } from "./acp-json.policy.ts";
+import { stringField, wireObject } from "./acp-json.policy.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
@@ -17,6 +17,14 @@ import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
  */
 
 const LONG_IDLE_MS = 60_000;
+/** The step `agy` records as it goes on with work of its own, which opens its turn: ACP alone opens none. */
+const OWN_STEP: WakeupTranscriptStep = {
+  kind: "planner",
+  thinking: "",
+  content: "In-flight background reply.",
+  toolCalls: [{ name: "run_command", input: wireObject([["CommandLine", "make build"]]) }],
+  usage: undefined,
+};
 
 const BASE_FIELDS = {
   discovered: undefined,
@@ -78,19 +86,28 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
   };
 }
 
-function countingWakeupPort(): { readonly port: WakeupWatchPort; readonly stops: number[] } {
+function countingWakeupPort(): {
+  readonly port: WakeupWatchPort;
+  readonly stops: number[];
+  written(step: WakeupTranscriptStep): void;
+} {
   const stops: number[] = [];
+  let sink: ((step: WakeupTranscriptStep) => void) | undefined;
   return {
     stops,
+    written: (step: WakeupTranscriptStep): void => sink?.(step),
     port: {
-      watch: (): WakeupWatcher => ({
-        pause: (): void => undefined,
-        resumeFromEnd: (): Promise<void> => Promise.resolve(),
-        pollNow: (): Promise<void> => Promise.resolve(),
-        stop: (): void => {
-          stops.push(1);
-        },
-      }),
+      watch: (options: Parameters<WakeupWatchPort["watch"]>[0]): WakeupWatcher => {
+        sink = options.onStep;
+        return {
+          pause: (): void => undefined,
+          resumeFromEnd: (): Promise<void> => Promise.resolve(),
+          pollNow: (): Promise<void> => Promise.resolve(),
+          stop: (): void => {
+            stops.push(1);
+          },
+        };
+      },
     },
   };
 }
@@ -139,6 +156,7 @@ test("detachLive closes an active unsolicited self-turn, writes idle/not-busy, a
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: "In-flight background reply." },
   });
+  counter.written(OWN_STEP);
   expect(wakeup.isSelfTurnActive()).toBe(true);
 
   wakeup.detachLive?.();

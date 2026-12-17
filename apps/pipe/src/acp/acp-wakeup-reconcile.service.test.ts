@@ -11,7 +11,7 @@ import {
   type SessionHarness,
   updateEnvelope,
 } from "./_acp-fake.ts";
-import { waitUntil } from "./_acp-wait.ts";
+import { linesRead, waitUntil } from "./_acp-wait.ts";
 import type { WakeupTranscriptStep, WakeupWatcher, WakeupWatchPort } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -23,6 +23,7 @@ const STEP_BG = 4276;
 const STEP_FINAL = 4277;
 const STEP_BACKFILL = 10;
 const STEP_UNARMED = 11;
+const THOUGHT_THEN_REPLY: RegExp = /Preparing summary\.[\s\S]*Backfilled final reply from transcript\./u;
 
 interface FakeWakeupController {
   readonly port: WakeupWatchPort;
@@ -114,10 +115,12 @@ function emitPlannedCommand(wakeup: FakeWakeupController): void {
   });
 }
 
+/** `agy` runs `ctest` in the background and replies; unless `isPlanWritten`, the transcript's plan opens the turn. */
 async function emitBackgroundedSelfTurn(
   agy: FakeAgy,
   wakeup: FakeWakeupController,
   harness: SessionHarness,
+  isPlanWritten = true,
 ): Promise<void> {
   agy.emit(
     updateEnvelope({
@@ -129,6 +132,10 @@ async function emitBackgroundedSelfTurn(
       rawInput: wireObject([["CommandLine", "ctest"]]),
     }),
   );
+  if (!isPlanWritten) {
+    await linesRead();
+    emitPlannedCommand(wakeup);
+  }
   await waitUntil(() => harness.emitted.some((line) => JSON.stringify(line).includes("bg-call-1")));
   wakeup.emit({
     kind: "tool_result",
@@ -176,15 +183,15 @@ test("an unsolicited wakeup survives a thinking pause and closes while its tool 
       content: { type: "text", text: "Checking build results..." },
     }),
   );
+  await linesRead();
+  emitPlannedCommand(wakeup);
   await waitUntil(() =>
     harness.emitted.some((line) => JSON.stringify(line).includes("Checking build results")),
   );
-  emitPlannedCommand(wakeup);
   await Bun.sleep(THINKING_PAUSE_MS);
   expect(harness.emitted.filter((line) => line.type === "result")).toHaveLength(0);
   expect(harness.records.at(-1)?.isBusy).toBe(true);
   expect(wakeup.isPaused()).toBe(false);
-
   await emitBackgroundedSelfTurn(agy, wakeup, harness);
   await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 1);
   await waitUntil(() => countToolResultsFor(harness, "bg-call-1") === 1);
@@ -203,7 +210,7 @@ test("an unsolicited wakeup survives a thinking pause and closes while its tool 
 
 test("a late background completion still notifies without stalling a later text-only reply", async () => {
   const { agy, wakeup, harness, stdin, running } = await startInitializedSession();
-  await emitBackgroundedSelfTurn(agy, wakeup, harness);
+  await emitBackgroundedSelfTurn(agy, wakeup, harness, false);
   await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 1);
   const nextReply = "A later wakeup has only this reply.";
   agy.emit(
@@ -211,6 +218,8 @@ test("a late background completion still notifies without stalling a later text-
   );
   emitCompletedTool(agy, "bg-call-1");
   emitCompletedTool(agy, "agy-sess-1/task-4276");
+  await linesRead();
+  wakeup.emit({ kind: "planner", thinking: "", content: nextReply, toolCalls: [], usage: undefined });
 
   try {
     await waitUntil(() =>
@@ -241,7 +250,7 @@ test("backfills dropped ACP reply text on final PLANNER_RESPONSE, reconciles una
       content: { type: "text", text: "Preparing summary." },
     }),
   );
-  await waitUntil(() => harness.emitted.some((line) => JSON.stringify(line).includes("Preparing summary.")));
+  await linesRead();
   wakeup.emit({
     kind: "planner",
     stepIndex: STEP_BACKFILL,
@@ -251,7 +260,7 @@ test("backfills dropped ACP reply text on final PLANNER_RESPONSE, reconciles una
     usage: undefined,
   });
   await waitUntil(() => harness.emitted.filter((line) => line.type === "result").length === 1);
-  expect(JSON.stringify(harness.emitted)).toContain("Backfilled final reply from transcript.");
+  expect(JSON.stringify(harness.emitted)).toMatch(THOUGHT_THEN_REPLY);
 
   wakeup.emit({
     kind: "planner",

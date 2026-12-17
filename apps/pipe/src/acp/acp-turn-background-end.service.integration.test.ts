@@ -17,7 +17,7 @@ import {
   transcriptLines,
   written,
 } from "./_acp-background-turn-scene.ts";
-import { SHORT_SETTLE_MS, STILL_RUNNING } from "./_acp-background-turn-world.ts";
+import { STILL_RUNNING } from "./_acp-background-turn-world.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -65,6 +65,8 @@ const BACKGROUNDED = "running as a background task";
 const PROMPTS_WITH_NEXT = 3;
 /** How often the watcher looks at the transcript besides its directory watch. */
 const POLL_MS = 20;
+/** The reply's settle wait where the transcript is read from its file, on the system's clock as the watcher is. */
+const FILE_SETTLE_MS = 40;
 
 async function removeFolder(root: string): Promise<void> {
   await Bun.$`rm -rf ${root}`.quiet();
@@ -224,7 +226,7 @@ test("read from agy's transcript file: two commands of one step, one sent to the
   const lines = transcriptLines();
   await world.write(lines.reply("An earlier reply."));
   const stdin = createLineStream();
-  const deps = { ...harness.deps, canSteerTurns: true, replySettleMs: SHORT_SETTLE_MS };
+  const deps = { ...harness.deps, canSteerTurns: true, replySettleMs: FILE_SETTLE_MS };
   const running = runAcpSession(deps, stdin.iterable);
   try {
     stdin.push(controlLine("init-1", { subtype: "initialize" }));

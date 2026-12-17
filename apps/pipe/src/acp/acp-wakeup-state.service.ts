@@ -1,4 +1,5 @@
-import type { WakeupTranscriptStep, WakeupWatcher } from "./acp.types.ts";
+import { type PipeTimer, SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
+import type { JsonRecord, WakeupTranscriptStep, WakeupWatcher } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -36,27 +37,38 @@ interface WakeupState {
   recentTurnDedup: { readonly text: string; readonly expiresAt: number } | undefined;
   readonly pendingTranscriptTools: string[];
   readonly openAcpTools: Map<string, OpenTool>;
-  acpIdleTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Grace timer after a no-tool-call reply step with no tracked drawer task, in case `agy` still holds the prompt. */
-  replySettleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What ACP said while no turn was open, held until the transcript says `agy` is at work (`acp-wakeup-held-acp`). */
+  readonly heldAcp: JsonRecord[];
+  /** The transcript said `agy` is at work on its own before ACP said anything of it: ACP's next line is drawn. */
+  isTranscriptAhead: boolean;
+  /** Cancels the wait that ends a turn of `agy`'s own when ACP falls quiet, or when `agy` does not try again. */
+  acpIdleTimer: (() => void) | undefined;
+  /** Cancels the settle wait after `agy`'s reply, at whose end the person's turn ends. */
+  replySettleTimer: (() => void) | undefined;
   pendingReplyContent: string | undefined;
   pendingReplyDrawn: string;
   /** ACP activity after the pending reply has already put off its end once, by the settle wait. */
   isReplyDelayed: boolean;
   /**
-   * Desktop said a person's message waits for the running turn to end. Forgotten when Desktop says none does, when
-   * `agy` reads a message the turn was given after it, and when a turn begins or ends.
+   * Desktop holds a person's message on its side until the running turn ends. Desktop's own code (its held steers
+   * and queued sends) says waiting true when it starts to hold one, then either writes the message to the translator
+   * (its held steers flushed, or its queue drained) or says waiting false when the person takes it back. So the flag
+   * clears on waiting false and on the next message Desktop writes; what `agy` reads says nothing of it. It is also
+   * forgotten when a turn begins or ends.
    */
   isMessageWaiting: boolean;
-  /** The turn's prompts `agy` had still to read when Desktop said a message waits: none of them is that message. */
-  promptsBeforeWaiting: ReadonlySet<string>;
   /** The end of a reply drawn from `agy`'s transcript, which ACP may still repeat after the turn ended. */
   lateReplyTail: string;
   hasReadLateReply: boolean;
 }
 
+/** The clock the turn's waits run on (`AcpSessionDeps.turnTimer`). */
+function turnTimerOf(session: AcpSessionState): PipeTimer {
+  return session.deps.turnTimer ?? SYSTEM_TIMER;
+}
+
 function clearReplySettleTimer(state: WakeupState): void {
-  clearTimeout(state.replySettleTimer);
+  state.replySettleTimer?.();
   state.replySettleTimer = undefined;
   state.pendingReplyContent = undefined;
   state.pendingReplyDrawn = "";
@@ -78,7 +90,7 @@ function markSelfTurn(session: AcpSessionState, isUnderWay: boolean): void {
 }
 
 function clearAcpIdleTimer(state: WakeupState): void {
-  clearTimeout(state.acpIdleTimer);
+  state.acpIdleTimer?.();
   state.acpIdleTimer = undefined;
 }
 
@@ -136,7 +148,10 @@ function openSelfTurn(state: WakeupState, source: "wakeup" | "transcript" | "acp
     state.selfTurnStartedAt = state.session.deps.now();
     state.acpStepText = "";
     state.hasAcpTextOutput = false;
-    tellDesktop(state.session, live, "running");
+    // A card `agy` asked before its transcript said it is at work still waits for the person, and says so.
+    if (state.session.pendingPermissions.size === 0) {
+      tellDesktop(state.session, live, "running");
+    }
     markSelfTurn(state.session, true);
   } else if (state.selfTurnSource !== "wakeup" || source === "wakeup") {
     return live;
@@ -202,12 +217,13 @@ function armAcpIdleTimer(state: WakeupState): void {
   if (!state.hasAcpTextOutput || state.selfTurnSource !== "acp" || state.openAcpTools.size > 0) {
     return;
   }
-  state.acpIdleTimer = setTimeout(() => {
+  const idleMs = state.session.deps.unsolicitedIdleMs ?? DEFAULT_UNSOLICITED_IDLE_MS;
+  state.acpIdleTimer = turnTimerOf(state.session).after(idleMs, (): void => {
     state.acpIdleTimer = undefined;
     if (state.selfTurnSource === "acp" && state.openAcpTools.size === 0) {
       closeSelfTurn(state, "end_turn");
     }
-  }, state.session.deps.unsolicitedIdleMs ?? DEFAULT_UNSOLICITED_IDLE_MS);
+  });
 }
 
 function settleOpenAcpTool(
@@ -245,13 +261,14 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     recentTurnDedup: undefined,
     pendingTranscriptTools: [],
     openAcpTools: new Map(),
+    heldAcp: [],
+    isTranscriptAhead: false,
     acpIdleTimer: undefined,
     replySettleTimer: undefined,
     pendingReplyContent: undefined,
     pendingReplyDrawn: "",
     isReplyDelayed: false,
     isMessageWaiting: false,
-    promptsBeforeWaiting: new Set(),
     lateReplyTail: "",
     hasReadLateReply: false,
   };
@@ -270,4 +287,5 @@ export {
   recordRecentTurnDedup,
   registerBackgroundTask,
   settleOpenAcpTool,
+  turnTimerOf,
 };

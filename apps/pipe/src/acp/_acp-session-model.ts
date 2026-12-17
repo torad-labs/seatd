@@ -292,4 +292,4 @@ function applyOp(run: ModelRun, op: ModelOp): void {
 }
 
 export type { ModelRun };
-export { applyOp, startModelRun };
+export { applyOp, openCards, startModelRun };

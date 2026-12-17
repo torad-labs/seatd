@@ -22,7 +22,7 @@ import {
   startTurn,
   UNSTEERED_WAIT_MS,
 } from "./_acp-steer-scene.ts";
-import { waitUntil } from "./_acp-wait.ts";
+import { linesRead, waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -250,6 +250,10 @@ test("an active unsolicited selfTurn runs human next messages immediately withou
       kind: "execute",
     }),
   );
+  // ACP alone opens no turn: agy's transcript records the step.
+  await linesRead();
+  const ownCall = { name: "run_command", input: wireObject([["CommandLine", "bun test"]]) };
+  world.wakeup.emit({ kind: "planner", thinking: "", content: "", toolCalls: [ownCall], usage: undefined });
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes("self-cmd"));
   world.stdin.push(inboxPrompt("u-next", "next", "Run me immediately"));
   await waitUntil(() => promptCalls(agy).length === SECOND);
