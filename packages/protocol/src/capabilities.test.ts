@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildHelloResult,
   CAPABILITY,
+  type HelloBuilds,
   helloCapabilities,
   isCapabilityAdvertised,
   isWriteEncoding,
@@ -11,6 +12,7 @@ import {
 } from "./capabilities.ts";
 
 const PROTOCOL_1_COUNT = 4;
+const BUILDS: HelloBuilds = { daemon: { kind: "source", bun: "1.4.5" }, holder: null };
 const FIRST_FLEET_POSITION = 4;
 const AFTER_EXIT_DETAIL_POSITION = 9;
 const A_NUMBER = 7;
@@ -149,7 +151,7 @@ describe("write encodings", () => {
 
 describe("the hello", () => {
   test("it reports authentication, the version, the capabilities and the encodings", () => {
-    expect(buildHelloResult()).toEqual({
+    expect(buildHelloResult(BUILDS)).toEqual({
       authenticated: true,
       protocolVersion: 1,
       capabilities: [
@@ -168,19 +170,21 @@ describe("the hello", () => {
         "kill-episode-label",
       ],
       writeEnc: ["latin1", "base64"],
+      builds: BUILDS,
     });
   });
 
   test("given the legacy's list it is the legacy's hello result", () => {
-    expect(buildHelloResult(PROTOCOL_1_CAPABILITIES)).toEqual({
+    expect(buildHelloResult(BUILDS, PROTOCOL_1_CAPABILITIES)).toEqual({
       authenticated: true,
       protocolVersion: 1,
       capabilities: ["attach-event-diverged", "attach-stream", "viewport-attach", "write-enc"],
       writeEnc: ["latin1", "base64"],
+      builds: BUILDS,
     });
   });
 
   test("the version is the literal 1, which a client compares literally", () => {
-    expect(buildHelloResult().protocolVersion).toBe(1);
+    expect(buildHelloResult(BUILDS).protocolVersion).toBe(1);
   });
 });

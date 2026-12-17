@@ -36,6 +36,7 @@ function welcome(socket: Bun.Socket<undefined>, isSupported: boolean): void {
       holder: { pid: 4242, instance: "fixture-holder", startedAt: Date.now() },
       capabilities,
       replayBytes: 1024,
+      build: { kind: "source", bun: "1.4.5" },
     }),
   );
   send(socket, encodeHeldEnd());

@@ -1,5 +1,11 @@
+import {
+  type BuildIdentity,
+  compareBuilds,
+  describeBuild,
+  describePeerBuild,
+} from "@seatd/protocol/build-identity";
 import type { DoctorCheck } from "../cli/doctor.policy.ts";
-import { fieldLines, markLine } from "../style/blocks.policy.ts";
+import { type Field, fieldLines, markLine } from "../style/blocks.policy.ts";
 import { cellsOf, padToCells } from "../style/cells.policy.ts";
 import { glyphsOf } from "../style/glyphs.policy.ts";
 import type { Look } from "../style/look.policy.ts";
@@ -48,6 +54,49 @@ function passedVerdict(checks: readonly DoctorCheck[]): string {
   return `all ${checks.length} checks passed, ${warned} with a warning`;
 }
 
+/** How the daemon's build compares with this seatd's, said only when they are two builds. */
+function daemonBuildNote(own: BuildIdentity, daemon: BuildIdentity | undefined): Piece[] {
+  if (daemon !== undefined && compareBuilds(own, daemon).kind !== "different") {
+    return [];
+  }
+  return [" ", toned("warn", "another build than this seatd")];
+}
+
+/** How the holder's build compares with the daemon's: a holder keeps its build across daemon upgrades, on purpose. */
+function holderBuildNote(daemon: BuildIdentity | undefined, holder: BuildIdentity | null): Piece[] {
+  if (daemon !== undefined && holder !== null && compareBuilds(daemon, holder).kind !== "different") {
+    return [];
+  }
+  return [" ", toned("warn", "another build than the daemon, kept until the holder restarts")];
+}
+
+/** The daemon's and its holder's builds, each against the one it must match; no holder line where none is named. */
+function buildFields(own: BuildIdentity, daemon: ReachableDaemon): Field[] {
+  const fields: Field[] = [
+    {
+      label: "daemon build",
+      value: [describePeerBuild(daemon.build), ...daemonBuildNote(own, daemon.build)],
+    },
+  ];
+  if (daemon.holderBuild !== undefined) {
+    fields.push({
+      label: "holder build",
+      value: [describePeerBuild(daemon.holderBuild), ...holderBuildNote(daemon.build, daemon.holderBuild)],
+    });
+  }
+  return fields;
+}
+
+/** A daemon that answered: its protocol, its capabilities, its build and its holder's, as its hello named them. */
+interface ReachableDaemon {
+  readonly reachable: true;
+  readonly protocolVersion: number;
+  readonly capabilities: readonly string[];
+  readonly build: BuildIdentity | undefined;
+  /** Its holder's build; null when the holder names none, undefined when the daemon has no holder or names none. */
+  readonly holderBuild: BuildIdentity | null | undefined;
+}
+
 /** `doctor`: each check on a line with its mark and what it found, and one verdict line last. */
 export function doctorBlock(checks: readonly DoctorCheck[], look: Look): Block {
   const nameCells = Math.max(0, ...checks.map((check) => cellsOf(check.name)));
@@ -63,24 +112,26 @@ export function doctorBlock(checks: readonly DoctorCheck[], look: Look): Block {
   return lines;
 }
 
-/** `version`: this build, and the daemon's protocol and how many capabilities it offers, or why it did not answer. */
+/**
+ * `version`: this build, then the daemon's protocol and how many capabilities it offers, or why it did not answer, and
+ * the daemon's and its holder's builds, each marked where it is not the build it should be.
+ */
 export function versionBlock(input: {
   readonly version: string;
-  readonly daemon:
-    | { readonly reachable: false; readonly reason: string }
-    | {
-        readonly reachable: true;
-        readonly protocolVersion: number;
-        readonly capabilities: readonly string[];
-      };
+  readonly build: BuildIdentity;
+  readonly daemon: { readonly reachable: false; readonly reason: string } | ReachableDaemon;
   readonly look: Look;
 }): Block {
   const { daemon } = input;
   const head: Line = [toned("name", "seatd"), " ", input.version];
+  const build: Field = { label: "build", value: [describeBuild(input.build)] };
   if (!daemon.reachable) {
     return [
       head,
-      ...fieldLines([{ label: "daemon", value: [toned("bad", "unreachable"), `: ${daemon.reason}`] }], "  "),
+      ...fieldLines(
+        [build, { label: "daemon", value: [toned("bad", "unreachable"), `: ${daemon.reason}`] }],
+        "  ",
+      ),
     ];
   }
   const { dot } = glyphsOf(input.look);
@@ -88,5 +139,8 @@ export function versionBlock(input: {
     toned("good", "reachable"),
     ` ${dot} protocol ${daemon.protocolVersion} ${dot} ${daemon.capabilities.length} capabilities`,
   ];
-  return [head, ...fieldLines([{ label: "daemon", value }], "  ")];
+  return [
+    head,
+    ...fieldLines([build, { label: "daemon", value }, ...buildFields(input.build, daemon)], "  "),
+  ];
 }

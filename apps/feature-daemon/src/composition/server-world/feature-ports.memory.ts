@@ -1,3 +1,4 @@
+import type { HelloBuilds } from "@seatd/protocol/capabilities";
 import { groupCapCeilingsOf } from "#composition/cap-ceilings.ts";
 import { activityHistoryOf } from "#composition/daemon-activity-history.ts";
 import { createDaemonSlot, type DaemonSlot } from "#composition/daemon-base.ts";
@@ -126,8 +127,13 @@ function inboxPartsOf(
   return { turnInbox, inboxOf };
 }
 
+/** A daemon run from source, with no holder: what a memory world's hello names unless a test gives builds. */
+const SOURCE_BUILDS: HelloBuilds = { daemon: { kind: "source", bun: "1.4.5" }, holder: undefined };
+
 export interface MemoryFeaturesOptions {
   readonly clock?: ManualClock;
+  /** The builds the hello names; absent, a daemon run from source with no holder. */
+  readonly builds?: HelloBuilds;
   /** Seats run in capped scopes, so a kill waits on the scope stop until the test ends the process. */
   readonly isCapping?: boolean;
   readonly maxSeats?: number;
@@ -227,6 +233,7 @@ export function createMemoryFeatures(options?: MemoryFeaturesOptions): MemoryFea
     harnessProfiles: options?.profilesCheck ?? NO_PROFILES_FILE,
     extensionVerbs: options?.extensions ?? [],
     ...inboxPartsOf(options),
+    builds: (): HelloBuilds => options?.builds ?? SOURCE_BUILDS,
   });
   return {
     ports,

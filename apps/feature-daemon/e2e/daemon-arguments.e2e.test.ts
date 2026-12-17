@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 
 /*
- * The daemon's entry takes no arguments: `seatd-daemon --help` answers what configures it, and any other word is
- * refused, and neither starts a daemon or writes anything to a root. On November 19, 2026 `seatd-daemon --help`, run to
- * read its usage, started a daemon on the default root and left a database there.
+ * The daemon's entry takes no arguments: `seatd-daemon --help` answers what configures it, `--version` which build it
+ * is, and any other word is refused, and none of them starts a daemon or writes anything to a root. On November 19,
+ * 2026 `seatd-daemon --help`, run to read its usage, started a daemon on the default root and left a database there.
  */
 
 const ENTRY = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -90,4 +90,9 @@ test("a word it does not take is refused with 64, named, and starts nothing", as
   expect(run.stderr).toContain('takes no arguments, and was given ["--root","/somewhere"]');
   expect(run.stdout).toBe("");
   expect(run.left).toEqual([]);
+});
+
+test("--version prints which build it is, exits 0, and starts nothing", async () => {
+  const run = await runEntry(["--version"]);
+  expect(run).toEqual({ code: 0, stdout: `from source (Bun ${Bun.version})\n`, stderr: "", left: [] });
 });

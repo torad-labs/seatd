@@ -1,4 +1,5 @@
-import { buildHelloResult, type HelloResult } from "./capabilities.ts";
+import { buildIdentityWire } from "./build-identity.ts";
+import { buildHelloResult, type HelloBuilds, type HelloResult } from "./capabilities.ts";
 import { EVENT_FRAME_TYPE, type SeatEventKind } from "./event-kinds.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { MAX_FRAME_BYTES } from "./limits.ts";
@@ -63,18 +64,27 @@ export function buildErrorFrame(failure: WireFailure): JsonObject {
   return { ok: false, error: failure.code, reason: failure.reason };
 }
 
-/** The reply to the token frame (`server/SocketServer.kt:460-470`). */
-export function buildHelloFrame(capabilities?: readonly string[]): JsonObject {
-  const hello: HelloResult = buildHelloResult(capabilities);
-  return {
-    ok: true,
-    result: {
-      authenticated: hello.authenticated,
-      protocolVersion: hello.protocolVersion,
-      capabilities: hello.capabilities,
-      writeEnc: hello.writeEnc,
-    },
+/**
+ * The reply to the token frame (`server/SocketServer.kt:460-470`): the legacy's four keys, in its order, then the
+ * daemon's build and, while it has a holder, the holder's (null for a holder too old to name one).
+ */
+export function buildHelloFrame(builds: HelloBuilds, capabilities?: readonly string[]): JsonObject {
+  const hello: HelloResult = buildHelloResult(builds, capabilities);
+  const result: Record<string, JsonValue> = {
+    authenticated: hello.authenticated,
+    protocolVersion: hello.protocolVersion,
+    capabilities: hello.capabilities,
+    writeEnc: hello.writeEnc,
+    build: buildIdentityWire(hello.builds.daemon),
   };
+  const { holder } = hello.builds;
+  if (holder === null) {
+    result.holderBuild = null;
+  }
+  if (holder !== null && holder !== undefined) {
+    result.holderBuild = buildIdentityWire(holder);
+  }
+  return { ok: true, result };
 }
 
 /**

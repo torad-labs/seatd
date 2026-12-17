@@ -1,4 +1,5 @@
 import type { HolderIdentity } from "@seatd/holder-protocol/holder-messages.types";
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import type { TerminalTable } from "#features/terminals/terminal-table.port.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
@@ -13,6 +14,8 @@ export interface HolderServerDeps {
   readonly protocol: number;
   readonly capabilities: readonly string[];
   readonly identity: HolderIdentity;
+  /** This holder's build, which every `welcome` names. */
+  readonly build: BuildIdentity;
   readonly replayBytes: number;
   /** Most unread live PTY output bytes held per terminal before oldest unread frames are evicted. Defaults to 2 MiB. */
   readonly maxTerminalUnsentBytes?: number | undefined;

@@ -8,7 +8,8 @@ const START_ORDER: readonly string[] = ["seatd-holder", "seatd-daemon"];
  * What `seatd doctor` checks, in order (15-fleet-commands.md §7). A check that needs an earlier one is
  * skipped when that one failed, so one missing socket is one failing line and not four. `holder` is the
  * terminal holder's socket, which must be up before the daemon starts, and `systemd` is the user manager
- * a Linux seat's scope is started through.
+ * a Linux seat's scope is started through. `build` is whether the daemon runs this seatd's build and its holder the
+ * daemon's (doctor-build.policy.ts).
  */
 export type DoctorCheckName =
   | "socket"
@@ -17,7 +18,8 @@ export type DoctorCheckName =
   | "capabilities"
   | "profiles"
   | "holder"
-  | "systemd";
+  | "systemd"
+  | "build";
 
 /** A check passed (`ok`, the wire value scripts already read), failed, passed with a warning, or could not run. */
 export type DoctorStatus = "ok" | "fail" | "warn" | "skipped";

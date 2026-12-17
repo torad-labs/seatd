@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import type { DoctorCheck } from "../cli/doctor.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { plainText } from "../style/paint.policy.ts";
@@ -7,6 +8,16 @@ import { doctorBlock, versionBlock } from "./setup-view.policy.ts";
 const WIDE: Look = { isColor: false, isAscii: false, width: undefined, isLive: false };
 const ASCII: Look = { ...WIDE, isAscii: true };
 const PROTOCOL = 1;
+const BUILT: BuildIdentity = {
+  kind: "built",
+  version: "0.2.0",
+  commit: "a054e54",
+  dirty: false,
+  bun: "1.4.5",
+  id: "000000000001",
+};
+const BUILT_WORDS = "0.2.0 (a054e54, Bun 1.4.5, build 000000000001)";
+const SOURCE: BuildIdentity = { kind: "source", bun: "1.4.5" };
 
 const failing: DoctorCheck[] = [
   {
@@ -60,18 +71,63 @@ describe("doctor", () => {
 });
 
 describe("version", () => {
-  test("names this build, and the daemon's protocol and how many capabilities it offers", () => {
-    const daemon = { reachable: true, protocolVersion: PROTOCOL, capabilities: ["a", "b", "c"] } as const;
-    expect(versionBlock({ version: "0.1.0", daemon, look: WIDE }).map(plainText)).toEqual([
-      "seatd 0.1.0",
-      "  daemon  reachable · protocol 1 · 3 capabilities",
+  test("names this build, and the daemon's protocol, its capabilities, its build and its holder's", () => {
+    const daemon = {
+      reachable: true,
+      protocolVersion: PROTOCOL,
+      capabilities: ["a", "b", "c"],
+      build: BUILT,
+      holderBuild: BUILT,
+    } as const;
+    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
+      "seatd 0.2.0",
+      `  build         ${BUILT_WORDS}`,
+      "  daemon        reachable · protocol 1 · 3 capabilities",
+      `  daemon build  ${BUILT_WORDS}`,
+      `  holder build  ${BUILT_WORDS}`,
+    ]);
+  });
+
+  test("marks a daemon of another build than this seatd, and a holder of another build than the daemon", () => {
+    const daemon = {
+      reachable: true,
+      protocolVersion: PROTOCOL,
+      capabilities: [],
+      build: { ...BUILT, id: "000000000002", commit: "b1c2d3e", dirty: true },
+      holderBuild: null,
+    } as const;
+    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
+      "seatd 0.2.0",
+      `  build         ${BUILT_WORDS}`,
+      "  daemon        reachable · protocol 1 · 0 capabilities",
+      "  daemon build  0.2.0 (b1c2d3e with uncommitted changes, Bun 1.4.5, build 000000000002) another build than this seatd",
+      "  holder build  an older build, which names none another build than the daemon, kept until the holder restarts",
+    ]);
+  });
+});
+
+describe("version, against an older daemon or none", () => {
+  test("says a daemon older than build identities names none, and leaves out a holder it does not name", () => {
+    const daemon = {
+      reachable: true,
+      protocolVersion: PROTOCOL,
+      capabilities: [],
+      build: undefined,
+      holderBuild: undefined,
+    } as const;
+    expect(versionBlock({ version: "0.2.0", build: BUILT, daemon, look: WIDE }).map(plainText)).toEqual([
+      "seatd 0.2.0",
+      `  build         ${BUILT_WORDS}`,
+      "  daemon        reachable · protocol 1 · 0 capabilities",
+      "  daemon build  an older build, which names none another build than this seatd",
     ]);
   });
 
   test("still names this build when the daemon does not answer, and says why", () => {
     const daemon = { reachable: false, reason: "no socket" } as const;
-    expect(versionBlock({ version: "0.1.0", daemon, look: WIDE }).map(plainText)).toEqual([
+    expect(versionBlock({ version: "0.1.0", build: SOURCE, daemon, look: WIDE }).map(plainText)).toEqual([
       "seatd 0.1.0",
+      "  build   from source (Bun 1.4.5)",
       "  daemon  unreachable: no socket",
     ]);
   });

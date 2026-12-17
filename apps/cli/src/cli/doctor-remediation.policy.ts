@@ -17,6 +17,8 @@ interface StartCommands {
   /** Both in order, as one command line; undefined where they are started by hand. */
   readonly both: string | undefined;
   readonly reload: string;
+  /** Restarts the daemon alone, which ends no seat while the holder runs. */
+  readonly restart: string;
   readonly log: string;
 }
 
@@ -24,6 +26,7 @@ const LINUX: StartCommands = {
   holder: "systemctl --user enable --now seatd-holder",
   both: "systemctl --user enable --now seatd-holder seatd",
   reload: "systemctl --user kill -s HUP seatd",
+  restart: "systemctl --user restart seatd",
   log: "journalctl --user -u seatd",
 };
 
@@ -39,6 +42,7 @@ const DARWIN: StartCommands = {
     `${BOOTSTRAP} ${LAUNCH_AGENTS}/${SERVICE_FILES.darwin.holder} && ` +
     `${BOOTSTRAP} ${LAUNCH_AGENTS}/${SERVICE_FILES.darwin.daemon}`,
   reload: "launchctl kill HUP gui/$(id -u)/ai.torad.seatd",
+  restart: "launchctl kickstart -k gui/$(id -u)/ai.torad.seatd",
   log: "daemon.log in its root folder",
 };
 
@@ -46,6 +50,7 @@ const BY_HAND: StartCommands = {
   holder: "run seatd-holder",
   both: undefined,
   reload: "send SIGHUP to seatd-daemon",
+  restart: "stop seatd-daemon and run it again",
   log: "its standard error",
 };
 
@@ -212,6 +217,11 @@ export function startDaemonHint(platform: HostPlatform | undefined): string {
     return "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing";
   }
   return `start seatd-holder, then seatd-daemon (${both}), or run 'seatd doctor' to see what is missing`;
+}
+
+/** The command that restarts the daemon alone on `platform`, as the build check's next step gives it. */
+export function restartDaemonCommand(platform: HostPlatform | undefined): string {
+  return commandsOf(platform).restart;
 }
 
 export type { InstalledServices };

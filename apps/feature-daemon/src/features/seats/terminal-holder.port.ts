@@ -1,3 +1,4 @@
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { InputRefusal } from "#kernel/input-refusal.ts";
@@ -22,6 +23,8 @@ export interface HolderIdentity {
   readonly startedAt: number;
   /** The most output a replay keeps after its checkpoint. */
   readonly replayBytes: number;
+  /** The holder's build, which it keeps across daemon upgrades; absent from a holder too old to name it. */
+  readonly build?: BuildIdentity | undefined;
 }
 
 /** One step of a replay: output as the terminal read it, or a resize, in the order they happened. */

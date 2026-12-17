@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { helloCapabilities } from "./capabilities.ts";
+import type { BuildIdentity } from "./build-identity.ts";
+import { type HelloBuilds, helloCapabilities } from "./capabilities.ts";
 import {
   buildAttachExitFrame,
   buildAttachOutputFrame,
@@ -29,6 +30,18 @@ const LATE_LABEL_LENGTH = 9000;
 const LABEL_THAT_FILLS_THE_FRAME = 262_069;
 const SEAT_NAME_NEAR_THE_LIMIT = 255_000;
 const SEAT_NAME_THAT_LEAVES_NO_ROOM = 262_080;
+const DAEMON_BUILD: BuildIdentity = {
+  kind: "built",
+  version: "0.2.0",
+  commit: "a054e54",
+  dirty: false,
+  bun: "1.4.5",
+  id: "one",
+};
+const DAEMON_BUILD_WIRE =
+  '"build":{"kind":"built","version":"0.2.0","commit":"a054e54","dirty":false,"bun":"1.4.5","id":"one"}';
+/** A daemon with no holder now, which names its own build alone. */
+const NO_HOLDER: HelloBuilds = { daemon: DAEMON_BUILD, holder: undefined };
 const legacyCapabilities = [
   "attach-event-diverged",
   "attach-stream",
@@ -43,31 +56,51 @@ describe("the handshake", () => {
     );
   });
 
-  test("the hello is the reply to the token, as the protocol spec writes it", () => {
-    expect(JSON.stringify(buildHelloFrame(legacyCapabilities))).toBe(
+  test("the hello is the reply to the token, as the protocol spec writes it, with the daemon's build after it", () => {
+    expect(JSON.stringify(buildHelloFrame(NO_HOLDER, legacyCapabilities))).toBe(
       '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
         '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc"],' +
-        '"writeEnc":["latin1","base64"]}}',
+        `"writeEnc":["latin1","base64"],${DAEMON_BUILD_WIRE}}}`,
     );
   });
 
+  test("the legacy's four keys keep their bytes and their order, so a client that reads only them reads the same", () => {
+    const legacy =
+      '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
+      '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc"],' +
+      '"writeEnc":["latin1","base64"]';
+    for (const holder of [undefined, null, DAEMON_BUILD]) {
+      expect(
+        JSON.stringify(buildHelloFrame({ daemon: DAEMON_BUILD, holder }, legacyCapabilities)),
+      ).toStartWith(`${legacy},`);
+    }
+  });
+
+  test("the holder's build follows the daemon's, null for a holder too old to name it", () => {
+    const holderBuild: BuildIdentity = { kind: "source", bun: "1.4.5" };
+    const named = JSON.stringify(buildHelloFrame({ daemon: DAEMON_BUILD, holder: holderBuild }, []));
+    const older = JSON.stringify(buildHelloFrame({ daemon: DAEMON_BUILD, holder: null }, []));
+    expect(named).toEndWith(`${DAEMON_BUILD_WIRE},"holderBuild":{"kind":"source","bun":"1.4.5"}}}`);
+    expect(older).toEndWith(`${DAEMON_BUILD_WIRE},"holderBuild":null}}`);
+  });
+
   test("the port's hello adds the core's capabilities at the end of the list", () => {
-    expect(JSON.stringify(buildHelloFrame())).toBe(
+    expect(JSON.stringify(buildHelloFrame(NO_HOLDER))).toBe(
       '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
         '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc",' +
         '"fleet-lifecycle","fleet-messaging","fleet-status","token-identify","exit-detail",' +
         '"seat-lifecycle","seat-messaging","seat-status","kill-episode-label"],' +
-        '"writeEnc":["latin1","base64"]}}',
+        `"writeEnc":["latin1","base64"],${DAEMON_BUILD_WIRE}}}`,
     );
   });
 
   test("a running extension's capability follows the core's, which keep the port's order", () => {
-    expect(JSON.stringify(buildHelloFrame(helloCapabilities(["probe-notes"])))).toBe(
+    expect(JSON.stringify(buildHelloFrame(NO_HOLDER, helloCapabilities(["probe-notes"])))).toBe(
       '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
         '"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc",' +
         '"fleet-lifecycle","fleet-messaging","fleet-status","token-identify","exit-detail",' +
         '"seat-lifecycle","seat-messaging","seat-status","kill-episode-label","probe-notes"],' +
-        '"writeEnc":["latin1","base64"]}}',
+        `"writeEnc":["latin1","base64"],${DAEMON_BUILD_WIRE}}}`,
     );
   });
 });

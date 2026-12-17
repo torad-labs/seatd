@@ -130,3 +130,26 @@ describe("a daemon that cannot reach its holder", () => {
     expect(await Bun.file(root.config.hostTokenPath).exists()).toBe(false);
   });
 });
+
+describe("the builds a running daemon names", () => {
+  test("its hello names its own build and the build its holder's welcome named, through the real socket", async () => {
+    const holderBuild = {
+      kind: "built",
+      version: "0.1.1",
+      commit: "74dc550",
+      dirty: false,
+      bun: "1.4.5",
+      id: "kept-holder",
+    } as const;
+    const daemon = await bootOver(await freshHome(), memoryHolder(holderBuild));
+
+    expect(daemon.host.hello.build).toEqual({ kind: "source", bun: Bun.version });
+    expect(daemon.host.hello.holderBuild).toEqual(holderBuild);
+  });
+
+  test("a holder older than build identities is named as one that names none", async () => {
+    const daemon = await bootOver(await freshHome(), memoryHolder());
+
+    expect(daemon.host.hello.holderBuild).toBeNull();
+  });
+});

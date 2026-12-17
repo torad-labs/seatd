@@ -1,3 +1,4 @@
+import type { HelloBuilds } from "@seatd/protocol/capabilities";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { buildTokenFrame, buildVerbFrame } from "@seatd/protocol/frame-builders";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
@@ -158,9 +159,10 @@ export interface World {
 }
 
 /** The real daemon, booted to ready over the server: it takes the socket and publishes the host token. */
-export async function startedWorld(): Promise<World> {
+/** A started daemon over memory features; its hello names `builds` when given, else a source daemon with no holder. */
+export async function startedWorld(options: { readonly builds?: HelloBuilds } = {}): Promise<World> {
   const clock = createManualClock();
-  const features = createMemoryFeatures({ clock, socketPath: SOCKET_PATH });
+  const features = createMemoryFeatures({ clock, socketPath: SOCKET_PATH, ...options });
   const listener = createMemoryListener();
   const server = createServer({ listener, features: features.ports, clock, logger: createMemoryLogger() });
   await features.runDaemon(server);

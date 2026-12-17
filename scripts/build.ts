@@ -11,7 +11,7 @@ import pipeManifest from "../apps/pipe/package.json" with { type: "json" };
 import webManifest from "../apps/web/package.json" with { type: "json" };
 import { DEFAULT_LIBRARY_PATH, LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { buildArchive } from "./build-archive.ts";
-import { buildCommitDefines } from "./build-commit.ts";
+import { buildIdentityDefines } from "./build-identity.ts";
 import { INTEL_MAC_ARCH, INTEL_MAC_LIBRARY_PATH } from "./build-native-target.ts";
 import { type BuildRequest, buildRequestOf, type Executable, INTEL_MAC_BUN_TARGET } from "./build-request.ts";
 import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
@@ -239,7 +239,7 @@ const build = async (request: BuildRequest): Promise<boolean> => {
     for (const name of services) {
       await Bun.write(`${stage}/${name}`, Bun.file(`${SERVICE_FILES.folder}${name}`));
     }
-    const defines = buildCommitDefines(ROOT);
+    const defines = buildIdentityDefines(ROOT, cliManifest.version);
     if (!(await stageExecutables(built, { stage, target, defines }))) {
       return false;
     }

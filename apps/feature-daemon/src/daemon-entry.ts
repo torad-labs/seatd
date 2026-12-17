@@ -1,10 +1,17 @@
 import { socketPathBytesOf } from "@seatd/host/host-platform";
+import {
+  isVersionAsked,
+  STARTER_BUILD_VARIABLE,
+  starterMismatch,
+  versionText,
+} from "@seatd/protocol/build-identity";
 import { findLegacyProof } from "#adapters/host-files/root-folder.adapter.ts";
 import { findUserRuntimeDir } from "#adapters/host-files/user-runtime-dir.adapter.ts";
 import { createProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import { runSeatReader, SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import { loadDaemonConfig } from "#composition/daemon-config.ts";
 import { createDaemonRoot } from "#composition/daemon-root.ts";
+import { DAEMON_BUILD } from "#composition/own-build.ts";
 import { platformHost, seatReaderHost } from "#composition/platform.ts";
 
 function messageOf(error: unknown): string {
@@ -68,11 +75,12 @@ async function runDaemon(): Promise<never> {
 const USAGE_EXIT = 64;
 const HELP_EXIT = 0;
 const HELP_WORDS: ReadonlySet<string> = new Set(["--help", "-h"]);
-const USAGE = `usage: seatd-daemon
+const USAGE = `usage: seatd-daemon [--version]
   the seatd daemon, which the service manager runs: seatd.service on Linux, the launchd job ai.torad.seatd on a Mac. It
   takes no arguments: its environment configures it, SEATD_ROOT naming its root folder (default: ~/.torad where a daemon
   has run, else $XDG_STATE_HOME/seatd). Started with no SEATD_ROOT it serves that default root, so a daemon of its own,
   as a test's, is started with SEATD_ROOT set to a folder of its own.
+  --version prints its version and which build it is.
   The seatd command talks to a running daemon: seatd --help.`;
 
 function usageExitOf(words: readonly string[]): typeof HELP_EXIT | typeof USAGE_EXIT {
@@ -86,11 +94,25 @@ function usageExitOf(words: readonly string[]): typeof HELP_EXIT | typeof USAGE_
 
 async function runDaemonEntry(words: readonly string[]): Promise<void> {
   if (words[0] === SEAT_READER_FLAG) {
+    // An install replaces the executable a running daemon starts its seat readers from, so the reader can be the
+    // new build while the daemon is the old one: its log says so.
+    const mismatch = starterMismatch({
+      program: "this seat reader",
+      own: DAEMON_BUILD,
+      given: Bun.env[STARTER_BUILD_VARIABLE],
+    });
+    if (mismatch !== undefined) {
+      await Bun.stderr.write(`seatd: ${mismatch}\n`);
+    }
     runSeatReader((containment) => createProcessObserver(seatReaderHost(containment)));
     return;
   }
   if (words.length === 0) {
     await runDaemon();
+    return;
+  }
+  if (isVersionAsked(words)) {
+    await Bun.stdout.write(versionText(DAEMON_BUILD, undefined));
     return;
   }
   process.exit(usageExitOf(words));

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import type { BuiltIdentity } from "@seatd/protocol/build-identity";
+import { buildHelloFrame } from "@seatd/protocol/frame-builders";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   connectTo,
@@ -62,7 +64,7 @@ function startHoldingDaemon(answerAfterMs: number | undefined): {
 }
 
 describe("the handshake", () => {
-  test("the token goes first and the hello comes back", async () => {
+  test("the token goes first and the hello of a daemon that names no build comes back, naming none", async () => {
     const seen: JsonObject[] = [];
     const daemon = startFakeDaemon((frame, send) => {
       seen.push(frame);
@@ -78,6 +80,8 @@ describe("the handshake", () => {
       protocolVersion: 1,
       capabilities: ["attach-event-diverged", "attach-stream", "viewport-attach", "write-enc"],
       writeEncodings: ["latin1", "base64"],
+      build: undefined,
+      holderBuild: undefined,
     });
     expect(client.isOpen).toBe(true);
 
@@ -115,6 +119,31 @@ describe("the handshake", () => {
 
     expect(client.hello.capabilities).toEqual(["write-enc", "something-newer"]);
     expect(client.hasCapability("something-newer")).toBe(true);
+
+    client.close();
+    daemon.stop();
+  });
+});
+
+describe("a daemon of a newer build", () => {
+  test("a daemon that names its build and its holder's is heard naming both", async () => {
+    const built: BuiltIdentity = {
+      kind: "built",
+      version: "0.2.0",
+      commit: "a054e54",
+      dirty: true,
+      bun: "1.4.5",
+      id: "one",
+    };
+    const daemon = startFakeDaemon((frame, send) => {
+      if (typeof frame.token === "string") {
+        send(buildHelloFrame({ daemon: built, holder: null }));
+      }
+    });
+    const client = await connectTo(daemon);
+
+    expect(client.hello.build).toEqual(built);
+    expect(client.hello.holderBuild).toBeNull();
 
     client.close();
     daemon.stop();

@@ -1,3 +1,4 @@
+import type { BuildIdentity } from "./build-identity.ts";
 import { PROTOCOL_VERSION_1 } from "./protocol-version.ts";
 
 /**
@@ -111,23 +112,39 @@ export function isWriteEncoding(value: unknown): value is WriteEncoding {
 }
 
 /**
+ * The builds a daemon names in its hello: its own, and its terminal holder's. The holder keeps the build it started
+ * with across daemon upgrades on purpose (it holds every terminal), so the two can differ, and the hello says so.
+ */
+export interface HelloBuilds {
+  readonly daemon: BuildIdentity;
+  /** The holder's build; null for a holder whose welcome named none, being older; undefined with no holder now. */
+  readonly holder: BuildIdentity | null | undefined;
+}
+
+/**
  * The hello's `result`. It is the reply to the token frame, not to a verb
  * (`server/SocketServer.kt:460-470`). `authenticated` and `protocolVersion` keep their wire
- * spelling here because this object is serialized as-is.
+ * spelling here because this object is serialized as-is. The builds follow the legacy's four keys, which keep their
+ * bytes and order, so a client that reads only those, as every one built before them does, reads the same hello.
  */
 export interface HelloResult {
   readonly authenticated: true;
   readonly protocolVersion: typeof PROTOCOL_VERSION_1;
   readonly capabilities: readonly string[];
   readonly writeEnc: readonly WriteEncoding[];
+  readonly builds: HelloBuilds;
 }
 
 /** Builds the hello the daemon replies with. Defaults to the port's list; the daemon passes its whole own. */
-export function buildHelloResult(capabilities: readonly string[] = PORT_CAPABILITIES): HelloResult {
+export function buildHelloResult(
+  builds: HelloBuilds,
+  capabilities: readonly string[] = PORT_CAPABILITIES,
+): HelloResult {
   return {
     authenticated: true,
     protocolVersion: PROTOCOL_VERSION_1,
     capabilities,
     writeEnc: WRITE_ENCODINGS,
+    builds,
   };
 }

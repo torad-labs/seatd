@@ -1685,7 +1685,7 @@ result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat
 seatd doctor
 ```
 
-Runs seven checks in order and lists all failures:
+Runs eight checks in order and lists all failures:
 
 | Check | What it verifies |
 |---|---|
@@ -1696,6 +1696,7 @@ Runs seven checks in order and lists all failures:
 | `profiles` | Harness profiles: a verdict, the profile count, and any warnings or model switches — from the daemon's own `harnessProfilesCheck` when available; otherwise, when the root is known, a local check of the built-in names, `SEATD_HARNESS_PROFILES` and `<root>/harness-profiles.json`, labeled as not the daemon's verdict. |
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
+| `build` | The daemon is this seatd's build, and its holder the daemon's, as the hello names them. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). A holder of another build warns too: it keeps its build across daemon upgrades on purpose, since restarting it ends every terminal seat it holds. Builds run from source are not compared. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
 carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. A start command
@@ -1711,7 +1712,7 @@ version, `hello` keeps `PROTOCOL: unsupported protocol version: N` and says to i
 same release. `doctor` does not reload profiles or start a test program.
 
 ```json
-{"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 7 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}
+{"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 8 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null},{"name":"build","status":"skipped","detail":"needs the hello","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}
 ```
 
 Exit 4 if any check fails, otherwise 0.
@@ -1722,17 +1723,21 @@ Exit 4 if any check fails, otherwise 0.
 seatd version
 ```
 
-Human output prints the CLI version and the daemon's protocol version and capability count, or why the daemon was
-unreachable. JSON adds this build's `commit`, `platform`, `arch`, `bun` and the `protocol` it speaks, the
+Human output prints the CLI version and its build, the daemon's protocol version and capability count, or why the
+daemon was unreachable, and the daemon's build and its holder's, each marked when it is not the build it should be.
+JSON adds this build's `commit`, its `build` (as the hello's `build`, see
+[agent-integration.md](agent-integration.md#handshake)), `platform`, `arch`, `bun` and the `protocol` it speaks, the
 `capabilities` this build's daemon advertises, the database `schema` its daemon opens (the `seatd.db` schema it
 migrates to; it refuses a database at a higher one), whether the `screenLibrary` beside this build loads here
 (`{"loads":true,"path":"..."}` or `{"loads":false,"reason":"..."}`), and the running daemon's capability names; an
 unreachable daemon is
-`{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.version` is `null`, because the daemon's hello carries
-no version. Always exit 0.
+`{"reachable":false,"reason":"...","hint":"...",...}`. `daemon.build` and `daemon.holderBuild` are the builds its
+hello names, `null` where it names none; `daemon.version` is the version its build names, `null` for a daemon run from
+source or one older than build identities. Each program of the build also answers `--version` with its version on the
+first line and its build on the second. Always exit 0.
 
 ```json
-{"ok":true,"command":"version","result":{"version":"...","commit":"...","platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":21,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":null,"protocol":1}}}
+{"ok":true,"command":"version","result":{"version":"...","commit":"...","build":{"kind":"built","version":"...","commit":"...","dirty":false,"bun":"...","id":"..."},"platform":"linux","arch":"x64","bun":"...","protocol":1,"capabilities":["attach-event-diverged","attach-stream","..."],"schema":21,"screenLibrary":{"loads":true,"path":"/home/me/.local/lib/seatd/libseatd_screen.so"},"daemon":{"reachable":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","..."],"version":"...","protocol":1,"build":{"kind":"built","...":"..."},"holderBuild":{"kind":"built","...":"..."}}}}
 ```
 
 **Checking compatibility from another program.** A program that runs seatd (Splice, a script, a service manager)

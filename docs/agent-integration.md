@@ -284,8 +284,16 @@ The first frame is the token:
 The reply:
 
 ```json
-{"ok":true,"result":{"authenticated":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc","..."],"writeEnc":["latin1","base64"]}}
+{"ok":true,"result":{"authenticated":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc","..."],"writeEnc":["latin1","base64"],"build":{"kind":"built","version":"0.2.0","commit":"a054e54","dirty":false,"bun":"1.4.5","id":"3f9c2a1b04de"},"holderBuild":null}}
 ```
+
+`build` names the daemon's build: its release version, the commit it was compiled from (`null` without git),
+whether the tree had changes beyond that commit, the Bun it runs on, and an id every program of that one build
+shares. A daemon run from source sends `{"kind":"source","bun":"…"}`. `holderBuild` is its terminal holder's build,
+`null` for a holder older than build identities, and absent when the daemon has no holder. A daemon older than
+these fields sends neither; a client that reads only the first four fields is undisturbed. `seatd version` and
+`seatd doctor` compare them with the CLI's own build, since an install replaces files, not the programs already
+running.
 
 ### Requests, replies and events
 

@@ -32,6 +32,7 @@ function socketPeer(socket: Bun.Socket<undefined>): ReceivingPeer {
         holder: { pid: 4242, instance: "fixture-holder", startedAt: 1 },
         capabilities,
         replayBytes: 1024,
+        build: { kind: "source", bun: "1.4.5" },
       }),
     );
   };

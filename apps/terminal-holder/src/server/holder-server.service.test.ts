@@ -13,6 +13,7 @@ import {
   MAX_HOLDER_FRAME_BYTES,
 } from "@seatd/holder-protocol/holder-protocol";
 import {
+  BUILD,
   CAPABILITIES,
   controller,
   holderWorld,
@@ -38,7 +39,7 @@ const MAX_UNAUTHENTICATED_CONNECTIONS = 16;
 const textEncoder = new TextEncoder();
 
 describe("hello", () => {
-  test("a controller with the token is welcomed, handed nothing held, and told heldEnd", () => {
+  test("a controller with the token is welcomed with the holder's build, handed nothing held, and told heldEnd", () => {
     const world = holderWorld();
     const peer = controller(world);
     expect(peer.messages()).toEqual([
@@ -48,6 +49,7 @@ describe("hello", () => {
         capabilities: [...CAPABILITIES],
         holder: IDENTITY,
         replayBytes: REPLAY_BYTES,
+        build: BUILD,
       },
       { kind: "heldEnd" },
     ]);

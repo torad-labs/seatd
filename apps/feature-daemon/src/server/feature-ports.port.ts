@@ -1,3 +1,4 @@
+import type { HelloBuilds } from "@seatd/protocol/capabilities";
 import type { VerbArgumentMap, VerbName } from "@seatd/protocol/verb-set.types";
 import type { AttachMintCommand, AuthenticationFailure } from "#features/access/access.service.ts";
 import type { MintedToken, MintRefusal } from "#features/access/attach-token.types.ts";
@@ -362,4 +363,6 @@ export interface FeaturePorts extends FeatureServices {
   readonly verbs: CoreVerbHandlers;
   /** The extensions the daemon was configured to run, each serving its own verbs. */
   readonly extensions: readonly VerbExtension[];
+  /** The builds every hello names: the daemon's own, and its holder's while it has one. */
+  builds(): HelloBuilds;
 }
