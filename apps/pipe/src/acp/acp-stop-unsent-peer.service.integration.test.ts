@@ -3,8 +3,8 @@ import { controlLine, findControlReply } from "./_acp-fake.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * Stop for a message `agy` has not been given (#119) while a peer's message waits ahead of it, on a session whose `agy`
@@ -16,6 +16,14 @@ const roots: string[] = [];
 afterAll(async () => {
   await Promise.all(roots.map((root) => Bun.$`rm -rf ${root}`.quiet()));
 });
+
+/** The receipt a peer's sender gets once its message was delivered. */
+function deliveredReceiptOf(id: string): JsonRecord {
+  return wireObject([
+    ["status", "delivered"],
+    ["orig_msg_id", id],
+  ]);
+}
 
 test("a message a Stop reached while a peer's message waited is not steered into the peer's turn, and is stopped", async () => {
   const peerTurn = Promise.withResolvers<AcpAnswer>();
@@ -64,6 +72,8 @@ test("a message a Stop reached while a peer's message waited is not steered into
     );
     expect(prompts()).toEqual([expect.stringContaining("the peer's task")]);
     expect(resultOf("u-1")).toBe("false cancelled");
+    // The Stop left the peer's message to run, and its sender is told it was delivered.
+    expect(await sender.receipt).toMatchObject(deliveredReceiptOf("p-1"));
   } finally {
     sender.close();
     written.resolve();
