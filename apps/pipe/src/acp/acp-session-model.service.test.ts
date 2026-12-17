@@ -5,6 +5,7 @@ import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-ex
 import { OPENER_REGRESSIONS } from "./_acp-session-model-opener-regressions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
+import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
 
 /*
@@ -149,21 +150,20 @@ test("each named exception still happens, so the table never outlives the behavi
   expect(shown).toEqual(EXCEPTIONS.map(nameOf));
 });
 
-test.each(REGRESSIONS.map((regression) => [regression.name, regression] as const))(
-  "%s: the sequence that showed it holds every invariant",
-  async (_name, regression) => {
-    // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
-    const { violations } = await runModel(regression.ops, regression.flags);
-    expect(violations.map(nameOf)).toEqual([]);
-  },
-);
+test.each(
+  [...REGRESSIONS, ...RESENT_REGRESSIONS].map((regression) => [regression.name, regression] as const),
+)("%s: the sequence that showed it holds every invariant", async (_name, regression) => {
+  // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
+  const { violations } = await runModel(regression.ops, regression.flags);
+  expect(violations.map(nameOf)).toEqual([]);
+});
 
 test.each(
-  [...SEND_NOW_REGRESSIONS, ...OPENER_REGRESSIONS].map(
+  [...SEND_NOW_REGRESSIONS, ...EXCUSED_RESENT_REGRESSIONS, ...OPENER_REGRESSIONS].map(
     (regression) => [regression.name, regression] as const,
   ),
 )(
-  "%s: the sequence that showed it breaks no invariant but the Send now it excuses",
+  "%s: the sequence that showed it breaks no invariant but those a named exception excuses",
   async (_name, regression) => {
     expect(unexcused(await runModel(regression.ops, regression.flags))).toEqual([]);
   },

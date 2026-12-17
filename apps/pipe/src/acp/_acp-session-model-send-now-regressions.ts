@@ -35,7 +35,10 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * and the checker took the dropped message for one waiting to be given again, so Send now's `too_late` on it was
  * called wrong; the message now waits for the card that made `agy` refuse it. The twelfth (seed 2076434425): that stop was made as the taken message's turn started, `agy` was then lost
  * holding it, and the turn's result said stopped, which the stop ledger heard only from a Send now pressed while a
- * turn was open.
+ * turn was open; on main that stop was not made at all (seed 1737689556, the same with no effort chosen). The thirteenth (seed 638058072): `too_late` on a turn's opening message `agy` refused, pressed while
+ * `agy` was opened again to be given it as that turn, was right, and the checker took the message as waiting. The
+ * fourteenth (seed 1859081042): the message on its way as Send now was pressed, given while `agy` asked, was refused at
+ * the door and answered as failed, which the checker took for work that went ahead of the moved message.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -184,6 +187,50 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "send_now", pick: 0 },
       END_TURN,
       { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now as the message before it opens agy stops that message's turn as it starts, with no effort chosen",
+    ops: [
+      SLOW_OPEN,
+      USER,
+      { kind: "mode", mode: "default" },
+      USER,
+      { kind: "slow_open", isSlow: false },
+      { kind: "send_now", pick: 0 },
+      END_TURN,
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "Send now on an opening message agy refused, while agy is opened again to be given it, is too late",
+    ops: [
+      SLOW_OPEN,
+      { kind: "initialize" },
+      END_TURN,
+      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      LATER,
+      USER,
+      { kind: "exit", isPromptFirst: false },
+      { kind: "send_now", pick: 2_147_483_647 },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now as the message before it waits on a mode change, which agy then refuses as it asks, moves it first",
+    ops: [
+      SLOW_OPEN,
+      USER,
+      END_TURN,
+      END_TURN,
+      { kind: "mode", mode: "default" },
+      USER,
+      { kind: "mode", mode: "default" },
+      LATER,
+      { kind: "send_now", pick: 0 },
+      { kind: "ask", method: "session/request_permission", isIdReused: true },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },

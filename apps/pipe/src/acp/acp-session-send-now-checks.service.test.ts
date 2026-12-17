@@ -143,23 +143,59 @@ test("a message given again after agy refused it is followed: moved by Send now,
   expect(subjectsOf(regiven)).toEqual([]);
 });
 
-test("pressed with no turn open, a message on its way may go first only if its turn is stopped", () => {
-  const first = (isStopped: boolean): Trace => [
+test("pressed with no turn open, a message on its way may go first only if its turn is stopped or took nothing", () => {
+  const first = (isStopped: boolean, ending: "done" | "refused"): Trace => [
     OPENED,
     USER_1,
     LATER_2,
     ...sendNow("applied"),
     PROMPT_1,
     ...[CANCEL].filter(() => isStopped),
-    { kind: "prompt_end", prompt: 1, ending: "done" },
-    result("user-1"),
+    { kind: "prompt_end", prompt: 1, ending },
+    result("user-1", ending === "refused"),
     { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
     { kind: "prompt_end", prompt: 2, ending: "done" },
     result("user-2"),
     SETTLED,
   ];
-  expect([subjectsOf(first(true)), subjectsOf(first(false))]).toEqual([
+  expect([first(true, "done"), first(false, "done"), first(false, "refused")].map(subjectsOf)).toEqual([
     [],
     ["a waiting message went ahead of it"],
+    [],
+  ]);
+});
+
+test("a turn's opening message agy refused is taken while its turn gives it again; a refused steer waits again", () => {
+  const givenInItsTurn: Trace = [
+    OPENED,
+    LATER_2,
+    { kind: "prompt", launch: 0, prompt: 1, message: "user-2" },
+    { kind: "prompt_end", prompt: 1, ending: "refused" },
+    { kind: "exited", launch: 0 },
+    { kind: "opened", launch: 1 },
+    ...sendNow("too_late"),
+    { kind: "prompt", launch: 1, prompt: 2, message: "user-2" },
+    { kind: "prompt_end", prompt: 2, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+  const refusedSteerNext: Trace = [
+    OPENED,
+    USER_1,
+    PROMPT_1,
+    LATER_2,
+    { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+    { kind: "prompt_end", prompt: 2, ending: "refused" },
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    result("user-1"),
+    ...sendNow("too_late"),
+    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
+    { kind: "prompt_end", prompt: 3, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+  expect([subjectsOf(givenInItsTurn), subjectsOf(refusedSteerNext)]).toEqual([
+    [],
+    ["it was answered too late while it was the next message to run"],
   ]);
 });

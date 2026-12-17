@@ -26,6 +26,9 @@ const CASES: readonly SourceLine[] = [
   { code: "go(s.isTurnRunning || ok || isPromptHeld(s));", reports: 1 },
   { code: "const running = s.isTurnRunning;", reports: 1 },
   { code: "const queued = { isQueued: s.isTurnRunning };" },
+  { code: "const { isTurnRunning } = s;", reports: 1 },
+  { code: "const { live, isTurnRunning: running } = s.session;", reports: 1 },
+  { code: "const { live } = s.session;" },
 ];
 
 const COVERED = ["apps/pipe/src/acp/sample-cases.service.ts"];
