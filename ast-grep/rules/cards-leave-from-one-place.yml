@@ -1,0 +1,26 @@
+id: cards-leave-from-one-place
+language: TypeScript
+severity: error
+message: A card leaves the open set only through `closeCard(state, questionId)` (acp-card-close.service.ts), which wakes what waits for it.
+note: >-
+  A message waits while a card is open, so whatever closes the last card must wake it. The translator's own approval
+  cards once closed on a timeout or an abort without waking the runner, and a message behind one waited for a card
+  that was gone until something else moved the session; `agy` withdrawing its request closed nothing at all. Every
+  way a card closes now goes through `closeCard`, and this rule refuses deleting from or clearing the session's
+  `pendingPermissions` anywhere else. Tests and test helpers are not held to it.
+files: ["apps/pipe/src/acp/**/*.ts"]
+ignores:
+  - "apps/pipe/src/acp/**/*.test.ts"
+  - "apps/pipe/src/acp/**/_*.ts"
+  - "apps/pipe/src/acp/acp-card-close.service.ts"
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: member_expression
+    all:
+      - has: { field: property, regex: "^(delete|clear)$" }
+      - has:
+          field: object
+          kind: member_expression
+          has: { field: property, regex: "^pendingPermissions$" }

@@ -53,21 +53,25 @@ function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): vo
 /**
  * During a self-turn, skip held prompts for other controls, never for a later mode change. While a card is open no
  * message starts a turn, as none is steered (`steerableHead`): `agy` would refuse it, waiting on its own question.
+ * The card holds messages and nothing else: a change sent after a message that waits for it, a mode change included,
+ * is made now, as it would be with no message waiting, and the message runs once the card is answered, under what
+ * the person chose last. A change sent before a message still goes first (`acp-served-change.service.ts`).
  */
 function nextRunnableActionIndex(state: AcpSessionState): number {
   const selfTurn = state.wakeup?.isSelfTurnActive() === true;
+  const isCardOpen = state.pendingPermissions.size > 0;
+  let isMessageHeldPast = false;
   for (const [index, action] of state.queuedActions.entries()) {
     if (action.kind === "control") {
-      if ((action.beginMode !== undefined && index > 0) || action.serving !== undefined) {
+      if ((action.beginMode !== undefined && isMessageHeldPast) || action.serving !== undefined) {
         return -1;
       }
       return index;
     }
     const held = selfTurn && isHeldByHooks(state.hookState, action.line);
-    if (!(held || state.cancellingMessageUuids.has(action.uuid))) {
-      if (state.pendingPermissions.size > 0) {
-        return -1;
-      }
+    if (held || state.cancellingMessageUuids.has(action.uuid)) {
+      isMessageHeldPast = true;
+    } else if (!isCardOpen) {
       return index;
     }
   }

@@ -124,7 +124,7 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
 
 function createAcpSessionState(
   deps: AcpSessionDeps,
-  actions: Pick<AcpSessionState, "ensureLive" | "kickActions" | "serveReadyControl">,
+  actions: Pick<AcpSessionState, "ensureLive" | "kickActions" | "serveReadyControl" | "wakeAfterCards">,
 ): AcpSessionState {
   const earlySessionId = deps.launch.resume ?? deps.launch.sessionId ?? deps.uuid();
   return {
@@ -177,6 +177,13 @@ function createAcpSessionState(
     hookState: createHookSessionState(),
     ...actions,
   };
+}
+
+/** What waits for the cards, woken once the last one closed: a message into the running turn, its end, the runner. */
+function wakeWaitingOnCards(state: AcpSessionState): void {
+  steerQueuedUser(state);
+  state.wakeup?.onTurnReadyToEnd();
+  state.kickActions();
 }
 
 function createActionDrain(
@@ -239,6 +246,7 @@ async function runAcpSession(
       }
     },
     serveReadyControl: (action: QueuedControlAction): boolean => serveReadyControl(state, action),
+    wakeAfterCards: (): void => wakeWaitingOnCards(state),
   });
   state.ownedSchedules = ownedSchedulesOf(state);
   const wakeup = createWakeupCoordinator(state);

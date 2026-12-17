@@ -4,7 +4,7 @@ import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { END_TURN } from "./_acp-model-launch.ts";
-import { writeQuestion } from "./_acp-model-questions.ts";
+import { withdrawQuestion, writeQuestion } from "./_acp-model-questions.ts";
 import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
   closeInput,
@@ -269,6 +269,8 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
   } else if (launch !== undefined && op.kind === "update") {
     const params = updateOf(run, launch.index, op.update);
     launch.agent.emit({ jsonrpc: "2.0", method: "session/update", params });
+  } else if (launch !== undefined && op.kind === "withdraw") {
+    withdrawQuestion(run.world.trace, launch, op.pick);
   } else if (launch !== undefined && op.kind === "ask") {
     let id = FIRST_AGENT_ID + nextSerial(run);
     if (op.isIdReused && run.lastAgentId !== undefined) {
@@ -283,6 +285,7 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
 const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
   "update",
   "ask",
+  "withdraw",
   "finish",
   "deliver",
   "exit",

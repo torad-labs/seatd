@@ -86,6 +86,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     ensureLive: (): Promise<undefined> => Promise.resolve(undefined),
     kickActions: (): void => undefined,
     serveReadyControl: (): boolean => false,
+    wakeAfterCards: (): void => undefined,
   };
 }
 

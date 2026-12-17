@@ -1,4 +1,5 @@
 import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
+import { closeCard } from "./acp-card-close.service.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
@@ -227,7 +228,8 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void 
   if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {
     return;
   }
-  for (const [questionId, pending] of state.pendingPermissions.entries()) {
+  for (const [questionId, pending] of [...state.pendingPermissions.entries()]) {
+    closeCard(state, questionId);
     if (pending.kind === "elicitation") {
       settleElicitationCard(state.live, pending, "Answered in chat.");
       state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
@@ -240,7 +242,6 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void 
     }
     state.deps.writeLine(controlCancelRequest(questionId));
   }
-  state.pendingPermissions.clear();
   tellSessionState(state);
 }
 

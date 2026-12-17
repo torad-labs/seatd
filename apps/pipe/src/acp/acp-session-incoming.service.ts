@@ -8,7 +8,7 @@ import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
-import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
+import { detachDeadAcpSession, withdrawAgentRequest } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { handleNotification, isTurnUpdate } from "./acp-session-notices.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
@@ -21,6 +21,8 @@ import { permissionInputKey, placeKeyOfCard } from "./acp-start-session-approval
  */
 
 const JSON_RPC_METHOD_NOT_FOUND = -32_601;
+/** `agy` withdrawing a request of its own that it no longer waits on (ACP's request cancellation). */
+const WITHDRAWAL = "$/cancel_request";
 
 /**
  * What `agy` is answered here, with no card drawn: a refusal of a place the rules deny, or what the permission mode
@@ -128,6 +130,24 @@ function ownsUpdate(state: AcpSessionState, connection: AcpConnection, params: J
   );
 }
 
+/** A notification from `agy`: withdrawing a request of its own, or one the session's notices handle. */
+function handleAgentNotice(
+  state: AcpSessionState,
+  wakeup: WakeupCoordinator,
+  notice: {
+    readonly connection: AcpConnection;
+    readonly method: string;
+    readonly params: JsonRecord | undefined;
+  },
+): void {
+  const { connection, method, params } = notice;
+  if (method === WITHDRAWAL && connection === state.live?.connection && params?.requestId !== undefined) {
+    withdrawAgentRequest(state, params.requestId);
+  } else if (params !== undefined && ownsUpdate(state, connection, params)) {
+    handleNotification(state, wakeup, method, params);
+  }
+}
+
 function handleIncomingAcp(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
@@ -145,9 +165,7 @@ function handleIncomingAcp(
     return;
   }
   if (message.id === undefined) {
-    if (params !== undefined && ownsUpdate(state, connection, params)) {
-      handleNotification(state, wakeup, method, params);
-    }
+    handleAgentNotice(state, wakeup, { connection, method, params });
     return;
   }
   if (params === undefined) {

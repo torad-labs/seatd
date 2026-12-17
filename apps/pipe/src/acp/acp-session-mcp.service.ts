@@ -173,6 +173,8 @@ interface AcpSessionState {
    * out of the queue; false when it must still wait its turn (`acp-session-controls.service.ts`).
    */
   serveReadyControl(action: QueuedControlAction): boolean;
+  /** Wakes what waits for the cards, once the last one closed (`acp-card-close.service.ts`). */
+  wakeAfterCards(): void;
 }
 
 /**
