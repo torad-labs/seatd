@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { resourceContract } from "#features/seats/seat-isolation.repository.contract.ts";
 import type { Resource } from "#features/seats/seat-isolation.types.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
@@ -7,7 +7,7 @@ import { sqliteResources } from "./seat-isolation.sqlite.ts";
 import { openSeatdDatabase, type SeatdDatabase } from "./seatd-database.ts";
 
 let store: SeatdDatabase | undefined;
-afterEach(() => store?.[Symbol.dispose]());
+afterAll(() => store?.[Symbol.dispose]());
 resourceContract(() => {
   store = openSeatdDatabase({ path: ":memory:" });
   return sqliteResources(store.database);

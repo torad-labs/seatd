@@ -88,3 +88,22 @@ test("no-unchecked-socket-write refuses bare socket/transport .write() statement
   );
   expect(linesReportedBy(findings, { ruleId: "no-unchecked-socket-write", file: testFile })).toEqual([]);
 });
+
+const EACH_HOOK_CASES: readonly SourceLine[] = [
+  { code: "import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test';", reports: 2 },
+  { code: "beforeAll(() => undefined);" },
+  { code: "afterAll(() => undefined);" },
+  { code: "beforeEach(() => undefined);", reports: 1 },
+  { code: "afterEach(() => undefined);", reports: 1 },
+];
+
+test("integration-test-hooks-run-once refuses per-case hooks in a file whose cases run concurrently", async () => {
+  const concurrent = "apps/cli/src/cli/hooked.adapter.integration.test.ts";
+  const sequential = "apps/cli/src/cli/hooked.test.ts";
+  const sample = sourceOf(EACH_HOOK_CASES);
+  const findings = await astGrepFindings({ [concurrent]: sample, [sequential]: sample });
+  const ruleId = "integration-test-hooks-run-once";
+
+  expect(linesReportedBy(findings, { ruleId, file: concurrent })).toEqual(expectedLinesOf(EACH_HOOK_CASES));
+  expect(linesReportedBy(findings, { ruleId, file: sequential })).toEqual([]);
+});

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { runSeatd } from "./seatd-run.service.ts";
 
 /**
@@ -10,7 +10,7 @@ const SEARCH_PATH = [Bun.which("tmux")?.replace(/\/[^/]+$/u, ""), "/usr/bin", "/
   .join(":");
 
 const ownedServers = new Set<string>();
-afterEach(() => {
+afterAll(() => {
   for (const socket of ownedServers) {
     const stopped = Bun.spawnSync(["tmux", "-L", socket, "kill-server"]);
     if (stopped.exitCode !== 0) {

@@ -1,0 +1,13 @@
+id: integration-test-hooks-run-once
+language: TypeScript
+severity: error
+message: An *.integration.test.ts file runs its cases at the same time, so it sets up and tears down once for the file (beforeAll, afterAll), never around each case (beforeEach, afterEach).
+note: >-
+  bunfig.toml's concurrentTestGlob runs every case of an integration file concurrently. An afterEach that empties a
+  list the file's cases share (servers, folders, processes) runs when the first case finishes and destroys what the
+  cases still running are using, which fails them at random and only under load. A case that must clean up its own
+  resource does it in a finally block, with the resource named in that case.
+files: ["apps/**/*.integration.test.ts", "packages/**/*.integration.test.ts", "scripts/**/*.integration.test.ts"]
+rule:
+  kind: identifier
+  regex: "^(beforeEach|afterEach)$"
