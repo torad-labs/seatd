@@ -1,7 +1,7 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, test } from "bun:test";
 import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
 import { endOwned, waitFor } from "./_acp-owned-processes.ts";
-import { ranOver } from "./_acp-ran-over.ts";
+import { type Ran, ranOver } from "./_acp-ran-over.ts";
 import { type Ending, type Shape, sceneThat } from "./_acp-scene-leftovers-fixtures.ts";
 
 /*
@@ -28,19 +28,34 @@ const SHAPES: readonly (readonly [Shape, string])[] = [
 const ENDINGS: readonly Ending[] = ["fails", "times out"];
 const CASES = SHAPES.flatMap(([shape, what]) => ENDINGS.map((ending) => ({ shape, what, ending })));
 
+/** The pid the loop said, or the inner run's whole account of itself when it said none. */
+async function loopSaid(root: string, ran: Ran): Promise<number> {
+  const said = Bun.file(`${root}/pid`);
+  let text = "";
+  if (await said.exists()) {
+    text = (await said.text()).trim();
+  }
+  const loop = Number(text);
+  if (!Number.isSafeInteger(loop) || loop <= 1) {
+    throw new Error(
+      `the loop said ${JSON.stringify(text)}, not its pid; the inner run exited ${ran.code}:\n${ran.report}`,
+    );
+  }
+  return loop;
+}
+
 test.each(CASES)(
   "a scene that started $what and then $ending leaves no process of it running",
   async ({ shape, ending }) => {
     const root = (await Bun.$`mktemp -d /tmp/acps.XXXXXX`.quiet().text()).trim();
     await Bun.write(`${root}/keep`, "");
     try {
-      const { folder } = await ranOver(
+      const ran = await ranOver(
         { "a-scene.test.ts": sceneThat({ here: HERE, folder: root, shape, ending }) },
         ["--parallel=1", "--no-isolate"],
       );
-      await Bun.$`rm -rf ${folder}`.quiet();
-      const loop = Number((await Bun.file(`${root}/pid`).text()).trim());
-      expect(Number.isSafeInteger(loop) && loop > 1).toBe(true);
+      await Bun.$`rm -rf ${ran.folder}`.quiet();
+      const loop = await loopSaid(root, ran);
       await waitFor(
         () => !isProcessRunning(loop),
         `the loop ${loop} the scene left to have ended`,

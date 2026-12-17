@@ -21,7 +21,8 @@ type Ending = "fails" | "times out";
 function loopOf(folder: string): string {
   const pid = `${folder}/pid`;
   const keep = `${folder}/keep`;
-  return `(trap '' TERM; echo $BASHPID > ${pid}.tmp; mv ${pid}.tmp ${pid}; while [ -e ${keep} ]; do sleep 0.05; done)`;
+  // The subshell's own number, said by a child of it: `$BASHPID` is empty in the bash 3.2 macOS ships, `$$` is the parent's.
+  return `(trap '' TERM; sh -c 'echo $PPID' > ${pid}.tmp; mv ${pid}.tmp ${pid}; while [ -e ${keep} ]; do sleep 0.05; done)`;
 }
 
 /** The shell's command: it leaves the loop in its group, and waits for it, or ends and leaves it. */
