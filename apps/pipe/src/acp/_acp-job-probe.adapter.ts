@@ -1,4 +1,4 @@
-import { type End, endOwned, own } from "./_acp-owned-processes.ts";
+import { type End, endOwned, holdAtExit, own } from "./_acp-owned-processes.ts";
 
 /*
  * What the operating system says of the shell jobs a product test started, and their end. Nothing here reads a
@@ -146,8 +146,10 @@ const started = new Map<number, string>();
  */
 function ownGroup(pgid: number, mark: string): End {
   started.set(pgid, mark);
+  const release = holdAtExit({ kind: "group", target: String(pgid), mark });
   return own(() => {
     killGroup(pgid, mark);
+    release();
     // What was registered before the group, as its tree's removal, ends after it: only once nobody of the group is
     // left to write there again.
     const deadline = Date.now() + SETTLE_MS;

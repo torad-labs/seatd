@@ -11,9 +11,15 @@
  * another file runs, what the earlier one left is ended (`sweepStale`): a wait stops, a process is killed, a folder
  * removed. Bun offers no event for that (a hook cannot be registered from inside a concurrent test, a module is evaluated
  * once for every file, and a test is handed no context), so the registry looks at which file runs while it holds anything.
+ *
+ * What a test leaves in the last file, or in any file, when the process ends is ended by the keeper (`_acp-owned-keeper.ts`),
+ * which this module starts beside the process, since `bun test` ends without an exit event to hang that on. Children,
+ * groups and folders are held there until they end; what is meant to outlive a file, as a build shared by files, is held
+ * there alone (`ownFolderForProcess`), so only the process's end removes it.
  */
 
 const POLL_MS = 20;
+const KEEPER = Bun.fileURLToPath(new URL("./_acp-owned-keeper.ts", import.meta.url));
 /** How often the registry looks at which file runs, while it holds anything. */
 const SWEEP_MS = 20;
 type End = () => void;
@@ -25,9 +31,61 @@ interface Killer {
 /** A child a test started, ended if it is still running then. */
 interface OwnedChild {
   readonly pid: number;
+  readonly exited: Promise<unknown>;
   readonly exitCode: number | null;
   readonly signalCode: number | NodeJS.Signals | null;
   kill(signal: NodeJS.Signals): void;
+}
+
+/** What the keeper ends when the process does: a child, a group or a folder, as `_acp-owned-keeper.ts` reads it. */
+interface Held {
+  readonly kind: "child" | "group" | "folder";
+  readonly target: string;
+  readonly mark?: string;
+}
+
+/**
+ * The keeper, started here, when the module is first evaluated and no test is running: Bun ends a process a test
+ * started when that test ends, and the keeper must outlive them all.
+ */
+function startKeeper(): Bun.Subprocess<"pipe", "ignore", "ignore"> | undefined {
+  try {
+    const keeper = Bun.spawn({
+      cmd: [Bun.argv[0] ?? "bun", KEEPER],
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    keeper.unref();
+    return keeper;
+  } catch (error: unknown) {
+    reportError(error);
+    return undefined;
+  }
+}
+
+const keeper = startKeeper();
+const heldAtExit = new Set<Held>();
+
+function tellKeeper(): void {
+  try {
+    keeper?.stdin.write(`${JSON.stringify([...heldAtExit])}\n`);
+    keeper?.stdin.flush();
+  } catch (error: unknown) {
+    reportError(error);
+  }
+}
+
+/** Has the keeper end this when the process does, unless the returned release is called first. */
+function holdAtExit(held: Held): End {
+  const entry = { ...held };
+  heldAtExit.add(entry);
+  tellKeeper();
+  return (): void => {
+    if (heldAtExit.delete(entry)) {
+      tellKeeper();
+    }
+  };
 }
 
 /** What is registered and not yet ended, in the order it was registered. */
@@ -100,28 +158,56 @@ function startSweeping(): void {
   }
 }
 
-/** Registers `child` to be ended if it is still running when its end runs. */
+/**
+ * Registers `child` to be ended if it is still running when its end runs, or when the process does (the keeper kills
+ * it); a child that has exited is no longer held there, so its number is never signalled once the system gives it to
+ * another.
+ */
 function ownChild(child: OwnedChild): End {
+  const release = holdAtExit({ kind: "child", target: String(child.pid) });
+  void child.exited.then(release, release);
   return own(() => {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGKILL");
     }
+    release();
   });
 }
 
-/**
- * Makes a folder of the test's own (mode 700, a name no one else has) and registers it to be removed once everything
- * registered after it has ended. The make is exclusive and the registration follows it with no suspension between:
- * a folder that already exists is someone else's, so the make fails, nothing is registered and nothing is removed.
- */
-function ownFolder(root: string): End {
+/** Makes a folder (mode 700, a name no one else has), failing when it exists: it is someone else's. */
+function makeFolder(root: string): void {
   const made = Bun.spawnSync(["/bin/mkdir", "-m", "700", root], { stdout: "ignore", stderr: "pipe" });
   if (made.exitCode !== 0) {
     throw new Error(`could not make ${root}: ${made.stderr.toString().trim()}`);
   }
+}
+
+/**
+ * Makes a folder of the test's own and registers it to be removed once everything registered after it has ended, or
+ * when the process ends (the keeper removes it). The make is exclusive and the registration follows it with no
+ * suspension between: a folder that already exists is someone else's, so the make fails, nothing is registered and
+ * nothing is removed.
+ */
+function ownFolder(root: string): End {
+  makeFolder(root);
+  const release = holdAtExit({ kind: "folder", target: root });
   return own(() => {
     Bun.spawnSync(["rm", "-rf", root]);
+    release();
   });
+}
+
+/**
+ * Makes a folder that outlives the file that made it, as a build the files of a worker share: no file's end and no
+ * later file's start removes it, only the end of the process (the keeper removes it), or the returned end.
+ */
+function ownFolderForProcess(root: string): End {
+  makeFolder(root);
+  const release = holdAtExit({ kind: "folder", target: root });
+  return (): void => {
+    Bun.spawnSync(["rm", "-rf", root]);
+    release();
+  };
 }
 
 /**
@@ -152,4 +238,4 @@ async function waitFor(
 }
 
 export type { End, Killer };
-export { endEach, endOwned, own, ownChild, ownFolder, runningFile, waitFor };
+export { endEach, endOwned, holdAtExit, own, ownChild, ownFolder, ownFolderForProcess, runningFile, waitFor };

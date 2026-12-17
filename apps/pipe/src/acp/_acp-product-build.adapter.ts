@@ -1,4 +1,4 @@
-import { ownChild, ownFolder } from "./_acp-owned-processes.ts";
+import { ownChild, ownFolderForProcess } from "./_acp-owned-processes.ts";
 
 /*
  * The packaged `seatd-pipe` a product test runs (`_acp-product-world.adapter.ts`): the binary a release check
@@ -22,7 +22,7 @@ async function buildPipe(): Promise<string> {
     return given;
   }
   const root = `/tmp/seatd-acp-product-build-${crypto.randomUUID()}`;
-  ownFolder(root);
+  ownFolderForProcess(root);
   const build = Bun.spawn({
     cmd: [process.execPath, BUILD_SCRIPT, "--out", `${root}/out`, "seatd-pipe"],
     cwd: "/",
@@ -52,8 +52,9 @@ async function buildPipe(): Promise<string> {
 }
 
 /**
- * The packaged launcher under test. A build is owned like everything else a file starts, so the file's end removes
- * it: the next file's first test finds it gone and builds its own.
+ * The packaged launcher under test. The build is shared by the files of a worker, so it is owned for the process:
+ * no file's end removes it, only the end of the process does (`ownFolderForProcess`). A build that is gone all the
+ * same (removed by hand) is made again.
  */
 async function packagedPipe(): Promise<string> {
   packaged ??= buildPipe();

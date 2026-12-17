@@ -151,8 +151,16 @@ function ownedWait(): Owned {
   };
 }
 
+/** What a wait throws when its test is over: what it waited for, and the file it began in. */
+class EndedWait extends Error {
+  constructor(what: string, file: string) {
+    super(`the test ended while it waited for ${what} (started in ${file})`);
+    this.name = "EndedWait";
+  }
+}
+
 function endedError(what: string, file: string): Error {
-  return new Error(`the test ended while it waited for ${what} (started in ${file})`);
+  return new EndedWait(what, file);
 }
 
 /**
@@ -160,10 +168,10 @@ function endedError(what: string, file: string): Error {
  * awaited and why it cannot come; a predicate that holds as the process ends still counts, since it is read after
  * the ending. A wait whose test is over stops looking and throws, so the scene unwinds into its own cleanup.
  */
-async function waitUntil(
+async function lookUntil(
   predicate: () => boolean | Promise<boolean>,
-  what = "what the test waited for",
-  options?: WaitOptions,
+  what: string,
+  options: WaitOptions | undefined,
 ): Promise<void> {
   const owned = ownedWait();
   const end = noted(what, options);
@@ -198,6 +206,27 @@ async function waitUntil(
   }
 }
 
+/**
+ * A wait's outcome as its caller gets it, and no more: a wait whose test is over throws into the code awaiting it, and
+ * when nothing awaits it (a passing test left it behind) the throw is not an unhandled error, which Bun would count
+ * against whichever test of the next file is running. A wait left behind is not reported: Bun gives a helper no event
+ * for the end of a file or of the process, so reporting it would depend on a later file running long enough to see it.
+ */
+function handled<T>(waiting: Promise<T>): Promise<T> {
+  // What it threw is the awaiting code's, who gets it from this promise; the handler only has the promise handled.
+  void waiting.catch((error: unknown): boolean => error instanceof EndedWait);
+  return waiting;
+}
+
+/** Waits for `predicate` to hold (see `lookUntil`). */
+function waitUntil(
+  predicate: () => boolean | Promise<boolean>,
+  what = "what the test waited for",
+  options?: WaitOptions,
+): Promise<void> {
+  return handled(lookUntil(predicate, what, options));
+}
+
 /** Rejects when the owner ends. */
 function interrupted(owned: Owned, what: string): Promise<never> {
   return new Promise<never>((_resolve, reject) => {
@@ -222,7 +251,15 @@ async function endedFirst(ending: Ending, what: string, isSettled: () => boolean
  * What `pending` settles to, saying on stderr what it is waited for if it is still pending after a while, failing
  * at once when its `ending` is over first, and throwing when the test is over.
  */
-async function awaiting<T>(pending: Promise<T>, what: string, options?: WaitOptions): Promise<T> {
+function awaiting<T>(pending: Promise<T>, what: string, options?: WaitOptions): Promise<T> {
+  return handled(settledWith(pending, what, options));
+}
+
+async function settledWith<T>(
+  pending: Promise<T>,
+  what: string,
+  options: WaitOptions | undefined,
+): Promise<T> {
   const owned = ownedWait();
   const end = noted(what, options);
   let isSettled = false;
