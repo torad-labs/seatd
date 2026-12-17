@@ -12,14 +12,25 @@ import { hasNativePeerReceipt } from "#adapters/transcripts/peer-receipt.policy.
 import { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import { createSessionBindingRepositoryMemory } from "#features/sessions/session-binding.repository.memory.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import { buildBridgeScene, COLD_START_ADVANCE_MS, SEAT_TOKEN } from "./_message-channel-bridge-scene.ts";
+import {
+  buildBridgeScene,
+  COLD_START_ADVANCE_MS,
+  SEAT_TOKEN,
+  SESSION,
+} from "./_message-channel-bridge-scene.ts";
+import { episodeId } from "./_seats-fixtures.ts";
 import { createMessageChannels } from "./message-channels.ts";
 
 const HOME = "/nonexistent-home";
 const PASTE_END = "\u001b[201~";
 const MESSAGE_ID_KEY = "msg_id";
+/** A message the research seat sends to the session the seat's process runs. */
+const HELLO = { sender: "research", text: "research: hello", session: SESSION } as const;
+/** A session of the seat other than the one its process runs, as one before it. */
+const ANOTHER_SESSION = episodeId(2);
 
 function channelsFor(
   pipes: readonly SeatName[],
@@ -59,7 +70,13 @@ test("Claude's shipped inbox reaches a pipe seat, which has no terminal, and nev
 test("a pipe seat whose program's inbox is switched off in its profile refuses a message at the inbox", () => {
   const desktop = seatNamed("desktop-session");
   const channels = channelsFor([desktop], { ...builtInProfileOf("claude"), messageChannel: undefined });
-  const message = { recipient: desktop, sender: "host", messageId: "message-1", text: "host: hello" };
+  const message = {
+    recipient: desktop,
+    sender: "host",
+    messageId: "message-1",
+    text: "host: hello",
+    session: undefined,
+  };
   expect(channels.prepare(message, 0)).toEqual({
     kind: "refused",
     reason: "native inbox: the program's profile names none",
@@ -79,16 +96,13 @@ test("verified seatd-pipe bridge delivers over real pipeInputs with peer-origin 
     const waitingAsk = scene.pipeInputs.take(scene.seat, { token: SEAT_TOKEN, written: undefined });
 
     const refusedPaste = scene.channels.prepare(
-      { recipient: scene.seat, sender: "research", messageId: "msg-bad", text: `bad ${PASTE_END}` },
+      { recipient: scene.seat, messageId: "msg-bad", ...HELLO, text: `bad ${PASTE_END}` },
       0,
     );
     expect(refusedPaste).toMatchObject({ kind: "refused" });
     expect("retryable" in refusedPaste).toBe(false);
 
-    const prepared = scene.channels.prepare(
-      { recipient: scene.seat, sender: "research", messageId: "msg-acp-1", text: "research: hello" },
-      0,
-    );
+    const prepared = scene.channels.prepare({ recipient: scene.seat, messageId: "msg-acp-1", ...HELLO }, 0);
     if (prepared.kind !== "ready") {
       throw new Error(`expected ready, got ${prepared.kind}`);
     }
@@ -121,6 +135,33 @@ test("verified seatd-pipe bridge delivers over real pipeInputs with peer-origin 
   });
 });
 
+test("a message sent to another session of the bridge's pipe seat is refused at its input, and its launcher is handed nothing", async () => {
+  await withAsyncHome(async (home) => {
+    await using bridgeProc = await holdRollouts([]);
+    const scene = buildBridgeScene({
+      home,
+      seat: seatNamed("acp-desktop"),
+      process: bridgeProc.process,
+      record: { sessionId: "sess-acp-another", bridge: "seatd-pipe" },
+    });
+    scene.clock.advance(COLD_START_ADVANCE_MS);
+    const waitingAsk = scene.pipeInputs.take(scene.seat, { token: SEAT_TOKEN, written: undefined });
+    const message = { recipient: scene.seat, messageId: "msg-another", ...HELLO, session: ANOTHER_SESSION };
+    const prepared = scene.channels.prepare(message, 0);
+    if (prepared.kind !== "ready") {
+      throw new Error(`expected ready, got ${prepared.kind}`);
+    }
+    const sending = prepared.send();
+    scene.clock.advance(PIPE_HOLD_MS);
+    expect(await waitingAsk).toEqual({ ok: true, value: undefined });
+    expect(await sending).toMatchObject({
+      kind: "refused",
+      reason: expect.stringContaining("another session of the seat"),
+      retryable: true,
+    });
+  });
+});
+
 test("never falls back to pipeTurn for booting or incompatible plain Claude records without bridge marker", async () => {
   await withAsyncHome(async (home) => {
     await using plainProc = await holdRollouts([]);
@@ -138,7 +179,13 @@ test("never falls back to pipeTurn for booting or incompatible plain Claude reco
     });
     expect(
       scene.channels.prepare(
-        { recipient: scene.seat, sender: "host", messageId: "msg-plain", text: "host: hi" },
+        {
+          recipient: scene.seat,
+          sender: "host",
+          messageId: "msg-plain",
+          text: "host: hi",
+          session: SESSION,
+        },
         0,
       ),
     ).toEqual({

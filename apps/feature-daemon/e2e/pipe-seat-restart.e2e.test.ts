@@ -26,8 +26,6 @@ const MID_TURN = '{"type":"stand_in","do":"startTurn"}';
 const END_TURN = '{"type":"stand_in","do":"endTurn"}';
 const WHILE_AWAY = '{"type":"user","message":{"role":"user","content":"written while seatd was away"}}';
 const HIS_WORDS = "Carry on after the restart";
-/** One tick past adoption on the manual clock, so a turn sent after the restart is strictly after `startedAt`. */
-const AFTER_START_MS = 1;
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
@@ -162,7 +160,6 @@ test(
     expect(restored.seatId).not.toBe(assigned.seatId);
     const adopted = unwrap(await second.host.list()).seats.find((row) => row.seat === "desk-1");
     expect(adopted?.id).toBe(restored.seatId);
-    second.root.clock.advance(AFTER_START_MS);
     for (const session of sessions) {
       expect(["actuated", "confirmed"]).toContain(
         await turnTo(second, { seat: session.seat, words: HIS_WORDS }),
@@ -205,7 +202,6 @@ test(
     if (address === undefined) {
       throw new Error("missing episode");
     }
-    first.root.clock.advance(AFTER_START_MS);
     const sent = unwrap(
       await first.host.sendMessage({
         seat: address,

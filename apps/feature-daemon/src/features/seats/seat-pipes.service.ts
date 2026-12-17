@@ -1,5 +1,6 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
@@ -33,7 +34,8 @@ const PIPE_LIVENESS_POLL_MS = 2000;
 const PIPE_SCOPE_GRACE_MS = 30_000;
 
 interface PipeLaunchesDeps extends PipeProfileLookups {
-  startedAtOf(seat: SeatName): number | undefined;
+  /** The episode the seat's process began in, which its registrations again continue; undefined before one opens. */
+  sessionOf(seat: SeatName): EpisodeId | undefined;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly membership: ContainmentMembership;
@@ -274,9 +276,9 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
     clock: deps.clock,
     runningOf: (seat: SeatName) => {
       const running = pipes.running.get(seat);
-      const startedAt = deps.startedAtOf(seat);
-      if (running !== undefined && startedAt !== undefined) {
-        return { token: running.token, startedAt };
+      const session = deps.sessionOf(seat);
+      if (running !== undefined && session !== undefined) {
+        return { token: running.token, session };
       }
     },
   });
