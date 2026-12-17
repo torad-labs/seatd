@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
-import { REGRESSIONS, SEND_NOW_REGRESSIONS } from "./_acp-session-model-regressions.ts";
+import { QUESTION_REGRESSIONS } from "./_acp-session-model-question-regressions.ts";
+import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
+import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
+import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
@@ -52,6 +56,11 @@ const [DRAWN_SEED = 0] = fc.sample(fc.noBias(fc.integer()), 1);
 const SEED = seedOf(Bun.env.ACP_MODEL_SEED);
 const PATH: string | undefined = Bun.env.ACP_MODEL_PATH;
 const THIS_FILE = "apps/pipe/src/acp/acp-session-model.service.test.ts";
+/**
+ * `ACP_MODEL_RUNS` asks for that many orderings with no time budget, as the long sweep does (`bun run sweep:acp-model`,
+ * CONTRIBUTING.md); a single run still fails as itself after `RUN_TIMEOUT_MS`.
+ */
+const ASKED_RUNS: number | undefined = runsOf(Bun.env.ACP_MODEL_RUNS);
 /** The coverage check's own, fixed draw. */
 const COVERAGE_SEED = 20_261_215;
 const COVERAGE_RUNS = 1000;
@@ -72,6 +81,26 @@ function seedOf(text: string | undefined): number {
   return seed;
 }
 
+/** The orderings asked for, refused at once when not a positive whole number. */
+function runsOf(text: string | undefined): number | undefined {
+  if (text === undefined) {
+    return undefined;
+  }
+  const runs = Number(text);
+  if (!Number.isSafeInteger(runs) || runs <= 0) {
+    throw new Error(`ACP_MODEL_RUNS must be a positive whole number; got "${text}"`);
+  }
+  return runs;
+}
+
+/** The property's own timeout: its budget's, or, for runs asked for, as long as every one of them may take. */
+function propertyTimeoutOf(): number {
+  if (ASKED_RUNS === undefined) {
+    return TIMEOUT_MS;
+  }
+  return ASKED_RUNS * RUN_TIMEOUT_MS;
+}
+
 const sequenceArb: fc.Arbitrary<ModelOp[]> = fc.array(modelOpArb, { maxLength: MAX_OPS, size: "max" });
 
 function replayCommand(details: {
@@ -89,10 +118,10 @@ test(
         expect(unexcused(await runModel(ops, flags))).toEqual([]);
       }),
       {
-        numRuns: RUNS,
+        numRuns: ASKED_RUNS ?? RUNS,
         seed: SEED,
         ...(PATH !== undefined && { path: PATH, endOnFailure: true }),
-        interruptAfterTimeLimit: BUDGET_MS,
+        ...(ASKED_RUNS === undefined && { interruptAfterTimeLimit: BUDGET_MS }),
         timeout: RUN_TIMEOUT_MS,
       },
     );
@@ -100,13 +129,13 @@ test(
       const report = fc.defaultReportMessage(details) ?? "";
       throw new Error(`${report}\n${String(details.errorInstance)}\n\nReplay: ${replayCommand(details)}`);
     }
-    let minimum = MIN_RUNS;
+    let minimum = ASKED_RUNS ?? MIN_RUNS;
     if (PATH !== undefined) {
       minimum = 1;
     }
     expect(details.numRuns).toBeGreaterThanOrEqual(minimum);
   },
-  TIMEOUT_MS,
+  propertyTimeoutOf(),
 );
 
 test("each named exception still happens, so the table never outlives the behavior it excuses", async () => {
@@ -124,17 +153,22 @@ test("each named exception still happens, so the table never outlives the behavi
   expect(shown).toEqual(EXCEPTIONS.map(nameOf));
 });
 
-test.each(REGRESSIONS.map((regression) => [regression.name, regression] as const))(
-  "%s: the sequence that showed it holds every invariant",
-  async (_name, regression) => {
-    // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
-    const { violations } = await runModel(regression.ops, regression.flags);
-    expect(violations.map(nameOf)).toEqual([]);
-  },
-);
+test.each(
+  [...REGRESSIONS, ...RESENT_REGRESSIONS, ...CHANGE_REGRESSIONS, ...QUESTION_REGRESSIONS].map(
+    (regression) => [regression.name, regression] as const,
+  ),
+)("%s: the sequence that showed it holds every invariant", async (_name, regression) => {
+  // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
+  const { violations } = await runModel(regression.ops, regression.flags);
+  expect(violations.map(nameOf)).toEqual([]);
+});
 
-test.each(SEND_NOW_REGRESSIONS.map((regression) => [regression.name, regression] as const))(
-  "%s: the sequence that showed it breaks no invariant but the Send now it excuses",
+test.each(
+  [...SEND_NOW_REGRESSIONS, ...EXCUSED_RESENT_REGRESSIONS].map(
+    (regression) => [regression.name, regression] as const,
+  ),
+)(
+  "%s: the sequence that showed it breaks no invariant but those a named exception excuses",
   async (_name, regression) => {
     expect(unexcused(await runModel(regression.ops, regression.flags))).toEqual([]);
   },

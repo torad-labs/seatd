@@ -20,6 +20,7 @@ import {
   type LaunchWorld,
   startAgyIn,
 } from "./_acp-model-launch.ts";
+import { readQuestions } from "./_acp-model-questions.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -41,12 +42,19 @@ const MAX_SETTLE_TURNS = 5000;
 
 /**
  * What a run may add to the session: `agy`'s transcript, the clock its turns wait on and the time it reads, how long a
- * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, and Desktop's SDK bridge.
+ * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, Desktop's SDK bridge, and the Send now
+ * table, as its own test gives it.
  */
 type SessionExtras = Partial<
   Pick<
     AcpSessionDeps,
-    "wakeupWatch" | "turnTimer" | "now" | "replySettleMs" | "unsolicitedIdleMs" | "startSdkBridge"
+    | "wakeupWatch"
+    | "turnTimer"
+    | "now"
+    | "replySettleMs"
+    | "unsolicitedIdleMs"
+    | "startSdkBridge"
+    | "sendNowRows"
   >
 >;
 
@@ -217,10 +225,16 @@ function isHolding(world: ModelWorld): boolean {
   if (launch === undefined) {
     return false;
   }
-  return launch.running.length + launch.written.length + launch.opening.length + launch.changing.length > 0;
+  const { running, written, unread, opening, changing } = launch;
+  return running.length + written.length + unread.length + opening.length + changing.length > 0;
 }
 
+/** Desktop closes its input; the translator has read what the live `agy` asked before then. */
 function closeInput(world: ModelWorld): void {
+  const launch = liveLaunch(world);
+  if (launch !== undefined) {
+    readQuestions(launch);
+  }
   if (!world.isInputClosed) {
     world.isInputClosed = true;
     world.trace.push({ kind: "input_closed" });

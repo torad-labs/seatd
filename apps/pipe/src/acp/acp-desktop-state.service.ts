@@ -1,6 +1,7 @@
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { isShownRunning } from "./acp-turn-progress.service.ts";
 
 /*
  * What Claude Desktop is told the session is doing, from the session itself, never from the site that tells it: a card
@@ -16,7 +17,7 @@ function sessionStateOf(state: AcpSessionState): SessionStateTold {
   if (state.pendingPermissions.size > 0) {
     return "requires_action";
   }
-  if (state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true) {
+  if (isShownRunning(state)) {
     return "running";
   }
   return "idle";

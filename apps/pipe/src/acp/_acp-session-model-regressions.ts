@@ -188,57 +188,23 @@ const REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
-];
-
-/**
- * Sequences with a Send now that showed a defect, run on every check. The message Send now moves goes ahead of the
- * messages waiting before it, which an exception excuses; nothing else may break an invariant. The first one: Send now
- * moved a message past a mode change sent after it, and the message whose turn was opening `agy` then yielded to it,
- * past that change and behind a message sent after it. The last one: a steer `agy` refused after a Stop waited for its
- * stopped answer behind a message sent now after the Stop, and held a later message out of that message's turn.
- */
-const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
-    name: "Send now on a message sent before a mode change, while agy opens: the others keep the order they were sent in",
+    name: "a steer agy refused in a stopped turn, withdrawn after the turn failed, is answered once as stopped",
     ops: [
       SLOW_OPEN,
       { kind: "user" },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "mode", mode: "default" },
-      { kind: "send_now", pick: 0 },
-    ],
-    flags: { model: NEON_NAME, effort: undefined },
-  },
-  {
-    name: "Send now while a turn runs, and agy ends holding that turn's prompt: the stopped turn's result tells Desktop",
-    ops: [
-      SLOW_OPEN,
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "send_now", pick: 1 },
-      { kind: "send_now", pick: 0 },
+      { kind: "get_settings" },
       { kind: "finish", end: "end_turn" },
-      { kind: "send_now", pick: 2 },
-      { kind: "exit", isPromptFirst: false },
-    ],
-    flags: { model: NEON_NAME, effort: undefined },
-  },
-  {
-    name: "a steer agy refused after a Stop is answered as stopped before the turn of a message sent now after the Stop",
-    ops: [
-      { kind: "user" },
       { kind: "user" },
       STOP,
-      { kind: "user" },
-      { kind: "send_now", pick: 0 },
+      { kind: "effort", level: "low" },
+      { kind: "effort", level: "low" },
       { kind: "finish", end: "failed" },
-      { kind: "user" },
+      { kind: "cancel_message", pick: 1 },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
 ];
 
-export { REGRESSIONS, SEND_NOW_REGRESSIONS };
+export type { Regression };
+export { REGRESSIONS };

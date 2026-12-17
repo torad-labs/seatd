@@ -11,7 +11,8 @@
     "parity": "bun scripts/parity.ts",
     "bench-screen": "bun scripts/bench-screen.ts",
     "bench-fleet": "bun scripts/bench-fleet.ts",
-    "freeze-corpus": "bun scripts/freeze-corpus.ts"
+    "freeze-corpus": "bun scripts/freeze-corpus.ts",
+    "sweep:acp-model": "bun scripts/sweep-acp-model.ts"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.0",

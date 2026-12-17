@@ -8,7 +8,7 @@ import { openToolOf } from "./acp-open-tools.policy.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import { markPeerRead, takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
-import { type AcpSessionState, releaseReadyModes } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, releaseReadyHead } from "./acp-session-mcp.service.ts";
 import {
   clearBackgroundTies,
   createBackgroundTies,
@@ -102,7 +102,7 @@ function submitSteer(
 
 /** Sends the next steerable message into the running turn, unless a permission or interrupt is open. */
 function steerQueuedUser(state: AcpSessionState, options?: { readonly isFreshOnly?: boolean }): void {
-  releaseReadyModes(state);
+  releaseReadyHead(state);
   const isFreshOnly = options?.isFreshOnly === true;
   const entry = steerableHead(state, isFreshOnly);
   const { live } = state;
