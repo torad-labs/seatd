@@ -1,15 +1,16 @@
 import { fixtureBrainOf } from "../adapters/agy-state/_agy-state-fixture.ts";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine } from "./_acp-fake.ts";
+import { ownChild } from "./_acp-owned-processes.ts";
 import { agentOf } from "./_acp-peer-crash-agent.ts";
 import {
   inboxKeyPath,
   peerMessage,
-  readyWithin,
   receivePeerReceipt,
   sendPeerLines,
   validPeerAuth,
 } from "./_acp-peer-scene.ts";
+import { type Ending, endingOf, waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 
@@ -35,8 +36,8 @@ const AFTER_STEER = "a-after-steer";
  * The bridge on its default agent, `agy` (the one that steers a running turn), here the script first on PATH. The
  * script reads no MCP folder, so the bridge is told to keep its servers on ACP and sends no notice to connect them.
  */
-function translator(root: string, args: readonly string[]): Bun.Subprocess<"pipe", "pipe", "ignore"> {
-  return Bun.spawn({
+function translator(root: string, args: readonly string[]): Bun.Subprocess<"pipe", "pipe", "pipe"> {
+  const child = Bun.spawn({
     cmd: [RUNTIME, PIPE, "--acp", "--acp-mcp-folder=off", ...args],
     cwd: `${root}/project`,
     env: Object.fromEntries([
@@ -46,23 +47,28 @@ function translator(root: string, args: readonly string[]): Bun.Subprocess<"pipe
     ]),
     stdin: "pipe",
     stdout: "pipe",
-    stderr: "ignore",
+    stderr: "pipe",
   });
+  // Owned in the statement that starts it: a test the runner gives up on still has its bridge ended.
+  ownChild(child);
+  return child;
 }
 
-function said(child: Bun.Subprocess<"pipe", "pipe", "ignore">): { text(): string } {
+/** What the bridge has written to Desktop, and what ends a wait on it: the bridge having exited, with what it said. */
+function said(child: Bun.Subprocess<"pipe", "pipe", "pipe">): { text(): string; readonly ending: Ending } {
   const chunks: string[] = [];
-  void (async (): Promise<void> => {
+  const reading = (async (): Promise<void> => {
     for await (const chunk of child.stdout) {
       chunks.push(new TextDecoder().decode(chunk));
     }
   })().catch((error: unknown) => {
     reportError(error);
   });
-  return { text: (): string => chunks.join("") };
+  // A line the bridge wrote just before it exited is in `text()` before the wait says it never saw it.
+  return { text: (): string => chunks.join(""), ending: endingOf(child, { readers: [reading] }) };
 }
 
-async function ended(child: Bun.Subprocess<"pipe", "pipe", "ignore">): Promise<void> {
+async function ended(child: Bun.Subprocess<"pipe", "pipe", "pipe">): Promise<void> {
   if (child.exitCode === null && child.signalCode === null) {
     child.kill("SIGKILL");
     await child.exited;
@@ -86,18 +92,20 @@ async function answeredThenKilled(
   let sender: Awaited<ReturnType<typeof receivePeerReceipt>> | undefined;
   try {
     // The receipt comes back to a socket beside the bridge's own, so it listens once the bridge made that folder.
-    await readyWithin(() => peerPathExists(key), "the bridge's key");
-    sender = await receivePeerReceipt(root);
+    await waitUntil(() => peerPathExists(key), "the bridge's key", { ending: out.ending });
+    sender = await receivePeerReceipt(root, { ending: out.ending });
     first.stdin.write(`${JSON.stringify(controlLine("init-1", { subtype: "initialize" }))}\n`);
     first.stdin.write(
       `${JSON.stringify({ type: "user", message: { role: "user", content: INSTRUCTION } })}\n`,
     );
-    await readyWithin(() => out.text().includes(TOOL_ID), "the foreground tool");
+    await waitUntil(() => out.text().includes(TOOL_ID), "the foreground tool", { ending: out.ending });
     await sendPeerLines(socket, [await validPeerAuth(key), peerMessage(root, "peer-1", peerText), ""]);
     const receipt = await sender.receipt;
-    await readyWithin(() => peerPathExists(`${root}/steered`), "the steer reaching the agent");
+    await waitUntil(() => peerPathExists(`${root}/steered`), "the steer reaching the agent", {
+      ending: out.ending,
+    });
     if (agyLog !== undefined) {
-      await logReadWhileToolOpen(root, agyLog);
+      await logReadWhileToolOpen(root, agyLog, out.ending);
     }
     // A crash: the tool never ends, so the peer's own user line is never written.
     first.kill("SIGKILL");
@@ -115,18 +123,22 @@ interface CrashedSession {
   readonly receipt: JsonRecord;
 }
 
-async function logReadWhileToolOpen(root: string, agyLog: string): Promise<void> {
+async function logReadWhileToolOpen(root: string, agyLog: string, ending: Ending): Promise<void> {
   const transcript = await transcriptOf(root);
   const uuid = await peerUuidOf(transcript);
   const steps = [INSTRUCTION, PEER_TEXT].map((content) => JSON.stringify({ type: "USER_INPUT", content }));
   await Bun.$`printf '%s\n' ${steps} >> ${agyLog}`.quiet();
-  await readyWithin(async () => {
-    const jsonl = await Bun.file(transcript).text();
-    return jsonl.split("\n").some((line) => {
-      const record = parseJsonRecordLine(line);
-      return record?.commandUuid === uuid && record.reason === "absorbed_mid_turn";
-    });
-  }, "the bridge recording agy's read while the foreground tool is open");
+  await waitUntil(
+    async () => {
+      const jsonl = await Bun.file(transcript).text();
+      return jsonl.split("\n").some((line) => {
+        const record = parseJsonRecordLine(line);
+        return record?.commandUuid === uuid && record.reason === "absorbed_mid_turn";
+      });
+    },
+    "the bridge recording agy's read while the foreground tool is open",
+    { ending },
+  );
 }
 
 async function crashedSession(options?: {
@@ -219,12 +231,16 @@ async function promptsAfterCrash(
   try {
     second.stdin.write(`${JSON.stringify(controlLine("init-2", { subtype: "initialize" }))}\n`);
     if (how.prompt === "skip") {
-      await readyWithin(() => out.text().includes('"subtype":"init"'), "the reopened session's init");
+      await waitUntil(() => out.text().includes('"subtype":"init"'), "the reopened session's init", {
+        ending: out.ending,
+      });
     } else {
       second.stdin.write(
         `${JSON.stringify({ type: "user", message: { role: "user", content: "what now?" } })}\n`,
       );
-      await readyWithin(() => out.text().includes('"state":"idle"'), "the reopened session's completed turn");
+      await waitUntil(() => out.text().includes('"state":"idle"'), "the reopened session's completed turn", {
+        ending: out.ending,
+      });
     }
     second.stdin.end();
     await second.exited;

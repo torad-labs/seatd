@@ -1,6 +1,7 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import type { DeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
 import { createTestRoot, type TestRoot } from "#composition/test-root.ts";
+import { testHomeOf } from "#composition/test-root-home.ts";
 import { PASTE_CONFIRM_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { awaitDelivery } from "./_awaits.ts";
@@ -71,7 +72,10 @@ async function bootFleet(home: DaemonHome, options: FleetBootOptions): Promise<F
     storage: options.storage ?? "memory",
     resumeAfterDrain: options.resumeAfterDrain,
     maxSeats: options.maxSeats,
-    ...fleetSettingsOf(options),
+    ...fleetSettingsOf({
+      ...options,
+      transcriptHomeDir: options.transcriptHomeDir ?? testHomeOf(home.rootDir),
+    }),
   });
   const exited = root.run();
   const { host, token } = await connectHostWhenReady(root, watchExit(exited));
