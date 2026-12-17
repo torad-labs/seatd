@@ -5,7 +5,8 @@ import { knownValue } from "./process-reads.policy.ts";
 
 /*
  * The processes a scan of a seat keeps (process-observation.adapter.ts, .dev/plans/macos-support, milestones 03 and
- * 10): each one's fact, threads and children, read once, within the scan's budgets, over the scope's members or, for a
+ * 10): each one's fact, threads and children, read once, within the scan's budgets, which count processes and threads
+ * and never time, over the scope's members or, for a
  * seat with no scope, its leader's tree, walked by @seatd/host's one tree walk.
  *
  * A process's children are listed thread by thread (proc(5), task/<tid>/children), so reading them costs one file per
@@ -14,10 +15,9 @@ import { knownValue } from "./process-reads.policy.ts";
  * which has no member list, reads them.
  */
 
-/** The scan's budgets: processes, their threads together, and the ms one read of them may take. */
+/** The scan's budgets: processes, and their threads together. */
 const MAX_PROCESSES = 64;
 const MAX_TASKS = 256;
-const SCAN_MS = 50;
 
 /** One process as the scan keeps it, before its children are known, and the parent its stat line names. */
 interface OwnRead {
@@ -101,20 +101,17 @@ function countingTasks<Value>(
 }
 
 /** The leader's tree, for a seat with no scope: the one walk @seatd/host keeps (process-tree.ts). */
-function walkedTree(facts: ProcessFacts, root: number, deadline: number): readonly ObservedProcess[] {
+function walkedTree(facts: ProcessFacts, root: number): readonly ObservedProcess[] {
   const tasks = { count: 0 };
   const visit = (pid: number): Read<Visited<ObservedProcess>> => {
     const counted = knownValue(countingTasks(tasks, topologyOf(facts, pid), (each) => each.tasks));
     return { kind: "known", value: { node: counted, children: counted.children } };
   };
-  const walked = walkTree(root, {
-    visit,
-    budget: { processes: MAX_PROCESSES, until: deadline, now: Date.now },
-  });
+  const walked = walkTree(root, { visit, budget: { processes: MAX_PROCESSES } });
   if (walked.kind === "known") {
     return walked.value;
   }
-  // A thread past the task budget threw from the visit; what the walk itself refuses is its process budget or time.
+  // A thread past the task budget threw from the visit; what the walk itself refuses is its process budget.
   throw new Error("process observation budget exceeded");
 }
 
@@ -126,27 +123,18 @@ function walkedTree(facts: ProcessFacts, root: number, deadline: number): readon
 function scopeMembers(
   facts: ProcessFacts,
   pids: readonly number[],
-  options: { readonly deadline: number; readonly coverage: "scope" | "tree" },
+  coverage: "scope" | "tree",
 ): readonly ObservedProcess[] {
   if (pids.length > MAX_PROCESSES) {
     throw new Error("process observation budget exceeded");
   }
   const tasks = { count: 0 };
-  const inTime = (): void => {
-    if (Date.now() > options.deadline) {
-      throw new Error("process observation budget exceeded");
-    }
-  };
-  if (options.coverage === "tree") {
-    return pids.map((pid) => {
-      inTime();
-      return knownValue(countingTasks(tasks, topologyOf(facts, pid), (each) => each.tasks));
-    });
+  if (coverage === "tree") {
+    return pids.map((pid) => knownValue(countingTasks(tasks, topologyOf(facts, pid), (each) => each.tasks)));
   }
-  const members = pids.map((pid) => {
-    inTime();
-    return knownValue(countingTasks(tasks, ownReadOf(facts, pid), (own) => own.process.tasks));
-  });
+  const members = pids.map((pid) =>
+    knownValue(countingTasks(tasks, ownReadOf(facts, pid), (own) => own.process.tasks)),
+  );
   return withChildrenAmong(
     members,
     members.map((member) => ({ pid: member.process.pid, parent: member.parent })),
@@ -156,13 +144,13 @@ function scopeMembers(
 function collectProcesses(
   facts: ProcessFacts,
   pending: number[],
-  options: { readonly isTree: boolean; readonly deadline: number; readonly coverage: "scope" | "tree" },
+  options: { readonly isTree: boolean; readonly coverage: "scope" | "tree" },
 ): readonly ObservedProcess[] {
   if (options.isTree) {
     const [root = 0] = pending;
-    return walkedTree(facts, root, options.deadline);
+    return walkedTree(facts, root);
   }
-  return scopeMembers(facts, pending, options);
+  return scopeMembers(facts, pending, options.coverage);
 }
 
-export { collectProcesses, MAX_PROCESSES, ownReadFrom, ownReadOf, SCAN_MS, topologyOf, withChildrenAmong };
+export { collectProcesses, MAX_PROCESSES, ownReadFrom, ownReadOf, topologyOf, withChildrenAmong };

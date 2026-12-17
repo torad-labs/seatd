@@ -42,7 +42,8 @@ type CheckOutcome = "passed" | "failed" | "unanswered" | "notRun";
  * removed it: its id, so a person can find it and remove it with the agent.
  */
 interface ConversationMark {
-  readonly id: string;
+  /** Undefined when the run ended before the agent named a conversation it may have opened. */
+  readonly id: string | undefined;
   /** Whether the agent's own delete command removed it when the run ended; a kept run keeps it. */
   readonly isRemoved: boolean;
   /** Why it is still in the agent's history, when it is. */

@@ -20,8 +20,6 @@ import { isExpectedFsError } from "./transcript-files.ts";
 const MAX_DESCRIPTORS = 4096;
 /** How long one pass over the user's placements answers a read that does not ask for a fresh one. */
 const PASS_MS = 200;
-/** The work deadline of one read of a seat's members, as the seat's own scan has. */
-const MEMBERS_MS = 50;
 
 interface Pass {
   readonly at: number;
@@ -41,7 +39,7 @@ function straysOf(
   const { owner, placements } = request;
   const members = host.membership.members(
     { id: owner.scope, leader: owner.pid },
-    { processes: MAX_PROCESSES, until: Date.now() + MEMBERS_MS },
+    { processes: MAX_PROCESSES },
   );
   if (members.kind !== "known") {
     return undefined;

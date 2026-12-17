@@ -10,7 +10,6 @@ import { seatScopeOf } from "./process-reads.policy.ts";
 
 /** Parents a member may stand below its leader. A harness runs a handful deep; past this the scope answers. */
 const MAX_DEPTH = 32;
-const LINEAGE_MS = 50;
 
 /** What the walk reads the host through. */
 interface Host {
@@ -23,7 +22,6 @@ interface LineageRequest {
   readonly member: LineageMember;
   /** The seat's scope, which every step must be in; undefined for a seat without one. */
   readonly containment: ContainmentKey | undefined;
-  readonly deadline: number;
 }
 
 type WalkAnswer = Exclude<ProcessLineage, { readonly kind: "unknown" }>;
@@ -86,7 +84,7 @@ function endOfParents(request: LineageRequest): Exclude<Climb, { readonly kind: 
 function climb(host: Host, request: LineageRequest, chain: LineageProcess[]): Climb {
   let current = chain.at(-1);
   while (current !== undefined && current.pid !== request.owner.pid) {
-    if (chain.length > MAX_DEPTH || Date.now() > request.deadline) {
+    if (chain.length > MAX_DEPTH) {
       return { kind: "unresolved", reason: "the member's parents run past the lineage budget" };
     }
     if (current.parent === 0) {
@@ -164,7 +162,7 @@ export function traceLineage(
     if (scope !== undefined) {
       containment = { id: scope, leader: request.owner.pid };
     }
-    const walking = { ...request, containment, deadline: sampledAt + LINEAGE_MS };
+    const walking = { ...request, containment };
     const answer = walk(host, walking, sampledAt);
     if (!isUnchanged(host, walking, answer)) {
       throw new Error("process or scope identity changed during the lineage walk");

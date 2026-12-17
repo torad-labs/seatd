@@ -45,6 +45,19 @@ function descendantsOf(rows: readonly ProcessRow[], rootPid: number): readonly P
   return found;
 }
 
+/**
+ * The translator and everything under it, as `rows` show them, only while the row at its pid is still the translator
+ * as it was first seen (`root`: the same command line under the same parent). Once that pid names another process,
+ * another check's translator from the same build included, what runs under it is a stranger's, so nothing is answered.
+ */
+function treeOf(rows: readonly ProcessRow[], root: ProcessRow): readonly ProcessRow[] {
+  const now = rows.find((row) => row.pid === root.pid);
+  if (now === undefined || now.args !== root.args || now.ppid !== root.ppid) {
+    return [];
+  }
+  return [now, ...descendantsOf(rows, root.pid)];
+}
+
 /** The ones of `known` the table still shows running the same command line. */
 function stillRunning(rows: readonly ProcessRow[], known: readonly ProcessRow[]): readonly ProcessRow[] {
   return known.filter((entry) => rows.some((row) => row.pid === entry.pid && row.args === entry.args));
@@ -67,4 +80,4 @@ function runAgentsOf(
 }
 
 export type { ProcessRow };
-export { descendantsOf, processRowsOf, runAgentsOf, stillRunning };
+export { descendantsOf, processRowsOf, runAgentsOf, stillRunning, treeOf };

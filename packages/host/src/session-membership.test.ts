@@ -23,10 +23,7 @@ const TERMINAL = 34_816;
 const OTHER_TERMINAL = 34_817;
 const SCOPE = "seatd-spawn-table-1.scope";
 const OTHER_SCOPE = "seatd-spawn-table-2.scope";
-const ROOMY: { readonly processes: number; readonly until: number } = {
-  processes: 64,
-  until: Number.MAX_SAFE_INTEGER,
-};
+const ROOMY: { readonly processes: number } = { processes: 64 };
 /** The pids the evidence cases script, each named for its part. */
 const STARTER = 9;
 const LEADER = 10;
