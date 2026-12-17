@@ -1,4 +1,3 @@
-import type { SessionChild } from "@seatd/host/process-signals.port";
 import {
   createHookEnvFileSync,
   readHookEnvFileSync,
@@ -33,12 +32,19 @@ const EXIT_DRAIN_GRACE_MS = 100;
 const MAX_HOOK_OUTPUT_BYTES = 1_048_576;
 const TRAILING_SLASHES = /\/+$/u;
 
+/** The hook's shell, which leads its process group in a session of its own: Bun's child, reaped once it has exited. */
+type HookChild = Pick<Bun.Subprocess, "pid" | "exitCode" | "signalCode">;
+
 /**
- * Kills the hook's process group, which its shell leads in a session of its own, while that shell is not yet reaped
- * and so its pid still names this group and no other; a group already gone is fine.
+ * Kills the hook's process group through any process still in it: its shell, or, once the shell has exited and been
+ * reaped, the children it left in the group; a group already gone is fine.
  */
-function killGroup(child: SessionChild): void {
-  const delivery = hostSignals().signalChildGroup(child, "SIGKILL");
+function killGroup(child: HookChild): void {
+  const isReaped = child.exitCode !== null || child.signalCode !== null;
+  const delivery = hostSignals().signalGroup(
+    { pgid: child.pid, leader: { kind: "child", isReaped } },
+    "SIGKILL",
+  );
   if (delivery === "refused" || delivery === "unknown") {
     process.stderr.write(
       `seatd-pipe: could not kill hook process group ${child.pid}: the system answered ${delivery}\n`,
@@ -163,7 +169,7 @@ function runEndOf(
 
 /** What a forced end must reach at once: every hook group still running, and every env file not yet removed. */
 interface LiveHookParts {
-  readonly groups: Set<SessionChild>;
+  readonly groups: Set<HookChild>;
   readonly envFiles: Set<string>;
 }
 

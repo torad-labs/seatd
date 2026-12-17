@@ -8,6 +8,7 @@ import type {
   Read,
 } from "../process-facts.port.ts";
 import { MAX_ENVIRONMENT_BYTES, variablesAt } from "./environment.ts";
+import { foreignTableOf } from "./foreign-table.ts";
 import { openFilesOf, openPathsOf } from "./open-files.ts";
 import { boundedRead, codeOf, failedRead, identityOf, type ProcRoot, unreadable } from "./proc-root.ts";
 import { linuxStartsAs } from "./start-forms.ts";
@@ -250,6 +251,10 @@ function identityAt(proc: ProcRoot, pid: number): Read<ProcessIdentity> {
 /** ProcessFacts over `procRoot`, which is /proc but for this adapter's own tests. */
 export function createLinuxProcessFacts(options: { readonly procRoot?: string } = {}): ProcessFacts {
   const root = options.procRoot ?? "/proc";
+  const foreign = foreignTableOf(root);
+  if (foreign !== undefined) {
+    return foreign;
+  }
   const proc: ProcRoot = { root, identity: identityOf(root) };
   return {
     // proc(5): task/<tid>/children is each thread's own, and a thread made without CLONE_FILES has its own table.

@@ -65,8 +65,9 @@ export function isProcessNumber(pid: number): boolean {
 
 /**
  * Whether `target` is still there, from the system's answer to the existence test and, when it has a process of the
- * number, one read of that process's start. A target known by its pid alone is never `alive`. A start that differs,
- * or a process the host reads as absent (ended between the two, or a zombie), is another life or none: `gone`.
+ * number, one read of that process's start. A target known by its pid alone is never `alive`. A start that differs is
+ * another life: `gone`. A process the system has but the host's table shows no live row of (a zombie, one that ended
+ * between the two reads, or a table that is not this process's) is a contradiction, and says nothing: `unknown`.
  */
 export function presenceAfter(
   answer: KillAnswer,
@@ -81,10 +82,10 @@ export function presenceAfter(
     return "unknown";
   }
   const identity = read.identity(target.pid);
-  if (identity.kind === "unreadable") {
+  if (identity.kind !== "known") {
     return "unknown";
   }
-  if (identity.kind === "absent" || identity.value.start !== target.start) {
+  if (identity.value.start !== target.start) {
     return "gone";
   }
   return "alive";

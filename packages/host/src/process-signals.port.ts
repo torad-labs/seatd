@@ -1,4 +1,5 @@
 import type { ProcessIdentity, Read } from "./process-facts.port.ts";
+import type { ProcessStart } from "./process-start.ts";
 
 /*
  * Whether a process is still there, and the signals sent to it, asked of one life of its pid and never of the pid
@@ -35,12 +36,20 @@ export type Delivery = "sent" | "gone" | "refused" | "unknown";
 /** Whether the system has a process group of a number: `known` (it may hold only exited processes), `gone`, `unknown`. */
 export type GroupPresence = "known" | "gone" | "unknown";
 
-/** A child this process started in a session of its own, whose group its pid names until it is reaped. */
-export interface SessionChild {
-  readonly pid: number;
-  /** Set once the child has exited and been reaped: its number may be another process's from then on. */
-  readonly exitCode: number | null;
-  readonly signalCode: string | number | null;
+/**
+ * What the caller knows of the process whose pid is a group's number, which led the group when it began: `life`, that
+ * life by its start; `child`, the caller's own child, whose number no other process can have until it is reaped and
+ * any process may have after; `unread`, nothing.
+ */
+export type GroupLeader =
+  | { readonly kind: "life"; readonly start: ProcessStart }
+  | { readonly kind: "child"; readonly isReaped: boolean }
+  | { readonly kind: "unread" };
+
+/** A process group: its number, and what is known of the process that led it. */
+export interface ProcessGroup {
+  readonly pgid: number;
+  readonly leader: GroupLeader;
 }
 
 export interface ProcessSignals {
@@ -55,10 +64,9 @@ export interface ProcessSignals {
   /** Whether the system has a process group of this number, asked with a signal that is none. */
   groupPresenceOf(pgid: number): GroupPresence;
   /**
-   * Sends `signal` to the group `member` is in, while that very life is in it: its start and its group are read in
-   * one read, and the signal follows in the same turn. A member that is not in that group is `refused`.
+   * Sends `signal` to the group, reached through any live member of it: the leader may have exited, reaped or not, and
+   * its children still hold the group. `gone` when the group has no live member, or when another life holds the
+   * leader's number (which no process can be given while the group still has a member); nothing is sent then.
    */
-  signalGroupOf(member: ExactProcess, group: { readonly pgid: number; readonly signal: string }): Delivery;
-  /** Sends `signal` to the group a child of this process leads, while the child is not yet reaped; after, `gone`. */
-  signalChildGroup(child: SessionChild, signal: string): Delivery;
+  signalGroup(group: ProcessGroup, signal: string): Delivery;
 }

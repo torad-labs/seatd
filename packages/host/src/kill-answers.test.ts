@@ -91,11 +91,16 @@ describe("what each answer kill(2) gives says of the number", () => {
 });
 
 describe("whether one life of a pid is still there", () => {
-  test("its start read again is alive; another start, or no process, is gone", () => {
+  test("its start read again is alive, and another start is gone", () => {
     for (const answer of ["taken", "EPERM"] as const) {
       expect(presence(answer, LIFE, { kind: "known", value: "700" })).toBe("alive");
       expect(presence(answer, LIFE, { kind: "known", value: "701" })).toBe("gone");
-      expect(presence(answer, LIFE, { kind: "absent" })).toBe("gone");
+    }
+  });
+
+  test("a process the system has and the table shows no live row of (a zombie) is unknown, never gone", () => {
+    for (const answer of ["taken", "EPERM"] as const) {
+      expect(presence(answer, LIFE, { kind: "absent" })).toBe("unknown");
     }
   });
 

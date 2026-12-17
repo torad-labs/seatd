@@ -1,20 +1,21 @@
-import { isProcessNumber } from "./kill-answers.ts";
-import type { Read } from "./process-facts.port.ts";
-import type {
-  Delivery,
-  ExactProcess,
-  GroupPresence,
-  PidOnly,
-  Presence,
-  ProcessSignals,
-  SessionChild,
-} from "./process-signals.port.ts";
+import type { KillAnswer } from "./kill-answers.ts";
+import type { ProcessFact, ProcessFacts, ProcessIdentity, Read } from "./process-facts.port.ts";
+import { processSignalsOver, type SignalKernel } from "./process-signal-rules.ts";
+import type { ExactProcess, ProcessSignals } from "./process-signals.port.ts";
 import { parseProcessStart } from "./process-start.ts";
 
-/** One process of the memory host: its life, and the group it is in. */
+/*
+ * A host's kill(2) and process table in memory, read through the same rules as the running kernel's
+ * (process-signal-rules.ts), so a test of seatd sees the answers a real host gives: a zombie the system still has and
+ * the table shows no live row of, a process of another user this user may not signal, a host that stops answering.
+ */
+
+/** One process of the memory host: its life, its group, whether it has exited unreaped, and whose it is. */
 interface MemoryProcess {
   readonly life: ExactProcess;
   readonly group: number;
+  readonly state: "live" | "zombie";
+  readonly isForeign: boolean;
 }
 
 /** A signal the memory host took: to one process, or to a group. */
@@ -26,10 +27,15 @@ interface SentSignal {
 
 /** The host's processes in memory: each life of a pid starts later than the one before it. */
 interface ProcessSignalsMemory extends ProcessSignals {
-  /** A process starts with `pid`, in `group` (its own by default), after any other that had the pid. */
-  run(pid: number, options?: { readonly group?: number }): ExactProcess;
-  /** The process with `pid` ends. */
+  /**
+   * A process starts with `pid`, in `group` (its own by default), after any other that had the pid. A foreign one
+   * belongs to another user: this user may not signal it.
+   */
+  run(pid: number, options?: { readonly group?: number; readonly isForeign?: boolean }): ExactProcess;
+  /** The process with `pid` ends and is reaped: the system has no process of the number. */
   end(pid: number): void;
+  /** The process with `pid` exits and is not reaped: the system still has it, and the table shows no live row. */
+  exit(pid: number): void;
   /** The host stops answering for `pid`: whether a process has it, and which, cannot be read. */
   obscure(pid: number): void;
   /** The host answers for `pid` again. */
@@ -45,6 +51,10 @@ interface MemoryState {
   started: number;
 }
 
+/** The signals a memory process ends by; any other it takes and runs on. */
+const ENDING_SIGNALS: ReadonlySet<string> = new Set(["SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT"]);
+const UNANSWERED: Read<never> = { kind: "unreadable", reason: "the memory host does not answer for it" };
+
 function startOf(count: number): ExactProcess["start"] {
   const start = parseProcessStart(String(count));
   if (start === undefined) {
@@ -53,107 +63,139 @@ function startOf(count: number): ExactProcess["start"] {
   return start;
 }
 
-function presenceIn(state: MemoryState, target: ExactProcess | PidOnly): Presence {
-  if (!isProcessNumber(target.pid) || state.obscured.has(target.pid)) {
-    return "unknown";
+/** A process takes a signal: one that ends it ends a live one, and a zombie takes every signal and stays. */
+function deliver(
+  state: MemoryState,
+  delivery: { readonly running: MemoryProcess; readonly signal: string },
+): void {
+  const { running, signal } = delivery;
+  if (running.state === "live" && ENDING_SIGNALS.has(signal)) {
+    state.processes.delete(running.life.pid);
   }
-  const running = state.processes.get(target.pid);
-  if (running === undefined) {
-    return "gone";
-  }
-  if (target.start === undefined) {
-    return "unknown";
-  }
-  if (running.life.start !== target.start) {
-    return "gone";
-  }
-  return "alive";
 }
 
-function lifeIn(state: MemoryState, pid: number): Read<ExactProcess> {
-  if (!isProcessNumber(pid) || state.obscured.has(pid)) {
-    return { kind: "unreadable", reason: "the memory host does not answer for it" };
+function killGroup(
+  state: MemoryState,
+  sending: { readonly pgid: number; readonly signal: string | 0 },
+): Extract<KillAnswer, "taken" | "ESRCH" | "EPERM"> {
+  const { pgid, signal } = sending;
+  const members = [...state.processes.values()].filter((running) => running.group === pgid);
+  if (members.length === 0) {
+    return "ESRCH";
   }
-  const running = state.processes.get(pid);
-  if (running === undefined) {
-    return { kind: "absent" };
+  const reachable = members.filter((running) => !running.isForeign);
+  if (reachable.length === 0) {
+    return "EPERM";
   }
-  return { kind: "known", value: running.life };
-}
-
-function groupIn(state: MemoryState, pgid: number): GroupPresence {
-  if (!isProcessNumber(pgid) || state.obscured.has(pgid)) {
-    return "unknown";
-  }
-  for (const running of state.processes.values()) {
-    if (running.group === pgid) {
-      return "known";
+  if (signal !== 0) {
+    state.sent.push({ target: "group", id: pgid, signal });
+    for (const running of reachable) {
+      deliver(state, { running, signal });
     }
   }
-  return "gone";
+  return "taken";
 }
 
-function signalGroupIn(
+function kill(
   state: MemoryState,
-  sending: { readonly member: ExactProcess; readonly pgid: number; readonly signal: string },
-): Delivery {
-  const { member, pgid, signal } = sending;
-  const presence = presenceIn(state, member);
-  if (presence !== "alive") {
-    return presence;
+  sending: { readonly target: number; readonly signal: string | 0 },
+): KillAnswer {
+  const { target, signal } = sending;
+  if (target < 0) {
+    return killGroup(state, { pgid: -target, signal });
   }
-  if (state.processes.get(member.pid)?.group !== pgid) {
-    return "refused";
+  if (state.obscured.has(target)) {
+    return "EACCES";
   }
-  state.sent.push({ target: "group", id: pgid, signal });
-  return "sent";
+  const running = state.processes.get(target);
+  if (running === undefined) {
+    return "ESRCH";
+  }
+  if (running.isForeign) {
+    return "EPERM";
+  }
+  if (signal !== 0) {
+    state.sent.push({ target: "process", id: target, signal });
+    deliver(state, { running, signal });
+  }
+  return "taken";
 }
 
-/** A memory host whose processes a test starts, ends and hides from reads. */
+/** What the table shows of a pid: a live process's fact, nothing for a zombie or no process. */
+function factIn(state: MemoryState, pid: number): Read<ProcessFact> {
+  if (state.obscured.has(pid)) {
+    return UNANSWERED;
+  }
+  const running = state.processes.get(pid);
+  if (running === undefined || running.state === "zombie") {
+    return { kind: "absent" };
+  }
+  return {
+    kind: "known",
+    value: {
+      ...running.life,
+      parent: 1,
+      terminal: 0,
+      group: running.group,
+      foregroundGroup: 0,
+      run: "sleeping",
+      cpuTicks: 0,
+      command: "memory",
+    },
+  };
+}
+
+function factsOf(state: MemoryState): Pick<ProcessFacts, "fact" | "identity" | "ofUser"> {
+  return {
+    fact: (pid: number): Read<ProcessFact> => factIn(state, pid),
+    identity: (pid: number): Read<ProcessIdentity> => factIn(state, pid),
+    ofUser: (): Read<readonly number[]> => ({
+      kind: "known",
+      value: [...state.processes.values()]
+        .filter((running) => !running.isForeign)
+        .map((running) => running.life.pid)
+        .sort((left, right) => left - right),
+    }),
+  };
+}
+
+function kernelOf(state: MemoryState): SignalKernel {
+  return {
+    kill: (target: number, signal: string | 0): KillAnswer => kill(state, { target, signal }),
+    facts: factsOf(state),
+  };
+}
+
+/** A memory host whose processes a test starts, ends, leaves unreaped and hides from reads. */
 export function createProcessSignalsMemory(): ProcessSignalsMemory {
   const state: MemoryState = { processes: new Map(), obscured: new Set(), sent: [], started: 0 };
   return {
+    ...processSignalsOver(kernelOf(state)),
     sent: state.sent,
-    run: (pid: number, options: { readonly group?: number } = {}): ExactProcess => {
+    run: (
+      pid: number,
+      options: { readonly group?: number; readonly isForeign?: boolean } = {},
+    ): ExactProcess => {
       state.started += 1;
       const life = { pid, start: startOf(state.started) };
-      state.processes.set(pid, { life, group: options.group ?? pid });
+      const group = options.group ?? pid;
+      state.processes.set(pid, { life, group, state: "live", isForeign: options.isForeign === true });
       return life;
     },
     end: (pid: number): void => {
       state.processes.delete(pid);
+    },
+    exit: (pid: number): void => {
+      const running = state.processes.get(pid);
+      if (running !== undefined) {
+        state.processes.set(pid, { ...running, state: "zombie" });
+      }
     },
     obscure: (pid: number): void => {
       state.obscured.add(pid);
     },
     reveal: (pid: number): void => {
       state.obscured.delete(pid);
-    },
-    lifeOf: (pid: number): Read<ExactProcess> => lifeIn(state, pid),
-    presenceOf: (target: ExactProcess | PidOnly): Presence => presenceIn(state, target),
-    signal: (target: ExactProcess, signal: string): Delivery => {
-      const presence = presenceIn(state, target);
-      if (presence !== "alive") {
-        return presence;
-      }
-      state.sent.push({ target: "process", id: target.pid, signal });
-      return "sent";
-    },
-    groupPresenceOf: (pgid: number): GroupPresence => groupIn(state, pgid),
-    signalGroupOf: (
-      member: ExactProcess,
-      group: { readonly pgid: number; readonly signal: string },
-    ): Delivery => signalGroupIn(state, { member, ...group }),
-    signalChildGroup: (child: SessionChild, signal: string): Delivery => {
-      if (child.exitCode !== null || child.signalCode !== null) {
-        return "gone";
-      }
-      const group = groupIn(state, child.pid);
-      if (group !== "known") {
-        return group;
-      }
-      state.sent.push({ target: "group", id: child.pid, signal });
-      return "sent";
     },
   };
 }

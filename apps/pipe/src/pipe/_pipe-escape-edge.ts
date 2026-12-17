@@ -1,13 +1,8 @@
 import type { Presence } from "@seatd/host/process-signals.port";
-import { type Recording, recordingOf } from "./_pipe-escape-recording.ts";
+import { type Recording, readyRunIn, recordingOf, writeReadyFiles } from "./_pipe-escape-recording.ts";
 import { ESCAPE_MARKER, type EscapeEnv, type SelfCommand } from "./pipe-escape.policy.ts";
 import type { PipeEscapeDeps } from "./pipe-escape.service.ts";
-import {
-  type HandoffClaim,
-  type HandoffRead,
-  handoffFileOf,
-  readyRunOf,
-} from "./pipe-escape-handoff.policy.ts";
+import { type HandoffClaim, type HandoffRead, handoffFileOf } from "./pipe-escape-handoff.policy.ts";
 import type { EscapedRun, EscapeSpawnEnd } from "./pipe-escape-watch.service.ts";
 
 /*
@@ -231,7 +226,7 @@ function folderDepsOf(options: EdgeOptions, recording: Recording): FolderDeps {
         return false;
       }
       recording.readyWrites.push({ path, pid });
-      recording.files.set(path, `${pid} ${READY_START}\n`);
+      writeReadyFiles(recording, { path, pid, start: READY_START });
       return true;
     },
   };
@@ -241,7 +236,10 @@ function watchDepsOf(recording: Recording): WatchDeps {
   return {
     onSignal: recording.capture,
     signalRun: (run: EscapedRun, signal: string): void => {
-      recording.killed.push({ pid: run.pid, signal });
+      // As the adapter does: a run named by its pid alone is sent nothing.
+      if (run.start !== undefined) {
+        recording.killed.push({ pid: run.pid, signal });
+      }
     },
     presenceOf: (run: EscapedRun): Presence => recording.presenceOf(run.pid),
     signalExit: (signal: string): number => SIGNAL_EXITS.get(signal) ?? SIGKILL_EXIT,
@@ -255,7 +253,7 @@ function watchDepsOf(recording: Recording): WatchDeps {
     clearEscapeMarker: (): void => {
       recording.markerClears.push(ESCAPE_MARKER);
     },
-    readyRun: (path: string): EscapedRun | undefined => readyRunOf(recording.files.get(path)),
+    readyRun: (path: string): EscapedRun | undefined => readyRunIn(recording, path),
     removeHandoffDir: (dir: string): void => {
       recording.removedDirs.push(dir);
       for (const path of [...recording.files.keys()]) {

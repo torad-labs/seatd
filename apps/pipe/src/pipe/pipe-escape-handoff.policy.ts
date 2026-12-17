@@ -1,3 +1,4 @@
+import type { Read } from "@seatd/host/process-facts.port";
 import type { ExactProcess, PidOnly } from "@seatd/host/process-signals.port";
 import { parseProcessStart } from "@seatd/host/process-start";
 import { ESCAPE_MARKER, type EscapeEnv, trimmedBaseOf } from "./pipe-escape.policy.ts";
@@ -5,10 +6,11 @@ import { ESCAPE_MARKER, type EscapeEnv, trimmedBaseOf } from "./pipe-escape.poli
 /*
  * The hand-off between the escape's two runs of the launcher (37-splice-bundled-seatd.md section 6.2): which
  * environment names cross, the text they cross as, where their folder sits, and what the run inside puts back.
- * The folder is made fresh for each launch by the adapter, owner-only with an unpredictable name, and holds two
+ * The folder is made fresh for each launch by the adapter, owner-only with an unpredictable name, and holds three
  * files: the environment's, whose unlink is the one claim that decides which of the two runs launches, and the
- * ready file the run inside publishes with its own pid and start before it claims, which is how the outer launcher
- * learns where its stops belong, and that no later process given the pid is where they belong.
+ * ready file the run inside publishes with its own pid before it claims, which is how the outer launcher learns
+ * where its stops belong; beside it, published first, the start of that run's life (`readyRunOf`), so that no later
+ * process given the pid is taken for it.
  *
  * Which names cross: all of the launch's, in their given order, once each, minus the ones below. A name that is
  * not a shell identifier (such as `BASH_FUNC_x%%`) cannot be set in a service, and the names a service manager
@@ -140,27 +142,60 @@ function restoredEnvOf(text: string | undefined): Record<string, string> {
   return Object.fromEntries(entries);
 }
 
-/** A pid as a ready file writes it: digits, the first not 0. */
-const READY_PID = /^[1-9]\d*$/u;
+/** The pid a ready file's text names, or undefined when it names none a stop could be sent to. */
+function readyPidOf(text: string | undefined): number | undefined {
+  if (text === undefined) {
+    return undefined;
+  }
+  const pid = Number(text.trim());
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return undefined;
+  }
+  return pid;
+}
 
 /**
- * The run a ready file's text names: its pid and the start of its life, or its pid alone from a file that carries no
- * start (which no stop is ever sent to), or undefined when it names no process at all.
+ * The file beside the ready file at `readyPath` that holds the start of the life of the run with `pid`: named for the
+ * pid, so a start is only ever read for the pid it was written with.
  */
-function readyRunOf(text: string | undefined): ExactProcess | PidOnly | undefined {
-  const [pidText = "", startText, ...rest] = (text ?? "").trim().split(" ");
-  const pid = Number(pidText);
-  if (!(READY_PID.test(pidText) && Number.isSafeInteger(pid)) || rest.length > 0) {
+function readyStartFileOf(readyPath: string, pid: number): string {
+  return `${readyPath}.${pid}.start`;
+}
+
+/** What a reader of a ready file learns of the run it names. */
+interface ReadyRead {
+  readonly readyText: string | undefined;
+  /** The text of the start file for `pid`, or undefined when there is none. */
+  startTextOf(pid: number): string | undefined;
+  /** The life that has the pid now, read when the run's own start was never written. */
+  lifeOf(pid: number): Read<ExactProcess>;
+}
+
+/**
+ * The run a ready file names: its pid, which the ready file holds as every build has written it, and the start of its
+ * life, which a build that knows it publishes in a file of its own beside the ready file before the ready file, where
+ * a build before it never looks. A ready file with no start file beside it is from a build that wrote none: the life
+ * the pid names is read now, as that build's launcher took the pid then. A run whose start cannot be had is named by
+ * its pid alone, which no stop is sent to and which is gone only once no process has the pid.
+ */
+function readyRunOf(read: ReadyRead): ExactProcess | PidOnly | undefined {
+  const pid = readyPidOf(read.readyText);
+  if (pid === undefined) {
     return undefined;
   }
-  if (startText === undefined) {
+  const startText = read.startTextOf(pid);
+  if (startText !== undefined) {
+    const start = parseProcessStart(startText.trim());
+    if (start === undefined) {
+      return { pid };
+    }
+    return { pid, start };
+  }
+  const life = read.lifeOf(pid);
+  if (life.kind !== "known") {
     return { pid };
   }
-  const start = parseProcessStart(startText);
-  if (start === undefined) {
-    return undefined;
-  }
-  return { pid, start };
+  return life.value;
 }
 
 /**
@@ -175,7 +210,7 @@ function droppedEnvNamesOf(
   return present.filter((name) => !(isManagerName(name) || Object.hasOwn(restored, name)));
 }
 
-export type { HandoffClaim, HandoffRead };
+export type { HandoffClaim, HandoffRead, ReadyRead };
 export {
   droppedEnvNamesOf,
   forwardedEnvNamesOf,
@@ -183,6 +218,8 @@ export {
   handoffFileOf,
   handoffTextOf,
   readyFileOf,
+  readyPidOf,
   readyRunOf,
+  readyStartFileOf,
   restoredEnvOf,
 };

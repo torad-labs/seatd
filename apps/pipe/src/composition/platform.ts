@@ -110,12 +110,15 @@ function hostProcesses(): ProcessFacts | undefined {
 }
 
 /** Facts of a host seatd does not run on: no life of any pid can be read, so none is ever acted on by its number. */
-const NO_FACTS: Pick<ProcessFacts, "fact" | "identity"> = {
-  fact: (): Read<never> => ({ kind: "unreadable", reason: "seatd does not read processes on this platform" }),
-  identity: (): Read<never> => ({
-    kind: "unreadable",
-    reason: "seatd does not read processes on this platform",
-  }),
+const NOT_READ: Read<never> = {
+  kind: "unreadable",
+  reason: "seatd does not read processes on this platform",
+};
+
+const NO_FACTS: Pick<ProcessFacts, "fact" | "identity" | "ofUser"> = {
+  fact: (): Read<never> => NOT_READ,
+  identity: (): Read<never> => NOT_READ,
+  ofUser: (): Read<never> => NOT_READ,
 };
 
 let cachedSignals: ProcessSignals | undefined;
@@ -134,7 +137,7 @@ function hostSignals(): ProcessSignals {
  * Presence and signals over the facts a caller already reads a process by, so the life it verified and the life a
  * signal is checked against are read the same way (a command stop's, `acp-command-stop.adapter.ts`).
  */
-function signalsOver(facts: Pick<ProcessFacts, "fact" | "identity">): ProcessSignals {
+function signalsOver(facts: Pick<ProcessFacts, "fact" | "identity" | "ofUser">): ProcessSignals {
   return createProcessSignals({ facts });
 }
 

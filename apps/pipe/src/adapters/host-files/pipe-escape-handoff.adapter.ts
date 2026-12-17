@@ -125,16 +125,12 @@ function writeHandoffSync(path: string, contents: string): boolean {
 }
 
 /**
- * Writes the ready file with the pid of the run inside and the start of its life, so the outer launcher knows where
- * its stops belong, and that no later process given the pid is it, before that run's claim can make the launch its
- * own, answering whether it stands written: a run that cannot say where it is must not claim the launch, or the
- * outer launcher cannot answer for it. It is written beside its place and renamed into it, so the file the launcher
- * reads is never read half-written, and a link planted at its place is replaced, never followed.
+ * Publishes `text` at `path` whole: written beside its place and renamed into it, so a reader never reads it
+ * half-written, and a link planted at its place is replaced, never followed. Answers whether it stands written.
  */
-function writeReadySync(path: string, run: { readonly pid: number; readonly start: string }): boolean {
-  const { pid, start } = run;
-  const temporaryPath = `${path}.${pid}.tmp`;
-  if (!writeExclusiveSync(temporaryPath, `${pid} ${start}\n`)) {
+function publishSync(path: string, written: { readonly pid: number; readonly text: string }): boolean {
+  const temporaryPath = `${path}.${written.pid}.tmp`;
+  if (!writeExclusiveSync(temporaryPath, written.text)) {
     return false;
   }
   try {
@@ -147,6 +143,24 @@ function writeReadySync(path: string, run: { readonly pid: number; readonly star
     }
     throw error;
   }
+}
+
+/**
+ * Writes the ready file with the pid of the run inside, so the outer launcher knows where its stops belong
+ * before that run's claim can make the launch its own, answering whether it stands written: a run that cannot
+ * say where it is must not claim the launch, or the outer launcher cannot answer for it. Its text is the pid and
+ * a newline, as every build has written it and every build's launcher reads it.
+ */
+function writeReadySync(path: string, pid: number): boolean {
+  return publishSync(path, { pid, text: `${pid}\n` });
+}
+
+/**
+ * Writes the start of the run's life in the file beside the ready file named for its pid (`readyStartFileOf`), before
+ * the ready file, answering whether it stands written.
+ */
+function writeReadyStartSync(path: string, run: { readonly pid: number; readonly start: string }): boolean {
+  return publishSync(path, { pid: run.pid, text: `${run.start}\n` });
 }
 
 /**
@@ -292,5 +306,6 @@ export {
   readReadySync,
   removeHandoffDirSync,
   writeHandoffSync,
+  writeReadyStartSync,
   writeReadySync,
 };

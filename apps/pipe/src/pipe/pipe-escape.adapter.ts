@@ -1,3 +1,4 @@
+import type { Read } from "@seatd/host/process-facts.port";
 import type { ExactProcess, PidOnly, Presence, ProcessSignals } from "@seatd/host/process-signals.port";
 import {
   claimHandoffSync,
@@ -6,12 +7,18 @@ import {
   readReadySync,
   removeHandoffDirSync,
   writeHandoffSync,
+  writeReadyStartSync,
   writeReadySync,
 } from "../adapters/host-files/pipe-escape-handoff.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { ESCAPE_MARKER, type SelfCommand } from "./pipe-escape.policy.ts";
 import type { PipeEscapeDeps } from "./pipe-escape.service.ts";
-import { droppedEnvNamesOf, type HandoffRead, readyRunOf } from "./pipe-escape-handoff.policy.ts";
+import {
+  droppedEnvNamesOf,
+  type HandoffRead,
+  readyRunOf,
+  readyStartFileOf,
+} from "./pipe-escape-handoff.policy.ts";
 import type { EscapedRun, EscapeSpawnEnd } from "./pipe-escape-watch.service.ts";
 import { FORWARDED_SIGNALS } from "./pipe-signals.policy.ts";
 
@@ -226,10 +233,20 @@ function createPipeEscapeDeps(options: {
     writeHandoff: writeHandoffSync,
     readHandoff: (path: string): HandoffRead => readHandoffSync(path, ownUid()),
     writeReady: (path: string, pid: number): boolean => {
+      // The start first, best effort: a ready file without one is read as an earlier build's, by the pid's life then.
       const life = signals.lifeOf(pid);
-      return life.kind === "known" && writeReadySync(path, life.value);
+      if (life.kind === "known") {
+        writeReadyStartSync(readyStartFileOf(path, pid), life.value);
+      }
+      return writeReadySync(path, pid);
     },
-    readyRun: (path: string): EscapedRun | undefined => readyRunOf(readReadySync(path, ownUid())),
+    readyRun: (path: string): EscapedRun | undefined =>
+      readyRunOf({
+        readyText: readReadySync(path, ownUid()),
+        startTextOf: (pid: number): string | undefined =>
+          readReadySync(readyStartFileOf(path, pid), ownUid()),
+        lifeOf: (pid: number): Read<ExactProcess> => signals.lifeOf(pid),
+      }),
     removeHandoffDir: removeHandoffDirSync,
     waitTick: async (): Promise<void> => {
       await Bun.sleep(WATCH_POLL_MS);

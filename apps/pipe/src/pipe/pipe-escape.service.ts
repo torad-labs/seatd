@@ -70,8 +70,8 @@ interface PipeEscapeDeps extends EscapeWatchDeps {
   /** Reads the hand-off file under its checks, claiming nothing; the unlink after it is the claim. */
   readHandoff(path: string): HandoffRead;
   /**
-   * Publishes the ready file with `pid`, the run inside's own, and the start of its life, answering whether it stands
-   * published: one whose start cannot be read is not, so the launch is never claimed by a run no stop could name.
+   * Publishes the ready file with `pid`, the run inside's own, answering whether it stands published, and the start of
+   * its life beside it first where that can be read (`readyRunOf`).
    */
   writeReady(path: string, pid: number): boolean;
   /** Makes this process's environment the hand-off's, the manager's own per-unit names aside. */

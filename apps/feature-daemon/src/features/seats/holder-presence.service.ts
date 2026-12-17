@@ -8,8 +8,9 @@ import type { HolderProcess, HolderReading } from "./holder-process.types.ts";
  * is named the same way. The life is kept in this daemon's memory alone, never stored or sent, so it is read again,
  * by the same read, after every restart or upgrade of the daemon, and compared only within the run that read it.
  *
- * Past the reconnect window seats end only when the host says no process has the pid: kill(2) answered ESRCH, or the
- * process with it has exited and waits to be reaped (a zombie). A process at the pid under another start is never
+ * Past the reconnect window seats end only when the host says no process has the pid: kill(2) answered ESRCH. A holder
+ * that has exited and waits to be reaped (a zombie) is one the system still has and its table shows no live row of,
+ * which says nothing either way, so it is unknown until it is reaped. A process at the pid under another start is never
  * read as gone: a start read another way would end every seat of a living holder, which cannot be undone, so it is
  * unknown and said. Any read that fails is unknown.
  */
