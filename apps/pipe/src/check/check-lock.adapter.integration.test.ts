@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  fileIdentitySync,
   folderNamesSync,
   makeFolderSync,
   makePrivateFolderSync,
@@ -48,23 +49,39 @@ async function deadPid(): Promise<number> {
   return ended.pid;
 }
 
+/** Whether `name` in `folder` is a killed writer's temporary holding less than all of its text. */
+function isShortTemporary(folder: string, name: string): boolean {
+  const size = fileIdentitySync(`${folder}/${name}`)?.size ?? LONG_TEXT;
+  return KILLED_WRITERS_TEMPORARY.test(name) && size < LONG_TEXT;
+}
+
 /**
  * Starts a real writer of the lock at `lock` and kills it outright the moment its first file appears, as a crash
- * would, until one is killed before it linked the lock, at most `kills` of them: whether one was. A writer that
- * finished first has its lock removed, so the next starts as the first did.
+ * would, until one is killed while its temporary was there and short and before it linked the lock, at most `kills`
+ * of them: whether one was. Any other try (the looks ran out before the writer made anything, or it got further) has
+ * what it left removed, so the next starts as the first did.
  */
 async function killLockWriter(lock: string, kills = MOST_KILLS): Promise<boolean> {
   const folder = lock.slice(0, lock.lastIndexOf("/"));
-  const writer = Bun.spawn([process.execPath, WRITER, lock, `${LONG_TEXT}`], { stdin: "ignore" });
+  const writer = Bun.spawn([process.execPath, WRITER, lock, `${LONG_TEXT}`], {
+    stdin: "pipe",
+    stderr: "pipe",
+  });
+  await writer.stderr.getReader().read();
+  await writer.stdin.end();
   for (let looks = 0; looks < MOST_LOOKS && folderNamesSync(folder)?.length === 0; looks += 1) {
     // Looking again at once is the point: the writer is killed as near the start of its lock as can be.
   }
   writer.kill("SIGKILL");
   await writer.exited;
-  if (writer.signalCode === "SIGKILL" && readTextSync(lock) === undefined) {
+  const left = folderNamesSync(folder) ?? [];
+  const isShort = left.some((name) => isShortTemporary(folder, name));
+  if (writer.signalCode === "SIGKILL" && readTextSync(lock) === undefined && isShort) {
     return true;
   }
-  removeFolderSync(lock);
+  for (const name of left) {
+    removeFolderSync(`${folder}/${name}`);
+  }
   if (kills <= 1) {
     return false;
   }

@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { replacePrivateFile, writePrivateFile } from "./private-file.ts";
 
 /*
@@ -6,7 +6,8 @@ import { replacePrivateFile, writePrivateFile } from "./private-file.ts";
  *
  * `replace` (or none) and `new` replace or make one file: the test starts one under a file-size limit it cannot write
  * past, so the write fails part way through the temporary, as a full disk would, or kills it part way through, as a
- * crash would. Each says on one line how the write ended.
+ * crash would; `new` first says on its error stream that it is ready, and writes once its input ends. Each says on one
+ * line how the write ended.
  *
  * `watch` says on its error stream that it is looking, then looks at one file's name as fast as it can until the
  * file there is whole, saying on one line each size it found there, in order.
@@ -43,7 +44,13 @@ async function write(path: string, size: number): Promise<void> {
   if (verb === "new") {
     writeOf = writePrivateFile;
   }
-  const written = writeOf(path, new Uint8Array(size), { mode: OWNER_ONLY, unique: crypto.randomUUID() });
+  const bytes = new Uint8Array(size);
+  if (verb === "new") {
+    // Started and ready: the cutter looks for its file only from here, however long starting took.
+    await Bun.write(Bun.stderr, "ready\n");
+    await Bun.stdin.text();
+  }
+  const written = writeOf(path, bytes, { mode: OWNER_ONLY, unique: crypto.randomUUID() });
   let said: Record<string, unknown> = { isReplaced: true };
   if (!written.ok) {
     said = {
@@ -77,7 +84,7 @@ function foundAt(path: string, size: number): Cut["atName"] {
   if (found === undefined) {
     return "nothing";
   }
-  if (found.size === size && readFileSync(path).every((byte) => byte === 0)) {
+  if (found.size === size && Bun.hash(readFileSync(path)) === Bun.hash(new Uint8Array(size))) {
     return "whole";
   }
   return "part";
@@ -87,7 +94,12 @@ async function cutOnce(path: string, size: number, tries: number): Promise<Cut> 
   const dir = `${path.slice(0, path.lastIndexOf("/"))}/cut-${String(tries)}`;
   mkdirSync(dir);
   const name = `${dir}/${path.slice(path.lastIndexOf("/") + 1)}`;
-  const writer = Bun.spawn([process.execPath, import.meta.path, name, `${size}`, "new"], { stdin: "ignore" });
+  const writer = Bun.spawn([process.execPath, import.meta.path, name, `${size}`, "new"], {
+    stdin: "pipe",
+    stderr: "pipe",
+  });
+  await writer.stderr.getReader().read();
+  await writer.stdin.end();
   for (let looks = 0; looks < MOST_LOOKS && readdirSync(dir).length === 0; looks += 1) {
     // Looking again at once is the point: the writer is cut as near the start of its file as can be.
   }
@@ -103,6 +115,8 @@ async function cutUntilPartWay(path: string, size: number, earlier: readonly Cut
   if (cut.isPartWay || cuts.length >= MOST_CUTS) {
     return cuts;
   }
+  // Judged and not the one the test goes on with: its folder, and the file of up to `size` bytes in it, go now.
+  rmSync(cut.dir, { recursive: true, force: true });
   return await cutUntilPartWay(path, size, cuts);
 }
 
