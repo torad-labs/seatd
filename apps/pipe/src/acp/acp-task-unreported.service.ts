@@ -94,4 +94,15 @@ function endCallReportedLate(
   }
 }
 
-export { endCallReportedLate, endReportedLate, forgetUnreportedEnds, keepUnreportedEnd };
+/** The uses of an ACP call id that are owed an end, each once. */
+function owedUsesOf(state: DrawerState, callId: string): readonly TaskLifecycle[] {
+  const owed = new Set<TaskLifecycle>();
+  for (const { record } of endsOf(state).values()) {
+    if (record.hasCall && record.callId === callId) {
+      owed.add(record);
+    }
+  }
+  return [...owed];
+}
+
+export { endCallReportedLate, endReportedLate, forgetUnreportedEnds, keepUnreportedEnd, owedUsesOf };

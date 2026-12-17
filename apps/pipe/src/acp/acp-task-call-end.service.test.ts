@@ -161,6 +161,41 @@ test("agy's word on a call id two shown commands used ends neither, and agy's no
   expect(listedRows(scene)).toEqual([]);
 });
 
+/** `agy` leaves `call-a` running as a task a stop then finds gone, owed its end; a later turn uses `call-a` again. */
+async function owedThenReused(scene: Scene): Promise<{ readonly owed: string; readonly shown: string }> {
+  const owed = released(scene, "call-a", STEP_A);
+  scene.drawer.endUnconfirmedTask(taskName(STEP_A));
+  await waitUntil(() => toldGone(scene, owed) === 1, "the released row's retirement");
+  scene.drawer.endTurn(TURN_END);
+  scene.drawer.beginTurn({ model: "gem", isSilent: false });
+  const shown = released(scene, "call-a", STEP_LATER);
+  scene.drawer.endTurn(TURN_END);
+  return { owed, shown };
+}
+
+test("agy's word on a call id whose older use is owed its end is that use's one end, and the newer use's row stays", async () => {
+  const scene = sceneOf();
+  const rows = await owedThenReused(scene);
+  saidOutsideTurn(scene, { id: "call-a", status: "failed", text: "exit 2" });
+  expect({ owed: endsOf(scene, rows.owed), shown: endsOf(scene, rows.shown) }).toEqual({
+    owed: ["failed"],
+    shown: [],
+  });
+  expect(listedRows(scene)).toEqual([rows.shown]);
+});
+
+test("agy's word on a call id whose older use is owed its end never ends the newer use's running row", async () => {
+  const scene = sceneOf();
+  const rows = await owedThenReused(scene);
+  saidOutsideTurn(scene, { id: "call-a", status: "failed", text: "exit 2" });
+  expect(endsOf(scene, rows.shown)).toEqual([]);
+  expect(listedRows(scene)).toEqual([rows.shown]);
+  // The newer command's own end, said after, is its row's one end.
+  saidOutsideTurn(scene, { id: "call-a", status: "completed", text: "exit 0" });
+  expect(endsOf(scene, rows.shown)).toEqual(["completed"]);
+  expect(endsOf(scene, rows.owed)).toEqual(["failed"]);
+});
+
 test("a command a stop found gone, its end owed under its task's name, is told agy's later word on its call as its one end", async () => {
   const scene = sceneOf();
   const row = released(scene, "call-a", STEP_A);

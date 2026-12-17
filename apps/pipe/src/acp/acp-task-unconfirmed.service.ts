@@ -6,7 +6,7 @@ import { launchOf } from "./acp-task-launch.service.ts";
 import { isOwnRow, lifecycleOfName, logLifecycle, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TurnEnding } from "./acp-task-lifecycle.types.ts";
 import { keepUnfinishedCommand } from "./acp-task-release.service.ts";
-import { endCallReportedLate, keepUnreportedEnd } from "./acp-task-unreported.service.ts";
+import { endCallReportedLate, keepUnreportedEnd, owedUsesOf } from "./acp-task-unreported.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
 import { isDrawerClosed } from "./acp-turn-stop.service.ts";
@@ -188,9 +188,13 @@ function usesShownOf(state: DrawerState, callId: string): number {
  * Where a row of the call's invocation ended here with its outcome unreported, as an interrupted command's does, it
  * is told as that row's one end (`acp-task-unreported.service.ts`). Where `agy` left the command running as a task,
  * the task's row ends with it now, whatever `agy`'s step is still doing: `agy`'s own notice of the task comes only
- * once that step has ended. It ends nothing when it only says again that the call was left running, when the drawer
- * has closed, or when another use of the same call id still has a row shown: the word names no task, so it cannot
- * say which command ended, and `agy`'s notice of the task, which names it, ends the right row.
+ * once that step has ended. It ends nothing when it only says again that the call was left running, or when the
+ * drawer has closed.
+ *
+ * The word names no task, so which use of a call id `agy` used more than once it is of is decided here. A use owed
+ * an end takes it before any row shown now, as a report of a name does (`acp-task-unreported.service.ts`): that
+ * command ended before anything newer bore its call's id. With two uses owed, or none owed and two shown, it ends
+ * nothing: it cannot say which command ended, and `agy`'s notice of the task, which names it, ends the right row.
  */
 function endCallLate(
   state: DrawerState,
@@ -202,16 +206,21 @@ function endCallLate(
 ): void {
   const record = lifecycleOfName(state, word.toolCallId);
   const isLeftRunning = backgroundTaskFromText(word.text) !== undefined;
-  if (
-    record === undefined ||
-    isDrawerClosed(state) ||
-    isLeftRunning ||
-    usesShownOf(state, record.callId) > 1
-  ) {
+  if (record === undefined || isDrawerClosed(state) || isLeftRunning) {
     return;
   }
   const end = { status: taskStatusOf(word.status), summary: word.text };
-  endCallReportedLate(state, record, end);
+  const owed = owedUsesOf(state, record.callId);
+  if (owed.length > 1) {
+    return;
+  }
+  const [owing] = owed;
+  if (owing !== undefined) {
+    endCallReportedLate(state, owing, end);
+  }
+  if ((owing !== undefined && owing !== record) || usesShownOf(state, record.callId) > 1) {
+    return;
+  }
   const task = record.alias;
   if (task !== undefined && siblingRowOf(state, word.toolCallId) === task) {
     completeTrackedTask(state, task, end);
