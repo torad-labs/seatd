@@ -5,6 +5,7 @@ import {
   SEATD_AUTHORITY_PREFIXES,
   SEATD_NAMESPACES,
   SEATD_VARIABLE,
+  SEATD_WITHHELD_PREFIXES,
 } from "./seatd-variables.ts";
 import {
   describeVariableConflict,
@@ -40,12 +41,12 @@ const SEAT_IDENTITY_KEYS: ReadonlySet<string> = new Set(
   [SEATD_VARIABLE.seat, SEATD_VARIABLE.seatToken, SEATD_VARIABLE.seatModel].flatMap(namesOf),
 );
 
-/** The attach token under every name: `seatd attach` still reads its former name, which no prefix covers. */
-const ATTACH_TOKEN_KEYS: ReadonlySet<string> = new Set(namesOf(SEATD_VARIABLE.attachToken));
-
-/** The attach client's own variables under every name: its token, its prefix key and its size file. */
-const ATTACH_CLIENT_KEYS: ReadonlySet<string> = new Set(
-  [SEATD_VARIABLE.attachToken, SEATD_VARIABLE.attachPrefix, SEATD_VARIABLE.attachSizeFile].flatMap(namesOf),
+/**
+ * The credentials a client presents, under every name: the attach token, which `seatd attach` still reads by a former
+ * name no prefix covers, and the role and daemon tokens the CLI refuses to act beside. The seat token is identity.
+ */
+const CREDENTIAL_KEYS: ReadonlySet<string> = new Set(
+  [SEATD_VARIABLE.attachToken, SEATD_VARIABLE.roleToken, SEATD_VARIABLE.daemonToken].flatMap(namesOf),
 );
 
 /** Whether a key is a seat's identity, under either name, which only the daemon sets. */
@@ -54,25 +55,26 @@ function isSeatIdentityKey(key: string): boolean {
 }
 
 /**
- * Whether a key is seatd's own authority, which no caller hands a seat: the identity only the daemon sets, the attach
- * token, and seatd's settings, root and tokens under any of their names. No operator setting changes this: the
- * configurable denylist is applied beside it, never in its place.
+ * Whether a key is seatd's own authority, which no caller hands a seat: the identity only the daemon sets, the
+ * credentials a client presents, and seatd's settings, root and tokens under any of their names. No operator setting
+ * changes this: the configurable denylist is applied beside it, never in its place.
  */
 function isSeatdAuthorityKey(key: string): boolean {
   return (
     SEAT_IDENTITY_KEYS.has(key) ||
-    ATTACH_TOKEN_KEYS.has(key) ||
+    CREDENTIAL_KEYS.has(key) ||
     SEATD_AUTHORITY_PREFIXES.some((prefix) => key.startsWith(prefix))
   );
 }
 
 /**
  * Whether a key is seatd's own variable that a program a client starts never inherits from that client: its authority,
- * and the attach client's settings under every name. The pipe launcher withholds these from the program it runs in a
- * seat, and the CLI's ssh path from the remote side and from tmux's panes.
+ * and any key of the former seat and attach families, the attach client's settings among them (`SEATD_ATTACH_*` is
+ * authority already). The pipe launcher withholds these from the program it runs in a seat, and the CLI's ssh path
+ * from the remote side and from tmux's panes.
  */
 function isSeatdOwnKey(key: string): boolean {
-  return isSeatdAuthorityKey(key) || ATTACH_CLIENT_KEYS.has(key);
+  return isSeatdAuthorityKey(key) || SEATD_WITHHELD_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 
 /** Whether a key is in seatd's namespace at all, under its current or its former prefix. */

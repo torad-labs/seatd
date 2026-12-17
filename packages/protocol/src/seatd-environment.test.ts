@@ -60,11 +60,15 @@ describe("a seat's identity and seatd's authority", () => {
     expect(["SEATD_ROOT", "TORAD_ATTACH_TOKEN", "TORAD_SEATS", "HOME"].filter(isSeatIdentityKey)).toEqual([]);
   });
 
-  test("authority is identity, the attach token and every key of seatd's settings families, under every name", () => {
+  test("authority is identity, every credential and every key of seatd's settings families, under every name", () => {
     const authority = [
       ...IDENTITY,
       "SEATD_ATTACH_TOKEN",
       "TORAD_ATTACH_TOKEN",
+      "SEATD_ROLE_TOKEN",
+      "TORAD_ROLE_TOKEN",
+      "SEATD_TOKEN",
+      "TORAD_SEATD_TOKEN",
       "SEATD_ROOT",
       "SEATD_ANYTHING_NEW",
       "TORAD_FLEET_ROOT",
@@ -75,23 +79,25 @@ describe("a seat's identity and seatd's authority", () => {
   });
 
   test("the daemon keeps what is no authority of seatd's: the attach client's settings by their former names, others", () => {
-    const kept = ["TORAD_ATTACH_PREFIX", "TORAD_ATTACH_SIZE_FILE", "TORAD_ROLE_TOKEN", "TORAD_RUN", "HOME"];
+    const kept = ["TORAD_ATTACH_PREFIX", "TORAD_ATTACH_SIZE_FILE", "TORAD_SEATS_X", "TORAD_RUN", "HOME"];
     expect(kept.filter(isSeatdAuthorityKey)).toEqual([]);
   });
 });
 
 describe("what a program a client starts never inherits", () => {
-  test("what a client's program never inherits is the authority and the attach client's settings, and nothing else", () => {
-    const attach = [
+  test("what a client's program never inherits is the authority and every former seat and attach name", () => {
+    const withheld = [
       "TORAD_ATTACH_PREFIX",
       "TORAD_ATTACH_SIZE_FILE",
       "SEATD_ATTACH_PREFIX",
       "SEATD_ATTACH_SIZE_FILE",
+      "TORAD_ROLE_TOKEN",
+      // Names seatd never defined, in the families a client has always withheld.
+      "TORAD_SEATS_X",
+      "TORAD_ATTACH_X",
     ];
-    expect(attach.filter((key) => !isSeatdOwnKey(key))).toEqual([]);
-    expect(
-      ["TORAD_RUN", "TORAD_SEATS", "TORAD_ATTACH_OTHER", "TORAD_ROLE_TOKEN", "HOME"].filter(isSeatdOwnKey),
-    ).toEqual([]);
+    expect(withheld.filter((key) => !isSeatdOwnKey(key))).toEqual([]);
+    expect(["TORAD_RUN", "TORAD_ROLES", "HOME"].filter(isSeatdOwnKey)).toEqual([]);
   });
 
   test("a client's program never inherits a key the daemon would keep from a seat as authority", () => {

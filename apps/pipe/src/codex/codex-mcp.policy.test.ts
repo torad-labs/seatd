@@ -9,6 +9,9 @@ const BRIDGED: AcpMcpServer = {
   headers: [{ name: "authorization", value: "Bearer tok-val" }],
 };
 
+/** A name the wrapper exports from a slot, as it reads inside the JSON-quoted script. */
+const EXPORTED_NAME = /(?<name>\w+)=\\"\$CODEX_MCP_ENV_/gu;
+
 const STDIO: AcpMcpServer = {
   name: "local",
   command: "/usr/bin/tool",
@@ -36,4 +39,43 @@ test("the user's own shell policy is never replaced: no exclude list is passed",
 test("a launch with no secret slot passes no shell policy at all", () => {
   const plain: AcpMcpServer = { name: "plain", command: "/usr/bin/env", args: [], env: [] };
   expect(codexMcpLaunchOf([plain]).args).toEqual(["-c", 'mcp_servers.plain.command="/usr/bin/env"']);
+});
+
+test("a stdio server's variables pass the configured denylist, and never the default loader patterns", () => {
+  const server: AcpMcpServer = {
+    name: "local",
+    command: "/usr/bin/tool",
+    args: [],
+    env: ["LD_PRELOAD", "NODE_OPTIONS", "CUSTOM_SECRET", "SEATD_ROOT", "TORAD_RUN", "API_KEY"].map(
+      (name) => ({
+        name,
+        value: "x",
+      }),
+    ),
+  };
+  const passed = (env: Readonly<Record<string, string>>): string[] => {
+    const wrapper = codexMcpLaunchOf([server], env).args.find((arg) => arg.includes(".args=")) ?? "";
+    return [...wrapper.matchAll(EXPORTED_NAME)].map((match) => match.groups?.name ?? "");
+  };
+
+  expect(passed({})).toEqual(["NODE_OPTIONS", "CUSTOM_SECRET", "API_KEY"]);
+  expect(passed(Object.fromEntries([["SEATD_EXEC_POLICY", "profiles"]]))).toEqual([
+    "CUSTOM_SECRET",
+    "API_KEY",
+  ]);
+  // An operator's own list adds to the loader patterns here: it never lets LD_PRELOAD through.
+  expect(passed(Object.fromEntries([["SEATD_ENV_DENYLIST", '["CUSTOM_*"]']]))).toEqual([
+    "NODE_OPTIONS",
+    "API_KEY",
+  ]);
+  expect(passed(Object.fromEntries([["SEATD_ENV_DENYLIST", "[]"]]))).toEqual([
+    "NODE_OPTIONS",
+    "CUSTOM_SECRET",
+    "API_KEY",
+  ]);
+  expect(passed(Object.fromEntries([["SEATD_ENV_DENYLIST", "not json"]]))).toEqual([
+    "NODE_OPTIONS",
+    "CUSTOM_SECRET",
+    "API_KEY",
+  ]);
 });

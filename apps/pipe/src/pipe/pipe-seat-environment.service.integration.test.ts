@@ -40,9 +40,10 @@ const FATES: ReadonlyArray<readonly [key: string, isKept: boolean]> = [
   ["TORAD_FLEET_ROOT", false],
   ["TORAD_SEATD_MAX_SEATS", false],
   ["TORAD_SEAT_MEMORY_MAX", false],
-  ["TORAD_ROLE_TOKEN", true],
+  ["TORAD_ATTACH_X", false],
+  ["TORAD_ROLE_TOKEN", false],
+  ["TORAD_SEATS_X", false],
   ["TORAD_RUN", true],
-  ["TORAD_SEATS", true],
 ];
 
 function valueKept(isKept: boolean): typeof CALLER | undefined {

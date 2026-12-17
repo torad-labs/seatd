@@ -44,21 +44,17 @@ describe("pipe seat environment", () => {
     );
   });
 
-  test("withholds the attach client's settings under both names, and keeps what is no variable of seatd's", () => {
+  test("withholds the attach client's settings, the credentials and every former seat and attach name", () => {
     const callerEnv = Object.fromEntries([
       ["SEATD_ATTACH_PREFIX", "^A"],
       ["TORAD_ATTACH_PREFIX", "^B"],
       ["SEATD_ATTACH_SIZE_FILE", "/tmp/size"],
       ["TORAD_ATTACH_SIZE_FILE", "/tmp/legacy-size"],
-      ["TORAD_ATTACH_OTHER", "another tool's"],
+      ["TORAD_ATTACH_X", "a name seatd never defined"],
+      ["TORAD_SEATS_X", "a name seatd never defined"],
+      ["TORAD_ROLE_TOKEN", "a credential"],
       ["TORAD_RUN", "1"],
     ]);
-    expect(seatEnvOf(callerEnv, PLAN)).toEqual({
-      ...Object.fromEntries([
-        ["TORAD_ATTACH_OTHER", "another tool's"],
-        ["TORAD_RUN", "1"],
-      ]),
-      ...PLAN.env,
-    });
+    expect(seatEnvOf(callerEnv, PLAN)).toEqual({ ...Object.fromEntries([["TORAD_RUN", "1"]]), ...PLAN.env });
   });
 });

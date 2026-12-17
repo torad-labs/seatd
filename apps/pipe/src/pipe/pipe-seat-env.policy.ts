@@ -10,7 +10,7 @@ import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 
 /**
  * The launcher's environment as the program gets it in a seat: as given, but for seatd's own variables, which the
- * environment contract names (`isSeatdOwnKey`): its authority and the attach client's settings, under every name.
+ * environment contract names (`isSeatdOwnKey`): its authority, and every key of the former seat and attach families.
  */
 function seatEnvOf(env: Environment, plan: PipeSpawnResult): Record<string, string> {
   return { ...withoutSeatdOwn(env), ...plan.env };

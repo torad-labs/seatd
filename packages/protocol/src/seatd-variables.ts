@@ -106,6 +106,13 @@ const SEATD_VARIABLE = {
  */
 const SEATD_AUTHORITY_PREFIXES = ["SEATD_", "TORAD_FLEET_", "TORAD_SEATD_", "TORAD_SEAT_MEMORY_"] as const;
 
+/**
+ * The former families a client never hands a program it starts, beside seatd's authority: every name the former seat
+ * identity, settings and memory caps started with (`TORAD_SEAT`, covering `TORAD_SEATD_*` and `TORAD_SEAT_MEMORY_*`),
+ * and every former attach client name (`TORAD_ATTACH_*`).
+ */
+const SEATD_WITHHELD_PREFIXES = ["TORAD_SEAT", "TORAD_ATTACH_"] as const;
+
 /** Every name seatd has ever used starts with one of these. */
 const SEATD_NAMESPACES = ["SEATD_", "TORAD_"] as const;
 
@@ -128,4 +135,5 @@ export {
   SEATD_AUTHORITY_PREFIXES,
   SEATD_NAMESPACES,
   SEATD_VARIABLE,
+  SEATD_WITHHELD_PREFIXES,
 };
