@@ -1,4 +1,4 @@
-import { type End, own } from "./_acp-owned-processes.ts";
+import { type End, own, runningFile } from "./_acp-owned-processes.ts";
 
 /*
  * What a test waits for while a real process, a socket, a file or a drain gets there. Nothing here decides from a
@@ -8,11 +8,12 @@ import { type End, own } from "./_acp-owned-processes.ts";
  * or when the test is over.
  *
  * A test that outlasts the runner's timeout is left suspended, its `finally` never run. So every wait is owned like
- * a process is (`_acp-owned-processes.ts`): it is registered, and when what owns it ends (`endOwned`, which a file
- * calls from its `afterAll`, or from an `afterEach` when its tests run one at a time) the wait stops polling and
- * throws into the scene's own cleanup. Bun names no test that ended among concurrent ones, and refuses a hook
- * registered from inside one, so in a file whose tests run together that end is the file's. A wait in a file that
- * calls `endOwned` nowhere stays registered until the next file that does.
+ * a process is (`_acp-owned-processes.ts`): it is registered with the test file that was running, and when it ends
+ * (`endOwned`, which a file may call from its `afterAll`, or from an `afterEach` when its tests run one at a time) or
+ * another file runs, the wait stops polling and throws into the scene's own cleanup, naming the wait and its file. No
+ * file has to remember a line for the second: Bun names no test that ended among concurrent ones, refuses a hook
+ * registered from inside one, and evaluates this module once for all files, so the wait itself looks at which file
+ * runs. A wait whose test timed out inside a file therefore goes on polling until that file is over, and no longer.
  *
  * The runner's timeout does not say what the test waited for, so a wait that is still going says it on stderr: the
  * clock only decides when to print, never when to give up.
@@ -123,10 +124,15 @@ function noted(what: string, options: WaitOptions | undefined): End {
 /** A wait's hold on its owner: `stopping` is aborted when the owner ends, and `release` lets go of it. */
 interface Owned {
   readonly stopping: AbortController;
+  /** The test file that was running when the wait began. */
+  readonly file: string;
+  /** Whether the wait's owner has ended, or another file runs. */
+  isOver(): boolean;
   release(): void;
 }
 
 function ownedWait(): Owned {
+  const file = runningFile();
   const stopping = new AbortController();
   let isDone = false;
   const end = own(() => {
@@ -136,6 +142,8 @@ function ownedWait(): Owned {
   });
   return {
     stopping,
+    file,
+    isOver: (): boolean => stopping.signal.aborted || runningFile() !== file,
     release: (): void => {
       isDone = true;
       end();
@@ -143,8 +151,8 @@ function ownedWait(): Owned {
   };
 }
 
-function endedError(what: string): Error {
-  return new Error(`the test ended while it waited for ${what}`);
+function endedError(what: string, file: string): Error {
+  return new Error(`the test ended while it waited for ${what} (started in ${file})`);
 }
 
 /**
@@ -161,8 +169,8 @@ async function waitUntil(
   const end = noted(what, options);
   try {
     for (;;) {
-      if (owned.stopping.signal.aborted) {
-        throw endedError(what);
+      if (owned.isOver()) {
+        throw endedError(what, owned.file);
       }
       // Nothing is awaited between two looks but the sleep, and a predicate that answers at once is not awaited: a
       // test resumes in the same turn of the event loop as when this wait was only a loop over a sleep, so what two
@@ -191,9 +199,11 @@ async function waitUntil(
 }
 
 /** Rejects when the owner ends. */
-function interrupted(stopping: AbortSignal, what: string): Promise<never> {
+function interrupted(owned: Owned, what: string): Promise<never> {
   return new Promise<never>((_resolve, reject) => {
-    stopping.addEventListener("abort", () => reject(endedError(what)), { once: true });
+    owned.stopping.signal.addEventListener("abort", () => reject(endedError(what, owned.file)), {
+      once: true,
+    });
   });
 }
 
@@ -219,7 +229,7 @@ async function awaiting<T>(pending: Promise<T>, what: string, options?: WaitOpti
   const answered = pending.finally(() => {
     isSettled = true;
   });
-  const rivals: Promise<never>[] = [interrupted(owned.stopping.signal, what)];
+  const rivals: Promise<never>[] = [interrupted(owned, what)];
   if (options?.ending !== undefined) {
     rivals.push(endedFirst(options.ending, what, () => isSettled));
   }
