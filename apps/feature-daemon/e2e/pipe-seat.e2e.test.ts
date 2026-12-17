@@ -92,6 +92,38 @@ test(
 );
 
 test(
+  "a pipe seat whose launcher is killed, so no exit is ever reported, leaves the list once its program has ended",
+  async () => {
+    const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf([]) });
+    // The program waits on its input, which ends with the launcher that holds it.
+    const child = launch(daemon, { workDir, args: ["--name", "desk", "--", "/bin/sh", "-c", "read line"] });
+    await awaitValue(
+      daemon,
+      async () => {
+        const row = await rowOf(daemon, "desk");
+        if (row?.pid !== undefined && row.pid > 0) {
+          return row;
+        }
+      },
+      { what: "the pipe seat running" },
+    );
+    child.kill("SIGKILL");
+    await child.exited;
+    const gone = await awaitValue(
+      daemon,
+      async () => {
+        if ((await rowOf(daemon, "desk")) === undefined) {
+          return true;
+        }
+      },
+      { what: "the pipe seat leaving the list with no exit reported" },
+    );
+    expect(gone).toBe(true);
+  },
+  LONG_TEST_TIMEOUT_MS,
+);
+
+test(
   "a program run through seatd-pipe with no seatd to reach runs all the same, on its own pipes",
   async () => {
     const { workDir } = await world.newScene();

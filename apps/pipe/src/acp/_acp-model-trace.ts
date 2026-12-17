@@ -126,12 +126,21 @@ function withdrawnOf(line: JsonRecord): string | undefined {
   return stringField(body, "message_uuid");
 }
 
-/** A `result` frame's `user_message_uuid`: a Desktop message's, `null` for a turn `agy` began itself. */
-function resultOf(line: JsonRecord): { readonly uuid: string | null; readonly isError: boolean } | undefined {
+/**
+ * A `result` frame's `user_message_uuid` (a Desktop message's, `null` for a turn `agy` began itself), whether it is an
+ * error, and whether it says the turn was stopped (stop reason `cancelled`).
+ */
+function resultOf(
+  line: JsonRecord,
+): { readonly uuid: string | null; readonly isError: boolean; readonly isStopped: boolean } | undefined {
   if (typeOf(line) !== "result") {
     return undefined;
   }
-  return { uuid: stringField(line, "user_message_uuid") ?? null, isError: line.is_error === true };
+  return {
+    uuid: stringField(line, "user_message_uuid") ?? null,
+    isError: line.is_error === true,
+    isStopped: line.stop_reason === "cancelled",
+  };
 }
 
 /** Frames of the translator's own bookkeeping about a turn, as opposed to `agy`'s work in it. */

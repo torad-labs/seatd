@@ -74,7 +74,8 @@ export function readLogOutputResult(result: JsonValue): ParseResult<LogOutputRes
 
 /** The daemon writes the file. The host, a role and a seat may name one; an attach principal may not. */
 export const LOG_OUTPUT_VERB: VerbSpec<LogOutputArguments, LogOutputResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: "seat",
   capability: OUTPUT_LOG_CAPABILITY,
   addedCapabilities: [

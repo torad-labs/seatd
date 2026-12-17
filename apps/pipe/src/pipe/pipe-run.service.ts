@@ -1,4 +1,5 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
@@ -242,7 +243,8 @@ async function runSeated(deps: PipeRunDeps, input: AdmitInput & Admitted): Promi
 async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<number> {
   const asked = pipeOptionsOf(argv);
   if (asked === "version") {
-    await deps.writeStdout?.(new TextEncoder().encode(`${manifest.version}\n`));
+    const text = versionText(ownBuildIdentity(Bun.version), manifest.version);
+    await deps.writeStdout?.(new TextEncoder().encode(text));
     return 0;
   }
   if (asked === "help") {
@@ -258,7 +260,7 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
   }
   let observer: ReturnType<typeof openPipeObservation>;
   try {
-    observer = openPipeObservation(asked.events, deps.signals);
+    observer = openPipeObservation(asked.events, deps.signals, deps.timer);
   } catch (error) {
     deps.err(`seatd-pipe: --events needs a new private absolute directory: ${describeError(error)}`);
     return USAGE_EXIT;

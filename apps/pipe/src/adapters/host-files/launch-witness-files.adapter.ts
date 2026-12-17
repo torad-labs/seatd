@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { mintLaunchTokenSync } from "./launch-token.adapter.ts";
 import {
   appendPrivateRecordSync,
@@ -6,7 +6,6 @@ import {
   type RecordWrite,
   readPrivateRecordSync,
 } from "./private-record.adapter.ts";
-import { replacePrivateFileSync } from "./replace-file.adapter.ts";
 
 /*
  * Each hook invocation gets an empty private arrival file, and before it its record that no stop was begun on it.
@@ -19,25 +18,14 @@ import { replacePrivateFileSync } from "./replace-file.adapter.ts";
  * A binding and an arrival are written as private records too, by that file's one rule: the hook's bindings here, and
  * the arrival by the program the launch's shell asks to write it (`acp-launch-start.adapter.ts`), never by the shell
  * itself. What could not be written that way is not written anywhere, and a launch with no binding or no arrival is
- * one no stop is made of.
+ * one no stop is made of. What the folder holds whole, its hook, shims and owner, and what an older translator's
+ * shim reads, is written in `launch-witness-folder.adapter.ts`.
  */
-const PRIVATE_FOLDER = 0o700;
-const PRIVATE_FILE = 0o600;
 const TOKEN = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 const CALL_NAME = /^[\w-]{1,128}$/u;
 const TASK_NAME = /^[\w-]{1,128}\/task-\d+$/u;
 /** The longest a binding or an arrival record can be: a name many launches claim, each on a line of its own. */
 const RECORD_BYTES = 65_536;
-
-interface LaunchWitnessFiles {
-  readonly hooksJson: string;
-  readonly shims: readonly { readonly name: string; readonly script: string }[];
-  /**
-   * What the folder is of (`acp-carried-launches.policy.ts`), in place before the hook can run; none for a folder
-   * that is removed whole with its connection.
-   */
-  readonly ownerJson?: string | undefined;
-}
 
 function readIfPresent(path: string): string | undefined {
   const read = readPrivateRecordSync(path, RECORD_BYTES);
@@ -50,28 +38,6 @@ function readIfPresent(path: string): string | undefined {
   return read.text;
 }
 
-function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWitnessFiles): string {
-  const dir = `${root}/${name}`;
-  mkdirSync(dir, { mode: PRIVATE_FOLDER });
-  try {
-    for (const folder of [".agents", "bin", "names", "launches", "unsignalled", "rows"]) {
-      mkdirSync(`${dir}/${folder}`, { mode: PRIVATE_FOLDER });
-    }
-    if (files.ownerJson !== undefined) {
-      // Whole or absent: a folder whose maker died here has no owner record, and is nobody's to take.
-      replacePrivateFileSync(`${dir}/owner.json`, files.ownerJson);
-    }
-    writeFileSync(`${dir}/.agents/hooks.json`, files.hooksJson, { mode: PRIVATE_FILE });
-    for (const shim of files.shims) {
-      writeFileSync(`${dir}/bin/${shim.name}`, shim.script, { mode: PRIVATE_FOLDER });
-    }
-  } catch (error: unknown) {
-    removeLaunchWitnessDirSync(dir);
-    throw error;
-  }
-  return dir;
-}
-
 interface CallNames {
   readonly token: string;
   readonly names: readonly string[];
@@ -82,32 +48,6 @@ interface AnnouncedCall {
   readonly callId: string;
   readonly names: readonly string[];
   readonly command: string;
-}
-
-/** Publish the record before allowing the command; a reader never sees a partially written descriptor. */
-function publish(path: string, contents: string): void {
-  const pending = `${path}.${process.pid}.new`;
-  writeFileSync(pending, contents, { mode: PRIVATE_FILE });
-  renameSync(pending, path);
-}
-
-/**
- * An already-running translator calls the same installed executable pathname after a manual upgrade. Its hook
- * has no format flag. Write what its still-running shim reads, not the new event format. The single-announcement
- * layout has a doubt/ directory; its shims scan calls/ by prefix, so its staging name must remain hidden.
- */
-function announceLegacyLaunchSync(dir: string, call: AnnouncedCall): void {
-  const name = `${call.conversationId}.${call.callId}`;
-  const path = `${dir}/calls/${name}`;
-  const legacyNames = call.names.map((alias) => alias.replace("/", "-"));
-  if (existsSync(`${dir}/doubt`)) {
-    const pending = `${dir}/calls/.${name}.${process.pid}.new`;
-    writeFileSync(pending, `${legacyNames.join(" ")}\n${call.command}`, { mode: PRIVATE_FILE });
-    renameSync(pending, path);
-  } else {
-    writeFileSync(`${path}.cmd`, call.command, { mode: PRIVATE_FILE });
-    publish(`${path}.id`, `${legacyNames.join("\n")}\n`);
-  }
 }
 
 /** Raw Desktop names stay distinct even on case-insensitive filesystems. */
@@ -320,11 +260,9 @@ function removeLaunchWitnessDirSync(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
 }
 
-export type { LaunchWitnessFiles };
+export type { AnnouncedCall };
 export {
   announceLaunchSync,
-  announceLegacyLaunchSync,
-  createLaunchWitnessDirSync,
   readLaunchArrivalsSync,
   readLaunchBindingSync,
   readLaunchCallSync,

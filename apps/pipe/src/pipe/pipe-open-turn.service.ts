@@ -1,5 +1,5 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { seatLineOf } from "./pipe-open-turn.policy.ts";
+import { forgetAsked, type RequestAnswer, seatLineOf } from "./pipe-open-turn.policy.ts";
 import { admitInput } from "./pipe-open-turn-admission.service.ts";
 import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
 import {
@@ -12,15 +12,16 @@ import {
   newLedger,
   payOwedOf,
   readOutput,
+  refuseRequest,
   rememberOnSuccess,
   settleControls,
   type TurnUsage,
 } from "./pipe-open-turn-ledger.service.ts";
 import {
+  endingWords,
   type ReplacedBy,
   replacedWords,
-  stoppedAtOnceWords,
-  unstartedWords,
+  type UnstartedEnding,
 } from "./pipe-open-turn-words.policy.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
@@ -41,22 +42,14 @@ interface AttachChildOptions {
   readonly owed?: readonly string[] | undefined;
 }
 
-/** How a seat that could start no program after stopping its own ends: why it stopped it, and what `line` is told. */
-interface UnstartedEnding {
-  readonly model: string;
-  readonly by: Exclude<ReplacedBy, "restart">;
-  /** Lines that answer `line` once what the stopped program left is closed, when it is no request to answer. */
-  readonly answer?: readonly string[] | undefined;
-  /** Whether the replacement took over before it stopped, so the change was made: it is then not said undone. */
-  readonly hasTakenOver?: boolean | undefined;
-}
-
 interface OpenTurnWatch {
   onChildLine(line: string): void;
   onControlLine(line: string, isPassed: boolean): void;
-  onAccepted(line: string, accept: () => void): void;
+  /** Desktop's request `line` went to the program; `answer` says what is done once the program answers it. */
+  onAccepted(line: string, answer: RequestAnswer): void;
   /** A user message went to the running program: its text, or as much of it as has gone, when known. */
   onUserLine(text?: string, isTranslated?: boolean): Uint8Array | undefined;
+  /** Answers Desktop's request `line` with an error saying `reason`, for the running program, which then owes it none. */
   rejectControl(line: string, reason: string): void;
   onHeldUnwritten(line: string, isTerminal: boolean): void;
   isTurnOpen(): boolean;
@@ -75,6 +68,8 @@ interface OpenTurnWatch {
   endUnstarted(line: string, ending: UnstartedEnding): Promise<void>;
   /** Waits for the active child's stdout relay (bounded after exit) and all queued writes to drain to Desktop. */
   drain(): Promise<void>;
+  /** Waits until the running program's output is read, bounded once it has ended. */
+  untilOutputRead(): Promise<void>;
 }
 
 function outputOf(stdout: StdoutRelay, child: PipeChild, drain: DrainTrigger): Promise<void> {
@@ -176,18 +171,24 @@ function payerOfOwed(state: WatchState): (() => void) | undefined {
   return (): void => payOwedOf(state.stdout, ledger);
 }
 
+function untilOutputReadIn(state: WatchState): Promise<void> {
+  state.activeDrain?.trigger(state.drainGraceMs);
+  return state.drained ?? Promise.resolve();
+}
+
 async function endUnstartedIn(state: WatchState, line: string, ending: UnstartedEnding): Promise<void> {
   const asked = seatLineOf(line);
-  if (asked.kind === "request") {
+  if (asked.kind === "request" && ending.hasNoWayBack !== true) {
     state.running.desktopAsked.set(asked.requestId, asked);
   }
-  state.activeDrain?.trigger(state.drainGraceMs);
-  await state.drained;
-  let words = unstartedWords(ending.model, ending.by);
-  if (ending.hasTakenOver === true) {
-    words = stoppedAtOnceWords(ending.model, ending.by);
-  }
+  await untilOutputReadIn(state);
+  const words = endingWords(ending);
+  const isOpen = isLedgerOpen(state.running);
   closeOut(state.stdout, state.running, { frames: state.frames, uuid: state.uuid, words });
+  if (ending.hasNoWayBack === true && !isOpen) {
+    const context = { sessionId: state.stdout.sessionId() ?? "", uuid: state.uuid };
+    state.stdout.insertLine(JSON.stringify(state.frames.errorResultFrame(context, words.turn)));
+  }
   for (const answerLine of ending.answer ?? []) {
     state.stdout.insertLine(answerLine);
   }
@@ -196,8 +197,7 @@ async function endUnstartedIn(state: WatchState, line: string, ending: Unstarted
 }
 
 async function drainOnExit(state: WatchState): Promise<void> {
-  state.activeDrain?.trigger(state.drainGraceMs);
-  await state.drained;
+  await untilOutputReadIn(state);
   for (const ledger of new Set([state.reading, state.running])) {
     payOwedOf(state.stdout, ledger);
     settleControls(state.stdout, ledger, state.frames, "The program exited before it answered this request.");
@@ -262,10 +262,8 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
       return receipt;
     },
     rejectControl: (line: string, reason: string): void => {
-      const asked = seatLineOf(line);
-      if (asked.kind === "request") {
-        stdout.insertLine(JSON.stringify(state.frames.controlError(asked.requestId, reason)));
-      }
+      forgetAsked(state.running.desktopAsked, line);
+      refuseRequest(stdout, state.frames, line, reason);
     },
     onHeldUnwritten: (line: string, isTerminal: boolean): void => settleUnwritten(state, line, isTerminal),
     confirmDrained: (): void => {
@@ -278,7 +276,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(state, waitOptions?.signal),
     clearProgramRequest: (requestId: string): void => clearRequest(state, requestId),
-    onAccepted: (line: string, accept: () => void): void => rememberOnSuccess(state.running, line, accept),
+    onAccepted: (line: string, answer: RequestAnswer): void => rememberOnSuccess(state.running, line, answer),
     onControlLine: (line: string, isPassed: boolean): void => {
       const read = seatLineOf(line);
       if (read.kind === "request" && isPassed) {
@@ -293,8 +291,9 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
     endUnstarted: (line: string, ending: UnstartedEnding): Promise<void> =>
       endUnstartedIn(state, line, ending),
     drain: (): Promise<void> => drainOnExit(state),
+    untilOutputRead: (): Promise<void> => untilOutputReadIn(state),
   };
 }
 
-export type { AttachChildOptions, OpenTurnWatch, UnstartedEnding };
+export type { AttachChildOptions, OpenTurnWatch };
 export { createOpenTurnWatch, DEFAULT_DRAIN_GRACE_MS, USER_LINE_PREFIX };

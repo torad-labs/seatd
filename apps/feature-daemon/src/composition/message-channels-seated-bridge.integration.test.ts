@@ -7,6 +7,7 @@ import {
   buildBridgeScene,
   COLD_START_ADVANCE_MS,
   SEAT_TOKEN,
+  SESSION,
   TOKEN_DIGITS,
 } from "./_message-channel-bridge-scene.ts";
 
@@ -18,6 +19,8 @@ import {
 
 const MESSAGE_ID_KEY = "msg_id";
 const PEER_TOKEN = "b".repeat(TOKEN_DIGITS);
+/** A message the research seat sends to the session the seat's process runs. */
+const HELLO = { sender: "research", text: "research: hello", session: SESSION } as const;
 
 /**
  * What a seated `seatd-pipe --acp` registers: its record, which names the peer socket it serves for other senders
@@ -65,7 +68,7 @@ test("a seated bridge that names its peer socket still gets seatd's message over
       });
 
       const prepared = scene.channels.prepare(
-        { recipient: scene.seat, sender: "research", messageId: "msg-seated-1", text: "research: hello" },
+        { recipient: scene.seat, messageId: "msg-seated-1", ...HELLO },
         0,
       );
       if (prepared.kind !== "ready") {
@@ -128,7 +131,7 @@ test("a message the seated bridge's launcher hands back, its session clearing, i
         connectionLost: launcherGone.signal,
       });
       const prepared = scene.channels.prepare(
-        { recipient: scene.seat, sender: "research", messageId: "msg-clearing-1", text: "research: hello" },
+        { recipient: scene.seat, messageId: "msg-clearing-1", ...HELLO },
         0,
       );
       if (prepared.kind !== "ready") {
@@ -174,10 +177,7 @@ test("a seated bridge whose launcher is not asking is refused for a retry, and i
       });
       scene.clock.advance(COLD_START_ADVANCE_MS);
       expect(
-        scene.channels.prepare(
-          { recipient: scene.seat, sender: "research", messageId: "msg-quiet-1", text: "research: hello" },
-          0,
-        ),
+        scene.channels.prepare({ recipient: scene.seat, messageId: "msg-quiet-1", ...HELLO }, 0),
       ).toEqual({
         kind: "refused",
         reason: "native inbox registration is missing, stale or ambiguous",

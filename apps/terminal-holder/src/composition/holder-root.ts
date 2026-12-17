@@ -6,6 +6,7 @@ import {
 import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
 import type { HeldLease, SocketLease } from "@seatd/host/socket-lease.port";
+import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { createBunTerminalLauncher } from "#adapters/bun-terminal/terminal-launcher.adapter.ts";
 import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
@@ -90,7 +91,7 @@ async function _started(base: Base, config: HolderConfig): Promise<Result<Runnin
     return err(lease.error.detail);
   }
   const token = base.ids.token(TOKEN_BYTES);
-  const written = writeHolderToken({ path: config.tokenPath, token, ids: base.ids });
+  const written = writeHolderToken({ path: config.tokenPath, token, ids: base.ids, logger: base.logger });
   if (!written.ok) {
     await lease.value[Symbol.asyncDispose]();
     return err(`${written.error.path} cannot be written: ${written.error.reason}`);
@@ -111,6 +112,7 @@ async function _started(base: Base, config: HolderConfig): Promise<Result<Runnin
     // What the evidence can prove is what the holder offers, so the list and the answers cannot disagree.
     capabilities: [...(base.evidence?.capabilities ?? []), EXACT_STOP_CAPABILITY, OUTPUT_GAP_CAPABILITY],
     identity: { pid: base.pid, instance: base.ids.uuid(), startedAt: clock.now() },
+    build: ownBuildIdentity(Bun.version),
     replayBytes: config.replayBytes,
   });
   const listener = await createUnixSocketListener({ seal: sealSocketFile }).listen({

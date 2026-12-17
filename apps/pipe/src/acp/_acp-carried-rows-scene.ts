@@ -59,12 +59,21 @@ function listedNow(scene: ReconnectScene): string {
   return JSON.stringify(last?.tasks ?? []);
 }
 
-/** The connection's open call is run by a real shell and left running by `agy` as a task: the task's row. */
+/**
+ * The connection's open call is run by a real shell and left running by `agy` as a task: the task's row. The shell
+ * runs the scene's command unless another is given.
+ */
 async function leftRunning(
   scene: ReconnectScene,
-  how: { readonly witness: LaunchWitness; readonly started: End[]; readonly rows: number },
+  how: {
+    readonly witness: LaunchWitness;
+    readonly started: End[];
+    readonly rows: number;
+    readonly command?: string | undefined;
+  },
 ): Promise<{ readonly shell: Launched; readonly row: string }> {
-  const line = await announcedCommand(how.witness, commandCall(OPEN_CALL, COMMAND, CONVERSATION));
+  const call = commandCall(OPEN_CALL, how.command ?? COMMAND, CONVERSATION);
+  const line = await announcedCommand(how.witness, call);
   const shell = startedUnder(how.witness, how.started, { command: line });
   await waitReady(shell);
   await recorded(how.witness, OPEN_CALL);
@@ -73,10 +82,14 @@ async function leftRunning(
   return { shell, row: taskRowId(scene.emitted, TASK) };
 }
 
-/** The first connection leaves a command running as a task, and its `agy` dies. */
+/**
+ * The first connection leaves a command running as a task, and its `agy` dies. The command is the scene's, or the one
+ * `commandIn` makes for the connection's own folder.
+ */
 async function lostWithCommand(
   scene: ReconnectScene,
   started: End[],
+  how: { commandIn?(witness: LaunchWitness): string } = {},
 ): Promise<{ readonly old: LaunchWitness; readonly shell: Launched; readonly row: string }> {
   await scene.leaveNextPromptOpen();
   scene.say("first");
@@ -85,7 +98,7 @@ async function lostWithCommand(
   if (old === undefined) {
     throw new Error("the first connection has no witness");
   }
-  const left = await leftRunning(scene, { witness: old, started, rows: 1 });
+  const left = await leftRunning(scene, { witness: old, started, rows: 1, command: how.commandIn?.(old) });
   return { old, ...left };
 }
 

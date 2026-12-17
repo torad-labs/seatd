@@ -50,7 +50,7 @@ async function takenOver(cut?: {
     clock: previous.clock,
     logger: previous.logger,
     limits: DEFAULT_HOLDING_LIMITS,
-    isPidAlive: () => true,
+    processes: previous.processes,
   });
   const world = createSeatWorld({ holding });
   const keep = async (name: string): Promise<Kept> => {

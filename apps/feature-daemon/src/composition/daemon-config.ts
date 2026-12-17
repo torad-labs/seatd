@@ -1,5 +1,6 @@
 import type { ServiceManager } from "@seatd/host/host-service.port";
 import type { ProofFinding } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { longestSeatNameIn } from "#adapters/host-files/inbox-folder.adapter.ts";
 import type { LogLevel } from "#adapters/json-logger/json-logger.adapter.ts";
 import { type AttachTokenLimits, DEFAULT_ATTACH_TOKEN_LIMITS } from "#features/access/access.service.ts";
@@ -130,7 +131,7 @@ function trustSettingsOf(overrides: {
   return {
     execPolicy: executionPolicyOf(overrides.env),
     searchPath: envValue(overrides.env, "PATH"),
-    seatPath: envValue(overrides.env, "SEATD_SEAT_PATH"),
+    seatPath: envValue(overrides.env, SEATD_VARIABLE.seatPath.current),
     allowlist: harnesses.allowlist,
     localHarnessBasename: harnesses.localHarnessBasename,
     localHarnessOverride: localHarnessBin,
@@ -326,7 +327,7 @@ export function loadDaemonConfig(options: DaemonConfigOptions): DaemonConfig {
 
   return {
     ...root,
-    isolationConfigPath: env.SEATD_ISOLATION_CONFIG,
+    isolationConfigPath: env[SEATD_VARIABLE.isolationConfig.current],
     roles: rolesOf(env),
     logLevel: logLevelOf(env),
     pid,

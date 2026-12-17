@@ -8,7 +8,7 @@ import { parseWaitTimeout } from "./waits.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
-    readonly waitFor: ChannelVerbShape<WaitForArguments, WaitForResult>;
+    readonly waitFor: ChannelVerbShape<WaitForArguments, WaitForResult, true>;
     readonly signalChannel: ChannelVerbShape<ChannelArguments, SignalChannelResult>;
   }
 }
@@ -112,8 +112,9 @@ export function readSignalChannelResult(result: JsonValue): ParseResult<SignalCh
  * Any principal but an attach grant may wait or signal, and neither names a seat: a seat's own launch command
  * waits for the host to signal it, as `tmux wait-for <channel> && exec ...` does in a pane.
  */
-export const WAIT_FOR_VERB: VerbSpec<WaitForArguments, WaitForResult> = {
-  verbClass: "anyPrincipalSelf",
+export const WAIT_FOR_VERB: VerbSpec<WaitForArguments, WaitForResult, true> = {
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: true,
   targetArgument: undefined,
   capability: WAIT_FOR_CAPABILITY,
   addedCapabilities: [{ capability: WAIT_FOR_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
@@ -122,7 +123,8 @@ export const WAIT_FOR_VERB: VerbSpec<WaitForArguments, WaitForResult> = {
 };
 
 export const SIGNAL_CHANNEL_VERB: VerbSpec<ChannelArguments, SignalChannelResult> = {
-  verbClass: "anyPrincipalSelf",
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: undefined,
   capability: WAIT_FOR_CAPABILITY,
   parseArguments: parseSignalChannel,

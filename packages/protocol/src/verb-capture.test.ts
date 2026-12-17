@@ -16,12 +16,12 @@ describe("bounded scrollback capture protocol", () => {
     }
   });
 
-  test("is offered after every existing capability and uses ordinary seat authorization", () => {
+  test("is offered after every existing capability and names the seat it reads", () => {
     const capabilities = helloCapabilities(VERB_CAPABILITIES);
     expect(capabilities.slice(0, PORT_CAPABILITIES.length)).toEqual([...PORT_CAPABILITIES]);
     expect(capabilities[PORT_CAPABILITIES.length + 1]).toBe(CAPTURE_CAPABILITY);
     expect(buildHelloResult().protocolVersion).toBe(1);
-    expect(verbSpecOf("capture")).toMatchObject({ verbClass: "ordinary", targetArgument: "seat" });
+    expect(verbSpecOf("capture").targetArgument).toBe("seat");
   });
 
   test("ignores future fields while preserving text and truncation", () => {

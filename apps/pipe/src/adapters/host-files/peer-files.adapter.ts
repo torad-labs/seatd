@@ -12,6 +12,7 @@ import {
   hasControlledMode,
   hasErrnoCode,
   lookupPeerKey,
+  type PeerPresence,
   PRIVATE_FILE,
   readPeerOwnerUid,
   reapStalePeerKey,
@@ -129,8 +130,9 @@ function writePeerKey(path: string, token: string): void {
   writeAtomicPeerKey(path, token);
 }
 
-function findPeerKey(sessionsDir: string, suffix: string): string | undefined {
-  return lookupPeerKey(sessionsDir, suffix);
+/** The token of a peer key for `suffix`, reaping only keys whose pid the host says no process has. */
+function findPeerKey(sessionsDir: string, suffix: string, host: PeerPresence): string | undefined {
+  return lookupPeerKey(sessionsDir, suffix, host);
 }
 
 export {

@@ -1,8 +1,11 @@
 import type { AcpAnswer, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
+import { holdDrain } from "./acp-action-drain.service.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
 import { initializedResponse } from "./acp-control-frames.policy.ts";
+import { brokenLineReplyOf, unservedReplyOf } from "./acp-desktop-commands.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { settleElicitationResponse } from "./acp-elicitation.service.ts";
-import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
+import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import {
   parseInitializeMcpRequest,
@@ -19,13 +22,15 @@ import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { isQueued, isServedOn, type QueuedRequest, requestNameOf } from "./acp-request-decisions.policy.ts";
 import { settleMcpResponse } from "./acp-session-bridge.service.ts";
-import { handleDesktopCommand } from "./acp-session-commands.service.ts";
+import { renameSession } from "./acp-session-commands.service.ts";
 import { configureSession } from "./acp-session-configuration.service.ts";
 import { writeContextUsage } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
+import { type Asked, serveAtOnce } from "./acp-session-immediate.service.ts";
 import { slashCommandsOf } from "./acp-session-live.service.ts";
-import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
+import { type AcpSessionState, storeManifests, trackImmediate } from "./acp-session-mcp.service.ts";
 import { settleToolPermission } from "./acp-session-settle.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
@@ -121,35 +126,140 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
     settleToolPermission(state, permission, response);
   }
   if (state.live !== undefined && state.pendingPermissions.size === 0) {
-    state.deps.writeLine(
-      sessionStateChangedFrame({ sessionId: state.live.sessionId, uuid: () => state.deps.uuid() }, "running"),
-    );
+    tellSessionState(state);
     steerQueuedUser(state);
     state.wakeup?.onTurnReadyToEnd();
   }
 }
 
+type FromQueue = (state: AcpSessionState, asked: Asked) => Promise<void>;
+
+/** How each request the table serves from the queue is served, there or at once when its route allows. */
+const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
+  namingEvery<QueuedRequest, FromQueue>()([
+    [
+      "initialize",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        handleInitializeControl(state, requestId, request),
+    ],
+    [
+      "rename_session",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        renameSession(state, requestId, request),
+    ],
+    [
+      "get_context_usage",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        writeContextUsage(state, requestId, request),
+    ],
+    [
+      "mcp_status",
+      (state: AcpSessionState, { requestId }: Asked): Promise<void> => writeMcpStatus(state, requestId),
+    ],
+    [
+      "set_model",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        configureSession(state, requestId, request),
+    ],
+    [
+      "apply_flag_settings",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        configureSession(state, requestId, request),
+    ],
+    [
+      "get_settings",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        configureSession(state, requestId, request),
+    ],
+    [
+      "mcp_set_servers",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        handleSetMcpServersControl(state, requestId, request),
+    ],
+    [
+      "mcp_reconnect",
+      (state: AcpSessionState, { requestId, request }: Asked): Promise<void> =>
+        handleMcpReconnectControl(state, requestId, request),
+    ],
+  ]),
+);
+
+/**
+ * Whether a request served from the queue is served at once instead: one `agy` applies from its next model call while
+ * it is open, mid-turn included, and a read of the session once `initialize` was answered.
+ */
+function canServeNow(state: AcpSessionState, name: QueuedRequest): boolean {
+  if (isServedOn(name, "with-agy")) {
+    return state.live !== undefined;
+  }
+  if (isServedOn(name, "once-initialized")) {
+    return state.live !== undefined || state.hasEmittedSystemInit || state.unusableReason !== undefined;
+  }
+  return false;
+}
+
+function holdForDrain(state: AcpSessionState, asked: Asked, sealInbox: () => void): void {
+  holdDrain(state, asked.requestId, asked.request, {
+    canInterrupt: () =>
+      state.isTurnRunning &&
+      state.queuedActions.length === 0 &&
+      state.steer.unshown.length === 0 &&
+      state.steer.activePrompt?.previous === undefined,
+    sealInbox,
+  });
+  state.kickActions();
+}
+
+/**
+ * A Desktop `control_request`, as the decision table says (`acp-request-decisions.policy.ts`): refused or answered
+ * done at once when the table does not serve it, served at once, held for the launcher's drain, or served from the
+ * queue in its turn. A line naming no request Desktop sends is broken input, refused at once and never queued.
+ */
+function dispatchControlRequest(state: AcpSessionState, line: JsonRecord, sealInbox: () => void): void {
+  const requestId = stringField(line, "request_id");
+  const request = recordField(line, "request");
+  if (requestId === undefined || request === undefined) {
+    return;
+  }
+  const name = requestNameOf(request);
+  if (name === undefined) {
+    state.deps.writeLine(brokenLineReplyOf(requestId, stringField(request, "subtype")));
+    return;
+  }
+  const asked: Asked = { requestId, request };
+  if (isServedOn(name, "at-once")) {
+    serveAtOnce(state, name, asked);
+  } else if (isServedOn(name, "drain")) {
+    holdForDrain(state, asked, sealInbox);
+  } else if (isQueued(name)) {
+    serveQueued(state, name, asked);
+  } else {
+    state.deps.writeLine(unservedReplyOf(requestId, name));
+  }
+}
+
+/** Serves a request the table serves from the queue: at once when its route allows, else in its turn. */
+function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
+  if (canServeNow(state, name)) {
+    trackImmediate(state, FROM_QUEUE(name)(state, asked), { requestId: asked.requestId });
+    return;
+  }
+  state.queuedActions.push({ kind: "control", requestId: asked.requestId, request: asked.request });
+  state.kickActions();
+}
+
+/** Serves a request the queue reached; only requests the table serves from the queue are queued by name. */
 async function handleQueuedControl(
   state: AcpSessionState,
   requestId: string,
   request: JsonRecord,
 ): Promise<void> {
-  const subtype = stringField(request, "subtype");
-  if (subtype === "initialize") {
-    await handleInitializeControl(state, requestId, request);
-  } else if (subtype === "get_settings" || subtype === "set_model" || subtype === "apply_flag_settings") {
-    await configureSession(state, requestId, request);
-  } else if (subtype === "mcp_set_servers" || subtype === "set_mcp_servers") {
-    await handleSetMcpServersControl(state, requestId, request);
-  } else if (subtype === "mcp_reconnect") {
-    await handleMcpReconnectControl(state, requestId, request);
-  } else if (subtype === "mcp_status") {
-    await writeMcpStatus(state, requestId);
-  } else if (subtype === "get_context_usage") {
-    await writeContextUsage(state, requestId, request);
-  } else {
-    await handleDesktopCommand(state, requestId, request);
+  const name = requestNameOf(request);
+  if (name === undefined || !isQueued(name)) {
+    state.deps.writeLine(brokenLineReplyOf(requestId, stringField(request, "subtype")));
+    return;
   }
+  await FROM_QUEUE(name)(state, { requestId, request });
 }
 
-export { handleControlResponse, handleQueuedControl };
+export { dispatchControlRequest, handleControlResponse, handleQueuedControl };

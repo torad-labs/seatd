@@ -6,27 +6,24 @@ import {
   REQUIRED_INIT_CAPABILITIES,
   type RunnerTierSets,
 } from "../acp/_acp-conformance-tiers.ts";
-import {
-  controlLine,
-  createFakeAgy,
-  createLineStream,
-  type FakeAgy,
-  findControlReply,
-} from "../acp/_acp-fake.ts";
+import { controlLine, createLineStream, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
-import { NOTHING_TO_DO } from "../acp/acp-desktop-commands.policy.ts";
+import { DESKTOP_REQUEST_NAMES } from "../acp/acp-desktop-request-names.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { parseProtocolContract } from "../pipe/pipe-protocol-corpus.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
+import { CODEX_DECISION_ROWS } from "./codex-request-decisions.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
  * Desktop <-> CLI protocol conformance suite for `seatd-pipe --codex`:
  * - partitions all 62 mapped app->CLI `control_request` subtypes into explicit capability tiers
- *   (`supported`, `rewind_files` partial, `noop`, `unsupported_request` including `stop_task`),
+ *   (`supported`, `rewind_files` partial, `noop`, `unsupported_request` including `stop_task`), and a name Desktop
+ *   never sends into `broken_line`,
  *   verifying both response shapes and mutated session state on a follow-up turn;
  * - verifies pre-init control ordering and mid-turn `set_model` usage attribution (`result.modelUsage`).
  */
@@ -66,12 +63,18 @@ const CODEX_TIERS: RunnerTierSets = {
     "submit_feedback",
     "submit_survey_feedback",
     "message_rated",
+    "host_sleep_notice",
   ]),
+  known: new Set(DESKTOP_REQUEST_NAMES),
 };
+
+const NOTHING_TO_DO_ON_CODEX: readonly string[] = CODEX_DECISION_ROWS.filter(
+  ([, decision]) => decision.kind === "nothing-to-do",
+).map(([name]) => name);
 
 function createConformanceCodex(turnGate?: Promise<void>): FakeAgy {
   let turnCount = 0;
-  return createFakeAgy(async (method, _params, self): Promise<AcpAnswer> => {
+  return createFakeCodex(async (method, _params, self): Promise<AcpAnswer> => {
     if (method === "initialize") {
       return { kind: "result", result: { userAgent: "codex/0.170.0" } };
     }
@@ -231,9 +234,9 @@ async function runCodexTierSweep(subtypes: readonly string[]): Promise<{
 test("Codex classifies all 62 contract subtypes into exact support tiers with verified state updates", async () => {
   const contract = parseProtocolContract(await Bun.file(CONTRACT_PATH).json());
   expect(contract.appToCliControlRequests).toHaveLength(EXPECTED_APP_SUBTYPES);
-  expect([...NOTHING_TO_DO, "set_message_waiting"].sort()).toEqual([...CODEX_TIERS.noop].sort());
+  expect([...NOTHING_TO_DO_ON_CODEX].sort()).toEqual([...CODEX_TIERS.noop].sort());
   const knownSubtypes = [...CODEX_TIERS.supported, "rewind_files", ...CODEX_TIERS.noop];
-  expect(knownSubtypes.every((name) => contract.appToCliControlRequests.includes(name))).toBe(true);
+  expect(knownSubtypes.every((name) => CODEX_TIERS.known?.has(name) === true)).toBe(true);
 
   const sweep = await runCodexTierSweep(contract.appToCliControlRequests);
   expect(

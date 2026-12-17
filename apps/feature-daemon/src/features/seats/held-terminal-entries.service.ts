@@ -1,13 +1,14 @@
-import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { TimerId } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { InputRefusal } from "#kernel/input-refusal.ts";
-import type { Logger } from "#kernel/logger.port.ts";
 import { err } from "#kernel/result.ts";
+import type { HeldTerminalsDeps } from "./held-terminals.port.ts";
+import type { HolderProcess, HolderReading } from "./holder-process.types.ts";
 import type { SeatExit, SeatSignal } from "./seat.types.ts";
 import type { HoldingListener } from "./seat-holding.port.ts";
 import type { WriteOutcome } from "./seat-input.types.ts";
 import type { SeatProcess, WriteOrigin } from "./seat-launcher.port.ts";
-import type { HolderConnection, TerminalHolder } from "./terminal-holder.port.ts";
+import type { HolderConnection } from "./terminal-holder.port.ts";
 
 /*
  * The terminals this daemon drives in the terminal holder, one entry each (20-terminal-holder.md section 6):
@@ -26,15 +27,16 @@ interface Outage {
   readonly since: number;
   readonly loggedWrites: Set<number>;
   hasEndedSeats: boolean;
-  hasLoggedStillAlive: boolean;
+  /** What the host has said of the holder's process during this outage, each logged once. */
+  readonly loggedReadings: Set<HolderReading>;
 }
 
 interface HoldingState {
   link: Link | undefined;
   connection: HolderConnection | undefined;
   instance: string | undefined;
-  /** The connected holder process's OS PID, used to prove death before ending seats past the reconnect window. */
-  pid: number | undefined;
+  /** The connected holder's process, as this daemon named it when the holder answered. */
+  holderProcess: HolderProcess | undefined;
   readonly entries: Map<number, Entry>;
   readonly byProcess: Map<SeatProcess, Entry>;
   /** Terminals this daemon let go while the connection was down, released once it is back. */
@@ -172,6 +174,8 @@ export interface Entry {
   readonly pendingSignals: SeatSignal[];
   readonly exit: PromiseWithResolvers<SeatExit>;
   hasExited: boolean;
+  /** Who hears that this terminal's exit stopped being reportable: the holder stopped answering. */
+  readonly unreportable: Set<() => void>;
 }
 
 /**
@@ -239,6 +243,7 @@ export function createEntry(
     pendingSignals: [],
     exit,
     hasExited: false,
+    unreportable: new Set(),
     process: {
       holderInstance: holding.state.instance,
       holderTerminalId: terminal.id,
@@ -254,6 +259,13 @@ export function createEntry(
         return holding.state.connection?.stopExact?.(entry.id) ?? Promise.resolve(false);
       },
       signal: (signal: SeatSignal): void => signalOrQueue(holding, entry, signal),
+      isReportable: (): boolean => holding.state.connection !== undefined && !holding.state.isDetached,
+      onUnreportable: (listener: () => void): (() => void) => {
+        entry.unreportable.add(listener);
+        return (): void => {
+          entry.unreportable.delete(listener);
+        };
+      },
       onOutputGap: (listener: () => void): void => {
         entry.gapListener = listener;
         if (entry.offset === undefined) {
@@ -298,23 +310,4 @@ export function clearRetry(holding: Holding): void {
     holding.deps.clock.clearTimer(retry);
     holding.state.retry = undefined;
   }
-}
-
-/** How long a lost connection is retried before every seat ends, and how often it is tried meanwhile and after. */
-export interface HoldingLimits {
-  readonly reconnectWindowMs: number;
-  readonly retryMs: number;
-  readonly backgroundRetryMs: number;
-}
-
-export interface HeldTerminalsDeps {
-  readonly holder: TerminalHolder;
-  readonly clock: Clock;
-  readonly logger: Logger;
-  readonly limits: HoldingLimits;
-  /**
-   * Whether the holder's OS process still exists. Past the reconnect window seats end only once this says it does
-   * not, so every holding must be given it.
-   */
-  isPidAlive(pid: number): boolean;
 }

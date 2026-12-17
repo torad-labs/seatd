@@ -27,6 +27,10 @@ interface ProcessState {
   refusal: InputRefusal | undefined;
   /** Who hears that output was dropped before it reached the seat, as a holder's flood isolation reports it. */
   gapListener: (() => void) | undefined;
+  /** Whether its exit is no longer reported as it happens, as when the holder that holds it stops answering. */
+  isUnreportable: boolean;
+  /** Who hears that its exit stopped being reportable. */
+  readonly unreportable: Set<() => void>;
   resolveExit(exit: SeatExit): void;
 }
 
@@ -50,6 +54,9 @@ function writeBytes(state: ProcessState, bytes: Uint8Array, origin: WriteOrigin)
 }
 
 function signalProcess(state: ProcessState, signal: SeatSignal): void {
+  if (state.isUnreportable) {
+    return;
+  }
   state.signals.push(signal);
   if (signal === KILLING_SIGNAL) {
     endProcess(state, { code: undefined, signal });
@@ -69,6 +76,27 @@ function emitChunk(state: ProcessState, chunk: Uint8Array): void {
   }
 }
 
+/** Whether its exit is reported as it happens, who hears that it stopped being, and the test's hand that stops it. */
+function reportsOf(
+  state: ProcessState,
+): Pick<MemoryProcess, "isReportable" | "onUnreportable" | "loseReports"> {
+  return {
+    isReportable: (): boolean => !state.isUnreportable,
+    onUnreportable: (listener: () => void): (() => void) => {
+      state.unreportable.add(listener);
+      return (): void => {
+        state.unreportable.delete(listener);
+      };
+    },
+    loseReports: (): void => {
+      state.isUnreportable = true;
+      for (const listener of [...state.unreportable]) {
+        listener();
+      }
+    },
+  };
+}
+
 /** Where the process reports output dropped before the seat read it, and the test's hand that drops it. */
 function outputGapsOf(state: ProcessState): Pick<MemoryProcess, "onOutputGap" | "dropOutput"> {
   return {
@@ -81,8 +109,8 @@ function outputGapsOf(state: ProcessState): Pick<MemoryProcess, "onOutputGap" | 
   };
 }
 
-function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
-  const state: ProcessState = {
+function startingState(spec: ProcessSpec): ProcessState {
+  return {
     written: [],
     replies: [],
     signals: [],
@@ -92,8 +120,14 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
     isDisposed: false,
     refusal: undefined,
     gapListener: undefined,
+    isUnreportable: false,
+    unreportable: new Set(),
     resolveExit: () => undefined,
   };
+}
+
+function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
+  const state = startingState(spec);
   const exited = new Promise<SeatExit>((resolve) => {
     state.resolveExit = resolve;
   });
@@ -124,7 +158,7 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
       state.size = next;
     },
     stopExact: (): Promise<boolean> => {
-      if (state.hasExited) {
+      if (state.hasExited || state.isUnreportable) {
         return Promise.resolve(false);
       }
       signalProcess(state, "SIGKILL");
@@ -137,6 +171,7 @@ function createMemoryProcess(spec: ProcessSpec, pid: number): MemoryProcess {
       listenTo(state, next);
     },
     ...outputGapsOf(state),
+    ...reportsOf(state),
     emit: (chunk: Uint8Array): void => {
       emitChunk(state, chunk);
     },
@@ -168,6 +203,11 @@ export interface MemoryProcess extends SeatProcess {
   dropOutput(): void;
   /** The process ends. Only the first exit counts. */
   exit(exit: SeatExit): void;
+  /**
+   * Its exit is no longer reported as it happens, nor any signal delivered, as when the holder that holds it stops
+   * answering: whoever listens hears it at once.
+   */
+  loseReports(): void;
 }
 
 /** A spawn whose answer waits, as a terminal held across a socket answers in a later turn. */

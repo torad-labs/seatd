@@ -20,7 +20,7 @@ import { parseWaitTimeout } from "./waits.ts";
 
 declare module "./verb-set.types.ts" {
   interface VerbShapes {
-    readonly waitCapacity: CapacityVerbShape<CapacityWaitArguments, CapacityWaitResult>;
+    readonly waitCapacity: CapacityVerbShape<CapacityWaitArguments, CapacityWaitResult, true>;
   }
 }
 
@@ -127,8 +127,9 @@ export interface CapacityWaitResult {
 }
 
 /** Whoever may spawn may wait for a slot: any principal but an attach one. It names no seat. */
-export const CAPACITY_WAIT_VERB: VerbSpec<CapacityWaitArguments, CapacityWaitResult> = {
-  verbClass: "reserved",
+export const CAPACITY_WAIT_VERB: VerbSpec<CapacityWaitArguments, CapacityWaitResult, true> = {
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: true,
   targetArgument: undefined,
   capability: CAPACITY_WAIT_CAPABILITY,
   addedCapabilities: [{ capability: CAPACITY_WAIT_CAPABILITY, place: CAPACITY_WAIT_PLACE, optIn: undefined }],

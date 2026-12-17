@@ -253,7 +253,7 @@ export function createStatusTranscriptBridge(transcripts: TranscriptReads): Stat
  */
 export function createSeatProcessReader(deps: {
   readonly seats: Pick<SeatService, "summary">;
-  readonly episodes: EpisodeRepository;
+  readonly episodes: Pick<EpisodeRepository, "openOf">;
   /** How the kernel dates a seat's leader; without it a process is dated by its episode. */
   readonly leaderStart?: LeaderStart | undefined;
 }): (seat: SeatName) => SeatProcess | undefined {
@@ -265,7 +265,8 @@ export function createSeatProcessReader(deps: {
     if (row === undefined || row.hasExited || pid === undefined) {
       return undefined;
     }
-    // Only this seat's open episodes: the seat table asks this of every seat on every lookup.
+    // Only this seat's open episodes: the seat table asks this of every seat, from one read of the store
+    // (seat-table-reads.ts).
     const opened = episodes
       .openOf(seat)
       .filter((open) => open.pid === pid)
@@ -276,6 +277,7 @@ export function createSeatProcessReader(deps: {
     return dated(seat, {
       pid,
       startedAtMs: opened.startedAt,
+      leaderStart: row.leaderStart,
       scope: opened.scope,
       episode: String(opened.id),
     });

@@ -11,7 +11,6 @@ import {
   watchInboxResult,
 } from "./acp-inbox-cancel.service.ts";
 import {
-  markWaitingEnqueued,
   observeQueuedPeerDrop,
   waitForCancellingPrompt,
   yieldToWaitingNow,
@@ -20,9 +19,9 @@ import { stringField } from "./acp-json.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
-import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { beginPromptTurn } from "./acp-session-turn-begin.service.ts";
 import {
   canReviveEndedPrompt,
   cleanupAbortedTurn,
@@ -31,8 +30,9 @@ import {
   reportUnavailableTurn,
   reviveAndResendPrompt,
   savedPromptContextOf,
-  writeTurnSessionState,
+  stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
+import { forgetStop, isAnsweredAsStopped, sendNowBarrierOf } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import {
   presentUserEntry,
@@ -41,47 +41,23 @@ import {
   submitPeerPrompt,
   waitForRosterSettle,
 } from "./acp-turn-prompt.service.ts";
-import { beginSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts";
+import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /* User turn execution, including intake verdict and independent Desktop turn end. */
 
-function beginPromptTurn(
-  state: AcpSessionState,
-  live: LiveSession,
-  prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
-): void {
-  state.isTurnRunning = true;
-  state.hasTurnDrawnOutput = false;
-  writeTurnSessionState(state, live, "running");
-  live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
-  if (compactsBeforeAnswering(state)) {
-    live.drawer.showCompacting();
-  }
-  beginSteerableTurn(state, prompt.answered, prompt.uuid);
-  markWaitingEnqueued(state, live);
-  steerQueuedUser(state, { isFreshOnly: true });
-  // Save the prompt's place now; output appended after this cursor can still appear in a later delta.
-  void state.deps.sessionMap
-    ?.write(live.sessionId, {
-      agySessionId: live.acpSessionId,
-      lastSyncedUuid: live.drawer.parentUuid,
-    })
-    .catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`);
-    });
-}
-
 async function resolveLiveAfterCancel(
   state: AcpSessionState,
   options: { readonly entry: QueuedUserAction; readonly pending: InboxPrompt | undefined },
 ): Promise<LiveSession | undefined> {
+  const { entry, pending } = options;
   await waitForCancellingPrompt(state);
   if (
     state.isClosed ||
-    !stillAdmitted(state, options.pending) ||
-    yieldToWaitingNow(state, options.entry, options.pending)
+    !stillAdmitted(state, pending) ||
+    isAnsweredAsStopped(state, entry) ||
+    yieldToWaitingNow(state, entry, pending)
   ) {
     return undefined;
   }
@@ -89,27 +65,29 @@ async function resolveLiveAfterCancel(
     return state.live;
   }
   const revived = await state.ensureLive(state.lastParsedMcp);
-  if (state.isClosed || !stillAdmitted(state, options.pending)) {
+  if (state.isClosed || !stillAdmitted(state, pending) || isAnsweredAsStopped(state, entry)) {
     return undefined;
   }
   if (revived === undefined) {
-    await reportUnavailableTurn(state, options.entry, { pending: options.pending });
+    await reportUnavailableTurn(state, entry, { pending });
     return undefined;
   }
   return revived;
+}
+
+/** A turn's prompt, and whether it is given again to an `agy` opened in place of a lost one. */
+type TurnPrompt = Parameters<typeof beginPromptTurn>[2];
+
+interface SentTurnPrompt {
+  readonly answered: Promise<AcpAnswer>;
+  readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
 }
 
 async function dispatchTurnPrompt(
   state: AcpSessionState,
   live: LiveSession,
   options: { readonly entry: QueuedUserAction; readonly pending: InboxPrompt | undefined },
-): Promise<
-  | {
-      readonly answered: Promise<AcpAnswer>;
-      readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
-    }
-  | undefined
-> {
+): Promise<SentTurnPrompt | undefined> {
   const { entry, pending } = options;
   // In line with the session's MCP server changes: a brief built while one is applied would name half of it.
   await enqueueMcpMutation(state, () => prepareTurnDelivery(state, live));
@@ -119,7 +97,7 @@ async function dispatchTurnPrompt(
     if (sent === undefined) {
       return undefined;
     }
-    beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid });
+    beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid, isResent: false });
     return { answered: sent.answer, inboxAnswered: undefined };
   }
   if (pending === undefined) {
@@ -131,7 +109,7 @@ async function dispatchTurnPrompt(
     });
   }
   await waitForRosterSettle(state, live, entry);
-  if (state.isClosed || !stillAdmitted(state, pending)) {
+  if (state.isClosed || !stillAdmitted(state, pending) || isAnsweredAsStopped(state, entry)) {
     return undefined;
   }
   // What `agy` began on its own while the message waited ends here: from now on `agy` works on the person's turn.
@@ -143,7 +121,7 @@ async function dispatchTurnPrompt(
     watchInboxResult(state, pending, { live, answered: inboxAnswered.promise });
   }
   // Begin the turn synchronously after sendUserPrompt so updates emitted in the same microtask land in-turn.
-  beginPromptTurn(state, live, { answered, uuid: entry.uuid });
+  beginPromptTurn(state, live, { answered, uuid: entry.uuid, isResent: false });
   return { answered, inboxAnswered };
 }
 
@@ -184,15 +162,15 @@ async function executePromptTurn(
         entry,
         pending,
         saved,
-        beginTurn: (
-          revived: LiveSession,
-          prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
-        ): void => beginPromptTurn(state, revived, prompt),
+        answered,
+        beginTurn: (revived: LiveSession, prompt: TurnPrompt): void =>
+          beginPromptTurn(state, revived, prompt),
       });
       if (retried !== undefined) {
         ({ live: currentLive, answered, answer } = retried);
       }
     }
+    answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
     if (inboxAnswered !== undefined) {
       forwardInboxSettlement(state, inboxAnswered, answered);
       inboxAnswered = undefined;
@@ -215,18 +193,19 @@ async function executePromptTurn(
   }
 }
 
-async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Promise<void> {
-  if (entry.peerDelivery?.isDropped() === true) {
+async function takeUserTurn(state: AcpSessionState, entry: QueuedUserAction): Promise<void> {
+  if (entry.peerDelivery?.isDropped() === true || isAnsweredAsStopped(state, entry)) {
     return;
   }
   const pending = watchInboxPrompt(state, entry);
+  const isCancelled = (): boolean => !stillAdmitted(state, pending) || isAnsweredAsStopped(state, entry);
   const verdict = await admittedVerdictOf(state, entry);
-  if (entry.peerDelivery?.isDropped() === true || !stillAdmitted(state, pending)) {
+  if (entry.peerDelivery?.isDropped() === true || isCancelled()) {
     return;
   }
   // A mode change may have replaced the connection while the prompt waited.
   const live = await state.ensureLive(state.lastParsedMcp);
-  if (state.isClosed || !stillAdmitted(state, pending)) {
+  if (state.isClosed || isCancelled()) {
     return;
   }
   if (live === undefined) {
@@ -242,16 +221,29 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
   await executePromptTurn(state, live, entry, pending);
 }
 
-function enqueuePriorityNow(state: AcpSessionState, entry: QueuedUserAction, isBusy: boolean): void {
-  // A Send Now can jump other messages, never the mode change it waits for.
-  const barrier = state.queuedActions.findLastIndex(
-    (action) => action.kind === "control" && action.beginMode !== undefined,
-  );
+/** The action runner's turn for `entry`. A failure is the runner's to answer (`recoverFailedAction`), mark and all. */
+async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Promise<void> {
+  await takeUserTurn(state, entry);
+  forgetStop(state, entry);
+}
+
+/**
+ * Queues `entry` as a message sent at priority "now" at `sentAt` in the queue (its end for a line just sent, its
+ * place for one Send now moves): ahead of the messages waiting before it, never past a barrier among them
+ * (`sendNowBarrierOf`), and never behind anything queued after it.
+ */
+function enqueuePriorityNow(
+  state: AcpSessionState,
+  entry: QueuedUserAction,
+  options: { readonly isBusy: boolean; readonly sentAt?: number },
+): void {
+  const { isBusy, sentAt = state.queuedActions.length } = options;
+  const barrier = sendNowBarrierOf(state, sentAt);
   let at = barrier + 1;
   if (!isBusy && barrier < 0) {
     at = state.queuedActions.findIndex((action) => action.kind === "user");
-    if (at < 0) {
-      at = state.queuedActions.length;
+    if (at < 0 || at > sentAt) {
+      at = sentAt;
     }
   }
   state.queuedActions.splice(at, 0, entry);
@@ -265,11 +257,11 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   const origin = queuedOriginOf(parsed);
   const isBusy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
   if (!isHeldByHooks(state.hookState, parsed)) {
-    closeOpenCardsForHuman(state, parsed, isBusy);
+    closeOpenCardsForHuman(state, parsed);
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
-    enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, isBusy);
+    enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, { isBusy });
     state.kickActions();
     return;
   }
@@ -296,4 +288,4 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   state.kickActions();
 }
 
-export { enqueueUserLine, runUserTurn };
+export { enqueuePriorityNow, enqueueUserLine, runUserTurn };

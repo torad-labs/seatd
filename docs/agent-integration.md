@@ -287,6 +287,21 @@ The reply:
 {"ok":true,"result":{"authenticated":true,"protocolVersion":1,"capabilities":["attach-event-diverged","attach-stream","viewport-attach","write-enc","..."],"writeEnc":["latin1","base64"]}}
 ```
 
+**Which build answers.** The hello names no build, so every existing client reads the same four fields it always
+has. A daemon that lists `builds` answers the verb `builds` (no arguments) with its own build and its terminal
+holder's:
+
+```json
+{"ok":true,"result":{"daemon":{"kind":"built","version":"0.2.0","commit":"a054e54571989009bc321090412d06fc4fc51b22","dirty":false,"bun":"1.4.5","id":"3f9c2a1b04de"},"holder":null}}
+```
+
+A build names its release version, the whole commit it was compiled from (`null` without git; programs show its first
+seven characters), whether the tree had changes
+beyond that commit, the Bun it runs on, and an id every program of that one build shares; a daemon run from source
+answers `{"kind":"source","bun":"…"}`. `holder` is `null` for a holder older than build identities and absent while the
+daemon has no holder. `seatd version` and `seatd doctor` ask it, since an install replaces files, not the programs
+already running.
+
 ### Requests, replies and events
 
 ```json
@@ -342,7 +357,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 |---|---|
 | Launch & lifecycle | `spawn`, `respawn`, `declare`, `undeclare`, `start`, `stop`, `resume`, `restart`, `recover`, `kill`, `quiesce`, `bypassOnFirstLaunch` |
 | Terminal & streams | `write`, `submit`, `submitDraft`, `readScreen`, `readStyledScreen`, `resize`, `signal`, `attach`, `subscribe`, `capture`, `watch`, `watchResize`, `logOutput` |
-| Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck` |
+| Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck`, `builds` |
 | Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
@@ -699,6 +714,11 @@ seatd --json inbox pending worker-1
 seatd inbox now worker-1 review-1      # request promotion ahead of the running turn
 seatd inbox stop worker-1              # interrupt the running turn (the seat keeps running)
 ```
+
+On a pipe seat on an `agy` model with no turn running, `inbox stop` also reaches each message the person sent that the
+translator holds and has not given `agy` yet: it gets one result saying it was stopped and does not run. Inbox and peer
+messages still run, and so do messages the launcher holds while a model switch is in progress, which only
+Desktop's Stop reaches.
 
 The inbox socket speaks **one JSON object per line** (LF-terminated; not protocol-1 framing). The entire request,
 including metadata, must fit in 65,536 UTF-8 bytes excluding the LF:

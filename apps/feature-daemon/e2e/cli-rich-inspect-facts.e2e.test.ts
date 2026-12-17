@@ -20,9 +20,13 @@ const FIRST_NON_ASCII = 0x80;
 const ROW = /^(?<lead>│ | {2})(?<label>[a-z][a-z ]*?) {2,}(?=\S)/u;
 const SEAT_INFO_ROWS = ["state", "pid", "foreground", "viewers", "kept on exit", "output log"];
 const LAUNCH_ROWS = ["runs", "in", "started by", "started"];
-const NEXT_STEP = /^ +→ start the daemon/u;
+/**
+ * The socket's next step: the start command where the service is installed, or that it is not, which is what a test's
+ * private HOME holds on a Mac and depends on the host's user manager on Linux.
+ */
+const NEXT_STEP = /^ +→ (?:start the daemon|the seatd service is not installed)/u;
 /** The test daemon runs with SEATD_TERMINAL_HOLDER=off, so the holder check warns and the rest pass. */
-const PASSED_VERDICT = /^✓ all 7 checks passed, 1 with a warning$/u;
+const PASSED_VERDICT = /^✓ all 8 checks passed, 1 with a warning$/u;
 const RUNG = /^ {2}(?<mark>[●○▶]) (?<step>[a-z]+)/u;
 const AGO = /\d+[smhd] ago/u;
 const LADDER = ["queued", "actuating", "actuated", "confirmed"];
@@ -100,7 +104,7 @@ describe("doctor is a checklist with a verdict", () => {
     const run = await world.pipe(["doctor"]);
     expect(run.code).toBe(EXIT.ok);
     const lines = linesOf(run.out);
-    for (const check of ["socket", "token", "hello", "capabilities", "profiles"]) {
+    for (const check of ["socket", "token", "hello", "capabilities", "profiles", "build"]) {
       expect(lines.find((line) => line.includes(check))).toStartWith("✓ ");
     }
     expect(lines.at(-1)).toMatch(PASSED_VERDICT);
@@ -118,7 +122,7 @@ describe("doctor is a checklist with a verdict", () => {
     });
     expect(lines[crossed[0] ?? 0]).toStartWith("✗ socket");
     expect(lines[(crossed[0] ?? 0) + 1]).toMatch(NEXT_STEP);
-    expect(lines.at(-1)).toBe(`✗ ${crossed.length - 1} of 7 checks failed`);
+    expect(lines.at(-1)).toBe(`✗ ${crossed.length - 1} of 8 checks failed`);
     expect(lines.filter((line) => line.includes("checks failed"))).toHaveLength(1);
   });
 });

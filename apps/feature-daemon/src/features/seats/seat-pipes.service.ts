@@ -1,5 +1,6 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
@@ -33,7 +34,8 @@ const PIPE_LIVENESS_POLL_MS = 2000;
 const PIPE_SCOPE_GRACE_MS = 30_000;
 
 interface PipeLaunchesDeps extends PipeProfileLookups {
-  startedAtOf(seat: SeatName): number | undefined;
+  /** The episode the seat's process began in, which its registrations again continue; undefined before one opens. */
+  sessionOf(seat: SeatName): EpisodeId | undefined;
   readonly clock: Clock;
   readonly logger: Logger;
   readonly membership: ContainmentMembership;
@@ -52,7 +54,7 @@ interface PipeLaunches {
    * Answers a registration again of a process `holds` names with its plan. A new pid, as after a switch while the
    * caller had no connection, is the program's once found in the seat's scope; refused otherwise, keeping the pid.
    */
-  again(adoption: PipeAdoption): Promise<Result<PipePlan, string>>;
+  again(registration: PipeRegistration): Promise<Result<PipePlan, string>>;
   report(seat: SeatName, sent: PipeReport): Result<void, string>;
   readonly inputs: PipeInputs;
 }
@@ -84,13 +86,18 @@ interface Pipes {
   readonly waiting: Map<SeatName, Waiting>;
   readonly running: Map<SeatName, Running>;
   onEnded?(seat: SeatName, token: string): void;
+  isLauncherPresent?(seat: SeatName): boolean;
 }
 
 /** Holds the leader as the seat's process, and registers it under its seat and token so the reports reach it. */
 function run(pipes: Pipes, leader: PipeLeader & { readonly plan: PipePlan }): SeatProcess {
   const key = {};
   const { token } = leader.plan;
-  const timing = { livenessPollMs: PIPE_LIVENESS_POLL_MS, scopeGraceMs: PIPE_SCOPE_GRACE_MS };
+  const timing = {
+    livenessPollMs: PIPE_LIVENESS_POLL_MS,
+    scopeGraceMs: PIPE_SCOPE_GRACE_MS,
+    isLauncherPresent: (seat: SeatName): boolean => pipes.isLauncherPresent?.(seat) === true,
+  };
   const started = startPipeProcess({ ...pipes.deps, ...timing }, leader, {
     onDisposed: (): void => {
       if (pipes.running.get(leader.seat)?.key === key) {
@@ -231,14 +238,15 @@ function heldFor(pipes: Pipes, adoption: PipeAdoption): Running | undefined {
   return running;
 }
 
-async function again(pipes: Pipes, adoption: PipeAdoption): Promise<Result<PipePlan, string>> {
-  const { seat, token, pid } = adoption;
+async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<PipePlan, string>> {
+  const { seat, token, pid, requester } = adoption;
   const running = heldFor(pipes, adoption);
   if (running === undefined) {
     return err(`no process of pipe seat ${seat} runs under that token in that scope`);
   }
   if (running.pid !== pid) {
     if (!(await isLeaderThere(pipes.deps, adoption))) {
+      pipes.deps.onAdoptRefused({ requester, kind: "adoptNoScope" });
       return err(`process ${pid} does not run in ${adoption.scope ?? "this host"}`);
     }
     reportReplaced(pipes, { seat, token, event: { kind: "replaced", pid } });
@@ -268,18 +276,19 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
     clock: deps.clock,
     runningOf: (seat: SeatName) => {
       const running = pipes.running.get(seat);
-      const startedAt = deps.startedAtOf(seat);
-      if (running !== undefined && startedAt !== undefined) {
-        return { token: running.token, startedAt };
+      const session = deps.sessionOf(seat);
+      if (running !== undefined && session !== undefined) {
+        return { token: running.token, session };
       }
     },
   });
   pipes.onEnded = inputs.onSeatEnded;
+  pipes.isLauncherPresent = inputs.isLauncherPresent;
   return {
     launch: () => launchNew(pipes),
     adopt: (registration: PipeRegistration) => adopt(pipes, registration),
     holds: (adoption: PipeAdoption) => heldFor(pipes, adoption) !== undefined,
-    again: (adoption: PipeAdoption) => again(pipes, adoption),
+    again: (registration: PipeRegistration) => again(pipes, registration),
     report: (seat: SeatName, sent: PipeReport) => report(pipes, { ...sent, seat }),
     inputs,
   };

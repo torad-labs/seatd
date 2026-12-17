@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseProcessStart } from "../process-start.ts";
-import { identityIn, KINFO_PROC_BYTES, kinfoRefusal, type OwnIdentity } from "./kinfo-proc.ts";
+import { identityIn, isExitedIn, KINFO_PROC_BYTES, kinfoRefusal, type OwnIdentity } from "./kinfo-proc.ts";
 
 /*
  * The identity a `kinfo_proc` says and its layout canary, over bytes this test writes at the offsets the SDK's header
@@ -69,6 +69,19 @@ describe("a kinfo_proc's identity", () => {
   test("a structure of another size, or one naming another pid, is unreadable", () => {
     expect(identityIn(PID, { bytes: written(), length: SHORTER }).kind).toBe("unreadable");
     expect(identityIn(PID + 1, { bytes: written(), length: KINFO_PROC_BYTES }).kind).toBe("unreadable");
+  });
+});
+
+describe("a kinfo_proc's exited row", () => {
+  test("a zombie shows its row exited", () => {
+    expect(isExitedIn(PID, { bytes: written({ status: ZOMBIE }), length: KINFO_PROC_BYTES })).toBe(true);
+  });
+
+  test("a live process, a pid no process has, a structure of another size or one naming another pid show none", () => {
+    expect(isExitedIn(PID, { bytes: written(), length: KINFO_PROC_BYTES })).toBe(false);
+    expect(isExitedIn(PID, { bytes: written({ status: ZOMBIE }), length: 0 })).toBe(false);
+    expect(isExitedIn(PID, { bytes: written({ status: ZOMBIE }), length: SHORTER })).toBe(false);
+    expect(isExitedIn(PID + 1, { bytes: written({ status: ZOMBIE }), length: KINFO_PROC_BYTES })).toBe(false);
   });
 });
 

@@ -29,9 +29,10 @@ import { stringField } from "./acp-json.policy.ts";
  * 5. no record is removed, or written over, while the evidence of whose it is cannot be read as it was written;
  * 6. every command that may still run keeps a row Desktop can stop (`_acp-ownership-inventory.ts`).
  *
- * A process is gone only when signal 0 to its group finds no such group. Refusing is always allowed: these are
- * safety properties, and the named sequences' controls (`acp-ownership-named.service.integration.test.ts`) are what
- * show a rightful Stop still stops.
+ * A command is gone only when no process of its group runs: signal 0 finds no such group, or every process the group
+ * still has has exited and waits to be reaped (`isGone`). Refusing is always allowed: these are safety properties,
+ * and the named sequences' controls (`acp-ownership-named.service.integration.test.ts`) are what show a rightful Stop
+ * still stops.
  */
 
 /** Whether there are such commands and every one of them is confirmed gone. */

@@ -1,0 +1,124 @@
+import { EMPTY_USAGE } from "./acp-control.policy.ts";
+import { resultFrame } from "./acp-frames.policy.ts";
+import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
+import { contextWindowOf } from "./acp-session-context.service.ts";
+import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
+import { STOPPED_REASON } from "./acp-stop-reason.policy.ts";
+import { isPromptHeld } from "./acp-turn-end.service.ts";
+import { wasPresented } from "./acp-turn-prompt.service.ts";
+import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
+import { isTypedTurn } from "./acp-typed-turn.policy.ts";
+
+/*
+ * Stop for the messages a person sent that `agy` has not been given. Desktop's `interrupt` while no turn runs reaches
+ * each of them, queued or taken by the action runner, wherever it waits: behind an open of `agy`, the busy-record
+ * write, a `UserPromptSubmit` hook, a change of mode, the MCP chain, the roster. Each is answered in its place in the
+ * queue with one result saying it was stopped, and `agy` is never given it: each step before the prompt asks
+ * `isAnsweredAsStopped`, the last in the same tick as the prompt, and none is steered into a running turn. A message
+ * sent after the Stop is not reached and runs. A Stop while a turn runs is the turn's alone (`interruptAcpTurn`) and
+ * what waits behind it runs after it, as before: a Desktop turn from the moment `agy` is given its message until
+ * Desktop has its result, through giving it again to an `agy` opened in place of one lost holding it; a turn `agy`
+ * began itself; a prompt it still holds. A change of settings is not a message: one waiting for the open is made of
+ * the `agy` that opens.
+ */
+
+/** A message the person typed: not a peer's, not a `seatd` inbox delivery, not one Desktop sends on its own. */
+function isPersonsMessage(entry: QueuedUserAction): boolean {
+  return entry.peerDelivery === undefined && !isInboxEntry(entry) && isTypedTurn(entry);
+}
+
+/**
+ * Whether a Stop now is a running turn's: Desktop's, one `agy` began itself, a prompt it still holds, or the message
+ * the runner gave `agy` until Desktop has its result (ending it, or giving it again to an `agy` opened in place of one
+ * that was lost holding it).
+ */
+function isTurnBusy(state: AcpSessionState): boolean {
+  return (
+    state.isTurnRunning ||
+    state.wakeup?.isSelfTurnActive() === true ||
+    isPromptHeld(state) ||
+    state.dispatching?.phase === "given"
+  );
+}
+
+/** Desktop's `interrupt` while no turn runs: marks the person's messages `agy` has not been given as stopped. */
+function stopUnsentMessages(state: AcpSessionState): void {
+  if (isTurnBusy(state)) {
+    return;
+  }
+  const waiting: QueuedUserAction[] = [];
+  if (state.dispatching?.phase === "taken") {
+    waiting.push(state.dispatching.entry);
+  }
+  for (const action of state.queuedActions) {
+    if (action.kind === "user") {
+      waiting.push(action);
+    }
+  }
+  for (const entry of waiting.filter(isPersonsMessage)) {
+    state.stoppedMessages ??= new Set();
+    state.stoppedMessages.add(entry.uuid);
+  }
+}
+
+/**
+ * Called at each step before `agy` is given `entry`: a message a Stop reached is answered, once, with a result saying
+ * it was stopped, and the caller goes no further with it. One taken from Desktop's queue and not yet shown is
+ * recorded as gone from it, as a withdrawn one is.
+ */
+function isAnsweredAsStopped(state: AcpSessionState, entry: QueuedUserAction): boolean {
+  if (state.stoppedMessages?.delete(entry.uuid) !== true) {
+    return false;
+  }
+  if (state.isClosed) {
+    return true;
+  }
+  if (entry.isQueued && !wasPresented(entry)) {
+    recordWithdrawal(state, entry.uuid);
+  }
+  const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
+  state.deps.writeLine(
+    resultFrame(
+      { sessionId, uuid: (): string => state.deps.uuid() },
+      {
+        userMessageUuid: entry.uuid,
+        stopReason: STOPPED_REASON,
+        error: undefined,
+        durationMs: 0,
+        usage: EMPTY_USAGE,
+        model: state.currentModel,
+        window: contextWindowOf(state),
+      },
+    ),
+  );
+  return true;
+}
+
+/**
+ * The action runner is done with `entry` without giving it to `agy` or answering it as stopped, as when its hook's
+ * block was being answered when the Stop came: its mark goes, unless it is back in the queue to run later.
+ */
+function forgetStop(state: AcpSessionState, entry: QueuedUserAction): void {
+  if (!state.queuedActions.includes(entry)) {
+    state.stoppedMessages?.delete(entry.uuid);
+  }
+}
+
+/** A queued action no message at priority "now" goes past: a mode change, or a message a Stop reached. */
+function isSendNowBarrier(state: AcpSessionState, action: QueuedAction): boolean {
+  return (
+    (action.kind === "control" && action.beginMode !== undefined) ||
+    (action.kind === "user" && state.stoppedMessages?.has(action.uuid) === true)
+  );
+}
+
+/**
+ * How far forward a message at priority "now" sent at `sentAt` in the queue may go, -1 for all the way: never past
+ * the mode change it waits for, nor past a message a Stop reached, whose result comes first. Only what was queued
+ * before it counts: a mode change sent after the message is not one the message waits for.
+ */
+function sendNowBarrierOf(state: AcpSessionState, sentAt: number): number {
+  return state.queuedActions.slice(0, sentAt).findLastIndex((action) => isSendNowBarrier(state, action));
+}
+
+export { forgetStop, isAnsweredAsStopped, isPersonsMessage, sendNowBarrierOf, stopUnsentMessages };

@@ -46,15 +46,21 @@ interface PendingMcpCall {
 
 interface WakeupHooks {
   beforeUserTurn(): void;
+  /** A person's turn ended and Desktop was told so: what Desktop should know of how `agy`'s own work shows is told. */
+  onUserTurnEnded(): void;
   /** True while an unsolicited `agy` wakeup turn is actively running between user turns. */
   isSelfTurnActive(): boolean;
   /** Ends the running Desktop turn immediately if a reply step already arrived and background work now holds it. */
   onTurnReadyToEnd(): void;
-  /** Ends an active unsolicited self-turn or pending reply-settle hold when Desktop holds a queued message. */
-  onHostMessageWaiting(): void;
+  /** Desktop says whether it holds a person's message: one that waits ends a self-turn, or the turn at its reply. */
+  onHostMessageWaiting(isWaiting: boolean): void;
+  /** Desktop wrote a message line: a person's typed one is the message Desktop held, if it held one, now given. */
+  onHostMessage(line: JsonRecord): void;
   /** Reads what `agy` has written of the turn so far, so a compaction it made is drawn before the turn's end. */
   beforeTurnEnd(): Promise<void>;
   afterUserTurn(): Promise<void>;
+  /** `agy` answered the prompt it held after its turn ended at the reply: nothing more of that turn can come. */
+  onHeldPromptAnswered(): void;
   /** Reads what `agy` has written of the transcript now; resolves once it has. */
   reconcileNow(): Promise<void>;
   onInterrupt(): void;
@@ -66,6 +72,8 @@ interface WakeupCoordinator extends WakeupHooks {
   detachLive?(): void;
   onTurnAcpUpdate(update: JsonRecord): void;
   onUnsolicitedAcpUpdate(update: JsonRecord): void;
+  /** The session is about to close: what was withheld as the start of a reply ACP owed is drawn while it still can be. */
+  drawWithheld(): void;
   close(): void;
 }
 

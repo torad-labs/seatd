@@ -9,6 +9,7 @@ import type { SeatCore, SeatGeneration, SeatRuntime } from "./seat-core.service.
 import { dispatch } from "./seat-dispatch.service.ts";
 import type { SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
+import { recordLeader } from "./seat-leader-life.service.ts";
 import { restoreSeatNames } from "./seat-names-restore.service.ts";
 import { forgetEndedPipeSeatNames } from "./seat-pipe-names.service.ts";
 import { noPressure } from "./seat-pressure.service.ts";
@@ -135,6 +136,7 @@ function adoptSeat(
     isKillRequested: false,
   };
   const generation: SeatGeneration = { core, seat, runtime };
+  recordLeader(generation, taken.terminal.pid);
   core.runtimes.set(seat, runtime);
   deps.registry.put(record);
   // The new generation exists for events before anything of it can be heard, as a spawn's does.

@@ -14,6 +14,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { stopRefusedSteer } from "./acp-stop-steers.service.ts";
 import { isNativeEndTurn, omitPrompt } from "./acp-turn-end.service.ts";
 import { recordEnqueued, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -29,12 +30,15 @@ const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
 
 /**
  * Puts a steered message `agy` turned away back ahead of waiting non-`now` user messages, never ahead of a queued
- * control or `priority: "now"` interrupt, keeping send order among refused steers.
+ * control, keeping send order among refused steers. One to run again stays behind a `priority: "now"` message; one a
+ * Stop reached only needs its stopped answer, which belongs to the turn it was shown in, so it goes ahead of a `now`
+ * message sent after that turn.
  */
 function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): void {
   const order = entry.steerOrder ?? 0;
+  const isStopped = state.stoppedMessages?.has(entry.uuid) === true;
   const at = state.queuedActions.findIndex((queued) => {
-    if (queued.kind !== "user" || stringField(queued.line, "priority") === "now") {
+    if (queued.kind !== "user" || (stringField(queued.line, "priority") === "now" && !isStopped)) {
       return false;
     }
     return queued.steerOrder === undefined || queued.steerOrder > order;
@@ -187,6 +191,7 @@ function retireRefusedSteer(
     if (!isUnshown) {
       requeued = { ...requeued, isQueued: false, isReplayed: true };
     }
+    stopRefusedSteer(state, requeued);
     requeueInSendOrder(state, requeued);
     state.kickActions();
   }

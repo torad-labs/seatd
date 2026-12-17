@@ -117,6 +117,7 @@ export function createEpisodeRepositoryMemory(): EpisodeRepository & MemoryCheck
       [...episodes.values()]
         .filter((episode) => episode.terminal === undefined)
         .map(({ id, seat, label, startedAt }) => ({ id, seat, label, startedAt })),
+    listOpenEpisodes: () => [...episodes.values()].filter((episode) => episode.terminal === undefined),
     openOf: (seat: SeatName): readonly StoredEpisode[] =>
       [...episodes.values()].filter((episode) => episode.terminal === undefined && episode.seat === seat),
     hasLabel: (label: string): boolean => isLabelOpen(episodes, label),

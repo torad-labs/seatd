@@ -166,6 +166,11 @@ function answerStop(
   const { row, result } = made;
   const view = viewOf(state, row.rowId);
   const verdict: StopVerdict = { owner: "command", outcome: result.outcome };
+  if (result.outcome === "stopped" || result.outcome === "none") {
+    // The Stop saw the command gone, possibly before the row's own watch did: its answer is the row's end, and what
+    // the watch sees of the same end later adds nothing (`watchRow`).
+    view.isSeenGone = true;
+  }
   if (result.outcome === "stopped") {
     if (!endRow(state, port, { row, how: "stopped" })) {
       // Its command was stopped and seen gone, and its record does not let the row be ended: Desktop is answered

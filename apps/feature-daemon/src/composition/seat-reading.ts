@@ -1,3 +1,4 @@
+import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
 import type { ProcessReads } from "#adapters/transcripts/process-activity.adapter.ts";
 import type {
   ProcessObservation,
@@ -6,11 +7,14 @@ import type {
 } from "#adapters/transcripts/process-observation.types.ts";
 import { createSeatReader } from "#adapters/transcripts/seat-reader.adapter.ts";
 import type {
+  ReaderHandlers,
+  ReaderProcess,
   SeatReader,
   SeatReaderContainment,
   SeatTable,
   SeatTableRow,
 } from "#adapters/transcripts/seat-reader.types.ts";
+import { launchSeatReader } from "#adapters/transcripts/seat-reader-launch.adapter.ts";
 import type { TranscriptAdapterDeps } from "#adapters/transcripts/transcript-seats.types.ts";
 import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { Logger } from "#kernel/logger.port.ts";
@@ -76,7 +80,8 @@ function buildSeatReader(
   deps: {
     readonly logger: Logger;
     readonly transcripts: TranscriptAdapterDeps;
-    readonly seats: SeatsOfTable;
+    /** The seat table the reader is told with each batch that reads a transcript. */
+    tableOf(): SeatTable;
     /** The service manager's variables, which the reader does not inherit. */
     readonly managerVariables: readonly string[];
     /** Containment membership mode matching the daemon's own membership. */
@@ -85,12 +90,16 @@ function buildSeatReader(
   stack: AsyncDisposableStack,
 ): SeatReader {
   const { transcripts } = deps;
+  const launch = seatReaderLaunch(deps.managerVariables);
   const reader = createSeatReader({
-    launch: seatReaderLaunch(deps.managerVariables),
+    start: (handlers: ReaderHandlers): ReaderProcess => launchSeatReader(launch, handlers),
+    // The system's own clock, never the daemon's: the readers keep the real time their reads take, whatever clock
+    // the daemon's records are stamped by.
+    clock: createSystemClock(),
     homeDir: transcripts.homeDir,
     containment: deps.containment,
     logger: deps.logger,
-    tableOf: () => seatTableOf(transcripts, deps.seats),
+    tableOf: deps.tableOf,
     recordRunningSession: (
       seat: SeatName,
       sessionId: string,
@@ -120,4 +129,4 @@ function processReadsOf(observer: ProcessObserver | undefined, reader: SeatReade
   };
 }
 
-export { buildSeatReader, processReadsOf };
+export { buildSeatReader, processReadsOf, seatTableOf };

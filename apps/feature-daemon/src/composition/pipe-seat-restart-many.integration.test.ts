@@ -4,6 +4,9 @@ import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
 import { scopeNamed } from "./_pipe-seat-world.ts";
 import { createSeatWorld, type SeatWorld, seatNamed } from "./_seat-world.ts";
 
+/** The connection every call here comes on, which the test never drops. */
+const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+
 /*
  * Every Claude Desktop session's launcher registering its running program again at once with a daemon that has just
  * restarted (32-pipe-seats.md section 4), as 44 did at 22:48 on November 23, 2026: each comes back a second after the
@@ -61,6 +64,7 @@ test("every session's launcher registering again at once at the ceiling is held 
   const answers = await Promise.all(
     sessions.map((session) =>
       pipeSpawn.run({
+        connectionLost: KEPT_CONNECTION,
         principal: { kind: "host" },
         args: {
           seat: session.seat,
@@ -87,6 +91,7 @@ test("every session's launcher registering again at once at the ceiling is held 
     });
   }
   const another = await pipeSpawn.run({
+    connectionLost: KEPT_CONNECTION,
     principal: { kind: "host" },
     args: {
       seat: "desk-new",

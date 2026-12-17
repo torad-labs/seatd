@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
 import { createFirstLaunchBypass } from "#features/seats/first-launch-bypass.service.ts";
-import type { PipeAdoption } from "#features/seats/seat-pipe-launch.port.ts";
+import type { PipeAdoption, PipeRegistration } from "#features/seats/seat-pipe-launch.port.ts";
 import { pipeVerbs } from "#features/seats/seat-pipe-verbs.handler.ts";
 import {
   CALLER_PID,
@@ -47,8 +47,14 @@ function rows(world: SeatWorld): readonly (readonly [string, string])[] {
 }
 
 /** The registration again a launcher sends for the seat's process, as `pipeSpawn` with `adopt` carries it. */
-function adoptionOf(seat: Planned, pid: number): PipeAdoption {
-  return { seat: seat.plan.seat, pid, scope: seat.scope, token: seat.plan.token };
+function adoptionOf(seat: Planned, pid: number): PipeRegistration {
+  return {
+    seat: seat.plan.seat,
+    pid,
+    scope: seat.scope,
+    token: seat.plan.token,
+    requester: { kind: "host" },
+  };
 }
 
 /** `pipeSpawn`'s arguments for that registration, or for a new launch without `adopt`. */

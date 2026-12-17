@@ -8,6 +8,9 @@ import { createGroupContainmentMemory, type GroupContainmentMemory } from "./gro
 import { createGroupsService } from "./groups.service.ts";
 import { groupsVerbs } from "./groups-verbs.handler.ts";
 
+/** The connection every call here comes on, which the test never drops. */
+const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
+
 /*
  * `groupSet` and `groupStatus` as a caller sees them (28-seat-groups.md): a group's caps set on its containment and
  * read back, each in its own unit and null where the group holds none; its use and its seats, each named by the seat this
@@ -86,9 +89,9 @@ function world(
   return {
     groups: containment,
     set: (group: string, caps: JsonObject): Promise<VerbReply> =>
-      verbs.groupSet.run({ principal: HOST, args: { group, caps } }),
+      verbs.groupSet.run({ connectionLost: KEPT_CONNECTION, principal: HOST, args: { group, caps } }),
     status: (group: string): Promise<VerbReply> =>
-      verbs.groupStatus.run({ principal: HOST, args: { group } }),
+      verbs.groupStatus.run({ connectionLost: KEPT_CONNECTION, principal: HOST, args: { group } }),
   };
 }
 

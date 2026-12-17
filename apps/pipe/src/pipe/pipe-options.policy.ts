@@ -3,7 +3,7 @@
  */
 
 const PIPE_USAGE =
-  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V";
+  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
 
 interface LauncherOptions {
   name: string | undefined;

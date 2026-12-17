@@ -1,10 +1,10 @@
-import type { AgyModelEntry, AgyRoster, JsonRecord, ToolCard } from "../acp/acp.types.ts";
-import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import type { AgyModelEntry, AgyRoster, JsonRecord } from "../acp/acp.types.ts";
+import { arrayField, isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
 
 /*
- * Pure protocol translation between Claude Desktop stream-json and `codex app-server` v2:
- * - model naming (`claude-oai--6.2-sol` <-> `gpt-6.2-sol`) and `model/list` roster parsing;
- * - `ThreadItem` -> `TurnDrawer` tool updates (`Bash`, `Edit`, `Write`, `Task`, `WebSearch`, `mcp__*`).
+ * Pure protocol translation between Claude Desktop stream-json and `codex app-server` v2: model naming
+ * (`claude-oai--6.2-sol` <-> `gpt-6.2-sol`) and `model/list` roster parsing. How Codex's steps are drawn is
+ * `codex-items.policy.ts`.
  */
 
 const CODEX_MODEL_PREFIX = "claude-oai--";
@@ -87,149 +87,10 @@ function codexRosterOf(result: JsonRecord): AgyRoster {
   };
 }
 
-function fileChangeUpdateOf(id: string, entry: JsonRecord): JsonRecord {
-  const [first] = arrayField(entry, "changes").filter(isJsonRecord);
-  const filePath = stringField(first, "path") ?? "file";
-  const diff = stringField(first, "diff") ?? "";
-  const changeKind = stringField(first, "kind") ?? "update";
-  let toolName = "edit_file";
-  if (changeKind === "add" || changeKind === "create") {
-    toolName = "write_file";
-  }
-  return {
-    sessionUpdate: "tool_call",
-    toolCallId: id,
-    name: toolName,
-    title: filePath,
-    kind: "edit",
-    rawInput: wireObject([
-      ["Path", filePath],
-      ["Content", diff],
-      ["Replacement", diff],
-    ]),
-  };
-}
-
-function mcpOrCollabUpdateOf(id: string, kind: string, entry: JsonRecord): JsonRecord | undefined {
-  if (kind === "mcpToolCall") {
-    const server = stringField(entry, "server") ?? "mcp";
-    const tool = stringField(entry, "tool") ?? "call";
-    return {
-      sessionUpdate: "tool_call",
-      toolCallId: id,
-      name: "call_mcp_tool",
-      title: `${server}/${tool}`,
-      kind: "other",
-      rawInput: wireObject([
-        ["ServerName", server],
-        ["ToolName", tool],
-        ["Arguments", recordField(entry, "arguments") ?? {}],
-      ]),
-    };
-  }
-  if (kind === "collabAgentToolCall" || kind === "subAgentActivity") {
-    const role = stringField(entry, "tool") ?? stringField(entry, "kind") ?? "Subagent";
-    return {
-      sessionUpdate: "tool_call",
-      toolCallId: id,
-      name: "invoke_subagent",
-      title: role,
-      kind: "other",
-      rawInput: wireObject([
-        ["Role", role],
-        ["Prompt", stringField(entry, "prompt") ?? ""],
-        ["TypeName", stringField(entry, "model") ?? "codex-agent"],
-      ]),
-    };
-  }
-  return undefined;
-}
-
-/** Converts a Codex `ThreadItem` from `item/started` into an ACP-compatible `tool_call` update for `TurnDrawer`. */
-function codexToolUpdateOf(entry: JsonRecord): JsonRecord | undefined {
-  const id = stringField(entry, "id");
-  const kind = stringField(entry, "type");
-  if (id === undefined || kind === undefined) {
-    return undefined;
-  }
-  if (kind === "commandExecution") {
-    const command = stringField(entry, "command") ?? "";
-    return {
-      sessionUpdate: "tool_call",
-      toolCallId: id,
-      name: "run_command",
-      title: command,
-      kind: "execute",
-      rawInput: wireObject([["CommandLine", command]]),
-    };
-  }
-  if (kind === "fileChange") {
-    return fileChangeUpdateOf(id, entry);
-  }
-  if (kind === "webSearch") {
-    const query = stringField(entry, "query") ?? "";
-    return {
-      sessionUpdate: "tool_call",
-      toolCallId: id,
-      name: "search_web",
-      title: query,
-      kind: "search",
-      rawInput: wireObject([["Query", query]]),
-    };
-  }
-  return mcpOrCollabUpdateOf(id, kind, entry);
-}
-
-/** Builds a Desktop `ToolCard` for a Codex approval request (`commandExecution` or `fileChange`). */
-function codexApprovalCardOf(method: string, params: JsonRecord): ToolCard {
-  if (method === "item/commandExecution/requestApproval") {
-    const command = stringField(params, "command") ?? stringField(params, "reason") ?? "command";
-    return {
-      name: "Bash",
-      input: wireObject([["command", command]]),
-      title: command,
-      trackedTask: undefined,
-    };
-  }
-  const reason = stringField(params, "reason") ?? "Apply file changes";
-  return { name: "Edit", input: wireObject([["file_path", reason]]), title: reason, trackedTask: undefined };
-}
-
-function stringifyField(value: unknown): string {
-  if (typeof value === "string") {
-    return value;
-  }
-  return JSON.stringify(value);
-}
-
-/** Extracts displayable result text and error status from a Codex `item/completed` `ThreadItem`. */
-function codexItemResultOf(entry: JsonRecord): { readonly text: string; readonly isError: boolean } {
-  const status = stringField(entry, "status");
-  const isError = status === "failed" || status === "declined" || entry.error !== undefined;
-  const output = stringField(entry, "aggregatedOutput");
-  if (output !== undefined) {
-    return { text: output, isError };
-  }
-  if (entry.error !== undefined && entry.error !== null) {
-    return { text: stringifyField(entry.error), isError: true };
-  }
-  if (entry.result !== undefined && entry.result !== null) {
-    return { text: stringifyField(entry.result), isError };
-  }
-  const changes = arrayField(entry, "changes").filter(isJsonRecord);
-  if (changes.length > 0) {
-    return { text: changes.map((change) => stringField(change, "path") ?? "file").join("\n"), isError };
-  }
-  return { text: "", isError };
-}
-
 export {
   CODEX_DEFAULT_CONTEXT_WINDOW,
   CODEX_MODEL_PREFIX,
-  codexApprovalCardOf,
-  codexItemResultOf,
   codexRosterOf,
-  codexToolUpdateOf,
   desktopCodexModelOf,
   upstreamCodexModelOf,
 };

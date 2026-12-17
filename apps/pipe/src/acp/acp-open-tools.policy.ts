@@ -8,7 +8,9 @@ import type { OpenTool } from "./acp-turn-steer.types.ts";
  * exactly (the turn drawer's record of it, or the launch witness's, `acp-task-lifecycle.service.ts`), that call is
  * the one, and no other. Where it is not, a command is settled only when it is the one command open, so nothing was
  * chosen: never by its title, its description, its age or its place. `agy` sends calls of one step in parallel, and
- * two open commands are left open until `agy` answers each itself.
+ * two open commands are left open until `agy` answers each itself. The one command open is the task's only once no
+ * call of the turn is still to be announced (`acp-turn-background.service.ts`): `agy` can say a command went to the
+ * background before it announces that command, while another command of its step is the one open.
  * The native scheduler describes one-shot timers and recurring crons differently, but both are `schedule` calls, told
  * apart by the call's own arguments; a result that names none of them closes none.
  */
@@ -99,4 +101,4 @@ function backgroundedToolOf(
   return undefined;
 }
 
-export { backgroundedToolOf, isScheduleDescription, openToolOf };
+export { backgroundedToolOf, firstLineOf, isScheduleDescription, openToolOf };

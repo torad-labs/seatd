@@ -1,8 +1,12 @@
-import type { ContainmentKey, ContainmentMembership } from "@seatd/host/containment-membership.port";
+import type {
+  ContainmentKey,
+  ContainmentMembership,
+  Membership,
+} from "@seatd/host/containment-membership.port";
 import type { ProcessFact, ProcessFacts } from "@seatd/host/process-facts.port";
-import { MAX_PROCESSES, ownReadFrom, SCAN_MS, topologyOf, withChildrenAmong } from "./observed-processes.ts";
+import { MAX_PROCESSES, ownReadFrom, topologyOf, withChildrenAmong } from "./observed-processes.ts";
 import type { ObservedProcess, ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
-import { knownValue, seatScopeOf } from "./process-reads.policy.ts";
+import { knownValue, LEADER_NOT_IN_SCOPE, seatScopeOf } from "./process-reads.policy.ts";
 
 /*
  * The leader and its direct children in its scope (in its tree without one): all that choosing whose environment
@@ -47,14 +51,27 @@ function childOf(
   return [knownValue(topology)];
 }
 
+/** Where the host places the leader in its seat's scope; a seat with no scope is its leader's tree, which it heads. */
+function leaderPlacementOf(
+  host: Host,
+  owner: ProcessOwner,
+  containment: ContainmentKey | undefined,
+): Membership {
+  if (containment === undefined) {
+    return "inside";
+  }
+  return host.membership.membership(containment, owner.pid);
+}
+
 /** The leader and its children as each of the leader's threads lists them, those outside its scope left out. */
 function listedHarness(
   host: Host,
   owner: ProcessOwner,
   containment: ContainmentKey | undefined,
 ): ObservedProcess[] {
-  if (containment !== undefined && host.membership.membership(containment, owner.pid) !== "inside") {
-    throw new Error("the leader is outside its authoritative seat scope");
+  const placed = leaderPlacementOf(host, owner, containment);
+  if (placed !== "inside") {
+    throw new Error(LEADER_NOT_IN_SCOPE[placed]);
   }
   const leader = knownValue(topologyOf(host.facts, owner.pid));
   const children = leader.children.flatMap((pid) => childOf(host, { containment, pid }));
@@ -82,12 +99,8 @@ function factsOf(facts: ProcessFacts, pids: readonly number[]): ProcessFact[] | 
  * thread's list is read. Undefined when the members cannot all be read within one scan's budget, for the leader's own
  * lists to be read instead.
  */
-function memberHarness(
-  host: Host,
-  containment: ContainmentKey,
-  deadline: number,
-): ObservedProcess[] | undefined {
-  const members = host.membership.members(containment, { processes: MAX_PROCESSES, until: deadline });
+function memberHarness(host: Host, containment: ContainmentKey): ObservedProcess[] | undefined {
+  const members = host.membership.members(containment, { processes: MAX_PROCESSES });
   if (members.kind !== "known") {
     return undefined;
   }
@@ -134,7 +147,7 @@ function harnessScan(host: Host, owner: ProcessOwner): ProcessObservation {
       coverage = coverageOf(host);
     }
     if (containment !== undefined && coverage === "scope") {
-      processes = memberHarness(host, containment, sampledAt + SCAN_MS);
+      processes = memberHarness(host, containment);
     }
     processes ??= listedHarness(host, owner, containment);
     return { kind: "known", sampledAt, coverage, scopeIdentity: undefined, processes };

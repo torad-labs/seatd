@@ -3,21 +3,21 @@ import fc from "fast-check";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
 import { EXCEPTIONS, nameOf, runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-ops.ts";
-import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
+import { REGRESSIONS, SEND_NOW_REGRESSIONS } from "./_acp-session-model-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
  * through the real `runAcpSession` with every edge in memory, the invariants of `_acp-session-invariants.ts`
  * checked over the run's trace after every operation and again once Desktop's input closes. They cover the
  * protocol (every request answered once, every frame in the contract, a clean close) and the data flow: every
- * Desktop message reaches `agy` once and in order unless Desktop withdrew it or could not run it, every
- * Desktop turn ends with one result naming its message and saying whether `agy` did its messages, and every
- * text `agy` streams reaches Desktop once, in order. A failure is shrunk to its shortest sequence and printed
- * with the command that replays it (CONTRIBUTING.md, "The session model"). The seed is in the property's
- * name, which the runner prints whether the test passes, fails or times out: a unit test may not write output
- * of its own (noConsole, and no `process` or Bun stdio in a unit test).
+ * Desktop message reaches `agy` once and in order unless Desktop withdrew it, could not run it or stopped it before
+ * `agy` was given it, every Desktop turn ends with one result naming its message and saying whether `agy` did its
+ * messages, and every text `agy` streams reaches Desktop once, in order. A failure is shrunk to its shortest
+ * sequence and printed with the command that replays it (CONTRIBUTING.md, "The session model"). The seed is in the
+ * property's name, which the runner prints whether the test passes, fails or times out: a unit test may not write
+ * output of its own (noConsole, and no `process` or Bun stdio in a unit test).
  *
- * Not generated, because what follows them needs real time to pass and the translator has no timer port to step:
+ * Not generated here, because what follows them needs time to pass and this model steps no clock:
  * - an unsolicited reply ended by quiet (`armAcpIdleTimer`, `unsolicitedIdleMs`);
  * - a reply step settled by quiet (`scheduleReplySettle`, `replySettleMs`);
  * - a discarded attempt `agy` never retries (acp-turn-discard.service.ts, `retryWaitMs`);
@@ -29,7 +29,10 @@ import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
  * The tunable durations are set far past a run, so none fires inside one; the fixed grace is reached only at the end,
  * when a reply has not landed. Nor is `agy`'s transcript, which the model has no watcher for (no `wakeupWatch`): the
  * reads of steered prompts, attempts `agy` throws away, and a turn ended at `agy`'s reply while background work holds
- * its prompt (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it.
+ * its prompt (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it. That turn
+ * has a generated model of its own, with a transcript, in `acp-turn-background-model.service.test.ts`; and the end of
+ * any turn at a reply that only ACP follows, with a transcript and a manual clock, in
+ * `acp-session-model-quiet.service.test.ts`.
  */
 
 const MAX_OPS = 40;
@@ -127,6 +130,13 @@ test.each(REGRESSIONS.map((regression) => [regression.name, regression] as const
     // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
     const { violations } = await runModel(regression.ops, regression.flags);
     expect(violations.map(nameOf)).toEqual([]);
+  },
+);
+
+test.each(SEND_NOW_REGRESSIONS.map((regression) => [regression.name, regression] as const))(
+  "%s: the sequence that showed it breaks no invariant but the Send now it excuses",
+  async (_name, regression) => {
+    expect(unexcused(await runModel(regression.ops, regression.flags))).toEqual([]);
   },
 );
 

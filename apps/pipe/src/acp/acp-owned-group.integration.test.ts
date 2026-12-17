@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { ownGroup } from "./_acp-launch-witness-scene.ts";
-import { endOwned, type Killer, ownChild, waitFor } from "./_acp-owned-processes.ts";
+import { startShell } from "./_acp-owned-groups.ts";
+import { type End, endEach, endOwned, type Killer, ownChild, waitFor } from "./_acp-owned-processes.ts";
 import { isExitedUnreaped, isOver, KEEPS_AN_EXITED_CHILD, pidSaidBy } from "./_acp-unreaped-processes.ts";
 
 /*
@@ -63,17 +64,12 @@ test("a group the system will not let be signalled, in which no process still ru
 });
 
 test("a group the system will not let be signalled, in which a process still runs, is not taken as ended: the refusal is said", () => {
-  const child = Bun.spawn(["sleep", "600"], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-    detached: true,
-  });
-  const end = ownChild(child);
+  const ends: End[] = [];
+  const child = startShell(ends, ["sleep", "600"], { env: Bun.env });
   try {
     expect(ownGroup(REFUSES, child)).toThrow("EPERM");
     expect(child.exitCode).toBeNull();
   } finally {
-    end();
+    endEach(ends);
   }
 });

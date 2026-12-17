@@ -1,4 +1,5 @@
 import type { Clock } from "#kernel/clock.port.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
@@ -63,10 +64,20 @@ interface PipeTakeResult {
   readonly control?: PipeControlCommandOut | undefined;
 }
 
+/**
+ * A running pipe process: its token, and its session, the episode its process began in, which a registration of the
+ * same process again, after a reconnect or a restart of the daemon, continues. A line is its session's by identity,
+ * never by when it was sent, so no clock reading decides it.
+ */
+interface PipeRunning {
+  readonly token: string;
+  readonly session: EpisodeId;
+}
+
 interface PipeInputsDeps {
   readonly clock: Pick<Clock, "now" | "monotonicMs" | "setTimer" | "clearTimer">;
-  /** The seat's running pipe process: its token and when its caller reported it started. */
-  runningOf(seat: SeatName): { readonly token: string; readonly startedAt: number } | undefined;
+  /** The seat's running pipe process. */
+  runningOf(seat: SeatName): PipeRunning | undefined;
 }
 
 /** A launcher's ask, by the seat's token, with the line it wrote last, or could not write, and its connection's end. */
@@ -84,8 +95,10 @@ interface PipeAsk extends PipeTarget {
 }
 
 interface PipeInputs {
-  /** A pre-launch or out-of-scope line never reaches this program. */
+  /** A line sent to another session of the seat, or while none ran, or out of scope, never reaches its program. */
   offer(seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer>;
+  /** The session `seat`'s process runs, which a line sent to it now is sent to; undefined while none runs. */
+  sessionOf(seat: SeatName): EpisodeId | undefined;
   /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `answerQuestion`) to `seat`'s launcher. */
   offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
   target(seat: SeatName): PipeTarget | undefined;
@@ -97,6 +110,11 @@ interface PipeInputs {
   isReady(seat: SeatName): boolean;
   /** True until the first input poll by this process, never after a previously active launcher goes stale. */
   isStarting(seat: SeatName): boolean;
+  /**
+   * Whether `seat`'s launcher is there for its current process: it holds an ask open under the process's token, or had
+   * one answered moments ago and is asking again. A lost connection ends it at once.
+   */
+  isLauncherPresent(seat: SeatName): boolean;
   /** Whether `seat`'s live launcher is ready and advertises `capability`. */
   hasCapability(seat: SeatName, capability: PipeControlCapabilityName): boolean;
   /** Settle any pending lines or control commands when a pipe seat's process ends. */
@@ -104,7 +122,8 @@ interface PipeInputs {
 }
 
 interface SentLineOptions {
-  readonly at: number;
+  /** The session the line was sent to, as `sessionOf` answered when the daemon took it; undefined if none ran. */
+  readonly session: EpisodeId | undefined;
   readonly target?: PipeTarget | undefined;
 }
 

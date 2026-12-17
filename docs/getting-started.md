@@ -203,9 +203,11 @@ whole layout.
 seatd doctor
 ```
 
-`doctor` runs five checks in order: the socket exists, a token is readable, the daemon answers the protocol 1
-handshake, it advertises every capability this CLI needs, and the harness profiles load. A healthy install prints
-something like this:
+`doctor` runs eight checks in order: the socket exists, a token is readable, the daemon answers the protocol 1
+handshake, it advertises every capability this CLI needs, the harness profiles load, the terminal holder answers, this
+shell reaches the user's systemd where seats need it, and the daemon is this seatd's build. An installed `seatd` with
+`seatd-pipe` beside it adds its agent check lines after these, and counts them in the last line. A healthy install
+prints something like this:
 
 ```
 ✓ socket        /home/you/.local/state/seatd/seatd.sock
@@ -213,7 +215,10 @@ something like this:
 ✓ hello         protocol 1
 ✓ capabilities  <n> advertised, every required one present
 ✓ profiles      the daemon would load 0 configured profile(s) from /home/you/.local/state/seatd/harness-profiles.json
-✓ all 5 checks passed
+✓ holder        /home/you/.local/state/seatd/holder.sock
+✓ systemd       user manager at <bus>
+✓ build         the daemon and this seatd are one build, <version> (<commit>, Bun <bun>, build <id>)
+✓ all 8 checks passed
 ```
 
 `<n>` is the number of capabilities your daemon build advertises. With no daemon running, the first failing check says what to do,
@@ -384,6 +389,8 @@ Start with `seatd doctor`. Each failing check prints the next step under it. Com
 |---|---|
 | `socket` fails: `no socket at ...; is the daemon running?` | The daemon isn't running, or it uses another root. Start it, or check that the daemon and the CLI see the same `SEATD_ROOT` / `XDG_STATE_HOME`. A systemd user service may not have your login shell's `XDG_STATE_HOME`: set it in `~/.config/environment.d/`, or set `SEATD_ROOT` for both. |
 | `token` fails | You are running as a different user from the daemon, or the root is wrong. Tokens are owner-only files. |
+| `socket` or `holder` says the seatd service is not installed | The holder's or the daemon's unit (Linux) or launch agent (macOS) is not there. Install them as [deployment.md](deployment.md) says, holder first. |
+| `hello` fails: `a daemon that is not seatd ... answers on this root's socket` | Another program holds the socket in the root the CLI chose, for example an older daemon in `~/.torad`. Give seatd a root of its own (`SEATD_ROOT`, set alike for the services and your shell), or retire that program, then install or start the seatd service. |
 | `capabilities` fails: `missing ...` | The daemon is older than the CLI. Install the new daemon and restart it. |
 | `profiles` fails | `harness-profiles.json` in the root has a JSON or field error. Fix it, then reload; see [harness-profiles.md](harness-profiles.md). |
 | The daemon exits at start naming `libseatd_screen` | The library is not beside `seatd-daemon`. Copy it there, or set `SEATD_SCREEN_ENGINE_LIBRARY`. |

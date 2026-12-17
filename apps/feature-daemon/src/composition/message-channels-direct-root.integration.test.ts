@@ -129,7 +129,13 @@ function afterStaleIdentity(
   return {
     path: world.sessions.locate(world.seat)?.path,
     kind: world.channel.prepare(
-      { recipient: world.seat, sender: "host", messageId: "stale-identity", text: OWNED_MESSAGE },
+      {
+        recipient: world.seat,
+        sender: "host",
+        messageId: "stale-identity",
+        text: OWNED_MESSAGE,
+        session: undefined,
+      },
       0,
     ).kind,
   };
@@ -178,6 +184,7 @@ test.each(RECORD_ROOT_CASES)(
             sender: "host",
             messageId: `direct-root-message-${toolChildren}`,
             text: OWNED_MESSAGE,
+            session: undefined,
           },
           0,
         );
@@ -229,6 +236,7 @@ test.each(TOOL_CHILD_COUNTS)(
             sender: "host",
             messageId: `direct-root-message-${toolChildren}`,
             text: OWNED_MESSAGE,
+            session: undefined,
           },
           0,
         );

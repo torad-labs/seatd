@@ -1,4 +1,5 @@
-import { isDenylistPatternCovered } from "#features/seats/spawn-env.policy.ts";
+import { envDenylistOf, execPolicyOf, isDenylistPatternCovered } from "@seatd/protocol/seatd-environment";
+import { DEFAULT_ENV_DENYLIST, SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { SubmitLimits } from "#features/submit/submit.types.ts";
 import { type Env, envValue } from "./daemon-environment.ts";
 import { numberSettingOf } from "./setting-values.ts";
@@ -16,19 +17,6 @@ const DEFAULTS = {
 
 const DEFAULT_NOTIFICATION_TIMEOUT_MS = 15_000;
 
-/** The loader variables no seat inherits unless `SEATD_ENV_DENYLIST` names its own list instead. */
-const ENVIRONMENT_DENYLIST_DEFAULTS: readonly string[] = ["LD_*", "DYLD_*", "BASH_FUNC_*"];
-
-/** Extra interpreter preload variables stripped when `SEATD_EXEC_POLICY=profiles` is active with default denylist. */
-const PROFILE_INTERPRETER_DENYLIST: readonly string[] = [
-  "NODE_OPTIONS",
-  "BUN_OPTIONS",
-  "PYTHONPATH",
-  "PYTHONSTARTUP",
-  "RUBYOPT",
-  "PERL5OPT",
-];
-
 /**
  * The most changes of activity the daemon keeps per seat before it drops the oldest: two hours of a change at every
  * 5-second sweep, so the last hour holds even when status and list readings see changes twice as often.
@@ -39,7 +27,7 @@ export const DEFAULT_ACTIVITY_HISTORY_ENTRIES = 1440;
 export function activityHistorySettingsOf(env: Env): { readonly activityHistoryEntries: number } {
   return {
     activityHistoryEntries: numberSettingOf(env, {
-      name: "SEATD_ACTIVITY_HISTORY_ENTRIES",
+      name: SEATD_VARIABLE.activityHistoryEntries.current,
       fallback: DEFAULT_ACTIVITY_HISTORY_ENTRIES,
     }),
   };
@@ -54,27 +42,22 @@ export function homeDirOf(env: Env): string {
   return homeDir;
 }
 
+/** `SEATD_EXEC_POLICY`, as the environment contract reads it; a value it refuses stops the daemon. */
 export function executionPolicyOf(env: Env): "any" | "profiles" {
-  const value = envValue(env, "SEATD_EXEC_POLICY") ?? "any";
-  if (value !== "any" && value !== "profiles") {
-    throw new Error("SEATD_EXEC_POLICY must be any or profiles");
+  const policy = execPolicyOf(env);
+  if (!policy.ok) {
+    throw new Error(policy.error);
   }
-  return value;
+  return policy.value;
 }
 
+/** The denylist every spawn is given, as the environment contract reads it; a value it refuses stops the daemon. */
 export function environmentDenylistOf(env: Env): readonly string[] {
-  const raw = envValue(env, "SEATD_ENV_DENYLIST");
-  if (raw === undefined) {
-    if (executionPolicyOf(env) === "profiles") {
-      return [...ENVIRONMENT_DENYLIST_DEFAULTS, ...PROFILE_INTERPRETER_DENYLIST];
-    }
-    return ENVIRONMENT_DENYLIST_DEFAULTS;
+  const denylist = envDenylistOf(env);
+  if (!denylist.ok) {
+    throw new Error(denylist.error);
   }
-  const parsed: unknown = JSON.parse(raw);
-  if (!(Array.isArray(parsed) && parsed.every((entry: unknown) => typeof entry === "string"))) {
-    throw new Error("SEATD_ENV_DENYLIST must be a JSON array of variable names or prefix* patterns");
-  }
-  return parsed;
+  return denylist.value;
 }
 
 /**
@@ -85,8 +68,8 @@ export function environmentDenylistOf(env: Env): readonly string[] {
 export function droppedEnvironmentDenylistDefaultsOf(
   denylist: readonly string[] | undefined,
 ): readonly string[] {
-  const chosen = denylist ?? ENVIRONMENT_DENYLIST_DEFAULTS;
-  return ENVIRONMENT_DENYLIST_DEFAULTS.filter((pattern) => !isDenylistPatternCovered(pattern, chosen));
+  const chosen = denylist ?? DEFAULT_ENV_DENYLIST;
+  return DEFAULT_ENV_DENYLIST.filter((pattern) => !isDenylistPatternCovered(pattern, chosen));
 }
 
 export function deliverySettingsOf(env: Env): {
@@ -100,37 +83,37 @@ export function deliverySettingsOf(env: Env): {
 } {
   return {
     scrollbackLines: numberSettingOf(env, {
-      name: "SEATD_SCROLLBACK_LINES",
+      name: SEATD_VARIABLE.scrollbackLines.current,
       fallback: DEFAULTS.scrollbackLines,
       minimum: 0,
     }),
     submitLimits: {
       maxAttempts: numberSettingOf(env, {
-        name: "SEATD_SUBMIT_MAX_ATTEMPTS",
+        name: SEATD_VARIABLE.submitMaxAttempts.current,
         fallback: DEFAULTS.maxAttempts,
       }),
-      waitMs: numberSettingOf(env, { name: "SEATD_SUBMIT_WAIT_MS", fallback: DEFAULTS.waitMs }),
-      pollMs: numberSettingOf(env, { name: "SEATD_SUBMIT_POLL_MS", fallback: DEFAULTS.pollMs }),
+      waitMs: numberSettingOf(env, { name: SEATD_VARIABLE.submitWaitMs.current, fallback: DEFAULTS.waitMs }),
+      pollMs: numberSettingOf(env, { name: SEATD_VARIABLE.submitPollMs.current, fallback: DEFAULTS.pollMs }),
     },
     notificationTimeoutMs: numberSettingOf(env, {
-      name: "SEATD_WATCHDOG_TIMEOUT_MS",
+      name: SEATD_VARIABLE.watchdogTimeoutMs.current,
       fallback: DEFAULT_NOTIFICATION_TIMEOUT_MS,
       minimum: DEFAULT_NOTIFICATION_TIMEOUT_MS,
     }),
     pasteConfirmWindowMs: numberSettingOf(env, {
-      name: "SEATD_PASTE_CONFIRM_WINDOW_MS",
+      name: SEATD_VARIABLE.pasteConfirmWindowMs.current,
       fallback: DEFAULTS.pasteConfirmWindowMs,
     }),
     modalHoldWindowMs: numberSettingOf(env, {
-      name: "SEATD_DIALOG_HOLD_WINDOW_MS",
+      name: SEATD_VARIABLE.dialogHoldWindowMs.current,
       fallback: DEFAULTS.modalHoldWindowMs,
     }),
     inputWaitWindowMs: numberSettingOf(env, {
-      name: "SEATD_INPUT_WAIT_WINDOW_MS",
+      name: SEATD_VARIABLE.inputWaitWindowMs.current,
       fallback: DEFAULTS.inputWaitWindowMs,
     }),
     draftWaitWindowMs: numberSettingOf(env, {
-      name: "SEATD_DRAFT_WAIT_WINDOW_MS",
+      name: SEATD_VARIABLE.draftWaitWindowMs.current,
       fallback: DEFAULTS.draftWaitWindowMs,
     }),
   };

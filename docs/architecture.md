@@ -62,7 +62,15 @@ flowchart LR
   A terminal child exit closes input before its remaining stdout is drained: real replies still reach
   Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
   closes only input; the current program can still speak. Plain Claude handles its own clear.
-  No holder or screen parser is involved.
+  A model switch stands once the program started for it accepts the switch. Until it answers, messages
+  and other switches wait while Desktop's other requests and answers go on to it. With no turn running,
+  Stop cancels the person's messages held behind a switch or a typed `/clear`. Each gets one stopped
+  result, in order, and neither program receives the message. The switch or clear itself continues.
+  Stop still reaches the current program. Messages sent afterward wait and run. During a running turn,
+  Stop targets that turn and the held messages run after it. A refusal of a switch, or the
+  program ending before it answers, starts the program it replaced again, as when the replacement
+  cannot start, so Desktop and the running program agree. If that program cannot start either, the
+  launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.
@@ -189,6 +197,71 @@ waits for its preceding change. If `agy` refuses the mode, the bridge reports th
 of running that message under the previous mode. A later accepted mode admits new messages.
 Approval replies and interrupts are still read while a change is pending.
 
+Stop (Desktop's `interrupt`) during a turn stops that turn, and the messages waiting behind it run
+after it. A turn lasts from the moment `agy` is given its message until Desktop has its result, and
+covers a turn `agy` began itself and a prompt it still holds. When the `agy` holding a turn's prompt
+is lost before it answers, a Stop that came for the turn still ends it, with one result saying it
+was stopped, and the prompt is not given to the `agy` opened in its place, which stays open, idle,
+for the next message. Once that `agy` has the prompt, a Stop cancels it there, as in any turn. A
+message the person steered into the turn and `agy` refused was shown inside that turn, so it stops
+with it: whether the refusal came before the Stop or after, it gets one result of its own saying it
+was stopped, after the turn's, and `agy` is never given it. A steered message `agy` took ends with the
+turn; a peer's is given again. Stop while no turn runs reaches every message the person sent that
+`agy` has not been given, wherever it waits: behind an open of `agy`, a `UserPromptSubmit` hook, a
+change of mode, or the steps before its prompt. Each gets one result in its place in the queue,
+saying it was stopped as a stopped turn's does (stop reason `cancelled`), and `agy` is never given
+it, even when the open fails after the Stop. A message sent after the Stop runs. A model, effort or
+mode change is not a message: one waiting for the open is made of the `agy` that opens.
+
+Every request Claude Desktop can send has one decision in one table
+(`acp-request-decisions.policy.ts`), and the types refuse to build while a name in
+`acp-desktop-request-names.policy.ts` has none. A served request is answered at once, once the
+session is initialized, once `agy` is open, in its place in the queue, or by the drain before a
+replace; a request agy has no counterpart for is refused at once with `unsupported_request` and its
+reason; a request with nothing to do on agy is answered done. A line naming no request Desktop sends
+is a broken line: it is refused at once, like malformed input, with no `error_code`, and never
+queued. A control request never waits for a turn to end unless the person expects later messages to
+wait for it: a model, effort, MCP server or mode change still queued keeps its place ahead of later
+messages, and any other control left in the queue lets a later message join the running turn. Send
+now (`update_queued_message`, priority `now`) on a message `agy` has not been given stops the
+running turn and runs that message next, answering `applied`; on a message already given, stopped,
+withdrawn or unknown it answers `too_late`.
+
+Desktop offers a request that sits behind a feature only to a program whose initialize answer or
+`system/init` lists that feature in `capabilities`, and it keeps every feature a session's process
+ever listed. The translator lists exactly the features it serves (`update_queued_message_v1`). The
+names come from the installed Desktop: `scripts/desktop-requests.ts` reads its bundles and prints
+every request body it builds and the features it reads, and
+`fixtures/desktop-cli-protocol/desktop-requests.json` records them for the version installed. The
+table's test fails when a recorded name has no decision, when a table name is in no recorded list,
+or when a declared feature is not one Desktop reads; record a new Desktop version with the script
+before changing the table.
+
+The Codex translator decides the same names in a table of its own
+(`codex-request-decisions.policy.ts`), so a name Desktop gains does not build until both
+translators decide it. A request is served at once (Stop, Send now, withdrawal, tasks, mode,
+usage, version, checkpoints), at once once `initialize` is answered (context, MCP status, model,
+effort), in its place in the queue (`initialize`, rename) or by the drain; anything else is refused
+at once or answered done. Codex runs one message at a time, so a message sent during a turn waits
+for that turn; a request waits only when it is queued, and then holds the messages sent after it
+until it is answered. Send now, and a message sent at priority "now", is decided by
+`codex-send-now.policy.ts` from the phase the session is in (not initialized, Codex starting, the
+silent handoff turn, between it and the message's own turn, a turn running, the ended turn being
+recorded, idle with or without waiting work) and where the message stands (being given, next,
+behind messages only, behind a request, unknown). It is answered `applied` only when the message
+becomes the next one Codex is given; a running turn is stopped for it, and a message still being
+prepared is stopped as soon as Codex names its own turn, never during its handoff. A message that would
+still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
+decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends cancelled,
+never as an error. A message being prepared (Codex starting, its handoff, the moment before its
+turn) is answered cancelled at once and is never given to Codex as a turn; the handoff runs to its
+end, and the next message's turn carries the stopped message first, marked `[Request interrupted by
+user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
+running Stop changes nothing. Until the stop a Send now owes is sent, which is once Codex names the
+turn, withdrawing the message it was pressed for takes it back. The ast-grep rule
+`codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
+except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
+
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
 does not run the original call. A cancellation, timeout or failed approval is not a user denial.
@@ -197,7 +270,12 @@ For `apply_flag_settings`, the bridge accepts rule-only updates to `permissions.
 `permissions.deny` containing the exact name `mcp__ccd_session__start_session`. Deny wins;
 ask also covers suggestions that have no location. An empty list clears the corresponding
 restriction. A model switch keeps these updates separate from effort changes. Other permission
-writes, including mixed writes, return `unsupported_request` without a partial update.
+writes, including mixed writes, return `unsupported_request` without a partial update. So
+does a settings write that is not exactly `{ effortLevel }`. A refusal names what it did not
+apply: the write's top-level keys, the permission kinds, and whether a kind or a rule inside
+an accepted kind was refused. It gives names only, sorted, cut and capped; stripping can make
+two keys print alike, so the list is not a count of distinct keys. No rule text, folder or
+setting value is in the reply, because Desktop logs it.
 The bridge does not implement Claude's general file, shell or managed rules. It does not turn
 a suggestion into a saved rule or choose a standing ACP grant for a single approval.
 
@@ -212,7 +290,7 @@ a suggestion into a saved rule or choose a standing ACP grant for a single appro
 | `apps/web/` | Builds `seatd-web`: browser gateway and static xterm frontend. |
 | `packages/client/` | Bun/TypeScript client for wire protocol 1. |
 | `packages/holder-protocol/` | Frames and messages for the private daemon-to-holder socket. |
-| `packages/host/` | Host contracts and Linux/macOS adapters for host and process facts, containment membership, socket leases, and service readiness and watchdogs; also signal-number tables. |
+| `packages/host/` | Host contracts and Linux/macOS adapters for host and process facts, containment membership, socket leases, and service readiness and watchdogs; also signal-number tables, and `files/private-file.ts`, the one whole-file private write and replace every app's host-files adapters use. |
 | `packages/pipe-plan/` | Pure model-switch plan shared by the daemon and `seatd-pipe`. |
 | `packages/protocol/` | Client wire framing, verbs, error codes, capabilities and seatd root resolution. |
 | `packages/screen-engine/` | TypeScript bindings and the Rust rio-vt library for parsing and rendering terminal screens. |
@@ -551,6 +629,6 @@ frozen terminal cases through the real screen engine.
 | TypeScript | Type checking. |
 
 Install the pre-commit hook with `ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit`.
-It runs Biome and ast-grep on staged files. Run `bun test <paths>` for the tests relevant
-to your change and open a pull request. `bun run check` runs the tools, native build,
+It runs Biome and ast-grep on staged files. Use `bun test <paths>` for focused tests and
+`bun run test` for the full parallel suite. `bun run check` runs the tools, native build,
 test suite and parity corpus. Running the full Linux suite requires a systemd user manager.

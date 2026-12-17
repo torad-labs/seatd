@@ -1,5 +1,5 @@
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import type { CodexState, LiveCodex } from "./codex.types.ts";
+import type { CodexLineState, LiveCodex } from "./codex.types.ts";
 import {
   admitCompaction,
   codexCompactionSummaryOf,
@@ -16,7 +16,7 @@ import { contextTokensOf } from "./codex-usage.policy.ts";
  */
 
 async function rolloutSourceOf(
-  state: CodexState,
+  state: CodexLineState,
   live: LiveCodex,
   turnId: string | undefined,
 ): Promise<CodexCompactionSource | undefined> {
@@ -39,7 +39,7 @@ async function rolloutSourceOf(
 }
 
 async function compactionSourceOf(
-  state: CodexState,
+  state: CodexLineState,
   live: LiveCodex,
   turnId: string | undefined,
 ): Promise<CodexCompactionSource> {
@@ -73,9 +73,14 @@ async function compactionSourceOf(
  * it shrank, or the current usage when no such update came first.
  */
 async function compactCodexThread(
-  state: CodexState,
+  state: CodexLineState,
   live: LiveCodex,
-  event: { readonly turnId: string | undefined; readonly via: "item" | "notice" },
+  event: {
+    readonly turnId: string | undefined;
+    readonly via: "item" | "notice";
+    /** Whether `live` is still the session's Codex, once the compaction's source is read. */
+    isStillLive(): boolean;
+  },
 ): Promise<void> {
   const admitted = admitCompaction(state.compactions, event);
   state.compactions = admitted.log;
@@ -85,7 +90,7 @@ async function compactCodexThread(
   const preTokens = state.preCompactionTokens ?? contextTokensOf(state.lastUsage);
   state.preCompactionTokens = undefined;
   const source = await compactionSourceOf(state, live, event.turnId);
-  if (state.live !== live) {
+  if (!event.isStillLive()) {
     return;
   }
   live.drawer.compact({

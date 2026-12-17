@@ -56,6 +56,17 @@ export interface SeatProcess extends Disposable {
   signal(signal: SeatSignal): void;
   /** Requests SIGKILL through this invocation's own handle. False means delivery is not confirmed. */
   stopExact?(clock: Clock): Promise<boolean>;
+  /**
+   * Whether this process's exit would be reported as it happens: false while the holder that holds it does not
+   * answer. Absent for a process whose exit is always reported, as one this daemon runs itself.
+   */
+  isReportable?(): boolean;
+  /**
+   * Calls `listener` each time this process's exit is found not reportable as it happens: when the holder that holds
+   * it stops answering, and at each attempt to reach that holder again that fails. Until the returned function is
+   * called. Absent where `isReportable` is.
+   */
+  onUnreportable?(listener: () => void): () => void;
   /** The independent holder evicted unread output from this process. */
   onOutputGap?(listener: () => void): void;
   /** Exactly one listener, handed each chunk as delivered, with no copy. */

@@ -127,15 +127,13 @@ function sendMessage(run: ModelRun): void {
   run.world.stdin.push({ type: "user", uuid, message: { role: "user", content: messageText(uuid) } });
 }
 
-function withdrawMessage(run: ModelRun, pick: number): void {
-  const uuid = run.messages[pick % Math.max(1, run.messages.length)] ?? "user-none";
-  sendControl(
-    run,
-    wireObject([
-      ["subtype", "cancel_async_message"],
-      ["message_uuid", uuid],
-    ]),
-  );
+/**
+ * Desktop asks about a message it sent, picked from those it sent: withdrawing it, or Send now on it, picked counting
+ * back from the latest, as a person presses it on the message still waiting.
+ */
+function askAboutMessage(run: ModelRun, at: number, request: JsonRecord): void {
+  const uuid = run.messages.at(at % Math.max(1, run.messages.length)) ?? "user-none";
+  sendControl(run, { ...request, ...wireObject([["message_uuid", uuid]]) });
 }
 
 function drainRequest(canInterrupt: boolean): JsonRecord {
@@ -198,7 +196,9 @@ function applyDesktop(run: ModelRun, op: ModelOp): void {
   if (op.kind === "user") {
     sendMessage(run);
   } else if (op.kind === "cancel_message") {
-    withdrawMessage(run, op.pick);
+    askAboutMessage(run, op.pick, { subtype: "cancel_async_message" });
+  } else if (op.kind === "send_now") {
+    askAboutMessage(run, -1 - op.pick, { subtype: "update_queued_message", priority: "now" });
   } else if (op.kind === "answer") {
     answerCard(run, op);
   } else if (op.kind === "answer_unknown") {
@@ -292,4 +292,4 @@ function applyOp(run: ModelRun, op: ModelOp): void {
 }
 
 export type { ModelRun };
-export { applyOp, startModelRun };
+export { applyOp, openCards, startModelRun };

@@ -1,7 +1,10 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { readProcStart } from "../composition/platform.ts";
+import { endOwned, owning } from "./_acp-owned-processes.ts";
 import { sessionIdOfPid } from "./acp-session-lookup.adapter.ts";
+
+afterAll(endOwned);
 
 /*
  * `sessionIdOfPid` reads `<config>/sessions/<pid>.json` only when the recorded process is still alive and matches
@@ -61,7 +64,7 @@ test("returns undefined when a live process's procStart disagrees with the recor
 
 test("returns undefined when the recorded process is no longer alive", async () => {
   await using config = makeConfigEnv();
-  const child = Bun.spawn(["true"], { stdout: "ignore", stderr: "ignore" });
+  const child = owning(Bun.spawn(["true"], { stdout: "ignore", stderr: "ignore" }));
   await child.exited;
 
   await Bun.write(

@@ -9,11 +9,13 @@
 import cliManifest from "../apps/cli/package.json" with { type: "json" };
 import pipeManifest from "../apps/pipe/package.json" with { type: "json" };
 import webManifest from "../apps/web/package.json" with { type: "json" };
+import { SEATD_BUILD_DEFINE } from "../packages/protocol/src/seatd-variables.ts";
 import { DEFAULT_LIBRARY_PATH, LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { buildArchive } from "./build-archive.ts";
-import { buildCommitDefines } from "./build-commit.ts";
+import { buildIdentityDefines } from "./build-identity.ts";
 import { INTEL_MAC_ARCH, INTEL_MAC_LIBRARY_PATH } from "./build-native-target.ts";
 import { type BuildRequest, buildRequestOf, type Executable, INTEL_MAC_BUN_TARGET } from "./build-request.ts";
+import { isOnPinnedBun, RUNNING_BUN, UNPINNED_EXIT } from "./bun-pin.ts";
 
 const WEB_APP_DIR = Bun.fileURLToPath(new URL("../apps/web/", import.meta.url));
 
@@ -33,7 +35,7 @@ const HOLDER_ENTRY = "apps/terminal-holder/src/main.ts";
 const PIPE_NAME = "seatd-pipe";
 const MULTICALL_NAME = "seatd";
 const MULTICALL_ENTRY = "scripts/seatd-multicall.ts";
-const MULTICALL_DEFINE = "SEATD_MULTICALL=true";
+const MULTICALL_DEFINE: string = `${SEATD_BUILD_DEFINE.multicall}=true`;
 
 /**
  * The service files a host installs beside the programs, its own platform's: systemd's user units on Linux, launchd's
@@ -107,15 +109,11 @@ const buildLibraryIfStale = async (path: string, target: BuildRequest["target"])
     console.log(`the screen engine library is current: ${path}`);
     return true;
   }
-  const command = ["bun", "scripts/build-native.ts"];
+  const command = [RUNNING_BUN, "scripts/build-native.ts"];
   if (target === INTEL_MAC_BUN_TARGET) {
     command.push("--arch", INTEL_MAC_ARCH);
   }
-  const native = Bun.spawn(command, {
-    cwd: ROOT,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
+  const native = Bun.spawn(command, { cwd: ROOT, stdout: "inherit", stderr: "inherit" });
   return (await native.exited) === 0;
 };
 
@@ -125,7 +123,8 @@ const compile = async (
   { stage, target, defines }: { stage: string; target: BuildRequest["target"]; defines: readonly string[] },
 ): Promise<boolean> => {
   const outfile = `${stage}/${executable.name}`;
-  const command = ["bun", "build", ...COMPILE_FLAGS, ...defines, executable.entry, "--outfile", outfile];
+  const command = [RUNNING_BUN, "build", ...COMPILE_FLAGS, ...defines, executable.entry];
+  command.push("--outfile", outfile);
   if (target !== undefined) {
     command.push(`--target=${target}`);
   }
@@ -241,7 +240,7 @@ const build = async (request: BuildRequest): Promise<boolean> => {
     for (const name of services) {
       await Bun.write(`${stage}/${name}`, Bun.file(`${SERVICE_FILES.folder}${name}`));
     }
-    const defines = buildCommitDefines(ROOT);
+    const defines = buildIdentityDefines(ROOT, cliManifest.version);
     if (!(await stageExecutables(built, { stage, target, defines }))) {
       return false;
     }
@@ -272,8 +271,12 @@ const build = async (request: BuildRequest): Promise<boolean> => {
 };
 
 const main = async (): Promise<number> => {
+  const args = Bun.argv.slice(2);
+  if (!(await isOnPinnedBun(ROOT, "build", args))) {
+    return UNPINNED_EXIT;
+  }
   const programs = executables();
-  const request = buildRequestOf(Bun.argv.slice(2), { defaultOut: DEFAULT_OUT, programs });
+  const request = buildRequestOf(args, { defaultOut: DEFAULT_OUT, programs });
   if (request === undefined) {
     console.error(USAGE);
     const names = programs.map((executable) => executable.name);

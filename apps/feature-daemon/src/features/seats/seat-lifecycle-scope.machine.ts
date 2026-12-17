@@ -2,6 +2,7 @@ import type { ScopeName } from "#kernel/scope-name.ts";
 import {
   type DeferredStamp,
   LEADER_VANISHED_CAUSE,
+  PROVEN_UNSEEN_EXIT,
   type ScopeStopLimits,
   type SeatEffect,
   type SeatExit,
@@ -49,7 +50,7 @@ function endOfKilledSeat(
   event: Extract<SeatLifecycleEvent, { readonly kind: "processExited" | "leaderVanished" }>,
 ): DeferredStamp {
   if (event.kind === "leaderVanished") {
-    return { reason: "faultTruncated", cause: LEADER_VANISHED_CAUSE };
+    return { reason: "faultTruncated", cause: event.cause ?? LEADER_VANISHED_CAUSE };
   }
   if (state.scope === undefined && isSigkillExit(event.exit)) {
     return { reason: "killed", cause: undefined };
@@ -74,7 +75,9 @@ function stampEffects(stamp: DeferredStamp | undefined): readonly SeatEffect[] {
  * stamped as the exit shows. A scoped seat whose stop has not answered waits for it, keeping that stamp as a candidate
  * a landed stop turns into `killed`, and keeps its name blocked until it does, as the legacy keeps the handle
  * (`pty/Lifecycle.kt:1098-1102`). A vanished leader ends a killed seat the way an exit does; the legacy reconciles a
- * killed handle the same (`pty/Lifecycle.kt:1508-1531`, `removeKilledHandleIfSafe`).
+ * killed handle the same (`pty/Lifecycle.kt:1508-1531`, `removeKilledHandleIfSafe`). Its end is proven, though no one
+ * saw it, only where its recorded life has ended and a stop answered for its scope, `stopped` or `gone`: no unit and
+ * no leader left to make one. A leader placed outside proves nothing.
  */
 function exitFromKilling(
   state: StateOf<"killing">,
@@ -83,6 +86,8 @@ function exitFromKilling(
   let exit = UNOBSERVED_EXIT;
   if (event.kind === "processExited") {
     ({ exit } = event);
+  } else if (event.isLifeEnded === true && state.isScopeStopConfirmed) {
+    exit = PROVEN_UNSEEN_EXIT;
   }
   let end: DeferredStamp | undefined;
   if (!state.isStamped) {

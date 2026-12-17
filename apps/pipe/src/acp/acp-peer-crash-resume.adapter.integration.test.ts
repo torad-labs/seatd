@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { endOwned } from "./_acp-owned-processes.ts";
 import {
   CRASH_TEST_MS,
   crashedSession,
@@ -14,6 +15,9 @@ import { wireObject } from "./acp-json.policy.ts";
  * recovery prompt carries the unconfirmed message once, whether native resume is accepted or refused and with or
  * without a session map. A completed recovery settles that message for its native conversation, not for a new one.
  */
+
+// Ends the bridges a test the runner gave up on left, which its own `finally` never reached.
+afterAll(endOwned);
 
 test(
   "a completed recovery is not replayed on later native resumes but is kept for a fresh conversation",

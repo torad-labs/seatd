@@ -11,6 +11,7 @@ import {
 } from "./_acp-launch-session-scene.ts";
 import { heard, isProcessRunning, ownGroup, recorded, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
+import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
@@ -172,11 +173,11 @@ test("a stop of a command that had failed by itself says it is no longer running
 });
 
 test.each([
-  { label: "success", status: "completed", immediate: ["completed"] },
-  { label: "failure, once the group is gone", status: "failed", immediate: [] },
+  { label: "success, as completed", status: "completed", immediate: ["completed"], reads: "completed" },
+  { label: "failure, as stopped once the group is gone", status: "failed", immediate: [], reads: "stopped" },
 ] as const)(
-  "a command still running after its stop is listed again at once and ends once, as agy reports $label",
-  async ({ status, immediate }) => {
+  "a command still running after its stop is listed again at once and ends once when agy reports $label",
+  async ({ status, immediate, reads }) => {
     await inSessionScene(
       async (world) => {
         const shell = await served(world, { callId: "call-a", step: STEP, command: COUNTING });
@@ -194,11 +195,12 @@ test.each([
           world.endTask(STEP, status);
           expect(world.ends(STEP)).toEqual(immediate);
           expect(isProcessRunning(shell.pid)).toBe(true);
-          // The watch confirms the end after a failure, but never invents a stop or a second end.
+          // A failure after the signal is the signal's doing, and reads stopped once the watch confirms the group gone;
+          // a success is the command's own. The watch never adds a second end.
           endGroup();
           await waitUntil(() => stopLogs(world, "stop-1").length > 1, "the watch seeing the command gone");
           await Bun.sleep(DRAWN_MS);
-          expect(world.ends(STEP)).toEqual([status]);
+          expect(world.ends(STEP)).toEqual([reads]);
           expect(stopLogs(world, "stop-1")).toEqual([
             logLine({ event: "answered", rest: "outcome=pending reply=error" }),
             logLine({ event: "settled", rest: "outcome=seen_ended" }),
@@ -227,6 +229,8 @@ test("a stop whose connection closed before the command was seen to end never en
         await waitUntil(() => stopLogs(world, "stop-1").length > 1, "the watch ending with its connection");
         endGroup();
         await shell.exited;
+        // The command has ended, its group gone and not its leader alone, before what its end drew is looked at.
+        await untilGroupGone(process, shell.pid);
         await Bun.sleep(DRAWN_MS);
         expect(world.ends(STEP)).toEqual([]);
         expect(stopLogs(world, "stop-1")[1]).toBe(

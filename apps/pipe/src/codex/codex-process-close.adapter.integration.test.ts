@@ -25,6 +25,7 @@ for (;;) {
     send({ jsonrpc: "2.0", id: message.id, result: { thread: { id: "thread-1" } } });
   } else if (message.method === "turn/start") {
     send({ jsonrpc: "2.0", id: message.id, result: { turn: { id: "turn-1" } } });
+    send({ jsonrpc: "2.0", method: "turn/started", params: { threadId: "thread-1", turn: { id: "turn-1", status: "inProgress", items: [] } } });
     send({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { id: "turn-1", status: "completed" } } });
   } else if (message.id !== undefined) {
     send({ jsonrpc: "2.0", id: message.id, result: {} });

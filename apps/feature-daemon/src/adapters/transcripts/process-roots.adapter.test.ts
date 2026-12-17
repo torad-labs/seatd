@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { createContainmentMembershipMemory } from "@seatd/host/containment-membership.memory";
 import {
   createProcessFactsMemory,
@@ -17,6 +17,7 @@ import { createProcessObserver, type ProcessOwner } from "./process-observation.
 const CAPACITY = 4096;
 const TURNOVER = 4200;
 const TEST_MS = 15_000;
+const FROZEN_AT_MS = 1_000_000_000_000;
 const CPU_TICKS = 7;
 const MORE_TICKS = 8;
 const ALIAS_START = 100;
@@ -38,6 +39,15 @@ interface Edge {
   ): ProcessOwner;
   remove(pid: number): void;
 }
+
+// The observer's scan budget runs on the wall clock. These tests drive thousands of synchronous observations over
+// in-memory facts, so a descheduled run must not spend a budget that has no meaning here: the clock stands still.
+beforeEach(() => {
+  setSystemTime(new Date(FROZEN_AT_MS));
+});
+afterEach(() => {
+  setSystemTime();
+});
 
 /** What a scripted leader refuses: its fact, when it is to read as the host not answering. */
 function refusals(isUnreadable: boolean): MemoryProcess {
@@ -120,8 +130,9 @@ test(
     const filler = edge.put(OWNERS.filler.pid, OWNERS.filler.start);
     for (let index = 0; index < CAPACITY - protectedOwners.length; index += 1) {
       const owner = { ...filler, startedAtMs: index + ALIAS_START };
-      if (edge.observer.observe(owner, { isFresh: true }).kind !== "known") {
-        throw new Error(`Live capacity ${index} was unexpectedly refused`);
+      const observation = edge.observer.observe(owner, { isFresh: true });
+      if (observation.kind !== "known") {
+        throw new Error(`Live capacity ${index} was unexpectedly refused: ${observation.reason}`);
       }
     }
     const next = edge.put(OWNERS.next.pid, OWNERS.next.start);
@@ -160,8 +171,9 @@ test(
     const edge = processEdge();
     const live = edge.put(OWNERS.live.pid, OWNERS.live.start);
     for (let index = 0; index < CAPACITY - 1; index += 1) {
-      if (edge.observer.observe({ ...live, startedAtMs: index }, { isFresh: true }).kind !== "known") {
-        throw new Error(`Live prefix ${index} was unexpectedly refused`);
+      const observation = edge.observer.observe({ ...live, startedAtMs: index }, { isFresh: true });
+      if (observation.kind !== "known") {
+        throw new Error(`Live prefix ${index} was unexpectedly refused: ${observation.reason}`);
       }
     }
     const retired = edge.put(OWNERS.reused.pid, OWNERS.reused.start);

@@ -8,6 +8,7 @@ import { dispatch } from "./seat-dispatch.service.ts";
 import { stopForDrain } from "./seat-drain.service.ts";
 import { bindIsolatedProcess, isolatedProcess } from "./seat-isolated-launch.service.ts";
 import type { ProcessSpec, SeatProcess } from "./seat-launcher.port.ts";
+import { recordLeader } from "./seat-leader-life.service.ts";
 import { nativeProcess } from "./seat-native-launch.service.ts";
 import type { ExternalLaunch } from "./seat-pipe.port.ts";
 import { logRefusal, refusalKindOf } from "./seat-refusal-log.service.ts";
@@ -101,6 +102,7 @@ function finishLaunch(
   // hears it. The notice goes before the process is listened to, so it reaches events before the process's output.
   core.deps.notices.started(seat);
   runtime.process = seatProcess;
+  recordLeader(generation, seatProcess.pid);
   try {
     dispatch(generation, {
       kind: "spawnSucceeded",
@@ -229,7 +231,12 @@ async function spawnOnce(
   if (!admitted.ok) {
     return refused(core, request, admitted.error, external);
   }
-  return launch(core, request, admitted.value.runtime);
+  const launched = await launch(core, request, admitted.value.runtime);
+  if (!launched.ok) {
+    // A seat admitted and not started: the holder or the pipe launcher could not start its program.
+    logRefusal(core, { requester: request.requester, kind: "launchFailed" });
+  }
+  return launched;
 }
 
 /**

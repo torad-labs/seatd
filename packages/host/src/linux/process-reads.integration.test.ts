@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { testsOn } from "../_platform-tests.ts";
 import type { ProcessFact, Read } from "../process-facts.port.ts";
+import { writeOwnSelf } from "./_own-proc.ts";
 import { openPathsOf } from "./open-files.ts";
 import { createLinuxProcessFacts } from "./process-facts.adapter.ts";
 
@@ -46,7 +47,7 @@ async function withProc<Answer>(
 ): Promise<Answer> {
   const root = `/tmp/seatd-proc-reads-${crypto.randomUUID()}`;
   try {
-    await Bun.write(`${root}/self/stat`, SELF_STAT);
+    await writeOwnSelf(root, SELF_STAT);
     await write(root);
     return body(root);
   } finally {
@@ -58,12 +59,12 @@ function replacedRootTests(): void {
   test("a /proc replaced since the reader was made reads a missing pid as unreadable, never absent", async () => {
     const root = `/tmp/seatd-proc-reads-${crypto.randomUUID()}`;
     try {
-      await Bun.write(`${root}/self/stat`, SELF_STAT);
+      await writeOwnSelf(root, SELF_STAT);
       const facts = createLinuxProcessFacts({ procRoot: root });
       expect(facts.fact(NOBODY).kind).toBe("absent");
       // Moved aside, not removed, so the new folder cannot be given the old one's inode.
       await run(["mv", "--", root, `${root}-before`]);
-      await Bun.write(`${root}/self/stat`, SELF_STAT);
+      await writeOwnSelf(root, SELF_STAT);
       expect(facts.fact(NOBODY).kind).toBe("unreadable");
       expect(facts.threads(NOBODY).kind).toBe("unreadable");
     } finally {

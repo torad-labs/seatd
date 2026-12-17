@@ -1,7 +1,7 @@
 import type { ContainmentKey, ContainmentMembership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { coverageOf, harnessScan, reasonOf } from "./harness-processes.ts";
-import { collectProcesses, MAX_PROCESSES, ownReadOf, SCAN_MS, topologyOf } from "./observed-processes.ts";
+import { collectProcesses, MAX_PROCESSES, ownReadOf, topologyOf } from "./observed-processes.ts";
 import { resolveOwnedEnvironment } from "./process-environment.adapter.ts";
 import { lineageLeaderIdentity, traceLineage } from "./process-lineage.adapter.ts";
 import type {
@@ -45,7 +45,7 @@ function sameIds(left: readonly (number | string)[], right: readonly (number | s
 
 /** The scope's members as the containment reads them now, within the scan's budget. */
 function membersOf(host: Host, containment: ContainmentKey): ReturnType<ContainmentMembership["members"]> {
-  return host.membership.members(containment, { processes: MAX_PROCESSES, until: Date.now() + SCAN_MS });
+  return host.membership.members(containment, { processes: MAX_PROCESSES });
 }
 
 /** Whether a process read again is the one read, with the same threads where they bound what was read. */
@@ -113,21 +113,12 @@ function scan(host: Host, owner: ProcessOwner): ProcessObservation {
     let pending = [owner.pid];
     let coverage: "scope" | "tree" = "tree";
     if (scope !== undefined) {
-      const members = knownValue(
-        host.membership.members(
-          { id: scope, leader: owner.pid },
-          { processes: MAX_PROCESSES, until: sampledAt + SCAN_MS },
-        ),
-      );
+      const members = knownValue(membersOf(host, { id: scope, leader: owner.pid }));
       scopeIdentity = members.mark;
       pending = [...members.pids];
       coverage = coverageOf(host);
     }
-    const processes = collectProcesses(host.facts, pending, {
-      isTree: scope === undefined,
-      deadline: sampledAt + SCAN_MS,
-      coverage,
-    });
+    const processes = collectProcesses(host.facts, pending, { isTree: scope === undefined, coverage });
     const observation: ProcessObservation = { kind: "known", sampledAt, coverage, scopeIdentity, processes };
     if (!validate(host, owner, observation)) {
       throw new Error("process or scope identity changed during observation");

@@ -1,12 +1,16 @@
+import type { Read } from "@seatd/host/process-facts.port";
+import type { ExactProcess, PidOnly } from "@seatd/host/process-signals.port";
+import { parseProcessStart } from "@seatd/host/process-start";
 import { ESCAPE_MARKER, type EscapeEnv, trimmedBaseOf } from "./pipe-escape.policy.ts";
 
 /*
  * The hand-off between the escape's two runs of the launcher (37-splice-bundled-seatd.md section 6.2): which
  * environment names cross, the text they cross as, where their folder sits, and what the run inside puts back.
- * The folder is made fresh for each launch by the adapter, owner-only with an unpredictable name, and holds two
+ * The folder is made fresh for each launch by the adapter, owner-only with an unpredictable name, and holds three
  * files: the environment's, whose unlink is the one claim that decides which of the two runs launches, and the
  * ready file the run inside publishes with its own pid before it claims, which is how the outer launcher learns
- * where its stops belong.
+ * where its stops belong; beside it, published first, the start of that run's life (`readyRunOf`), so that no later
+ * process given the pid is taken for it.
  *
  * Which names cross: all of the launch's, in their given order, once each, minus the ones below. A name that is
  * not a shell identifier (such as `BASH_FUNC_x%%`) cannot be set in a service, and the names a service manager
@@ -151,6 +155,50 @@ function readyPidOf(text: string | undefined): number | undefined {
 }
 
 /**
+ * The file beside the ready file at `readyPath` that holds the start of the life of the run with `pid`: named for the
+ * pid, so a start is only ever read for the pid it was written with.
+ */
+function readyStartFileOf(readyPath: string, pid: number): string {
+  return `${readyPath}.${pid}.start`;
+}
+
+/** What a reader of a ready file learns of the run it names. */
+interface ReadyRead {
+  readonly readyText: string | undefined;
+  /** The text of the start file for `pid`, or undefined when there is none. */
+  startTextOf(pid: number): string | undefined;
+  /** The life that has the pid now, read when the run's own start was never written. */
+  lifeOf(pid: number): Read<ExactProcess>;
+}
+
+/**
+ * The run a ready file names: its pid, which the ready file holds as every build has written it, and the start of its
+ * life, which a build that knows it publishes in a file of its own beside the ready file before the ready file, where
+ * a build before it never looks. A ready file with no start file beside it is from a build that wrote none: the life
+ * the pid names is read now, as that build's launcher took the pid then. A run whose start cannot be had is named by
+ * its pid alone, which no stop is sent to and which is gone only once no process has the pid.
+ */
+function readyRunOf(read: ReadyRead): ExactProcess | PidOnly | undefined {
+  const pid = readyPidOf(read.readyText);
+  if (pid === undefined) {
+    return undefined;
+  }
+  const startText = read.startTextOf(pid);
+  if (startText !== undefined) {
+    const start = parseProcessStart(startText.trim());
+    if (start === undefined) {
+      return { pid };
+    }
+    return { pid, start };
+  }
+  const life = read.lifeOf(pid);
+  if (life.kind !== "known") {
+    return { pid };
+  }
+  return life.value;
+}
+
+/**
  * The names among `present` the hand-off makes stale in the run inside: everything it does not carry that the
  * manager did not set for this unit. The run's environment is then the launch's own plus the manager's, never
  * what its runtime happened to load (an `.env` file first) before the hand-off was put back.
@@ -162,7 +210,7 @@ function droppedEnvNamesOf(
   return present.filter((name) => !(isManagerName(name) || Object.hasOwn(restored, name)));
 }
 
-export type { HandoffClaim, HandoffRead };
+export type { HandoffClaim, HandoffRead, ReadyRead };
 export {
   droppedEnvNamesOf,
   forwardedEnvNamesOf,
@@ -171,5 +219,7 @@ export {
   handoffTextOf,
   readyFileOf,
   readyPidOf,
+  readyRunOf,
+  readyStartFileOf,
   restoredEnvOf,
 };

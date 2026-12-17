@@ -7,6 +7,7 @@ import { childEnvironment, LONG_TEST_TIMEOUT_MS } from "./_cli.ts";
 import { type BootedDaemon, claudeTranscriptPath, type DaemonHome, unwrap } from "./_harness.ts";
 import { absolute, memoryHolder, memoryHolderRig } from "./_memory-holder-rig.ts";
 import { DESKTOP_FIRST } from "./_pipe-desktop.ts";
+import { turnTo } from "./_pipe-turn.ts";
 
 /*
  * A planned restart of seatd under live Claude Desktop sessions (32-pipe-seats.md section 4), as at 22:48 on
@@ -25,9 +26,6 @@ const MID_TURN = '{"type":"stand_in","do":"startTurn"}';
 const END_TURN = '{"type":"stand_in","do":"endTurn"}';
 const WHILE_AWAY = '{"type":"user","message":{"role":"user","content":"written while seatd was away"}}';
 const HIS_WORDS = "Carry on after the restart";
-const NEVER_ASKED = "has never asked for input";
-/** One tick past adoption on the manual clock, so a turn sent after the restart is strictly after `startedAt`. */
-const AFTER_START_MS = 1;
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
@@ -100,27 +98,6 @@ function pidsListed(daemon: BootedDaemon, sessions: readonly Session[]): Promise
   );
 }
 
-/** His words as a person's own turn to the seat, sent again while its launcher has not asked the new daemon yet. */
-function turnTo(daemon: BootedDaemon, seat: string): Promise<string> {
-  return awaitValue(
-    daemon,
-    async () => {
-      const sent = unwrap(
-        await daemon.host.sendMessage({ seat, text: HIS_WORDS, delivery: "terminal", verbatim: true }),
-      );
-      const row = await awaitDelivery(daemon, sent.messageId, {
-        states: ["actuated", "confirmed", "unverifiable", "failed"],
-      });
-      // A turn no launcher asked for failed with nothing written, so sending it again cannot write it twice.
-      if (row.state === "failed" && row.failureReason?.includes(NEVER_ASKED) === true) {
-        return;
-      }
-      return row.state;
-    },
-    { what: `the turn to ${seat} taken by its launcher` },
-  );
-}
-
 /** Everything the stand-in read, in order, from what Desktop received on the launcher's output once it closed. */
 async function readBy(
   session: Session,
@@ -183,9 +160,10 @@ test(
     expect(restored.seatId).not.toBe(assigned.seatId);
     const adopted = unwrap(await second.host.list()).seats.find((row) => row.seat === "desk-1");
     expect(adopted?.id).toBe(restored.seatId);
-    second.root.clock.advance(AFTER_START_MS);
     for (const session of sessions) {
-      expect(["actuated", "confirmed"]).toContain(await turnTo(second, session.seat));
+      expect(["actuated", "confirmed"]).toContain(
+        await turnTo(second, { seat: session.seat, words: HIS_WORDS }),
+      );
     }
     await midTurn?.write(END_TURN);
 
@@ -224,7 +202,6 @@ test(
     if (address === undefined) {
       throw new Error("missing episode");
     }
-    first.root.clock.advance(AFTER_START_MS);
     const sent = unwrap(
       await first.host.sendMessage({
         seat: address,

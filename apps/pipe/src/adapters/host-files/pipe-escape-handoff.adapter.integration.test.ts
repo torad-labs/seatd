@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -36,10 +36,12 @@ const PERMISSION_BITS = 0o777;
 const CONTENTS = '{"SECRET_KEY":"a key value"}';
 const CHILD_PID = 4321;
 const OTHER_PID = 9999;
+/** The adapter, as a process that writes one hand-off imports it. */
+const ADAPTER = `${import.meta.dir}/pipe-escape-handoff.adapter.ts`;
 
 const scratchDirs: string[] = [];
 
-afterEach(async () => {
+afterAll(async () => {
   await Promise.all(scratchDirs.splice(0).map((dir) => Bun.$`rm -rf ${dir}`.quiet()));
 });
 
@@ -165,6 +167,16 @@ test("a dangling link at the ready file's place is replaced by the file itself, 
   expect(existsSync(`${root}/missing-target`)).toBe(false);
 });
 
+test("something left at a name the pid could predict does not keep the run from saying where it is", () => {
+  const root = scratchDirOf();
+  const uid = ownUidOf(root);
+  const path = `${root}/ready`;
+  writeFileSync(`${path}.${CHILD_PID}.tmp`, "left by an earlier run of the same pid");
+  expect(writeReadySync(path, CHILD_PID)).toBe(true);
+  expect(readReadySync(path, uid)).toBe(`${CHILD_PID}\n`);
+  expect(readFileSync(`${path}.${CHILD_PID}.tmp`, "utf8")).toBe("left by an earlier run of the same pid");
+});
+
 test("removing the folder takes everything in it, and says nothing when it is gone", () => {
   const root = scratchDirOf();
   const dir = `${root}/handoff`;
@@ -174,4 +186,47 @@ test("removing the folder takes everything in it, and says nothing when it is go
   removeHandoffDirSync(dir);
   expect(existsSync(dir)).toBe(false);
   removeHandoffDirSync(dir);
+});
+
+/**
+ * Writes the hand-off in a process of its own whose file system refuses every hard link with `code`, as a drive
+ * without them does (macOS's FAT and ExFAT say ENOTSUP, Linux's vfat EPERM): the runtime's `linkSync` is replaced
+ * before anything loads, the edge only. Answers what the write said and what the folder then held.
+ */
+async function writtenWhereLinksAreRefused(code: string): Promise<{ isWritten: boolean; left: string[] }> {
+  const root = scratchDirOf();
+  const folder = `${root}/handoff`;
+  mkdirSync(folder);
+  const refuse = `${root}/refuse-links.ts`;
+  const writer = `${root}/write-handoff.ts`;
+  writeFileSync(
+    refuse,
+    `require("node:fs").linkSync = () => { throw Object.assign(new Error("${code}: link"), { code: "${code}" }); };\n`,
+  );
+  writeFileSync(
+    writer,
+    [
+      'import { readdirSync } from "node:fs";',
+      `import { writeHandoffSync } from ${JSON.stringify(ADAPTER)};`,
+      `const isWritten = writeHandoffSync(${JSON.stringify(`${folder}/env.json`)}, ${JSON.stringify(CONTENTS)});`,
+      `console.log(JSON.stringify({ isWritten, left: readdirSync(${JSON.stringify(folder)}) }));`,
+      "",
+    ].join("\n"),
+  );
+  const child = Bun.spawn([process.execPath, "--preload", refuse, writer], {
+    stdin: "ignore",
+    stderr: "inherit",
+  });
+  const [said] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  return JSON.parse(said);
+}
+
+test("on a drive without hard links the hand-off is not written and leaves nothing, so the launch stays in place", async () => {
+  // The launch stays in place on that answer: pipe-escape.service.test.ts, the hand-off that cannot be written.
+  const refused = await Promise.all(["ENOTSUP", "EPERM"].map(writtenWhereLinksAreRefused));
+
+  expect(refused).toEqual([
+    { isWritten: false, left: [] },
+    { isWritten: false, left: [] },
+  ]);
 });

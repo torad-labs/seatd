@@ -5,12 +5,16 @@ import {
   mkdtempSync,
   openSync,
   readSync,
-  renameSync,
   rmSync,
   unlinkSync,
-  writeSync,
 } from "node:fs";
+import {
+  type PrivateFileFailure,
+  replacePrivateFile,
+  writePrivateFile,
+} from "@seatd/host/files/private-file";
 import type { HandoffClaim, HandoffRead } from "../../pipe/pipe-escape-handoff.policy.ts";
+import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
  * Confined `node:fs` for the no-new-privileges escape's hand-off folder (37-splice-bundled-seatd.md section
@@ -36,19 +40,17 @@ const decoder = new TextDecoder();
 /** Read a file without following a link and without blocking on a FIFO put in its place. */
 const READ_ONLY_NO_FOLLOW: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
 
-function writeAllBytes(descriptor: number, bytes: Uint8Array): void {
-  let offset = 0;
-  while (offset < bytes.byteLength) {
-    offset += writeSync(descriptor, bytes, offset, bytes.byteLength - offset);
-  }
-}
-
+/**
+ * A file system without hard links refuses the link that puts a new file at its name: Linux's vfat with EPERM, and
+ * macOS's FAT and ExFAT with ENOTSUP.
+ */
 const HANDOFF_WRITE_FAILURE_CODES: ReadonlySet<string> = new Set([
   "EEXIST",
   "ENOENT",
   "ENOTDIR",
   "EACCES",
   "EPERM",
+  "ENOTSUP",
   "EROFS",
   "ENOSPC",
   "EISDIR",
@@ -94,58 +96,65 @@ function createHandoffDirSync(prefix: string): string | undefined {
 }
 
 /**
- * Writes `contents` to a new file only its owner can read, answering whether it stands written. It never
- * replaces a file that is there, and a file it created but could not fill is removed again.
+ * Whether a whole-file write stands written: false for a failure the hand-off expects of a folder it does not choose
+ * alone (the name taken, the folder gone or closed, the disk full); anything else is thrown.
  */
-function writeExclusiveSync(path: string, contents: string): boolean {
-  let hasCreated = false;
-  try {
-    const descriptor = openSync(path, "wx", OWNER_ONLY);
-    hasCreated = true;
-    try {
-      writeAllBytes(descriptor, new TextEncoder().encode(contents));
-    } finally {
-      closeSync(descriptor);
-    }
-    return true;
-  } catch (error: unknown) {
-    if (hasCreated) {
-      removeFileSync(path);
-    }
-    if (hasErrnoCode(error, HANDOFF_WRITE_FAILURE_CODES)) {
-      return false;
-    }
-    throw error;
+function stands(failure: PrivateFileFailure): boolean {
+  if (failure.leftover !== undefined) {
+    process.stderr.write(`seatd-pipe: failed to remove ${failure.leftover}\n`);
   }
+  if (hasErrnoCode(failure.cause, HANDOFF_WRITE_FAILURE_CODES)) {
+    return false;
+  }
+  throw failure.cause;
 }
 
-/** Writes the hand-off file that carries the forwarded environment. */
+/** Writes the hand-off file that carries the forwarded environment: new, owner-only, never replacing one there. */
 function writeHandoffSync(path: string, contents: string): boolean {
-  return writeExclusiveSync(path, contents);
+  const written = writePrivateFile(path, new TextEncoder().encode(contents), {
+    mode: OWNER_ONLY,
+    unique: crypto.randomUUID(),
+  });
+  if (written.ok) {
+    noteWritten(path, written.value);
+    return true;
+  }
+  return stands(written.error);
+}
+
+/**
+ * Publishes `text` at `path` whole, through the host's one whole-file replace: written beside its place and renamed
+ * into it, so a reader never reads it half-written, and a link planted at its place is replaced, never followed.
+ * Answers whether it stands written.
+ */
+function publishSync(path: string, text: string): boolean {
+  const replaced = replacePrivateFile(path, new TextEncoder().encode(text), {
+    mode: OWNER_ONLY,
+    unique: crypto.randomUUID(),
+  });
+  if (replaced.ok) {
+    noteWritten(path, replaced.value);
+    return true;
+  }
+  return stands(replaced.error);
 }
 
 /**
  * Writes the ready file with the pid of the run inside, so the outer launcher knows where its stops belong
  * before that run's claim can make the launch its own, answering whether it stands written: a run that cannot
- * say where it is must not claim the launch, or the outer launcher cannot answer for it. It is
- * written beside its place and renamed into it, so the file the launcher reads is never read half-written, and
- * a link planted at its place is replaced, never followed.
+ * say where it is must not claim the launch, or the outer launcher cannot answer for it. Its text is the pid and
+ * a newline, as every build has written it and every build's launcher reads it.
  */
 function writeReadySync(path: string, pid: number): boolean {
-  const temporaryPath = `${path}.${pid}.tmp`;
-  if (!writeExclusiveSync(temporaryPath, `${pid}\n`)) {
-    return false;
-  }
-  try {
-    renameSync(temporaryPath, path);
-    return true;
-  } catch (error: unknown) {
-    removeFileSync(temporaryPath);
-    if (hasErrnoCode(error, HANDOFF_WRITE_FAILURE_CODES)) {
-      return false;
-    }
-    throw error;
-  }
+  return publishSync(path, `${pid}\n`);
+}
+
+/**
+ * Writes the start of the run's life in the file beside the ready file named for its pid (`readyStartFileOf`), before
+ * the ready file, answering whether it stands written.
+ */
+function writeReadyStartSync(path: string, start: string): boolean {
+  return publishSync(path, `${start}\n`);
 }
 
 /**
@@ -261,17 +270,6 @@ function readReadySync(path: string, uid: number): string | undefined {
   return read.text;
 }
 
-function removeFileSync(path: string): void {
-  try {
-    unlinkSync(path);
-  } catch (error: unknown) {
-    if (isAbsent(error)) {
-      return;
-    }
-    process.stderr.write(`seatd-pipe: failed to remove hand-off file ${path}: ${describeError(error)}\n`);
-  }
-}
-
 /** Removes the hand-off folder and everything in it, saying nothing when it is already gone. */
 function removeHandoffDirSync(dir: string): void {
   try {
@@ -291,5 +289,6 @@ export {
   readReadySync,
   removeHandoffDirSync,
   writeHandoffSync,
+  writeReadyStartSync,
   writeReadySync,
 };

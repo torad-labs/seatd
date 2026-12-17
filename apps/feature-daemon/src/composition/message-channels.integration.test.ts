@@ -30,12 +30,8 @@ const DUPLICATE_WINDOW_MS = 30_000;
 const INTERVAL_MS = 2000;
 
 function message(world: MessageChannelWorld): ChannelMessage {
-  return {
-    recipient: world.seat,
-    sender: "host",
-    messageId: "bound-message",
-    text: "host: only the selected native recipient receives this message",
-  };
+  const text = "host: only the selected native recipient receives this message";
+  return { recipient: world.seat, sender: "host", messageId: "bound-message", text, session: undefined };
 }
 
 async function deliver(world: MessageChannelWorld): Promise<MessageChannelOutcome> {
@@ -273,6 +269,7 @@ async function verifyOwnedRoot(home: string): Promise<OwnedRootEvidence> {
         sender: "host",
         messageId: "owned-wrapper-message",
         text: OWNED_MESSAGE,
+        session: undefined,
       },
       0,
     );

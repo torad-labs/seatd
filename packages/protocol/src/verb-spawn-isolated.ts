@@ -4,6 +4,7 @@ import type { IsolatedLaunch, IsolationQuery } from "./isolation.types.ts";
 import { readIsolation } from "./isolation-summary.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { isIsolatedEnvKey } from "./seatd-environment.ts";
 import { parseSpawnOptions } from "./spawn-options.ts";
 import type { VerbShape as IsolationShape } from "./verb-set.types.ts";
 import type { VerbSpec } from "./verb-spec.ts";
@@ -13,7 +14,6 @@ const MAX_NAME = 64;
 const MAX_ARG = 32_768;
 const MAX_ARGS = 256;
 const MAX_TOTAL = 262_144;
-const ENV_KEY = /^[A-Za-z_][A-Za-z_0-9]*$/u;
 const BAD_NAME = /[:/\p{Cc}\p{Cs}]/u;
 const EPISODE = /^seat_[0-9]+$/u;
 const SURROGATE = /\p{Cs}/u;
@@ -32,13 +32,6 @@ const LAUNCH_KEYS = [
   "label",
   "outputLog",
 ];
-const RESERVED_ENV =
-  /^(?:(?:HOME|PWD|OLDPWD|PATH|TMPDIR|TEMP|TMP|TERM|COLORTERM|LANG|PTY_SCOPE_ID|__proto__)$|(?:XDG|DBUS|SSH|GPG|SEATD|TORAD|OPENSHELL|LD|DYLD|BASH_FUNC)_)/u;
-
-function isIsolatedEnvKey(key: string): boolean {
-  return ENV_KEY.test(key) && !RESERVED_ENV.test(key);
-}
-
 function validSeat(name: unknown): name is string {
   return (
     typeof name === "string" &&
@@ -203,7 +196,8 @@ function readResources(result: JsonValue): ParseResult<JsonObject> {
 }
 
 const hostOnly = {
-  verbClass: "reserved",
+  access: { callers: "hostOnly", attach: "never", web: "never" },
+  waits: false,
   targetArgument: undefined,
   capability: ISOLATED_SEATS_CAPABILITY,
 } as const;
@@ -239,7 +233,6 @@ export {
   ISOLATED_SPAWN,
   ISOLATION_RECONCILE,
   ISOLATION_STATUS,
-  isIsolatedEnvKey,
   parseIsolationQuery,
   parseReconcile,
   parseSpawnIsolated,

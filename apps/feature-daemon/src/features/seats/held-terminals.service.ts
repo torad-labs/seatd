@@ -1,16 +1,11 @@
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { SEAT_TERMINAL_NAME, seatTerminalEnv } from "#kernel/seat-terminal-env.ts";
 import { claim, dropUnclaimed, replayOffset } from "./held-terminal-claims.service.ts";
-import {
-  clearRetry,
-  createEntry,
-  finish,
-  forget,
-  type HeldTerminalsDeps,
-  type Holding,
-  type HoldingLimits,
-} from "./held-terminal-entries.service.ts";
+import { clearRetry, createEntry, finish, forget, type Holding } from "./held-terminal-entries.service.ts";
+import type { HeldTerminalsDeps, HoldingLimits } from "./held-terminals.port.ts";
 import { bind, openLink } from "./holder-link.service.ts";
+import { holderProcessOf } from "./holder-presence.service.ts";
 import type { HoldingListener, SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { ScreenDrawing } from "./seat-screens.port.ts";
@@ -75,7 +70,7 @@ async function takeOver(
     heldTerminals: connection.held.length,
   });
   state.instance = identity.instance;
-  state.pid = identity.pid;
+  state.holderProcess = holderProcessOf(holding, identity.pid);
   const taken = connection.held.map((terminal) => takenOf(holding, terminal));
   bind(holding, { link, connection });
   return ok(taken);
@@ -213,6 +208,8 @@ export const DEFAULT_HOLDING_LIMITS: HoldingLimits = Object.freeze({
 
 export interface HeldTerminals extends SeatHolding {
   readonly instance: string | undefined;
+  /** The connected holder's build: null for a holder too old to name it, undefined while none is connected. */
+  readonly holderBuild: BuildIdentity | null | undefined;
   observeInput(
     pid: number,
     startIdentity: string,
@@ -229,7 +226,7 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
       link: undefined,
       connection: undefined,
       instance: undefined,
-      pid: undefined,
+      holderProcess: undefined,
       entries: new Map(),
       byProcess: new Map(),
       released: new Set(),
@@ -247,6 +244,13 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
   return {
     get instance(): string | undefined {
       return holding.state.instance;
+    },
+    get holderBuild(): BuildIdentity | null | undefined {
+      const { connection } = holding.state;
+      if (connection === undefined) {
+        return undefined;
+      }
+      return connection.identity.build ?? null;
     },
     observeInput: (pid: number, identity: string, options: { readonly cpuTicks: number }) =>
       observeInput(holding, pid, identity, options.cpuTicks),

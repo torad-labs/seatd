@@ -3,6 +3,7 @@ import type { PipeEvent } from "@seatd/protocol/pipe-events";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { openPipeObservation } from "./pipe-observation.adapter.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
+import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const FAILURE_EXIT = 7;
@@ -13,7 +14,7 @@ const MEGABYTE = 1_048_576;
 /** The first child waits for a byte. Registration and subscription use no time-based start guesses. */
 test("a replacement cannot inherit a child's identity or the tail of its byte stream", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-run-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
+  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
   const options = { cwd: "/tmp", env: {}, isRelayed: true, isStdoutRelayed: true };
   const first = observation.start(["/bin/cat"], options);
   const reader = Bun.spawn([process.execPath, ENTRY, "--subscribe", path], {
@@ -65,7 +66,7 @@ test("a replacement cannot inherit a child's identity or the tail of its byte st
 
 test("a rejected replacement releases its unread stdout before rollback", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-end-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
+  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
   const child = observation.start(["/bin/cat"], {
     cwd: "/tmp",
     env: {},
@@ -113,7 +114,7 @@ test("a rejected replacement releases its unread stdout before rollback", async 
 
 test("a broken output consumer closes the source instead of stranding a writer", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-write-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
+  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
   // An endless writer: an abandoned source without cancellation blocks it on a full pipe for good (the test times out),
   // so it can only end because the read end closed. A finite one could finish once Bun had read ahead.
   const child = observation.start(["/bin/dd", "if=/dev/zero", "bs=65536"], {
@@ -140,7 +141,7 @@ test("a broken output consumer closes the source instead of stranding a writer",
 
 test("a write after the child exits reaches nobody and is never reported as data", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-heir-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
+  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
   // Bun closes a child's stdin when the child exits, so even this descendant, which kept the pipe,
   // reads end-of-file. The write resolves, as it does unobserved, and the stream must not show it.
   const child = observation.start(["/bin/sh", "-c", "exec 3<&0; cat <&3 & exit 0"], {
@@ -182,7 +183,7 @@ test("a write after the child exits reaches nobody and is never reported as data
 
 test("a write the child cannot take is reported as incomplete stdin and never as data", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-shut-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
+  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
   const mark = `${path}-go`;
   // The child has closed its stdin and stays until the mark exists, so the write meets a living child.
   const program = `exec <&-; printf shut; while [ ! -e "${mark}" ]; do sleep 0.05; done`;
@@ -237,7 +238,7 @@ test("a write the child cannot take is reported as incomplete stdin and never as
 
 test("a write still going when the child exits is reported as incomplete stdin, never as data", async () => {
   const path = `${await realPathOf("/tmp")}/pipe-cut-${crypto.randomUUID()}`;
-  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]));
+  const observation = openPipeObservation(path, new Map([["SIGTERM", SIGTERM]]), SYSTEM_TIMER);
   // The child takes one byte and exits while far more than a pipe holds is still being written.
   const child = observation.start(["/bin/sh", "-c", "head -c 1 >/dev/null"], {
     cwd: "/tmp",

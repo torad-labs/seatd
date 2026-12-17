@@ -191,20 +191,21 @@ being fetched at an unpinned version.
 bun run check
 ```
 
-`scripts/check.ts` runs, in order: `bun install --frozen-lockfile
---ignore-scripts`, Biome, dependency-cruiser, knip, ast-grep, `tsc --noEmit`
-over the whole tree, `tsc --noEmit` over the packages alone (for
-`isolatedDeclarations`), the native build, `bun test` over every test, and
-the tmux parity corpus. It reports every failure rather than stopping at the
-first. Run it before opening a pull request.
+Run this before opening a pull request. After the frozen install,
+`scripts/check.ts` overlaps independent checks: Biome, dependency-cruiser,
+knip, ast-grep, the workspace and package declaration type checks, and the
+native build. The full test suite and tmux parity corpus use the native
+library. The check reports failures together rather than stopping at the first.
 
-CI (`.github/workflows/ci.yml`) does not invoke `bun run check` itself. It
-runs the same tools as named steps on `ubuntu-latest` and `macos-latest`:
-the install, the native build, Biome in CI mode over the whole tree,
-ast-grep, dependency-cruiser, knip, both type checks, the full test suite
-(followed by the same skipped-test check), and parity. `bun run check` is
-the closest single local equivalent, and CI must be green on both systems
-before a change merges.
+`bun run build` runs only on the Bun `.tool-versions` pins: on any other it
+stops before doing anything, names both versions and says how to install the
+pinned one, since a compiled program carries the Bun that compiled it. Every
+bun it starts is the one running it, never another found on `PATH`.
+
+CI (`.github/workflows/ci.yml`) runs the same gates on Linux and macOS,
+with whole-tree Biome on both. Each platform splits the suite across runners.
+Every shard checks its own JUnit report for skipped and todo tests. Both
+platform checks must pass before merging.
 
 The macOS packaged check (`.github/workflows/macos-packaged.yml`) also runs
 on every pull request, and by hand. On `macos-15` it builds the
@@ -260,6 +261,20 @@ bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 ```
 
 ### Tests
+
+After installing dependencies and building the native library, run the
+whole suite without repeating the static checks:
+
+```sh
+bun run test
+```
+
+The local check and test commands run four Bun workers. Each worker shares
+its module registry across files, as the serial runner does. CI uses two
+workers per shard. `scripts/test-timings.json` helps Bun start long files
+early and balance the shards. Its values are scheduling hints in milliseconds,
+not a list of tests to run. New files participate through normal discovery.
+For a serial comparison, use `bun test --timeout=30000` instead.
 
 Run the test files that cover your change by naming them:
 
@@ -329,7 +344,7 @@ name both: a pass with one named says nothing of the other, and a
 
 ### The session model
 
-`seatd-pipe`'s ACP translator has two generated checks in `apps/pipe/src/acp`.
+`seatd-pipe`'s ACP translator has three generated checks in `apps/pipe/src/acp`.
 
 - `acp-session-model.service.test.ts` drives the real `runAcpSession`, with
   steering on as in production, through random orderings of what Desktop and
@@ -343,8 +358,11 @@ name both: a pass with one named says nothing of the other, and a
   Desktop's input closes, the invariants in `_acp-session-invariants.ts` are
   checked over that trace: the protocol ones (each request answered once,
   every frame in the contract, a clean close) and the data-flow ones (every
-  Desktop message reaches `agy` once and in order unless Desktop withdrew it
-  or was told it could not run, each turn ends with one result naming its
+  Desktop message reaches `agy` once and in order unless Desktop withdrew it,
+  was told it could not run, or stopped it before `agy` was given it, in
+  which case it has one result saying so, owed when nothing of `agy`'s ran,
+  and never reaches `agy`
+  (`_acp-session-stop-checks.ts`), each turn ends with one result naming its
   message once `agy` has answered every prompt of the turn, that result is an
   error exactly when `agy` refused, lost or stopped the turn's messages and
   none was given again, a message `agy` was lost holding is given again only
@@ -367,10 +385,26 @@ name both: a pass with one named says nothing of the other, and a
   change's error carries `agy`'s own reason. A request counts as an open's
   when it comes right after `agy` answers the open, as the open's first for
   its option (`_acp-session-config-opens.ts`); an `agy` that refuses the model
-  its open asked for counts as not started. A
+  its open asked for counts as not started. Desktop also withdraws a message
+  it sent or presses Send now on one (`update_queued_message`) at any point,
+  and `_acp-session-join-checks.ts` holds that a message that can join the
+  running turn (no question open and no change unanswered ahead of it) is
+  given to `agy` before that turn's result. A
   second test counts, over a fixed seed, how many runs reach each interleaving
   the model names (`_acp-session-model-coverage.ts`), and fails if one is never
   reached.
+- `acp-turn-background-model.service.test.ts` drives the real `runAcpSession`
+  through one person's turn in which `agy` makes a step of calls, some sent to
+  the background in words the translator knows or not, in the orders `agy`'s
+  loop allows (`_acp-background-turn-model.ts`). It holds that the turn ends
+  once `agy` replied with no card open, whatever is still running, and not
+  before, that the next message is given to `agy`, and that every call's card
+  is answered once. Replay a failure with
+  `ACP_BACKGROUND_MODEL_SEED=<seed>`. The law the end rests on, that `agy`
+  writes no step while a call of the step before has no result, is checked
+  against the conversations `agy` recorded on a machine by
+  `bun scripts/agy-reply-law.ts [brain folder]`, which prints counts and exits
+  non-zero on a breach. Run it after `agy` updates.
 - `acp-session-model-checks.service.test.ts` tests the checker alone: for each
   invariant, a hand-built trace that breaks it and nothing else, and for the
   exceptions, that each excuses only the request or message it concerns.

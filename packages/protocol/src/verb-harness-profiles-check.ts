@@ -85,7 +85,8 @@ export function readHarnessProfilesCheckResult(result: JsonValue): ParseResult<H
 
 /** The host, a role or a seat may ask; it names no seat. */
 export const HARNESS_PROFILES_CHECK_VERB: VerbSpec<NoArguments, HarnessProfilesCheckResult> = {
-  verbClass: "reserved",
+  access: { callers: "everyone", attach: "never", web: "control" },
+  waits: false,
   targetArgument: undefined,
   capability: HARNESS_PROFILES_CHECK_CAPABILITY,
   addedCapabilities: [

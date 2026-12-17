@@ -2,6 +2,7 @@ import { programNameOf } from "@seatd/client/seat-name";
 import { seatNameAt } from "@seatd/client/seat-naming";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
+import { ownBuildIdentity, starterBuildEntry } from "@seatd/protocol/build-identity";
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { Environment } from "@seatd/protocol/variable-names";
 import { namesHeldBy, readListResult } from "@seatd/protocol/verb-results-roster";
@@ -15,6 +16,7 @@ import type { ChildExit, PipeChild, PipeHost, PipeRunDeps } from "./pipe-run.typ
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
 import { startRecordsDirOf } from "./pipe-start-intent.policy.ts";
 import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
+import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /** The write end of a relayed program's input, flushed at every write so nothing waits in the launcher. */
 function sinkOf(stdin: Bun.FileSink): RelaySink {
@@ -154,6 +156,7 @@ async function nameFor(input: {
  */
 function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): PipeRunDeps {
   const env: Environment = Bun.env;
+  const starterEnv = Object.fromEntries([starterBuildEntry(ownBuildIdentity(Bun.version))]);
   const cwd = process.cwd();
   const err = (line: string): void => {
     process.stderr.write(`${line}\n`);
@@ -174,12 +177,15 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
       }
       return errOf(connected.error.reason);
     },
+    // Each program the launcher starts is told the launcher's build, so a translator it starts can say when an
+    // install replaced it while this launcher ran (build-identity.ts).
     start: (argv: readonly string[], options: StartOptions): PipeChild =>
-      startChild(argv, { ...options, signals: host.signals }),
+      startChild(argv, { ...options, env: { ...options.env, ...starterEnv }, signals: host.signals }),
     desktop: { ...bindings.desktop, write: writeStdoutWithBackpressure },
     writeStdout: writeStdoutWithBackpressure,
     appendRecordLine: bindings.appendRecordLine,
     now: (): number => Date.now(),
+    timer: SYSTEM_TIMER,
     callerInput: (): AsyncIterable<Uint8Array> => process.stdin,
     resolve: (command: string) => resolveCommand(command, cwd),
     nameFor: (input: { readonly program: string; readonly client: SeatdClient }) =>

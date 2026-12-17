@@ -61,16 +61,13 @@ describe("the seat tools' capabilities (19-contracts.md section 3.1)", () => {
     expect(capabilities.slice(first, first + expected.length)).toEqual(expected);
   });
 
-  test("reading a seat is ordinary, a channel any principal's, and writing files or starting processes reserved", () => {
-    expect(verbSpecOf("readStyledScreen")).toMatchObject({ verbClass: "ordinary", targetArgument: "seat" });
-    expect(verbSpecOf("seatInfo")).toMatchObject({ verbClass: "ordinary", targetArgument: "seat" });
-    expect(verbSpecOf("waitFor")).toMatchObject({ verbClass: "anyPrincipalSelf", targetArgument: undefined });
-    expect(verbSpecOf("signalChannel")).toMatchObject({
-      verbClass: "anyPrincipalSelf",
-      targetArgument: undefined,
-    });
-    expect(verbSpecOf("logOutput")).toMatchObject({ verbClass: "reserved", targetArgument: "seat" });
-    expect(verbSpecOf("respawn")).toMatchObject({ verbClass: "reserved", targetArgument: "seat" });
+  test("reading a seat, writing its output log and respawning it name the seat, and a channel names none", () => {
+    expect(verbSpecOf("readStyledScreen").targetArgument).toBe("seat");
+    expect(verbSpecOf("seatInfo").targetArgument).toBe("seat");
+    expect(verbSpecOf("waitFor").targetArgument).toBeUndefined();
+    expect(verbSpecOf("signalChannel").targetArgument).toBeUndefined();
+    expect(verbSpecOf("logOutput").targetArgument).toBe("seat");
+    expect(verbSpecOf("respawn").targetArgument).toBe("seat");
   });
 });
 

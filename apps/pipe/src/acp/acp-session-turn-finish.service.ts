@@ -1,25 +1,25 @@
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import {
-  EMPTY_USAGE,
-  hasNonZeroUsage,
-  type PromptUsage,
-  stopReasonOf,
-  unusableReasonOf,
-  usageOfPromptResult,
-} from "./acp-control.policy.ts";
+import type { AcpAnswer } from "./acp.types.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { errorResultFrame, sessionStateChangedFrame } from "./acp-frames.policy.ts";
+import { errorResultFrame } from "./acp-frames.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
 import { persistInboxDrop, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
-import { contextUsedOf, keepFirstTurnBaseline, noteStepUsage } from "./acp-session-context.service.ts";
-import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
+import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
+import { detachDeadAcpSession, dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { endPromptTurn } from "./acp-session-turn-result.service.ts";
 import { turnAnswer } from "./acp-turn-end.service.ts";
 import { sendUserPrompt, waitForRosterSettle } from "./acp-turn-prompt.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
+
+/**
+ * The answer `agy` gives a prompt it was told to cancel (ACP's stop reason `cancelled`): a turn the person stopped
+ * ends with it when no `agy` was left to give it, so its result says it was stopped as any stopped turn's does.
+ */
+const CANCELLED_ANSWER: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
 
 interface SavedPromptContext {
   readonly guidance: string | undefined;
@@ -28,72 +28,9 @@ interface SavedPromptContext {
   readonly hookPendingContext: string | undefined;
 }
 
-async function resolveTurnUsage(
-  state: AcpSessionState,
-  live: LiveSession,
-  result: JsonRecord,
-): Promise<PromptUsage> {
-  const fromAcp = usageOfPromptResult(result);
-  if (fromAcp.promptTokens !== undefined || hasNonZeroUsage(fromAcp.usage)) {
-    state.lastUsage = fromAcp.usage;
-    return fromAcp;
-  }
-  const fromTranscript = await state.deps.readAgyUsage?.(live.acpSessionId).catch((error: unknown) => {
-    state.deps.log(`seatd-pipe: could not read agy turn usage: ${describeError(error)}`);
-  });
-  if (fromTranscript !== undefined && hasNonZeroUsage(fromTranscript)) {
-    noteStepUsage(state, fromTranscript);
-    return { usage: fromTranscript };
-  }
-  return fromAcp;
-}
-
-function writeTurnSessionState(state: AcpSessionState, live: LiveSession, value: "running" | "idle"): void {
-  state.deps.writeLine(
-    sessionStateChangedFrame({ sessionId: live.sessionId, uuid: () => state.deps.uuid() }, value),
-  );
-}
-
-/** Desktop is told the session rests, unless a turn `agy` began on its own is still open: that turn's end says so. */
+/** Desktop is told the state the session is in once the person's turn ended (`acp-desktop-state.service.ts`). */
 function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession): void {
-  if (state.wakeup?.isSelfTurnActive() !== true) {
-    writeTurnSessionState(state, live, "idle");
-  }
-}
-
-async function endPromptTurn(
-  state: AcpSessionState,
-  live: LiveSession,
-  options: { readonly answer: AcpAnswer; readonly uuid: string; readonly durationMs: number },
-): Promise<void> {
-  const { answer, durationMs } = options;
-  const window = state.contextWindowOverride ?? live.roster.contextWindow;
-  if (answer.kind === "result") {
-    live.drawer.endTurn({
-      userMessageUuid: options.uuid,
-      stopReason: stopReasonOf(answer.result),
-      error: undefined,
-      durationMs,
-      ...(await resolveTurnUsage(state, live, answer.result)),
-      contextTokens: contextUsedOf(state),
-      model: state.currentModel,
-      window,
-    });
-    return;
-  }
-  let detail = live.connection.lastWords();
-  if (detail.length === 0) {
-    detail = state.unusableReason ?? "";
-  }
-  live.drawer.endTurn({
-    userMessageUuid: options.uuid,
-    stopReason: undefined,
-    error: unusableReasonOf(answer, detail),
-    durationMs,
-    usage: EMPTY_USAGE,
-    model: state.currentModel,
-    window,
-  });
+  tellSessionState(state, live);
 }
 
 async function finishPromptTurn(
@@ -112,6 +49,8 @@ async function finishPromptTurn(
   let hasClearedBusy = false;
   try {
     const settlement = settlePeerHandoff(state, live, { answer, original, uuid, handoff });
+    // Cards close while the turn is still open: Desktop is told it runs until the turn's result says it ended.
+    dropCards(state);
     endSteerableTurn(state);
     state.isTurnRunning = false;
     await settlement;
@@ -123,6 +62,7 @@ async function finishPromptTurn(
     if (!state.isClosed) {
       tellDesktopTurnEnded(state, live);
       hasWrittenIdle = true;
+      state.wakeup?.onUserTurnEnded();
     }
     await live.drawer.flushTranscript();
     await state.deps.sessionMap?.write(live.sessionId, {
@@ -192,6 +132,25 @@ async function reportUnavailableTurn(
   }
 }
 
+/**
+ * Opens `agy` again for the turn's prompt. An open that fails after the person stopped the turn gives no `agy`, and the
+ * turn ends as stopped (`stoppedAnswerOf`); without a Stop the failure is the turn's, as before.
+ */
+async function reopenUnlessStopped(
+  state: AcpSessionState,
+  entry: QueuedUserAction,
+): Promise<LiveSession | undefined> {
+  try {
+    return await state.ensureLive(state.lastParsedMcp);
+  } catch (error: unknown) {
+    if (!isPromptStopped(state, entry.uuid)) {
+      throw error;
+    }
+    state.deps.log(`seatd-pipe: agy could not be opened again for a stopped turn: ${describeError(error)}`);
+    return undefined;
+  }
+}
+
 async function reviveAndResendPrompt(
   state: AcpSessionState,
   deadLive: LiveSession,
@@ -199,20 +158,22 @@ async function reviveAndResendPrompt(
     readonly entry: QueuedUserAction;
     readonly pending: InboxPrompt | undefined;
     readonly saved: SavedPromptContext;
+    readonly answered: Promise<AcpAnswer>;
     beginTurn(
       live: LiveSession,
-      prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string },
+      prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string; readonly isResent: boolean },
     ): void;
   },
 ): Promise<
   | { readonly live: LiveSession; readonly answered: Promise<AcpAnswer>; readonly answer: AcpAnswer }
   | undefined
 > {
+  // The turn is still the person's while `agy` is reopened to be given its prompt again: Desktop is told so.
+  dropCards(state);
   endSteerableTurn(state);
   state.isTurnRunning = false;
-  dropPendingPermissions(state);
   detachDeadAcpSession(state, deadLive.connection);
-  const revived = await state.ensureLive(state.lastParsedMcp);
+  const revived = await reopenUnlessStopped(state, options.entry);
   restorePromptContext(state, options.saved);
   if (revived === undefined || state.isClosed) {
     return undefined;
@@ -227,8 +188,14 @@ async function reviveAndResendPrompt(
       return undefined;
     }
   }
+  // In the same tick as the prompt: a Stop is either this turn's before `agy` has the prompt, or the new `agy`'s. One
+  // that came while `agy` opened is seen here too; the open is not undone, and that `agy` stays, idle, for the next
+  // message.
+  if (isPromptStopped(state, options.entry.uuid)) {
+    return { live: revived, answered: options.answered, answer: CANCELLED_ANSWER };
+  }
   const answered = sendUserPrompt(state, revived, options.entry);
-  options.beginTurn(revived, { answered, uuid: options.entry.uuid });
+  options.beginTurn(revived, { answered, uuid: options.entry.uuid, isResent: true });
   const answer = await turnAnswer(state);
   return { live: revived, answered, answer };
 }
@@ -274,6 +241,33 @@ function savedPromptContextOf(state: AcpSessionState): SavedPromptContext {
   };
 }
 
+/** Whether a Stop came for the turn's prompt `uuid` since `agy` was given it. */
+function isPromptStopped(state: AcpSessionState, uuid: string): boolean {
+  return state.promptStop?.uuid === uuid && state.promptStop.isStopped;
+}
+
+/**
+ * A Desktop turn the person stopped, whose `agy` was lost before answering, ends as stopped: the lost `agy` is let go,
+ * and the prompt is not given again. Any other answer is the turn's own.
+ */
+function stoppedAnswerOf(
+  state: AcpSessionState,
+  live: LiveSession,
+  options: {
+    readonly answer: AcpAnswer;
+    readonly entry: QueuedUserAction;
+    readonly pending: InboxPrompt | undefined;
+  },
+): AcpAnswer {
+  const { answer, entry, pending } = options;
+  const isDesktopTurn = pending === undefined && entry.peerDelivery === undefined;
+  if (answer.kind !== "ended" || !isDesktopTurn || !isPromptStopped(state, entry.uuid)) {
+    return answer;
+  }
+  detachDeadAcpSession(state, live.connection);
+  return CANCELLED_ANSWER;
+}
+
 function canReviveEndedPrompt(
   state: AcpSessionState,
   answer: AcpAnswer,
@@ -283,7 +277,7 @@ function canReviveEndedPrompt(
     answer.kind === "ended" &&
     options.pending === undefined &&
     options.entry.peerDelivery === undefined &&
-    !(state.hasTurnDrawnOutput || state.isClosed)
+    !(state.hasTurnDrawnOutput || state.isClosed || isPromptStopped(state, options.entry.uuid))
   );
 }
 
@@ -296,5 +290,5 @@ export {
   reportUnavailableTurn,
   reviveAndResendPrompt,
   savedPromptContextOf,
-  writeTurnSessionState,
+  stoppedAnswerOf,
 };

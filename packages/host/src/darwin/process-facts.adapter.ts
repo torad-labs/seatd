@@ -7,7 +7,7 @@ import type {
   Read,
 } from "../process-facts.port.ts";
 import type { Result } from "../result.ts";
-import { identityIn, KINFO_PROC_BYTES, kinfoMib } from "./kinfo-proc.ts";
+import { identityIn, isExitedIn, KINFO_PROC_BYTES, kinfoMib } from "./kinfo-proc.ts";
 import { checkLayout } from "./layout-canary.ts";
 import {
   type ListPidsRequest,
@@ -21,6 +21,7 @@ import {
 import { descriptorBuffers, openFilesOf, openPathsOf } from "./open-files.ts";
 import {
   factOf,
+  PROC_PGRP_ONLY,
   PROC_PIDLISTTHREADS,
   PROC_PIDTASKALLINFO,
   PROC_PPID_ONLY,
@@ -34,6 +35,7 @@ import {
   taskAllInfoOf,
 } from "./proc-info.ts";
 import { environmentIn, MAX_ENVIRONMENT_BYTES } from "./process-args.ts";
+import { failed, unreadable } from "./read-failures.ts";
 import { darwinStartAs } from "./start-forms.ts";
 
 /*
@@ -42,7 +44,6 @@ import { darwinStartAs } from "./start-forms.ts";
  * ever spawned to answer (no ps, no lsof). Reads are synchronous on one thread, so the buffers are reused safely.
  */
 
-const ESRCH = 3;
 /** `{CTL_KERN, KERN_PROCARGS2}`, the MIB of a process's argument area, before its pid. */
 const CTL_KERN = 1;
 const KERN_PROCARGS2 = 49;
@@ -62,18 +63,6 @@ interface Buffers {
   threads: Uint8Array;
   arguments: Uint8Array;
   readonly usage: Uint8Array;
-}
-
-function unreadable<Value>(reason: string): Read<Value> {
-  return { kind: "unreadable", reason };
-}
-
-/** A failed libproc or sysctl call: ESRCH is no such process, and anything else may be one this user cannot read. */
-function failed<Value>(call: string, errno: number): Read<Value> {
-  if (errno === ESRCH) {
-    return { kind: "absent" };
-  }
-  return unreadable(`${call} failed with errno ${errno}`);
 }
 
 /** One `proc_taskallinfo` of `pid`. A zombie has no task, so its read fails with ESRCH and it is absent. */
@@ -99,6 +88,12 @@ function identityAt(pid: number, into: Uint8Array): Read<ProcessIdentity> {
     return failed("sysctl KERN_PROC_PID", read.error);
   }
   return identityIn(pid, { bytes: into, length: read.value });
+}
+
+/** Whether `pid`'s `kinfo_proc` shows it exited and unreaped; a failed read proves nothing. */
+function isExitedAt(pid: number, into: Uint8Array): boolean {
+  const read = sysctlMib(kinfoMib(pid), into);
+  return read.ok && isExitedIn(pid, { bytes: into, length: read.value });
 }
 
 /**
@@ -168,6 +163,28 @@ function livePidsListed(request: ListPidsRequest, buffers: Buffers): Read<readon
     return pids;
   }
   return { kind: "known", value: pids.value.filter((pid) => taskOf(pid, buffers.task).kind !== "absent") };
+}
+
+/**
+ * Every live process in group `pgid`, of any user: the kernel's own filter of every process by its group, each then
+ * read from its `kinfo_proc`, which another user's process gives too, so that a zombie the list names is left out.
+ */
+function groupMembersOf(pgid: number, buffers: Buffers): Read<readonly number[]> {
+  const pids = pidsListed({ type: PROC_PGRP_ONLY, typeinfo: pgid }, buffers);
+  if (pids.kind !== "known") {
+    return pids;
+  }
+  const members: number[] = [];
+  for (const pid of pids.value) {
+    const identity = identityAt(pid, buffers.kinfo);
+    if (identity.kind === "unreadable") {
+      return identity;
+    }
+    if (identity.kind === "known") {
+      members.push(pid);
+    }
+  }
+  return { kind: "known", value: members };
 }
 
 /**
@@ -268,6 +285,7 @@ export function createDarwinProcessFacts(): ProcessFacts {
       return factOf(task.value, timebase);
     },
     identity: (pid: number): Read<ProcessIdentity> => identityAt(pid, buffers.kinfo),
+    isExitedUnreaped: (pid: number): boolean => isExitedAt(pid, buffers.kinfo),
     threads: (pid: number): Read<readonly string[]> => threadsOf(pid, buffers),
     children: (pid: number): Read<readonly number[]> => childrenOf(pid, buffers),
     // macOS shows no unprivileged process the call or the file another waits on, so nothing is ever proven.
@@ -290,6 +308,7 @@ export function createDarwinProcessFacts(): ProcessFacts {
       }
       return livePidsListed({ type: PROC_UID_ONLY, typeinfo: user }, buffers);
     },
+    inGroup: (pgid: number): Read<readonly number[]> => groupMembersOf(pgid, buffers),
     startAs: darwinStartAs,
   };
 }
