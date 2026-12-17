@@ -1,7 +1,10 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { testsOn } from "@seatd/host/_platform-tests";
+import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
+import type { ExactProcess, PidOnly } from "@seatd/host/process-signals.port";
 import { canStartRealScopes, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
+import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 import { END_WAIT_MS, endOf, gatedSystemd, POLL_MS, withDaemon } from "./_real-scopes-daemon.ts";
 
 /*
@@ -21,17 +24,20 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 const scratch = scratchFolders();
 afterAll(scratch.removeAll);
 
-/** Whether a process of that pid is alive, as kill(2) with no signal says. */
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
-      return false;
-    }
-    throw error;
+const signals = createProcessSignals({ facts: hostFacts() });
+
+/** The life the pid names now, by its start, or the pid alone where that life could not be read. */
+function lifeAt(pid: number): ExactProcess | PidOnly {
+  const life = signals.lifeOf(pid);
+  if (life.kind === "known") {
+    return life.value;
   }
+  return { pid };
+}
+
+/** Whether that life may still run: only a proof that it is gone counts as gone. */
+function mayRun(target: ExactProcess | PidOnly): boolean {
+  return signals.presenceOf(target) !== "gone";
 }
 
 /** The program's pid, where it ran and wrote it; undefined where the stop ended the wrapper before it. */
@@ -43,8 +49,12 @@ async function programPid(mark: string): Promise<number | undefined> {
   return Number((await file.text()).trim());
 }
 
-/** Starts the seat `seat` running a sleep that writes its pid to `mark`, and answers the leader's pid. */
-async function startSleeper(control: SeatdClient, seat: string, mark: string): Promise<number> {
+/** Starts the seat `seat` running a sleep that writes its pid to `mark`, and answers its leader's life. */
+async function startSleeper(
+  control: SeatdClient,
+  seat: string,
+  mark: string,
+): Promise<ExactProcess | PidOnly> {
   const started = await control.start({
     seat,
     provider: "/bin/sh",
@@ -54,7 +64,7 @@ async function startSleeper(control: SeatdClient, seat: string, mark: string): P
   if (!started.ok) {
     throw new Error(`${seat} did not start: ${JSON.stringify(started.error)}`);
   }
-  return started.value.pid;
+  return lifeAt(started.value.pid);
 }
 
 /** The program's pid once it has run and written it, or a failure once `END_WAIT_MS` passed without it. */
@@ -90,7 +100,7 @@ interface Stopped {
 /** Stops the seat whose leader is `leader`, and answers how it ended and which of its processes still run. */
 async function stopOf(
   clients: { readonly control: SeatdClient; readonly watcher: SeatdClient },
-  seat: { readonly leader: number; readonly mark: string },
+  seat: { readonly leader: ExactProcess | PidOnly; readonly mark: string },
 ): Promise<Stopped> {
   const ended = endOf(clients.watcher, SEAT);
   const killed = await clients.control.kill(SEAT);
@@ -98,10 +108,11 @@ async function stopOf(
   // The program may never have run; where it did, it is looked at too.
   const program = await programPid(seat.mark);
   const running: ("leader" | "program")[] = [];
-  if (isAlive(seat.leader)) {
+  if (mayRun(seat.leader)) {
     running.push("leader");
   }
-  if (program !== undefined && isAlive(program)) {
+  // The program's pid is read once it may have ended, so only its absence is asked of it.
+  if (program !== undefined && mayRun({ pid: program })) {
     running.push("program");
   }
   return { isKilled: killed.ok, end, running };
