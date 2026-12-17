@@ -13,7 +13,6 @@ import type {
 } from "#features/messaging/pipe-session.port.ts";
 import type { TranscriptPort } from "#features/messaging/transcript.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
-import type { Clock } from "#kernel/clock.port.ts";
 import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { factsOf, recordOf } from "./pipe-session-facts.policy.ts";
@@ -26,7 +25,6 @@ interface PipeSessionBridgeDeps {
   readonly seats: Pick<SeatService, "pipes">;
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   readonly transcripts: Pick<TranscriptPort, "locate">;
-  readonly clock: Pick<Clock, "now">;
   newId(): string;
 }
 
@@ -40,8 +38,10 @@ async function write(
   seat: SeatName,
   line: { readonly text: string; readonly inbox: PipeInbox; readonly target?: PipeTarget | undefined },
 ): Promise<Exclude<PipeWrite, { readonly kind: "noLine" }>> {
-  const offered = await deps.seats.pipes.inputs.offer(seat, line.text, {
-    at: deps.clock.now(),
+  const { inputs } = deps.seats.pipes;
+  // The inbox writes to the session that runs now; its pinned target keeps the line to the program it was meant for.
+  const offered = await inputs.offer(seat, line.text, {
+    session: inputs.sessionOf(seat),
     target: line.target,
   });
   switch (offered.kind) {

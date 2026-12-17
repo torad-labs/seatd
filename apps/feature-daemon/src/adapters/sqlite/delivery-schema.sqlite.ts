@@ -29,3 +29,23 @@ export const DELIVERY_EPISODE_MIGRATION_SQL = `
     CHECK (legacy_key = 0 OR (legacy_key = 1 AND idempotency_key IS NOT NULL AND recipient_episode IS NULL));
   UPDATE message_outbox SET legacy_key = 1 WHERE idempotency_key IS NOT NULL;
 `;
+
+// Migration 27: the session a message was sent to when the daemon took it, the episode its pipe process began in
+// (pipe_origin, or the episode itself). Every row the next daemon drives again takes one: a row still queued, and
+// one held `actuating` for a modal or an inbox. A pinned row takes its pinned episode's session, as one sent now
+// does; an unpinned one the session of its seat's newest episode begun before it was enqueued: the last time a
+// stored clock reading decides it, so a row that would have reached its session still does.
+export const DELIVERY_SESSION_MIGRATION_SQL = `
+  ALTER TABLE message_outbox ADD COLUMN recipient_session INTEGER CHECK (recipient_session > 0);
+  UPDATE message_outbox SET recipient_session = (
+    SELECT COALESCE(pinned.pipe_origin, pinned.id) FROM episodes AS pinned
+    WHERE pinned.id = message_outbox.recipient_episode
+  ) WHERE (state = 'queued' OR (state = 'actuating' AND held_at IS NOT NULL))
+    AND recipient_episode IS NOT NULL;
+  UPDATE message_outbox SET recipient_session = (
+    SELECT COALESCE(began.pipe_origin, began.id) FROM episodes AS began
+    WHERE began.seat = message_outbox.recipient AND began.started_at < message_outbox.enqueued_at
+    ORDER BY began.id DESC LIMIT 1
+  ) WHERE (state = 'queued' OR (state = 'actuating' AND held_at IS NOT NULL))
+    AND recipient_episode IS NULL;
+`;
