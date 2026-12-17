@@ -19,11 +19,12 @@ import {
   translatorArgvOf,
   translatorEnvOf,
 } from "./check-launch.policy.ts";
-import { type EndedNow, watchProcesses } from "./check-processes.adapter.ts";
+import { watchProcesses } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
 import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE } from "./check-recorder.adapter.ts";
 import { scrubbedRecord, scrubbedText } from "./check-scrub.policy.ts";
 import type { CheckSession } from "./check-session.port.ts";
+import type { EndedNow } from "./check-table.adapter.ts";
 import { type Tail, tailFile } from "./check-tail.adapter.ts";
 import type { Observation } from "./check-timeline.types.ts";
 import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "./check-workspace.policy.ts";
@@ -226,7 +227,7 @@ function startSession(start: SessionStart): RunningSession {
     agent.poll().then(() => undefined, report);
   }, POLL_MS);
   const mark = `${CHECK_RUN_VARIABLE}=${runMark}`;
-  const processes = watchProcesses(child.pid, {
+  const processes = watchProcesses(child, {
     mark,
     agent: realPathSync(start.realAgent) ?? start.realAgent,
   });

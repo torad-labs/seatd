@@ -4,16 +4,17 @@ import {
   readTextSync,
   realPathSync,
 } from "../adapters/host-files/check-files.adapter.ts";
-import { stripChildCredentials } from "../child-credentials.policy.ts";
-import { checkEnvOf, variablesOf } from "./check-env.policy.ts";
 import { CHECK_RECORD_FLAG } from "./check-launch.policy.ts";
+import { type ProcessRow, runAgentsOf, stillRunning, treeOf } from "./check-processes.policy.ts";
 import {
-  type ProcessRow,
-  processRowsOf,
-  runAgentsOf,
-  stillRunning,
-  treeOf,
-} from "./check-processes.policy.ts";
+  type EndedNow,
+  goneOrLeft,
+  KILL_SETTLE_MS,
+  PS_COMMAND,
+  processTable,
+  processTableSync,
+  startOf,
+} from "./check-table.adapter.ts";
 
 /*
  * Everything a check run started, ended by pid and command line when the run ends, however it ends. The table is
@@ -28,24 +29,19 @@ import {
  * sessions then share, which carries the mark and may sit under the translator while it starts, and ending it would
  * end it under them. The run's own agent is known while its recorder is its parent, before the run ends. What runs
  * under the translator's pid is the run's only while that pid is still the translator: the program first seen there,
- * as this process's own child, and, on Linux, started when the translator was.
+ * as this process's own child, under the same parent, and, on Linux, started when the translator was. A forced end
+ * whose table cannot be read ends the translator through its own handle, which names no other process, and of the
+ * rest only what the last reading showed, each, on Linux, only while it is the process that reading saw.
  */
+
+/** The translator as this process started it: its pid, and a kill that reaches it alone. */
+interface Translator {
+  readonly pid: number;
+  kill(signal: "SIGKILL"): void;
+}
 
 const SWEEP_MS = 2000;
 const TERM_GRACE_MS = 7000;
-const KILL_SETTLE_MS = 1000;
-/** How often an end that cannot wait on the event loop reads the table again while what it killed goes. */
-const KILL_LOOK_MS = 20;
-/** How long an end that cannot wait gives one read of the table before it takes the table as unreadable. */
-const TABLE_READ_MS = 3000;
-
-/** What an end that cannot wait left. */
-interface EndedNow {
-  /** What still runs; when the table could not be read, what the last reading showed running, ended unconfirmed. */
-  readonly left: readonly ProcessRow[];
-  /** Whether the table was read, so that `left` is known to be all that still runs. */
-  readonly isConfirmed: boolean;
-}
 
 interface ProcessWatch {
   /** Every process seen under the translator so far. */
@@ -59,46 +55,8 @@ interface ProcessWatch {
   endAll(exited: Promise<unknown>): Promise<readonly ProcessRow[]>;
 }
 
-const PS_COMMAND: readonly string[] = ["ps", "-A", "-ww", "-o", "pid=,ppid=,args="];
-
-/**
- * The table read at once by `command`, for an end that cannot wait: undefined when it could not be read, its program
- * failing or not answering within `TABLE_READ_MS`, after which it is killed, so the end always comes back.
- */
-function processTableSync(command: readonly string[]): readonly ProcessRow[] | undefined {
-  try {
-    const listing = Bun.spawnSync([...command], {
-      env: variablesOf(checkEnvOf(stripChildCredentials(Bun.env))),
-      stdout: "pipe",
-      stderr: "ignore",
-      timeout: TABLE_READ_MS,
-      killSignal: "SIGKILL",
-    });
-    if (!listing.success) {
-      return undefined;
-    }
-    return processRowsOf(listing.stdout.toString());
-  } catch (error: unknown) {
-    process.stderr.write(`seatd-pipe --check: the process table could not be read: ${String(error)}\n`);
-    return undefined;
-  }
-}
-
-async function processTable(command: readonly string[] = PS_COMMAND): Promise<readonly ProcessRow[]> {
-  const listing = Bun.spawn([...command], {
-    env: variablesOf(checkEnvOf(stripChildCredentials(Bun.env))),
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  const text = await new Response(listing.stdout).text();
-  await listing.exited;
-  return processRowsOf(text);
-}
-
 const PROC = "/proc";
 const PID_NAME = /^\d+$/u;
-/** Where a process's start time is among the fields of `/proc/<pid>/stat` that follow its command's name. */
-const START_FIELD = 19;
 /** What Linux adds to a process's executable once the file it ran was replaced. */
 const REPLACED_SUFFIX = / \(deleted\)$/u;
 
@@ -187,57 +145,55 @@ async function endEverything(
 }
 
 /**
- * Waits, without the event loop, for `ours` to go once killed, for at most the settle; answers those still running,
- * unconfirmed when a read of the table fails part way.
+ * Ends, the table unread, the translator through its handle, and of the rest what the last reading (`rows`) showed
+ * running, each only while it still has the start time recorded then (on Linux; elsewhere none is shown).
  */
-function goneOrLeft(ours: readonly ProcessRow[], read: () => readonly ProcessRow[] | undefined): EndedNow {
-  const deadline = Date.now() + KILL_SETTLE_MS;
-  let left = ours;
-  let rows = read();
-  while (rows !== undefined) {
-    left = stillRunning(rows, left);
-    if (left.length === 0 || Date.now() >= deadline) {
-      return { left, isConfirmed: true };
-    }
-    Bun.sleepSync(KILL_LOOK_MS);
-    rows = read();
-  }
-  return { left, isConfirmed: false };
-}
-
-/** When the process at `pid` started, from Linux's `/proc/<pid>/stat`; undefined where the system does not show it. */
-function startOf(pid: number): string | undefined {
-  const stat = readTextSync(`${PROC}/${String(pid)}/stat`);
-  // The fields after the command's name, which may hold spaces and parentheses, start at the third.
-  return stat?.slice(stat.lastIndexOf(")") + 2).split(" ")[START_FIELD];
+function endUnread(
+  root: Translator,
+  known: {
+    readonly rows: readonly ProcessRow[] | undefined;
+    readonly ours: readonly ProcessRow[];
+    readonly starts: ReadonlyMap<number, string | undefined>;
+  },
+): EndedNow {
+  root.kill("SIGKILL");
+  const shown = known.rows ?? [];
+  const ours = stillRunning(shown, known.ours).filter(
+    (row) => row.pid !== root.pid && startOf(row.pid) === known.starts.get(row.pid),
+  );
+  killStillRunning(shown, ours);
+  return { left: ours, isConfirmed: false, hasReading: known.rows !== undefined };
 }
 
 /**
- * Watches the processes under `rootPid`, and those carrying `mark` in their environment, until `endAll`. `agent` is
- * the real path of the agent's program; `table` is the command that lists every process, `ps` unless given.
+ * Watches the processes under `root`, the translator, and those carrying `mark` in their environment, until `endAll`
+ * or `endNow`. `agent` is the real path of the agent's program; `table` lists every process, `ps` unless given.
  */
 function watchProcesses(
-  rootPid: number,
+  root: Translator,
   input: { readonly mark: string; readonly agent: string; readonly table?: readonly string[] },
 ): ProcessWatch {
+  const rootPid = root.pid;
   const known = new Map<number, ProcessRow>();
+  const starts = new Map<number, string | undefined>();
   const runAgents = new Set<string>();
   const started = startOf(rootPid);
-  let root: ProcessRow | undefined;
-  let lastRows: readonly ProcessRow[] = [];
+  let first: ProcessRow | undefined;
+  let lastRows: readonly ProcessRow[] | undefined;
   const isAgent = (row: ProcessRow): boolean => isProgram(row, input.agent);
   const treeNow = (rows: readonly ProcessRow[]): readonly ProcessRow[] => {
-    root ??= rows.find((row) => row.pid === rootPid && row.ppid === process.pid);
-    if (root === undefined || startOf(rootPid) !== started) {
+    first ??= rows.find((row) => row.pid === rootPid && row.ppid === process.pid);
+    if (first === undefined || startOf(rootPid) !== started) {
       return [];
     }
-    return treeOf(rows, root);
+    return treeOf(rows, first);
   };
   const learn = (rows: readonly ProcessRow[]): void => {
     lastRows = rows;
     const marked = markedPids(input.mark);
     for (const row of [...treeNow(rows), ...rows.filter((one) => marked.has(one.pid))]) {
       known.set(row.pid, row);
+      starts.set(row.pid, startOf(row.pid));
     }
     for (const row of runAgentsOf(rows, { recorderWord: CHECK_RECORD_FLAG, isAgent })) {
       runAgents.add(keyOf(row));
@@ -267,10 +223,7 @@ function watchProcesses(
     clearInterval(timer);
     const rows = read();
     if (rows === undefined) {
-      // The table cannot be read now: what the last reading showed running is ended, its end unconfirmed.
-      const ours = stillRunning(lastRows, seen());
-      killStillRunning(lastRows, ours);
-      return { left: ours, isConfirmed: false };
+      return endUnread(root, { rows: lastRows, ours: seen(), starts });
     }
     learn(rows);
     const ours = seen();
@@ -280,5 +233,5 @@ function watchProcesses(
   return { seen, endNow, endAll };
 }
 
-export type { EndedNow, ProcessWatch };
-export { markedPids, processTable, watchProcesses };
+export type { ProcessWatch };
+export { markedPids, watchProcesses };

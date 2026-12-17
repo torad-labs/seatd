@@ -3,6 +3,7 @@ import { heldBackBy } from "./check-conversation.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import type { CheckEnv } from "./check-env.policy.ts";
 import { forgetConversation } from "./check-forget.adapter.ts";
+import { unreadWhy } from "./check-left.policy.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
 import type { ConversationMark } from "./check-record.types.ts";
 import type { RunningSession } from "./check-session.adapter.ts";
@@ -27,6 +28,8 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const STOPPED =
   "a second stop signal ended the run before the agent's delete finished, so whether it removed the conversation is not known";
 const FORCED = "a second stop signal ended the run";
+/** What a person is told when the first stop signal is taken. */
+const FIRST_STOP = "seatd-pipe --check: stopping the run; a second stop signal ends it at once";
 const UNNAMED =
   "the run ended before the agent named the conversation it may have opened, so it was not deleted";
 
@@ -110,15 +113,12 @@ async function endOnce(
  */
 function endForced(input: EndInput): readonly ProcessRow[] {
   try {
-    const { left, isConfirmed } = input.session.endNow();
-    const pids = left.map((row) => String(row.pid)).join(", ");
-    if (!isConfirmed) {
-      leaveFolder(
-        input,
-        left,
-        `the process table could not be read, so whether process(es) ${pids} of the run ended is not known`,
-      );
+    const ended = input.session.endNow();
+    const { left } = ended;
+    if (!ended.isConfirmed) {
+      leaveFolder(input, left, unreadWhy(ended));
     } else if (left.length > 0) {
+      const pids = left.map((row) => String(row.pid)).join(", ");
       leaveFolder(input, left, `process(es) ${pids} of the run could not be ended and may still use it`);
     } else if (!input.isKept) {
       removeFolderSync(input.folder);
@@ -186,6 +186,8 @@ function stopSignals(): StopSignals {
     signals += 1;
     if (signals > 1) {
       second.resolve();
+    } else {
+      process.stderr.write(`${FIRST_STOP}\n`);
     }
     first.resolve();
   };
@@ -205,4 +207,4 @@ function stopSignals(): StopSignals {
 }
 
 export type { Ended, StopSignals };
-export { enderOf, stopSignals };
+export { enderOf, FIRST_STOP, stopSignals };

@@ -41,6 +41,8 @@ interface ForgetScene {
   readonly asked: string;
   readonly envs: string;
   readonly pids: string;
+  /** Where the check's own error stream is written. */
+  readonly stderr: string;
   readonly holder: string;
   readonly id: string;
   readonly way: DeleteWay;
@@ -65,6 +67,7 @@ async function forgetScene(
     asked: `${folder}/asked.jsonl`,
     envs: `${folder}/delete-envs.jsonl`,
     pids: `${folder}/agent-pids.jsonl`,
+    stderr: `${folder}/check-stderr.log`,
     holder: `${folder}/holder.pid`,
     id: crypto.randomUUID(),
     way: input.way,
@@ -90,7 +93,7 @@ function startCheck(
   folder: string,
   scene: ForgetScene,
   more: readonly (readonly [string, string])[] = [],
-): Bun.Subprocess<"ignore", "ignore", "ignore"> {
+): Bun.Subprocess {
   return Bun.spawn([scene.bun, PIPE, "--check", "antigravity", "--root", scene.root], {
     env: Object.fromEntries([
       ["PATH", `${scene.bin}:${Bun.env.PATH ?? ""}`],
@@ -101,7 +104,7 @@ function startCheck(
     ]),
     stdin: "ignore",
     stdout: "ignore",
-    stderr: "ignore",
+    stderr: Bun.file(scene.stderr),
   });
 }
 

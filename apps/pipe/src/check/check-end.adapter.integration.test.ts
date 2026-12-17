@@ -10,8 +10,8 @@ import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
 import { enderOf } from "./check-end.adapter.ts";
 import { checkEnvOf } from "./check-env.policy.ts";
-import type { EndedNow } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
+import type { EndedNow } from "./check-table.adapter.ts";
 
 /*
  * How a run that is not kept ends, with its session as the edge: a session whose close reports what outlived it, or
@@ -27,7 +27,7 @@ const CONVERSATION = "conversation-1";
 const NO_AGENT = "/nonexistent/agy";
 const OUTLIVER: ProcessRow = { pid: 4242, ppid: 1, args: "agy --acp" };
 /** A forced end that ended every process of the run. */
-const ALL_ENDED: EndedNow = { left: [], isConfirmed: true };
+const ALL_ENDED: EndedNow = { left: [], isConfirmed: true, hasReading: true };
 
 function shippedCheck(): AgentCheck {
   const check = Object.values(readAgentChecks({ builtIn, profiles: undefined }).checks).find(
@@ -109,7 +109,7 @@ test("an end forced while a process of the run cannot be ended leaves its folder
   withRunFolder((runFolder) => {
     const ended = enderFor(runFolder, neverClosed, {
       conversation: CONVERSATION,
-      forced: { left: [OUTLIVER], isConfirmed: true },
+      forced: { left: [OUTLIVER], isConfirmed: true, hasReading: true },
     }).force();
 
     expect(fileIdentitySync(runFolder)).toBeDefined();
@@ -123,7 +123,7 @@ test("an end forced while the process table cannot be read leaves its folder, no
   withRunFolder((runFolder) => {
     const ended = enderFor(runFolder, neverClosed, {
       conversation: CONVERSATION,
-      forced: { left: [OUTLIVER], isConfirmed: false },
+      forced: { left: [OUTLIVER], isConfirmed: false, hasReading: true },
     }).force();
 
     expect(fileIdentitySync(runFolder)).toBeDefined();

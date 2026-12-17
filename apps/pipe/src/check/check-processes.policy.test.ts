@@ -69,7 +69,7 @@ test("the run's agent is the agent process its recorder started; one the agent s
   expect(agents.map((row) => row.args)).toEqual(["/opt/agy/agy acp"]);
 });
 
-test("what runs under the translator's pid is the run's only while that pid still runs the translator", () => {
+test("what runs under the translator's pid is the run's only while that pid is still the translator, same parent", () => {
   const translator: ProcessRow = {
     pid: TRANSLATOR_PID,
     ppid: 1,
@@ -82,5 +82,10 @@ test("what runs under the translator's pid is the run's only while that pid stil
   const rows = processRowsOf(TABLE);
 
   expect(treeOf(rows, translator)).toEqual([translator, ...descendantsOf(rows, TRANSLATOR_PID)]);
+  const anotherCheck = processRowsOf(
+    ["  100   900 seatd-pipe --acp --output-format stream-json", "  101   100 agy acp"].join("\n"),
+  );
+
   expect(treeOf(reused, translator)).toEqual([]);
+  expect(treeOf(anotherCheck, translator)).toEqual([]);
 });

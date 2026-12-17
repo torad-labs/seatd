@@ -47,12 +47,12 @@ function descendantsOf(rows: readonly ProcessRow[], rootPid: number): readonly P
 
 /**
  * The translator and everything under it, as `rows` show them, only while the row at its pid is still the translator
- * as it was first seen (`root`, the same command line). Once that pid names another program, what runs under it is
- * a stranger's, so nothing is answered.
+ * as it was first seen (`root`: the same command line under the same parent). Once that pid names another process,
+ * another check's translator from the same build included, what runs under it is a stranger's, so nothing is answered.
  */
 function treeOf(rows: readonly ProcessRow[], root: ProcessRow): readonly ProcessRow[] {
   const now = rows.find((row) => row.pid === root.pid);
-  if (now?.args !== root.args) {
+  if (now === undefined || now.args !== root.args || now.ppid !== root.ppid) {
     return [];
   }
   return [now, ...descendantsOf(rows, root.pid)];

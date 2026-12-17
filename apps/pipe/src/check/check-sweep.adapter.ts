@@ -16,8 +16,9 @@ import {
   readPrivateRecordSync,
 } from "../adapters/host-files/private-record.adapter.ts";
 import { isRunning } from "./check-lock.adapter.ts";
-import { markedPids, processTable } from "./check-processes.adapter.ts";
+import { markedPids } from "./check-processes.adapter.ts";
 import { type ProcessRow, stillRunning } from "./check-processes.policy.ts";
+import { processTable } from "./check-table.adapter.ts";
 
 /*
  * The folders of runs that are gone. A run that is not kept leaves its folder in place only when something of it may

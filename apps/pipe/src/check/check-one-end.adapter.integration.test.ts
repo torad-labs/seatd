@@ -11,6 +11,7 @@ import {
   startCheck,
   until,
 } from "./_check-run-scene.ts";
+import { FIRST_STOP } from "./check-end.adapter.ts";
 import { readRecords } from "./check-host.adapter.ts";
 
 /*
@@ -27,7 +28,6 @@ const TEST_MS = 90_000;
 const INTERRUPTED_EXIT = 130;
 const WAIT_MS = 60_000;
 const QUICK = { deleteMs: 100, isHanging: false };
-const SIGNAL_GAP_MS = 200;
 const RUN_FOLDER = /^seatd-check-/u;
 /** The run's processes the test knows by pid: the agent, its recorder and the translator. */
 const RUN_PROCESSES = 3;
@@ -111,9 +111,13 @@ test(
       const own = `${scene.store}/conversations/${scene.id}.db`;
       const isOpened = await until(() => readTextSync(own) !== undefined, Date.now() + WAIT_MS);
       const pids = runPidsOf(scene.pids);
-      // The first starts the normal end, which waits on an agent that will not end; the second lands in that wait.
+      // The second is sent only once the run said it took the first, so the two are never taken as one; it lands
+      // while the normal end the first started waits on an agent that will not end.
       forced.kill("SIGTERM");
-      await Bun.sleep(SIGNAL_GAP_MS);
+      const isAsked = await until(
+        () => readTextSync(scene.stderr)?.includes(FIRST_STOP) === true,
+        Date.now() + WAIT_MS,
+      );
       const second = performance.now();
       forced.kill("SIGTERM");
       const code = await exitWithin(forced, WAIT_MS);
@@ -125,8 +129,9 @@ test(
       // once the system has taken it back from its parent.
       const isGone = await until(() => pids.every((pid) => !isRunning(pid)), Date.now() + WAIT_MS);
 
-      expect({ isOpened, code, pids: pids.length, isGone, folders: runFoldersIn(folder) }).toEqual({
+      expect({ isOpened, isAsked, code, pids: pids.length, isGone, folders: runFoldersIn(folder) }).toEqual({
         isOpened: true,
+        isAsked: true,
         code: INTERRUPTED_EXIT,
         pids: RUN_PROCESSES,
         isGone: true,
