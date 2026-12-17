@@ -1729,9 +1729,11 @@ translator and the agent pass unchanged.
 its index of conversations; only agy knows which of them a conversation is. A run that is not kept asks agy itself,
 with the command the check data's `forget` names (for agy, `agy conversations clean --yes <id>`, with the id agy gave
 the run's `session/new`), and agy removes the conversation's file, its annotations and its index rows together; agy
-itself keeps the conversation's `brain/<id>` folder and its cached metadata. A kept run asks nothing, so its
-conversation stays. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
-that conversation and say whether agy deleted it; when the delete fails, agy's words go to the run's stderr. Every
+itself keeps the conversation's `brain/<id>` folder and its cached metadata. The delete is asked once per run, however
+many stop signals arrive. A kept run asks nothing, so its conversation stays, and so does a run a process of which
+outlived its end, since agy may still be writing that conversation. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
+that conversation and say whether agy deleted it, and why not; when the delete fails, agy's words go to the run's
+stderr. Every
 prompt's first line begins `Seatd check`, so the conversation is recognizable in agy's list. To remove one yourself:
 
 ```
@@ -1782,8 +1784,8 @@ Two starts are automatic, each on unless its switch in the check's data is `fals
   file changed since its latest check and no run was started for that file yet. A root with no record is left to
   the person or the install, so a session never starts the first check. Its output is appended to
   `<root>/agent-checks/<harness>-agentChange.log` (and `-agentChange-errors.log`), so a second start never cuts
-  the first's. Such a run is unseen, so while its errors log holds anything, the check's `doctor` line names that
-  file (such as a conversation agy could not delete); remove the file once read.
+  the first's. Such a run is unseen, so when its errors log changed after the check's latest run began, the check's
+  `doctor` line names that file (such as a conversation agy could not delete); a later run of the check clears it.
 
 | Exit | Meaning |
 |---|---|
