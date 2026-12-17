@@ -1,0 +1,119 @@
+import { afterEach, expect, test } from "bun:test";
+import { isMirroredWorkspace } from "../acp/agy-mirror-workspace.adapter.ts";
+import {
+  folderNamesSync,
+  makeFolderSync,
+  makePrivateFolderSync,
+  readTextSync,
+  removeFolderSync,
+  writeExecutableSync,
+} from "../adapters/host-files/check-files.adapter.ts";
+
+/*
+ * A kept check run, started from source as a person starts it with `--keep`, against a scripted agent whose wire
+ * carries credentials: a `session/new` with an MCP server's bearer header, a token field and a token in a URL, and
+ * a bearer on its stderr. The scripted agent is the edge; the translator, the recorder and the check are this
+ * build's own. This protects that nothing a kept run leaves on disk holds a credential, while the line that carried
+ * one is still recorded, and that the run's working folder is one the `--sync-agy` mirror never copies.
+ */
+
+const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
+const NOT_RUN_EXIT = 3;
+const TEST_MS = 90_000;
+const SHORT_TIMES = { times: { startMs: 3000, scenarioMs: 3000, quietMs: 100 } };
+/** A value no kept file may hold, built so no source file holds one. */
+const CREDENTIAL = ["kept", "run", "credential", "c41d"].join("-");
+
+const folders: string[] = [];
+
+afterEach(() => {
+  for (const folder of folders.splice(0)) {
+    removeFolderSync(folder);
+  }
+});
+
+function sessionNewLine(): string {
+  return JSON.stringify({
+    jsonrpc: "2.0",
+    method: "session/new",
+    params: {
+      cwd: "/tmp/elsewhere",
+      mcpServers: [
+        {
+          type: "http",
+          name: "seatd",
+          url: `http://127.0.0.1:1/mcp?token=${CREDENTIAL}`,
+          headers: [{ name: "Authorization", value: `Bearer ${CREDENTIAL}` }],
+        },
+      ],
+      token: CREDENTIAL,
+    },
+  });
+}
+
+/** An agent that writes the credential-carrying lines, then reads its input and never answers. */
+function talkativeAgent(folder: string): string {
+  const bin = `${folder}/agent-bin`;
+  makeFolderSync(bin);
+  writeExecutableSync(
+    `${bin}/agy`,
+    `#!/bin/sh\nprintf '%s\\n' '${sessionNewLine()}'\necho 'agent: Authorization: Bearer ${CREDENTIAL}' >&2\nexec cat > /dev/null\n`,
+  );
+  return bin;
+}
+
+/** Every file under `folder`, with its text. */
+function filesUnder(folder: string): readonly { readonly path: string; readonly text: string }[] {
+  return [...new Bun.Glob("**/*").scanSync({ cwd: folder, dot: true, onlyFiles: true })].map((path) => ({
+    path,
+    text: readTextSync(`${folder}/${path}`) ?? "",
+  }));
+}
+
+test(
+  "a kept run whose agent's wire carried credentials keeps none, and its folder is never mirrored",
+  async () => {
+    const folder = makePrivateFolderSync(Bun.env.TMPDIR ?? "/tmp", "seatd-check-kept-test-");
+    folders.push(folder);
+    const root = `${folder}/root`;
+    const keep = `${folder}/kept`;
+    makeFolderSync(root);
+    await Bun.write(
+      `${root}/harness-profiles.json`,
+      JSON.stringify([{ pipeHarnessMap: { harnesses: { antigravity: { check: SHORT_TIMES } } } }]),
+    );
+    const bin = talkativeAgent(folder);
+    const check = Bun.spawn(
+      [process.execPath, PIPE, "--check", "antigravity", "--keep", keep, "--root", root],
+      {
+        env: Object.fromEntries([
+          ["PATH", `${bin}:${Bun.env.PATH ?? ""}`],
+          ["HOME", folder],
+          ["TMPDIR", folder],
+          ["LANG", "C"],
+        ]),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [output, errors] = await Promise.all([
+      new Response(check.stdout).text(),
+      new Response(check.stderr).text(),
+    ]);
+    const code = await check.exited;
+    const [run] = folderNamesSync(keep) ?? [];
+    const kept = `${keep}/${run ?? "missing"}`;
+    const files = filesUnder(kept);
+
+    expect({ code, errors }).toMatchObject({ code: NOT_RUN_EXIT });
+    expect(output).toContain(kept);
+    expect(files.map((file) => file.path)).toEqual(
+      expect.arrayContaining(["wire.jsonl", "timeline.jsonl", "runs.json"]),
+    );
+    expect(files.filter((file) => file.text.includes(CREDENTIAL)).map((file) => file.path)).toEqual([]);
+    expect(readTextSync(`${kept}/wire.jsonl`)).toContain("session/new");
+    expect(readTextSync(`${kept}/wire.jsonl`)).toContain("[scrubbed]");
+    expect(await isMirroredWorkspace(`${kept}/work`, () => undefined)).toBe(false);
+  },
+  TEST_MS,
+);

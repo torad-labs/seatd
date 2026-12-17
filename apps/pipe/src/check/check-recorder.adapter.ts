@@ -1,11 +1,13 @@
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
+import { scrubbedLine } from "./check-scrub.policy.ts";
 
 /*
  * `seatd-pipe --check-record ARGS...`: the agent, recorded. A check run puts a script named for the agent first on
  * the translator's PATH that starts this in the agent's place (`check-launch.policy.ts`); this starts the real agent
  * with the same arguments, passes every byte between the translator and the agent through unchanged, and appends
- * each line, each way, with the time it passed, to the run's wire record. The translator runs exactly as it does for
- * a person, and the record is what the check reads the agent's side from, and what a kept run keeps.
+ * each line, each way, with the time it passed and every credential in it scrubbed (`check-scrub.policy.ts`), to
+ * the run's wire record. The translator runs exactly as it does for a person, and the record is what the check reads
+ * the agent's side from, and what a kept run keeps.
  */
 
 const RECORD_FILE_VARIABLE = "SEATD_CHECK_RECORD_WIRE";
@@ -16,7 +18,8 @@ const FORWARDED_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
 type WireSource = "toAgent" | "fromAgent";
 
 function recordLine(file: string, entry: { readonly source: WireSource; readonly line: string }): void {
-  appendFileTextSync(file, `${JSON.stringify({ at: Date.now(), source: entry.source, line: entry.line })}\n`);
+  const line = scrubbedLine(entry.line);
+  appendFileTextSync(file, `${JSON.stringify({ at: Date.now(), source: entry.source, line })}\n`);
 }
 
 /** Copies `source` to `write` as it arrives, recording each complete line, and the last one when it ends. */

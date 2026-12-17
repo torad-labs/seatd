@@ -17,6 +17,7 @@ import {
 
 const OWNER_DIR = 0o700;
 const OWNER_EXECUTABLE = 0o700;
+const OWNER_FILE = 0o600;
 
 /** What a file on disk is, links followed: the same file keeps all of it, a replaced one changes some. */
 interface FileIdentity {
@@ -47,6 +48,11 @@ function removeFolderSync(path: string): void {
 function writeExecutableSync(path: string, text: string): void {
   writeFileSync(path, text, { mode: OWNER_EXECUTABLE });
   chmodSync(path, OWNER_EXECUTABLE);
+}
+
+/** Writes a small text file only this user can read. */
+function writeOwnTextSync(path: string, text: string): void {
+  writeFileSync(path, text, { mode: OWNER_FILE });
 }
 
 /** What is at `path`, links followed, or undefined when nothing can be read there. */
@@ -101,4 +107,5 @@ export {
   readTextSync,
   removeFolderSync,
   writeExecutableSync,
+  writeOwnTextSync,
 };

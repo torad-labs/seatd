@@ -3,15 +3,22 @@ import { expandHomePath } from "@seatd/pipe-plan/model-switch";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
-import { makeFolderSync, writeExecutableSync } from "../adapters/host-files/check-files.adapter.ts";
+import {
+  makeFolderSync,
+  writeExecutableSync,
+  writeOwnTextSync,
+} from "../adapters/host-files/check-files.adapter.ts";
 import type { AgentCheck } from "./check-data.types.ts";
+import { KEPT_TIMELINE_FILE } from "./check-kept.policy.ts";
 import { RECORDER_SHIM, type RunFolders, translatorArgvOf, translatorEnvOf } from "./check-launch.policy.ts";
 import { watchProcesses } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
 import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE } from "./check-recorder.adapter.ts";
+import { scrubbedRecord, scrubbedText } from "./check-scrub.policy.ts";
 import type { CheckSession } from "./check-session.port.ts";
 import { type Tail, tailFile } from "./check-tail.adapter.ts";
 import type { Observation } from "./check-timeline.types.ts";
+import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "./check-workspace.policy.ts";
 
 /*
  * A translator from this build, started as Desktop starts it, with the real agent recorded behind it. Desktop's side
@@ -58,7 +65,8 @@ function timelineIn(file: string): Timeline {
   return {
     seen,
     listeners,
-    observe: (observation: Observation): void => {
+    observe: (observed: Observation): void => {
+      const observation: Observation = { ...observed, record: scrubbedRecord(observed.record) };
       const { record } = observation;
       seen.push(observation);
       appendFileTextSync(file, `${JSON.stringify(observation)}\n`);
@@ -109,6 +117,7 @@ function prepareFolders(start: SessionStart): RunFolders {
     makeFolderSync(place);
   }
   writeExecutableSync(`${folders.bin}/${start.check.agent}`, RECORDER_SHIM);
+  writeOwnTextSync(`${folders.work}/${CHECK_WORKSPACE_MARK}`, CHECK_WORKSPACE_MARK_TEXT);
   return folders;
 }
 
@@ -167,10 +176,10 @@ function report(error: unknown): void {
 
 function startSession(start: SessionStart): RunningSession {
   const folders = prepareFolders(start);
-  const timeline = timelineIn(`${start.folder}/timeline.jsonl`);
+  const timeline = timelineIn(`${start.folder}/${KEPT_TIMELINE_FILE}`);
   const child = spawnTranslator(start, folders);
   const stderrKept = new Response(child.stderr).text().then((text) => {
-    appendFileTextSync(`${start.folder}/translator-stderr.log`, text);
+    appendFileTextSync(`${start.folder}/translator-stderr.log`, scrubbedText(text));
   }, report);
   const write = (record: JsonRecord): void => {
     timeline.observe({ source: "desktopIn", record, at: Date.now() });
