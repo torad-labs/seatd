@@ -50,8 +50,8 @@ interface WakeupHooks {
   isSelfTurnActive(): boolean;
   /** Ends the running Desktop turn immediately if a reply step already arrived and background work now holds it. */
   onTurnReadyToEnd(): void;
-  /** Ends an active unsolicited self-turn or pending reply-settle hold when Desktop holds a queued message. */
-  onHostMessageWaiting(): void;
+  /** Desktop says whether it holds a person's message: one that waits ends a self-turn, or the turn at its reply. */
+  onHostMessageWaiting(isWaiting: boolean): void;
   /** Reads what `agy` has written of the turn so far, so a compaction it made is drawn before the turn's end. */
   beforeTurnEnd(): Promise<void>;
   afterUserTurn(): Promise<void>;
