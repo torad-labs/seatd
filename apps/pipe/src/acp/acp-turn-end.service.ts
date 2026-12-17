@@ -154,7 +154,10 @@ function isPromptHeld(state: AcpSessionState): boolean {
 
 /**
  * Resolves with the answer that ends the running Desktop turn: the newest prompt's, or the reply's end once `agy` has
- * given its reply and only background work holds the prompt open.
+ * given its reply and only background work holds the prompt open. From then on the turn takes no message: its
+ * `replied` is retired, which closes it to steers (`steerableHead`), so a message queued or given back after its end
+ * was decided, a steer `agy` refused once the prompt before it was answered included, opens the next turn rather than
+ * joining one whose result is on its way while `agy` holds it.
  */
 async function turnAnswer(state: AcpSessionState): Promise<AcpAnswer> {
   const { replied } = state.steer;
@@ -164,6 +167,9 @@ async function turnAnswer(state: AcpSessionState): Promise<AcpAnswer> {
   const answer = await Promise.race([settledPromptAnswer(state), replied.promise.then(() => REPLIED)]);
   if (answer === REPLIED) {
     holdPrompt(state, state.steer.activePrompt);
+  }
+  if (state.steer.replied === replied) {
+    state.steer.replied = undefined;
   }
   return answer;
 }
