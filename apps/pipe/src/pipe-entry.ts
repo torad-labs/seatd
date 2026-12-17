@@ -1,3 +1,5 @@
+import { ownBuildIdentity } from "@seatd/protocol/build-identity";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { runCheckCommand } from "./check/check-command.adapter.ts";
 import { CHECK_RECORD_FLAG } from "./check/check-launch.policy.ts";
 import { runCheckRecorder } from "./check/check-recorder.adapter.ts";
@@ -11,17 +13,29 @@ import {
 } from "./pipe/pipe-model-launch.policy.ts";
 import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
-
+import { CODEX_MODE_FLAG, starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
 import { subscribeToPipe } from "./pipe/pipe-subscribe.adapter.ts";
 
 const SUBSCRIBE_ARGUMENTS = 2;
 const USAGE_EXIT = 2;
-const CODEX_MODE_FLAG = "--codex";
 const SYNC_AGY_FLAG = "--sync-agy";
 const CHECK_FLAG = "--check";
 
+/** Says, on standard error, when the seatd program that started this translator is another build. */
+async function sayStarterMismatch(args: readonly string[]): Promise<void> {
+  const line = starterMismatchLine({
+    args,
+    own: ownBuildIdentity(Bun.version),
+    given: Bun.env[SEATD_VARIABLE.starterBuild.current],
+  });
+  if (line !== undefined) {
+    await Bun.stderr.write(line);
+  }
+}
+
 /** `seatd-pipe`: the launcher, or one of the translators it starts itself as, by the first argument. */
 async function runPipeCommand(args: readonly string[]): Promise<number> {
+  await sayStarterMismatch(args);
   if (args[0] === "--subscribe") {
     if (args.length !== SUBSCRIBE_ARGUMENTS || !args[1]?.startsWith("/")) {
       process.stderr.write("usage: seatd-pipe --subscribe /absolute/events/directory\n");

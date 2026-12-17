@@ -1,6 +1,5 @@
 import {
   closeSync,
-  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,7 +9,8 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { writePrivateFile } from "@seatd/host/files/private-file";
+import { type PrivateFileFailure, writePrivateFile } from "@seatd/host/files/private-file";
+import { noteWritten } from "./replace-file.adapter.ts";
 
 /*
  * The files `seatd-pipe --check` keeps: a private folder of its own for each run, removed whole when the run ends,
@@ -44,42 +44,52 @@ function makeFolderSync(path: string): void {
   mkdirSync(path, { recursive: true, mode: OWNER_DIR });
 }
 
+/** What a failed whole-file write of `path` failed with, its step named, and what it left. */
+function writeFailureOf(path: string, failure: PrivateFileFailure): Error {
+  const { step, cause, leftover } = failure;
+  let left = "";
+  if (leftover !== undefined) {
+    left = `; it left ${leftover}`;
+  }
+  return new Error(`could not write ${path}: its ${step} step failed: ${String(cause)}${left}`, { cause });
+}
+
 /**
  * Writes `text` to `path`, which must not be there yet, owner's own at `mode`, whole and synced. A failure names its
  * step; a folder that could not be synced after the file was written is no failure, as the file is there.
  */
 function writeNewSync(path: string, input: { readonly text: string; readonly mode: number }): void {
-  const written = writePrivateFile(path, encoder.encode(input.text), { mode: input.mode });
+  const written = writePrivateFile(path, encoder.encode(input.text), {
+    mode: input.mode,
+    unique: crypto.randomUUID(),
+  });
   if (!written.ok) {
-    const { step, cause, leftover } = written.error;
-    let left = "";
-    if (leftover !== undefined) {
-      left = `; it left ${leftover}`;
-    }
-    throw new Error(`could not write ${path}: its ${step} step failed: ${String(cause)}${left}`, { cause });
+    throw writeFailureOf(path, written.error);
   }
+  noteWritten(path, written.value);
 }
 
 /**
  * Puts a file holding `text` at `path`, its folder made if need be, only if none is there: true for the one caller
- * that put it, false when one was already there. The text is written whole and synced under a name of the caller's
- * own first, then linked into place, so the file is never seen without it, even when its writer dies part way.
+ * that put it, false when one was already there. The one whole-file write makes it whole at a temporary beside it,
+ * `<path>.<writer>.<uuid>.tmp`, and only then links it to its name, so the file is never seen without its text; a
+ * writer that dies part way leaves that temporary, named for it, for a later run to judge.
  */
 function putFileOnceSync(path: string, input: { readonly text: string; readonly writer: string }): boolean {
-  const draft = `${path}.${input.writer}.draft`;
   mkdirSync(path.slice(0, path.lastIndexOf("/")), { recursive: true, mode: OWNER_DIR });
-  try {
-    writeNewSync(draft, { text: input.text, mode: OWNER_FILE });
-    linkSync(draft, path);
+  const written = writePrivateFile(path, encoder.encode(input.text), {
+    mode: OWNER_FILE,
+    unique: `${input.writer}.${crypto.randomUUID()}`,
+  });
+  if (written.ok) {
+    noteWritten(path, written.value);
     return true;
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "EEXIST") {
-      return false;
-    }
-    throw error;
-  } finally {
-    rmSync(draft, { force: true });
   }
+  const { step, cause } = written.error;
+  if (step === "write" && cause instanceof Error && "code" in cause && cause.code === "EEXIST") {
+    return false;
+  }
+  throw writeFailureOf(path, written.error);
 }
 
 /** Removes a folder the check made and everything in it. */

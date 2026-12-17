@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { describeBuild, readBuildIdentity } from "../packages/protocol/src/build-identity.ts";
 import { LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { RUNNING_BUN_ENV } from "./_temp-tree.ts";
 
@@ -19,6 +20,19 @@ const out = `${root}/out`;
 const HOST_ENV: Record<string, string> = Object.fromEntries(
   Object.entries(RUNNING_BUN_ENV).filter((entry): entry is [string, string] => entry[1] !== undefined),
 );
+
+/** The programs the multi-call seatd runs by another name, as an install links them. */
+const LINKED = [
+  "seatd-daemon",
+  "seatd-holder",
+  "seatd-pipe",
+  "seatd-web",
+  "seatd-attach",
+  "seatd-send",
+  "seat",
+];
+/** A build's own id, drawn once per build. */
+const BUILD_ID = /^[0-9a-f]{12}$/u;
 
 async function run(
   command: readonly string[],
@@ -75,5 +89,32 @@ describe("the compiled seatd in a staged folder", () => {
 
     expect(version.exitCode).toBe(0);
     expect(JSON.parse(version.stdout).result.screenLibrary.loads).toBe(false);
+  });
+});
+
+describe("every program of one build names that build", () => {
+  test("its --version prints the version, then the one build seatd version --json names, dirty mark and Bun included", async () => {
+    const folder = `${root}/linked`;
+    const seatd = await staged(folder, { hasLibrary: true });
+    for (const name of LINKED) {
+      await Bun.spawn(["ln", "-s", "seatd", `${folder}/${name}`]).exited;
+    }
+
+    const version = await run([seatd, "--json", "version", "--root", `${root}/linked-root`], {});
+    const own = readBuildIdentity(JSON.parse(version.stdout).result.build);
+    if (own?.kind !== "built") {
+      throw new Error(`the compiled seatd names no build: ${version.stdout}`);
+    }
+    expect(own.bun).toBe(Bun.version);
+    expect(own.id).toMatch(BUILD_ID);
+    for (const name of LINKED) {
+      const answered = await run([`${folder}/${name}`, "--version"], {});
+      expect({ name, ...answered }).toEqual({
+        name,
+        exitCode: 0,
+        stdout: `${own.version}\n${describeBuild(own)}\n`,
+        stderr: "",
+      });
+    }
   });
 });

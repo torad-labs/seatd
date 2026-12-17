@@ -7,8 +7,11 @@ import { scriptOf } from "./_harness.ts";
 
 /** A token is 32 random bytes, which is 64 hex digits. */
 const TOKEN_BYTES: number = TOKEN_HEX_LENGTH / 2;
-const VERSION_UNREACHABLE = /^seatd \d+\.\d+\.\d+\n {2}daemon {2}unreachable: /u;
-const VERSION_REACHABLE = /^seatd \d+\.\d+\.\d+\n {2}daemon {2}reachable · protocol 1 · \d+ capabilities\n$/u;
+/** Run from source, as the test daemon is: the build says so, and names no holder, as this daemon has none. */
+const VERSION_UNREACHABLE =
+  /^seatd \d+\.\d+\.\d+\n {2}build {3}from source \(Bun [^)]+\)\n {2}daemon {2}unreachable: /u;
+const VERSION_REACHABLE =
+  /^seatd \d+\.\d+\.\d+\n {2}build {9}from source \(Bun [^)]+\)\n {2}daemon {8}reachable · protocol 1 · \d+ capabilities\n {2}daemon build {2}from source \(Bun [^)]+\)\n$/u;
 const DOCTOR_SOCKET_LINE = /^✓ socket {8}.*seatd\.sock$/u;
 const DOCTOR_TOKEN_LINE = /^✓ token {9}.*host\.token$/u;
 const DOCTOR_HELLO_LINE = /^✓ hello {9}protocol 1$/u;
@@ -18,8 +21,10 @@ const DOCTOR_PROFILES_LINE = /^✓ profiles {6}.+$/u;
 const DOCTOR_HOLDER_LINE = /^! holder {8}no holder at .*holder\.sock; the daemon runs without one$/u;
 const DOCTOR_HOLDER_STEP = /^ {4}→ without its holder the daemon stops within 10 s unless/u;
 const DOCTOR_SYSTEMD_LINE = /^✓ systemd {7}.+$/u;
-const DOCTOR_PASSED_VERDICT = /^✓ all 7 checks passed, 1 with a warning$/u;
-const DOCTOR_FAILED_VERDICT = /^✗ [3-4] of 7 checks failed$/mu;
+/** Both run from source here, so there is no build to compare, and the check says so without a fault. */
+const DOCTOR_BUILD_LINE = /^✓ build {9}nothing to compare, as one runs from source: /u;
+const DOCTOR_PASSED_VERDICT = /^✓ all 8 checks passed, 1 with a warning$/u;
+const DOCTOR_FAILED_VERDICT = /^✗ [3-4] of 8 checks failed$/mu;
 
 const world = createFleetWorld();
 afterEach(world.runAll);
@@ -149,6 +154,7 @@ describe("a root with a daemon", () => {
         expect.stringMatching(DOCTOR_HOLDER_LINE),
         expect.stringMatching(DOCTOR_HOLDER_STEP),
         expect.stringMatching(DOCTOR_SYSTEMD_LINE),
+        expect.stringMatching(DOCTOR_BUILD_LINE),
         expect.stringMatching(DOCTOR_PASSED_VERDICT),
       ]);
 

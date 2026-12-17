@@ -203,9 +203,11 @@ whole layout.
 seatd doctor
 ```
 
-`doctor` runs five checks in order: the socket exists, a token is readable, the daemon answers the protocol 1
-handshake, it advertises every capability this CLI needs, and the harness profiles load. A healthy install prints
-something like this:
+`doctor` runs eight checks in order: the socket exists, a token is readable, the daemon answers the protocol 1
+handshake, it advertises every capability this CLI needs, the harness profiles load, the terminal holder answers, this
+shell reaches the user's systemd where seats need it, and the daemon is this seatd's build. An installed `seatd` with
+`seatd-pipe` beside it adds its agent check lines after these, and counts them in the last line. A healthy install
+prints something like this:
 
 ```
 ✓ socket        /home/you/.local/state/seatd/seatd.sock
@@ -213,7 +215,10 @@ something like this:
 ✓ hello         protocol 1
 ✓ capabilities  <n> advertised, every required one present
 ✓ profiles      the daemon would load 0 configured profile(s) from /home/you/.local/state/seatd/harness-profiles.json
-✓ all 5 checks passed
+✓ holder        /home/you/.local/state/seatd/holder.sock
+✓ systemd       user manager at <bus>
+✓ build         the daemon and this seatd are one build, <version> (<commit>, Bun <bun>, build <id>)
+✓ all 8 checks passed
 ```
 
 `<n>` is the number of capabilities your daemon build advertises. With no daemon running, the first failing check says what to do,

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { ActivityRecordRules } from "#kernel/activity-record.ts";
 import { readTranscriptActivity } from "./transcript-activity.adapter.ts";
@@ -10,7 +10,7 @@ const GENERATOR_MODULUS = 2_147_483_647;
 const LARGE_RECORD_BYTES = 300_000;
 const EVENTS = ["begin", "end", "tool", "metadata"];
 const dirs: string[] = [];
-afterEach(() => {
+afterAll(() => {
   for (const dir of dirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }

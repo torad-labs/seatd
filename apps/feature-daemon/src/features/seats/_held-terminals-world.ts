@@ -1,3 +1,4 @@
+import type { BuildIdentity } from "@seatd/protocol/build-identity";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts";
 import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory.ts";
@@ -74,7 +75,8 @@ export interface World {
   isHolderPidAlive: boolean;
 }
 
-export function createWorld(): World {
+/** A daemon's held terminals over a memory holder, whose welcome names `options.build`, or none as an older one. */
+export function createWorld(options: { readonly build?: BuildIdentity } = {}): World {
   const clock = createManualClock();
   const logger = createMemoryLogger();
   const holder = createTerminalHolderMemory({
@@ -82,6 +84,7 @@ export function createWorld(): World {
     holderPid: 500,
     replayBytes: 1024,
     now: () => clock.now(),
+    build: options.build,
   });
   const worldState = { isHolderPidAlive: true };
   const holding = createHeldTerminals({
@@ -128,8 +131,8 @@ export async function settle(): Promise<void> {
   }
 }
 
-export async function connected(): Promise<World> {
-  const world = createWorld();
+export async function connected(options: { readonly build?: BuildIdentity } = {}): Promise<World> {
+  const world = createWorld(options);
   const taken = await world.holding.takeOver();
   if (!taken.ok) {
     throw new Error(taken.error.reason);
