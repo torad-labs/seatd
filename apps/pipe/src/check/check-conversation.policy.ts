@@ -4,9 +4,10 @@
  * change together. A run asks the agent's own delete command (`forget` in the check data, such as `agy conversations
  * clean --yes {session}`) for the one conversation it created, by the id the agent gave its own `session/new`. The
  * id is one argument, never shell source, and only a plain id is ever given; anything else asks nothing. A person's
- * override is `[]`, or the built-in command with its words renamed at most: as many arguments, `{session}` once, and
- * no flag the built-in command lacks. An added flag such as `--older-than`, or an added word, could turn a delete of
- * one conversation into a delete of many, on a run a session starts unseen.
+ * override is `[]`, or the built-in command with its words renamed at most: argument by argument, each flag and
+ * `{session}` where the built-in command has them, and a word, never a flag, where it has a word. An added flag such
+ * as `--older-than` or an added word could turn a delete of one conversation into a delete of many, and a dropped
+ * `--yes` leaves the agent asking a question nobody answers, on a run a session starts unseen.
  */
 
 const SESSION = "{session}";
@@ -35,12 +36,33 @@ function forgetArgsOf(args: readonly string[], id: string): readonly string[] | 
   });
 }
 
-/** The flags in `args` that the built-in delete command `shipped` does not hold, each of which could widen it. */
-function wideningFlagsOf(args: readonly string[], shipped: readonly string[]): readonly string[] {
-  return args.filter((arg) => arg.startsWith(FLAG_START) && !shipped.includes(arg));
+/**
+ * What is wrong with one argument of an overridden delete command against the built-in one's at the same place: a
+ * flag or `{session}` must be the same, and a word may be renamed to another word, never to a flag or `{session}`.
+ */
+function argumentProblem(
+  at: string,
+  input: { readonly arg: string; readonly shipped: string },
+): readonly string[] {
+  const { arg, shipped } = input;
+  const isFixed = shipped === SESSION || shipped.startsWith(FLAG_START);
+  if (isFixed && arg !== shipped) {
+    return [
+      `${at} is ${arg} where the built-in delete command has ${shipped}; only its words may be renamed`,
+    ];
+  }
+  if (!isFixed && (arg === SESSION || arg.startsWith(FLAG_START))) {
+    return [
+      `${at} is ${arg} where the built-in delete command has the word ${shipped}; a word may only be renamed`,
+    ];
+  }
+  return [];
 }
 
-/** What is wrong with a check's delete command: not one conversation by its id, or a flag the built-in one lacks. */
+/**
+ * What is wrong with a check's delete command: not one conversation by its id, or not the built-in command with its
+ * words renamed at most.
+ */
 function forgetProblems(
   at: string,
   input: { readonly forget: readonly string[]; readonly shipped: readonly string[] },
@@ -61,9 +83,8 @@ function forgetProblems(
       `${at}.forget must have the built-in delete command's ${String(input.shipped.length)} arguments (${input.shipped.join(" ")}), renamed at most, so nothing can be added; or give []`,
     ];
   }
-  return wideningFlagsOf(input.forget, input.shipped).map(
-    (flag) =>
-      `${at}.forget adds ${flag}, which the built-in delete command does not hold and which could delete more than the run's conversation; give [] or only the built-in command's flags`,
+  return input.forget.flatMap((arg, index) =>
+    argumentProblem(`${at}.forget[${String(index)}]`, { arg, shipped: input.shipped[index] ?? "" }),
   );
 }
 
@@ -85,4 +106,4 @@ function heldBackBy(input: {
   return undefined;
 }
 
-export { forgetArgsOf, forgetProblems, heldBackBy, isForgetCommand, wideningFlagsOf };
+export { forgetArgsOf, forgetProblems, heldBackBy, isForgetCommand };
