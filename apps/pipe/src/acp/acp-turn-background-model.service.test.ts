@@ -5,11 +5,12 @@ import { playTurn } from "./_acp-background-turn-run.ts";
 
 /*
  * The generated model of a person's turn on `agy` while commands run in the background (`_acp-background-turn-model.ts`):
- * one step of calls, each run in the foreground, sent to the background, a schedule, or told in words the translator
- * has never seen, its two channels in any order `agy`'s own loop allows, played through the real `runAcpSession`
+ * a step of calls, each run in the foreground, sent to the background, a schedule, or told in words the translator
+ * has never seen, maybe after a step of one foreground command, its two channels in any order `agy`'s own loop
+ * allows, ACP's announcements and thoughts included after the reply, played through the real `runAcpSession`
  * (`_acp-background-turn-run.ts`). Its invariants: no end before `agy` replies; once it replied, one end, whatever
- * calls are still open, and the person's next message given to `agy`; every card answered once, a foreground one
- * with its own output. The whole-session model (`acp-session-model.service.test.ts`) has no transcript, so this turn
+ * calls are still open and whatever ACP says after, and the person's next message given to `agy`; every card answered
+ * once, a foreground one with its own output. The whole-session model (`acp-session-model.service.test.ts`) has no transcript, so this turn
  * is outside it; what this one leaves out is in the model's header. `ACP_BACKGROUND_MODEL_SEED` replays a seed, which
  * is in the property's name.
  */
@@ -88,6 +89,11 @@ const SITUATIONS: Readonly<Record<string, Situation>> = {
     at(order, "waiting") >= 0 && at(order, "waiting") < at(order, "reply"),
   "text before the calls": (script: TurnScript): boolean => script.hasText,
   "every call answered before the reply": isAllAnsweredBeforeReply,
+  "ACP announces a call only after the reply": (script: TurnScript, order: readonly TurnEvent[]): boolean =>
+    script.calls.some((_, call) => at(order, "announce", call) > at(order, "reply")),
+  "ACP streams a thought after the reply": (_: TurnScript, order: readonly TurnEvent[]): boolean =>
+    at(order, "thought") > at(order, "reply"),
+  "a turn of two steps": (script: TurnScript): boolean => script.hasFirstStep,
 };
 
 test(

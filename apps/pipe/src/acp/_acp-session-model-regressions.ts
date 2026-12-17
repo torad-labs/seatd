@@ -174,6 +174,20 @@ const REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
+  {
+    name: "a steer agy refused once the turn's earlier prompt was answered, given again with the next message, opens the next turn: the ended turn's result never comes while agy holds them",
+    ops: [
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "mode", mode: "default" },
+      SLOW_OPEN,
+      { kind: "user" },
+      { kind: "control_again", pick: 0 },
+      { kind: "user" },
+      { kind: "finish", end: "failed" },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
 ];
 
 /**
