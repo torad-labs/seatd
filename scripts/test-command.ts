@@ -17,6 +17,13 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 /** How many of the slowest test files a run names, with what each took. */
 const SLOWEST_FILES = 12;
 const WORKERS = 4;
+/**
+ * How many concurrent test cases each worker runs: bunfig.toml runs every integration file's cases concurrently, and
+ * Bun's default of 20 a worker would put up to 80 on the machine at once. Their processes, descriptors and load
+ * crowd the tests that watch the host within a 50 ms window (process-roots, message-channels-direct-root). Four a
+ * worker holds the total to 16 and leaves those windows alone, without a filter or a longer timeout.
+ */
+const CASES_PER_WORKER = 4;
 const TIMINGS_FILE = "scripts/test-timings.json";
 
 /** The command that runs every test and writes its JUnit report to `report`, from the root of the tree. */
@@ -25,6 +32,7 @@ export const testCommand = (report: string): readonly string[] => [
   "test",
   `--parallel=${WORKERS}`,
   "--no-isolate",
+  `--max-concurrency=${CASES_PER_WORKER}`,
   `--timings=${TIMINGS_FILE}`,
   `--timeout=${TEST_TIMEOUT_MS}`,
   "--reporter=junit",

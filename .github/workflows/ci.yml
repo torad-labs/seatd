@@ -152,7 +152,7 @@ jobs:
           report="$RUNNER_TEMP/seatd-tests.xml"
           test_status=0
           started=$SECONDS
-          bun test --shard="$SHARD" --timings=scripts/test-timings.json --parallel=2 --no-isolate --timeout=30000 \
+          bun test --shard="$SHARD" --timings=scripts/test-timings.json --parallel=2 --no-isolate --max-concurrency=4 --timeout=30000 \
             --reporter=junit --reporter-outfile="$report" || test_status=$?
           report_status=0
           bun -e '
