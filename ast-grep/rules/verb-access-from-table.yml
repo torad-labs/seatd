@@ -1,10 +1,14 @@
 # Who may call a verb is decided once, on the verb's row of the protocol's table (`access` in
-# packages/protocol/src/verb-spec.ts), and an extension's verb carries its own `access`. Every place that
-# admits a call reads it there: the daemon's authorization and the browser gateway keep no list of verb
-# names of their own, since such a list is a second place access is decided that the table cannot keep in
-# step with it. The rule finds a verb tested for membership in a hand-written list (an array literal, a
-# `new Set([...])`, or a module constant in capitals) inside a function that knows its caller: one that
+# packages/protocol/src/verb-spec.ts), and an extension's verb carries its own `access`. The files that decide it
+# are held by `verb-access-decided-by-row`. This rule is a narrower net over the rest of the apps: it finds a call
+# `<list>.includes(<verb>)` or `<list>.has(<verb>)`, where the list is an array literal, a `new Set` or `new Map`, or
+# a module constant in capitals, and the verb is a value named `verb`, `verbName` or `name`, inside a function that
 # names a Principal, an AuthorizationRequest, a CallAccess or a browser grant's WebAccessMode.
+#
+# What it does not catch: a list under a camelCase name, a helper that names no caller type, a `switch`, a chain of
+# comparisons, `in`, `Object.hasOwn`, `.some`, a regular expression, a verb under another name, and files whose name
+# starts with `_`. Those are left to the types, which are the guarantee, and in the deciding files to
+# `verb-access-decided-by-row`.
 id: verb-access-from-table
 language: TypeScript
 severity: error

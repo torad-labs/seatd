@@ -4,15 +4,17 @@ import type { SeatName } from "#kernel/seat-name.ts";
 /**
  * Who may call a verb, as the verb's own row says: the protocol's verb table for a core verb, and the extension
  * that serves it for an extension's verb (17-evaluation-layer.md section 6). The domain cannot import that table,
- * so the server passes the row's access in, and the table's type must be assignable to this one: a value the
- * table adds that authorization does not judge does not compile.
+ * so the server passes the row's access in, and the table's type must be assignable to this one. `authorize`
+ * decides by a switch over each field that does not compile while a value goes unjudged.
  */
-export interface CallAccess {
-  /** `everyone`: the host, every configured role and every seat, on any seat. `hostOnly`: the host alone. */
-  readonly callers: "everyone" | "hostOnly";
-  /** `ownSeat`: an attach principal may call it on its own seat. `never`: an attach principal may not call it. */
-  readonly attach: "ownSeat" | "never";
-}
+export type CallAccess =
+  /** The host alone, so never an attach principal either. */
+  | { readonly callers: "hostOnly"; readonly attach: "never" }
+  /**
+   * The host, every configured role and every seat, on any seat. `ownSeat`: an attach principal may call it on
+   * its own seat too. `never`: an attach principal may not call it.
+   */
+  | { readonly callers: "everyone"; readonly attach: "ownSeat" | "never" };
 
 /** Whether a principal may call a verb on a target, by the access the verb's row gives it. */
 export interface AuthorizationRequest {

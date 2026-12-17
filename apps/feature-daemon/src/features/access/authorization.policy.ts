@@ -1,4 +1,4 @@
-import { formatPrincipal } from "#kernel/principal.ts";
+import { formatPrincipal, type Principal } from "#kernel/principal.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
   AuthorizationDecision,
@@ -7,21 +7,69 @@ import type {
   Denial,
 } from "./authorization.types.ts";
 
+function outsideAttachVerbs(verb: string): AuthorizationDecision {
+  return denied(
+    "outsideAttachVerbs",
+    `attach: principal is seat-scoped interactive — ${verb} is outside its verb set`,
+  );
+}
+
+function authorizeAttachOpen(
+  seat: SeatName,
+  request: {
+    readonly verb: string;
+    readonly target: SeatName | undefined;
+    readonly attach: "ownSeat" | "never";
+  },
+): AuthorizationDecision {
+  const { verb, target, attach } = request;
+  switch (attach) {
+    case "never":
+      return outsideAttachVerbs(verb);
+    case "ownSeat":
+      if (target !== seat) {
+        return denied("attachOtherSeat", "attach: principal may only address its own seat");
+      }
+      return allowed(`${verb} on its own seat is the attach: principal's whole scope`);
+    default: {
+      const unjudged: never = attach;
+      throw new Error(`unjudged attach access ${JSON.stringify(unjudged)}`);
+    }
+  }
+}
+
 function authorizeAttach(
   seat: SeatName,
   request: { readonly verb: string; readonly target: SeatName | undefined; readonly access: CallAccess },
 ): AuthorizationDecision {
   const { verb, target, access } = request;
-  if (access.attach !== "ownSeat") {
-    return denied(
-      "outsideAttachVerbs",
-      `attach: principal is seat-scoped interactive — ${verb} is outside its verb set`,
-    );
+  switch (access.callers) {
+    case "hostOnly":
+      return outsideAttachVerbs(verb);
+    case "everyone":
+      return authorizeAttachOpen(seat, { verb, target, attach: access.attach });
+    default: {
+      const unjudged: never = access;
+      throw new Error(`unjudged callers access ${JSON.stringify(unjudged)}`);
+    }
   }
-  if (target !== seat) {
-    return denied("attachOtherSeat", "attach: principal may only address its own seat");
+}
+
+function authorizeHostRights(
+  principal: Principal,
+  request: { readonly verb: string; readonly access: CallAccess },
+): AuthorizationDecision {
+  const { verb, access } = request;
+  switch (access.callers) {
+    case "hostOnly":
+      return denied("hostOnly", `${verb} is open to the local host only`);
+    case "everyone":
+      return allowed(`${formatPrincipal(principal)} principal is unrestricted`);
+    default: {
+      const unjudged: never = access;
+      throw new Error(`unjudged callers access ${JSON.stringify(unjudged)}`);
+    }
   }
-  return allowed(`${verb} on its own seat is the attach: principal's whole scope`);
 }
 
 function allowed(reason: string): AuthorizationDecision {
@@ -48,10 +96,7 @@ export function authorize(request: AuthorizationRequest): AuthorizationDecision 
       return authorizeAttach(principal.seat, { verb, target, access });
     case "role":
     case "seat":
-      if (access.callers === "hostOnly") {
-        return denied("hostOnly", `${verb} is open to the local host only`);
-      }
-      return allowed(`${formatPrincipal(principal)} principal is unrestricted`);
+      return authorizeHostRights(principal, { verb, access });
     case "host":
       return allowed(`${formatPrincipal(principal)} principal is unrestricted`);
     default: {

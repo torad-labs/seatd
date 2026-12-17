@@ -104,6 +104,12 @@ describe("what the gateway forwards for each verb, by grant", () => {
   test.each(Object.entries(ANSWERS))("%s is forwarded under watch and control as %s", (verb, answers) => {
     expect(answersFor(verb)).toBe(answers);
   });
+
+  // Under a control grant this frame went on to the daemon, which answered it as an unknown verb, until access
+  // moved into the verb table. The gateway now refuses it itself.
+  test("a name neither the table nor an extension holds is forwarded under neither grant", () => {
+    expect(answersFor("futureVerb")).toBe("--");
+  });
 });
 
 /** What a row's web access says the gateway forwards, under a watch grant and then a control grant. */
