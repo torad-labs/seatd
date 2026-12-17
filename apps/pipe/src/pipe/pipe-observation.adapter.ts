@@ -81,7 +81,7 @@ function openPipeObservation(
   const publish = (body: PipeEventBody): void => {
     if (!isClosed) {
       seq += 1;
-      const event: PipeEvent = { v: 1, run, seq, at: Date.now(), ...body };
+      const event: PipeEvent = { v: 1, run, seq, at: timer.now(), ...body };
       server.publish(`${JSON.stringify(event)}\n`);
     }
   };

@@ -13,6 +13,8 @@ interface FakePipe {
   write(text: string): void;
   /** Every holder of the pipe's write end has let go: the reader's next read finds the end. */
   close(): void;
+  /** The pipe breaks: the reader's pending and next reads fail with `reason`. */
+  fail(reason: Error): void;
 }
 
 interface FakeCapturedChild {
@@ -33,6 +35,7 @@ function pipeOf(): { readonly stream: ReadableStream<Uint8Array>; readonly pipe:
     pipe: {
       write: (text: string): void => held.controller?.enqueue(ENCODER.encode(text)),
       close: (): void => held.controller?.close(),
+      fail: (reason: Error): void => held.controller?.error(reason),
     },
   };
 }

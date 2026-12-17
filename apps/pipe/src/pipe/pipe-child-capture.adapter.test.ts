@@ -10,6 +10,8 @@ import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
  * What the launcher keeps of a child's output after the child has died, on a clock the test moves. The child's pipes
  * and its end are the test's; the capture, the launcher's own read loop over it and the clock port are the product's.
  * Time passes only when the test moves the clock, so how long a machine takes decides nothing.
+ * The fake pipes cannot show a loss that depends on how a real pipe cuts its bytes, nor on a real clock: the integration
+ * tests of the real launcher (`pipe-events-*.integration.test.ts`) hold those, and are not redundant with this file.
  */
 
 const DECODER = new TextDecoder();
@@ -119,6 +121,7 @@ test("a caller that reads late receives every byte the child wrote before it die
   expect(incompleteStreams(published)).toEqual([]);
   expect(published.at(-1)).toMatchObject({ kind: "exited", code: 0 });
   expect(caller.failures).toEqual([]);
+  expect(timer.pending()).toBe(0);
 });
 
 test("a descendant that keeps a pipe open is cut once the silent reads after the child's death add up to the grace, not before, and the cut is reported", async () => {
@@ -137,6 +140,7 @@ test("a descendant that keeps a pipe open is cut once the silent reads after the
   expect(incompleteStreams(published)).toEqual(["stdout"]);
   expect(published.at(-1)).toMatchObject({ kind: "exited", code: 0 });
   expect(caller.failures).toEqual([]);
+  expect(timer.pending()).toBe(0);
 });
 
 test("a launcher held in a write to a late caller counts none of the grace, which only silent reads after the death spend", async () => {
@@ -158,4 +162,36 @@ test("a launcher held in a write to a late caller counts none of the grace, whic
   expect(caller.isDone()).toBe(true);
   expect(incompleteStreams(published)).toEqual(["stdout"]);
   expect(caller.failures).toEqual([]);
+  expect(timer.pending()).toBe(0);
+});
+
+test("a child that ends with its pipes at their end leaves no timer of the capture's waiting", async () => {
+  const { timer, child, capture, published } = sceneOf();
+  const caller = callerOf(capture, Promise.resolve());
+  child.stdout.write("whole;");
+  child.stdout.close();
+  child.stderr.close();
+  await settle();
+  capture.died(CLEAN_EXIT);
+  await settle();
+  expect(caller.received).toEqual(["whole;"]);
+  expect(published.at(-1)).toMatchObject({ kind: "exited", code: 0 });
+  expect(timer.pending()).toBe(0);
+});
+
+test("a pipe that breaks while the launcher waits on it after the death is reported to the loop and leaves only the stdin deadline waiting", async () => {
+  const { timer, child, capture } = sceneOf();
+  const caller = callerOf(capture, Promise.resolve());
+  child.stderr.close();
+  await settle();
+  capture.died(CLEAN_EXIT);
+  await pass(timer, STEP_MS);
+  const broken = new Error("the pipe broke");
+  child.stdout.fail(broken);
+  await settle();
+  expect(caller.failures).toEqual([broken]);
+  // The tick the read was waiting on is cancelled; what is left is the deadline the death set for a stdin write.
+  expect(timer.pending()).toBe(1);
+  await pass(timer, DEFAULT_DRAIN_GRACE_MS);
+  expect(timer.pending()).toBe(0);
 });
