@@ -174,12 +174,17 @@ function leaderStat(parent: number): string {
   return `${OWN_LEADER} (systemd-run) S ${parent} ${OWN_LEADER} ${OWN_LEADER} 0 -1 4194560 0 0 0 0 7 3 0 0 20 0 1 0 98765 0 0\n`;
 }
 
+/** The executable `systemd-run` is, as `/proc/<pid>/exe` names it. */
+const WRAPPER = "/usr/bin/systemd-run";
+
 /**
- * A /proc where the leader, a child of the launcher, has the record `record` and the launcher `LAUNCHER_GROUP`, and
- * what Linux's membership answers of that leader over it, and of the members of its scope.
+ * A /proc where the leader, a child of the launcher, has the record `record`, runs `executable` where one is given,
+ * and the launcher runs in `LAUNCHER_GROUP`; and what Linux's membership answers of that leader over it, and of the
+ * members of its scope.
  */
 async function startedLeaderOver(
   record: string,
+  executable?: string,
 ): Promise<{ readonly answer: string; readonly members: string; end(): Promise<void> }> {
   const folder = `/tmp/seatd-cgroup-own-${crypto.randomUUID()}`;
   await Promise.all([
@@ -187,6 +192,9 @@ async function startedLeaderOver(
     Bun.write(`${folder}/proc/${OWN_LEADER}/stat`, leaderStat(LAUNCHER)),
     Bun.write(`${folder}/proc/${LAUNCHER}/cgroup`, LAUNCHER_GROUP),
   ]);
+  if (executable !== undefined) {
+    await run(["ln", "-s", "--", executable, `${folder}/proc/${OWN_LEADER}/exe`]);
+  }
   const membership = createCgroupMembership({ procRoot: `${folder}/proc`, cgroupRoot: `${folder}/cgroup` });
   const containment = { id: OWN_SCOPE, leader: OWN_LEADER };
   return {
@@ -197,16 +205,30 @@ async function startedLeaderOver(
 }
 
 describe("Linux's membership of a leader not yet moved into its scope", () => {
-  test("a leader still in the group of the process that started it is entering, never outside, and its scope lists no one", async () => {
+  test("a leader still systemd-run in the group of the process that started it is entering, never outside, and its scope lists no one", async () => {
     // What `systemd-run --scope` is until systemd has made the scope and moved it in.
-    const read = await startedLeaderOver(LAUNCHER_GROUP);
+    const read = await startedLeaderOver(LAUNCHER_GROUP, WRAPPER);
     await read.end();
     expect(read.answer).toBe("entering");
     expect(read.members).toBe("unreadable");
   });
 
+  test("a leader still systemd-run after its file was replaced, as an upgrade does, is entering", async () => {
+    const read = await startedLeaderOver(LAUNCHER_GROUP, `${WRAPPER} (deleted)`);
+    await read.end();
+    expect(read.answer).toBe("entering");
+  });
+
+  test("a process in the group of the process that started it that is not systemd-run is outside, as almost every process is where its parent is", async () => {
+    // A pid reused by another program, or a seat's program that wrote itself back into its launcher's group.
+    const other = await startedLeaderOver(LAUNCHER_GROUP, "/usr/bin/sleep");
+    const unreadable = await startedLeaderOver(LAUNCHER_GROUP);
+    await Promise.all([other.end(), unreadable.end()]);
+    expect([other.answer, unreadable.answer]).toEqual(["outside", "outside"]);
+  });
+
   test("a leader in a group neither its scope nor the process that started it is in has left, and is outside", async () => {
-    const read = await startedLeaderOver(`0::/${SLICE}/app.slice/elsewhere.scope\n`);
+    const read = await startedLeaderOver(`0::/${SLICE}/app.slice/elsewhere.scope\n`, WRAPPER);
     await read.end();
     expect(read.answer).toBe("outside");
   });

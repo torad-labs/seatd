@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { createSeatWorld, exitsHeard, type SeatWorld, spawnRequest, until } from "./_seat-world.ts";
+import {
+  createSeatWorld,
+  exitsHeard,
+  type SeatWorld,
+  seatNamed,
+  spawnRequest,
+  until,
+} from "./_seat-world.ts";
 import { CAPACITY_RECHECK_MS, holdOne } from "./_seats-capacity.ts";
 import { KILL_EXIT, scopeOf } from "./_seats-fixtures.ts";
 
@@ -16,6 +23,8 @@ const SEAT_EXIT = { code: 3, signal: undefined } as const;
 const WRAPPER_EXIT = { code: 1, signal: undefined } as const;
 /** Past the 2 s after its spawn in which a nonzero exit is a failed launch (`seat-exit.policy.ts`). */
 const PAST_LAUNCH_MS = 2500;
+/** A process of no seat's, which a caller names as a pipe seat's process in another seat's scope. */
+const UNRELATED_PID = 7300;
 
 /** A seat at a ceiling of one whose leader is still entering its scope. */
 async function enteringAtCeiling(world: SeatWorld): Promise<Awaited<ReturnType<SeatWorld["spawned"]>>> {
@@ -64,8 +73,26 @@ describe("a seat whose leader is still entering its scope", () => {
   });
 });
 
+describe("another seat's scope whose leader is still entering it", () => {
+  test("adopts no process that names it, so a stop of the pipe seat could never stop the seat whose scope it is", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const seat = await world.spawned(spawnRequest("eli-1"));
+    const scope = scopeOf(world, seat);
+    world.scopes.holdLeaderEntering(scope);
+    const adopted = await world.seats.pipes.adopt({
+      requester: { kind: "host" },
+      seat: seatNamed("desk-1"),
+      pid: UNRELATED_PID,
+      scope,
+      token: "token-it-carries",
+    });
+    expect(adopted).toEqual({ ok: false, error: `process ${UNRELATED_PID} does not run in ${scope}` });
+    expect(world.seats.isAlive(seat.seat)).toBe(true);
+  });
+});
+
 describe("a stop that lands while the seat's leader is still entering its scope", () => {
-  test("finds no scope yet, so it ends the leader itself, and the seat ends once, as killed, when the leader has", async () => {
+  test("of a leader that never enters, finds no scope, so it ends the leader itself, and the seat ends once, as killed, when the leader has", async () => {
     const world = createSeatWorld({ isCapping: true });
     const seat = await world.spawned(spawnRequest("eli-1"));
     world.scopes.holdLeaderEntering(scopeOf(world, seat));

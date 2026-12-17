@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { basename } from "node:path";
 import type {
   ContainmentKey,
   ContainmentMembership,
@@ -19,8 +20,9 @@ import { factOf } from "./stat-line.ts";
  *
  * A seat's leader is the `systemd-run` that starts its scope: it starts where its parent is, asks systemd for the
  * scope, and is moved into it only once systemd has made it, then becomes the program. Until then its record names its
- * parent's cgroup, which is no proof it left: such a leader is `entering`, and only one proven somewhere else is
- * `outside`.
+ * parent's cgroup. That alone proves nothing, as almost every process is where its parent is, so a leader is
+ * `entering` only while it is also still `systemd-run` by its executable, which a process changes only by running
+ * another program, never by naming itself. Any other leader proven outside its scope is `outside`.
  */
 
 /** The nested cgroups one read of a scope walks at most. */
@@ -28,6 +30,10 @@ const MAX_GROUPS = 128;
 const POSITIVE_ID = /^[1-9]\d*$/u;
 const SPACE = /\s+/u;
 const UNIFIED_RECORD = "0::/";
+/** The program a scope's leader is until it has moved itself into the scope and become the seat's program. */
+const SCOPE_WRAPPER = "systemd-run";
+/** What proc(5) appends to `/proc/<pid>/exe` once the file the process runs was replaced, as an upgrade does. */
+const REPLACED_MARK = / \(deleted\)$/u;
 
 /** The pids `cgroup.procs` lists, sorted and once each; anything else in it is no list this reader trusts. */
 function processIds(contents: string): number[] {
@@ -153,6 +159,20 @@ function isWhereItStarted(procRoot: string, pid: number, records: string): boole
   return parentRecords !== undefined && own !== undefined && own === unifiedOf(parentRecords);
 }
 
+/** Whether `pid` still runs the scope wrapper, by its executable; one that cannot be read proves nothing. */
+function isScopeWrapper(procRoot: string, pid: number): boolean {
+  let executable: string;
+  try {
+    executable = readlinkSync(`${procRoot}/${pid}/exe`);
+  } catch (error) {
+    if (isUnreadableCgroup(error)) {
+      return false;
+    }
+    throw error;
+  }
+  return basename(executable.replace(REPLACED_MARK, "")) === SCOPE_WRAPPER;
+}
+
 function memberPlacement(
   procRoot: string,
   containment: ContainmentKey,
@@ -183,7 +203,9 @@ function memberPlacement(
 
 /**
  * ContainmentMembership over `procRoot` and `cgroupRoot`, which are /proc and /sys/fs/cgroup but for this adapter's
- * own tests. A process cannot leave its cgroup on its own, so membership is proof.
+ * own tests. A process does not leave its cgroup by starting a session or losing its parent, as it leaves a terminal
+ * session, so `canLeave` is false. It can still write itself into another cgroup it may write to, as a seat's own
+ * program can, so membership proves where a process is now, never that it stayed.
  */
 export function createCgroupMembership(
   options: { readonly procRoot?: string; readonly cgroupRoot?: string } = {},
@@ -200,9 +222,9 @@ export function createCgroupMembership(
     return `${cgroupRoot}${path.value}`;
   };
   /**
-   * The leader's own placement, from its own record: inside where it names the scope, entering where it is still in
-   * the cgroup it was started in, outside where it proves another group or the process has ended, and unknown for a
-   * pid that names no process or a record that proves neither.
+   * The leader's own placement, from its own record: inside where it names the scope, entering where it is still the
+   * wrapper in the cgroup it was started in, outside where it proves another group or the process has ended, and
+   * unknown for a pid that names no process or a record that proves neither.
    */
   const leaderPlacement = (id: string, pid: number): Membership => {
     if (pid <= 0) {
@@ -223,7 +245,7 @@ export function createCgroupMembership(
     if (!isProvenElsewhere(records, id)) {
       return "unknown";
     }
-    if (isWhereItStarted(procRoot, pid, records)) {
+    if (isWhereItStarted(procRoot, pid, records) && isScopeWrapper(procRoot, pid)) {
       return "entering";
     }
     return "outside";

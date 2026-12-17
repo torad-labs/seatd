@@ -4,6 +4,7 @@ import type { Logger } from "#kernel/logger.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatSignal } from "./seat.types.ts";
+import { countsAsInScope } from "./seat-membership.policy.ts";
 import type { PidControl, PidIdentity } from "./seat-pipe.port.ts";
 
 /*
@@ -65,7 +66,7 @@ function isInScope(
   membership: ContainmentMembership,
   leader: { readonly pid: number; readonly scope: ScopeName },
 ): boolean {
-  return membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid) !== "outside";
+  return countsAsInScope(membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid));
 }
 
 async function isLeaderThere(

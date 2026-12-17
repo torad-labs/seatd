@@ -7,9 +7,10 @@ import type { Read } from "./process-facts.port.ts";
  */
 
 /**
- * `inside` and `outside` are proofs. `entering` is a leader still where the process that started it is, as a wrapper
- * that moves itself into its containment (`systemd-run --scope`) is until it has: not inside yet, and no proof that it
- * left. `unknown` is neither, and never a reason to act.
+ * `inside` and `outside` are proofs. `entering` is a leader that is still the wrapper which moves itself into its
+ * containment (`systemd-run --scope`), and still where the process that started it is: not inside yet, and no proof
+ * that it left. It is never `inside`, so a caller asking whether a process is in a containment counts it out. `unknown`
+ * is neither, and never a reason to act.
  */
 export type Membership = "inside" | "outside" | "entering" | "unknown";
 

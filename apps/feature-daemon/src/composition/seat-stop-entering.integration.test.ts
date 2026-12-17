@@ -1,167 +1,25 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import type { SeatdClient } from "@seatd/client/seatd-client";
 import { testsOn } from "@seatd/host/_platform-tests";
-import { createHostServiceMemory } from "@seatd/host/host-service.memory";
-import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
-import {
-  canStartRealScopes,
-  installScript,
-  realProgram,
-  scratchFolders,
-} from "#adapters/systemd/_seat-scopes-host.ts";
-import { createShutdownSignalsMemory } from "#features/daemon/shutdown-signals.memory.ts";
-import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
-import { parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { createMemoryLogger } from "#kernel/logger.memory.ts";
-import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
-import { createDaemonRoot } from "./daemon-root.ts";
-import { platformHost } from "./platform.ts";
+import { canStartRealScopes, scratchFolders } from "#adapters/systemd/_seat-scopes-host.ts";
+import { END_WAIT_MS, endOf, gatedSystemd, POLL_MS, withDaemon } from "./_real-scopes-daemon.ts";
 
 /*
- * A Stop that reaches systemd before a seat's `systemd-run` has asked for its scope, on this host's real user manager:
- * `systemctl stop` finds no unit (exit 5) and the wrapper makes the scope and becomes the program afterwards. The
- * wrapper here is the host's own `systemd-run`, entered only once the daemon's stop of the scope has returned, so the
- * stop lands in that window every time, as it does by chance on a loaded host. The test waits on the seat's own end.
+ * A seat whose `systemd-run` has not asked for its scope yet, on this host's real user manager: a Stop then finds no
+ * unit (`systemctl stop` exits 5) and the wrapper still makes the scope afterwards. The leader stands in for a slow
+ * `systemd-run`: a script run by a copy of `sh` named `systemd-run`, so its executable is named as the wrapper's,
+ * waiting where it was started until its gate opens, then becoming the host's own. A proxy to the user manager cannot
+ * stand in: the manager places the pids its caller's socket credentials name.
  */
 
 const TEST_TIMEOUT_MS = 60_000;
-/** Longer than any stop of a scope takes (its 8 s timeout and the daemon's 2 s margin), so only a seat left stopping runs past it. */
-const END_WAIT_MS = 20_000;
-const SOCKET_WAIT_MS = 5000;
-const POLL_MS = 25;
-const SOCKET_PATH_BYTES = 108;
 const SEAT = "entering-1";
+const OTHER_SEAT = "entering-2";
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
 
 const scratch = scratchFolders();
 afterAll(scratch.removeAll);
-
-/** A folder whose `systemd-run` waits for the daemon's first scope stop, and whose `systemctl` says when one ran. */
-async function gatedSystemd(): Promise<string> {
-  const folder = await scratch.folderWith();
-  const go = `${folder}/stop-ran`;
-  await installScript(
-    `${folder}/systemctl`,
-    `#!/bin/sh\n"${realProgram("systemctl")}" "$@"\ncode=$?\nif [ "$2" = "stop" ]; then : > "${go}"; fi\nexit $code\n`,
-  );
-  await installScript(
-    `${folder}/systemd-run`,
-    `#!/bin/sh\nwhile [ ! -e "${go}" ]; do sleep 0.02; done\nexec "${realProgram("systemd-run")}" "$@"\n`,
-  );
-  return folder;
-}
-
-/** The variables that reach this user's systemd, as this test's own process has them. */
-const USER_BUS_VARIABLES = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
-
-function configAt(rootDir: string): DaemonConfig {
-  const userBus = USER_BUS_VARIABLES.flatMap((name) => {
-    const value = Bun.env[name];
-    if (value === undefined) {
-      return [];
-    }
-    return [[name, value] as const];
-  });
-  return loadDaemonConfig({
-    env: Object.fromEntries([
-      ["SEATD_ROOT", rootDir],
-      ["HOME", rootDir],
-      ["SEATD_TERMINAL_HOLDER", "off"],
-      ...userBus,
-    ]),
-    pid: process.pid,
-    cwd: rootDir,
-    execPath: process.execPath,
-    hostMemoryBytes: undefined,
-    serviceManager: { isManaged: false, ownVariables: [] },
-    socketPathBytes: SOCKET_PATH_BYTES,
-    findLegacyProof: () => ({ kind: "none" }),
-    findUserRuntimeDir: () => undefined,
-  });
-}
-
-async function tokenAt(path: string): Promise<string> {
-  const deadline = Date.now() + SOCKET_WAIT_MS;
-  while (!(await Bun.file(path).exists())) {
-    if (Date.now() > deadline) {
-      throw new Error(`the daemon never wrote ${path}`);
-    }
-    await Bun.sleep(POLL_MS);
-  }
-  return (await Bun.file(path).text()).trim();
-}
-
-async function connected(config: DaemonConfig, token: string): Promise<SeatdClient> {
-  const opened = await createSeatdClient({ socketPath: config.socketPath, token });
-  if (!opened.ok) {
-    throw new Error(`a client could not connect: ${JSON.stringify(opened.error)}`);
-  }
-  return opened.value;
-}
-
-/** Runs `run` against a daemon of this checkout whose seats start through `binaries`, and ends the daemon. */
-async function withDaemon(
-  binaries: string,
-  run: (control: SeatdClient, watcher: SeatdClient) => Promise<void>,
-): Promise<void> {
-  const parsed = parseAbsolutePath(`/tmp/seatd-entering-${crypto.randomUUID()}`);
-  if (!parsed.ok) {
-    throw new Error("the root is not absolute");
-  }
-  const config = configAt(parsed.value);
-  const signals = createShutdownSignalsMemory();
-  try {
-    await using root = await createDaemonRoot(config, {
-      host: { ...platformHost(), lease: createSocketLeaseMemory(), service: createHostServiceMemory() },
-      screenEngines: createMemoryScreenEngineFactory(),
-      storage: "memory",
-      signals,
-      logger: createMemoryLogger(),
-      systemdBinaryDirectories: [binaries],
-    });
-    const exited = root.run();
-    const token = await tokenAt(config.hostTokenPath);
-    const control = await connected(config, token);
-    const watcher = await connected(config, token);
-    try {
-      await run(control, watcher);
-    } finally {
-      control.close();
-      watcher.close();
-      signals.raise("SIGTERM");
-    }
-    await exited;
-  } finally {
-    Bun.spawnSync(["rm", "-rf", parsed.value]);
-  }
-}
-
-/** The seat's exit as its subscriber hears it, or a failure naming a seat still stopping once `END_WAIT_MS` passed. */
-async function endOf(watcher: SeatdClient, seat: string): Promise<unknown> {
-  const subscribed = await watcher.subscribe(seat, { isExitDetailed: true });
-  if (!subscribed.ok) {
-    throw new Error(`could not subscribe to ${seat}: ${JSON.stringify(subscribed.error)}`);
-  }
-  const heard = (async (): Promise<unknown> => {
-    for await (const event of watcher.events()) {
-      if (event.kind === "exit" && event.seat === seat) {
-        return event;
-      }
-    }
-    throw new Error("the subscription ended before the seat did");
-  })();
-  const { promise: overdue, reject } = Promise.withResolvers<never>();
-  const timer = setTimeout(
-    () => reject(new Error(`${seat} was still stopping, its program running`)),
-    END_WAIT_MS,
-  );
-  try {
-    return await Promise.race([heard, overdue]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /** Whether a process of that pid is alive, as kill(2) with no signal says. */
 function isAlive(pid: number): boolean {
@@ -185,28 +43,112 @@ async function programPid(mark: string): Promise<number | undefined> {
   return Number((await file.text()).trim());
 }
 
+/** Starts the seat `seat` running a sleep that writes its pid to `mark`, and answers the leader's pid. */
+async function startSleeper(control: SeatdClient, seat: string, mark: string): Promise<number> {
+  const started = await control.start({
+    seat,
+    provider: "/bin/sh",
+    workDir: "/tmp",
+    extraArgs: ["-c", `echo $$ > "${mark}"; exec sleep 600`],
+  });
+  if (!started.ok) {
+    throw new Error(`${seat} did not start: ${JSON.stringify(started.error)}`);
+  }
+  return started.value.pid;
+}
+
+/** The program's pid once it has run and written it, or a failure once `END_WAIT_MS` passed without it. */
+async function programOnceRun(mark: string): Promise<number> {
+  const deadline = Date.now() + END_WAIT_MS;
+  let program = await programPid(mark);
+  while (program === undefined || !Number.isSafeInteger(program)) {
+    if (Date.now() > deadline) {
+      throw new Error("the seat's program never ran");
+    }
+    await Bun.sleep(POLL_MS);
+    program = await programPid(mark);
+  }
+  return program;
+}
+
+/** Whether the daemon lists the seat as running. */
+async function isListedRunning(control: SeatdClient, seat: string): Promise<boolean> {
+  const listed = await control.list();
+  if (!listed.ok) {
+    throw new Error(`the list failed: ${JSON.stringify(listed.error)}`);
+  }
+  return listed.value.seats.some((row) => row.seat === seat && !row.hasExited);
+}
+
+/** What a Stop of the seat came to: what its subscriber heard, and which of its processes still ran afterwards. */
+interface Stopped {
+  readonly isKilled: boolean;
+  readonly end: unknown;
+  readonly running: readonly ("leader" | "program")[];
+}
+
+/** Stops the seat whose leader is `leader`, and answers how it ended and which of its processes still run. */
+async function stopOf(
+  clients: { readonly control: SeatdClient; readonly watcher: SeatdClient },
+  seat: { readonly leader: number; readonly mark: string },
+): Promise<Stopped> {
+  const ended = endOf(clients.watcher, SEAT);
+  const killed = await clients.control.kill(SEAT);
+  const end = await ended;
+  // The program may never have run; where it did, it is looked at too.
+  const program = await programPid(seat.mark);
+  const running: ("leader" | "program")[] = [];
+  if (isAlive(seat.leader)) {
+    running.push("leader");
+  }
+  if (program !== undefined && isAlive(program)) {
+    running.push("program");
+  }
+  return { isKilled: killed.ok, end, running };
+}
+
+/** A seat that ended as stopped, with none of its processes left. */
+const STOPPED_CLEAN: Stopped = {
+  isKilled: true,
+  end: { kind: "exit", seat: SEAT, end: "killed" },
+  running: [],
+};
+
 testsOn("linux", () => {
-  describe.skipIf(!canStartRealScopes())("a Stop that reaches systemd before the seat's scope exists", () => {
-    test("leaves none of the seat's processes running, and the seat ends as stopped rather than staying in killing", async () => {
-      const binaries = await gatedSystemd();
-      const mark = `${binaries}/program-pid`;
-      await withDaemon(binaries, async (control, watcher) => {
-        const started = await control.start({
-          seat: SEAT,
-          provider: "/bin/sh",
-          workDir: "/tmp",
-          extraArgs: ["-c", `echo $$ > "${mark}"; exec sleep 600`],
-        });
-        if (!started.ok) {
-          throw new Error(`the seat did not start: ${JSON.stringify(started.error)}`);
-        }
-        const ended = endOf(watcher, SEAT);
-        expect((await control.kill(SEAT)).ok).toBe(true);
-        expect(await ended).toMatchObject({ kind: "exit", seat: SEAT, end: "killed" });
-        expect(isAlive(started.value.pid)).toBe(false);
-        // The program may never have run; where it did, it is gone too.
-        const program = await programPid(mark);
-        expect(program !== undefined && isAlive(program)).toBe(false);
+  describe.skipIf(!canStartRealScopes())("a seat whose systemd-run has not asked for its scope yet", () => {
+    test("stopped then, it leaves none of its processes running once its wrapper makes the scope, and ends as stopped rather than staying in killing", async () => {
+      const gated = await gatedSystemd(await scratch.folderWith(), "onStop");
+      const mark = `${gated.folder}/program-pid`;
+      await withDaemon({ binaries: gated.folder, maxSeats: 2 }, async (control, watcher) => {
+        const leader = await startSleeper(control, SEAT, mark);
+        expect(await stopOf({ control, watcher }, { leader, mark })).toMatchObject(STOPPED_CLEAN);
+      });
+    });
+
+    test("stopped then, with a wrapper that never asks, ends as stopped with its wrapper gone", async () => {
+      const gated = await gatedSystemd(await scratch.folderWith(), "byTest");
+      const mark = `${gated.folder}/program-pid`;
+      await withDaemon({ binaries: gated.folder, maxSeats: 2 }, async (control, watcher) => {
+        const leader = await startSleeper(control, SEAT, mark);
+        expect(await stopOf({ control, watcher }, { leader, mark })).toMatchObject(STOPPED_CLEAN);
+      });
+      expect(await programPid(mark)).toBeUndefined();
+    });
+
+    test("keeps running through a start refused at a ceiling of 1, and its program runs in its scope once it asks", async () => {
+      const gated = await gatedSystemd(await scratch.folderWith(), "byTest");
+      const mark = `${gated.folder}/program-pid`;
+      await withDaemon({ binaries: gated.folder, maxSeats: 1 }, async (control, watcher) => {
+        const leader = await startSleeper(control, SEAT, mark);
+        const refused = await control.start({ seat: OTHER_SEAT, provider: "/bin/sh", workDir: "/tmp" });
+        expect(refused.ok === false && JSON.stringify(refused.error)).toContain("SEAT_CAPACITY_EXHAUSTED");
+        // The refusal ended nothing: the seat is listed running, and no stop of its scope was asked for.
+        expect(await isListedRunning(control, SEAT)).toBe(true);
+        expect(await Bun.file(gated.stopRan).exists()).toBe(false);
+        await Bun.write(gated.gate, "");
+        const program = await programOnceRun(mark);
+        expect(await Bun.file(`/proc/${program}/cgroup`).text()).toContain("/seatd-spawn-");
+        expect(await stopOf({ control, watcher }, { leader, mark })).toMatchObject(STOPPED_CLEAN);
       });
     });
   });

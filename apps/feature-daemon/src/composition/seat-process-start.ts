@@ -1,4 +1,4 @@
-import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import type { ContainmentMembership, Membership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { ProcessObserver, ProcessOwner } from "#adapters/transcripts/process-observation.types.ts";
 import { startedAtMsOf, wallClockMsOf } from "#adapters/transcripts/process-reads.policy.ts";
@@ -19,6 +19,17 @@ import type { SeatName } from "#kernel/seat-name.ts";
 type LeaderStart = (leader: ProcessOwner) => number | undefined;
 
 /**
+ * Which answers let the leader's pid be dated as the seat's leader: any but a proof that the process with that pid is
+ * outside the scope, which makes it another process. One still entering its scope is the leader, started already.
+ */
+const DATES_AS_LEADER: Readonly<Record<Membership, boolean>> = {
+  inside: true,
+  entering: true,
+  unknown: true,
+  outside: false,
+};
+
+/**
  * The leader dated from its own one read (`/proc/<pid>/stat` on Linux), never a walk of its scope, so a scope crowded
  * with children or threads still answers, and the main loop never waits on one. A leader the host places outside
  * the seat's scope is another process with its pid, and is not dated.
@@ -30,7 +41,7 @@ function leaderStartOfHost(host: {
   return (leader: ProcessOwner): number | undefined => {
     if (
       leader.scope !== undefined &&
-      host.membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid) === "outside"
+      !DATES_AS_LEADER[host.membership.membership({ id: leader.scope, leader: leader.pid }, leader.pid)]
     ) {
       return undefined;
     }

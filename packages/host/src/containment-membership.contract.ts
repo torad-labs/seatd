@@ -65,6 +65,19 @@ function memberTests(makeWorld: () => ContainmentWorld): void {
       expect(world.membership.membership(made, made.child)).toBe("inside");
     }));
 
+  test("asked of a process outside it as if it were its leader, never places it inside or on its way in", () =>
+    inWorld(makeWorld, async (world: ContainmentWorld) => {
+      const made = await world.contain();
+      const outsider = await world.outsider();
+      // A pid the leader had, reused by another process: being where its parent is does not make it the leader. A host
+      // that keeps the grouping proves it outside; where a process can leave, one that names no scope may be unknown.
+      let answers: Membership[] = ["outside"];
+      if (world.membership.canLeave) {
+        answers = ["outside", "unknown"];
+      }
+      expect(answers).toContain(world.membership.membership({ id: made.id, leader: outsider }, outsider));
+    }));
+
   test("asked with a leader that is not in it, is unreadable with a reason", () =>
     inWorld(makeWorld, async (world: ContainmentWorld) => {
       const made = await world.contain();
