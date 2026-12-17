@@ -120,6 +120,9 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   trackImmediate(state, flushed);
   connection.close();
   state.live = undefined;
+  // The turn `agy` began itself ended with it, and that turn held the launcher's drain: the action runner runs again,
+  // so a drain with nothing left before it is answered now, not when the session closes.
+  state.kickActions();
 }
 
 export { detachDeadAcpSession, dropCards, dropPendingPermissions, interruptAcpTurn };
