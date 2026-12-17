@@ -10,7 +10,7 @@ import type { Principal } from "#kernel/principal.ts";
 import { checkExtensionVerb, parseCoreVerb, targetSpellingOf } from "./dispatch-checks.service.ts";
 import type { DispatchOutcome, DispatchRequest } from "./dispatch-outcome.types.ts";
 import type { WaitSession } from "./extension-waits.service.ts";
-import type { FeaturePorts } from "./feature-ports.port.ts";
+import type { CoreVerbRunners, FeaturePorts } from "./feature-ports.port.ts";
 import { spelledAsCalled } from "./target-spelling.policy.ts";
 import { enrichUnknownSeatFailure, targetInUnknownSeatReason } from "./unknown-seat-detail.policy.ts";
 import { extensionVerbOf } from "./verb-extensions.policy.ts";
@@ -155,7 +155,10 @@ async function executeCoreVerb<Name extends VerbName>(
   if (!parsed.ok) {
     return { kind: "refused", failure: parsed.error };
   }
-  const isSeatLaunch = features.verbs[verb].launchesSeat(parsed.value);
+  // A waiting verb's handler runs as any other; the record's type is what holds each waiting verb to one.
+  const runners: CoreVerbRunners = features.verbs;
+  const handler = runners[verb];
+  const isSeatLaunch = handler.launchesSeat(parsed.value);
   const gateRefusal = gateRefusalOf(runtime, { verb, isSeatLaunch });
   if (gateRefusal !== undefined) {
     return { kind: "refused", failure: gateRefusal };
@@ -165,7 +168,7 @@ async function executeCoreVerb<Name extends VerbName>(
   }
   const leave = inFlight.enter(verb);
   try {
-    const outcome = await features.verbs[verb].run({
+    const outcome = await handler.run({
       principal,
       args: parsed.value,
       connectionLost: request.connectionLost,

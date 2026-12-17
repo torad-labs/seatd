@@ -1,5 +1,8 @@
 import type { Principal } from "./principal.ts";
 
+/** The lifetime of a call made off the wire, as a test makes one: it never drops. */
+const NEVER_LOST: AbortSignal = new AbortController().signal;
+
 /** One call a verb's handler answers: who called, and the arguments the protocol's parser produced. */
 export interface VerbCall<Arguments> {
   readonly principal: Principal;
@@ -31,6 +34,20 @@ export interface VerbContext<Ports> {
   readonly connectionLost?: AbortSignal | undefined;
 }
 
+/** What a waiting verb's handler runs against: its connection's lifetime is always there, for its wait to end with. */
+export interface WaitingVerbContext<Ports> extends VerbContext<Ports> {
+  readonly connectionLost: AbortSignal;
+}
+
+/**
+ * The handler of a verb whose answer waits, which every verb whose arguments carry a `timeoutMs` deadline is
+ * (09-wire-protocol.md, Waiting verbs). The daemon's record of handlers takes nothing else for such a verb, and
+ * only `waitingHandlerOf` makes one, so the body of every waiting verb has its connection's lifetime in hand.
+ */
+export interface WaitingVerbHandler<Arguments, Answer> extends VerbHandler<Arguments, Answer> {
+  readonly lifetime: "connection";
+}
+
 /** One verb's handler, its body written over a block's ports and the caller, bound to the ports the root hands in. */
 export function handlerOf<Ports, Arguments, Answer>(
   features: Ports,
@@ -50,5 +67,24 @@ export function handlerOf<Ports, Arguments, Answer>(
     },
     run: (call: VerbCall<Arguments>): Promise<Answer> =>
       verb.run({ features, principal: call.principal, connectionLost: call.connectionLost }, call.args),
+  };
+}
+
+/**
+ * A waiting verb's handler, its body written over a block's ports, the caller and the lifetime of the
+ * connection the call came on. A waiting verb starts no seat.
+ */
+export function waitingHandlerOf<Ports, Arguments, Answer>(
+  features: Ports,
+  verb: { run(context: WaitingVerbContext<Ports>, args: Arguments): Promise<Answer> },
+): WaitingVerbHandler<Arguments, Answer> {
+  return {
+    lifetime: "connection",
+    launchesSeat: (): boolean => false,
+    run: (call: VerbCall<Arguments>): Promise<Answer> =>
+      verb.run(
+        { features, principal: call.principal, connectionLost: call.connectionLost ?? NEVER_LOST },
+        call.args,
+      ),
   };
 }

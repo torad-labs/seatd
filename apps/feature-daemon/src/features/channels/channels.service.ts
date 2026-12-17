@@ -1,9 +1,14 @@
-import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 
-/** One wait on a channel: how it ends, and the deadline that ends it unsignaled. */
+/** One wait on a channel: how it ends, signaled or not, releasing its deadline and its caller's lifetime. */
 interface Waiter {
   settle(isSignaled: boolean): void;
-  readonly timer: TimerId;
+}
+
+/** How long a wait may last: its deadline, and the lifetime of the caller it answers, which ends it sooner. */
+interface WaitBounds {
+  readonly timeoutMs: number;
+  readonly lifetime: AbortSignal;
 }
 
 /** A channel's waits, and whether a signal came while none waited. */
@@ -61,7 +66,38 @@ function trimKeptSignals(state: ChannelState): void {
   }
 }
 
-function waitOn(state: ChannelState, name: string, timeoutMs: number): Promise<boolean> {
+/**
+ * Parks one wait until a signal, its deadline or the end of its caller's lifetime. Whichever comes first settles
+ * it and releases the other two, so a wait whose caller has gone holds no timer and is never counted as woken.
+ */
+function park(
+  state: ChannelState,
+  request: { readonly name: string; readonly channel: Channel } & WaitBounds,
+): Promise<boolean> {
+  const { name, channel, timeoutMs, lifetime } = request;
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const waiter: Waiter = { settle };
+  const timer = state.clock.setTimer(timeoutMs, unsignaled);
+  function settle(isSignaled: boolean): void {
+    state.clock.clearTimer(timer);
+    lifetime.removeEventListener("abort", unsignaled);
+    channel.waiters.delete(waiter);
+    forgetIfEmpty(state, name, channel);
+    resolve(isSignaled);
+  }
+  function unsignaled(): void {
+    settle(false);
+  }
+  channel.waiters.add(waiter);
+  lifetime.addEventListener("abort", unsignaled, { once: true });
+  return promise;
+}
+
+function waitOn(state: ChannelState, name: string, bounds: WaitBounds): Promise<boolean> {
+  if (bounds.lifetime.aborted) {
+    // The caller has gone: no one hears this wait, so it takes no kept signal and parks nothing.
+    return Promise.resolve(false);
+  }
   const channel = channelOf(state, name);
   if (channel.isSignalKept) {
     state.keptSignalNames.delete(name);
@@ -69,17 +105,7 @@ function waitOn(state: ChannelState, name: string, timeoutMs: number): Promise<b
     forgetIfEmpty(state, name, channel);
     return Promise.resolve(true);
   }
-  const { promise, resolve } = Promise.withResolvers<boolean>();
-  const waiter: Waiter = {
-    settle: resolve,
-    timer: state.clock.setTimer(timeoutMs, (): void => {
-      channel.waiters.delete(waiter);
-      forgetIfEmpty(state, name, channel);
-      resolve(false);
-    }),
-  };
-  channel.waiters.add(waiter);
-  return promise;
+  return park(state, { name, channel, ...bounds });
 }
 
 function signalOn(state: ChannelState, name: string): number {
@@ -93,12 +119,9 @@ function signalOn(state: ChannelState, name: string): number {
     }
     return 0;
   }
-  channel.waiters.clear();
   for (const waiter of woken) {
-    state.clock.clearTimer(waiter.timer);
     waiter.settle(true);
   }
-  forgetIfEmpty(state, name, channel);
   return woken.length;
 }
 
@@ -107,8 +130,11 @@ function signalOn(state: ChannelState, name: string): number {
  * signal wakes every wait on its channel, and a signal no one waits for is kept, once, for the next wait.
  */
 export interface ChannelService {
-  /** Resolves true when the channel is signaled, false when `timeoutMs` passes first. */
-  wait(channel: string, timeoutMs: number): Promise<boolean>;
+  /**
+   * Resolves true when the channel is signaled, false when `timeoutMs` passes or `lifetime` aborts first. A wait
+   * whose lifetime has ended is gone at once: it holds no timer and takes no signal.
+   */
+  wait(channel: string, bounds: WaitBounds): Promise<boolean>;
   /** Wakes every wait on the channel and answers how many; 0 keeps the signal for the next wait. */
   signal(channel: string): number;
 }
@@ -116,7 +142,7 @@ export interface ChannelService {
 export function createChannelService(deps: { readonly clock: Clock }): ChannelService {
   const state: ChannelState = { clock: deps.clock, channels: new Map(), keptSignalNames: new Set() };
   return {
-    wait: (channel: string, timeoutMs: number): Promise<boolean> => waitOn(state, channel, timeoutMs),
+    wait: (channel: string, bounds: WaitBounds): Promise<boolean> => waitOn(state, channel, bounds),
     signal: (channel: string): number => signalOn(state, channel),
   };
 }

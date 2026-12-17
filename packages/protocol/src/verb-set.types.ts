@@ -73,3 +73,11 @@ export type VerbArgumentMap = { readonly [Name in VerbName]: VerbShapes[Name]["a
 
 /** Each verb's result, as its line in `VerbShapes` names it. */
 export type VerbResultMap = { readonly [Name in VerbName]: VerbShapes[Name]["result"] };
+
+/**
+ * The verbs whose answer waits: every verb whose parsed arguments carry a `timeoutMs` deadline. The daemon
+ * ends such a wait when the connection it answers drops.
+ */
+export type WaitingVerbName = {
+  readonly [Name in VerbName]: VerbArgumentMap[Name] extends { readonly timeoutMs: number } ? Name : never;
+}[VerbName];
