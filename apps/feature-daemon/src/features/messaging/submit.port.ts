@@ -41,10 +41,11 @@ export interface SubmitPort {
     sent?: { readonly session: EpisodeId | undefined; isCurrent?(): boolean },
   ): Promise<Result<SubmitReceipt, SubmitFailure>>;
   /**
-   * The session a pipe seat's process runs, which a message sent to it now is sent to, fixed on its row when the
-   * daemon takes it. Undefined while none runs, and for a seat that is no pipe seat. Absent means none runs.
+   * The session a message sent to the seat now is sent to, fixed on its row when the daemon takes it: the session of
+   * the episode it is pinned to, or the one the seat's process runs or waits for its launcher to register again.
+   * Undefined when the seat has none. Absent means none has.
    */
-  sessionOf?(seat: SeatName): EpisodeId | undefined;
+  sessionOf?(seat: SeatName, pinned: EpisodeId | undefined): EpisodeId | undefined;
   /** A pinned delivery needs positive evidence that its episode still owns this input. */
   isReconnecting?(seat: SeatName, episode: EpisodeId): boolean;
   liveRun?(seat: SeatName): EpisodeId | undefined;

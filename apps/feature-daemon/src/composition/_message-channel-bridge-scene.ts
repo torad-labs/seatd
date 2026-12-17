@@ -101,4 +101,4 @@ function buildBridgeScene(options: {
 }
 
 export type { BridgeScene };
-export { buildBridgeScene, COLD_START_ADVANCE_MS, SEAT_TOKEN, TOKEN_DIGITS };
+export { buildBridgeScene, COLD_START_ADVANCE_MS, SEAT_TOKEN, SESSION, TOKEN_DIGITS };

@@ -24,7 +24,7 @@ interface PipeFallback {
   readonly kind: "pipe";
   readonly key: string;
   readonly sessionId: string;
-  /** The session of the seat's process the line was selected for, which alone may take it. */
+  /** The session the message was sent to, as its row stores it, which alone may take the line. */
   readonly session: EpisodeId | undefined;
   readonly line: string;
   isCurrent(): boolean;
@@ -37,7 +37,7 @@ type PipeFallbackSelection =
 interface PipeFallbackContext {
   readonly observer: ProcessObserver;
   readonly pidDomain: string | undefined;
-  readonly pipeInputs: Pick<PipeInputs, "offer" | "isReady" | "sessionOf"> | undefined;
+  readonly pipeInputs: Pick<PipeInputs, "offer" | "isReady"> | undefined;
   readonly isPipeSeat: boolean;
   readonly pipeTurn: PipeTurn | undefined;
   readonly owner: ProcessOwner;
@@ -109,7 +109,7 @@ function selectPipeBridgeFallback(
     kind: "pipe",
     key: JSON.stringify([context.recordsDir, bridge.sessionId]),
     sessionId: bridge.sessionId,
-    session: context.pipeInputs.sessionOf(message.recipient),
+    session: message.session,
     line: built.line,
     isCurrent: (): boolean => context.isOwnerCurrent(bridge.sessionId, bridge.isCurrent),
   };

@@ -15,7 +15,7 @@ interface EnqueueInput extends DeliveryTargetOptions {
 
 /**
  * What a new row is made from besides the message: its id, its match text, its baseline, the time, and the session
- * its recipient runs as the daemon takes it (`SubmitPort.sessionOf`), the one session its turn may reach.
+ * it is sent to as the daemon takes it (`SubmitPort.sessionOf`), the one session its turn may reach.
  */
 interface RowSeed {
   readonly messageId: string;

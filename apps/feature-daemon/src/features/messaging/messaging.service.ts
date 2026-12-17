@@ -99,8 +99,8 @@ function enqueue(state: MessagingState, ids: IdSource, input: EnqueueInput): Enq
     normalized = messageId;
   }
   const baseline = baselineAtSend(state, input, normalized);
-  // The session the message is sent to is the one its recipient runs as the daemon takes it.
-  const session = state.submit.sessionOf?.(input.recipient);
+  // The session the message is sent to is fixed as the daemon takes it: its pinned episode's, or its recipient's.
+  const session = state.submit.sessionOf?.(input.recipient, input.recipientEpisode);
   const delivery = queuedRow(input, { messageId, normalized, baseline, now: state.clock.now(), session });
 
   try {

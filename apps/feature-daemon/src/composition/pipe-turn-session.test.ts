@@ -6,6 +6,7 @@ import type { DeliveryRepository } from "#features/messaging/delivery.repository
 import { createMessagingService, type MessagingService } from "#features/messaging/messaging.service.ts";
 import { createTranscriptEdgeMemory } from "#features/messaging/messaging-edges.memory.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { enqueue } from "./_messaging-channel-world.ts";
 import { HOLDING, nextWorldOver, type Planned, registeredWith, SEAT, started } from "./_pipe-seat-world.ts";
@@ -90,17 +91,30 @@ async function turnTo(
   return await driven(scene, { id, ...seat });
 }
 
+/** The next daemon, started as planned over `world`'s disk with its clock at `nextAt`, before any launcher registers. */
+interface Restarted {
+  readonly next: SeatWorld;
+  /** The seat's process, which runs on in its scope across the restart. */
+  readonly pid: number;
+}
+
 /**
  * The daemon stops as planned and the next starts over its disk with its clock at `nextAt`, the seat's process
- * running on in its scope, and the seat's launcher registers that process with it again.
+ * running on in its scope; its launcher has not registered it with the next daemon yet.
  */
-async function registeredAgainAt(world: SeatWorld, seat: Planned, nextAt: number): Promise<SeatWorld> {
+async function restartedAt(world: SeatWorld, seat: Planned, nextAt: number): Promise<Restarted> {
   const pid = world.seats.summary(seat.plan.seat)?.pid ?? 0;
   await world.seats.drain({ deadlineMs: HANDOVER_DEADLINE_MS });
   const next = nextWorldOver(world);
   next.clock.advance(nextAt - next.clock.now());
   next.scopes.seedSurvivor(seat.scope);
   await next.seats.takeOver();
+  return { next, pid };
+}
+
+/** `restartedAt`, and then the seat's launcher registers its process with the next daemon again. */
+async function registeredAgainAt(world: SeatWorld, seat: Planned, nextAt: number): Promise<SeatWorld> {
+  const { next, pid } = await restartedAt(world, seat, nextAt);
   await registeredWith(next, { ...seat, pid });
   return next;
 }
@@ -163,4 +177,61 @@ test("a turn sent to the seat's earlier session never reaches the session that t
   expect(turn.line).toBeUndefined();
   expect(turn.state).toBe("failed");
   expect(turn.failureReason).toContain(SENT_TO_ANOTHER);
+});
+
+test("a turn pinned to a session while the next daemon waits for its launcher reaches it once the launcher registers", async () => {
+  const world = createSeatWorld({ isCapping: true, holding: HOLDING });
+  const seat = await started(world);
+  const { next, pid } = await restartedAt(world, seat, world.clock.now() + HOUR_MS);
+  const messaging = messagingOver(next, createDeliveryRepositoryMemory());
+  const id = enqueue(messaging, {
+    recipient: SEAT,
+    recipientEpisode: seat.spawned.episode,
+    text: "pinned in the gap",
+    verbatim: true,
+  });
+  await messaging.pump();
+  expect(messaging.deliveryStatus(id)?.state).toBe("queued");
+  await registeredWith(next, { ...seat, pid });
+  const turn = await driven({ world: next, messaging }, { id, seat: SEAT, token: seat.plan.token });
+  expect(turn).toMatchObject({ state: "actuated", failureReason: undefined });
+  expect(turn.line).toContain("pinned in the gap");
+});
+
+test("a turn sent while the next daemon waits for the seat's launcher reaches that session once it registers", async () => {
+  const world = createSeatWorld({ isCapping: true, holding: HOLDING });
+  const seat = await started(world);
+  const { next, pid } = await restartedAt(world, seat, world.clock.now() + HOUR_MS);
+  const messaging = messagingOver(next, createDeliveryRepositoryMemory());
+  const id = enqueue(messaging, { recipient: SEAT, text: "sent in the gap", verbatim: true });
+  await registeredWith(next, { ...seat, pid });
+  const turn = await driven({ world: next, messaging }, { id, seat: SEAT, token: seat.plan.token });
+  expect(turn).toMatchObject({ state: "actuated", failureReason: undefined });
+  expect(turn.line).toContain("sent in the gap");
+});
+
+test("a turn not pinned to a session, driven while no launcher has registered the seat, ends with the seat gone", async () => {
+  const world = createSeatWorld({ isCapping: true, holding: HOLDING });
+  const seat = await started(world);
+  const { next } = await restartedAt(world, seat, world.clock.now() + HOUR_MS);
+  const messaging = messagingOver(next, createDeliveryRepositoryMemory());
+  const id = enqueue(messaging, { recipient: SEAT, text: "nobody to take it", verbatim: true });
+  await messaging.pump();
+  expect(messaging.deliveryStatus(id)).toMatchObject({ state: "failed", failureReason: "seat gone" });
+});
+
+test("a turn pinned to a session is that session's, even while the next daemon cannot yet tell which seat it names", async () => {
+  const world = createSeatWorld({ isCapping: true, holding: HOLDING });
+  const seat = await started(world);
+  expect(world.seats.rename(SEAT, RENAMED).ok).toBe(true);
+  const { episode } = seat.spawned;
+  if (episode === undefined) {
+    throw new Error("the pipe seat opened no episode");
+  }
+  const { next } = await restartedAt(world, seat, world.clock.now() + HOUR_MS);
+  const messaging = messagingOver(next, createDeliveryRepositoryMemory());
+  const address = seatNamed(formatSeatId(episode));
+  const recipient = next.seats.seatOf(address);
+  const id = enqueue(messaging, { recipient, recipientEpisode: episode, text: "pinned", verbatim: true });
+  expect(messaging.deliveryStatus(id)?.recipientSession).toBe(episode);
 });

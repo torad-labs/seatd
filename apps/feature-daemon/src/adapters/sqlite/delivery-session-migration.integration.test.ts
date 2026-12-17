@@ -7,10 +7,13 @@ import { SEATD_MIGRATIONS } from "./migrations.ts";
 
 /*
  * The upgrade that gives each message the session it was sent to (32-pipe-seats.md): a row still queued when seatd
- * is upgraded takes the session its seat ran when the row was enqueued, so a turn that would have reached that
- * session still does, and one sent before the session that runs now still never reaches it.
+ * is upgraded takes the session it was pinned to, or else the one its seat ran when the row was enqueued, so a turn
+ * that would have reached that session still does, and one sent before the session that runs now still never
+ * reaches it.
  */
 
+/** A wall clock stepped back before the launch, as a row pinned to the desk's process was sent. */
+const STEPPED_BACK_AT = 500;
 const LAUNCHED_AT = 1000;
 const SENT_AT = 2000;
 const RELAUNCHED_AT = 5000;
@@ -47,6 +50,11 @@ function previousSchema(): Database {
   row.run("to-desk", "desk", "queued", SENT_AT, SENT_AT);
   row.run("to-worker", "worker", "queued", SENT_AT, SENT_AT);
   row.run("settled", "desk", "confirmed", SENT_AT, SENT_AT);
+  database
+    .query(
+      "INSERT INTO message_outbox (message_id, sender, recipient, recipient_episode, text, normalized_hash, state, enqueued_at, updated_at, delivery) VALUES ('pinned', 'host', 'desk', ?, 'host: hi', 'host: hi', 'queued', ?, ?, 'terminal')",
+    )
+    .run(DESK_AGAIN, STEPPED_BACK_AT, STEPPED_BACK_AT);
   return database;
 }
 
@@ -57,4 +65,11 @@ test("a row queued at the upgrade takes the session its seat ran when it was sen
   expect(repository.get("to-desk")?.recipientSession).toBe(parseSeatId("seat_1"));
   expect(repository.get("to-worker")?.recipientSession).toBe(parseSeatId("seat_3"));
   expect(repository.get("settled")?.recipientSession).toBeUndefined();
+});
+
+test("a row pinned to a process at the upgrade takes that process's session, whatever the clock read as it was sent", () => {
+  using database = previousSchema();
+  database.run(DELIVERY_SESSION_MIGRATION_SQL);
+  const repository = createDeliveryRepositorySqlite({ database });
+  expect(repository.get("pinned")?.recipientSession).toBe(parseSeatId("seat_1"));
 });

@@ -111,11 +111,11 @@ test("a line no ask takes in the take window reached nothing, so it is not taken
 test("a line sent to the seat's earlier session is not this session's, and never reaches it", async () => {
   const world = lanes();
   const asking = ask(world);
-  expect(await world.inputs.offer(seat, LINE, { session: EARLIER_SESSION })).toMatchObject({
-    kind: "notTaken",
-  });
+  const offered = world.inputs.offer(seat, LINE, { session: EARLIER_SESSION });
   world.advance(PIPE_HOLD_MS);
+  // The launcher's ask settles first: handed the line, it fails here at once rather than waiting out a write.
   expect(await asking).toEqual({ ok: true, value: undefined });
+  expect(await offered).toMatchObject({ kind: "notTaken" });
 });
 
 test("a line handed to an ask that never reached the launcher is handed again to its next ask, and written once", async () => {
@@ -232,9 +232,10 @@ test("a line its launcher hands back, saying why it cannot go now, fails with th
 test("a line sent while the seat ran no session is no session's, and never reaches the one that runs now", async () => {
   const world = lanes();
   const asking = ask(world);
-  expect(await world.inputs.offer(seat, LINE, { session: undefined })).toMatchObject({ kind: "notTaken" });
+  const offered = world.inputs.offer(seat, LINE, { session: undefined });
   world.advance(PIPE_HOLD_MS);
   expect(await asking).toEqual({ ok: true, value: undefined });
+  expect(await offered).toMatchObject({ kind: "notTaken" });
 });
 
 test("the session a line is sent to is the one the seat's process runs, and a new process's is another", () => {

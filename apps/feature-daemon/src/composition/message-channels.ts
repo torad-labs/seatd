@@ -22,7 +22,7 @@ interface MessageChannelDeps {
   readonly homeDir: string;
   readonly observer: ProcessObserver;
   readonly sessions: Pick<SessionIdentity, "sessionTarget">;
-  readonly pipeInputs?: Pick<PipeInputs, "offer" | "isReady" | "sessionOf"> | undefined;
+  readonly pipeInputs?: Pick<PipeInputs, "offer" | "isReady"> | undefined;
   harnessOf(seat: SeatName): HarnessProfile | undefined;
   isPipeSeat(seat: SeatName): boolean;
   processOf(seat: SeatName): ProcessOwner | undefined;
