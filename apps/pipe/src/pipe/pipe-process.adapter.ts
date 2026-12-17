@@ -16,6 +16,7 @@ import type { ChildExit, PipeChild, PipeHost, PipeRunDeps } from "./pipe-run.typ
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
 import { startRecordsDirOf } from "./pipe-start-intent.policy.ts";
 import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
+import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /** The write end of a relayed program's input, flushed at every write so nothing waits in the launcher. */
 function sinkOf(stdin: Bun.FileSink): RelaySink {
@@ -184,6 +185,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     writeStdout: writeStdoutWithBackpressure,
     appendRecordLine: bindings.appendRecordLine,
     now: (): number => Date.now(),
+    timer: SYSTEM_TIMER,
     callerInput: (): AsyncIterable<Uint8Array> => process.stdin,
     resolve: (command: string) => resolveCommand(command, cwd),
     nameFor: (input: { readonly program: string; readonly client: SeatdClient }) =>
