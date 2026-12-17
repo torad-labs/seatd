@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { BuildMark, CheckRecord, FileMark } from "./check-record.types.ts";
-import { agentCheckLine, checkDataLines, pipeBuildsLine } from "./check-status.policy.ts";
+import { agentCheckLine, checkDataLines, type ErrorsLog, pipeBuildsLine } from "./check-status.policy.ts";
 
 /*
  * What `seatd doctor` tells a person about an agent check. This protects that a pass is claimed only for the agent
@@ -8,13 +8,14 @@ import { agentCheckLine, checkDataLines, pipeBuildsLine } from "./check-status.p
  * never checked, says so; that a person without the agent is told so plainly, with no warning; and that running pipe
  * sessions on the installed file as it was before it was replaced are named by pid, while a process whose file
  * cannot be read, or that runs another install, is said as such and never called replaced. And that errors a check a
- * session started wrote, unseen, are named where the person looks.
+ * session started wrote, unseen, are named where the person looks, until a later run of that check.
  */
 
 const PIPE: FileMark = { path: "/opt/seatd/seatd-pipe", size: 100, mtimeMs: 1000, inode: 7, device: 1 };
 const OLD_PIPE: FileMark = { ...PIPE, size: 90, mtimeMs: 900, inode: 6 };
 const AGY: FileMark = { path: "/opt/agy/agy", size: 50, mtimeMs: 500, inode: 11, device: 1 };
 const NEW_AGY: FileMark = { ...AGY, size: 55, mtimeMs: 600, inode: 12 };
+const MINUTE_MS = 60_000;
 const BUILD: BuildMark = { version: "0.1.1", commit: "abc1234", file: PIPE };
 
 function record(overrides: Partial<CheckRecord>): CheckRecord {
@@ -34,7 +35,7 @@ function record(overrides: Partial<CheckRecord>): CheckRecord {
 
 function lineFor(
   records: readonly CheckRecord[],
-  installed: { readonly agentFile: FileMark | undefined; readonly errorsFile?: string } = { agentFile: AGY },
+  installed: { readonly agentFile: FileMark | undefined; readonly errors?: ErrorsLog } = { agentFile: AGY },
 ): ReturnType<typeof agentCheckLine> {
   return agentCheckLine({
     harness: "antigravity",
@@ -42,7 +43,7 @@ function lineFor(
     records,
     build: BUILD,
     agentFile: installed.agentFile,
-    errorsFile: installed.errorsFile,
+    errors: installed.errors,
   });
 }
 
@@ -102,14 +103,20 @@ test("an agent not on PATH is an ordinary line, not a warning, with no claim abo
   });
 });
 
-test("a check a session started that wrote errors names its errors file, whatever the outcome", () => {
-  const errorsFile = "/srv/seatd/agent-checks/antigravity-agentChange-errors.log";
+test("errors a check a session started wrote after its latest run began are named, older ones are not", () => {
+  const file = "/srv/seatd/agent-checks/antigravity-agentChange-errors.log";
+  const checkedMs = Date.parse("2026-12-17T15:00:00.000Z");
+  const after = { file, changedMs: checkedMs + MINUTE_MS };
+  const before = { file, changedMs: checkedMs - MINUTE_MS };
 
-  expect(lineFor([record({})], { agentFile: AGY, errorsFile })).toMatchObject({
+  expect(lineFor([record({})], { agentFile: AGY, errors: after })).toMatchObject({
     status: "ok",
-    detail: `agy 1.5.32 passed on this build on 2026-12-17; a check a session started wrote errors to ${errorsFile}`,
+    detail: `agy 1.5.32 passed on this build on 2026-12-17; a check a session started wrote errors to ${file}`,
   });
-  expect(lineFor([record({})]).detail).toBe("agy 1.5.32 passed on this build on 2026-12-17");
+  expect(lineFor([record({})], { agentFile: AGY, errors: before }).detail).toBe(
+    "agy 1.5.32 passed on this build on 2026-12-17",
+  );
+  expect(lineFor([], { agentFile: AGY, errors: before }).detail).toEndWith(`wrote errors to ${file}`);
 });
 
 const INSTALLED = "/opt/seatd/seatd-pipe";

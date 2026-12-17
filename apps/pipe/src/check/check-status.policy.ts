@@ -27,6 +27,12 @@ interface RunningPipe {
   readonly exe: string | undefined;
 }
 
+/** The errors log of a check a session started, and when it last changed, in milliseconds since the epoch. */
+interface ErrorsLog {
+  readonly file: string;
+  readonly changedMs: number;
+}
+
 /** What Linux puts after the path of a running program whose file was removed or replaced since it started. */
 const DELETED_SUFFIX = " (deleted)";
 
@@ -89,7 +95,7 @@ interface CheckFacts {
   readonly build: BuildMark;
   readonly agentFile: FileMark | undefined;
   /** The errors log of a check a session started, when it holds anything. */
-  readonly errorsFile: string | undefined;
+  readonly errors: ErrorsLog | undefined;
 }
 
 /** The line its records give, against this build and the agent installed now. */
@@ -127,14 +133,17 @@ function recordedLine(input: CheckFacts): StatusLine {
 /**
  * The line for one agent check, from its records, this build, and the agent's file as installed now. A check a
  * session started runs unseen, so when it wrote errors (something it owns it could not finish, such as asking the
- * agent to delete its conversation) the line names the file, whatever the outcome.
+ * agent to delete its conversation) the line names the file, whatever the outcome; only while the file changed after
+ * the latest run of that check began, so one old error is not shown on every doctor run for good.
  */
 function agentCheckLine(input: CheckFacts): StatusLine {
   const line = recordedLine(input);
-  if (input.errorsFile === undefined) {
+  const { errors } = input;
+  const latest = input.records.at(-1);
+  if (errors === undefined || (latest !== undefined && errors.changedMs <= Date.parse(latest.checkedAt))) {
     return line;
   }
-  return { ...line, detail: `${line.detail}; a check a session started wrote errors to ${input.errorsFile}` };
+  return { ...line, detail: `${line.detail}; a check a session started wrote errors to ${errors.file}` };
 }
 
 /** The running pipes' pids, by what is known of each against the installed file's path. */
@@ -235,5 +244,5 @@ function checkDataLines(problems: readonly string[], profilesFile: string): read
   ];
 }
 
-export type { RunningPipe, StatusLine };
+export type { ErrorsLog, RunningPipe, StatusLine };
 export { agentCheckLine, checkDataLines, pipeBuildsLine };

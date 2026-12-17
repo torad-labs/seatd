@@ -11,7 +11,7 @@ import {
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { fileMarkJson, fileMarkOf, readRecordLine, recordLineOf } from "./check-record.policy.ts";
 import type { BuildMark, CheckRecord, FileMark } from "./check-record.types.ts";
-import type { RunningPipe } from "./check-status.policy.ts";
+import type { ErrorsLog, RunningPipe } from "./check-status.policy.ts";
 
 /*
  * What a check reads of the host it runs on: this build, the agent's file on PATH, the records kept under the seatd
@@ -84,13 +84,14 @@ function triggerLogsOf(root: string, harness: string): { readonly output: string
   return { output: `${logs}.log`, errors: `${logs}-errors.log` };
 }
 
-/** The errors log of a check a session started, when it holds anything; undefined when it is empty or absent. */
-function triggerErrorsIn(root: string, harness: string): string | undefined {
+/** The errors log of a check a session started and when it last changed, when it holds anything. */
+function triggerErrorsIn(root: string, harness: string): ErrorsLog | undefined {
   const { errors } = triggerLogsOf(root, harness);
-  if ((fileIdentitySync(errors)?.size ?? 0) === 0) {
+  const found = fileIdentitySync(errors);
+  if (found === undefined || found.size === 0) {
     return undefined;
   }
-  return errors;
+  return { file: errors, changedMs: found.mtimeMs };
 }
 
 function attemptFileOf(root: string, harness: string): string {

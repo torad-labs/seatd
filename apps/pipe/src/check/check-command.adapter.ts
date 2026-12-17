@@ -57,7 +57,7 @@ function statusLines(input: {
       records: readRecords(input.root, check.harness),
       build,
       agentFile: agentFileOn(check.agent, Bun.env.PATH),
-      errorsFile: triggerErrorsIn(input.root, check.harness),
+      errors: triggerErrorsIn(input.root, check.harness),
     }),
   );
   return [
