@@ -264,6 +264,14 @@ and `harnesses` maps target IDs to route definitions. Those definitions take `pr
 `standInFlag`. A `null` entry removes a target definition. This is separate from PTY profile
 matching.
 
+A target may also carry `check`, the data `seatd-pipe --check` plays against the real agent
+([cli-reference.md](cli-reference.md#agent-checks-seatd-pipe---check)). The built-in check for
+`antigravity` ships with the pipe; a profile's `check` is laid over it field by field (objects
+merge, anything else replaces), so `{"check":{"bounds":{"givenMs":8000}}}` changes one bound and
+`{"check":{"onInstall":false,"onAgentChange":false}}` turns off both automatic starts. `"check": null`
+removes the check. The pipe reads `<root>/harness-profiles.json` afresh on each check, so no reload
+is needed. The daemon only accepts the key; it never reads its content.
+
 ## Environment and execution policy
 
 `SEATD_ENV_DENYLIST` is a startup setting: a JSON array of exact names or prefixes ending in

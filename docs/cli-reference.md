@@ -46,6 +46,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [seatd-web](#seatd-web)
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
   - [set-model and answer](#set-model-and-answer)
+  - [Agent checks: seatd-pipe --check](#agent-checks-seatd-pipe---check)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [upgrade](#upgrade) · [logOutput](#logoutput) · [legacy](#legacy)
   - [seatd-daemon and seatd-holder](#seatd-daemon-and-seatd-holder)
@@ -1677,6 +1678,61 @@ reason. Direct protocol 1 clients that can decode `status: "uncertain"` opt in w
 keep the original failure response for requests that omit it. `seat` is the seat a daemon's answer names; if no
 result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat that is not running.
 
+### Agent checks: seatd-pipe --check
+
+```
+seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] [--trigger install|agentChange]
+seatd-pipe --check --status [--json] [--root DIR]
+```
+
+Plays the person's questions about a Desktop bridge against the real agent, through this build's own translator,
+and says which pass. It starts the translator as Desktop starts it, with the agent on `PATH` and a recorder in its
+place that passes every byte through and keeps a timeline, then sends each scenario's messages as Desktop sends
+them. The questions, for `antigravity` (`agy`):
+
+| Question | Asks |
+|---|---|
+| `turn-ends-at-reply` | After a reply with a background command still running, is Desktop told the turn ended, and is the next message read promptly? |
+| `parallel-commands` | With several commands started in one step, one in the background, does the turn end at the reply? |
+| `mid-turn-foreground` | Is a message sent mid-turn given to the agent and read promptly, with no background command? |
+| `mid-turn-background` | The same while a background command runs. |
+| `mid-turn-waiting` | The same while the agent waits on its background command. |
+| `send-now` | Is Send now on a message already handed over answered at once, and is a later message given without waiting for the turn to end? |
+
+Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
+question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
+waiting behind when its bound ran out. `--json` prints the same as one JSON line. A run takes one agent conversation,
+about eleven prompts and ten minutes; the agent runs only `sleep` commands. It runs in a private folder of its own,
+with its own Claude config folder, and is removed when it ends unless `--keep DIR` keeps the timeline, the
+recorder's wire record and the translator's stderr there. Every process the run started is ended by pid and command
+line, however the run ends. The outcome is appended to `<root>/agent-checks/<harness>.jsonl` with the agent's
+version and file and this build's version, commit and file.
+
+The scenarios, prompts, what counts as read (a transcript record rule) and every bound are data: the built-in check
+in the pipe, overridden by `pipeHarnessMap.harnesses.<id>.check` in `<root>/harness-profiles.json`
+([harness-profiles.md](harness-profiles.md)).
+
+`--status` runs nothing: it reads the records and says, for each check, whether the agent as installed passed on
+this build and when, failed (naming the questions), changed since its check, or was never checked on this build;
+and, on Linux, whether running `seatd-pipe` processes run a build replaced on disk since they started.
+[`seatd doctor`](#doctor) shows these lines.
+
+Two starts are automatic, each on unless its switch in the check's data is `false`:
+
+- `--trigger install` (`onInstall`): an installer runs it after putting a build in place; it runs only when this
+  build was never checked with the agent installed now.
+- `--trigger agentChange` (`onAgentChange`): a translator starting for a session starts it, detached, when the agent's
+  file changed since its latest check and no run was started for that file yet. A root with no record is left to
+  the person or the install, so a session never starts the first check. Its output goes to
+  `<root>/agent-checks/<harness>-agentChange.log`.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Every question passed, or the start was not due |
+| 1 | A question failed or went unanswered |
+| 2 | Bad invocation or no root |
+| 3 | The agent could not be run, another run holds the lock, or a process outlived the run |
+
 ## Maintenance
 
 ### doctor
@@ -1685,7 +1741,7 @@ result was returned, it is the seat as typed. A failure exits 4, or 3 for a seat
 seatd doctor
 ```
 
-Runs seven checks in order and lists all failures:
+Runs seven checks in order, then the agent lines below when `seatd-pipe` is on `PATH`, and lists all failures:
 
 | Check | What it verifies |
 |---|---|
@@ -1696,6 +1752,7 @@ Runs seven checks in order and lists all failures:
 | `profiles` | Harness profiles: a verdict, the profile count, and any warnings or model switches — from the daemon's own `harnessProfilesCheck` when available; otherwise, when the root is known, a local check of the built-in names, `SEATD_HARNESS_PROFILES` and `<root>/harness-profiles.json`, labeled as not the daemon's verdict. |
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
+| `agent-check`, `pipe-builds` | Only when `seatd-pipe` is on `PATH`: what its [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
 carries a `remediation` that names what to run on this host, and the result lists the `startOrder`. A start command
@@ -1708,7 +1765,8 @@ something answers on the socket with a reply that is not seatd's hello, `hello` 
 seatd answers on this root's socket, naming the root and the socket, and the step is to give seatd a root of its own
 or retire that program, then install or start the seatd service. When a seatd daemon answers with another protocol
 version, `hello` keeps `PROTOCOL: unsupported protocol version: N` and says to install the CLI and the daemon from the
-same release. `doctor` does not reload profiles or start a test program.
+same release. `doctor` does not reload profiles or start a test program; it asks `seatd-pipe --check --status`, which
+reads records and runs no agent.
 
 ```json
 {"ok":false,"command":"doctor","error":"DOCTOR_FAILED","reason":"3 of 7 checks failed: socket, token, holder","result":{"checks":[{"name":"socket","status":"fail","detail":"no socket at .../seatd.sock; is the daemon running?","remediation":"start the daemon, holder first: ..."},{"name":"token","status":"fail","detail":"no host token at .../host.token","remediation":"start the daemon, which writes host.token; ..."},{"name":"hello","status":"skipped","detail":"needs the socket","remediation":null},{"name":"capabilities","status":"skipped","detail":"needs the hello","remediation":null},{"name":"profiles","status":"ok","detail":"built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)","remediation":null},{"name":"holder","status":"fail","detail":"no holder at .../holder.sock; seatd-holder starts first, then seatd-daemon","remediation":"start the terminal holder before the daemon: ..."},{"name":"systemd","status":"ok","detail":"not needed: seats here run in session containment","remediation":null}],"startOrder":["seatd-holder","seatd-daemon"]}}
