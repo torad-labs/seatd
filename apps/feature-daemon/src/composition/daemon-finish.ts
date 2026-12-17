@@ -4,9 +4,6 @@ import type { UnfinishedSteps } from "./disposal-steps.ts";
 /** What the end of a run needs of the root: the one force deadline, the disposal, and what it had not finished. */
 type EndingRoot = Pick<DaemonRoot, "deadline" | "unfinished" | typeof Symbol.asyncDispose>;
 
-/** What the process exits with when the force deadline passed while the disposal was still going. */
-const DEADLINE_EXIT_CODE = 1;
-
 function namesOf(names: readonly string[]): string {
   if (names.length === 0) {
     return "none";
@@ -22,9 +19,10 @@ function standingOf(steps: UnfinishedSteps): string {
 /**
  * Ends what the run left: disposes the root, and answers the code the process exits with. The daemon's one force
  * deadline covers it, so a step that never finishes cannot keep a stopped daemon alive: when the deadline passes
- * first, the answer is the failure code and `say` is given the one line that names the steps. A deadline that had
- * already passed when the run ended (the drain did not settle in time) leaves the disposal no time: the process
- * exits at once with the code the run gave.
+ * first, `say` is given the one line that names the steps. A deadline that had already passed when the run ended (the
+ * drain did not settle in time) leaves the disposal no time. Either way the code is the one the run gave: a stop that
+ * was asked for exits 0 whichever step ran long, which is what a service manager reads as stopped as asked (launchd
+ * starts a job again after any other code, and systemd shows it failed).
  */
 async function finishDaemon(
   root: EndingRoot,
@@ -44,7 +42,7 @@ async function finishDaemon(
     return exitCode;
   }
   say(`seatd: the shutdown deadline passed before the disposal finished (${standingOf(root.unfinished())})`);
-  return DEADLINE_EXIT_CODE;
+  return exitCode;
 }
 
 export type { EndingRoot };
