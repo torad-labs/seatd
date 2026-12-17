@@ -24,8 +24,8 @@ import { waitUntil } from "./_acp-wait.ts";
  * How the row of a command ends when no end of it was reported, as the drawer tells it: a command whose turn was
  * interrupted from under it, and one `agy` left running that a stop found gone. The interrupt tells a row no end. It
  * ends once: with what `agy` reports, or as a command that no longer runs and whose outcome nobody reported, which is
- * told no terminal status and leaves the list. Which launch is a command's is read from a real witness folder
- * (`_acp-task-lifecycle-witness.ts`). No shell runs here, so nothing is watched: what the connection's watch does
+ * told no terminal status and leaves the list, and is told its end when `agy` reports it after all. Which launch is a
+ * command's is read from a real witness folder (`_acp-task-lifecycle-witness.ts`). No shell runs here, so nothing is watched: what the connection's watch does
  * when a command's processes are seen gone is tested over real shells and the host's own process table in
  * `acp-task-unconfirmed.service.integration.test.ts`.
  */
@@ -122,7 +122,7 @@ function releasedBesideForeground(scene: Scene): { readonly released: string; re
   return { released: rowsOf(scene, taskName(STEP_A))[0] ?? "", foreground: rowsOf(scene, "call-b")[0] ?? "" };
 }
 
-test("a released command a stop found gone, of which agy reports nothing, is told once that it no longer runs and leaves the list, with no terminal status", async () => {
+test("a released command a stop found gone, of which agy reports nothing within a moment, is told once that it no longer runs and leaves the list, and agy's later report is its one end", async () => {
   const scene = sceneOf({ stopSettleMs: SETTLE_MS });
   const rows = releasedBesideForeground(scene);
   expect(listedRows(scene)).toEqual([rows.released]);
@@ -141,10 +141,15 @@ test("a released command a stop found gone, of which agy reports nothing, is tol
   expect(endsOf(scene, rows.foreground)).toEqual([]);
   expect(toldGone(scene, rows.foreground)).toBe(0);
 
-  // A report that comes after adds no end and brings no row back.
-  scene.drawer.completeExternalTask(taskName(STEP_A), { status: "completed", summary: "exit 0" });
-  expect(endsOf(scene, rows.released)).toEqual([]);
+  // `agy`'s report that comes after is the command's own outcome: the row's one end, and no row comes back.
+  const late = { status: "failed", summary: "exit 2" } as const;
+  expect(scene.drawer.completeExternalTask(taskName(STEP_A), late)).toBe(true);
+  expect(endsOf(scene, rows.released)).toEqual(["failed"]);
   expect(listedRows(scene)).toEqual([]);
+  const again = { status: "completed", summary: "exit 0" } as const;
+  expect(scene.drawer.completeExternalTask(taskName(STEP_A), again)).toBe(false);
+  expect(endsOf(scene, rows.released)).toEqual(["failed"]);
+  expect(toldGone(scene, rows.released)).toBe(1);
 });
 
 test("agy's own report within that moment is the released command's one end, and the row is told nothing else", async () => {
