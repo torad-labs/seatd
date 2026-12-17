@@ -12,7 +12,9 @@ import type { PipeRunDeps } from "./pipe-run.types.ts";
 
 /*
  * Seat admission for `seatd-pipe`: connects to `seatd` within `ADMIT_DEADLINE_MS` and asks for a `pipeSpawn` plan.
- * When `seatd` cannot admit a seat in time, returns undefined so the caller's program still runs unseated.
+ * When `seatd` cannot admit a seat, returns undefined so the caller's program still runs unseated, and the launcher
+ * says why in one plain line on its error output. It says it once: the deadline's line is the only one when seatd
+ * answers after the program has started without a seat.
  */
 
 /** How long seatd has to admit the seat before the program runs without one. */
@@ -29,21 +31,29 @@ interface AdmitInput {
   readonly executable: string;
 }
 
+/** The launcher's one line that its program runs without a seat, unless the deadline has said so already. */
+function sayUnseated(deps: PipeRunDeps, input: { isLate(): boolean; readonly because: string }): void {
+  if (input.isLate()) {
+    return;
+  }
+  deps.err(`seatd-pipe: ${input.because}; the program runs without a seat`);
+}
+
 function lastOf(path: string): string {
   return path.split("/").findLast((part) => part.length > 0) ?? path;
 }
 
 async function planOn(
   deps: PipeRunDeps,
-  input: AdmitInput & { readonly client: SeatdClient },
+  input: AdmitInput & { readonly client: SeatdClient; isLate(): boolean },
 ): Promise<PipeSpawnResult | undefined> {
-  const { options, executable, client } = input;
+  const { options, executable, client, isLate } = input;
   if (!client.hasCapability(PIPE_SEATS_CAPABILITY)) {
-    deps.err("seatd-pipe: this seatd runs no pipe seats; the program runs without a seat");
+    sayUnseated(deps, { isLate, because: "this seatd runs no pipe seats" });
     return undefined;
   }
   if (!client.hasCapability(PIPE_SWAP_REPORTS_CAPABILITY)) {
-    deps.err("seatd-pipe: this seatd takes no swap reports; the program runs without a seat");
+    sayUnseated(deps, { isLate, because: "this seatd takes no swap reports" });
     return undefined;
   }
   const seat =
@@ -65,9 +75,7 @@ async function planOn(
     read: readPipeSpawnResult,
   });
   if (!planned.ok) {
-    deps.err(
-      `seatd-pipe: seatd refused the seat ${seat}: ${planned.error.reason}; the program runs without a seat`,
-    );
+    sayUnseated(deps, { isLate, because: `seatd refused the seat ${seat}: ${planned.error.reason}` });
     return undefined;
   }
   return planned.value;
@@ -79,9 +87,7 @@ async function admitSeat(
 ): Promise<Admitted | undefined> {
   const connected = await deps.connect(input.options.root);
   if (!connected.ok) {
-    if (!input.isLate()) {
-      deps.err(`seatd-pipe: seatd is not reachable (${connected.error}); the program runs without a seat`);
-    }
+    sayUnseated(deps, { isLate: input.isLate, because: `seatd is not reachable (${connected.error})` });
     return undefined;
   }
   const client = connected.value;
@@ -115,9 +121,10 @@ async function admitWithin(deps: PipeRunDeps, input: AdmitInput): Promise<Admitt
   const first = await Promise.race([admitting, deadline]);
   if (first === "late") {
     isLate = true;
-    deps.err(
-      `seatd-pipe: seatd did not admit the seat within ${ADMIT_DEADLINE_MS} ms; the program runs without a seat`,
-    );
+    sayUnseated(deps, {
+      isLate: () => false,
+      because: `seatd did not admit the seat within ${ADMIT_DEADLINE_MS} ms`,
+    });
     return undefined;
   }
   return first;

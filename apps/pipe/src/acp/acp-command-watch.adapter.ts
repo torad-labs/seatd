@@ -113,17 +113,6 @@ function groupEnded(stops: Stops, pgid: number): Promise<boolean> {
   return seen.promise;
 }
 
-/** Whether the watched end was seen while a stop waited for it. */
-async function isSeenWithinWait(stops: Stops, ended: Promise<boolean>): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const waited = new Promise<"waited">((resolve: (value: "waited") => void): void => {
-    timer = setTimeout(resolve, stops.place.observeMs ?? EXACT_STOP_OBSERVE_MS, "waited");
-  });
-  const seen = await Promise.race([ended, waited]);
-  clearTimeout(timer);
-  return seen === true;
-}
-
 /** The one watch of a launch's group, begun when none runs yet and kept under the launch's token until it settles. */
 function watch(stops: Stops, group: LaunchGroup): Watch {
   const { token } = group;
@@ -171,6 +160,23 @@ function goneWithinWait(stops: Stops, pgid: number): Promise<boolean> {
 }
 
 /**
+ * Whether a stop saw its group end while it waited: by the launch's one watch, or by the stop's own looks, which
+ * begin when the stop does and end with a look as its wait runs out. The watch may have been begun long before, when
+ * the row was drawn, and by then looks only as often as its longest wait allows, which a stop's wait may not contain:
+ * an end inside the wait is seen inside it only by looks of the stop's own.
+ */
+async function isSeenWithinWait(stops: Stops, group: GroupOf, ended: Promise<boolean>): Promise<boolean> {
+  // A look that fails ends this wait unseen, as a watch that fails does, and says why.
+  const looked = goneWithinWait(stops, group.pgid).catch((error: unknown): boolean => {
+    stops.place.log?.(
+      `seatd-pipe: stop_task ${group.taskId}: its end could not be looked for (${describeError(error)})`,
+    );
+    return false;
+  });
+  return (await Promise.race([ended, looked])) === true;
+}
+
+/**
  * Whether a group no signal was delivered to is over. A group in which a process is seen running is answered for at
  * once: it is not. One in which none is seen may be one whose processes have all exited and are not yet reaped, as a
  * command's is in the moment it ends by itself: the system is given the stop's wait to reap it, and only its own
@@ -206,7 +212,7 @@ async function joinedAnswer(stops: Stops, group: LaunchGroup): Promise<CommandSt
   const signalled = watch(stops, group);
   signalled.isSignalled = true;
   group.noteDelivered?.();
-  if (await isSeenWithinWait(stops, signalled.ended)) {
+  if (await isSeenWithinWait(stops, group, signalled.ended)) {
     return { outcome: "stopped" };
   }
   return { outcome: "pending", ended: signalled.ended };
@@ -219,7 +225,7 @@ async function joinedAnswer(stops: Stops, group: LaunchGroup): Promise<CommandSt
  */
 async function uncertainAnswer(stops: Stops, group: LaunchGroup): Promise<CommandStopResult> {
   const { ended } = watch(stops, group);
-  if (await isSeenWithinWait(stops, ended)) {
+  if (await isSeenWithinWait(stops, group, ended)) {
     return { outcome: "none" };
   }
   return { outcome: "uncertain", ended };

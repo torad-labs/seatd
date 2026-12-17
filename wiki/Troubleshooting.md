@@ -119,6 +119,24 @@ Terminal seats have a PTY and a parsed screen. With the default separate holder 
 | Seat exits at once | The program itself failed. | `seatd status NAME` (exit code, signal), and `seatd capture NAME` if it was kept. For a one-off spawn, set `"remainOnExit": true` to keep its screen. |
 | Seat waits forever on a macOS privacy prompt | See [macOS](#macos). | |
 
+### Why a session has no seat
+
+The daemon's log answers it. A refused or failed spawn that explains a missing seat writes one warning,
+`a spawn was refused`, with the `kind` (`capacityExhausted`, `providerUntrusted`, `capAboveCeiling`, `capNotHeld`,
+`nameRefused`, `shuttingDown`, `launchFailed`, `adoptInUse` or `adoptNoScope` for a pipe launcher's registration
+refused), the `requester`, and for `capacityExhausted` the `occupancy` as `N/M`. `launchFailed` is a seat admitted but
+not started in it: the program could not be started, its launcher never reported, or the launcher had already run it
+without a seat because seatd admitted it after 5000 ms. A name or label already in use, which the caller is told of,
+and a malformed request write no line. The same requester and kind write no second line for 60 seconds; `spawns were
+refused and their lines held back` then says how many it held back. A line holds no command, argument, environment,
+folder or message.
+
+A `seatd-pipe` launcher that runs its program without a seat says so once on its own error output, for example
+`seatd-pipe: seatd is not reachable (...); the program runs without a seat`, and the program runs all the same. It
+names the reason: seatd refused the seat or the request for it failed (with the reason given), seatd did not admit it
+within 5000 ms, seatd could not be reached, or an older seatd runs no pipe seats or takes no swap reports. A launcher
+that could not reach seatd leaves no line in the daemon's log, since the daemon never heard of it.
+
 ## Exec policy refusals
 
 By default (`SEATD_EXEC_POLICY=any`) seatd runs any program the caller names: a name on `PATH`, an absolute path, or a
