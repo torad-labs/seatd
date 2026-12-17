@@ -105,3 +105,36 @@ test("an attempt agy threw away is no step: it neither breaks the law nor opens 
   const tally = tallyOf([read, calls(1), calls(1, "ERROR"), result, reply]);
   expect(tally).toMatchObject({ calls: 1, replies: 1, breaches: [] });
 });
+
+/** A result `agy` writes later than the law allows, told apart from the others by where it stands. */
+const late: Step = (index: number): string => result(index);
+
+/** The reviewer's three: an allowance taken wrongly, then the call's real result after the reply it hid. */
+const HIDDEN_BREACHES: readonly {
+  readonly name: string;
+  readonly allowance: Step;
+  readonly isCancel: boolean;
+}[] = [
+  { name: "a skipped step index", allowance: hole, isCancel: false },
+  { name: "an unreadable line", allowance: unreadable, isCancel: false },
+  { name: "a cancelled step", allowance: calls(1, "CANCELED"), isCancel: true },
+];
+
+for (const { name, allowance, isCancel } of HIDDEN_BREACHES) {
+  test(`${name} taken for a result is contradicted when the call's result comes after the reply: a breach`, () => {
+    const steps = [read, calls(2), result, allowance, read, reply, late];
+    if (isCancel) {
+      steps.splice(steps.indexOf(result), 1);
+    }
+    const tally = tallyOf(steps);
+    expect(tally).toMatchObject({ lateResults: 1, assumedContradicted: 1 });
+    expect(tally.breaches).toEqual([
+      { stepIndex: steps.indexOf(reply), openCalls: 1, isReply: true, resultIndex: steps.indexOf(late) },
+    ]);
+  });
+}
+
+test("a result that contradicts a skipped index before agy's next step is counted, and breaks nothing", () => {
+  const tally = tallyOf([read, calls(2), result, hole, late, reply]);
+  expect(tally).toMatchObject({ resultsInHoles: 1, lateResults: 1, assumedContradicted: 1, breaches: [] });
+});
