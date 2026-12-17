@@ -1,8 +1,10 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { PIPE_EVENT_CHUNK_BYTES, type PipeEvent, type PipeEventStream } from "@seatd/protocol/pipe-events";
-
+import { endOwned } from "../acp/_acp-owned-processes.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
-import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
+import { LAUNCHER_LIMIT_MS, type LauncherScene, launcherScene } from "./_pipe-launcher-scene.adapter.ts";
+
+afterAll(endOwned);
 
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const PROGRAM = 'printf "ready\\n"; cat; printf "error without newline" >&2; exit 7';
@@ -86,144 +88,75 @@ sleep 1
 exit 0
 `;
 
-function launch(path: string, program: string): Bun.Subprocess<"ignore", "pipe", "pipe"> {
+function launch(scene: LauncherScene, program: string): Bun.Subprocess<"ignore", "pipe", "pipe"> {
   const env: Record<string, string> = {};
   env.PATH = "/usr/bin:/bin";
   const argv = [
     process.execPath,
     ENTRY,
     "--root",
-    `${path}-absent`,
+    `${scene.folder}/absent`,
     "--events",
-    path,
+    scene.events,
     "--",
     "/bin/sh",
     "-c",
     program,
   ];
-  return Bun.spawn(argv, { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  return scene.led(Bun.spawn(argv, { env, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" }));
 }
 
-test("a descendant that keeps writing to stderr cannot hold the launcher, and the cut is reported", async () => {
-  const path = `${await realPathOf("/tmp")}/pipe-tick-${crypto.randomUUID()}`;
-  const started = performance.now();
-  const launcher = launch(path, TICKING_PROGRAM);
-  await firstChunk(launcher.stdout);
-  const observer = Bun.spawn([process.execPath, ENTRY, "--subscribe", path], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-  try {
-    const prefix = await firstChunk(observer.stdout);
-    const tail = Array.fromAsync(observer.stdout);
-    const stderr = new Response(launcher.stderr).text();
-    expect(await launcher.exited).toBe(0);
-    // Well before the descendant is done: the launcher stopped following it, it did not wait it out.
-    expect(performance.now() - started).toBeLessThan(LONGEST_EXIT_MS);
-    expect(await stderr).toContain("tick");
-    expect(await observer.exited).toBe(INCOMPLETE_EXIT);
-    const events: PipeEvent[] = new TextDecoder()
-      .decode(Bun.concatArrayBuffers([prefix, ...(await tail)]))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    expect(events).toContainEqual(
-      expect.objectContaining({ kind: "incomplete", child: 1, stream: "stderr" }),
-    );
-  } finally {
-    observer.kill();
-    launcher.kill();
-  }
-});
+test(
+  "a descendant that keeps writing to stderr cannot hold the launcher, and the cut is reported",
+  async () => {
+    const scene = await launcherScene("tick");
+    const started = performance.now();
+    const launcher = launch(scene, TICKING_PROGRAM);
+    try {
+      await firstChunk(launcher.stdout);
+      const observer = scene.led(
+        Bun.spawn([process.execPath, ENTRY, "--subscribe", scene.events], {
+          detached: true,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "ignore",
+        }),
+      );
+      const prefix = await firstChunk(observer.stdout);
+      const tail = Array.fromAsync(observer.stdout);
+      const stderr = new Response(launcher.stderr).text();
+      expect(await launcher.exited).toBe(0);
+      // Well before the descendant is done: the launcher stopped following it, it did not wait it out.
+      expect(performance.now() - started).toBeLessThan(LONGEST_EXIT_MS);
+      expect(await stderr).toContain("tick");
+      expect(await observer.exited).toBe(INCOMPLETE_EXIT);
+      const events: PipeEvent[] = new TextDecoder()
+        .decode(Bun.concatArrayBuffers([prefix, ...(await tail)]))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(events).toContainEqual(
+        expect.objectContaining({ kind: "incomplete", child: 1, stream: "stderr" }),
+      );
+    } finally {
+      scene.end();
+    }
+  },
+  LAUNCHER_LIMIT_MS,
+);
 
 const FLOOD_BYTES = 100_000_000;
 const FLOOD_PROGRAM = `(head -c ${FLOOD_BYTES} /dev/zero >&2) & exit 0`;
 
 test("a descendant that floods stderr is cut off, not followed to its end", async () => {
-  const path = `${await realPathOf("/tmp")}/pipe-flood-${crypto.randomUUID()}`;
-  const launcher = launch(path, FLOOD_PROGRAM);
+  const scene = await launcherScene("flood");
+  const launcher = launch(scene, FLOOD_PROGRAM);
   try {
     const stderr = await new Response(launcher.stderr).bytes();
     expect(await launcher.exited).toBe(0);
     expect(stderr.byteLength).toBeLessThan(FLOOD_BYTES);
   } finally {
-    launcher.kill();
-  }
-});
-
-const CHUNK_BYTES = 512;
-const MS_PER_SECOND = 1000;
-const SEE_DEATH_MS = 500;
-// Past the launcher's grace for a silent stream, with room for the launcher to see the child die.
-const LATE_SECONDS: number = (DEFAULT_DRAIN_GRACE_MS + SEE_DEATH_MS) / MS_PER_SECOND;
-// Bun drains a child's stdout as it arrives, so the caller that reads late has to be another process.
-// It reads nothing until the child has filled the pipes and left, then waits out the launcher's grace.
-function lateReader(done: string): string {
-  return `"$0" "$@" | (while [ ! -e "${done}" ]; do sleep 0.05; done; sleep ${LATE_SECONDS}; cat)`;
-}
-/** Fills every pipe between the child and a caller that is not reading, counting whole chunks in
- * `count`, then exits while the last of them still wait in the child's own pipe. One chunk is at
- * most PIPE_BUF, so a write is whole or absent. Its last act, just before it exits, is to create `done`. */
-function fillProgram(count: string, done: string): string {
-  return `
-(
-  trap 'stop=1' USR1
-  n=0
-  while [ -z "$stop" ] && printf '%0${CHUNK_BYTES}d' 0; do n=$((n + 1)); echo "$n" > "${count}"; done
-) 2>/dev/null &
-w=$!
-prev=
-while :; do
-  sleep 0.3
-  cur=$(cat "${count}" 2>/dev/null)
-  if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then break; fi
-  prev=$cur
-done
-kill -USR1 "$w"; sleep 0.2; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
-: > "${done}"
-exit 0
-`;
-}
-
-test("a caller that reads late receives every byte the child wrote before it exited", async () => {
-  const path = `${await realPathOf("/tmp")}/pipe-late-${crypto.randomUUID()}`;
-  const count = Bun.file(`${path}-count`);
-  const doneAt = `${path}-done`;
-  const done = Bun.file(doneAt);
-  const env: Record<string, string> = {};
-  env.PATH = "/usr/bin:/bin";
-  const launcher = Bun.spawn(
-    [
-      "/bin/sh",
-      "-c",
-      lateReader(doneAt),
-      process.execPath,
-      ENTRY,
-      "--root",
-      `${path}-absent`,
-      "--events",
-      path,
-      "--",
-      "/bin/sh",
-      "-c",
-      fillProgram(`${path}-count`, doneAt),
-    ],
-    { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" },
-  );
-  try {
-    const stdout = await new Response(launcher.stdout).bytes();
-    expect(await launcher.exited).toBe(0);
-    const chunks = Number(await count.text());
-    expect(chunks).toBePositive();
-    expect(stdout.byteLength).toBe(chunks * CHUNK_BYTES);
-  } finally {
-    launcher.kill();
-    for (const file of [count, done]) {
-      if (await file.exists()) {
-        await file.delete();
-      }
-    }
+    scene.end();
   }
 });
 

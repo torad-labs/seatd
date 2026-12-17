@@ -1,4 +1,5 @@
-import { raceWithTimeout, runUntilDone, type TimeoutOutcome } from "./pipe-stream-drain.service.ts";
+import { runUntilDone, type TimeoutOutcome } from "./pipe-stream-drain.service.ts";
+import { type PipeTimer, within } from "./pipe-timer.service.ts";
 
 /*
  * How long the launcher keeps following one output stream of a child that has exited. The stream is given up
@@ -32,32 +33,32 @@ function hasForwardedEnough(patience: ExitPatience): boolean {
 }
 
 /** One tick of waiting for the read. */
-function tick<Value>(pending: Promise<Value>): Promise<TimeoutOutcome<Value>> {
-  return raceWithTimeout(pending, TICK_MS);
+function tick<Value>(pending: Promise<Value>, timer: PipeTimer): Promise<TimeoutOutcome<Value>> {
+  return within(timer, pending, { milliseconds: TICK_MS });
 }
 
 /**
  * The read's result, or a timeout once waiting for it is no longer justified. Once the grace is spent, one
  * more tick confirms the silence, so input that is already there is not given up on, however much of the
- * grace earlier reads spent, unless the loop is held twice in a row without polling.
+ * grace earlier reads spent, unless the loop is held twice in a row without polling. Its ticks are `wait.timer`'s.
  */
 async function readPatiently<Value>(
   pending: Promise<Value>,
   patience: ExitPatience,
-  graceMs: number,
+  wait: { readonly graceMs: number; readonly timer: PipeTimer },
 ): Promise<TimeoutOutcome<Value>> {
   let result: TimeoutOutcome<Value> = { kind: "timeout" };
   await runUntilDone(undefined, async () => {
-    const outcome = await tick(pending);
+    const outcome = await tick(pending, wait.timer);
     if (outcome.kind === "value") {
       result = outcome;
       return { kind: "done" };
     }
     patience.waitedMs += TICK_MS;
-    if (patience.waitedMs < graceMs) {
+    if (patience.waitedMs < wait.graceMs) {
       return { kind: "continue", next: undefined };
     }
-    result = await tick(pending);
+    result = await tick(pending, wait.timer);
     return { kind: "done" };
   });
   return result;
