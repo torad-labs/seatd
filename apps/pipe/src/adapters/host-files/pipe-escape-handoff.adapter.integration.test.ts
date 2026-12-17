@@ -10,7 +10,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { testsOn } from "@seatd/host/_platform-tests";
 import {
   claimHandoffSync,
   createHandoffDirSync,
@@ -37,8 +36,8 @@ const PERMISSION_BITS = 0o777;
 const CONTENTS = '{"SECRET_KEY":"a key value"}';
 const CHILD_PID = 4321;
 const OTHER_PID = 9999;
-/** What a test that makes, mounts and removes a disk image of its own may take, under a loaded machine's disk. */
-const MAKING_A_DRIVE_MS = 60_000;
+/** The adapter, as a process that writes one hand-off imports it. */
+const ADAPTER = `${import.meta.dir}/pipe-escape-handoff.adapter.ts`;
 
 const scratchDirs: string[] = [];
 
@@ -189,22 +188,45 @@ test("removing the folder takes everything in it, and says nothing when it is go
   removeHandoffDirSync(dir);
 });
 
-testsOn("darwin", () => {
-  test(
-    "on a drive without hard links the hand-off is not written, so the launch stays in place",
-    async () => {
-      const root = scratchDirOf();
-      const drive = `${root}/drive`;
-      mkdirSync(drive);
-      await Bun.$`hdiutil create -quiet -size 8m -fs ${"MS-DOS"} -volname SEATDFAT ${root}/fat`.quiet();
-      await Bun.$`hdiutil attach -quiet -nobrowse -mountpoint ${drive} ${root}/fat.dmg`.quiet();
-      try {
-        expect(writeHandoffSync(`${drive}/env.json`, CONTENTS)).toBe(false);
-        expect(readdirSync(drive).filter((name) => !name.startsWith("."))).toEqual([]);
-      } finally {
-        await Bun.$`hdiutil detach -quiet ${drive}`.quiet();
-      }
-    },
-    MAKING_A_DRIVE_MS,
+/**
+ * Writes the hand-off in a process of its own whose file system refuses every hard link with `code`, as a drive
+ * without them does (macOS's FAT and ExFAT say ENOTSUP, Linux's vfat EPERM): the runtime's `linkSync` is replaced
+ * before anything loads, the edge only. Answers what the write said and what the folder then held.
+ */
+async function writtenWhereLinksAreRefused(code: string): Promise<{ isWritten: boolean; left: string[] }> {
+  const root = scratchDirOf();
+  const folder = `${root}/handoff`;
+  mkdirSync(folder);
+  const refuse = `${root}/refuse-links.ts`;
+  const writer = `${root}/write-handoff.ts`;
+  writeFileSync(
+    refuse,
+    `require("node:fs").linkSync = () => { throw Object.assign(new Error("${code}: link"), { code: "${code}" }); };\n`,
   );
+  writeFileSync(
+    writer,
+    [
+      'import { readdirSync } from "node:fs";',
+      `import { writeHandoffSync } from ${JSON.stringify(ADAPTER)};`,
+      `const isWritten = writeHandoffSync(${JSON.stringify(`${folder}/env.json`)}, ${JSON.stringify(CONTENTS)});`,
+      `console.log(JSON.stringify({ isWritten, left: readdirSync(${JSON.stringify(folder)}) }));`,
+      "",
+    ].join("\n"),
+  );
+  const child = Bun.spawn([process.execPath, "--preload", refuse, writer], {
+    stdin: "ignore",
+    stderr: "inherit",
+  });
+  const [said] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  return JSON.parse(said);
+}
+
+test("on a drive without hard links the hand-off is not written and leaves nothing, so the launch stays in place", async () => {
+  // The launch stays in place on that answer: pipe-escape.service.test.ts, the hand-off that cannot be written.
+  const refused = await Promise.all(["ENOTSUP", "EPERM"].map(writtenWhereLinksAreRefused));
+
+  expect(refused).toEqual([
+    { isWritten: false, left: [] },
+    { isWritten: false, left: [] },
+  ]);
 });
