@@ -74,7 +74,7 @@ async function reported(scene: ReconnectScene, status: "failed" | "cancelled"): 
 }
 
 test(
-  "a failure during Stop's exit wait leaves the live command listed and stoppable until exit",
+  "a failure during Stop's exit wait leaves the live command listed and stoppable until exit, then reads stopped",
   async () => {
     await duringStop(async ({ scene, row, shell, reply, release }) => {
       await reported(scene, "failed");
@@ -87,7 +87,7 @@ test(
       expect(errorOf(await scene.stop(row, "again"))).toEqual(PENDING);
       await release();
       await waitUntil(() => endsOf(scene, row).length > 0, "the held failure");
-      expect(endsOf(scene, row).map((end) => end.status)).toEqual(["failed"]);
+      expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
       expect(listedNow(scene)).not.toContain(row);
       expect(await recordedRows(witnessOf(scene))).not.toContain(row);
     });
