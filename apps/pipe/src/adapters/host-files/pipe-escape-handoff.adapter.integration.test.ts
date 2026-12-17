@@ -165,6 +165,16 @@ test("a dangling link at the ready file's place is replaced by the file itself, 
   expect(existsSync(`${root}/missing-target`)).toBe(false);
 });
 
+test("something left at a name the pid could predict does not keep the run from saying where it is", () => {
+  const root = scratchDirOf();
+  const uid = ownUidOf(root);
+  const path = `${root}/ready`;
+  writeFileSync(`${path}.${CHILD_PID}.tmp`, "left by an earlier run of the same pid");
+  expect(writeReadySync(path, CHILD_PID)).toBe(true);
+  expect(readReadySync(path, uid)).toBe(`${CHILD_PID}\n`);
+  expect(readFileSync(`${path}.${CHILD_PID}.tmp`, "utf8")).toBe("left by an earlier run of the same pid");
+});
+
 test("removing the folder takes everything in it, and says nothing when it is gone", () => {
   const root = scratchDirOf();
   const dir = `${root}/handoff`;

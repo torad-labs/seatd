@@ -9,13 +9,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  writeSync,
 } from "node:fs";
+import { writePrivateFile } from "@seatd/host/files/private-file";
 
 /*
  * Confined `node:fs` for keeping the first original of something seatd-pipe is about to change in another program's
  * store (`agy-pinned-servers.sqlite.ts`), so it can be put back by hand. The original is written whole, owner-only,
- * under a name of its own in the same folder and synced, and only then linked to its place; link(2) refuses when
+ * under a name of its own in the same folder and synced (`@seatd/host/files/private-file`'s `writePrivateFile`, the
+ * one whole-file write), and only then linked to its place; link(2) refuses when
  * anything is already there, a dangling link included, and replaces nothing. So the place holds either nothing or a
  * whole, synced original, wherever the process stops. What is already at the place is handed back, its bytes when
  * it is a regular file, for the caller to judge whether it is an original; nothing is judged here. A save stopped
@@ -26,8 +27,6 @@ import {
 
 const OWNER_ONLY = 0o600;
 const OWNER_DIR = 0o700;
-const EXCLUSIVE_FLAGS: number =
-  constants.O_WRONLY + constants.O_CREAT + constants.O_EXCL + constants.O_NOFOLLOW;
 /** The random part of a save's own name, as `crypto.randomUUID` writes it. */
 const SAVE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const READ_WITHOUT_FOLLOWING: number = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK;
@@ -51,16 +50,14 @@ function syncDirSync(dir: string): void {
   }
 }
 
+/**
+ * Writes the save's own file whole and synced, or throws. Whether its folder's sync was confirmed is not asked here:
+ * the folder is synced again once the original is linked to its place, and a save is kept only when that lands.
+ */
 function writeWholeSync(path: string, bytes: Uint8Array): void {
-  const descriptor = openSync(path, EXCLUSIVE_FLAGS, OWNER_ONLY);
-  try {
-    let written = 0;
-    while (written < bytes.length) {
-      written += writeSync(descriptor, bytes, written);
-    }
-    fsyncSync(descriptor);
-  } finally {
-    closeSync(descriptor);
+  const written = writePrivateFile(path, bytes, { mode: OWNER_ONLY });
+  if (!written.ok) {
+    throw written.error.cause;
   }
 }
 
