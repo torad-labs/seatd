@@ -11,8 +11,10 @@ import type { ActivePrompt, TurnSteerState } from "./acp-turn-steer.types.ts";
  * step before still runs in the foreground, so a reply, a step with no call, is its own word that every call before it
  * finished or went to the background (`agy-reply-law.policy.ts`, checked against recorded conversations by
  * `scripts/agy-reply-law.ts`). A call still open is shown as one the turn ended while `agy` still ran it, and its row
- * stays listed until `agy` reports it (`acp-task-unconfirmed.service.ts`). A prompt the turn ended at its reply on is
- * held until `agy` answers it, so the next Desktop turn knows `agy` still has it.
+ * stays listed until `agy` reports it (`acp-task-unconfirmed.service.ts`). A transcript record takes a reply back;
+ * ACP takes it back only for what can be nothing but `agy` going on past the reply it streamed whole, and any other
+ * ACP line puts the end off by the settle wait at most (`acp-turn-reply.service.ts`). A prompt the turn ended at its
+ * reply on is held until `agy` answers it, so the next Desktop turn knows `agy` still has it.
  */
 
 /** The answer a Desktop turn ends on when `agy` gave its reply and background work holds the prompt open. */
@@ -50,16 +52,21 @@ function isReplyReadyToEnd(state: AcpSessionState): boolean {
 }
 
 /**
+ * True once `agy`'s ACP stream has caught up with its transcript: it announced every call the transcript says the
+ * turn made, and answered every one it announced. Until then the turn's end waits the settle wait, which lets an
+ * announcement or an answer that lags the transcript arrive inside the turn, where it is drawn as the turn's own.
+ */
+function isAcpCaughtUp(state: AcpSessionState): boolean {
+  const { openForegroundTools, background } = state.steer;
+  return openForegroundTools.size === 0 && background.announced.size >= background.callsMade;
+}
+
+/**
  * True when a reply ends the Desktop turn at once rather than after the settle wait: the drawer knows background work
- * holds `session/prompt` open, and `agy`'s ACP stream has answered every call its transcript already answered. A
- * call ACP still holds open may be one whose answer lags the transcript, which the settle wait lets arrive.
+ * holds `session/prompt` open, and `agy`'s ACP stream has caught up with its transcript.
  */
 function isReplyTheTurnsEnd(state: AcpSessionState): boolean {
-  return (
-    isReplyReadyToEnd(state) &&
-    state.steer.openForegroundTools.size === 0 &&
-    state.live?.drawer.hasBackgroundWork() === true
-  );
+  return isReplyReadyToEnd(state) && isAcpCaughtUp(state) && state.live?.drawer.hasBackgroundWork() === true;
 }
 
 /** Ends the Desktop turn at `agy`'s reply: from here what `agy` streams is its own, never this turn's. */
@@ -182,6 +189,7 @@ function isNativeEndTurn(answer: AcpAnswer): boolean {
 export {
   endTurnAtReply,
   endTurnAtSettledReply,
+  isAcpCaughtUp,
   isNativeEndTurn,
   isPromptHeld,
   isPromptOfTurn,

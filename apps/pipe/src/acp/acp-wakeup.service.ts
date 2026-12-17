@@ -1,8 +1,7 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { backgroundedToolOf } from "./acp-open-tools.policy.ts";
-import { forgetContextSize, noteStepUsage } from "./acp-session-context.service.ts";
+import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import {
@@ -10,33 +9,29 @@ import {
   observeStepCalls,
   observeToolBackgrounded,
 } from "./acp-turn-background.service.ts";
-import { awaitRetry, discardSelfTurnAttempt, readRetryNote } from "./acp-turn-discard.service.ts";
-import { isPromptHeld } from "./acp-turn-end.service.ts";
+import { awaitRetry, readRetryNote } from "./acp-turn-discard.service.ts";
 import {
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
   handleHostMessageWaiting,
   isLateReplyRepeat,
   onUserTurnAcpUpdate,
-  readSelfTurnPlannerStep,
 } from "./acp-turn-reply.service.ts";
 import { observeInputRead } from "./acp-turn-steer.service.ts";
-import { isChatQuestionStep, plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
-import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
+import { isChatQuestionStep } from "./acp-wakeup.policy.ts";
+import { trackAcpUpdateState } from "./acp-wakeup-acp-state.service.ts";
+import { noteBackgroundTask } from "./acp-wakeup-background.service.ts";
 import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
 import { isQuarantinedResult, noteReport } from "./acp-wakeup-quarantine.service.ts";
 import { beginReportGeneration, createTaskReports, type TaskReports } from "./acp-wakeup-reports.service.ts";
+import { readSelfTurnStep } from "./acp-wakeup-self-turn.service.ts";
 import {
   armAcpIdleTimer,
-  clearAcpIdleTimer,
   clearReplySettleTimer,
   closeSelfTurn,
   createWakeupState,
-  isDuplicateRecentPlanner,
   openSelfTurn,
   recordRecentTurnDedup,
-  settleOpenAcpTool,
-  trackAcpUpdateState,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 import {
@@ -50,79 +45,6 @@ import {
 /* Coordinates reactive between-turn wakeups and transcript reconciliation for `seatd-pipe --acp`. */
 
 const SELF_TURN_TRIGGERS = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call"]);
-
-function handleAcpTranscriptStep(state: WakeupState, reports: TaskReports, step: WakeupTranscriptStep): void {
-  const { live } = state.session;
-  if (live === undefined) {
-    return;
-  }
-  if (step.kind === "tool_result") {
-    if (step.status === "RUNNING" && step.backgroundTaskId !== undefined) {
-      // The call the task is known to be of settles, and no other; with none known, the one open command.
-      const backgrounded = backgroundedToolOf(
-        state.openAcpTools,
-        step.backgroundDescription,
-        live.drawer.callOfTask(step.backgroundTaskId),
-      );
-      noteBackgroundTask(reports, live, { step, origin: backgrounded });
-      if (backgrounded !== undefined) {
-        settleOpenAcpTool(state, live, backgrounded, step);
-        armAcpIdleTimer(state);
-      }
-    }
-    return;
-  }
-  if (step.kind === "planner" && !isDuplicateRecentPlanner(state, step)) {
-    readSelfTurnPlannerStep(state, live, step);
-  }
-}
-
-function handleTranscriptPlanner(
-  state: WakeupState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
-): void {
-  // While agy holds or cancels a prompt it streams over ACP; the transcript step would draw it twice.
-  if (isPromptHeld(state.session) || state.session.steer.cancellingPrompt !== undefined) {
-    return;
-  }
-  if (step.isDiscarded === true) {
-    discardSelfTurnAttempt(state);
-    return;
-  }
-  if (isDuplicateRecentPlanner(state, step)) {
-    return;
-  }
-  const live = openSelfTurn(state, "transcript");
-  if (live === undefined) {
-    return;
-  }
-  // A step that stands ends the wait a thrown-away attempt began.
-  clearAcpIdleTimer(state);
-  if (step.usage !== undefined) {
-    noteStepUsage(state.session, step.usage);
-  }
-  const projected = plannerUpdatesOf(step, () => `wakeup_${state.session.deps.uuid()}`);
-  state.pendingTranscriptTools.push(...projected.toolCallIds);
-  for (const update of projected.updates) {
-    live.drawer.onUpdate(update);
-  }
-  if (step.toolCalls.length === 0) {
-    closeSelfTurn(state, "end_turn");
-  }
-}
-
-function handleTranscriptToolResult(state: WakeupState, reports: TaskReports, step: ToolResultStep): void {
-  const { live } = state.session;
-  if (live === undefined || state.selfTurnSource !== "transcript") {
-    return;
-  }
-  const toolCallId = state.pendingTranscriptTools.shift();
-  // The paired card still holds its task until `onUpdate` ends it, which is what the background task inherits.
-  noteBackgroundTask(reports, live, { step, origin: toolCallId });
-  if (toolCallId !== undefined) {
-    live.drawer.onUpdate(toolResultUpdateOf(toolCallId, step));
-  }
-}
 
 /**
  * The message that wakes `agy`: a task of its reported, or a schedule fired. Read outside the person's turn, it
@@ -206,17 +128,7 @@ function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: Wa
     handleUserTurnStep(state, reports, { step, readPrompt });
     return;
   }
-  if (state.selfTurnSource === "acp") {
-    handleAcpTranscriptStep(state, reports, step);
-    return;
-  }
-  if (step.kind === "user_input") {
-    state.recentTurnDedup = undefined;
-  } else if (step.kind === "planner") {
-    handleTranscriptPlanner(state, step);
-  } else {
-    handleTranscriptToolResult(state, reports, step);
-  }
+  readSelfTurnStep(state, reports, step);
 }
 
 function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): void {

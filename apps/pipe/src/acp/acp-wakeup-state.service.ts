@@ -1,9 +1,7 @@
-import type { JsonRecord, WakeupTranscriptStep, WakeupWatcher } from "./acp.types.ts";
+import type { WakeupTranscriptStep, WakeupWatcher } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { sessionStateChangedFrame } from "./acp-frames.policy.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { openToolOf } from "./acp-open-tools.policy.ts";
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { OpenTool } from "./acp-turn-steer.types.ts";
@@ -43,6 +41,8 @@ interface WakeupState {
   replySettleTimer: ReturnType<typeof setTimeout> | undefined;
   pendingReplyContent: string | undefined;
   pendingReplyDrawn: string;
+  /** ACP activity after the pending reply has already put off its end once, by the settle wait. */
+  isReplyDelayed: boolean;
   /** Desktop said a person's message waits for the running turn to end; forgotten when a turn begins or ends. */
   isMessageWaiting: boolean;
   /** The end of a reply drawn from `agy`'s transcript, which ACP may still repeat after the turn ended. */
@@ -55,6 +55,7 @@ function clearReplySettleTimer(state: WakeupState): void {
   state.replySettleTimer = undefined;
   state.pendingReplyContent = undefined;
   state.pendingReplyDrawn = "";
+  state.isReplyDelayed = false;
 }
 
 function tellDesktop(session: AcpSessionState, live: LiveSession, value: "running" | "idle"): void {
@@ -243,41 +244,11 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     replySettleTimer: undefined,
     pendingReplyContent: undefined,
     pendingReplyDrawn: "",
+    isReplyDelayed: false,
     isMessageWaiting: false,
     lateReplyTail: "",
     hasReadLateReply: false,
   };
-}
-
-const TERMINAL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
-
-/** Follows which `agy` tool calls are open and what text the unsolicited step has said so far. */
-function trackAcpUpdateState(state: WakeupState, kind: string, update: JsonRecord): void {
-  const toolCallId = stringField(update, "toolCallId");
-  const status = stringField(update, "status") ?? "";
-  if (kind === "tool_call" && toolCallId !== undefined) {
-    state.openAcpTools.set(toolCallId, openToolOf(update));
-    state.hasAcpTextOutput = false;
-    state.acpStepText = "";
-    return;
-  }
-  if (
-    kind === "tool_call_update" &&
-    toolCallId !== undefined &&
-    TERMINAL_STATUSES.has(status) &&
-    state.openAcpTools.delete(toolCallId)
-  ) {
-    state.hasAcpTextOutput = false;
-    state.acpStepText = "";
-    return;
-  }
-  if (kind === "agent_message_chunk") {
-    const text = stringField(recordField(update, "content"), "text") ?? "";
-    if (text.length > 0) {
-      state.hasAcpTextOutput = true;
-      state.acpStepText += text;
-    }
-  }
 }
 
 export type { WakeupState };
@@ -293,5 +264,4 @@ export {
   recordRecentTurnDedup,
   registerBackgroundTask,
   settleOpenAcpTool,
-  trackAcpUpdateState,
 };
