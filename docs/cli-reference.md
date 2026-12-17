@@ -1730,7 +1730,9 @@ its index of conversations; only agy knows which of them a conversation is. A ru
 with the command the check data's `forget` names (for agy, `agy conversations clean --yes <id>`, with the id agy gave
 the run's `session/new`), and agy removes the conversation's file, its annotations and its index rows together; agy
 itself keeps the conversation's `brain/<id>` folder and its cached metadata. The delete is asked once per run, however
-many stop signals arrive. A kept run asks nothing, so its conversation stays, and so does a run a process of which
+many stop signals arrive, and has an end the check controls: it is ended after `times.forgetMs`, and a process it
+leaves holding its output never holds the run. A first stop signal lets the run end in order and write its record; a
+second ends it at once, ending the delete, and the record says the conversation may still be there. A kept run asks nothing, so its conversation stays, and so does a run a process of which
 outlived its end, since agy may still be writing that conversation. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
 that conversation and say whether agy deleted it, and why not; when the delete fails, agy's words go to the run's
 stderr. Every
