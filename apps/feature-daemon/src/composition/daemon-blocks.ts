@@ -2,6 +2,7 @@ import { VERB_NAMES } from "@seatd/protocol/verbs";
 import { accessVerbs } from "#features/access/access-verbs.handler.ts";
 import { historyVerbs } from "#features/activity-history/activity-history-verbs.handler.ts";
 import { channelsVerbs } from "#features/channels/channels-verbs.handler.ts";
+import { buildsVerbs } from "#features/daemon/builds-verbs.handler.ts";
 import { declarationsVerbs } from "#features/declarations/declarations-verbs.handler.ts";
 import { doneVerbs } from "#features/done/done-verbs.handler.ts";
 import { groupsVerbs } from "#features/groups/groups-verbs.handler.ts";
@@ -62,6 +63,7 @@ const CORE_VERB_BLOCKS: readonly VerbBlock[] = [
   namesVerbs,
   doneVerbs,
   capacityVerbs,
+  buildsVerbs,
 ];
 
 function mergeVerbBlocks(services: FeatureServices, blocks: readonly VerbBlock[]): Partial<CoreVerbHandlers> {

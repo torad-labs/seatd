@@ -82,10 +82,14 @@ seatd doctor
 ✓ hello         protocol 1
 ✓ capabilities  41 advertised, every required one present
 ✓ profiles      the daemon would load 0 configured profile(s) from ~/.local/state/seatd/harness-profiles.json
-✓ all 5 checks passed
+✓ holder        ~/.local/state/seatd/holder.sock
+✓ systemd       not needed: seats here run in session containment
+✓ build         the daemon and this seatd are one build, <version> (<commit>, Bun <bun>, build <id>)
+✓ all 8 checks passed
 ```
 
-(Paths are shown with `~` here; yours are absolute. Counts vary by version.) If a check fails, the line under it says
+(Paths are shown with `~` here; yours are absolute. Counts vary by version. With `seatd-pipe` installed beside
+`seatd`, its agent check lines follow these and are counted in the last line.) If a check fails, the line under it says
 what to do next, and [Troubleshooting](Troubleshooting) explains each one.
 
 ## 5. Run something

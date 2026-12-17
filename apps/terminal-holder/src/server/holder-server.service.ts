@@ -146,6 +146,7 @@ function _takeControl(state: ServerState, connection: HolderConnection): void {
       capabilities: deps.capabilities,
       holder: deps.identity,
       replayBytes: deps.replayBytes,
+      build: deps.build,
     }),
   );
   connection.queue.sendLazily(encodeFrames(connection, handOverFrames(held)));
