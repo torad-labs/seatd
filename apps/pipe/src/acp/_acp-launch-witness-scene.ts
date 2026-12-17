@@ -182,8 +182,8 @@ function ownGroup(host: Killer, leader: Leader): End {
 
 /** What a launched job prints, read as it comes. */
 interface Heard {
-  /** Everything said so far, once that holds `wanted`. */
-  until(wanted: string): Promise<string>;
+  /** Everything said so far, once that holds `wanted` (a text, or a reading of everything said so far that is true). */
+  until(wanted: string | ((said: string) => boolean)): Promise<string>;
   /** Everything said, once no process of the job holds its output open any more. */
   rest(): Promise<string>;
 }
@@ -201,10 +201,16 @@ function heard(child: Launched): Heard {
     return true;
   };
   return {
-    until: async (wanted: string): Promise<string> => {
-      while (!text.includes(wanted)) {
+    until: async (wanted: string | ((said: string) => boolean)): Promise<string> => {
+      const holds = (said: string): boolean => {
+        if (typeof wanted === "string") {
+          return said.includes(wanted);
+        }
+        return wanted(said);
+      };
+      while (!holds(text)) {
         if (!(await hasMore())) {
-          throw new Error(`the job ended before it said ${wanted}`);
+          throw new Error(`the job ended before it said ${String(wanted)}`);
         }
       }
       return text;
