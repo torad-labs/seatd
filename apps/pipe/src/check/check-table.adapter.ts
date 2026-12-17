@@ -15,6 +15,8 @@ const KILL_LOOK_MS = 20;
 /** How long an end that cannot wait gives one read of the table before it takes the table as unreadable. */
 const TABLE_READ_MS = 3000;
 const PS_COMMAND: readonly string[] = ["ps", "-A", "-ww", "-o", "pid=,ppid=,args="];
+/** How often the table is read while a run goes on. */
+const SWEEP_MS = 2000;
 
 /** What an end that cannot wait left. */
 interface EndedNow {
@@ -79,5 +81,16 @@ function goneOrLeft(ours: readonly ProcessRow[], read: () => readonly ProcessRow
   return { left, isConfirmed: false, hasReading: true };
 }
 
+/** Reads the table with `sweep` every interval until the timer is cleared, saying any reading that fails. */
+function sweepEvery(sweep: () => Promise<unknown>): ReturnType<typeof setInterval> {
+  return setInterval(() => {
+    sweep().then(
+      () => undefined,
+      (error: unknown) =>
+        process.stderr.write(`seatd-pipe --check: reading the process table: ${String(error)}\n`),
+    );
+  }, SWEEP_MS);
+}
+
 export type { EndedNow };
-export { goneOrLeft, KILL_SETTLE_MS, PS_COMMAND, processTable, processTableSync };
+export { goneOrLeft, KILL_SETTLE_MS, PS_COMMAND, processTable, processTableSync, sweepEvery };

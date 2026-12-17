@@ -19,7 +19,8 @@ import type { ProcessRow } from "./check-processes.policy.ts";
  * macOS. The host's reads are the edge, faked around the real ones; the translator and the command under it are real
  * processes. This protects that one failed read never leaves a run's process running: the translator is ended through
  * its handle when its life was never read, a process whose life was not read when first seen is read again and ended,
- * and a presence the host cannot say still lets a sweep learn what runs under the translator.
+ * even once the translator has exited and it is under the translator no more, and a presence the host cannot say still
+ * lets a sweep learn what runs under the translator.
  */
 
 const TEST_MS = 30_000;
@@ -28,6 +29,8 @@ const WAIT_MS = 20_000;
 const NO_AGENT = "/nonexistent/agy";
 /** A stand-in translator with one command under it, as the agent's would be. */
 const TRANSLATOR: readonly string[] = ["/bin/sh", "-c", "sleep 600 & wait"];
+/** A stand-in translator with one command under it, that exits once its stdin is closed. */
+const EXITING_TRANSLATOR: readonly string[] = ["/bin/sh", "-c", "sleep 600 & read line"];
 /** A stand-in translator with nothing under it. */
 const LONE_TRANSLATOR: readonly string[] = ["sleep", "600"];
 const UNREAD: Read<never> = { kind: "unreadable", reason: "the host did not answer" };
@@ -36,6 +39,12 @@ const UNREAD: Read<never> = { kind: "unreadable", reason: "the host did not answ
 interface Failing {
   isLifeMissed(pid: number, nth: number): boolean;
   readonly isPresenceUnknown: boolean;
+}
+
+/** The stand-in translator, as the host reads fail around it: its pid, and its exit once this process reaped it. */
+interface StandIn {
+  readonly pid: number;
+  readonly exitCode: number | null;
 }
 
 /** The host's process reads and signals, except the reads `failing` names, which the host cannot answer. */
@@ -97,23 +106,29 @@ interface Ended {
 
 /**
  * Starts the stand-in `translator`, watches it through the host reads `failing` fakes, waits, when `isSeenFirst`,
- * until the command under it is seen, and ends the run as it ends after the agent; then kills whatever is left.
+ * until the command under it is seen, lets the translator exit first when `isExitFirst`, by closing its stdin, and
+ * ends the run as it ends after the agent; then kills whatever is left.
  */
 async function endedRun(input: {
   readonly translator: readonly string[];
   readonly isSeenFirst: boolean;
-  failing(translator: number): Failing;
+  readonly isExitFirst?: boolean;
+  failing(translator: StandIn): Failing;
 }): Promise<Ended> {
-  const translator = Bun.spawn([...input.translator], { stdio: ["ignore", "ignore", "ignore"] });
+  const translator = Bun.spawn([...input.translator], { stdio: ["pipe", "ignore", "ignore"] });
   const watch: ProcessWatch = watchProcesses(translator, {
     mark: "SEATD_AGENT_CHECK_RUN=reads-test",
     agent: NO_AGENT,
-    signals: failingReads(input.failing(translator.pid)),
+    signals: failingReads(input.failing(translator)),
   });
   const commandOf = (): number => watch.seen().find((row) => row.ppid === translator.pid)?.pid ?? 0;
   try {
     const isSeen = input.isSeenFirst && (await until(() => commandOf() !== 0, Date.now() + WAIT_MS));
     const command = commandOf();
+    if (input.isExitFirst === true) {
+      await translator.stdin.end();
+      await translator.exited;
+    }
     const left = await watch.endAll(translator.exited);
     const isCommandGone = await until(() => command === 0 || !isRunning(command), Date.now() + WAIT_MS);
     return { isSeen, signal: String(translator.signalCode), isCommandGone, left };
@@ -131,8 +146,8 @@ test(
     const ended = await endedRun({
       translator: LONE_TRANSLATOR,
       isSeenFirst: false,
-      failing: (translator: number): Failing => ({
-        isLifeMissed: (pid: number): boolean => pid === translator,
+      failing: (translator: StandIn): Failing => ({
+        isLifeMissed: (pid: number): boolean => pid === translator.pid,
         isPresenceUnknown: false,
       }),
     });
@@ -148,8 +163,8 @@ test(
     const ended = await endedRun({
       translator: TRANSLATOR,
       isSeenFirst: true,
-      failing: (translator: number): Failing => ({
-        isLifeMissed: (pid: number, nth: number): boolean => pid !== translator && nth === 1,
+      failing: (translator: StandIn): Failing => ({
+        isLifeMissed: (pid: number, nth: number): boolean => pid !== translator.pid && nth === 1,
         isPresenceUnknown: false,
       }),
     });
@@ -169,6 +184,24 @@ test(
     });
 
     expect(ended).toMatchObject({ isSeen: true, signal: "SIGTERM", isCommandGone: true, left: [] });
+  },
+  TEST_MS,
+);
+
+test(
+  "a command whose life read fails while the translator runs, and answers once it has exited, is ended at the end",
+  async () => {
+    const ended = await endedRun({
+      translator: EXITING_TRANSLATOR,
+      isSeenFirst: true,
+      isExitFirst: true,
+      failing: (translator: StandIn): Failing => ({
+        isLifeMissed: (pid: number): boolean => pid !== translator.pid && translator.exitCode === null,
+        isPresenceUnknown: false,
+      }),
+    });
+
+    expect(ended).toMatchObject({ isSeen: true, isCommandGone: true, left: [] });
   },
   TEST_MS,
 );

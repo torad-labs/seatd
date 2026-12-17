@@ -15,6 +15,7 @@ import {
   PS_COMMAND,
   processTable,
   processTableSync,
+  sweepEvery,
 } from "./check-table.adapter.ts";
 
 /*
@@ -48,7 +49,6 @@ interface Translator {
   kill(signal: "SIGTERM" | "SIGKILL"): void;
 }
 
-const SWEEP_MS = 2000;
 const TERM_GRACE_MS = 7000;
 
 interface ProcessWatch {
@@ -133,7 +133,7 @@ function keyOf(row: ProcessRow): string {
 /** How the run signals what it saw: the host's process reads, and the life of each process by its key. */
 interface Lives {
   readonly signals: ProcessSignals;
-  readonly of: ReadonlyMap<string, ExactProcess | undefined>;
+  readonly of: Map<string, ExactProcess | undefined>;
 }
 
 /** Kills `row` as its life, and answers what became of it; undefined when its life was never read, and none is sent. */
@@ -148,6 +148,15 @@ function killAsLife(lives: Lives, row: ProcessRow): Delivery | undefined {
 function killStillRunning(rows: readonly ProcessRow[], ours: readonly ProcessRow[], lives: Lives): void {
   for (const row of stillRunning(rows, ours)) {
     killAsLife(lives, row);
+  }
+}
+
+/** Reads again each unread life of a process the run saw, where `rows` still show it, under the translator or not. */
+function readUnread(rows: readonly ProcessRow[], lives: Lives): void {
+  for (const row of rows) {
+    if (lives.of.has(keyOf(row)) && lives.of.get(keyOf(row)) === undefined) {
+      lives.of.set(keyOf(row), lifeNow(lives.signals, row.pid));
+    }
   }
 }
 
@@ -218,17 +227,6 @@ interface WatchInput {
   readonly signals?: ProcessSignals;
 }
 
-/** Reads the table with `sweep` every interval until the timer is cleared, saying any reading that fails. */
-function sweepEvery(sweep: () => Promise<unknown>): ReturnType<typeof setInterval> {
-  return setInterval(() => {
-    sweep().then(
-      () => undefined,
-      (error: unknown) =>
-        process.stderr.write(`seatd-pipe --check: reading the process table: ${String(error)}\n`),
-    );
-  }, SWEEP_MS);
-}
-
 /**
  * Watches the processes under `root`, the translator, and those carrying `input.mark` in their environment, until
  * `endAll` or `endNow`.
@@ -257,10 +255,11 @@ function watchProcesses(root: Translator, input: WatchInput): ProcessWatch {
     const marked = markedPids(input.mark);
     for (const row of [...treeNow(rows), ...rows.filter((one) => marked.has(one.pid))]) {
       known.set(row.pid, row);
-      if (of.get(keyOf(row)) === undefined) {
-        of.set(keyOf(row), lifeNow(signals, row.pid));
+      if (!of.has(keyOf(row))) {
+        of.set(keyOf(row), undefined);
       }
     }
+    readUnread(rows, lives);
     for (const row of runAgentsOf(rows, { recorderWord: CHECK_RECORD_FLAG, isAgent })) {
       runAgents.add(keyOf(row));
     }
