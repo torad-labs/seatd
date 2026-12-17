@@ -38,6 +38,7 @@ import type { ObservationClientVerbs } from "./observation-verbs.types.ts";
 import type { PipeControlClientVerbs } from "./pipe-control-verbs.types.ts";
 import type { SeatDoneClientVerbs } from "./seat-done-verbs.types.ts";
 import type { SessionIdentityClientVerbs } from "./session-identity.types.ts";
+import type { SignalLeaderClientVerbs } from "./signal-leader-verbs.types.ts";
 import type { SubmitDraftClientVerbs } from "./submit-draft-verbs.types.ts";
 
 /** Client-local accepted grid; never serialized onto the daemon's wire. */
@@ -64,6 +65,10 @@ export interface SeatdClientOptions {
   readonly replyTimeoutMs?: number;
 }
 
+/**
+ * A seat to spawn. The seat never depends on this client's connection: closing it, or the client exiting, leaves the
+ * seat running and listed with its episode open, until its program ends or someone stops it.
+ */
 export interface SpawnRequest {
   readonly argv?: readonly string[];
   readonly seat: string;
@@ -228,7 +233,8 @@ export interface SeatdClient
     ObservationClientVerbs,
     PipeControlClientVerbs,
     SubmitDraftClientVerbs,
-    SeatDoneClientVerbs {
+    SeatDoneClientVerbs,
+    SignalLeaderClientVerbs {
   /** Durable shared structure, behind `workspaces`; selection and focus stay local to this viewer. */
   workspaceList(): Promise<Result<WorkspaceListResult, ClientFailure>>;
   workspaceGet(workspaceId: string): Promise<Result<WorkspaceResult, ClientFailure>>;

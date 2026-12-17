@@ -4,7 +4,7 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Principal } from "#kernel/principal.ts";
 import { returnUnclaimed } from "#kernel/reply-handover.ts";
 import type { ConnectionContext, PendingEntry } from "./connection-context.types.ts";
-import { releaseAttribution, stampOwnedEpisodes } from "./connection-release.service.ts";
+import { releaseAttribution } from "./connection-release.service.ts";
 import { precheckVerb } from "./dispatch.service.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import { textFieldOf } from "./frame-fields.policy.ts";
@@ -108,7 +108,6 @@ function openStream(ctx: ConnectionContext, outcome: StreamOutcome): void {
 function answerOutcome(ctx: ConnectionContext, outcome: DispatchOutcome, isStreamVerb: boolean): void {
   switch (outcome.kind) {
     case "reply":
-    case "spawned":
       enqueueFrame(ctx, buildOkFrame(outcome.result));
       settleActiveVerb(ctx);
       return;
@@ -204,7 +203,7 @@ function stepPump(ctx: ConnectionContext): void {
   ctx.steer.feed({ kind: "verbFrame", verb: next.verb, isAuthorized: true });
 }
 
-/** Answers a settled verb in order, or, when its connection ended under it, stamps what it spawned and lets it go. */
+/** Answers a settled verb in order, or, when its connection ended under it, lets it go unanswered. */
 function answerSettled(
   ctx: ConnectionContext,
   settledCall: {
@@ -214,16 +213,10 @@ function answerSettled(
   },
 ): void {
   const { outcome, self, isStreamVerb } = settledCall;
-  // Ownership is recorded before the ack is queued: an encode-triggered destroy still stamps.
-  if (outcome.kind === "spawned" && outcome.episode !== undefined) {
-    ctx.ownedEpisodes.push(outcome.episode);
-  }
   if (ctx.isEnded || ctx.hasReleased) {
-    // The verb outlived its connection (a spawn awaiting admission). The release already
-    // stamped the generations it knew, so a late spawn's generation is stamped now, on
-    // completion, first-stamp-wins like the rest (`SocketServer.kt:1193-1206,1629-1641`). A
+    // The verb outlived its connection (a spawn awaiting admission): no reply can reach the peer.
+    // A seat it spawned is an ordinary live seat, which its connection's end never touches. A
     // write that finished after the release left a marker the release could not forget yet.
-    stampOwnedEpisodes(ctx);
     try {
       releaseAttribution(ctx, self);
     } catch (error) {

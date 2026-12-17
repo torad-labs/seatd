@@ -43,7 +43,7 @@ describe("spawn", () => {
       policyLineage: { modelId: "claude-opus-5", seed: "42" },
       labels: { run: "nightly-12" },
     });
-    expect(spawned.kind).toBe("spawned");
+    expect(spawned.kind).toBe("reply");
     const labels = {
       run: "nightly-12",
       episodeLabel: "ep-1",
@@ -56,9 +56,7 @@ describe("spawn", () => {
 
   test("a spawn with no labels stamps an empty map and journals no labels line", async () => {
     const world = harness();
-    expect((await world.as(gym).run("spawn", { seat: "builder-a", provider: "claude" })).kind).toBe(
-      "spawned",
-    );
+    expect((await world.as(gym).run("spawn", { seat: "builder-a", provider: "claude" })).kind).toBe("reply");
     expect(stampedLabels(world)).toEqual({ episodes: [{}], journaled: [] });
   });
 
@@ -200,7 +198,7 @@ describe("stop while the seat's spawn is in flight", () => {
     // Nothing has answered: the stop waits on the spawn rather than calling a seat with no record gone.
     expect(stopReply).toBeUndefined();
     release();
-    expect((await spawning).kind).toBe("spawned");
+    expect((await spawning).kind).toBe("reply");
     await stopping;
     if (stopReply === undefined) {
       throw new Error("stop never answered");
