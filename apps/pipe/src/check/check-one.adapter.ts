@@ -1,3 +1,4 @@
+import { removeConversationRowsSync } from "../adapters/agy-state/agy-conversation-rows.sqlite.ts";
 import {
   makeFolderSync,
   makePrivateFolderSync,
@@ -5,7 +6,7 @@ import {
 } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
-import { conversationPathsOf } from "./check-conversation.policy.ts";
+import { conversationDatabaseOf, conversationPathsOf, isPlainId } from "./check-conversation.policy.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { agentFileOn, appendRecord, thisBuild } from "./check-host.adapter.ts";
@@ -85,6 +86,28 @@ function closerOf(session: RunningSession): () => Promise<readonly ProcessRow[]>
   };
 }
 
+/** Removes the agent's conversation `id`: its files, and its rows in the agent's own index of conversations. */
+function forgetConversation(check: AgentCheck, input: { readonly id: string; readonly home: string }): void {
+  for (const path of conversationPathsOf(check.conversationFiles, input)) {
+    removeFolderSync(path);
+  }
+  const rows = check.conversationRows;
+  if (rows === undefined || !isPlainId(input.id)) {
+    return;
+  }
+  const database = conversationDatabaseOf(rows, input.home);
+  if (database === undefined) {
+    return;
+  }
+  try {
+    removeConversationRowsSync(database, { id: input.id, keys: rows.keys });
+  } catch (error: unknown) {
+    process.stderr.write(
+      `seatd-pipe --check: removing the run's conversation from ${database}: ${String(error)}\n`,
+    );
+  }
+}
+
 /**
  * What a run that is not kept leaves behind once it ended: its folder, and the agent conversation it created, by the
  * id the agent gave its own `session/new` (`check-conversation.policy.ts`). A kept run keeps both.
@@ -99,11 +122,8 @@ function forgetterOf(
     }
     removeFolderSync(input.folder);
     const id = input.session.conversation();
-    const { HOME: home } = run.env;
     if (id !== undefined) {
-      for (const path of conversationPathsOf(run.check.conversationFiles, { id, home: home ?? "" })) {
-        removeFolderSync(path);
-      }
+      forgetConversation(run.check, { id, home: run.env.HOME ?? "" });
     }
   };
 }

@@ -26,7 +26,7 @@ const ORPHAN_SLEEP = `sleep 317.${String(process.pid).padStart(PID_DIGITS, "0")}
 const NOT_RUN_EXIT = 3;
 const TEST_MS = 90_000;
 const SHORT_TIMES = {
-  times: { startMs: 5000, scenarioMs: 3000, quietMs: 100 },
+  times: { startMs: 5000, scenarioMs: 3000, quietMs: 100, stopMs: 3000 },
 };
 
 const folders: string[] = [];

@@ -5,6 +5,7 @@ import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import {
   makeFolderSync,
+  realPathSync,
   writeExecutableSync,
   writeOwnTextSync,
 } from "../adapters/host-files/check-files.adapter.ts";
@@ -219,7 +220,10 @@ function startSession(start: SessionStart): RunningSession {
   const timer = setInterval(() => {
     agent.poll().then(() => undefined, report);
   }, POLL_MS);
-  const processes = watchProcesses(child.pid, { mark: `${CHECK_RUN_VARIABLE}=${runMark}` });
+  const processes = watchProcesses(child.pid, {
+    mark: `${CHECK_RUN_VARIABLE}=${runMark}`,
+    agent: realPathSync(start.realAgent) ?? start.realAgent,
+  });
   const close = async (): Promise<readonly ProcessRow[]> => {
     clearInterval(timer);
     await Promise.resolve(child.stdin.end());

@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test";
-import { descendantsOf, processRowsOf, stillRunning } from "./check-processes.policy.ts";
+import {
+  descendantsOf,
+  type ProcessRow,
+  processRowsOf,
+  runAgentsOf,
+  stillRunning,
+} from "./check-processes.policy.ts";
 
 /*
  * A check ends every process it started, and only those. This protects that everything under the translator is
- * found at any depth, the agent's commands included, and that a pid the system has since given to another program
- * is never taken for one of the check's own.
+ * found at any depth, the agent's commands included, that a pid the system has since given to another program
+ * is never taken for one of the check's own, and that a process of the agent's program its recorder did not start,
+ * such as a server the agent started for itself that other sessions share, is never taken for the run's agent.
  */
 
 const TRANSLATOR_PID = 100;
@@ -38,4 +45,24 @@ test("a process is still the check's own only while its pid runs the same comman
 
 test("a process with no arguments shown is still read", () => {
   expect(processRowsOf("  7   2\n")).toEqual([{ pid: 7, ppid: 2, args: "" }]);
+});
+
+test("the run's agent is the agent process its recorder started; one the agent started for itself is not", () => {
+  const rows = processRowsOf(
+    [
+      "  100     1 seatd-pipe --acp --output-format stream-json",
+      "  101   100 /usr/bin/seatd-pipe --check-record acp",
+      "  102   101 /opt/agy/agy acp",
+      "  103   102 /opt/agy/agy server start",
+      "  104     1 /opt/agy/agy server",
+      "  105   102 sleep 45",
+    ].join("\n"),
+  );
+
+  const agents = runAgentsOf(rows, {
+    recorderWord: "--check-record",
+    isAgent: (row: ProcessRow): boolean => row.args.startsWith("/opt/agy/agy "),
+  });
+
+  expect(agents.map((row) => row.args)).toEqual(["/opt/agy/agy acp"]);
 });

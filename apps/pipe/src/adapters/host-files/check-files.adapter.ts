@@ -1,6 +1,7 @@
 import {
   chmodSync,
   closeSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -43,16 +44,25 @@ function makeFolderSync(path: string): void {
   mkdirSync(path, { recursive: true, mode: OWNER_DIR });
 }
 
-/** Makes a folder only if none is there: true for the one caller that made it, false when it was already there. */
-function makeFolderOnceSync(path: string): boolean {
+/**
+ * Puts a file holding `text` at `path`, its folder made if need be, only if none is there: true for the one caller
+ * that put it, false when one was already there. The text is written whole under a name of the caller's own first,
+ * then linked into place, so the file is never seen without it, even when its writer dies part way.
+ */
+function putFileOnceSync(path: string, input: { readonly text: string; readonly writer: string }): boolean {
+  const draft = `${path}.${input.writer}.draft`;
+  mkdirSync(path.slice(0, path.lastIndexOf("/")), { recursive: true, mode: OWNER_DIR });
   try {
-    mkdirSync(path, { mode: OWNER_DIR });
+    writeFileSync(draft, input.text, { mode: OWNER_FILE, flag: "wx" });
+    linkSync(draft, path);
     return true;
   } catch (error: unknown) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") {
       return false;
     }
     throw error;
+  } finally {
+    rmSync(draft, { force: true });
   }
 }
 
@@ -158,10 +168,10 @@ export {
   fileIdentitySync,
   folderNamesSync,
   linkTargetSync,
-  makeFolderOnceSync,
   makeFolderSync,
   makePrivateFolderSync,
   openToAppendSync,
+  putFileOnceSync,
   readTextSync,
   realPathSync,
   removeFolderSync,

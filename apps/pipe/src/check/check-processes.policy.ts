@@ -50,5 +50,21 @@ function stillRunning(rows: readonly ProcessRow[], known: readonly ProcessRow[])
   return known.filter((entry) => rows.some((row) => row.pid === entry.pid && row.args === entry.args));
 }
 
+/**
+ * The agent processes the run's recorder started: rows of the agent's program whose parent's command line holds
+ * `recorderWord`. Any other process of the agent's program is one the agent started for itself, such as a server
+ * other sessions share, and never the run's to end.
+ */
+function runAgentsOf(
+  rows: readonly ProcessRow[],
+  input: { readonly recorderWord: string; isAgent(row: ProcessRow): boolean },
+): readonly ProcessRow[] {
+  return rows.filter(
+    (row) =>
+      rows.some((parent) => parent.pid === row.ppid && parent.args.includes(input.recorderWord)) &&
+      input.isAgent(row),
+  );
+}
+
 export type { ProcessRow };
-export { descendantsOf, processRowsOf, stillRunning };
+export { descendantsOf, processRowsOf, runAgentsOf, stillRunning };

@@ -1,6 +1,18 @@
-import { folderNamesSync, readTextSync } from "../adapters/host-files/check-files.adapter.ts";
+import {
+  folderNamesSync,
+  linkTargetSync,
+  readTextSync,
+  realPathSync,
+} from "../adapters/host-files/check-files.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
-import { descendantsOf, type ProcessRow, processRowsOf, stillRunning } from "./check-processes.policy.ts";
+import { CHECK_RECORD_FLAG } from "./check-launch.policy.ts";
+import {
+  descendantsOf,
+  type ProcessRow,
+  processRowsOf,
+  runAgentsOf,
+  stillRunning,
+} from "./check-processes.policy.ts";
 
 /*
  * Everything a check run started, ended by pid and command line when the run ends, however it ends. The table is
@@ -10,7 +22,10 @@ import { descendantsOf, type ProcessRow, processRowsOf, stillRunning } from "./c
  * which every process started under the translator inherits, read from Linux's `/proc/<pid>/environ`. On Linux, a
  * process that clears its environment and leaves the tree within one interval is the one still missed; on macOS,
  * which shows no other process's environment, any process that leaves the tree within one interval is.
- * Nothing is ended that was not seen under the translator or carrying the run's mark.
+ * Nothing is ended that was not seen under the translator or carrying the run's mark. Nor is a process of the
+ * agent's own program that the run's recorder did not start: an agent may start a server of its own that other
+ * sessions then share, which carries the mark and may sit under the translator while it starts, and ending it would
+ * end it under them. The run's own agent is known while its recorder is its parent, before the run ends.
  */
 
 const SWEEP_MS = 2000;
@@ -37,6 +52,8 @@ async function processTable(): Promise<readonly ProcessRow[]> {
 
 const PROC = "/proc";
 const PID_NAME = /^\d+$/u;
+/** What Linux adds to a process's executable once the file it ran was replaced. */
+const REPLACED_SUFFIX = / \(deleted\)$/u;
 
 /** The pids whose environment holds `mark`, read from `/proc` where there is one. */
 function markedOnLinux(mark: string): ReadonlySet<number> {
@@ -71,17 +88,45 @@ function signal(pid: number, name: string): void {
   }
 }
 
-/** Watches the processes under `rootPid`, and those carrying `mark` in their environment, until `endAll`. */
-function watchProcesses(rootPid: number, input: { readonly mark: string }): ProcessWatch {
+/**
+ * Whether `row` runs the program at `agent` (a real path): by its executable where the system shows it (as it was
+ * before an update replaced it, too), else by its command's first word.
+ */
+function isProgram(row: ProcessRow, agent: string): boolean {
+  const shown = linkTargetSync(`${PROC}/${String(row.pid)}/exe`)?.replace(REPLACED_SUFFIX, "");
+  const executable = shown ?? row.args.split(" ")[0] ?? "";
+  const name = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+  return realPathSync(executable) === agent || name(executable) === name(agent);
+}
+
+/** The key of a process: its pid and its command line, so a pid given to another program is not taken for it. */
+function keyOf(row: ProcessRow): string {
+  return `${String(row.pid)} ${row.args}`;
+}
+
+/**
+ * Watches the processes under `rootPid`, and those carrying `mark` in their environment, until `endAll`. `agent` is
+ * the real path of the agent's program.
+ */
+function watchProcesses(
+  rootPid: number,
+  input: { readonly mark: string; readonly agent: string },
+): ProcessWatch {
   const known = new Map<number, ProcessRow>();
+  const runAgents = new Set<string>();
+  const isAgent = (row: ProcessRow): boolean => isProgram(row, input.agent);
   const sweep = async (): Promise<readonly ProcessRow[]> => {
     const rows = await processTable();
     const marked = markedPids(input.mark);
     for (const row of [...descendantsOf(rows, rootPid), ...rows.filter((one) => marked.has(one.pid))]) {
       known.set(row.pid, row);
     }
+    for (const row of runAgentsOf(rows, { recorderWord: CHECK_RECORD_FLAG, isAgent })) {
+      runAgents.add(keyOf(row));
+    }
     return rows;
   };
+  const isRuns = (row: ProcessRow): boolean => !isAgent(row) || runAgents.has(keyOf(row));
   const timer = setInterval(() => {
     sweep().then(
       () => undefined,
@@ -101,13 +146,14 @@ function watchProcesses(rootPid: number, input: { readonly mark: string }): Proc
       signal(rootPid, "SIGKILL");
     }
     const rows = await sweep();
-    for (const row of stillRunning(rows, [...known.values()])) {
+    const ours = [...known.values()].filter(isRuns);
+    for (const row of stillRunning(rows, ours)) {
       signal(row.pid, "SIGKILL");
     }
     await Bun.sleep(KILL_SETTLE_MS);
-    return stillRunning(await processTable(), [...known.values()]);
+    return stillRunning(await processTable(), ours);
   };
-  return { seen: () => [...known.values()], endAll };
+  return { seen: () => [...known.values()].filter(isRuns), endAll };
 }
 
 export type { ProcessWatch };

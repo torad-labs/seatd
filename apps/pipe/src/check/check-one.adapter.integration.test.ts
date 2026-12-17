@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { isMirroredWorkspace } from "../acp/agy-mirror-workspace.adapter.ts";
+import { rowsOf, writeSummariesIndex } from "../adapters/agy-state/_agy-summaries-scene.ts";
 import {
   fileIdentitySync,
   folderNamesSync,
@@ -9,7 +10,7 @@ import {
   removeFolderSync,
   writeExecutableSync,
 } from "../adapters/host-files/check-files.adapter.ts";
-import { conversationPathsOf } from "./check-conversation.policy.ts";
+import { conversationDatabaseOf, conversationPathsOf } from "./check-conversation.policy.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
 
@@ -20,13 +21,13 @@ import builtIn from "./check-defaults.json" with { type: "json" };
  * build's own. This protects that nothing a kept run leaves on disk holds a credential, while the line that carried
  * one is still recorded, and that the run's working folder is one the `--sync-agy` mirror never copies. And a run
  * that is not kept, against a scripted agent that opens a conversation: the conversation it created is removed when
- * it ends, and nothing else under the agent's folder is touched.
+ * it ends, its files and its rows in the agent's index of conversations, and nothing else of the agent's is touched.
  */
 
 const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const NOT_RUN_EXIT = 3;
 const TEST_MS = 90_000;
-const SHORT_TIMES = { times: { startMs: 3000, scenarioMs: 3000, quietMs: 100 } };
+const SHORT_TIMES = { times: { startMs: 3000, scenarioMs: 3000, quietMs: 100, stopMs: 3000 } };
 /** A value no kept file may hold, built so no source file holds one. */
 const CREDENTIAL = ["kept", "run", "credential", "c41d"].join("-");
 
@@ -130,10 +131,20 @@ test(
   TEST_MS,
 );
 
+const SHIPPED = Object.values(readAgentChecks({ builtIn, profiles: undefined }).checks).at(0);
+
 /** The agent's files for conversation `id` under `home`, as the shipped check data names them. */
 function conversationFilesOf(id: string, home: string): readonly string[] {
-  const check = Object.values(readAgentChecks({ builtIn, profiles: undefined }).checks).at(0);
-  return conversationPathsOf(check?.conversationFiles ?? [], { id, home });
+  return conversationPathsOf(SHIPPED?.conversationFiles ?? [], { id, home });
+}
+
+/** The agent's index of conversations under `home`, as the shipped check data names it. */
+function conversationIndexOf(home: string): string {
+  const rows = SHIPPED?.conversationRows;
+  if (rows === undefined) {
+    throw new Error("the shipped check names no index of conversations");
+  }
+  return conversationDatabaseOf(rows, home) ?? "";
 }
 
 /** Makes a conversation's files: the first a folder with a file in it, the rest files. */
@@ -185,9 +196,12 @@ test(
       const root = `${folder}/root`;
       const own = conversationFilesOf(crypto.randomUUID(), folder);
       const id = own[0]?.slice(own[0].lastIndexOf("/") + 1) ?? "";
-      const other = conversationFilesOf(crypto.randomUUID(), folder);
+      const otherId = crypto.randomUUID();
+      const other = conversationFilesOf(otherId, folder);
+      const index = conversationIndexOf(folder);
       makeFolderSync(root);
       await Promise.all(writeConversation(other));
+      writeSummariesIndex(index, [id, otherId]);
       await Bun.write(
         `${root}/harness-profiles.json`,
         JSON.stringify([
@@ -215,6 +229,10 @@ test(
       expect(output).not.toContain("opened no conversation");
       expect(own.filter((path) => fileIdentitySync(path) !== undefined)).toEqual([]);
       expect(other.filter((path) => fileIdentitySync(path) === undefined)).toEqual([]);
+      expect({ own: rowsOf(index, id), other: rowsOf(index, otherId) }).toEqual({
+        own: { summaries: 0, search: 0 },
+        other: { summaries: 1, search: 2 },
+      });
     }),
   TEST_MS,
 );

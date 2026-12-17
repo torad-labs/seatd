@@ -1,6 +1,6 @@
 import { isJsonRecord, recordField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import { isConversationPath } from "./check-conversation.policy.ts";
+import { isConversationPath, isConversationRows } from "./check-conversation.policy.ts";
 import type {
   AgentCheck,
   Anchor,
@@ -112,6 +112,21 @@ function builtInRaws(builtIn: unknown): Map<string, JsonRecord> {
   return raws;
 }
 
+/** By harness, the names of the daemon's profile that ships it, as the built-in data gives them. */
+function profileNamesOf(raws: ReadonlyMap<string, JsonRecord>): ReadonlyMap<string, readonly string[]> {
+  const names = new Map<string, readonly string[]>();
+  for (const [harness, raw] of raws) {
+    const { profileNames } = raw;
+    if (Array.isArray(profileNames)) {
+      names.set(
+        harness,
+        profileNames.filter((name: unknown): name is string => typeof name === "string"),
+      );
+    }
+  }
+  return names;
+}
+
 function ruleOf(reader: FieldReader, key: string): RecordRule {
   const nested = nestedOf(reader, key);
   if (nested === undefined) {
@@ -174,6 +189,7 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       startMs: millisecondsOf(times, "startMs"),
       scenarioMs: millisecondsOf(times, "scenarioMs"),
       quietMs: millisecondsOf(times, "quietMs"),
+      stopMs: millisecondsOf(times, "stopMs"),
       sameMomentMs: millisecondsOf(times, "sameMomentMs"),
     },
     bounds: {
@@ -184,6 +200,24 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       answerMs: millisecondsOf(bounds, "answerMs"),
     },
   };
+}
+
+/** The agent's index of conversations, when the data names one. */
+function conversationRowsOf(reader: FieldReader): AgentCheck["conversationRows"] {
+  if (reader.record.conversationRows === undefined) {
+    return undefined;
+  }
+  const nested = nestedOf(reader, "conversationRows");
+  if (nested === undefined) {
+    return undefined;
+  }
+  const rows = { database: textOf(nested, "database"), keys: stringMapOf(nested, "keys") };
+  if (!isConversationRows(rows)) {
+    reader.problems.push(
+      `${nested.at} must name a ~/-relative or absolute database and map table names to column names`,
+    );
+  }
+  return rows;
 }
 
 /** One harness's check, or what is wrong with it. */
@@ -200,6 +234,7 @@ function readAgentCheck(
     launch: textListOf(reader, "launch"),
     transcript: textOf(reader, "transcript"),
     conversationFiles: textListOf(reader, "conversationFiles"),
+    conversationRows: conversationRowsOf(reader),
     read: ruleOf(reader, "read"),
     commandStarted: ruleOf(reader, "commandStarted"),
     backgroundCommand: textOf(reader, "backgroundCommand"),
@@ -223,7 +258,7 @@ function readAgentCheck(
 /** The checks the built-in data and a profiles file's overrides give together. */
 function readAgentChecks(input: { readonly builtIn: unknown; readonly profiles: unknown }): AgentChecks {
   const raws = builtInRaws(input.builtIn);
-  const accepted = acceptedProfiles(input.profiles);
+  const accepted = acceptedProfiles(input.profiles, profileNamesOf(raws));
   for (const [harness, patch] of overridesIn(accepted.profiles)) {
     const before = raws.get(harness);
     raws.delete(harness);

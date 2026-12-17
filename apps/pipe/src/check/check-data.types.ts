@@ -38,6 +38,8 @@ interface CheckTimes {
   readonly scenarioMs: number;
   /** How long nothing must move before the next scenario starts. */
   readonly quietMs: number;
+  /** How long a turn the check stopped, as Desktop stops one, may take to end. */
+  readonly stopMs: number;
   /**
    * How close two things the agent did count as one moment. Its transcript is written in batches, at the step's
    * boundary, so a message it read there is seen up to this long after a step it started at that same boundary.
@@ -87,6 +89,8 @@ interface AgentCheck {
    * absolute, each ending in `{session}` or `{session}.<extension>`, so a path names that conversation's alone.
    */
   readonly conversationFiles: readonly string[];
+  /** The rows the agent keeps of one conversation in its own index, removed with its files; none when undefined. */
+  readonly conversationRows: ConversationRows | undefined;
   readonly read: RecordRule;
   readonly commandStarted: RecordRule;
   readonly backgroundCommand: string;
@@ -98,12 +102,21 @@ interface AgentCheck {
   readonly scenarios: Readonly<Record<ScenarioName, ScenarioWords>>;
 }
 
+/** An SQLite index the agent keeps of its conversations: its file, and in each table, the column holding the id. */
+interface ConversationRows {
+  /** `~/`-relative or absolute. */
+  readonly database: string;
+  /** Table name to the name of its column holding the conversation's id. */
+  readonly keys: Readonly<Record<string, string>>;
+}
+
 export type {
   AgentCheck,
   Anchor,
   CheckBounds,
   CheckMessage,
   CheckTimes,
+  ConversationRows,
   RecordRule,
   ScenarioName,
   ScenarioWords,

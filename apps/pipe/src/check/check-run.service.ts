@@ -15,8 +15,6 @@ import { pause, waitFor, waitForQuiet } from "./check-waits.service.ts";
  * be unanswered, never passed.
  */
 
-/** How long a turn the check stopped may take to end. */
-const STOP_MS = 60_000;
 const MS_PER_SECOND = 1000;
 
 interface OpenSession extends CheckSession {
@@ -40,7 +38,7 @@ async function settle(driving: Driving, run: ScenarioRun): Promise<string | unde
   let ended = await waitFor(session, { ms: check.times.scenarioMs, find: () => resultAt(timeline, since) });
   if (ended === undefined) {
     sendRequest(driving, { label: "Stop", request: { subtype: "interrupt" } });
-    ended = await waitFor(session, { ms: STOP_MS, find: () => resultAt(timeline, since) });
+    ended = await waitFor(session, { ms: check.times.stopMs, find: () => resultAt(timeline, since) });
   }
   if (ended === undefined) {
     return `the agent's turn in ${run.name} did not end, even after Stop`;

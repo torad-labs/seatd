@@ -1,12 +1,18 @@
-import { isJsonRecord, stringField } from "../acp/acp-json.policy.ts";
+import { readPipeHarnessMap } from "@seatd/pipe-plan/profile";
+import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 
 /*
  * Which profiles a check override is read from: only a profiles file the daemon takes. The daemon refuses a whole
  * file when one entry neither patches a profile declared before it (by provider or executable name) nor declares a
- * new one with both, and a daemon that refuses its file does not start, so a check override in such a file would
- * steer the check while the sessions it checks cannot run. This holds that rule, the one a check-only entry breaks;
- * the daemon (and `seatd doctor`'s profiles line) remains the judge of everything else in the file.
+ * new one with both, or gives a harness that, laid over what the entry patches, lacks what a harness needs; and a
+ * daemon that refuses its file does not start, so a check override in such a file would steer the check while the
+ * sessions it checks cannot run. This holds those rules for the harnesses the check data names, each with the names
+ * of the profile that ships it (`profileNames`): a check-only entry must patch that profile, or give the harness
+ * whole as the daemon reads one (`readPipeHarnessMap`, shared with it). The pipe imports no other app, so this is a
+ * copy of the daemon's rule, held to it by a test over every profile the daemon ships
+ * (`apps/cli/src/cli/doctor-profiles.policy.integration.test.ts`). The daemon, and `seatd doctor`'s profiles line,
+ * remain the judge of everything else in the file.
  */
 
 /** The profiles the daemon ships, each patchable by its provider or its executable's name. */
@@ -35,6 +41,13 @@ function executableNamesOf(entry: JsonRecord): readonly string[] {
   return paths.map((path) => path.slice(path.lastIndexOf("/") + 1));
 }
 
+/** The names an entry is known by: its provider and its executable's name. */
+function namesOf(entry: JsonRecord): readonly string[] {
+  return [stringField(entry, "provider"), ...executableNamesOf(entry)].filter(
+    (name): name is string => name !== undefined,
+  );
+}
+
 /** Why the daemon refuses an entry, by the names declared before it; undefined when it takes it. */
 function refusalOf(entry: unknown, known: ReadonlySet<string>): string | undefined {
   if (!isJsonRecord(entry)) {
@@ -55,31 +68,57 @@ function refusalOf(entry: unknown, known: ReadonlySet<string>): string | undefin
   return undefined;
 }
 
-/** The profiles a file's check overrides are read from: all of them, or none when the daemon refuses the file. */
-function acceptedProfiles(profiles: unknown): {
-  readonly profiles: readonly unknown[];
-  readonly problems: readonly string[];
-} {
+/**
+ * The first harness the check data names that `entry` gives without patching the profile that ships it and without
+ * giving it whole; the names it patches each shipping profile by are added as it goes.
+ */
+function harnessRefusalOf(entry: JsonRecord, shipping: ReadonlyMap<string, Set<string>>): string | undefined {
+  const harnesses = recordField(recordField(entry, "pipeHarnessMap"), "harnesses") ?? {};
+  const names = namesOf(entry);
+  for (const [harness, shippedBy] of shipping) {
+    const isPatch = names.some((name) => shippedBy.has(name));
+    if (isPatch) {
+      for (const name of names) {
+        shippedBy.add(name);
+      }
+    }
+    const isWhole = readPipeHarnessMap(entry.pipeHarnessMap).ok;
+    if (harnesses[harness] !== undefined && !isPatch && !isWhole) {
+      const by = [...shippedBy].join(" or ");
+      return `gives the ${harness} harness without what a harness needs, and patches no profile that has it (give it the provider ${by})`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The profiles a file's check overrides are read from: all of them, or none when the daemon refuses the file.
+ * `profileNames` gives, by harness, the names of the profile that ships it.
+ */
+function acceptedProfiles(
+  profiles: unknown,
+  profileNames: ReadonlyMap<string, readonly string[]>,
+): { readonly profiles: readonly unknown[]; readonly problems: readonly string[] } {
   if (!Array.isArray(profiles)) {
     return { profiles: [], problems: [] };
   }
   const entries: readonly unknown[] = profiles;
   const known = new Set(BUILT_IN_PROFILES);
+  const shipping = new Map([...profileNames].map(([harness, names]) => [harness, new Set(names)]));
   for (const [index, entry] of entries.entries()) {
-    const refusal = refusalOf(entry, known);
+    let refusal = refusalOf(entry, known);
+    if (refusal === undefined && isJsonRecord(entry)) {
+      refusal = harnessRefusalOf(entry, shipping);
+      for (const name of namesOf(entry)) {
+        known.add(name);
+      }
+    }
     if (refusal !== undefined) {
       const problem = `profile ${String(index + 1)} ${refusal}; the daemon refuses such a file, so none of its check overrides are used`;
       return { profiles: [], problems: [problem] };
-    }
-    if (isJsonRecord(entry)) {
-      for (const name of [stringField(entry, "provider"), ...executableNamesOf(entry)]) {
-        if (name !== undefined) {
-          known.add(name);
-        }
-      }
     }
   }
   return { profiles: entries, problems: [] };
 }
 
-export { acceptedProfiles, BUILT_IN_PROFILES };
+export { acceptedProfiles };
