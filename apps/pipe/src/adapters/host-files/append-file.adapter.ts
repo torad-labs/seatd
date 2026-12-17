@@ -1,4 +1,15 @@
-import { closeSync, constants, fchmodSync, fstatSync, mkdirSync, openSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readlinkSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 
 /*
  * Confined `node:fs` O_APPEND file writer for multi-process JSONL transcripts (`seatd-pipe --acp`, `--codex`,
@@ -51,35 +62,120 @@ function codeOf(error: unknown): unknown {
   return undefined;
 }
 
+/** A mode's owner digit is its quotient by this, taken modulo `MODE_DIGIT`. */
+const OWNER_PLACE = 0o100;
+const MODE_DIGIT = 8;
+/** An owner digit at least this, read (4) and write (2), lets the owner read and write. */
+const READ_WRITE_DIGIT = 6;
+/** How many times a name is tried: links followed to a file that is not there, and a file removed between two opens. */
+const MAX_TRIES = 16;
+/** What an exclusive create met: a name already there. */
+const TAKEN = "taken";
+/** What a plain open met: no file behind the name. */
+const GONE = "gone";
+
+/** Whether a file of `mode` lets its owner read and write it. */
+function ownerCanReadWrite(mode: number): boolean {
+  return Math.trunc(mode / OWNER_PLACE) % MODE_DIGIT >= READ_WRITE_DIGIT;
+}
+
+/**
+ * Removes the file at `filePath` that `descriptor` (still open) was created as, and only that one: a name another
+ * process put in its place since is left.
+ */
+function removeCreatedSync(filePath: string, descriptor: number): void {
+  const created = fstatSync(descriptor);
+  const named = lstatSync(filePath, { throwIfNoEntry: false });
+  if (named !== undefined && named.ino === created.ino && named.dev === created.dev) {
+    unlinkSync(filePath);
+  }
+}
+
 /**
  * Creates `filePath`, which must not exist, and opens it with `flags` (which never create): the owner's alone at
- * exactly `OWNER_ONLY`, whatever the umask. Throws as `openSync` does, EEXIST included.
+ * exactly `OWNER_ONLY`, whatever the umask. On a file system that refuses fchmod, the file is kept only when it
+ * already gives its owner read and write, as a later open needs; else it is removed before the refusal is thrown, so
+ * no file is left that a later open would take for one this creator made. Throws as `openSync` does, EEXIST included.
  */
 function createOwnedSync(filePath: string, flags: number): number {
   const { O_CREAT, O_EXCL } = constants;
   const created = openSync(filePath, flags + O_CREAT + O_EXCL, OWNER_ONLY);
   try {
     fchmodSync(created, OWNER_ONLY);
+    return created;
   } catch (error: unknown) {
-    closeSync(created);
+    if (ownerCanReadWrite(fstatSync(created).mode)) {
+      return created;
+    }
+    try {
+      removeCreatedSync(filePath, created);
+    } finally {
+      closeSync(created);
+    }
     throw error;
   }
-  return created;
 }
 
-/**
- * Opens `filePath` with `flags` (which never create); when no file is there, creates it as `createOwnedSync` does. A
- * file already there keeps the mode it has.
- */
-function openOwnedSync(filePath: string, flags: number): number {
+/** `createOwnedSync`, or `TAKEN` when the name is already there. */
+function createdOrTaken(filePath: string, flags: number): number | typeof TAKEN {
   try {
     return createOwnedSync(filePath, flags);
   } catch (error: unknown) {
-    if (codeOf(error) !== "EEXIST") {
-      throw error;
+    if (codeOf(error) === "EEXIST") {
+      return TAKEN;
     }
+    throw error;
   }
-  return openSync(filePath, flags);
+}
+
+/** `filePath` opened with `flags`, or `GONE` when no file is behind the name. */
+function openedOrGone(filePath: string, flags: number): number | typeof GONE {
+  try {
+    return openSync(filePath, flags);
+  } catch (error: unknown) {
+    if (codeOf(error) === "ENOENT") {
+      return GONE;
+    }
+    throw error;
+  }
+}
+
+/** Where the link at `filePath` points, when it is a link; undefined when it is not one, or is gone. */
+function linkTargetOf(filePath: string): string | undefined {
+  const named = lstatSync(filePath, { throwIfNoEntry: false });
+  if (named === undefined || !named.isSymbolicLink()) {
+    return undefined;
+  }
+  const target = readlinkSync(filePath);
+  if (target.startsWith("/")) {
+    return target;
+  }
+  return `${parentDirOf(filePath) ?? "."}/${target}`;
+}
+
+/**
+ * Opens `filePath` with `flags` (which never create), creating it first as `createOwnedSync` does when no file is
+ * there; a file already there keeps the mode it has. Nothing is ever created but by the exclusive create, so whichever
+ * order this open and another process's resolve in, one of them made the file and set its mode, and every other
+ * opened what was there. A name that is there with no file behind it is a link to a file not made yet, whose target is
+ * created, or a file removed between the two opens, which is tried again: as an open that creates would do.
+ */
+function openOwnedSync(filePath: string, flags: number): number {
+  let target = filePath;
+  for (let tries = 0; tries < MAX_TRIES; tries += 1) {
+    const created = createdOrTaken(target, flags);
+    if (created !== TAKEN) {
+      return created;
+    }
+    const opened = openedOrGone(target, flags);
+    if (opened !== GONE) {
+      return opened;
+    }
+    target = linkTargetOf(target) ?? target;
+  }
+  throw new Error(
+    `${filePath} was neither created nor opened in ${String(MAX_TRIES)} tries: links or removals kept meeting each`,
+  );
 }
 
 /**

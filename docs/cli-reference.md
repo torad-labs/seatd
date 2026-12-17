@@ -1721,8 +1721,10 @@ result, that is, within the turn.
 A run takes one agent conversation, about eleven prompts and ten minutes; the agent runs only `sleep` commands. It
 runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it, a process of the run outlived its
-end, or a second stop signal ended it; a folder left that way is named on stderr, since something of the run may still
-use it. A kept folder holds the timeline, the recorder's wire record, the translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
+end, or a second stop signal ended it before its processes were ended; a folder left that way is named on stderr, since something of the run may still
+use it, and holds a note of who its run was. The next check's start removes such a folder once it can prove that run
+is gone: its own process and every process of it the run knew have ended (by pid and command line) and, on Linux, no
+process carries its mark. A run killed outright writes no note, and its folder stays for you to remove. A kept folder holds the timeline, the recorder's wire record, the translator's stderr and the scenario runs (`runs.json`). Every line is scrubbed of credentials as it is written (a
 header, field or environment entry named as one, a `Bearer` or `Basic` value, a token in a URL); the bytes between the
 translator and the agent pass unchanged.
 
@@ -1736,9 +1738,12 @@ leaves holding its output never holds the run. The delete is started with the tr
 variables (a seat's identity and token among them) and the calling session's are not passed to it, so a check run
 from inside a seat hands the agent none of that seat's. A first stop signal lets the run end in order and write its
 record; a second ends it at once, ending the delete, and the record says the conversation may still be there. Either
-way the run gives its lock back and exits 130. A kept run asks nothing, so its conversation stays, and so does a run a
+way the run gives its lock back and exits 130; the run takes its stop signals before its lock, so a signal at any
+moment the lock is held ends it this way. A kept run asks nothing, so its conversation stays, and so does a run a
 process of which outlived its end, since agy may still be writing that conversation. A run whose end fails part way
-still writes its record, saying the conversation was not deleted and why. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
+still writes its record, saying the conversation was not deleted and why. A run that ends before agy named the
+conversation it may have opened records one with no id, not deleted; it can be found in agy's list by its first
+prompt. The run's record (`conversation` in `<root>/agent-checks/<harness>.jsonl`) and its report name
 that conversation and say whether agy deleted it, and why not; when the delete fails, agy's words go to the run's
 stderr. Every
 prompt's first line begins `Seatd check`, so the conversation is recognizable in agy's list. To remove one yourself:

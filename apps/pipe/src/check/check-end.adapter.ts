@@ -6,13 +6,16 @@ import { forgetConversation } from "./check-forget.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
 import type { ConversationMark } from "./check-record.types.ts";
 import type { RunningSession } from "./check-session.adapter.ts";
+import { noteLeft } from "./check-sweep.adapter.ts";
 
 /*
  * How a check run ends, once, whoever ends it, and what it may remove. Its session is closed; then, unless the run is
  * kept or a process of it outlived the close, its folder is removed and the agent asked with its own delete command
  * for the conversation the run created. A process that outlived the close may still use the folder and write that
- * conversation, so then neither is touched, and the person is told which folder is left. The end never fails: what
- * went wrong is said and becomes the conversation's reason, so the run's record is always written.
+ * conversation, so then neither is touched: the person is told which folder is left, and the folder notes who the run
+ * was, so a later check removes it once the run is gone (`check-sweep.adapter.ts`). The end never fails: what went
+ * wrong is said and becomes the conversation's reason, so the run's record is always written. An end cut short
+ * before the agent named the conversation records that one may remain, unnamed.
  *
  * Stop signals end the run through its own path, never by exiting the process: the first stops waiting on the
  * scenarios, the second stops waiting on the end (the delete's process group is killed and nothing is removed, as
@@ -22,6 +25,9 @@ import type { RunningSession } from "./check-session.adapter.ts";
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const STOPPED =
   "a second stop signal ended the run before the agent's delete finished, so whether it removed the conversation is not known";
+const FORCED = "a second stop signal ended the run";
+const UNNAMED =
+  "the run ended before the agent named the conversation it may have opened, so it was not deleted";
 
 /** What a run left once it ended: processes that outlived its close, and its conversation. */
 interface Ended {
@@ -34,7 +40,7 @@ interface EndInput {
   readonly env: CheckEnv;
   readonly isKept: boolean;
   readonly folder: string;
-  readonly session: Pick<RunningSession, "close" | "conversation">;
+  readonly session: Pick<RunningSession, "close" | "conversation" | "seen" | "mark">;
   /** The agent's program, as the run found it. */
   readonly agent: string;
 }
@@ -45,19 +51,45 @@ interface Ender {
   force(): Ended;
 }
 
-function sayFolderLeft(input: EndInput, why: string): void {
-  if (!input.isKept) {
-    process.stderr.write(`seatd-pipe --check: the run's folder ${input.folder} is left in place: ${why}\n`);
+/** Leaves the run's folder in place, unless kept: notes who the run was in it, and tells the person. */
+function leaveFolder(input: EndInput, rows: readonly ProcessRow[], why: string): void {
+  if (input.isKept) {
+    return;
   }
+  noteLeft(input.folder, { pid: process.pid, mark: input.session.mark, rows });
+  process.stderr.write(`seatd-pipe --check: the run's folder ${input.folder} is left in place: ${why}\n`);
 }
 
-async function endOnce(input: EndInput, stop: AbortSignal): Promise<Ended> {
+/** The conversation the run ended with: the one the agent named, or one that may remain unnamed, and why. */
+function conversationOn(input: EndInput, reason: string): ConversationMark {
+  const id = input.session.conversation();
+  if (id === undefined) {
+    return { id, isRemoved: false, reason: `${UNNAMED}: ${reason}` };
+  }
+  return { id, isRemoved: false, reason };
+}
+
+/** How far an end got: once its session closed, its folder was removed or left by the end itself. */
+interface EndState {
+  isClosed: boolean;
+}
+
+async function endOnce(
+  input: EndInput,
+  step: { readonly stop: AbortSignal; readonly state: EndState },
+): Promise<Ended> {
+  const { stop } = step;
   const left = await input.session.close();
+  step.state.isClosed = true;
   const held = heldBackBy({ isKept: input.isKept, left: left.length, agent: input.check.agent });
   if (held === undefined) {
     removeFolderSync(input.folder);
   } else {
-    sayFolderLeft(input, `${String(left.length)} process(es) of the run outlived it and may still use it`);
+    leaveFolder(
+      input,
+      left,
+      `${String(left.length)} process(es) of the run outlived it and may still use it`,
+    );
   }
   const id = input.session.conversation();
   if (id === undefined) {
@@ -74,33 +106,36 @@ async function endOnce(input: EndInput, stop: AbortSignal): Promise<Ended> {
 function failedEnd(input: EndInput, error: unknown): Ended {
   const why = `the run's end failed: ${String(error)}`;
   process.stderr.write(`seatd-pipe --check: ${why}\n`);
-  const id = input.session.conversation();
-  if (id === undefined) {
-    return { left: [], conversation: undefined };
-  }
-  return { left: [], conversation: { id, isRemoved: false, reason: why } };
+  return { left: [], conversation: conversationOn(input, why) };
 }
 
 function enderOf(input: EndInput): Ender {
   const stopper = new AbortController();
+  const state: EndState = { isClosed: false };
   let ending: Promise<Ended> | undefined;
   return {
     end: (): Promise<Ended> => {
-      ending ??= endOnce(input, stopper.signal).catch((error: unknown): Ended => failedEnd(input, error));
+      ending ??= endOnce(input, { stop: stopper.signal, state }).catch(
+        (error: unknown): Ended => failedEnd(input, error),
+      );
       return ending;
     },
     force: (): Ended => {
       stopper.abort();
-      sayFolderLeft(
-        input,
-        "a second stop signal ended the run before its processes were known to have ended",
-      );
-      const id = input.session.conversation();
-      if (id === undefined) {
-        return { left: [], conversation: undefined };
+      // Once the session closed, the end itself removed the folder or left it; only an end forced before that leaves it.
+      if (!state.isClosed) {
+        leaveFolder(
+          input,
+          input.session.seen(),
+          "a second stop signal ended the run before its processes were known to have ended",
+        );
       }
-      const reason = heldBackBy({ isKept: input.isKept, left: 0, agent: input.check.agent }) ?? STOPPED;
-      return { left: [], conversation: { id, isRemoved: false, reason } };
+      let stopped = STOPPED;
+      if (input.session.conversation() === undefined) {
+        stopped = FORCED;
+      }
+      const reason = heldBackBy({ isKept: input.isKept, left: 0, agent: input.check.agent }) ?? stopped;
+      return { left: [], conversation: conversationOn(input, reason) };
     },
   };
 }

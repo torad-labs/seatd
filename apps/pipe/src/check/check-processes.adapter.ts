@@ -36,12 +36,26 @@ const KILL_SETTLE_MS = 1000;
 interface ProcessWatch {
   /** Every process seen under the translator so far. */
   seen(): readonly ProcessRow[];
+  /** Every process seen so far and every one under the translator now, the table read at once, without waiting. */
+  seenNow(): readonly ProcessRow[];
   /** Ends the translator, then everything seen under it, and answers what is still running after. */
   endAll(exited: Promise<unknown>): Promise<readonly ProcessRow[]>;
 }
 
+const PS_COMMAND: readonly string[] = ["ps", "-A", "-ww", "-o", "pid=,ppid=,args="];
+
+/** The table read at once, for an end that cannot wait; nothing when it could not be read. */
+function processTableSync(): readonly ProcessRow[] {
+  const listing = Bun.spawnSync([...PS_COMMAND], {
+    env: variablesOf(checkEnvOf(stripChildCredentials(Bun.env))),
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  return processRowsOf(listing.stdout.toString());
+}
+
 async function processTable(): Promise<readonly ProcessRow[]> {
-  const listing = Bun.spawn(["ps", "-A", "-ww", "-o", "pid=,ppid=,args="], {
+  const listing = Bun.spawn([...PS_COMMAND], {
     env: variablesOf(checkEnvOf(stripChildCredentials(Bun.env))),
     stdout: "pipe",
     stderr: "ignore",
@@ -105,6 +119,33 @@ function keyOf(row: ProcessRow): string {
   return `${String(row.pid)} ${row.args}`;
 }
 
+/** Ends the translator at `rootPid`, then everything of the run seen; answers what is still running after. */
+async function endEverything(
+  watch: {
+    readonly rootPid: number;
+    sweep(): Promise<readonly ProcessRow[]>;
+    seen(): readonly ProcessRow[];
+  },
+  exited: Promise<unknown>,
+): Promise<readonly ProcessRow[]> {
+  await watch.sweep();
+  signal(watch.rootPid, "SIGTERM");
+  const ended = await Promise.race([
+    exited.then(() => "exited"),
+    Bun.sleep(TERM_GRACE_MS).then(() => "late"),
+  ]);
+  if (ended === "late") {
+    signal(watch.rootPid, "SIGKILL");
+  }
+  const rows = await watch.sweep();
+  const ours = watch.seen();
+  for (const row of stillRunning(rows, ours)) {
+    signal(row.pid, "SIGKILL");
+  }
+  await Bun.sleep(KILL_SETTLE_MS);
+  return stillRunning(await processTable(), ours);
+}
+
 /**
  * Watches the processes under `rootPid`, and those carrying `mark` in their environment, until `endAll`. `agent` is
  * the real path of the agent's program.
@@ -116,15 +157,19 @@ function watchProcesses(
   const known = new Map<number, ProcessRow>();
   const runAgents = new Set<string>();
   const isAgent = (row: ProcessRow): boolean => isProgram(row, input.agent);
-  const sweep = async (): Promise<readonly ProcessRow[]> => {
-    const rows = await processTable();
+  const learn = (rows: readonly ProcessRow[]): void => {
     const marked = markedPids(input.mark);
-    for (const row of [...descendantsOf(rows, rootPid), ...rows.filter((one) => marked.has(one.pid))]) {
+    const own = rows.filter((one) => one.pid === rootPid || marked.has(one.pid));
+    for (const row of [...descendantsOf(rows, rootPid), ...own]) {
       known.set(row.pid, row);
     }
     for (const row of runAgentsOf(rows, { recorderWord: CHECK_RECORD_FLAG, isAgent })) {
       runAgents.add(keyOf(row));
     }
+  };
+  const sweep = async (): Promise<readonly ProcessRow[]> => {
+    const rows = await processTable();
+    learn(rows);
     return rows;
   };
   const isRuns = (row: ProcessRow): boolean => !isAgent(row) || runAgents.has(keyOf(row));
@@ -135,27 +180,17 @@ function watchProcesses(
         process.stderr.write(`seatd-pipe --check: reading the process table: ${String(error)}\n`),
     );
   }, SWEEP_MS);
-  const endAll = async (exited: Promise<unknown>): Promise<readonly ProcessRow[]> => {
+  const seen = (): readonly ProcessRow[] => [...known.values()].filter(isRuns);
+  const endAll = (exited: Promise<unknown>): Promise<readonly ProcessRow[]> => {
     clearInterval(timer);
-    await sweep();
-    signal(rootPid, "SIGTERM");
-    const ended = await Promise.race([
-      exited.then(() => "exited"),
-      Bun.sleep(TERM_GRACE_MS).then(() => "late"),
-    ]);
-    if (ended === "late") {
-      signal(rootPid, "SIGKILL");
-    }
-    const rows = await sweep();
-    const ours = [...known.values()].filter(isRuns);
-    for (const row of stillRunning(rows, ours)) {
-      signal(row.pid, "SIGKILL");
-    }
-    await Bun.sleep(KILL_SETTLE_MS);
-    return stillRunning(await processTable(), ours);
+    return endEverything({ rootPid, sweep, seen }, exited);
   };
-  return { seen: () => [...known.values()].filter(isRuns), endAll };
+  const seenNow = (): readonly ProcessRow[] => {
+    learn(processTableSync());
+    return seen();
+  };
+  return { seen, seenNow, endAll };
 }
 
 export type { ProcessWatch };
-export { watchProcesses };
+export { markedPids, processTable, watchProcesses };

@@ -71,6 +71,9 @@ function conversationClause(record: CheckRecord): string {
     return "";
   }
   const { name } = record.agent;
+  if (conversation.id === undefined) {
+    return `; a ${name} conversation it may have opened is not known by id and may still be in ${name}'s history: ${conversation.reason ?? "no reason recorded"}`;
+  }
   if (conversation.isRemoved) {
     return `; its ${name} conversation ${conversation.id} was deleted by ${name}'s own delete command`;
   }

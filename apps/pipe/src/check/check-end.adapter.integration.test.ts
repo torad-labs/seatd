@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   fileIdentitySync,
   makePrivateFolderSync,
+  readTextSync,
   removeFolderSync,
 } from "../adapters/host-files/check-files.adapter.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
@@ -14,8 +15,9 @@ import type { ProcessRow } from "./check-processes.policy.ts";
 /*
  * How a run that is not kept ends, with its session as the edge: a session whose close reports what outlived it, or
  * whose close fails. This protects that the run's folder is never removed while a process of the run may still use
- * it, an end forced by a second stop signal included, and that an end that fails part way still answers, with the
- * conversation not removed and why, so the run's record is written.
+ * it, an end forced by a second stop signal included, and that such a folder notes who the run was, so a later check
+ * can tell when it is gone; that an end that fails part way still answers, with the conversation not removed and why,
+ * so the run's record is written; and that an end forced before the agent named its conversation says one may remain.
  */
 
 const CONVERSATION = "conversation-1";
@@ -43,41 +45,79 @@ async function withRunFolder(body: (runFolder: string) => Promise<void>): Promis
   }
 }
 
+const MARK = "SEATD_AGENT_CHECK_RUN=run-1";
+
 function enderFor(
   runFolder: string,
   close: () => Promise<readonly ProcessRow[]>,
+  conversation: string | undefined,
 ): ReturnType<typeof enderOf> {
   return enderOf({
     check: shippedCheck(),
     env: checkEnvOf({}),
     isKept: false,
     folder: runFolder,
-    session: { close, conversation: (): string => CONVERSATION },
+    session: {
+      close,
+      conversation: (): string | undefined => conversation,
+      seen: (): readonly ProcessRow[] => [OUTLIVER],
+      mark: MARK,
+    },
     agent: NO_AGENT,
   });
 }
 
+/** The note a left folder holds, as a later check reads it. */
+function noteOf(runFolder: string): unknown {
+  return JSON.parse(readTextSync(`${runFolder}/seatd-check-left.json`) ?? "null");
+}
+
 test("a run's folder is left in place while a process of the run outlived its close", () =>
   withRunFolder(async (runFolder) => {
-    const ended = await enderFor(runFolder, () => Promise.resolve([OUTLIVER])).end();
+    const ended = await enderFor(runFolder, () => Promise.resolve([OUTLIVER]), CONVERSATION).end();
 
     expect(fileIdentitySync(runFolder)).toBeDefined();
+    expect(noteOf(runFolder)).toEqual({ pid: process.pid, mark: MARK, rows: [OUTLIVER] });
     expect(ended.conversation).toMatchObject({ id: CONVERSATION, isRemoved: false });
     expect(ended.conversation?.reason).toStartWith("1 process(es) of the run outlived it");
   }));
 
 test("an end forced by a second stop signal leaves the run's folder in place", () =>
   withRunFolder((runFolder) => {
-    const ended = enderFor(runFolder, () => Promise.withResolvers<readonly ProcessRow[]>().promise).force();
+    const ended = enderFor(
+      runFolder,
+      () => Promise.withResolvers<readonly ProcessRow[]>().promise,
+      CONVERSATION,
+    ).force();
 
     expect(fileIdentitySync(runFolder)).toBeDefined();
+    expect(noteOf(runFolder)).toEqual({ pid: process.pid, mark: MARK, rows: [OUTLIVER] });
     expect(ended.conversation).toMatchObject({ id: CONVERSATION, isRemoved: false });
+    return Promise.resolve();
+  }));
+
+test("an end forced before the agent named its conversation records that one may remain, not removed", () =>
+  withRunFolder((runFolder) => {
+    const never = (): Promise<readonly ProcessRow[]> =>
+      Promise.withResolvers<readonly ProcessRow[]>().promise;
+    const ended = enderFor(runFolder, never, undefined).force();
+
+    expect(ended.conversation).toEqual({
+      id: undefined,
+      isRemoved: false,
+      reason:
+        "the run ended before the agent named the conversation it may have opened, so it was not deleted: a second stop signal ended the run",
+    });
     return Promise.resolve();
   }));
 
 test("an end that fails part way answers with the conversation not removed and why, never throws", () =>
   withRunFolder(async (runFolder) => {
-    const ended = await enderFor(runFolder, () => Promise.reject(new Error("ps could not run"))).end();
+    const ended = await enderFor(
+      runFolder,
+      () => Promise.reject(new Error("ps could not run")),
+      CONVERSATION,
+    ).end();
 
     expect(ended.conversation).toEqual({
       id: CONVERSATION,

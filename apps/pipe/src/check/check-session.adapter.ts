@@ -55,6 +55,10 @@ interface RunningSession extends CheckSession {
   agentVersion(): string | undefined;
   /** Ends everything the run started; answers what is still running after. */
   close(): Promise<readonly ProcessRow[]>;
+  /** Every process of the run seen so far and under the translator now, the translator among them, read at once. */
+  seen(): readonly ProcessRow[];
+  /** The mark every process of the run carries in its environment, as `NAME=value`. */
+  readonly mark: string;
 }
 
 interface Timeline {
@@ -221,8 +225,9 @@ function startSession(start: SessionStart): RunningSession {
   const timer = setInterval(() => {
     agent.poll().then(() => undefined, report);
   }, POLL_MS);
+  const mark = `${CHECK_RUN_VARIABLE}=${runMark}`;
   const processes = watchProcesses(child.pid, {
-    mark: `${CHECK_RUN_VARIABLE}=${runMark}`,
+    mark,
     agent: realPathSync(start.realAgent) ?? start.realAgent,
   });
   const close = async (): Promise<readonly ProcessRow[]> => {
@@ -247,6 +252,8 @@ function startSession(start: SessionStart): RunningSession {
     conversation: timeline.conversation,
     agentVersion: timeline.agentVersion,
     close,
+    seen: processes.seenNow,
+    mark,
   };
 }
 
