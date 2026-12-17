@@ -197,3 +197,41 @@ test("a message given while the agent chose no step, read only after the turn en
   expect(answer.verdict).toBe("failed");
   expect(answer.measures[1]?.note).toBe("the turn ended 2.0 s before it read the message");
 });
+
+/** The reviewer's sequence: a wait ends at 47.0 s, the reply at 50.0 s, the result 10 ms on, the read 0.3 s on. */
+const TURN_END = {
+  stepStart: 2000,
+  laterSent: 12_000,
+  given: 12_010,
+  stepEnd: 47_000,
+  reply: 50_000,
+  end: 90_000,
+};
+const SHOWN = { resultMs: 10, readMs: 300, pongAfterTurn: 52_000, pongInTurn: 49_000 };
+
+/** A wait that ends, then the reply and the turn's result, with the later message read 0.3 s after the reply. */
+function readAtTurnEnd(pong: number): readonly Observation[] {
+  const at = TURN_END;
+  return [
+    sent(0, FIRST),
+    stepStarted(at.stepStart),
+    sent(at.laterSent, LATER),
+    given(at.given, LATER),
+    stepEnded(at.stepEnd),
+    replied(at.reply, "DONE"),
+    seen(at.reply + SHOWN.resultMs, "desktopOut", { type: "result" }),
+    read(at.reply + SHOWN.readMs, LATER),
+    replied(pong, "PONG"),
+  ].toSorted((one, other) => one.at - other.at);
+}
+
+test("a message read only as the turn ended, and answered after it, fails however close the read was", () => {
+  const answer = answerOf(readAtTurnEnd(SHOWN.pongAfterTurn), TURN_END.end);
+
+  expect(answer.verdict).toBe("failed");
+  expect(answer.measures[1]?.note).toBe("the agent replied DONE 0.3 s before it read the message");
+});
+
+test("a message the transcript shows read just after the reply passes when its answer was shown within the turn", () => {
+  expect(answerOf(readAtTurnEnd(SHOWN.pongInTurn), TURN_END.end).verdict).toBe("passed");
+});

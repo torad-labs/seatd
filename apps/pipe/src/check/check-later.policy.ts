@@ -4,7 +4,7 @@ import type { Measure } from "./check-result.types.ts";
 import { stepAt, stepsOf } from "./check-steps.policy.ts";
 import type { SentMessage } from "./check-timeline.types.ts";
 import { seconds } from "./check-waiting.policy.ts";
-import { wentOnAt } from "./check-went-on.policy.ts";
+import { wentOnWithout } from "./check-went-on.policy.ts";
 
 /*
  * The later message: was it given to the agent, and read. seatd's part is giving it, measured from Desktop sending
@@ -83,18 +83,17 @@ function readTime(
 
 /**
  * The read of a message given at `given`: within its bound of where it is measured, and before the agent went on
- * without it. A read that came only after the agent's next step, its reply or the turn's end fails, saying which.
- * A read seen within `times.sameMomentMs` of that is the same moment: the agent writes its transcript in batches.
+ * without it (`check-went-on.policy.ts`). A read that came only after the agent's next step, its reply or the turn's
+ * end fails, saying which.
  */
 function readAfterStep(
   judging: Judging,
-  input: { readonly given: number; readonly read: number | undefined },
+  input: { readonly given: number; readonly read: number | undefined; readonly later: SentMessage },
 ): Measure {
   const measure = readTime(judging, input);
   const step = stepAt(stepsOf(judging.timeline), input.given);
-  const wentOn = wentOnAt(judging, { step, given: input.given });
-  const sameMoment = judging.check.times.sameMomentMs;
-  if (wentOn === undefined || (input.read !== undefined && input.read <= wentOn.at + sameMoment)) {
+  const wentOn = wentOnWithout(judging, { ...input, step });
+  if (wentOn === undefined) {
     return measure;
   }
   let note = `${wentOn.what} and the message was never read`;
@@ -120,7 +119,7 @@ function midTurnLater(judging: Judging, later: SentMessage | undefined): readonl
   }
   return [
     given,
-    readAfterStep(judging, { given: givenAtMs, read }),
+    readAfterStep(judging, { given: givenAtMs, read, later }),
     information(judging, { name: READ, start: sent, end: read }),
   ];
 }
