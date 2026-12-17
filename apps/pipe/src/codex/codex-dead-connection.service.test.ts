@@ -9,7 +9,8 @@ import { notifyFrom, openCodexWorld, resultsOf, userLine } from "./_codex-events
  * its lines are still being read (a compaction it reported holds the reader on a rollout read); the session opens a
  * second Codex for the next message; then the reader goes on with the first Codex's lines. Desktop must be shown none
  * of them: no text drawn into the new turn, and no approval card whose answer would go to the new Codex under the old
- * Codex's request id. Codex's app-servers are the fakes at the edge.
+ * Codex's request id. A request Codex sends while it is still being started, before its thread is open, is refused
+ * as just that, never as coming from a Codex the session let go. Codex's app-servers are the fakes at the edge.
  */
 
 const GHOST_APPROVAL_ID = 77;
@@ -92,4 +93,29 @@ test("nothing a lost Codex sent reaches the Codex that replaced it, nor Desktop"
   await waitUntil(() => resultsOf(world).length === 2, "the new turn's result");
   world.stdin.end();
   await world.running;
+});
+
+test("a request Codex sends while it is still starting is refused as one from a starting Codex", async () => {
+  const startupRequestId = 5;
+  const starting = createFakeAgy(async (method, _params, self): Promise<AcpAnswer> => {
+    if (method === "thread/start") {
+      self.emit({
+        jsonrpc: "2.0",
+        id: startupRequestId,
+        method: "mcpServer/elicitation/request",
+        params: { threadId: "thread-a", serverName: "docs", message: "Sign in to docs" },
+      });
+      await waitUntil(() => self.replies.length > 0, "the startup request answered");
+      return { kind: "result", result: { thread: { id: "thread-a" } } };
+    }
+    return { kind: "result", result: {} };
+  });
+  const world = await openCodexWorld([starting]);
+  world.stdin.end();
+  await world.running;
+
+  const [reply] = starting.replies;
+  expect(reply?.id).toBe(startupRequestId);
+  expect(JSON.stringify(reply)).toContain("still starting");
+  expect(JSON.stringify(reply)).not.toContain("no longer the session's");
 });

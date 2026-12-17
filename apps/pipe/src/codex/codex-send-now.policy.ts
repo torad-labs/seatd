@@ -27,9 +27,12 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
  * - `unknown`: this session does not hold it: Codex has had it, Desktop withdrew it, or it was never sent here.
  * Decisions, and Desktop's answer to each:
  * - `next`: it becomes the next message Codex is given, and nothing runs to be stopped: `applied`;
- * - `next-stop-running`: it becomes next, and the running turn is stopped for it (`turn/interrupt`): `applied`;
- * - `next-stop-when-started`: it becomes next, and the message being given to Codex is stopped as soon as its own turn
- *   starts, never its silent handoff, so that message ends cancelled and stays in Codex's thread: `applied`;
+ * - `next-stop-running`: it becomes next, and the running turn is stopped for it (`turn/interrupt`), at once once Codex
+ *   has named the turn, else as soon as it does: `applied`;
+ * - `next-stop-when-started`: it becomes next, and the message being given to Codex is stopped as soon as Codex names
+ *   its own turn, never its silent handoff, so that message ends cancelled and stays in Codex's thread: `applied`.
+ *   Until the stop is sent it stays owed by the message sent now, and withdrawing that message takes it back
+ *   (`codex-stop.policy.ts`);
  * - `too-late`: nothing changes, the message keeps its place and nothing is stopped: `too_late`. A message that cannot
  *   be the next one Codex is given is not moved part of the way either, so what Desktop is told is what happened.
  * Desktop takes `applied` as done and `too_late` as final; any other answer makes it withdraw and send the message

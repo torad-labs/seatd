@@ -1,7 +1,7 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import type { TurnOutcome } from "./codex.types.ts";
+import type { TurnOutcome } from "./codex-running-turn.policy.ts";
 
 /*
  * What Desktop is told when a Codex turn ends, for each status Codex can give a turn. The statuses are codex-cli
@@ -20,7 +20,13 @@ interface TurnEnd {
   readonly error: string | undefined;
 }
 
-type EndOf = (reason: string | undefined) => TurnEnd;
+/** Why the turn ended badly: the error Codex gave the turn, and the reason its `error` notice gave before it ended. */
+interface Reasons {
+  readonly own: string | undefined;
+  readonly noticed: string | undefined;
+}
+
+type EndOf = (reasons: Reasons) => TurnEnd;
 
 function withReason(what: string, reason: string | undefined): string {
   if (reason === undefined) {
@@ -31,35 +37,36 @@ function withReason(what: string, reason: string | undefined): string {
 
 const END_OF = readerOf<CodexTurnStatus, EndOf>(
   namingEvery<CodexTurnStatus, EndOf>()([
-    // A completed turn carries no error in the protocol; one that does is shown with it, as an error.
+    // A completed turn carries no error in the protocol; one that does, or that Codex's notice said failed, is an error.
     [
       "completed",
-      (reason: string | undefined): TurnEnd => ({
-        isSuccess: reason === undefined,
-        stopReason: "end_turn",
-        error: reason,
-      }),
+      ({ own, noticed }: Reasons): TurnEnd => {
+        const error = own ?? noticed;
+        return { isSuccess: error === undefined, stopReason: "end_turn", error };
+      },
     ],
-    // Stopped: a result with stop reason `cancelled`, an error only when Codex said why.
+    // Stopped: a result with stop reason `cancelled`, an error only when Codex gave the stopped turn one. A reason
+    // Codex's `error` notice gave before the stop is not why the turn ended, so a turn the person stops after one
+    // still ends only cancelled.
     [
       "interrupted",
-      (reason: string | undefined): TurnEnd => ({ isSuccess: false, stopReason: "cancelled", error: reason }),
+      ({ own }: Reasons): TurnEnd => ({ isSuccess: false, stopReason: "cancelled", error: own }),
     ],
     [
       "failed",
-      (reason: string | undefined): TurnEnd => ({
+      ({ own, noticed }: Reasons): TurnEnd => ({
         isSuccess: false,
         stopReason: "end_turn",
-        error: reason ?? "codex ended the turn as failed and gave no reason",
+        error: own ?? noticed ?? "codex ended the turn as failed and gave no reason",
       }),
     ],
     // A turn Codex ends while calling it still in progress contradicts itself; it did not finish.
     [
       "inProgress",
-      (reason: string | undefined): TurnEnd => ({
+      ({ own, noticed }: Reasons): TurnEnd => ({
         isSuccess: false,
         stopReason: "end_turn",
-        error: withReason("codex ended the turn while reporting it still in progress", reason),
+        error: withReason("codex ended the turn while reporting it still in progress", own ?? noticed),
       }),
     ],
   ]),
@@ -90,14 +97,14 @@ function turnOutcomeOf(params: JsonRecord): {
 function turnEndOf(outcome: TurnOutcome): TurnEnd {
   const { status } = outcome;
   if (status !== undefined && isCodexTurnStatus(status)) {
-    return END_OF(status)(outcome.error);
+    return END_OF(status)({ own: outcome.error, noticed: outcome.noticed });
   }
   return {
     isSuccess: false,
     stopReason: "end_turn",
     error: withReason(
       `codex ended the turn with a status this session does not know (${status ?? "none"})`,
-      outcome.error,
+      outcome.error ?? outcome.noticed,
     ),
   };
 }

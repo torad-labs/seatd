@@ -7,29 +7,35 @@ import type { SendNowPhase } from "./codex-send-now.policy.ts";
  * (`codex-send-now.policy.ts`). Every phase has a row in each table (`namingEvery`).
  *
  * Stop:
- * - `stop-running`: a person's turn runs on Codex, and it is stopped (`turn/interrupt`); it ends cancelled.
- * - `stop-when-started`: a person's message is being prepared (Codex starting, its silent handoff, the moment before its
- *   turn), and no turn of its own exists to stop. It is stopped as soon as its own turn starts, never its handoff, which
- *   would end it as an error and leave the conversation unhanded; it ends cancelled.
+ * - `stop-running`: a person's turn runs on Codex, and it is stopped (`turn/interrupt`, sent as soon as Codex names the
+ *   turn); it ends cancelled.
+ * - `end-before-turn`: a person's message is being prepared (Codex starting, its silent handoff, the moment before its
+ *   turn), and no turn of its own exists to stop. It ends cancelled at once, in the same pass, and its own turn is never
+ *   started (`turn/start` is never sent for it), so Codex never begins on a message the person stopped. The handoff is
+ *   the session's own bookkeeping and runs to its end: stopping it would leave the conversation unhanded and owed
+ *   again, and a handoff Codex began and was stopped would be in Codex's thread twice once handed again. The stopped
+ *   message is given to Codex at the start of the next message's turn, marked stopped as Claude Code marks one
+ *   (`codex-turn.service.ts`), so Codex's conversation holds what Desktop shows.
  * - `nothing-running`: no person's turn is running or being prepared (before `initialize`, while the ended turn is
- *   recorded, while a request is served, or idle). Stop is answered and changes nothing; waiting messages stay.
+ *   recorded, after the message being prepared was stopped, while a request is served, or idle). Stop is answered and
+ *   changes nothing; waiting messages stay.
  *
  * A withdrawal:
- * - `drop-owed-stop`: the message being prepared owes a stop for the withdrawn message; it no longer does, unless a
- *   Stop or another Send now still asks for it.
- * - `nothing-owed`: no stop is owed in this phase. A Send now while a turn runs stopped it at once, and a stopped turn
- *   cannot be resumed, so withdrawing the message then changes only the queue.
+ * - `drop-owed-stop`: the message being given to Codex owes a stop for the withdrawn message, because Codex has not
+ *   named its turn yet (it is prepared, or its `turn/start` is not answered); it no longer does, unless a Stop or
+ *   another Send now still asks for it. Once Codex names the turn, the owed stop is sent, and taking it back is too late.
+ * - `nothing-owed`: no stop is owed in this phase, so withdrawing the message changes only the queue.
  */
 
-type StopDecision = "stop-running" | "stop-when-started" | "nothing-running";
+type StopDecision = "stop-running" | "end-before-turn" | "nothing-running";
 type WithdrawDecision = "drop-owed-stop" | "nothing-owed";
 
 const STOPS = readerOf<SendNowPhase, StopDecision>(
   namingEvery<SendNowPhase, StopDecision>()([
     ["not-initialized", "nothing-running"],
-    ["codex-starting", "stop-when-started"],
-    ["handoff-running", "stop-when-started"],
-    ["before-turn", "stop-when-started"],
+    ["codex-starting", "end-before-turn"],
+    ["handoff-running", "end-before-turn"],
+    ["before-turn", "end-before-turn"],
     ["user-turn-running", "stop-running"],
     ["after-turn", "nothing-running"],
     ["idle-with-queue", "nothing-running"],
@@ -43,7 +49,7 @@ const WITHDRAWS = readerOf<SendNowPhase, WithdrawDecision>(
     ["codex-starting", "drop-owed-stop"],
     ["handoff-running", "drop-owed-stop"],
     ["before-turn", "drop-owed-stop"],
-    ["user-turn-running", "nothing-owed"],
+    ["user-turn-running", "drop-owed-stop"],
     ["after-turn", "nothing-owed"],
     ["idle-with-queue", "nothing-owed"],
     ["idle-empty", "nothing-owed"],

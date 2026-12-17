@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createFakeAgy, type FakeAgy } from "../acp/_acp-fake.ts";
+import { controlLine, createFakeAgy, type FakeAgy } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "../acp/acp.types.ts";
 import { stringField } from "../acp/acp-json.policy.ts";
@@ -131,4 +131,27 @@ test("a completion for this turn that comes before Codex answers turn/start ends
   await world.running;
 
   expect(resultsOf(world)[0]?.is_error).toBe(false);
+});
+
+test("a turn the person stops after Codex's error notice ends cancelled, not as an error", async () => {
+  const server = fakeCodex(() => turnAnswer("turn-1"));
+  const world = await openCodexWorld([server]);
+  world.stdin.push(userLine("u-1", "Run the migration"));
+  await waitUntil(() => server.calls.some((call) => call.method === "turn/start"), "the turn started");
+  notifyFrom(server, "error", {
+    threadId: THREAD,
+    turnId: "turn-1",
+    willRetry: false,
+    error: { message: "the model is overloaded" },
+  });
+  world.stdin.push(controlLine("stop", { subtype: "interrupt" }));
+  await waitUntil(() => server.calls.some((call) => call.method === "turn/interrupt"), "the turn stopped");
+  completion(server, { id: "turn-1", status: "interrupted", error: null });
+  await waitUntil(() => resultsOf(world).length === 1, "the turn's result");
+  world.stdin.end();
+  await world.running;
+
+  const [result] = resultsOf(world);
+  expect(result?.stop_reason).toBe("cancelled");
+  expect(result?.is_error).toBe(false);
 });

@@ -1,4 +1,6 @@
+import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
+import { resultFrame } from "../acp/acp-frames.policy.ts";
 import type { CodexState } from "./codex.types.ts";
 import { codexPhaseOf } from "./codex-send-now.service.ts";
 import { interruptCodexTurn } from "./codex-session-controls.service.ts";
@@ -14,17 +16,34 @@ import {
  * session is in.
  */
 
+/** The message being prepared ends cancelled now, and its own turn is never started. */
+function endBeforeTurn(state: CodexState): void {
+  const { inFlight } = state;
+  if (inFlight === undefined) {
+    return;
+  }
+  inFlight.stage = "stopped";
+  state.deps.writeLine(
+    resultFrame(
+      // The session the seat last ran, once one opened; until then the one it was started as.
+      { sessionId: state.resumeSessionId ?? state.earlySessionId, uuid: () => state.deps.uuid() },
+      {
+        userMessageUuid: inFlight.uuid,
+        stopReason: "cancelled",
+        error: undefined,
+        durationMs: 0,
+        usage: EMPTY_USAGE,
+        model: state.currentModel,
+        window: state.contextWindow,
+      },
+    ),
+  );
+}
+
 const STOP_EFFECTS = readerOf<StopDecision, (state: CodexState) => void>(
   namingEvery<StopDecision, (state: CodexState) => void>()([
     ["stop-running", interruptCodexTurn],
-    [
-      "stop-when-started",
-      (state: CodexState): void => {
-        if (state.inFlight !== undefined) {
-          state.inFlight.isStopAsked = true;
-        }
-      },
-    ],
+    ["end-before-turn", endBeforeTurn],
     ["nothing-running", (): void => undefined],
   ]),
 );

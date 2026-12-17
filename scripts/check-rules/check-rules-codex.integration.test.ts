@@ -95,6 +95,11 @@ const EVENT_CASES: readonly SourceLine[] = [
   { code: 'const KNOWN = new Set(["thread/started", "turn/started"]);', reports: 2 },
   { code: "const method = `item/agentMessage/delta`;", reports: 1 },
   { code: 'const KINDS = new Map([["webSearch", search]]);', reports: 1 },
+  { code: 'const word = "completed";' },
+  { code: 'if (method.startsWith("item/")) { step(); }', reports: 1 },
+  { code: 'if (method.endsWith("/requestApproval")) { ask(); }', reports: 1 },
+  { code: 'if (method.includes("mcpServer/elicitation")) { ask(); }', reports: 1 },
+  { code: "const prefix = `thread/realtime/`;", reports: 1 },
 ];
 
 const STATUS_CASES: readonly SourceLine[] = [
@@ -121,6 +126,9 @@ const TURN_END_CASES: readonly SourceLine[] = [
   { code: "live.state.activeTurnDone.resolve();", reports: 1 },
   { code: "state.activeTurnId = turnId;", reports: 1 },
   { code: "state.activeTurnId = response.turn.id;", reports: 1 },
+  { code: "state.activeTurnId ??= turnId;", reports: 1 },
+  { code: "state.activeTurnId ||= turnId;", reports: 1 },
+  { code: "state.activeTurnDone ??= done;", reports: 1 },
 ];
 
 const CONNECTION_CASES: readonly SourceLine[] = [
@@ -183,11 +191,15 @@ test("codex-turn-ends-in-one-place lets only the completion service name and end
   expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));
 });
 
-test("codex-lines-carry-their-connection lets three functions read the current Codex", async () => {
+test("codex-lines-carry-their-connection lets three functions read the current Codex where lines are taken in", async () => {
   const scope: RuleScope = {
     ruleId: "codex-lines-carry-their-connection",
     cases: CONNECTION_CASES,
-    covered: [`${CODEX}/codex-incoming.service.ts`, `${CODEX}/codex-events.service.ts`],
+    covered: [
+      `${CODEX}/codex-live-line.service.ts`,
+      `${CODEX}/codex-incoming.service.ts`,
+      `${CODEX}/codex-events.service.ts`,
+    ],
     left: [...OUTSIDE_CODEX_FILES, `${CODEX}/codex-session.service.ts`],
   };
   expect(await linesReportedIn(scope)).toEqual(linesExpectedIn(scope));

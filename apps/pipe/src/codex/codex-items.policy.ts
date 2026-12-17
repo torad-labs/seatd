@@ -38,11 +38,15 @@ const ITEM_STATUSES = ["inProgress", "completed", "failed", "declined", "interru
 type CodexItemStatus = (typeof ITEM_STATUSES)[number];
 
 /**
- * How a step is shown: as a card built from it (its completion then ends the card); as text Codex streams in deltas
+ * How a step is shown: as a card built from it (its completion then ends the card with its result); as text Codex streams in deltas
  * (`agentMessage`, `reasoning`), so the step itself adds nothing; as the compaction it reports; or not at all, with why.
  */
 type ItemShown =
-  | { readonly kind: "card"; cardOf(id: string, entry: JsonRecord): JsonRecord }
+  | {
+      readonly kind: "card";
+      cardOf(id: string, entry: JsonRecord): JsonRecord;
+      resultOf(entry: JsonRecord): ItemResult;
+    }
   | { readonly kind: "streamed" }
   | { readonly kind: "compaction" }
   | { readonly kind: "not-shown"; readonly why: string };
@@ -122,7 +126,41 @@ function plainCardOf(type: string): (id: string, entry: JsonRecord) => JsonRecor
   });
 }
 
-const card = (cardOf: (id: string, entry: JsonRecord) => JsonRecord): ItemShown => ({ kind: "card", cardOf });
+/**
+ * A generated image, by where Codex saved it. The step also carries the image itself, about a megabyte of base64
+ * (`result`), which is never put in a card or its result: the saved file is the image.
+ */
+function imageGenerationCardOf(id: string, entry: JsonRecord): JsonRecord {
+  const prompt = stringField(entry, "revisedPrompt");
+  return {
+    ...toolCall(id, { name: "codex_imageGeneration", title: prompt ?? "imageGeneration", kind: "other" }),
+    rawInput: wireObject([
+      ["Prompt", prompt],
+      ["SavedPath", stringField(entry, "savedPath")],
+    ]),
+  };
+}
+
+function imageGenerationResultOf(entry: JsonRecord): ItemResult {
+  const end = itemEndOf(entry);
+  const failure = recordField(entry, "failure");
+  if (failure !== undefined) {
+    return {
+      text: `codex could not generate the image (${stringField(failure, "type") ?? "failure"})`,
+      isError: true,
+    };
+  }
+  const savedPath = stringField(entry, "savedPath");
+  if (end.isError) {
+    return { text: end.reason ?? savedPath ?? "", isError: true };
+  }
+  return { text: savedPath ?? "codex generated the image and did not say where it saved it", isError: false };
+}
+
+const card = (
+  cardOf: (id: string, entry: JsonRecord) => JsonRecord,
+  resultOf: (entry: JsonRecord) => ItemResult = codexItemResultOf,
+): ItemShown => ({ kind: "card", cardOf, resultOf });
 const notShown = (why: string): ItemShown => ({ kind: "not-shown", why });
 
 const SHOWN = readerOf<CodexItemType, ItemShown>(
@@ -135,7 +173,7 @@ const SHOWN = readerOf<CodexItemType, ItemShown>(
     ["subAgentActivity", card(subagentCardOf)],
     ["dynamicToolCall", card(plainCardOf("dynamicToolCall"))],
     ["imageView", card(plainCardOf("imageView"))],
-    ["imageGeneration", card(plainCardOf("imageGeneration"))],
+    ["imageGeneration", card(imageGenerationCardOf, imageGenerationResultOf)],
     ["sleep", card(plainCardOf("sleep"))],
     ["agentMessage", { kind: "streamed" }],
     ["reasoning", { kind: "streamed" }],
@@ -162,6 +200,12 @@ function itemShownOf(entry: JsonRecord): ItemShown {
     return SHOWN(type);
   }
   return card(plainCardOf(type));
+}
+
+/** What a finished step's card shows as its result, and whether the step failed. */
+interface ItemResult {
+  readonly text: string;
+  readonly isError: boolean;
 }
 
 /** Whether a finished step with this status failed; the `reason` is why, when it did. */
@@ -211,7 +255,7 @@ function stringifyField(value: unknown): string {
 }
 
 /** What a finished step shows as its result, and whether it failed. */
-function codexItemResultOf(entry: JsonRecord): { readonly text: string; readonly isError: boolean } {
+function codexItemResultOf(entry: JsonRecord): ItemResult {
   const end = itemEndOf(entry);
   const output = stringField(entry, "aggregatedOutput");
   if (output !== undefined) {
@@ -237,4 +281,4 @@ function codexItemResultOf(entry: JsonRecord): { readonly text: string; readonly
 }
 
 export type { ItemShown };
-export { codexItemResultOf, itemShownOf };
+export { itemShownOf };

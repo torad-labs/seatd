@@ -10,7 +10,7 @@ import {
   type SendNowPosition,
   sendNowDecisionOf,
 } from "./codex-send-now.policy.ts";
-import { interruptCodexTurn } from "./codex-session-controls.service.ts";
+import { sendOwedStop } from "./codex-session-controls.service.ts";
 
 /*
  * Desktop's Send now on a message it already handed to a Codex session (`update_queued_message` with `message_uuid`
@@ -30,7 +30,8 @@ function codexPhaseOf(state: CodexState): SendNowPhase {
   if (inFlight?.stage === "turn") {
     return "user-turn-running";
   }
-  if (inFlight?.stage === "after-turn") {
+  // A message stopped while it was prepared has had its answer: what is left (its handoff) is the session's own.
+  if (inFlight?.stage === "after-turn" || inFlight?.stage === "stopped") {
     return "after-turn";
   }
   if (inFlight !== undefined && state.isTurnRunning) {
@@ -101,7 +102,8 @@ const CARRY_OUT = readerOf<SendNowDecision, (state: CodexState, uuid: string) =>
       "next-stop-running",
       (state: CodexState, uuid: string): string => {
         moveAheadOfMessages(state, uuid);
-        interruptCodexTurn(state);
+        state.inFlight?.sentNowAhead.add(uuid);
+        sendOwedStop(state);
         return APPLIED;
       },
     ],

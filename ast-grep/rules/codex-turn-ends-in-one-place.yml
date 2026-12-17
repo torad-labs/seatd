@@ -7,8 +7,12 @@ note: >-
   resolve the running turn and the turn's id was known only after `turn/start` was answered. Naming the running turn
   (`activeTurnId`) and ending it (`activeTurnDone.resolve`) now happen in codex-turn-completion.service.ts alone,
   which ends a turn only on the completion that names it, decides the window before `turn/start` is answered, and
-  ends nothing on a completion that names no turn. Clearing them (`= undefined`) when a turn's own code finishes is
-  not ending a turn and is allowed anywhere. Tests and test helpers are not held to it.
+  ends nothing on a completion that names no turn. The types hold it first: the running turn's end is behind a key
+  only codex-running-turn.policy.ts has, and an id is the running turn's (`NamedTurnId`) only once named there, and
+  dependency-cruiser lets only the completion service import more than that module's types. This rule names the
+  writes the types would turn away, so the reason is said where they are written: resolving the running turn, and
+  giving it an id by `=`, `??=`, `||=` or `&&=`. Clearing them (`= undefined`) when a turn's own code finishes is not
+  ending a turn and is allowed anywhere. Tests and test helpers are not held to it.
 files: ["apps/pipe/src/codex/**/*.ts"]
 ignores:
   - "apps/pipe/src/codex/**/*.test.ts"
@@ -21,3 +25,5 @@ rule:
     - all:
         - pattern: $STATE.activeTurnId = $VALUE
         - not: { pattern: $STATE.activeTurnId = undefined }
+    - kind: augmented_assignment_expression
+      has: { field: left, regex: "activeTurn(Id|Done)$" }

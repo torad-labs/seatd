@@ -20,6 +20,7 @@ import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
 import type { CodexSandboxMode } from "./codex-permission.policy.ts";
 import type { CodexQueuedRequest } from "./codex-request-decisions.policy.ts";
+import type { NamedTurnId, RunningTurn, TurnOutcome } from "./codex-running-turn.policy.ts";
 
 /*
  * Edge ports, session dependencies, and shared runtime state shapes for `seatd-pipe --codex`.
@@ -63,11 +64,6 @@ interface PendingMcp {
   readonly timer: ReturnType<typeof setTimeout> | undefined;
 }
 
-interface TurnOutcome {
-  readonly status: string | undefined;
-  readonly error: string | undefined;
-}
-
 /** What Codex said of turns the session has not named yet: completions by turn id, and error notices' reasons. */
 interface TurnReports {
   readonly early: Map<string, TurnOutcome>;
@@ -105,15 +101,15 @@ type QueuedCodexAction =
 /**
  * The person's message the queue is giving to Codex, from when it is taken off the queue until it is done with:
  * `preparing` while Codex is started for it and its silent handoff runs, `turn` from when its own turn starts until
- * that turn ends, `after-turn` while the ended turn is recorded. While it is prepared, a Stop or a Send now cannot stop
- * a turn that has not started, so they are owed: its own turn is stopped as soon as it starts if the person pressed
- * Stop (`isStopAsked`) or sent a waiting message now (`sentNowAhead`) that they have not withdrawn since.
+ * that turn ends, `after-turn` while the ended turn is recorded, and `stopped` once the person stopped it while it was
+ * prepared: it was answered cancelled then, and its own turn never starts. A Send now cannot stop a turn Codex has not
+ * named yet, so a waiting message sent now owes a stop (`sentNowAhead`) until Codex names the message's own turn and
+ * the stop is sent; withdrawing the waiting message before that takes back what it owed.
  */
 interface CodexInFlight {
   readonly uuid: string;
-  stage: "preparing" | "turn" | "after-turn";
+  stage: "preparing" | "stopped" | "turn" | "after-turn";
   readonly sentNowAhead: Set<string>;
-  isStopAsked: boolean;
 }
 
 interface CodexState {
@@ -144,10 +140,15 @@ interface CodexState {
   permissionMode: string;
   pendingHandoff: string | undefined;
   pendingGuidance: string | undefined;
+  /**
+   * Each message the person stopped before Codex was given it, in order. Desktop shows them as sent and stopped, so
+   * Codex is given them, each marked as Claude Code marks a stopped message, at the start of the next message's turn.
+   */
+  readonly stoppedUnsent: JsonRecord[];
   gatewayModelsNote: string | undefined;
-  activeTurnId: string | undefined;
+  activeTurnId: NamedTurnId | undefined;
   isInterruptAsked: boolean;
-  activeTurnDone: PromiseWithResolvers<TurnOutcome> | undefined;
+  activeTurnDone: RunningTurn | undefined;
   turnReports?: TurnReports | undefined;
   lastUsage: TurnUsage;
   /** What the thread held before Codex last reported it shrank, until that compaction is written. */
@@ -159,13 +160,20 @@ interface CodexState {
   isClosed: boolean;
 }
 
+/**
+ * What a handler of one of Codex's lines is given of the session: all of it but the session's current Codex. A line
+ * reaches only the Codex it came from (`LiveLine`, `codex-incoming.service.ts`), and a handler has no way to the
+ * current one, so it cannot act on a Codex the line did not come from.
+ */
+type CodexLineState = Omit<CodexState, "live">;
+
 export type {
   CodexAsked,
+  CodexLineState,
   CodexSessionDeps,
   CodexStartOptions,
   CodexState,
   LiveCodex,
   PendingMcp,
   QueuedCodexAction,
-  TurnOutcome,
 };
