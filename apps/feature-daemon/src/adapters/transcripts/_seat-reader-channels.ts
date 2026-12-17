@@ -30,6 +30,7 @@ function memoryReaders(serve: (channel: ReaderChannel) => void): MemoryReaders {
     const answers: ReaderAnswer[] = [];
     started.push({ answers });
     let received: (request: ReaderRequest) => void = (): void => undefined;
+    let closed: () => void = (): void => undefined;
     let end: () => void = (): void => undefined;
     const exited = new Promise<void>((resolve) => {
       end = resolve;
@@ -38,7 +39,9 @@ function memoryReaders(serve: (channel: ReaderChannel) => void): MemoryReaders {
       onRequest: (handler: (request: ReaderRequest) => void): void => {
         received = handler;
       },
-      onClose: (): void => undefined,
+      onClose: (handler: () => void): void => {
+        closed = handler;
+      },
       send: (answer: ReaderAnswer): void => {
         answers.push(answer);
         onTheWay.push(() => handlers.onAnswer(answer));
@@ -48,7 +51,9 @@ function memoryReaders(serve: (channel: ReaderChannel) => void): MemoryReaders {
       send: (request: ReaderRequest): void => {
         onTheWay.push(() => received(request));
       },
+      // The daemon ends its side of the channel; the reader is told as a child is when its parent's end closes.
       kill: (): void => {
+        onTheWay.push(() => closed());
         end();
       },
       exitCode: null,

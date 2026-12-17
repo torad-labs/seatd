@@ -52,6 +52,7 @@ function observerTaking(options: {
 test("the reader tells each order's own time, and the daemon pauses the seat whose read was slow and no other", async () => {
   const clock = createManualClock(CLOCK_START_MS);
   const logger = createMemoryLogger();
+  let closes = 0;
   const readers = memoryReaders((channel: ReaderChannel): void => {
     serveSeatReader({
       observerOf: () =>
@@ -62,7 +63,9 @@ test("the reader tells each order's own time, and the daemon pauses the seat who
         }),
       monotonicMs: () => clock.monotonicMs(),
       channel,
-      onClosed: (): void => undefined,
+      onClosed: (): void => {
+        closes += 1;
+      },
     });
   });
   const reader = createSeatReader({
@@ -98,5 +101,9 @@ test("the reader tells each order's own time, and the daemon pauses the seat who
   const paused = logger.lines().filter((line) => line.level === "warn");
   expect(paused.map((line) => line.fields?.seat)).toEqual(["slow"]);
   expect(paused[0]?.fields?.waitedMs).toBe(SLOW_READ_MS);
+  // When the daemon closes, each reader is told its channel has closed, and does what it does then.
   await reader.close();
+  readers.deliver();
+  expect(closes).toBe(readers.started.length);
+  expect(closes).toBeGreaterThan(0);
 });

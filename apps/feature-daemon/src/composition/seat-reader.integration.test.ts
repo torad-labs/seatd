@@ -97,7 +97,10 @@ test(
         return [];
       });
       expect(told).toHaveLength(ORDERS);
+      // Each read took time, which the clock the reader times it by shows in a fraction of a millisecond, and no more
+      // than the round trip: a reader whose clock stands still tells every read took none.
       for (const tookMs of told) {
+        expect(tookMs).toBeGreaterThan(0);
         expect(tookMs).toBeLessThanOrEqual(roundTripMs);
       }
     } finally {
