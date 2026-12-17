@@ -117,6 +117,11 @@ async function reply(play: Play): Promise<void> {
 
 async function announce(play: Play, kind: CallKind, call: number): Promise<void> {
   play.world.agy.emit(announcementOf(kind, call));
+  if (turnResults(play) > 0) {
+    // With no turn open, the call is shown inside the person's next turn.
+    await settled(play.world);
+    return;
+  }
   await waitUntil(() => wasDrawn(play.world, `"id":"${callIdOf(call)}"`), `the card of ${callIdOf(call)}`);
 }
 
@@ -221,6 +226,35 @@ async function playFirstStep(play: Play): Promise<void> {
   written(world, lines.finish(FIRST_OUTPUT));
 }
 
+/** How many times Desktop was shown the reply's text in a message of `agy`'s. */
+function replyDrawings(play: Play): number {
+  return play.world.harness.emitted.filter(
+    (line) => line.type === "assistant" && JSON.stringify(line).includes(REPLY),
+  ).length;
+}
+
+/**
+ * The person's next message is given to `agy`. Every card is answered once: by then, or, when ACP told the turn's
+ * calls only after the turn ended, once the next message's turn, in which they are shown, has ended. The reply's
+ * text was shown once.
+ */
+async function checkNextMessage(play: Play): Promise<void> {
+  const { world, script } = play;
+  const isShownNext = script.isLagPastTheEnd && play.isAcpLagging;
+  if (!isShownNext) {
+    checkCards(play);
+  }
+  queueFollowUp(world);
+  await expectThat(play, () => promptCalls(world.agy).length === 2, "the next message was not given to agy");
+  await quiet(world);
+  if (isShownNext) {
+    checkCards(play);
+  }
+  if (replyDrawings(play) !== 1) {
+    play.broken.push(`the reply was shown ${replyDrawings(play)} times`);
+  }
+}
+
 /** Plays `script`'s order and the person's next message, and says every invariant it broke. */
 async function playTurn(script: TurnScript): Promise<readonly string[]> {
   const { world, lines } = await openTurn();
@@ -236,6 +270,9 @@ async function playTurn(script: TurnScript): Promise<readonly string[]> {
     }
     for (const event of order.slice(0, replyAt + 1)) {
       await playEvent(play, event);
+    }
+    if (script.isLagPastTheEnd && isAcpLagging) {
+      await quiet(world);
     }
     for (const event of lagging) {
       await playEvent(play, event);
@@ -260,13 +297,7 @@ async function playTurn(script: TurnScript): Promise<readonly string[]> {
     }
     await quiet(world);
     checkQuiescence(play);
-    checkCards(play);
-    queueFollowUp(world);
-    await expectThat(
-      play,
-      () => promptCalls(world.agy).length === 2,
-      "the next message was not given to agy",
-    );
+    await checkNextMessage(play);
   } finally {
     await closeTurn(world);
   }

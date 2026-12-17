@@ -7,11 +7,13 @@ import { playTurn } from "./_acp-background-turn-run.ts";
  * The generated model of a person's turn on `agy` while commands run in the background (`_acp-background-turn-model.ts`):
  * a step of calls, each run in the foreground, sent to the background, a schedule, or told in words the translator
  * has never seen, maybe after a step of one foreground command, its two channels in any order `agy`'s own loop
- * allows, ACP's announcements and thoughts included after the reply, and more ACP after all else with the transcript
+ * allows, ACP's announcements and thoughts included after the reply, before its settle wait ends the turn or only after
+ * it has, and more ACP after all else with the transcript
  * silent, played through the real `runAcpSession` on a manual clock (`_acp-background-turn-run.ts`). Its invariants:
  * no end before `agy` replies; once it replied and nothing further arrives, one end within two settle waits, whatever
  * calls are still open and whatever ACP said after, the session at rest with no turn of `agy`'s own begun, and the
- * person's next message given to `agy`; every card answered once, a foreground one with its own output. What this
+ * person's next message given to `agy`; every card answered once, a foreground one with its own output, a card ACP
+ * tells only after the turn ended shown and answered in the next message's turn; the reply's text shown once. What this
  * model leaves out is in its header. `ACP_BACKGROUND_MODEL_SEED` replays a seed, which is in the property's name.
  */
 
@@ -102,6 +104,12 @@ const SITUATIONS: Readonly<Record<string, Situation>> = {
     script.lateLines.includes("unrecorded"),
   "ACP after all else once Desktop saw the turn end": (script: TurnScript): boolean =>
     script.isEndAwaited && script.lateLines.length > 0,
+  "ACP tells the turn's calls only after the reply's settle wait ended the turn": (
+    script: TurnScript,
+    order: readonly TurnEvent[],
+  ): boolean =>
+    script.isLagPastTheEnd &&
+    script.calls.some((_, call) => at(order, "announce", call) > at(order, "reply")),
 };
 
 test(
@@ -123,6 +131,40 @@ test(
   },
   TIMEOUT_MS,
 );
+
+/** The ranks of the order a loaded runner reached, as its run printed them. */
+const CI_RANKS =
+  "[1122391218,11,1676231246,1153113438,28,1777283867,1062955852,2147483626,1561356564,962597775,10,1017153458," +
+  "1343942066,1670170444,2046596353,19]";
+
+function ranksOf(text: string): number[] {
+  const parsed: unknown = JSON.parse(text);
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+  return parsed.filter((rank): rank is number => typeof rank === "number");
+}
+
+/**
+ * The order a loaded runner reached while this scene's settle wait was real time: ACP announced the turn's calls only
+ * once the wait had ended the turn, and their cards were never answered.
+ */
+const CALLS_TOLD_AFTER_THE_END: TurnScript = {
+  calls: ["foreground", "unspoken", "background"],
+  hasText: true,
+  isAskingLeave: false,
+  hasWaiting: false,
+  hasThought: false,
+  hasFirstStep: true,
+  isLagPastTheEnd: true,
+  isEndAwaited: false,
+  lateLines: [],
+  ranks: ranksOf(CI_RANKS),
+};
+
+test("calls ACP tells only after the turn ended are shown and answered in the next message's turn, once", async () => {
+  expect(await playTurn(CALLS_TOLD_AFTER_THE_END)).toEqual([]);
+});
 
 test("a fixed draw of the model reaches every situation it names", () => {
   const reached = new Set<string>();

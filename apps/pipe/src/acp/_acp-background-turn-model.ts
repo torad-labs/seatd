@@ -10,7 +10,8 @@ import fc from "fast-check";
  * stream a thought at any point. A call `agy` asks leave for runs only once Desktop gave it. Desktop may say a
  * message waits at any point. `_acp-background-turn-run.ts` plays an order through the real translator; what ACP says
  * after the reply it plays as ACP lagging the transcript, its own text of the reply coming after it, since ACP tells
- * all in `agy`'s order. After all of that ACP may say more, of any kind, with nothing more in the transcript: a
+ * all in `agy`'s order, either before the reply's settle wait passes or only once it has and the turn has ended (ACP
+ * lagging the transcript by more than the wait). After all of that ACP may say more, of any kind, with nothing more in the transcript: a
  * thought, its reply's text again, a call the transcript never records and that call's end. Then nothing further
  * arrives on either channel, and the turn must have ended within two settle waits, with no turn of `agy`'s own begun.
  *
@@ -45,6 +46,11 @@ interface TurnScript {
   readonly hasThought: boolean;
   /** The turn first has a step of one foreground command, done before the drawn step. */
   readonly hasFirstStep: boolean;
+  /**
+   * What ACP still says of the turn after the reply comes only once the reply's settle wait passed and the turn ended:
+   * it is shown, and its cards answered, inside the person's next turn.
+   */
+  readonly isLagPastTheEnd: boolean;
   /** What comes after the reply comes once Desktop saw the turn end, or at once. */
   readonly isEndAwaited: boolean;
   /** What ACP says last, after everything else, with the transcript silent. */
@@ -60,6 +66,7 @@ const turnScriptArb: fc.Arbitrary<TurnScript> = fc.record({
   hasWaiting: fc.boolean(),
   hasThought: fc.boolean(),
   hasFirstStep: fc.boolean(),
+  isLagPastTheEnd: fc.boolean(),
   isEndAwaited: fc.boolean(),
   lateLines: fc.array(fc.constantFrom(...LATE_LINES), { maxLength: MAX_LATE_LINES }),
   ranks: fc.array(fc.nat(), { minLength: RANKS, maxLength: RANKS }),
