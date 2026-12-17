@@ -1,3 +1,4 @@
+import { isStopLine, stoppedResultLine, typedMessageUuidOf } from "./pipe-held-stop.policy.ts";
 import { settleFailedSwap } from "./pipe-model-switch-span.service.ts";
 import type { AnswerWait, SwitchState, UnansweredSwitch } from "./pipe-model-switch-swap.types.ts";
 import { finishSwapWait } from "./pipe-model-switch-wait.service.ts";
@@ -11,7 +12,8 @@ import { describeError } from "./pipe-relay-framing.policy.ts";
  * replacement runs in the seat once it starts, but the switch stands only once it accepts the line. Until it answers,
  * the session's messages and other switches wait while Desktop's other requests and answers go on to it. A refusal, or
  * the replacement ending before it answers, takes the seat back to the program the switch replaced, as a replacement
- * that cannot start does, so Desktop, told once that the switch failed, and the program that runs agree.
+ * that cannot start does, so Desktop, told once that the switch failed, and the program that runs agree. A Stop while
+ * no turn runs answers the person's messages held meanwhile as stopped, and they run nowhere (#119).
  */
 
 const ANSWER_FIRST =
@@ -152,6 +154,36 @@ function goBackOnEnd(state: SwitchState, end: () => void): boolean {
 }
 
 /**
+ * Desktop's Stop while a switch waits for its answer and no turn runs: each message the person typed that is held for
+ * the answer is answered here as stopped, in the order sent, and no program is given it; the Stop goes on to the new
+ * program. The launcher answers, not the program the answer leaves the session on, which may be plain Claude. A Stop
+ * while a turn runs is that turn's, and what is held runs after it. Undefined for any other line, or when either holds.
+ */
+function stopHeldMessages(state: SwitchState, line: string): ControlDecision | undefined {
+  const { openTurn, stdoutRelay } = state;
+  if (
+    state.unanswered === undefined ||
+    openTurn === undefined ||
+    stdoutRelay === undefined ||
+    openTurn.isTurnOpen() ||
+    !isStopLine(line)
+  ) {
+    return undefined;
+  }
+  return {
+    answersHeld: (held: string): boolean => {
+      const userMessageUuid = typedMessageUuidOf(held);
+      if (userMessageUuid === undefined) {
+        return false;
+      }
+      const sessionId = stdoutRelay.sessionId() ?? state.sessionId ?? "";
+      stdoutRelay.insertLine(stoppedResultLine({ userMessageUuid, sessionId, uuid: crypto.randomUUID() }));
+      return true;
+    },
+  };
+}
+
+/**
  * A held line the relay never wrote, as when input closed first: Desktop is told of it, except of a switch line
  * waiting for its answer, which was written and is answered by the program that has it; should that program have
  * ended, so does the session.
@@ -174,5 +206,6 @@ export {
   forgetAnswer,
   goBackOnEnd,
   settleHeldUnwritten,
+  stopHeldMessages,
   untilAnswered,
 };

@@ -3,6 +3,7 @@ import { resultFrame } from "./acp-frames.policy.ts";
 import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { STOPPED_REASON } from "./acp-stop-reason.policy.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import { wasPresented } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -20,12 +21,6 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
  * began itself; a prompt it still holds. A change of settings is not a message: one waiting for the open is made of
  * the `agy` that opens.
  */
-
-/**
- * How a turn `agy` stopped ends (`endPromptTurn`, `resultFrame`): a success result whose stop reason is `agy`'s
- * `cancelled`. Claude Code ends a stopped turn with an error instead; #90 decides that for both.
- */
-const STOPPED_REASON = "cancelled";
 
 /** A message the person typed: not a peer's, not a `seatd` inbox delivery, not one Desktop sends on its own. */
 function isPersonsMessage(entry: QueuedUserAction): boolean {

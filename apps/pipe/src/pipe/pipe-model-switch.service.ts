@@ -20,6 +20,7 @@ import {
   forgetAnswer,
   goBackOnEnd,
   settleHeldUnwritten,
+  stopHeldMessages,
   untilAnswered,
 } from "./pipe-model-switch-answer.service.ts";
 import {
@@ -149,7 +150,7 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
   const model = modelOfControlLine(line);
   if (model === undefined) {
     state.openTurn?.onControlLine(line, true);
-    return "pass";
+    return stopHeldMessages(state, line) ?? "pass";
   }
   const waiting = behindSwap(state, line);
   if (waiting !== undefined) {
