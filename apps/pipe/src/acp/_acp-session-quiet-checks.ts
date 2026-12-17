@@ -112,6 +112,12 @@ function stateViolations(trace: Trace): readonly QuietViolation[] {
   return found;
 }
 
+/** A text drawn, as a text `agy` said, and whether Desktop had closed its input by then. */
+interface Drawing {
+  readonly text: string;
+  readonly isAfterClose: boolean;
+}
+
 /**
  * Each text drawn, in the order drawn, as the texts `agy` said: a reply drawn whole from the transcript counts as the
  * chunks ACP streamed of it (`replies`), so a reply drawn from both shows as drawn twice.
@@ -120,20 +126,24 @@ function drawnSaid(
   trace: Trace,
   isSaid: (text: string) => boolean,
   replies: ReadonlyMap<string, readonly string[]>,
-): string[] {
-  const drawn: string[] = [];
-  for (const line of framesOf(trace)) {
-    const text = drawnTextOf(line);
-    if (text !== undefined && isSaid(text)) {
-      drawn.push(text);
-    } else if (text !== undefined) {
-      drawn.push(...(replies.get(text) ?? []));
+): Drawing[] {
+  const drawn: Drawing[] = [];
+  let isAfterClose = false;
+  for (const event of trace) {
+    isAfterClose = isAfterClose || event.kind === "input_closed";
+    const text = event.kind === "frame" && drawnTextOf(event.line);
+    if (typeof text === "string" && isSaid(text)) {
+      drawn.push({ text, isAfterClose });
+    } else if (typeof text === "string") {
+      for (const each of replies.get(text) ?? []) {
+        drawn.push({ text: each, isAfterClose });
+      }
     }
   }
   return drawn;
 }
 
-/** The texts `agy` streamed while Desktop listened, in order; each is unique in a run. */
+/** The texts `agy` streamed while Desktop listened, in order; the same words may be said more than once. */
 function saidTexts(trace: Trace): readonly string[] {
   const said: string[] = [];
   for (const event of trace) {
@@ -147,29 +157,49 @@ function saidTexts(trace: Trace): readonly string[] {
   return said;
 }
 
-/** Drawn twice or out of order is wrong at any moment; never drawn, only by the end. */
+/** Where `text` was said that no drawing matched yet: the first such place after `last`, else the first at all. */
+function placeOf(said: readonly string[], used: readonly boolean[], text: string, last: number): number {
+  const isOpen = (each: string, at: number): boolean => each === text && used[at] !== true;
+  const next = said.findIndex((each, at) => at > last && isOpen(each, at));
+  if (next >= 0) {
+    return next;
+  }
+  return said.findIndex(isOpen);
+}
+
+/**
+ * Each drawing matched to the place its text was said, in order: drawn with no place left to match is drawn twice
+ * (but for words said once Desktop closed its input, which it is not owed),
+ * and matched to a place before the last one matched is drawn out of order; wrong at any moment. A place never
+ * matched is a text never drawn, owed only by the end.
+ */
 function textOnceViolations(
   trace: Trace,
   options: { readonly isEnd: boolean; readonly replies: ReadonlyMap<string, readonly string[]> },
 ): readonly QuietViolation[] {
   const said = saidTexts(trace);
-  const order = new Map(said.map((text, at) => [text, at]));
-  const seen = new Set<string>();
+  const words = new Set(said);
+  const used = said.map(() => false);
   const found: QuietViolation[] = [];
   let last = -1;
-  for (const text of drawnSaid(trace, (drawn) => order.has(drawn), options.replies)) {
-    const at = order.get(text) ?? -1;
-    if (seen.has(text)) {
+  for (const { text, isAfterClose } of drawnSaid(trace, (drawn) => words.has(drawn), options.replies)) {
+    const at = placeOf(said, used, text, last);
+    // A word said once Desktop no longer listened is not a text it is owed.
+    if (at < 0 && !isAfterClose) {
       found.push({ invariant: QUIET_INVARIANTS.text, subject: "a text drawn twice", about: text });
-    } else if (at < last) {
-      found.push({ invariant: QUIET_INVARIANTS.text, subject: "a text drawn out of order", about: text });
+    } else if (at >= 0) {
+      if (at < last) {
+        found.push({ invariant: QUIET_INVARIANTS.text, subject: "a text drawn out of order", about: text });
+      }
+      used[at] = true;
+      last = Math.max(last, at);
     }
-    seen.add(text);
-    last = Math.max(last, at);
   }
   if (options.isEnd) {
-    for (const text of said.filter((each) => !seen.has(each))) {
-      found.push({ invariant: QUIET_INVARIANTS.text, subject: "a text Desktop never saw", about: text });
+    for (const [at, text] of said.entries()) {
+      if (used[at] !== true) {
+        found.push({ invariant: QUIET_INVARIANTS.text, subject: "a text Desktop never saw", about: text });
+      }
     }
   }
   return found;

@@ -7,13 +7,11 @@ import { playTurn } from "./_acp-background-turn-run.ts";
  * The generated model of a person's turn on `agy` while commands run in the background (`_acp-background-turn-model.ts`):
  * a step of calls, each run in the foreground, sent to the background, a schedule, or told in words the translator
  * has never seen, maybe after a step of one foreground command, its two channels in any order `agy`'s own loop
- * allows, ACP's announcements and thoughts included after the reply, before its settle wait ends the turn or only after
- * it has, and more ACP after all else with the transcript
- * silent, played through the real `runAcpSession` on a manual clock (`_acp-background-turn-run.ts`). Its invariants:
- * no end before `agy` replies; once it replied and nothing further arrives, one end within two settle waits, whatever
- * calls are still open and whatever ACP said after, the session at rest with no turn of `agy`'s own begun, and the
- * person's next message given to `agy`; every card answered once, a foreground one with its own output, a card ACP
- * tells only after the turn ended shown and answered in the next message's turn; the reply's text shown once, ACP's copies never. What this
+ * allows, ACP's announcements and thoughts included after the reply, played through the real `runAcpSession` on a
+ * manual clock (`_acp-background-turn-run.ts`). Its invariants: no end before `agy` replies; once it replied and
+ * nothing further arrives, one end within two settle waits, whatever calls are still open and whatever ACP said after,
+ * the session at rest with no turn of `agy`'s own begun, and the person's next message given to `agy`; every card
+ * answered once, a foreground one with its own output; the reply's text shown once, ACP's copy of it never. What this
  * model leaves out is in its header. `ACP_BACKGROUND_MODEL_SEED` replays a seed, which is in the property's name.
  */
 
@@ -96,22 +94,8 @@ const SITUATIONS: Readonly<Record<string, Situation>> = {
   "ACP streams a thought after the reply": (_: TurnScript, order: readonly TurnEvent[]): boolean =>
     at(order, "thought") > at(order, "reply"),
   "a turn of two steps": (script: TurnScript): boolean => script.hasFirstStep,
-  "a thought after all else in a turn with no background work": (script: TurnScript): boolean =>
-    script.lateLines.includes("thought") && script.calls.every((kind) => kind === "foreground"),
-  "the reply's text again after all else": (script: TurnScript): boolean =>
-    script.lateLines.includes("repeat"),
-  "a call the transcript never records, after all else": (script: TurnScript): boolean =>
-    script.lateLines.includes("unrecorded"),
-  "ACP after all else once Desktop saw the turn end": (script: TurnScript): boolean =>
-    script.isEndAwaited && script.lateLines.length > 0,
   "agy ends its step in silence while its background work runs": (script: TurnScript): boolean =>
     script.isReplyEmpty && script.calls.some((kind) => kind !== "foreground"),
-  "ACP tells the turn's calls only after the reply's settle wait ended the turn": (
-    script: TurnScript,
-    order: readonly TurnEvent[],
-  ): boolean =>
-    script.isLagPastTheEnd &&
-    script.calls.some((_, call) => at(order, "announce", call) > at(order, "reply")),
 };
 
 test(
@@ -134,41 +118,6 @@ test(
   TIMEOUT_MS,
 );
 
-/** The ranks of the order a loaded runner reached, as its run printed them. */
-const CI_RANKS =
-  "[1122391218,11,1676231246,1153113438,28,1777283867,1062955852,2147483626,1561356564,962597775,10,1017153458," +
-  "1343942066,1670170444,2046596353,19]";
-
-function ranksOf(text: string): number[] {
-  const parsed: unknown = JSON.parse(text);
-  if (!Array.isArray(parsed)) {
-    return [];
-  }
-  return parsed.filter((rank): rank is number => typeof rank === "number");
-}
-
-/**
- * The order a loaded runner reached while this scene's settle wait was real time: ACP announced the turn's calls only
- * once the wait had ended the turn, and their cards were never answered.
- */
-const CALLS_TOLD_AFTER_THE_END: TurnScript = {
-  calls: ["foreground", "unspoken", "background"],
-  hasText: true,
-  isAskingLeave: false,
-  hasWaiting: false,
-  hasThought: false,
-  hasFirstStep: true,
-  isLagPastTheEnd: true,
-  isReplyEmpty: false,
-  isEndAwaited: false,
-  lateLines: [],
-  ranks: ranksOf(CI_RANKS),
-};
-
-test("calls ACP tells only after the turn ended are shown and answered in the next message's turn, once", async () => {
-  expect(await playTurn(CALLS_TOLD_AFTER_THE_END)).toEqual([]);
-});
-
 /**
  * What a real `agy` did with a background `sleep`: it ended its step with no text, waiting for the command to wake it.
  * The turn ends there, with no reply to show, and the person's next message goes in at once.
@@ -180,38 +129,13 @@ const A_SILENT_STEP_OVER_BACKGROUND_WORK: TurnScript = {
   hasWaiting: false,
   hasThought: false,
   hasFirstStep: false,
-  isLagPastTheEnd: false,
   isReplyEmpty: true,
   isEndAwaited: true,
-  lateLines: [],
   ranks: [],
 };
 
 test("a silent step while a background command runs ends the turn once, and the next message goes in", async () => {
   expect(await playTurn(A_SILENT_STEP_OVER_BACKGROUND_WORK)).toEqual([]);
-});
-
-/**
- * A reply recorded after a step whose text follows text no step holds, ACP telling the call and streaming the reply
- * only after the turn ended, and then sending it again. The reply is drawn from the transcript in its own turn, and
- * ACP's stream and copy of it are never shown.
- */
-const A_REPLY_AFTER_TEXT_NO_STEP_HOLDS: TurnScript = {
-  calls: ["foreground"],
-  hasText: true,
-  isAskingLeave: false,
-  hasWaiting: false,
-  hasThought: false,
-  hasFirstStep: false,
-  isLagPastTheEnd: true,
-  isReplyEmpty: false,
-  isEndAwaited: false,
-  lateLines: ["repeat"],
-  ranks: ranksOf("[0, 0, 20]"),
-};
-
-test("a reply after text no step holds is drawn in its turn, and ACP's late stream and copy of it never", async () => {
-  expect(await playTurn(A_REPLY_AFTER_TEXT_NO_STEP_HOLDS)).toEqual([]);
 });
 
 test("a fixed draw of the model reaches every situation it names", () => {

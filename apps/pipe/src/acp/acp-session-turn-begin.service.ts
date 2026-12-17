@@ -24,8 +24,6 @@ function beginPromptTurn(
   }
   tellSessionState(state, live);
   live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
-  // What `agy` said on its own while no turn was open is drawn first, inside this turn (`acp-wakeup-held-acp`).
-  state.wakeup?.onUserTurnBegun();
   if (compactsBeforeAnswering(state)) {
     live.drawer.showCompacting();
   }

@@ -8,13 +8,7 @@ import {
   type Play,
   turnResults,
 } from "./_acp-background-turn-checks.ts";
-import {
-  type CallKind,
-  type LateLine,
-  orderOf,
-  type TurnEvent,
-  type TurnScript,
-} from "./_acp-background-turn-model.ts";
+import { type CallKind, orderOf, type TurnEvent, type TurnScript } from "./_acp-background-turn-model.ts";
 import { replyDrawings, replyShowingsOf, replyTextOf, streamReply } from "./_acp-background-turn-reply.ts";
 import {
   announcement,
@@ -25,7 +19,7 @@ import {
   type TranscriptLines,
   written,
 } from "./_acp-background-turn-scene.ts";
-import { cardRequests, closeTurn, openTurn, quiet, settled } from "./_acp-background-turn-world.ts";
+import { cardRequests, closeTurn, openTurn, quiet } from "./_acp-background-turn-world.ts";
 import { controlLine, updateEnvelope } from "./_acp-fake.ts";
 import { promptCalls, queueFollowUp, type SteerWorld, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -49,8 +43,6 @@ const ASK_ID = 5000;
 const FIRST_COMMAND = "git status --short";
 /** What ACP says after the reply as ACP lagging the transcript, read before the settle wait passes. */
 const LAGGING_KINDS: ReadonlySet<TurnEvent["kind"]> = new Set(["announce", "thought"]);
-/** The call ACP announces after all else that the transcript never records. */
-const UNRECORDED_CALL = "call-unrecorded";
 
 /** Long enough that no command a script runs ends on its own while the turn is played. */
 const SLEEP_SECONDS = 400;
@@ -123,11 +115,6 @@ async function reply(play: Play): Promise<void> {
 
 async function announce(play: Play, kind: CallKind, call: number): Promise<void> {
   play.world.agy.emit(announcementOf(kind, call));
-  if (turnResults(play) > 0) {
-    // With no turn open, the call is shown inside the person's next turn.
-    await settled(play.world);
-    return;
-  }
   await waitUntil(() => wasDrawn(play.world, `"id":"${callIdOf(call)}"`), `the card of ${callIdOf(call)}`);
 }
 
@@ -205,22 +192,6 @@ async function expectThat(play: Play, isTrue: () => boolean, broken: string): Pr
   }
 }
 
-/** What ACP says after all else, the transcript silent. */
-function sayLate(play: Play, line: LateLine): void {
-  const { world } = play;
-  if (line === "thought") {
-    world.agy.emit(
-      updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm." } }),
-    );
-  } else if (line === "repeat") {
-    streamReply(play);
-  } else if (line === "unrecorded") {
-    world.agy.emit(announcement(UNRECORDED_CALL, "true"));
-  } else {
-    world.agy.emit(answer(UNRECORDED_CALL, "done"));
-  }
-}
-
 /** The step a turn of two steps has first: one foreground command, announced, answered and done. */
 async function playFirstStep(play: Play): Promise<void> {
   const { world, lines } = play;
@@ -232,26 +203,17 @@ async function playFirstStep(play: Play): Promise<void> {
 }
 
 /**
- * The person's next message is given to `agy`. Every card is answered once: by then, or, when ACP told the turn's
- * calls only after the turn ended, once the next message's turn, in which they are shown, has ended. The reply's
- * text was shown once, never when `agy` ended its step in silence, and ACP's copies of it never
- * (`replyShowingsOf`).
+ * Every card is answered once, and the person's next message is given to `agy`. The reply's text was shown once,
+ * never when `agy` ended its step in silence, and ACP's copy of it never (`replyShowingsOf`).
  */
 async function checkNextMessage(play: Play): Promise<void> {
   const { world, script } = play;
-  const isShownNext = script.isLagPastTheEnd && play.isAcpLagging;
-  if (!isShownNext) {
-    checkCards(play);
-  }
+  checkCards(play);
   queueFollowUp(world);
   await expectThat(play, () => promptCalls(world.agy).length === 2, "the next message was not given to agy");
   await quiet(world);
-  if (isShownNext) {
-    checkCards(play);
-  }
-  const showings = replyShowingsOf(script);
   const drawings = replyDrawings(play);
-  if (drawings < showings.least || drawings > showings.most) {
+  if (drawings !== replyShowingsOf(script)) {
     play.broken.push(`the reply was shown ${drawings} times`);
   }
 }
@@ -263,19 +225,19 @@ async function playTurn(script: TurnScript): Promise<readonly string[]> {
   const replyAt = order.findIndex((event) => event.kind === "reply");
   const afterReply = order.slice(replyAt + 1);
   const lagging = afterReply.filter((late) => LAGGING_KINDS.has(late.kind));
-  const isAcpLagging = lagging.length > 0;
+  // A reply with no text has none of its own to stream after what ACP still says of its step: ACP says that first.
+  const isAcpLagging = lagging.length > 0 && replyTextOf(script).length > 0;
   const play: Play = { world, lines, script, isAcpLagging, answeredInTurn: new Set(), broken: [] };
   try {
     if (script.hasFirstStep) {
       await playFirstStep(play);
     }
-    for (const event of order.slice(0, replyAt + 1)) {
+    for (const event of order.slice(0, replyAt)) {
       await playEvent(play, event);
     }
-    if (script.isLagPastTheEnd && isAcpLagging) {
-      await quiet(world);
-    }
-    for (const event of lagging) {
+    const beforeReply = lagging.filter(() => !isAcpLagging);
+    const pastReply = lagging.filter(() => isAcpLagging);
+    for (const event of [...beforeReply, ...order.slice(replyAt, replyAt + 1), ...pastReply]) {
       await playEvent(play, event);
     }
     if (isAcpLagging) {
@@ -289,10 +251,6 @@ async function playTurn(script: TurnScript): Promise<readonly string[]> {
     }
     for (const event of afterReply.filter((late) => !LAGGING_KINDS.has(late.kind))) {
       await playEvent(play, event);
-    }
-    for (const line of script.lateLines) {
-      sayLate(play, line);
-      await settled(world);
     }
     await quiet(world);
     checkQuiescence(play);

@@ -1,45 +1,86 @@
-import type { WakeupTranscriptStep } from "./acp.types.ts";
+import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
-import type { ActivePrompt } from "./acp-turn-steer.types.ts";
+import { lateReplyOf } from "./acp-turn-reply.policy.ts";
 import type { WakeupState } from "./acp-wakeup-state.service.ts";
 
 /*
- * What a turn already drew that one of `agy`'s two channels may still send after it (`acp-wakeup.service.ts`): ACP's
- * copy of a reply, and the transcript's record of a reply ACP drew. Each is known for what it is and not drawn again.
+ * What a turn already drew that one of `agy`'s two channels may still send after it (`acp-wakeup.service.ts`).
+ *
+ * `agy` streams a step's text over ACP and then writes the step to its transcript: in every capture of a real `agy`
+ * the stream was whole before the step could be read, and no text was ever streamed twice. So the transcript records
+ * later what ACP drew, and that record is passed over (`pastRecentTurn`). The one copy ACP can owe is the end of a
+ * reply the transcript drew because ACP had not streamed it yet when the person's turn ended (`oweReplyTail`). A chunk
+ * that may be its start, or a thought before it, is withheld, never dropped: it is drawn in order the moment the text
+ * goes elsewhere or anything else comes, `agy`'s answer to the prompt it held included (ACP sends a prompt's lines
+ * before its answer), and is discarded only once the whole owed end has come. Nothing owed outlives a new turn.
  */
 
-/**
- * ACP may still send `text`, which was drawn, after this: each copy is a repeat, until ACP says something else. Its
- * thought before it too, when `isThoughtDrawn`. `prompt` is the person's prompt it answers; none in `agy`'s own turn.
- */
-function awaitReplyCopy(
-  state: WakeupState,
-  text: string,
-  copy: { readonly prompt: ActivePrompt | undefined; readonly isThoughtDrawn: boolean },
-): void {
-  state.lateReplyTail = text;
-  state.lateReplyWhole = text;
+/** ACP still owes `tail`, which the transcript drew in its place. */
+function oweReplyTail(state: WakeupState, tail: string): void {
+  state.lateReplyTail = tail;
   state.hasReadLateReply = false;
-  state.isLateThoughtRepeat = copy.isThoughtDrawn;
-  state.lateReplyPrompt = copy.prompt;
+  state.lateReplyWithheld.length = 0;
+}
+
+/** Nothing is owed any more: what was withheld as the start of the owed end is given back, to be drawn in order. */
+function releaseLateReply(state: WakeupState): JsonRecord[] {
+  state.lateReplyTail = "";
+  state.hasReadLateReply = false;
+  return state.lateReplyWithheld.splice(0);
+}
+
+/**
+ * The ACP lines to draw now, in order, for `update`, said while no turn is open: none while it may be the start of the
+ * owed end, or when it completes that end; else what was withheld, then `update`.
+ */
+function passLateReply(state: WakeupState, update: JsonRecord): JsonRecord[] {
+  if (state.lateReplyTail.length === 0) {
+    return [update];
+  }
+  const kind = stringField(update, "sessionUpdate");
+  if (kind === "agent_thought_chunk" && !state.hasReadLateReply) {
+    // `agy` thinks before it replies, so a thought before any of the owed end may be the ended turn's own.
+    state.lateReplyWithheld.push(update);
+    return [];
+  }
+  if (kind !== "agent_message_chunk") {
+    return [...releaseLateReply(state), update];
+  }
+  const text = stringField(recordField(update, "content"), "text") ?? "";
+  const late = lateReplyOf(state.lateReplyTail, text, state.hasReadLateReply);
+  if (!late.isLate) {
+    return [...releaseLateReply(state), update];
+  }
+  state.hasReadLateReply = state.hasReadLateReply || late.tail.length < state.lateReplyTail.length;
+  state.lateReplyTail = late.tail;
+  if (late.tail.length === 0) {
+    // The whole owed end came: it was drawn from the transcript, and this is that end again.
+    state.lateReplyWithheld.length = 0;
+    return [];
+  }
+  state.lateReplyWithheld.push(update);
+  return [];
 }
 
 type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
 
 /**
- * A planner step read after turns ended, past what they already drew: none when it records the start of that, late or
- * again; its calls alone when it is a step of calls whose text they drew; else the step. What they drew past the step
- * is still awaited; a step that records none of it ends the wait.
+ * A planner step read after turns ended, past what they already drew: none when its text was drawn since the last
+ * step recorded, late or again; its calls alone when it is a step of calls whose text was drawn; else the step. What
+ * was drawn past its text is still awaited; a step that records none of it ends the wait.
  */
 function pastRecentTurn(state: WakeupState, step: PlannerStep): PlannerStep | undefined {
-  const drawn = state.recentTurnDedup?.trimStart() ?? "";
+  const drawn = state.recentTurnDedup ?? "";
   const said = step.content.trim();
   state.recentTurnDedup = undefined;
-  if (said.length === 0 || !drawn.startsWith(said)) {
+  const at = drawn.indexOf(said);
+  if (said.length === 0 || at === -1) {
     return step;
   }
-  if (drawn.slice(said.length).trim().length > 0) {
-    state.recentTurnDedup = drawn.slice(said.length);
+  const rest = drawn.slice(at + said.length);
+  if (rest.trim().length > 0) {
+    state.recentTurnDedup = rest;
   }
   if (step.toolCalls.length > 0) {
     return { ...step, content: "" };
@@ -50,4 +91,4 @@ function pastRecentTurn(state: WakeupState, step: PlannerStep): PlannerStep | un
   return undefined;
 }
 
-export { awaitReplyCopy, pastRecentTurn };
+export { oweReplyTail, passLateReply, pastRecentTurn, releaseLateReply };

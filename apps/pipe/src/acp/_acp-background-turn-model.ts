@@ -9,23 +9,19 @@ import fc from "fast-check";
  * call at any time, the reply's end included, answers a foreground call at any time after announcing it, and may
  * stream a thought at any point. A call `agy` asks leave for runs only once Desktop gave it. Desktop may say a
  * message waits at any point. `_acp-background-turn-run.ts` plays an order through the real translator; what ACP says
- * after the reply it plays as ACP lagging the transcript, its own text of the reply coming after it, since ACP tells
- * all in `agy`'s order, either before the reply's settle wait passes or only once it has and the turn has ended (ACP
- * lagging the transcript by more than the wait). After all of that ACP may say more, of any kind, with nothing more in the transcript: a
- * thought, its reply's text again, a call the transcript never records and that call's end. Then nothing further
- * arrives on either channel, and the turn must have ended within two settle waits, with no turn of `agy`'s own begun.
+ * after the reply it plays before the settle wait could pass, as ACP lagging the transcript, its own text of the
+ * reply coming after it, since ACP tells all in `agy`'s order; a reply with no text has nothing of its own to come
+ * after, so ACP says all of its step first, as in every capture of a real `agy`. Then nothing further arrives on
+ * either channel, and the turn must have ended within two settle waits, with no turn of `agy`'s own begun.
  *
  * Outside the model: the launch witness (its tests are `acp-turn-background-end.service.integration.test.ts`), a
- * message steered into the turn, Stop, `agy` exiting, and `agy` going on past its reply by itself
- * (`acp-turn-background-late.service.test.ts`).
+ * message steered into the turn, Stop, `agy` exiting, an ACP announcement later than the settle wait after the
+ * reply, which comes after the turn ended and is drawn as a turn `agy` began on its own, and `agy` going on past its
+ * reply by itself (`acp-turn-background-late.service.test.ts`).
  */
 
 const CALL_KINDS = ["foreground", "background", "schedule", "unspoken"] as const;
 type CallKind = (typeof CALL_KINDS)[number];
-/** What ACP may say after all else, with nothing more in the transcript. */
-const LATE_LINES = ["thought", "repeat", "unrecorded", "unrecorded_end"] as const;
-type LateLine = (typeof LATE_LINES)[number];
-const MAX_LATE_LINES = 3;
 const MAX_CALLS = 3;
 /** Enough ranks to order every event a script can have. */
 const RANKS = 16;
@@ -47,19 +43,12 @@ interface TurnScript {
   /** The turn first has a step of one foreground command, done before the drawn step. */
   readonly hasFirstStep: boolean;
   /**
-   * What ACP still says of the turn after the reply comes only once the reply's settle wait passed and the turn ended:
-   * it is shown, and its cards answered, inside the person's next turn.
-   */
-  readonly isLagPastTheEnd: boolean;
-  /**
    * `agy` ends its last step with no text while its background work runs, waiting for that work to wake it (as a
    * real `agy` did with a background `sleep`): the reply is empty.
    */
   readonly isReplyEmpty: boolean;
   /** What comes after the reply comes once Desktop saw the turn end, or at once. */
   readonly isEndAwaited: boolean;
-  /** What ACP says last, after everything else, with the transcript silent. */
-  readonly lateLines: readonly LateLine[];
   /** Where each event falls among those `agy` and Desktop could send next. */
   readonly ranks: readonly number[];
 }
@@ -71,10 +60,8 @@ const turnScriptArb: fc.Arbitrary<TurnScript> = fc.record({
   hasWaiting: fc.boolean(),
   hasThought: fc.boolean(),
   hasFirstStep: fc.boolean(),
-  isLagPastTheEnd: fc.boolean(),
   isReplyEmpty: fc.boolean(),
   isEndAwaited: fc.boolean(),
-  lateLines: fc.array(fc.constantFrom(...LATE_LINES), { maxLength: MAX_LATE_LINES }),
   ranks: fc.array(fc.nat(), { minLength: RANKS, maxLength: RANKS }),
 });
 
@@ -186,5 +173,5 @@ function orderOf(script: TurnScript): readonly TurnEvent[] {
   return done;
 }
 
-export type { CallKind, LateLine, TurnEvent, TurnScript };
+export type { CallKind, TurnEvent, TurnScript };
 export { orderOf, turnScriptArb };

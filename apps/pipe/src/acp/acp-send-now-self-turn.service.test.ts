@@ -4,7 +4,6 @@ import {
   createFakeAgy,
   createLineStream,
   createSessionHarness,
-  type FakeAgy,
   findControlReply,
   ROSTER_RESULT,
   updateEnvelope,
@@ -29,9 +28,9 @@ import {
   startTurn,
   UNSTEERED_WAIT_MS,
 } from "./_acp-steer-scene.ts";
-import { linesRead, waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
-import { stringField, wireObject } from "./acp-json.policy.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -73,23 +72,6 @@ function gateHookAnswer(payload: JsonRecord, allowGate: PromiseWithResolvers<voi
   return { stdout: "" };
 }
 
-/**
- * `agy` begins a step of its own: it announces `callId` over ACP, and its transcript records the step, which opens
- * the turn (ACP alone opens none).
- */
-async function ownStepBegins(
-  agy: FakeAgy,
-  transcript: { emit(step: WakeupTranscriptStep): void },
-  callId: string,
-): Promise<void> {
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: callId, title: "lint", kind: "execute" }),
-  );
-  await linesRead();
-  const call = { name: "run_command", input: wireObject([["CommandLine", "bun run lint"]]) };
-  transcript.emit({ kind: "planner", thinking: "", content: "", toolCalls: [call], usage: undefined });
-}
-
 async function openHookedSelfTurn(
   firstPrompt: PromiseWithResolvers<AcpAnswer>,
   allowGate: PromiseWithResolvers<void>,
@@ -121,7 +103,9 @@ async function openHookedSelfTurn(
   });
   wakeup.emit({ kind: "planner", thinking: "", content: "Waiting.", toolCalls: [], usage: undefined });
   await waitUntil(() => countOf(scene.harness.emitted, (line) => line.type === "result") === 1);
-  await ownStepBegins(scene.agy, wakeup, "self-tool");
+  scene.agy.emit(
+    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "self-tool", title: "check", kind: "execute" }),
+  );
   await waitUntil(() => JSON.stringify(scene.harness.emitted).includes("self-tool"));
   return scene;
 }
@@ -189,7 +173,9 @@ test("trailing ACP chunks while awaiting session/cancel never open a phantom sel
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, unsolicitedIdleMs: SHORT_IDLE_MS });
   backgroundTheSuite(world);
   await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
-  await ownStepBegins(agy, world.wakeup, "self-work");
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "self-work", title: "lint", kind: "execute" }),
+  );
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes("self-work"));
   world.stdin.push(inboxPrompt("u-now", "now", "Interrupt cleanly"));
   await waitUntil(() => agy.calls.some((call) => call.method === "session/cancel"));
@@ -220,7 +206,9 @@ test("a standalone interrupt during a selfTurn clears cancellingPrompt once sett
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, unsolicitedIdleMs: SHORT_IDLE_MS });
   backgroundTheSuite(world);
   await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 1);
-  await ownStepBegins(agy, world.wakeup, "self-stop");
+  agy.emit(
+    updateEnvelope({ sessionUpdate: "tool_call", toolCallId: "self-stop", title: "lint", kind: "execute" }),
+  );
   await waitUntil(() => JSON.stringify(world.harness.emitted).includes("self-stop"));
   world.stdin.push(controlLine("stop-only", { subtype: "interrupt" }));
   await waitUntil(() => findControlReply(world.harness.emitted, "stop-only") !== undefined);

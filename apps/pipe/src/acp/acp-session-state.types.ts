@@ -46,8 +46,6 @@ interface PendingMcpCall {
 
 interface WakeupHooks {
   beforeUserTurn(): void;
-  /** A person's turn began: what `agy` said on its own while no turn was open is drawn first, inside it. */
-  onUserTurnBegun(): void;
   /** A person's turn ended and Desktop was told so: what Desktop should know of how `agy`'s own work shows is told. */
   onUserTurnEnded(): void;
   /** True while an unsolicited `agy` wakeup turn is actively running between user turns. */
@@ -61,6 +59,8 @@ interface WakeupHooks {
   /** Reads what `agy` has written of the turn so far, so a compaction it made is drawn before the turn's end. */
   beforeTurnEnd(): Promise<void>;
   afterUserTurn(): Promise<void>;
+  /** `agy` answered the prompt it held after its turn ended at the reply: nothing more of that turn can come. */
+  onHeldPromptAnswered(): void;
   /** Reads what `agy` has written of the transcript now; resolves once it has. */
   reconcileNow(): Promise<void>;
   onInterrupt(): void;
@@ -71,14 +71,9 @@ interface WakeupCoordinator extends WakeupHooks {
   attachLive(live: LiveSession): void;
   detachLive?(): void;
   onTurnAcpUpdate(update: JsonRecord): void;
-  /**
-   * Whether a line ACP sends in a person's turn, before the turn drew text of its own, is ACP's late copy of a reply
-   * the transcript already drew: such a copy is not drawn again.
-   */
-  isLateRepeat(update: JsonRecord): boolean;
   onUnsolicitedAcpUpdate(update: JsonRecord): void;
-  /** The session is about to close: what `agy` said on its own that no step confirmed is shown before it does. */
-  beforeClose?(): void;
+  /** The session is about to close: what was withheld as the start of a reply ACP owed is drawn while it still can be. */
+  drawWithheld(): void;
   close(): void;
 }
 

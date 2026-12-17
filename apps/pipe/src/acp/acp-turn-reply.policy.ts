@@ -130,11 +130,5 @@ function textPastStep(text: string, content: string): string {
   return text.slice(at + said.length);
 }
 
-/** Whether ACP streamed all of a reply step's text. */
-function isStreamedWhole(step: { readonly content: string; readonly drawn: string }): boolean {
-  const whole = step.content.trim();
-  return whole.length > 0 && step.drawn.trim().endsWith(whole);
-}
-
 export type { LateReply };
-export { isStreamedWhole, lateReplyOf, replyTailOf, streamedPastAttempt, textPastStep };
+export { lateReplyOf, replyTailOf, streamedPastAttempt, textPastStep };

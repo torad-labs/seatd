@@ -2,22 +2,28 @@ import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-time
 import { updateParams } from "./_acp-agent-surface-rows.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import { resultOf, type Trace } from "./_acp-model-trace.ts";
 import { liveLaunch, startModelSession } from "./_acp-model-world.ts";
 import type { ModelRun } from "./_acp-session-model.ts";
 import { createQuietBridge, type QuietBridge, sdkServersOfInitialize } from "./_acp-session-quiet-bridge.ts";
+import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
  * One quiet-model run: the session model's run with `agy`'s transcript, the clock a turn waits on and Desktop's SDK
- * bridge, and what `agy` does on the transcript's side and in bursts over ACP. Every text `agy` streams is logged in
- * the trace as the session model logs it (`said`), before it is sent.
+ * bridge, and what `agy` does on the transcript's side and in chunks of a few words over ACP. Every text `agy` streams
+ * is logged in the trace as the session model logs it (`said`), before it is sent; ACP's copy of a reply is not new
+ * text, and is logged as an update alone.
  */
 
 /** The settle wait after a reply, on the run's clock; ACP's quiet ends a turn it opened in as long. */
 const SETTLE_WAIT_MS = 2000;
-
+/** The words chunks are said in: none is made of others, so a reply of several is told from any one of them. */
+const QUIET_WORDS = ["The ", "tests ", "passed."] as const;
+/** The reply `agy`'s transcript writes in its own words: it begins as replies of `QUIET_WORDS` begin. */
+const OWN_REPLY = ["The ", "tests ", "are running."] as const;
 interface QuietRun {
   readonly run: ModelRun;
   readonly clock: ManualPipeTimer;
@@ -30,8 +36,17 @@ interface QuietRun {
   isAfterReply: boolean;
   /** The message chunks ACP streamed since the transcript's last step: the reply the transcript then records. */
   streamed: string[];
-  /** The transcript's last reply, in its own words, while ACP has said nothing since: what ACP may lag with. */
-  echoable: string | undefined;
+  /**
+   * Whether the transcript wrote a person's reply in its own words, ACP having said none of it, and nothing has come
+   * since that ends what ACP owes of it. Such a reply is the one copy the translator awaits, and new words said meanwhile
+   * could be that copy's start: no capture shows ACP behind its transcript, so the model says none then.
+   */
+  isReplyOwed: boolean;
+  /**
+   * Whether the transcript's last step is a person's reply in its own words, read after their prompt, and nothing but
+   * time came since: ACP may still send its copy once their turn ended.
+   */
+  isEchoable: boolean;
   /** Each reply the transcript recorded of more than one chunk ACP streamed, with those chunks. */
   readonly replies: Map<string, readonly string[]>;
   serial: number;
@@ -61,7 +76,8 @@ function startQuietRun(hasTranscript: boolean): QuietRun {
     readLaunch: undefined,
     isAfterReply: false,
     streamed: [],
-    echoable: undefined,
+    isReplyOwed: false,
+    isEchoable: false,
     replies: new Map(),
     serial: 0,
     hasTranscript,
@@ -120,11 +136,17 @@ function writeStep(quiet: QuietRun, isReply: boolean): void {
   quiet.serial += 1;
   const chunks = quiet.streamed.splice(0);
   let content = chunks.join("");
-  quiet.echoable = undefined;
+  quiet.isEchoable = false;
   if (isReply) {
     if (chunks.length === 0) {
-      content = `[reply ${quiet.serial}]`;
-      quiet.echoable = content;
+      content = OWN_REPLY.join("");
+      quiet.isReplyOwed = desktopViewOf(quiet.run.world.trace).personTurn !== undefined;
+      const isAllRead =
+        quiet.readLaunch === liveLaunch(quiet.run.world)?.index && quiet.readCount === givenCount(quiet);
+      quiet.isEchoable =
+        isAllRead &&
+        isSilentSinceAnEnd(quiet.run.world.trace) &&
+        desktopViewOf(quiet.run.world.trace).personTurn !== undefined;
     } else if (chunks.length > 1) {
       quiet.replies.set(content, chunks);
     }
@@ -146,50 +168,65 @@ function writeStep(quiet: QuietRun, isReply: boolean): void {
   });
 }
 
-/** The live, opened `agy` streams `text` as a message chunk, logged before it is sent. */
-function sayChunk(quiet: QuietRun, text: string): boolean {
+/**
+ * Whether ACP said no text since Desktop was last told a turn ended: a reply the transcript then writes in its own
+ * words was drawn whole from it, and ACP owes all of it.
+ */
+function isSilentSinceAnEnd(trace: Trace): boolean {
+  const endedAt = trace.findLastIndex(
+    (event) => event.kind === "frame" && resultOf(event.line) !== undefined,
+  );
+  return !trace.slice(endedAt + 1).some((event) => event.kind === "said");
+}
+
+/** The live, opened `agy` streams `text` as a message chunk, logged before it is sent, as said unless `isCopy`. */
+function sayChunk(quiet: QuietRun, text: string, isCopy = false): boolean {
   const launch = liveLaunch(quiet.run.world);
   if (launch === undefined || launch.opening.length > 0) {
     return false;
   }
   const params = updateParams("agent_message_chunk");
   quiet.run.world.trace.push({ kind: "update", launch: launch.index, update: "agent_message_chunk" });
-  quiet.run.world.trace.push({ kind: "said", launch: launch.index, text });
+  if (!isCopy) {
+    quiet.run.world.trace.push({ kind: "said", launch: launch.index, text });
+  }
   const update = { ...recordField(params, "update"), content: { type: "text", text } };
   launch.agent.emit({ jsonrpc: "2.0", method: "session/update", params: { ...params, update } });
   return true;
 }
 
-/** ACP sends, late, the reply the transcript wrote in its own words. It is not a new step's text. */
-function echoReply(quiet: QuietRun): void {
-  const text = quiet.echoable;
-  quiet.echoable = undefined;
-  if (text !== undefined) {
-    sayChunk(quiet, text);
+/** `agy` streams one of `QUIET_WORDS`, a chunk of the step it is in. */
+function sayWord(quiet: QuietRun, word: number): void {
+  const text = QUIET_WORDS[word % QUIET_WORDS.length] ?? "";
+  if (sayChunk(quiet, text)) {
+    quiet.streamed.push(text);
   }
 }
 
-/** `agy` streams `count` message chunks back to back, each with words of its own. */
-function burst(quiet: QuietRun, count: number): void {
-  for (let nth = 0; nth < count; nth += 1) {
-    quiet.run.serial += 1;
-    const text = `[burst ${quiet.run.serial}]`;
-    if (sayChunk(quiet, text)) {
-      quiet.streamed.push(text);
-    }
+/**
+ * ACP sends, late, the person's reply the transcript wrote in its own words, chunk by chunk, once their turn ended
+ * at it. It is not new text.
+ */
+function echoReply(quiet: QuietRun): void {
+  if (!quiet.isEchoable || desktopViewOf(quiet.run.world.trace).personTurn !== undefined) {
+    return;
   }
-  quiet.echoable = undefined;
+  quiet.isEchoable = false;
+  quiet.isReplyOwed = false;
+  for (const text of OWN_REPLY) {
+    sayChunk(quiet, text, true);
+  }
 }
 
 export type { QuietRun };
 export {
-  burst,
   echoReply,
   givenCount,
   initializeQuiet,
   readPrompts,
   SETTLE_WAIT_MS,
   sayWaiting,
+  sayWord,
   startQuietRun,
   writeStep,
 };

@@ -5,7 +5,7 @@ import { describeError } from "./acp-error.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import type { ActivePrompt, OpenTool } from "./acp-turn-steer.types.ts";
+import type { OpenTool } from "./acp-turn-steer.types.ts";
 import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 /*
@@ -41,19 +41,14 @@ interface WakeupState {
    * ends the wait, not a clock: the transcript may lag by any time.
    */
   recentTurnDedup: string | undefined;
-  /** The text of the last step of the person's turn the transcript recorded; what ACP said past it is yet to be. */
+  /**
+   * The text of the person's turn's reply step while the turn's text is still that reply's (nothing said since), so
+   * what lies past it is known at the turn's end; empty once ACP says more or the turn's text was cut at a step.
+   */
   turnStepText: string;
   readonly pendingTranscriptTools: string[];
   readonly openAcpTools: Map<string, OpenTool>;
-  /** What ACP said while no turn was open, held until the transcript says `agy` is at work (`acp-wakeup-held-acp`). */
-  readonly heldAcp: JsonRecord[];
-  /** The transcript said `agy` is at work on its own before ACP said anything of it: ACP's next line is drawn. */
-  isTranscriptAhead: boolean;
-  /**
-   * Whether a step of this session's transcript was ever read. Until one is, the transcript cannot say where `agy`'s
-   * own work begins or ends (none watched, `--agy-reads=off`, a store not where it is looked for), so ACP opens and ends
-   * that work's turns, as it did before the transcript decided them; once one is, only the transcript does.
-   */
+  /** Whether a step of this session's transcript was ever read (none watched, `--agy-reads=off`, a store elsewhere). */
   hasReadTranscript: boolean;
   /** Whether Desktop was told that `agy`'s own work is shown from ACP alone, no transcript step having been read. */
   hasToldUnread: boolean;
@@ -73,18 +68,14 @@ interface WakeupState {
    * forgotten when a turn begins or ends.
    */
   isMessageWaiting: boolean;
-  /** The end of a reply drawn from `agy`'s transcript, which ACP may still repeat after the turn ended. */
-  lateReplyTail: string;
-  /** The whole of what was awaited: ACP may send its copy more than once, and each is a repeat. */
-  lateReplyWhole: string;
-  hasReadLateReply: boolean;
-  /** The transcript drew that reply's thinking too, so ACP's late copy of the thought is a repeat; else it is new. */
-  isLateThoughtRepeat: boolean;
   /**
-   * The person's prompt whose reply's copy is awaited; none for a reply of `agy`'s own turn. ACP sends a prompt's lines
-   * before its answer, so in a later person's turn, once `agy` answered that prompt, text is that turn's own.
+   * The end of a reply the transcript drew because ACP had not streamed it yet when the turn ended: ACP still owes it.
+   * Nothing owed survives the beginning of a new turn.
    */
-  lateReplyPrompt: ActivePrompt | undefined;
+  lateReplyTail: string;
+  hasReadLateReply: boolean;
+  /** ACP's chunks that may be the start of the owed tail: withheld, drawn in order if the text goes elsewhere. */
+  readonly lateReplyWithheld: JsonRecord[];
 }
 
 /** The clock the turn's waits run on (`AcpSessionDeps.turnTimer`). */
@@ -240,8 +231,8 @@ function settleOpenAcpTool(
 ): void {
   state.openAcpTools.delete(toolCallId);
   live.drawer.onUpdate(toolResultUpdateOf(toolCallId, step));
+  // What `agy` said while the call ran is in no step yet: a later step records it.
   state.hasAcpTextOutput = false;
-  state.acpStepText = "";
 }
 
 function continuedTurnText(state: WakeupState): string {
@@ -269,8 +260,6 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     turnStepText: "",
     pendingTranscriptTools: [],
     openAcpTools: new Map(),
-    heldAcp: [],
-    isTranscriptAhead: false,
     hasReadTranscript: false,
     hasToldUnread: false,
     acpIdleTimer: undefined,
@@ -280,9 +269,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     isReplyDelayed: false,
     isMessageWaiting: false,
     lateReplyTail: "",
-    lateReplyWhole: "",
-    isLateThoughtRepeat: false,
-    lateReplyPrompt: undefined,
+    lateReplyWithheld: [],
     hasReadLateReply: false,
   };
 }

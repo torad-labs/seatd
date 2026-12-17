@@ -10,18 +10,18 @@ import {
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { createFakeSubagentWatch, createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { linesRead, waitUntil } from "./_acp-wait.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, wireObject } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 const SIBLING = "22222222-2222-4222-8222-222222222222";
 
-async function emitUnownedSpawn(
+function emitUnownedSpawn(
   source: string,
   agy: FakeAgy,
   wake: ReturnType<typeof createFakeWakeupWatch>,
-): Promise<void> {
+): void {
   const rawInput = wireObject([
     ["Prompt", "Review"],
     ["Role", "Reviewer"],
@@ -48,10 +48,6 @@ async function emitUnownedSpawn(
         rawOutput: { conversationId: SIBLING },
       }),
     );
-    // ACP alone opens no turn: the transcript records the step the card is of.
-    await linesRead();
-    const call = { name: "other_tool", input: rawInput };
-    wake.emit({ kind: "planner", content: "", thinking: "", usage: undefined, toolCalls: [call] });
   }
 }
 
@@ -96,7 +92,7 @@ for (const source of ["transcript", "lookalike"]) {
   test(`a ${source} subagent card cannot cancel a conversation, and a report from one only its prompt matched does not end it`, async () => {
     const { agy, wake, watch, emitted, logs, input, running } = await openIdleSession();
     try {
-      await emitUnownedSpawn(source, agy, wake);
+      emitUnownedSpawn(source, agy, wake);
       await waitUntil(() => emitted.some((line) => line.subtype === "task_started"));
       const card = emitted.find((line) => line.subtype === "task_started");
       input.push(

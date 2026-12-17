@@ -13,7 +13,7 @@ import {
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { backgroundTheSuite, createSteerableAgy, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -24,14 +24,6 @@ import { runAcpSession } from "./acp-session.service.ts";
  */
 
 const SETTLE_MS = 20;
-/** The report of a background task of `agy`'s, which wakes it to work of its own. */
-const WAKE: WakeupTranscriptStep = {
-  kind: "wakeup_message",
-  sender: "agy-sess-1/task-7",
-  taskId: "agy-sess-1/task-7",
-  status: "completed",
-  summary: "Command exited with code 0.",
-};
 
 interface Scene {
   readonly agy: FakeAgy;
@@ -86,7 +78,6 @@ function statusesSinceWorkBegan(harness: SessionHarness): readonly boolean[] {
 
 /** `agy` starts work nobody asked for just now, as it does when a background task of its own reports back. */
 async function agyStartsWorkOfItsOwn(scene: Scene): Promise<void> {
-  scene.wakeup.emit(WAKE);
   scene.agy.emit(
     updateEnvelope({
       sessionUpdate: "agent_thought_chunk",
@@ -192,8 +183,6 @@ test("work agy starts on its own while a turn that ended at its reply is still c
   );
   finishLook();
   await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
-  // ACP alone opens no turn: the suite's report, read from the transcript once the turn closed, says agy is at work.
-  world.wakeup.emit(WAKE);
   await Bun.sleep(SETTLE_MS);
   expect(toldToDesktop(world.harness)).toBe("running");
   expect(recordSaysBusy(world.harness)).toBe(true);

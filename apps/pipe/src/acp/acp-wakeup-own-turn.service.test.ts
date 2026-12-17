@@ -17,7 +17,7 @@ import {
   TRIES_AGAIN,
   toolStep,
 } from "./_acp-discard-scene.ts";
-import { controlLine, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine } from "./_acp-fake.ts";
 import {
   agyReads,
   backgroundTheSuite,
@@ -26,7 +26,7 @@ import {
   sessionStates,
   wasDrawn,
 } from "./_acp-steer-scene.ts";
-import { linesRead, waitUntil } from "./_acp-wait.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { wireObject } from "./acp-json.policy.ts";
 
@@ -262,17 +262,13 @@ test("a wake read while the person's message waits to be sent does not end their
   await endSession(world);
 });
 
-test("a wake read after agy began to answer it over ACP draws that answer, and the turn ends at its reply's quiet", async () => {
+test("a wake read while agy draws a turn of its own over ACP leaves that turn to end at its reply's quiet", async () => {
   // The scene's wait for agy to answer is far longer than the test: a turn left to it would never end here.
   const world = await startAtRest(PAST_THE_LONG_WAIT_MS * PAST_THE_LONG_WAIT_MS);
-  world.agy.emit(
-    updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: WOKE } }),
-  );
-  await linesRead();
+  await agyStreams(world, "agent_message_chunk", WOKE);
   agyWrites(world, [wake(WAKE_STEP)]);
 
   await waitUntil(() => sessionStates(world).at(-1) === "idle");
-  expect(wasDrawn(world, WOKE)).toBe(true);
   await endSession(world);
   expect(sessionStates(world)).toEqual(OWN_TURN_ENDED);
 });

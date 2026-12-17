@@ -8,8 +8,9 @@ import type { ModelOp } from "./_acp-session-model-ops.ts";
  * prompt, done or stopped, Desktop saying a message waits or no longer does, a Stop, `agy` exiting, a change of permission mode, the
  * launcher's drain, Desktop closing its input mid-run), a start-session approval `agy` asks through Desktop's
  * `ccd_session` server, and `agy`'s transcript: it reads its prompts, works a step with a command and its result, or
- * replies with what ACP streamed of the reply; ACP's lagging copy of a reply the transcript wrote first; and time
- * passing with nothing said. A burst of message chunks is for named cases only: the generator's runs stay short.
+ * replies with what ACP streamed of the reply; message chunks of a few words, so a reply often begins as the one before
+ * it began and two turns may say the same; ACP's lagging copy of a person's reply the transcript wrote first; and time
+ * passing with nothing said.
  */
 
 /** Every mode Desktop can set (`_acp-session-model-ops.ts` draws the same). */
@@ -32,10 +33,13 @@ type QuietOp =
   | { readonly kind: "work" }
   /** `agy`'s transcript records its reply: a step with no call. */
   | { readonly kind: "reply" }
-  /** ACP streams, late, the reply `agy`'s transcript wrote in its own words before ACP said any of it. */
+  /**
+   * ACP streams, late, the reply of a person's turn that `agy`'s transcript wrote in its own words before ACP said any
+   * of it, once that turn ended at it and nothing else came since.
+   */
   | { readonly kind: "echo" }
-  /** `agy` streams this many message chunks back to back, with nothing between them. */
-  | { readonly kind: "burst"; readonly count: number }
+  /** `agy` streams a message chunk of one of a few words (`QUIET_WORDS`), which other chunks share. */
+  | { readonly kind: "say"; readonly word: number }
   /** `agy` calls `start_session` on Desktop's `ccd_session` server through the SDK bridge, which asks Desktop. */
   | { readonly kind: "start_session" }
   /** Desktop says a person's message waits, or no longer does. */
@@ -76,7 +80,8 @@ const quietOpArb: fc.Arbitrary<QuietOp> = fc.oneof(
   { weight: OFTEN, arbitrary: plain("read") },
   { weight: SOMETIMES, arbitrary: plain("work") },
   { weight: OFTEN, arbitrary: plain("reply") },
-  { weight: RARELY, arbitrary: plain("echo") },
+  { weight: OFTEN, arbitrary: fc.record({ kind: fc.constant("say" as const), word: fc.nat() }) },
+  { weight: NOW_AND_THEN, arbitrary: plain("echo") },
   {
     weight: NOW_AND_THEN,
     arbitrary: fc.record({ kind: fc.constant("waiting" as const), isWaiting: fc.boolean() }),

@@ -24,8 +24,9 @@ import type { JsonRecord } from "./acp.types.ts";
 /*
  * What can still move a person's turn on `agy` once `agy` replied (`acp-turn-reply.service.ts`). Only the transcript
  * decides where the turn ends: an ACP line after the reply, of whatever kind, puts the end off by the settle wait at
- * most, and ACP said after the end opens no turn on its own (`acp-wakeup-held-acp.service.ts`). When `agy` goes on by
- * itself, its next step takes the reply back inside the wait, or comes later as a turn of `agy`'s own. A person's
+ * most, and what ACP says after the end is a turn of `agy`'s own, drawn at once, but for its copy of a reply the
+ * transcript drew in its place (`acp-wakeup-copies.service.ts`). When `agy` goes on by itself, its next step takes the
+ * reply back inside the wait, or comes later as a turn of `agy`'s own. A person's
  * message Desktop holds is `acp-turn-message-waiting.service.test.ts`.
  */
 

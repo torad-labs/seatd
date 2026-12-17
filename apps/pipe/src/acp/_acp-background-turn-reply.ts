@@ -35,30 +35,9 @@ function replyDrawings(play: Play): number {
   ).length;
 }
 
-/** How many times Desktop may show the reply, at least and at most. */
-interface Showings {
-  readonly least: number;
-  readonly most: number;
-}
-
-/**
- * How many times Desktop should show the reply: never when it has no text, else once. ACP's copies of a reply come
- * before anything new, so a copy is never shown; but once ACP showed a thought or a call after the reply, the same
- * words again may be `agy` saying them anew, and may be shown once more each.
- */
-function replyShowingsOf(script: TurnScript): Showings {
-  if (replyTextOf(script).length === 0) {
-    return { least: 0, most: 0 };
-  }
-  let most = 1;
-  let isAfterNew = false;
-  for (const line of script.lateLines) {
-    if (line === "repeat" && isAfterNew) {
-      most += 1;
-    }
-    isAfterNew = isAfterNew || line === "thought" || line === "unrecorded";
-  }
-  return { least: 1, most };
+/** How many times Desktop should show the reply: never when it has no text, else once, ACP's copy of it never. */
+function replyShowingsOf(script: TurnScript): number {
+  return Number(replyTextOf(script).length > 0);
 }
 
 export { replyDrawings, replyShowingsOf, replyTextOf, streamReply };

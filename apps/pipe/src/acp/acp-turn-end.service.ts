@@ -139,6 +139,7 @@ function holdPrompt(state: AcpSessionState, held: ActivePrompt | undefined): voi
       if (state.steer.heldPrompt === held) {
         state.steer.heldPrompt = undefined;
       }
+      state.wakeup?.onHeldPromptAnswered();
       if (settled.kind !== "result") {
         state.deps.log(`seatd-pipe: the prompt agy held open after its reply ended as ${settled.kind}`);
       }

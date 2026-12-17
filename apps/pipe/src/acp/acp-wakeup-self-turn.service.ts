@@ -6,9 +6,9 @@ import { discardSelfTurnAttempt } from "./acp-turn-discard.service.ts";
 import { isPromptHeld } from "./acp-turn-end.service.ts";
 import { replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
 import { plannerUpdatesOf, toolResultUpdateOf } from "./acp-wakeup.policy.ts";
+import { releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
 import { noteBackgroundTask, type ToolResultStep } from "./acp-wakeup-background.service.ts";
-import { awaitReplyCopy, pastRecentTurn } from "./acp-wakeup-copies.service.ts";
-import { drawHeldAcp } from "./acp-wakeup-held-acp.service.ts";
+import { pastRecentTurn } from "./acp-wakeup-copies.service.ts";
 import type { TaskReports } from "./acp-wakeup-reports.service.ts";
 import {
   armAcpIdleTimer,
@@ -72,8 +72,6 @@ function readSelfTurnPlannerStep(
     live.drawer.onUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: undrawn } });
     state.acpStepText = step.content;
     state.hasAcpTextOutput = true;
-    // ACP may still stream this reply after the turn ended: that copy is a repeat. A thought after it is new work.
-    expectLateReply(state, { content: undrawn, thinking: "" });
   }
   closeSelfTurn(state, "end_turn");
 }
@@ -108,59 +106,26 @@ function handleAcpTranscriptStep(state: WakeupState, reports: TaskReports, step:
   }
 }
 
-/** A reply the transcript drew, which ACP may still stream after its turn ended; its thought too, when drawn. */
-function expectLateReply(
-  state: WakeupState,
-  step: { readonly content: string; readonly thinking: string },
-): void {
-  awaitReplyCopy(state, step.content, { prompt: undefined, isThoughtDrawn: step.thinking.trim().length > 0 });
-}
-
-/**
- * A step read outside a turn while `agy` holds a prompt, before ACP said anything of it. `agy` streams that prompt's
- * work over ACP, and the step would draw it twice, so ACP draws it when it comes: true when the step is left to it. A
- * reply is drawn from the step, which ends the turn, and ACP's lagging stream of it is known as the repeat.
- */
-function isLeftToAcp(
-  state: WakeupState,
-  step: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
-): boolean {
-  if (step.toolCalls.length > 0) {
-    state.isTranscriptAhead = true;
-    return true;
-  }
-  state.isTranscriptAhead = false;
-  expectLateReply(state, step);
-  return false;
-}
-
 function handleTranscriptPlanner(
   state: WakeupState,
   reports: TaskReports,
   read: Extract<WakeupTranscriptStep, { readonly kind: "planner" }>,
 ): void {
-  if (state.session.steer.cancellingPrompt !== undefined) {
+  // While agy holds or cancels a prompt it streams over ACP; the transcript step would draw it twice.
+  if (isPromptHeld(state.session) || state.session.steer.cancellingPrompt !== undefined) {
     return;
   }
-  const isHeld = isPromptHeld(state.session);
   if (read.isDiscarded === true) {
-    // An attempt ACP streamed first is `agy` at work: the turn shows what it said and waits for the next try.
-    const isDrawn = drawHeldAcp(state);
-    if (!isHeld || isDrawn) {
-      discardSelfTurnAttempt(state);
-    }
+    discardSelfTurnAttempt(state);
     return;
   }
   const step = pastRecentTurn(state, read);
   if (step === undefined) {
     return;
   }
-  // `agy` is at work on its own, and ACP said something of it first: the turn is drawn from that, live.
-  if (drawHeldAcp(state)) {
+  // A turn begins: nothing ACP owed survives it, and what was withheld as its start opens it over ACP.
+  if (releaseOwedReply(state)) {
     handleAcpTranscriptStep(state, reports, step);
-    return;
-  }
-  if (isHeld && isLeftToAcp(state, step)) {
     return;
   }
   const live = openSelfTurn(state, "transcript");
@@ -178,8 +143,6 @@ function handleTranscriptPlanner(
     live.drawer.onUpdate(update);
   }
   if (step.toolCalls.length === 0) {
-    // ACP's late copy of what the transcript drew here, its reply and any thinking, is a repeat.
-    expectLateReply(state, step);
     closeSelfTurn(state, "end_turn");
   }
 }
@@ -203,10 +166,9 @@ function readSelfTurnStep(state: WakeupState, reports: TaskReports, step: Wakeup
     handleAcpTranscriptStep(state, reports, step);
     return;
   }
-  if (step.kind === "user_input") {
-    // A prompt read late may be one already answered: the reply the transcript has yet to record is still awaited.
-    state.isTranscriptAhead = false;
-  } else if (step.kind === "planner") {
+  // A prompt read late may be one already answered: the record of what its turn drew is still awaited, so it is read
+  // past without ending that wait.
+  if (step.kind === "planner") {
     handleTranscriptPlanner(state, reports, step);
   } else if (step.kind === "tool_result") {
     handleTranscriptToolResult(state, reports, step);

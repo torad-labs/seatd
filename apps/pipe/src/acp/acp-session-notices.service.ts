@@ -66,9 +66,9 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
   wakeup.onUnsolicitedAcpUpdate(update);
 }
 
-/** A line ACP sends in a person's turn is drawn in it, unless it is ACP's late copy of a reply already drawn. */
+/** A line ACP sends in a person's turn is drawn in it. */
 function drawTurnUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, update: JsonRecord): void {
-  if (state.live === undefined || wakeup.isLateRepeat(update)) {
+  if (state.live === undefined) {
     return;
   }
   if (isDrawnTurnUpdate(update)) {

@@ -94,20 +94,30 @@ function isDrainHeldAtQuietExit(trace: Trace, id: string | undefined): boolean {
 }
 
 /**
- * Text `about` was said after a Stop given with no person's turn open, and before `agy` answered any prompt: the Stop
- * cancelled the prompt `agy` held after its reply, and the cancel was still in flight.
+ * Text `about` was said, at one of the places it was said (a few words make every text), after a Stop given with no
+ * person's turn open, and before `agy` answered the prompt it cancelled: the Stop cancelled the prompt `agy` held
+ * after its reply, and the cancel was still in flight.
  */
 function isSaidWhileStopCancels(trace: Trace, about: string | undefined): boolean {
-  const saidAt = trace.findIndex((event) => event.kind === "said" && event.text === about);
+  return trace.some((event, at) => event.kind === "said" && event.text === about && isCancelledAt(trace, at));
+}
+
+/** The text said at `saidAt` came after a Stop with no person's turn open, before `agy` answered the prompt it cancelled. */
+function isCancelledAt(trace: Trace, saidAt: number): boolean {
   const stopAt = trace
-    .slice(0, Math.max(0, saidAt))
+    .slice(0, saidAt)
     .findLastIndex(
       (event) => event.kind === "control" && stringField(event.request, "subtype") === "interrupt",
     );
-  if (saidAt < 0 || stopAt < 0 || desktopViewOf(trace, stopAt).personTurn !== undefined) {
+  if (stopAt < 0 || desktopViewOf(trace, stopAt).personTurn !== undefined) {
     return false;
   }
-  return !trace.slice(stopAt, saidAt).some((event) => event.kind === "prompt_end");
+  // The Stop cancels the newest prompt `agy` was given: until that one is answered, the cancel is in flight.
+  const given = trace.slice(0, stopAt).findLast((event) => event.kind === "prompt");
+  const cancelled = given?.kind === "prompt" && given.prompt;
+  return !trace
+    .slice(stopAt, saidAt)
+    .some((event) => event.kind === "prompt_end" && event.prompt === cancelled);
 }
 
 const QUIET_EXCEPTIONS: readonly QuietException[] = [
@@ -158,6 +168,7 @@ const QUIET_EXCEPTIONS: readonly QuietException[] = [
     minimal: [
       { kind: "user" },
       { kind: "read" },
+      { kind: "update", update: "agent_message_chunk" },
       { kind: "reply" },
       { kind: "quiet" },
       { kind: "interrupt" },

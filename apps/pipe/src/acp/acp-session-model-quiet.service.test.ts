@@ -2,12 +2,11 @@ import { expect, test } from "bun:test";
 import fc from "fast-check";
 import {
   A_CARD_ANSWERED_AT_REST,
-  A_REPLY_ACP_LAGS_BEHIND,
-  A_REPLY_ACP_SENDS_INTO_THE_NEXT_TURN,
+  A_REPLY_ACP_SENDS_AFTER_ITS_TURN,
   A_REPLY_AFTER_A_CARD_AT_REST,
   A_REPLY_PAST_A_STEP_OF_CALLS,
   A_REPLY_RECORDED_LONG_AFTER_ITS_TURN,
-  A_REPLY_THE_TRANSCRIPT_RECORDED_FIRST,
+  A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
   A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT,
   A_STOPPED_TURN_RECORDED_AFTER_A_LATE_READ,
   A_THOUGHT_AFTER_A_DRAWN_REPLY,
@@ -16,7 +15,10 @@ import {
   MORE_TEXT_AFTER_A_RECORDED_REPLY,
   ONE_THOUGHT_AFTER_THE_REPLY,
   OWN_TEXT_OVER_TWO_TURNS,
-  PAST_THE_HOLD_ON_ITS_OWN,
+  THE_REVIEWERS_SEEDS,
+  THE_SAME_REPLY_TWICE,
+  THE_SAME_WORDS_PAST_A_RECORDED_REPLY,
+  WORDS_WHILE_A_CALL_RUNS,
 } from "./_acp-session-quiet-cases.ts";
 import { QUIET_EXCEPTIONS } from "./_acp-session-quiet-drains.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
@@ -46,11 +48,12 @@ const SEED: number = seedOf(Bun.env.ACP_QUIET_SEED);
 const THIS_FILE = "apps/pipe/src/acp/acp-session-model-quiet.service.test.ts";
 /**
  * The coverage check's own, fixed draw, of which at least one in `COVERAGE_SHARE` must reach quiescence: a Stop, an
- * exit, a close or a card left open each keep a run from it, so it is rarer than when the model had none of them.
+ * exit, a close, a card left open or ACP beginning a turn of `agy`'s own each keep a run from it, so it is rarer than
+ * when the model had none of them.
  */
 const COVERAGE_SEED = 20_261_217;
 const COVERAGE_RUNS = 600;
-const COVERAGE_SHARE = 30;
+const COVERAGE_SHARE = 40;
 /** Everything the fixed draw must reach: each operation taking effect, and each check with something to check. */
 const MUST_REACH: readonly string[] = [
   "a Stop",
@@ -79,7 +82,6 @@ function seedOf(text: string | undefined): number {
 test.each([
   ["agy exits with a card open at rest", AN_EXIT_WITH_A_CARD_OPEN, true],
   ["agy exits with a card open at rest, with no transcript watched", AN_EXIT_WITH_A_CARD_OPEN, false],
-  ["a reply the transcript recorded before ACP streamed it", A_REPLY_THE_TRANSCRIPT_RECORDED_FIRST, true],
   ["a thought after a reply the transcript drew", A_THOUGHT_AFTER_A_DRAWN_REPLY, true],
   [
     "a stopped turn of agy's own the transcript records after a late read of the prompt",
@@ -87,7 +89,7 @@ test.each([
     true,
   ],
   ["more text after a reply the transcript recorded in the turn", MORE_TEXT_AFTER_A_RECORDED_REPLY, true],
-  ["a person's reply ACP sends late into their next turn", A_REPLY_ACP_SENDS_INTO_THE_NEXT_TURN, true],
+  ["the reviewer's seeds 1601757251 and -1598450967, shrunk", THE_REVIEWERS_SEEDS, true],
 ] satisfies [string, readonly QuietOp[], boolean][])(
   "%s: every invariant holds",
   async (_name, ops, hasTranscript) => {
@@ -101,6 +103,10 @@ test.each([
   ["an unrecorded call after the reply", AN_UNRECORDED_CALL_AFTER_THE_REPLY],
   ["a reply after a card answered at rest", A_REPLY_AFTER_A_CARD_AT_REST],
   ["a card answered at rest", A_CARD_ANSWERED_AT_REST],
+  [
+    "a person's reply the transcript wrote first, which ACP sends whole after the turn",
+    A_REPLY_ACP_SENDS_AFTER_ITS_TURN,
+  ],
 ])("%s: Desktop is told the turn ended within two settle waits", async (_name, ops) => {
   const found = await runQuietModel(ops);
   expect(found.broken).toEqual([]);
@@ -108,8 +114,11 @@ test.each([
 });
 
 test.each([
-  ["more message chunks than the hold, said on agy's own", PAST_THE_HOLD_ON_ITS_OWN],
-  ["agy's own reply, which ACP sends again after the transcript recorded it", A_REPLY_ACP_LAGS_BEHIND],
+  [
+    "a reply that begins as the last one began, after a reply ACP still owed",
+    A_REPLY_THAT_BEGINS_AS_THE_LAST_BEGAN,
+  ],
+  ["the same reply in two turns in a row", THE_SAME_REPLY_TWICE],
   ["a person's reply the transcript records long after the turn ended", A_REPLY_RECORDED_LONG_AFTER_ITS_TURN],
 ])("%s: every text is drawn exactly once, and the turn ends", async (_name, ops) => {
   const found = await runQuietModel(ops);
@@ -126,6 +135,11 @@ test.each([
   ],
   ["agy's own text, recorded after a Stop that found no turn open", A_STOP_BEFORE_THE_RECORD_OF_OWN_TEXT],
   ["agy's own text over two of its turns, recorded as one step", OWN_TEXT_OVER_TWO_TURNS],
+  ["agy's own words said while a call runs, recorded after its turn ended", WORDS_WHILE_A_CALL_RUNS],
+  [
+    "the same words said past a recorded reply, recorded after the turn",
+    THE_SAME_WORDS_PAST_A_RECORDED_REPLY,
+  ],
 ])("%s: every text is drawn exactly once", async (_name, ops) => {
   const found = await runQuietModel(ops);
   expect(found.broken).toEqual([]);

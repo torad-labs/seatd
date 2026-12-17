@@ -283,20 +283,5 @@ async function settledWith<T>(
   }
 }
 
-/** Turns of the event loop past what reading a line sent over an in-memory channel takes. */
-const READ_TURNS = 20;
-
-/**
- * Lets the translator read what was sent to it over an in-memory channel, where reading it shows Desktop nothing
- * a test could wait for: `agy`'s ACP lines held while no turn is open. It counts turns of the event loop, never time.
- */
-async function linesRead(): Promise<void> {
-  for (let turn = 0; turn < READ_TURNS; turn += 1) {
-    await new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    });
-  }
-}
-
 export type { Ending, WaitOptions };
-export { awaiting, endingOf, linesRead, waitUntil };
+export { awaiting, endingOf, waitUntil };

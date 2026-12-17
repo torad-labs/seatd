@@ -10,7 +10,7 @@ import {
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { linesRead, waitUntil } from "./_acp-wait.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
@@ -19,7 +19,8 @@ import { runAcpSession } from "./acp-session.service.ts";
  * Where a turn of `agy`'s own begins and ends depends on whether a step of the session's transcript was ever read.
  * Until one is, ACP opens the turn and its quiet ends it, a turn of thoughts alone included, and Desktop is told once,
  * when a person's turn ends, that this is how `agy`'s own work is shown. Once one is, what `agy` says with no turn open
- * waits for the transcript: a person's next turn draws it first, inside that turn, and a Stop leaves it waiting.
+ * still opens its own turn at once, drawn live; a Stop ends that turn as stopped, and a person's message ends it
+ * before the person's own turn begins.
  */
 
 const QUIET_MS = 20;
@@ -117,21 +118,26 @@ test("with no transcript step read, a turn of agy's own thoughts opens over ACP 
   ]);
 });
 
-test("once a transcript step was read, what agy says with no turn open is drawn first inside the person's next turn, which has one result; a Stop before it leaves it waiting", async () => {
+/**
+ * A person's turn `agy` answers at once, which ends before any step of its transcript was read (so Desktop is told
+ * once why), and then the step that read its prompt: from here on a step has been read.
+ */
+async function readTurn(scene: Scene): Promise<void> {
+  await personsTurn(scene, "u-1");
+  scene.transcript.emit({ kind: "user_input", content: "<USER_REQUEST>\nGo on\n</USER_REQUEST>" });
+}
+
+test("once a transcript step was read, what agy says with no turn open is drawn at once as its own turn, which a Stop ends as stopped", async () => {
   const scene = await startScene();
-  scene.stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Start" } });
-  await waitUntil(() => scene.agy.calls.some((call) => call.method === "session/prompt"));
-  scene.transcript.emit({ kind: "user_input", content: "<USER_REQUEST>\nStart\n</USER_REQUEST>" });
-  await waitUntil(() => results(scene).length === 1 && scene.harness.records.at(-1)?.isBusy === false);
+  await readTurn(scene);
   scene.agy.emit(said("agent_message_chunk", "[said on its own]"));
-  await linesRead();
+  await waitUntil(() => shown(scene).includes("drawn [said on its own]"));
   scene.stdin.push(controlLine("stop", { subtype: "interrupt" }));
   await waitUntil(() => findControlReply(scene.harness.emitted, "stop") !== undefined);
   await personsTurn(scene, "u-2");
   scene.stdin.end();
   await scene.running;
 
-  // The step was read after the first turn ended, so Desktop was told once, then, how agy's own work showed.
   expect(shown(scene)).toEqual([
     "state running",
     "result u-1",
@@ -139,7 +145,36 @@ test("once a transcript step was read, what agy says with no turn open is drawn 
     "notice true",
     "state running",
     "drawn [said on its own]",
+    "result null",
+    "state idle",
+    "state running",
     "result u-2",
     "state idle",
+  ]);
+});
+
+test("once a transcript step was read, a thought and words agy says after its reply are drawn at once as its own turn, never inside the person's next turn", async () => {
+  const scene = await startScene();
+  await readTurn(scene);
+  scene.agy.emit(said("agent_thought_chunk", "[a thought of its own]"));
+  scene.agy.emit(said("agent_message_chunk", "[words of its own]"));
+  await waitUntil(() => shown(scene).includes("drawn [words of its own]"));
+  await personsTurn(scene, "u-2");
+  scene.stdin.end();
+  await scene.running;
+
+  const shownToDesktop = shown(scene);
+  expect(shownToDesktop.slice(0, shownToDesktop.indexOf("result u-2") + 1)).toEqual([
+    "state running",
+    "result u-1",
+    "state idle",
+    "notice true",
+    "state running",
+    "drawn [a thought of its own]",
+    "drawn [words of its own]",
+    "result null",
+    "state idle",
+    "state running",
+    "result u-2",
   ]);
 });

@@ -13,7 +13,7 @@ import {
   startTurn,
   wasDrawn,
 } from "./_acp-steer-scene.ts";
-import { linesRead, waitUntil } from "./_acp-wait.ts";
+import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 
 /*
@@ -24,10 +24,10 @@ import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 
 /** Long enough for an idle-timed turn of `agy`'s own to close in a test. */
 const OWN_TURN_IDLE_MS = 20;
-/** The turns of the first test: the first, and the next message's, inside which what `agy` said between is drawn. */
-const TWO_TURNS = 2;
-/** The turns ended before the next message was read: the first alone. */
-const TURNS_BEFORE_READ = 1;
+/** The turns of the first test: the first, `agy`'s own work after it, and the next message's. */
+const THREE_TURNS = 3;
+/** The turns ended before the next message was read: the first and `agy`'s own. */
+const TURNS_BEFORE_READ = 2;
 /** Calls `agy` makes in one step. The command the suite's task is of is the second: the first has its title. */
 const PARALLEL_CALLS = [
   ["read-1", "README.md", "read"],
@@ -93,8 +93,7 @@ test("agy's own reply step landing after the next turn began does not end that t
       content: { type: "text", text: "Half the suite passed." },
     }),
   );
-  // ACP alone opens no turn: the person's next turn draws what agy said first, inside it.
-  await linesRead();
+  await waitUntil(() => wasDrawn(world, "Half the suite passed."));
   queueFollowUp(world);
   await waitUntil(() => promptCalls(world.agy).length === 2);
   world.wakeup.emit({
@@ -108,21 +107,16 @@ test("agy's own reply step landing after the next turn began does not end that t
   const resultsBeforeRead = resultsOf(world).length;
   world.wakeup.emit({ kind: "user_input" });
   await emitReply(world, "Linux checked.");
-  await waitUntil(() => resultsOf(world).length === TWO_TURNS);
+  await waitUntil(() => resultsOf(world).length === THREE_TURNS);
   secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
   await finish(world);
 
   expect(resultsBeforeRead).toBe(TURNS_BEFORE_READ);
-  expect(resultsOf(world)).toHaveLength(TWO_TURNS);
-  expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle"]);
-  const drawnAt = world.harness.emitted.findIndex((line) =>
-    JSON.stringify(line).includes("Half the suite passed."),
-  );
-  const followUpAt = world.harness.emitted.findIndex((line) => line.type === "user" && line.uuid === "u-2");
-  expect(drawnAt).toBeGreaterThan(followUpAt);
+  expect(resultsOf(world)).toHaveLength(THREE_TURNS);
+  expect(sessionStates(world)).toEqual(["running", "idle", "running", "idle", "running", "idle"]);
 });
 
-test("a call agy began with no turn open is drawn inside the next message's turn and answered there, once", async () => {
+test("a turn of agy's own closed by a new message answers the call it was running, and only once", async () => {
   const { world } = await endFirstTurnAtReply({});
   world.agy.emit(
     updateEnvelope({
@@ -132,9 +126,10 @@ test("a call agy began with no turn open is drawn inside the next message's turn
       kind: "execute",
     }),
   );
-  await linesRead();
+  await waitUntil(() => wasDrawn(world, "cmd-own"));
   queueFollowUp(world);
   await waitUntil(() => promptCalls(world.agy).length === 2);
+  await waitUntil(() => answersTo(world, "cmd-own").length === 1);
   world.agy.emit(
     updateEnvelope({
       sessionUpdate: "tool_call_update",
@@ -148,10 +143,8 @@ test("a call agy began with no turn open is drawn inside the next message's turn
   const { emitted } = world.harness;
   expect(answersTo(world, "cmd-own")).toHaveLength(1);
   const isFollowUp = (line: JsonRecord): boolean => line.type === "user" && line.uuid === "u-2";
-  const callAt = emitted.findIndex(
-    (line) => line.type === "assistant" && JSON.stringify(line).includes("cmd-own"),
-  );
-  expect(callAt).toBeGreaterThan(emitted.findIndex(isFollowUp));
+  const answerAt = emitted.findIndex((line) => answersTo(world, "cmd-own").includes(line));
+  expect(answerAt).toBeLessThan(emitted.findIndex(isFollowUp));
 });
 
 test("a reply step read before ACP's last chunk ends the turn with the whole reply, and the late chunk is not a turn", async () => {
