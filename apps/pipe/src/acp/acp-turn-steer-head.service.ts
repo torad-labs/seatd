@@ -15,11 +15,14 @@ function isSteerablePriority(line: JsonRecord): boolean {
 
 /**
  * Whether a queued request holds the messages behind it out of the running turn: a change the person made before them
- * that they are written for (`shouldKeepOrder` in `acp-request-decisions.policy.ts`, and a mode change). Any other only
- * waits for the turn to end, and holds nothing.
+ * that they are written for (`shouldKeepOrder` in `acp-request-decisions.policy.ts`, and a mode change), unless it is
+ * the same request sent again while the first was served (`queuedControlOf`). Any other only waits for the turn to
+ * end, and holds nothing.
  */
 function holdsLaterMessages(action: Extract<QueuedAction, { readonly kind: "control" }>): boolean {
-  return action.beginMode !== undefined || keepsOrderWithMessages(action.request);
+  return (
+    action.isRepeat !== true && (action.beginMode !== undefined || keepsOrderWithMessages(action.request))
+  );
 }
 
 /**

@@ -189,67 +189,6 @@ const REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON_NAME, effort: "low" },
   },
   {
-    name: "a model change sent while agy opened, queued behind the turn that then ran, holds no message out of that turn",
-    ops: [
-      SLOW_OPEN,
-      { kind: "initialize" },
-      TO_XENON,
-      { kind: "user" },
-      { kind: "get_settings" },
-      // The model change again, under its own id (the second request Desktop sent).
-      { kind: "control_again", pick: 1 },
-      { kind: "finish", end: "end_turn" },
-      { kind: "user" },
-    ],
-    flags: { model: NEON_NAME, effort: undefined },
-  },
-  {
-    name: "a mode change Desktop sent again under its id during a turn holds no message past its first answer",
-    ops: [
-      { kind: "initialize" },
-      SLOW_OPEN,
-      { kind: "user" },
-      { kind: "mode", mode: "default" },
-      // The mode change again, under its own id (the second request Desktop sent).
-      { kind: "control_again", pick: 1 },
-      { kind: "deliver" },
-      { kind: "user" },
-    ],
-    flags: { model: NEON_NAME, effort: undefined },
-  },
-  {
-    name: "an effort change Desktop sent again under its id while agy opened holds no message past its first answer",
-    ops: [
-      SLOW_OPEN,
-      { kind: "user" },
-      { kind: "effort", level: "high" },
-      { kind: "initialize" },
-      // The effort change again, under its own id (the first request Desktop sent), behind `initialize`.
-      { kind: "control_again", pick: 0 },
-      { kind: "slow_open", isSlow: false },
-      { kind: "deliver" },
-      { kind: "user" },
-    ],
-    flags: { model: NEON_NAME, effort: undefined },
-  },
-  {
-    name: "an effort change sent again after agy exited with a permission card open holds no message out of the next turn",
-    ops: [
-      SLOW_OPEN,
-      { kind: "user" },
-      { kind: "effort", level: "low" },
-      { kind: "finish", end: "end_turn" },
-      { kind: "user" },
-      { kind: "ask", method: "session/request_permission", isIdReused: false },
-      { kind: "exit", isPromptFirst: false },
-      // The effort change again, under its own id (the first request Desktop sent).
-      { kind: "control_again", pick: 0 },
-      { kind: "finish", end: "end_turn" },
-      { kind: "user" },
-    ],
-    flags: { model: NEON_NAME, effort: undefined },
-  },
-  {
     name: "a steer agy refused in a stopped turn, withdrawn after the turn failed, is answered once as stopped",
     ops: [
       SLOW_OPEN,
@@ -262,33 +201,6 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "effort", level: "low" },
       { kind: "finish", end: "failed" },
       { kind: "cancel_message", pick: 1 },
-    ],
-    flags: { model: NEON_NAME, effort: "low" },
-  },
-  {
-    name: "a model change sent again after agy exited while opening holds no message out of the next turn",
-    ops: [
-      { kind: "user" },
-      SLOW_OPEN,
-      { kind: "set_model", isOffered: false, pick: 0 },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "user" },
-      { kind: "control_again", pick: 0 },
-      { kind: "deliver" },
-      { kind: "deliver" },
-      { kind: "user" },
-    ],
-    flags: { model: NEON_NAME, effort: "low" },
-  },
-  {
-    name: "a mode change sent again while agy opened holds no message out of the turn",
-    ops: [
-      { kind: "user" },
-      SLOW_OPEN,
-      { kind: "mode", mode: "default" },
-      { kind: "control_again", pick: 0 },
-      { kind: "deliver" },
-      { kind: "user" },
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },

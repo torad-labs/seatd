@@ -33,6 +33,7 @@ import { slashCommandsOf } from "./acp-session-live.service.ts";
 import {
   type AcpSessionState,
   type QueuedControlAction,
+  queuedControlOf,
   storeManifests,
   trackImmediate,
 } from "./acp-session-mcp.service.ts";
@@ -266,10 +267,10 @@ function queuedPlaceOf(state: AcpSessionState, asked: Asked): number {
 /** Serves a request the table serves from the queue: at once when its route allows, else in its turn. */
 function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
   if (canServeNow(state, name)) {
-    trackImmediate(state, FROM_QUEUE(name)(state, asked), { requestId: asked.requestId });
+    trackImmediate(state, FROM_QUEUE(name)(state, asked), asked);
     return;
   }
-  const action: QueuedControlAction = { kind: "control", requestId: asked.requestId, request: asked.request };
+  const action = queuedControlOf(state, asked.requestId, asked.request);
   state.queuedActions.splice(queuedPlaceOf(state, asked), 0, action);
   state.kickActions();
 }
@@ -299,7 +300,7 @@ function serveReadyControl(state: AcpSessionState, action: QueuedControlAction):
   }
   state.queuedActions.splice(state.queuedActions.indexOf(action), 1);
   const asked: Asked = { requestId: action.requestId, request: action.request };
-  trackImmediate(state, FROM_QUEUE(name)(state, asked), { requestId: asked.requestId });
+  trackImmediate(state, FROM_QUEUE(name)(state, asked), asked);
   return true;
 }
 
