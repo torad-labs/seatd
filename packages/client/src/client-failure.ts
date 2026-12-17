@@ -15,10 +15,20 @@ export type ClientFailure =
   | { readonly kind: "refused"; readonly error: OrUnknown<ErrorCode>; readonly reason: string }
   /** The socket could not be opened, could not be written to, went away, or the daemon stopped answering. */
   | { readonly kind: "transport"; readonly reason: string }
-  /** A frame arrived that this build cannot read. The connection is no longer trustworthy. */
-  | { readonly kind: "protocol"; readonly reason: string }
+  /**
+   * A frame arrived that this build cannot read. The connection is no longer trustworthy. A hello this build cannot
+   * read says how it differs from seatd's, so a caller can tell another program from another seatd release.
+   */
+  | { readonly kind: "protocol"; readonly reason: string; readonly hello?: HelloMismatch }
   /** The caller closed the client, or it was closed under them. */
   | { readonly kind: "closed"; readonly reason: string };
+
+/**
+ * How a hello differs from this build's: not seatd's hello at all, or seatd's naming another protocol version.
+ */
+export type HelloMismatch =
+  | { readonly kind: "notSeatd" }
+  | { readonly kind: "otherVersion"; readonly protocolVersion: number };
 
 export function refusedFailure(error: OrUnknown<ErrorCode>, reason: string): ClientFailure {
   return { kind: "refused", error, reason };
@@ -30,6 +40,11 @@ export function transportFailure(reason: string): ClientFailure {
 
 export function protocolFailure(reason: string): ClientFailure {
   return { kind: "protocol", reason };
+}
+
+/** A hello this build cannot read, and how it differs from seatd's. */
+export function helloFailure(reason: string, hello: HelloMismatch): ClientFailure {
+  return { kind: "protocol", reason, hello };
 }
 
 export function closedFailure(reason: string): ClientFailure {

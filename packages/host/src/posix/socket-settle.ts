@@ -155,7 +155,8 @@ type RefusedDisposition = Exclude<PathDisposition, "absent" | "staleOwned">;
 function refusalDetail(disposition: RefusedDisposition, socketPath: string): string {
   switch (disposition) {
     case "livePeer": {
-      return `a live peer answers at ${socketPath}; nothing was removed`;
+      // The lease is held here, so whatever answers took no seatd lease for this path: it is another program.
+      return `a live program that is not seatd answers at ${socketPath}, without seatd's lease for it; nothing was removed`;
     }
     case "foreignOwner": {
       return `the socket at ${socketPath} belongs to another user; nothing was removed`;

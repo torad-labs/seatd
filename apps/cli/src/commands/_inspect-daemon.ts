@@ -43,6 +43,8 @@ export function startDaemon(
     readonly shouldCloseAfterReply?: boolean;
     readonly root?: string;
     readonly capabilities?: readonly string[] | undefined;
+    /** The whole reply to the token, in place of seatd's hello: what a daemon that is not seatd answers. */
+    readonly hello?: JsonValue;
   } = {},
 ): { readonly socketPath: string; stop(): void } {
   const { root, verb = "status" } = options;
@@ -51,6 +53,8 @@ export function startDaemon(
     socketPath = `${root}/seatd.sock`;
   }
   const decoder = new FrameDecoder();
+  const greeting =
+    options.hello ?? hello(options.capabilities ?? ["fleet-status", "seat-info", "styled-screen"]);
   const server = Bun.listen({
     unix: socketPath,
     socket: {
@@ -60,7 +64,7 @@ export function startDaemon(
           if (frame.kind === "payload" && isJsonObjectValue(frame.payload)) {
             const request = frame.payload;
             if (typeof request.token === "string") {
-              reply(socket, hello(options.capabilities ?? ["fleet-status", "seat-info", "styled-screen"]));
+              reply(socket, greeting);
             } else if (request.verb === verb) {
               reply(socket, answerTo(response, request), options.shouldCloseAfterReply);
             }
