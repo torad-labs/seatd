@@ -118,6 +118,21 @@ const RESENT_REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
+  {
+    name: "an effort change sent again after agy exited during a turn holds no message out of the turn given again",
+    // Seed 1129349804, from main's sweep: the second copy held the message until the first message's turn ended.
+    ops: [
+      { kind: "user" },
+      SLOW_OPEN,
+      { kind: "effort", level: "low" },
+      { kind: "exit", isPromptFirst: false },
+      // The effort change again, under its own id (the first request Desktop sent).
+      { kind: "control_again", pick: 0 },
+      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
 ];
 
 /** Those whose sequence also shows a violation a named exception excuses, which every other invariant holds past. */

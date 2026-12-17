@@ -261,6 +261,35 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON_NAME, effort: "low" },
   },
+  {
+    name: "Send now behind a mode change sent after a Stop leaves the message before it to run, given again once agy loses it",
+    // Seed 1842747408, from main's sweep: answered `applied`, the message before it was lost and reported stopped.
+    ops: [
+      USER,
+      STOP,
+      USER,
+      { kind: "mode", mode: "default" },
+      USER,
+      { kind: "send_now", pick: 0 },
+      END_TURN,
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name: "Send now as the message before it is given to an agy already gone stops that message's turn all the same",
+    // Seed 841997077: the stop made with no `agy` to hear it, which the stop ledger heard only from a cancel.
+    ops: [
+      { kind: "initialize" },
+      SLOW_OPEN,
+      { kind: "control", subtype: "mcp_set_servers" },
+      USER,
+      USER,
+      { kind: "send_now", pick: 0 },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { model: NEON_NAME, effort: undefined },
+  },
 ];
 
 export { SEND_NOW_REGRESSIONS };

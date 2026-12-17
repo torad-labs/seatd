@@ -12,6 +12,7 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  */
 
 const NEON: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
+const XENON: string = UNOFFERED_MODEL;
 const USER: ModelOp = { kind: "user" };
 const LATER: ModelOp = { kind: "user", priority: "later" };
 const DELIVER: ModelOp = { kind: "deliver" };
@@ -90,6 +91,51 @@ const OPENER_REGRESSIONS: readonly Regression[] = [
       { kind: "control_again", pick: 326_034_093 },
     ],
     flags: { model: NEON, effort: "low" },
+  },
+  {
+    name: "seeds -2098042166, 1306453483, 1676950714: messages sent later behind a card and a mode change all run",
+    // The mode change waits behind the first, which waits for the card; once the input closes the card is refused.
+    ops: [{ kind: "initialize" }, ASK, LATER, { kind: "mode", mode: "default" }, LATER],
+    flags: { model: NEON, effort: undefined },
+  },
+  {
+    name: "seed 1607875253: the same after a turn and a model change, launched with a model agy does not offer",
+    ops: [
+      USER,
+      { kind: "set_model", isOffered: true, pick: 0 },
+      ASK,
+      LATER,
+      { kind: "mode", mode: "default" },
+      LATER,
+    ],
+    flags: { model: XENON, effort: "low" },
+  },
+  {
+    name: "seeds 463375660, -1653304439: a message the runner took, as agy asks, waits for the card and reaches agy",
+    // It waited for a mode change when `agy` asked; the message typed after it answers the card in chat.
+    ops: [
+      USER,
+      { kind: "slow_open", isSlow: true },
+      END_TURN,
+      { kind: "mode", mode: "default" },
+      USER,
+      ASK,
+      END_TURN,
+      USER,
+    ],
+    flags: { model: NEON, effort: undefined },
+  },
+  {
+    name: "seed 2009189328: a drain behind a message waiting for a card, withdrawn while agy works, is answered",
+    ops: [
+      { kind: "initialize" },
+      ASK_AGAIN,
+      LATER,
+      { kind: "drain", canInterrupt: false },
+      { kind: "update", update: "tool_call" },
+      { kind: "cancel_message", pick: 0 },
+    ],
+    flags: { model: NEON, effort: undefined },
   },
 ];
 
