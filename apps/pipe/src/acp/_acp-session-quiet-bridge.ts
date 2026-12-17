@@ -106,5 +106,16 @@ function hangUpStartSessions(bridge: QuietBridge, launch?: number): void {
   }
 }
 
+/** `agy` hangs up its oldest `start_session` call still waiting for Desktop, which aborts the call's approval. */
+function hangUpOldestStartSession(bridge: QuietBridge): void {
+  bridge.calls.find((call) => !call.isSettled)?.controller.abort();
+}
+
 export type { QuietBridge };
-export { callStartSession, createQuietBridge, hangUpStartSessions, sdkServersOfInitialize };
+export {
+  callStartSession,
+  createQuietBridge,
+  hangUpOldestStartSession,
+  hangUpStartSessions,
+  sdkServersOfInitialize,
+};

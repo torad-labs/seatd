@@ -19,6 +19,7 @@ import { stringField } from "./acp-json.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
+import { answerOfRefusedOpener } from "./acp-refused-opener.service.ts";
 import { enqueuePriorityNow } from "./acp-send-now.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -159,7 +160,7 @@ async function executePromptTurn(
     let { answered } = sent;
     ({ inboxAnswered } = sent);
     hasStartedTurn = true;
-    let answer = await turnAnswer(state);
+    let answer = await answerOfRefusedOpener(await turnAnswer(state), answered);
     if (canReviveEndedPrompt(state, answer, { entry, pending })) {
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,

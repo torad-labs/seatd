@@ -248,8 +248,9 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly wakeupWatch?: WakeupWatchPort | undefined;
   readonly unsolicitedIdleMs?: number | undefined;
   /**
-   * The clock a turn's waits run on: the reply's settle wait, the quiet that ends a turn `agy` began over ACP, and the
-   * wait for `agy` to try again. The system's when none is given; tests move a manual one.
+   * The clock a turn's waits run on: the reply's settle wait, the quiet that ends a turn `agy` began over ACP, the
+   * wait for `agy` to try again, and how long a card of the translator's own waits for its answer. The system's when
+   * none is given; tests move a manual one.
    */
   readonly turnTimer?: PipeTimer | undefined;
   /** How long (ms) a turn waits for `agy` to try again after it threw an attempt at its reply away. */
