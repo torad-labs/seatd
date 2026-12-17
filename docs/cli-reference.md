@@ -1743,9 +1743,8 @@ the agent's answer shown before it. A run in which the agent read the message be
 agent started again also reads the copy the one before it kept is not known, so it is not judged. This question has
 not yet been run on a real agent.
 
-A run takes one agent conversation, about eighteen prompts and sixteen minutes; the agent runs only `sleep` and `echo`
-commands. It
-runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
+A run takes one agent conversation; how many prompts and minutes it takes is not yet measured on a real agent. The agent
+runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
 end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
 pid and command line), gives them up to a second to go, removes the folder and exits 130, without asking the agent's

@@ -22,6 +22,7 @@ import { recordField, wireObject } from "./acp-json.policy.ts";
  */
 
 const TASK = "mac/task-7";
+const THIRD_PROMPT = 3;
 
 function answerOf(reply: JsonRecord | undefined): JsonRecord | undefined {
   return recordField(recordField(reply, "response"), "response");
@@ -173,5 +174,33 @@ test("with a command in the background, the turn ends at agy's reply only once a
   await scene.end();
 
   expect(resultsBeforeTheRead).toBe(0);
+  expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
+});
+
+test("a message agy was stopped holding unread, waiting behind an inbox message's turn, is shown when agy finishes that turn and not given again", async () => {
+  const scene = await steeredScene();
+  const seen = agyOf(scene);
+  // An inbox message sent now stops the turn with `u-2` unread; it runs first, in a prompt of its own, and `agy`
+  // reads the copy of `u-2` it kept with it (agy 1.5.32).
+  scene.sendLine({
+    uuid: "i-1",
+    priority: "now",
+    seatdInbox: true,
+    message: { role: "user", content: "Ship it" },
+  });
+  await waitUntil(() => promptsOf(seen.agy).length === THIRD_PROMPT, "the inbox message given to agy");
+  scene.read(0, THIRD_PROMPT);
+  seen.finish(THIRD_PROMPT, END_TURN);
+  await waitUntil(() => resultCount(scene) === 2, "the inbox message's result");
+  await scene.quiet();
+  const given = promptsOf(seen.agy).length;
+  for (let nth = THIRD_PROMPT + 1; nth <= given; nth += 1) {
+    seen.finish(nth, END_TURN);
+  }
+  await scene.quiet();
+  await scene.end();
+
+  expect(promptTextOf(seen.agy, THIRD_PROMPT)).not.toContain("Also check linux");
+  expect(given).toBe(THIRD_PROMPT);
   expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
 });
