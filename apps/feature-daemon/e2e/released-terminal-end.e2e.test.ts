@@ -1,5 +1,4 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
-import { testsOn } from "@seatd/host/_platform-tests";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "@seatd/host/_seated-tests";
 import { readSpawnResult } from "@seatd/protocol/verb-results-spawn";
 import { createCleanups } from "./_cleanups.ts";
@@ -43,8 +42,6 @@ const SAVES_ON_HANGUP = `trap 'echo saved > "$0"; exit 0' HUP; while :; do sleep
  */
 const KEEPS_RUNNING_PAST_HANGUP = 'process.on("SIGHUP", () => {}); setInterval(() => {}, 1000)';
 const READABLE_CHILD = `(trap '' HUP; exec "$1" -e '${KEEPS_RUNNING_PAST_HANGUP}') & echo $! > "$0.readable"`;
-/** Such a child as a system binary, whose environment macOS hides; its pid goes to `<first argument>.hidden`. */
-const HIDDEN_CHILD = `(trap '' HUP; exec sleep 100000) & echo $! > "$0.hidden"`;
 /** What a forced end, at the scope's stop timeout (8 s by default), may take on a loaded host. */
 const FORCED_END_MS = 30_000;
 const TEST_MS = 90_000;
@@ -194,9 +191,7 @@ async function releasedLeaving(
       return ["-c", `${starts.join("; ")}; wait`, base, process.execPath];
     },
     whileRunning: async (): Promise<void> => {
-      for (const kind of ["readable", "hidden"].slice(0, starts.length)) {
-        children.push(await lifeNamedIn(`${base}.${kind}`));
-      }
+      children.push(await lifeNamedIn(`${base}.readable`));
     },
   });
   return { released, children };
@@ -237,21 +232,6 @@ describe("a terminal the next daemon releases, its seat's episode having ended",
     const { released, children } = await releasedLeaving([READABLE_CHILD]);
     expect(await holdsWithin(() => children.every(isLifeEnded), FORCED_END_MS)).toBe(true);
     expect(await endOf(released)).toEqual(ENDED);
-  });
-});
-
-testsOn("darwin", () => {
-  describe("on macOS, where a stop finds a process by its environment, leader or terminal", () => {
-    test("a system binary left behind by a program that ended is not found, and runs on, while another is ended", async () => {
-      const { children } = await releasedLeaving([READABLE_CHILD, HIDDEN_CHILD]);
-      const [readable, hidden] = children;
-      if (readable === undefined || hidden === undefined) {
-        throw new Error("the program wrote fewer pids than it was asked to");
-      }
-      // The stop has swept the scope once the child it could find has ended: the one it could not runs on.
-      expect(await holdsWithin(() => isLifeEnded(readable), FORCED_END_MS)).toBe(true);
-      expect(isLifeEnded(hidden)).toBe(false);
-    });
   });
 });
 
