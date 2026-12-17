@@ -122,11 +122,12 @@ function dispatchCodexControl(state: CodexState, line: JsonRecord, kick: () => v
   if (requestId === undefined || request === undefined) {
     return;
   }
-  const name = codexRequestNameOf(request);
-  if (name === undefined) {
-    state.deps.writeLine(brokenLineReplyOf(requestId, stringField(request, "subtype")));
+  const naming = codexRequestNameOf(request);
+  if (naming.kind === "broken") {
+    state.deps.writeLine(brokenLineReplyOf(requestId, naming.given));
     return;
   }
+  const { name } = naming;
   const asked: CodexAsked = { requestId, request };
   if (isCodexServedOn(name, "at-once")) {
     AT_ONCE(name)(state, asked);

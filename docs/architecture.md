@@ -245,9 +245,16 @@ usage, version, checkpoints), at once once `initialize` is answered (context, MC
 effort), in its place in the queue (`initialize`, rename) or by the drain; anything else is refused
 at once or answered done. Codex runs one message at a time, so a message sent during a turn waits
 for that turn; a request waits only when it is queued, and then holds the messages sent after it
-until it is answered. Send now on a message Codex has not been given stops the running turn and
-gives Codex that message next. The ast-grep rule `codex-requests-by-table` refuses a request's name
-compared or switched on anywhere in `apps/pipe/src/codex/`.
+until it is answered. Send now, and a message sent at priority "now", is decided by
+`codex-send-now.policy.ts` from the phase the session is in (not initialized, Codex starting, the
+silent handoff turn, between it and the message's own turn, a turn running, the ended turn being
+recorded, idle with or without waiting work) and where the message stands (being given, next,
+behind messages only, behind a request, unknown). It is answered `applied` only when the message
+becomes the next one Codex is given; a running turn is stopped for it, and a message still being
+prepared is stopped as soon as its own turn starts, never during its handoff. A message behind a
+request moves up to that request, stops nothing and is answered `too_late`. The ast-grep rule
+`codex-requests-by-table` refuses the word `subtype` in code anywhere in `apps/pipe/src/codex/`
+except in `codexRequestNameOf` and the check of Desktop's answers to the session's own questions.
 
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply

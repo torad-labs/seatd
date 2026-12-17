@@ -10,20 +10,17 @@ import {
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
-import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexSessionDeps } from "./codex.types.ts";
 import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
  * What a person sees of Desktop's control requests on a Codex session while Codex is working: a request is answered
- * when it arrives, not when the running turn ends, and the person's messages are not held behind it. Send now on a
- * waiting message stops the running turn and gives Codex that message next. Codex's app-server is the fake at the edge:
- * its turns run until it is told to stop them, or until the test ends them.
+ * when it arrives, not when the running turn ends, and the person's messages are not held behind it (Send now has its
+ * own table, `codex-send-now.service.test.ts`). Codex's app-server is the fake at the edge: its turns run until it is
+ * told to stop them, or until the test ends them.
  */
-
-/** The person's first message, the one sent now, and the one sent after it. */
-const THREE_TURNS = 3;
 
 interface CodexWorld {
   readonly codex: FakeAgy;
@@ -119,74 +116,6 @@ async function startWorkingCodex(): Promise<CodexWorld> {
   await waitUntil(() => turnStarts(world).length === 1, "Codex given the first message");
   return world;
 }
-
-test("Send now on a message waiting behind Codex's turn is answered at once, and Codex is given it next", async () => {
-  const world = await startWorkingCodex();
-  world.stdin.push(userLine("u-2", "Stop and fix the build first"));
-  world.stdin.push(
-    controlLine(
-      "send-now",
-      wireObject([
-        ["subtype", "update_queued_message"],
-        ["message_uuid", "u-2"],
-        ["priority", "now"],
-      ]),
-    ),
-  );
-  world.stdin.push(userLine("u-3", "Then go back to the parser"));
-  await waitUntil(() => findControlReply(world.emitted, "send-now") !== undefined, "Send now answered");
-  const reply = findControlReply(world.emitted, "send-now");
-
-  expect(recordField(recordField(reply, "response"), "response")).toEqual({ outcome: "applied" });
-  expect(resultsBefore(world, reply)).toBe(0);
-
-  await waitUntil(() => turnStarts(world).length === 2, "Codex given the message sent now");
-  expect(world.codex.calls.find((call) => call.method === "turn/interrupt")?.params).toEqual({
-    threadId: "thread-1",
-    turnId: "turn-1",
-  });
-  expect(turnStarts(world)[1]).toContain("Stop and fix the build first");
-  endTurn(world, "turn-2");
-  await waitUntil(() => turnStarts(world).length === THREE_TURNS, "Codex given the next message");
-  expect(turnStarts(world)[2]).toContain("Then go back to the parser");
-  endTurn(world, "turn-3");
-  await waitUntil(() => world.emitted.filter((frame) => frame.type === "result").length === THREE_TURNS);
-  world.stdin.end();
-  await world.running;
-  const results = world.emitted.filter((frame) => frame.type === "result");
-  expect(results.map((frame) => frame.stop_reason)).toEqual(["cancelled", "end_turn", "end_turn"]);
-});
-
-test("Send now on a message Codex already has, or never had, is answered too_late at once", async () => {
-  const world = await startWorkingCodex();
-  for (const [requestId, uuid] of [
-    ["given", "u-1"],
-    ["unknown", "u-none"],
-  ] as const) {
-    world.stdin.push(
-      controlLine(
-        requestId,
-        wireObject([
-          ["subtype", "update_queued_message"],
-          ["message_uuid", uuid],
-          ["priority", "now"],
-        ]),
-      ),
-    );
-  }
-  await waitUntil(() => findControlReply(world.emitted, "unknown") !== undefined, "both answered");
-
-  for (const requestId of ["given", "unknown"]) {
-    const reply = findControlReply(world.emitted, requestId);
-    expect(recordField(recordField(reply, "response"), "response")).toEqual({ outcome: "too_late" });
-    expect(resultsBefore(world, reply)).toBe(0);
-  }
-  expect(world.codex.calls.some((call) => call.method === "turn/interrupt")).toBe(false);
-  endTurn(world, "turn-1");
-  await waitUntil(() => world.emitted.some((frame) => frame.type === "result"));
-  world.stdin.end();
-  await world.running;
-});
 
 test("a request Codex does not serve, sent mid-turn, is refused at once and holds nothing behind it", async () => {
   const world = await startWorkingCodex();

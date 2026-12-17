@@ -204,13 +204,26 @@ function isCodexRequestName(name: string): name is CodexRequestName {
   return REQUEST_NAMES.has(name);
 }
 
-/** The request `request` names, when it is one this table decides; any other is a broken line. */
-function codexRequestNameOf(request: JsonRecord): CodexRequestName | undefined {
+/** What a request line names: a request this table decides, or a broken line carrying whatever name it gave. */
+type CodexRequestNaming =
+  | {
+      readonly kind: "named";
+      readonly name: CodexRequestName;
+      /** The fields the request carries besides its name. */
+      readonly fields: readonly string[];
+    }
+  | { readonly kind: "broken"; readonly given: string | undefined };
+
+/**
+ * The one place under `apps/pipe/src/codex/` that reads a request's name (`ast-grep/rules/codex-requests-by-table.yml`):
+ * everything else works from what this returns, so no request is decided outside the table.
+ */
+function codexRequestNameOf(request: JsonRecord): CodexRequestNaming {
   const subtype = stringField(request, "subtype");
   if (subtype === undefined || !isCodexRequestName(subtype)) {
-    return undefined;
+    return { kind: "broken", given: subtype };
   }
-  return subtype;
+  return { kind: "named", name: subtype, fields: Object.keys(request).filter((key) => key !== "subtype") };
 }
 
 function codexDecisionOf(name: CodexRequestName): Decision {

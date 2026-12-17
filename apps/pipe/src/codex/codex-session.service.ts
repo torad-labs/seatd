@@ -12,17 +12,14 @@ import { dropApprovals, settlePendingMcp } from "./codex-events.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
 import { dispatchCodexControl, serveQueuedCodexControl } from "./codex-request-dispatch.service.ts";
-import {
-  handleCodexControlResponse,
-  interruptCodexTurn,
-  requestCodexInterrupt,
-} from "./codex-session-controls.service.ts";
+import { sendCodexMessageNowByUuid } from "./codex-send-now.service.ts";
+import { handleCodexControlResponse, requestCodexInterrupt } from "./codex-session-controls.service.ts";
 import { ensureHandoffForTurn, executeUserTurn } from "./codex-turn.service.ts";
 
 /*
  * Main session loop and user turn execution for `seatd-pipe --codex`: queues turns, hands each control request to the
- * decision table (`codex-request-dispatch.service.ts`), supports `priority: "now"` via `turn/interrupt`, runs
- * cross-model silent handoffs, and persists transcripts + thread maps.
+ * decision table (`codex-request-dispatch.service.ts`), takes `priority: "now"` as Send now
+ * (`codex-send-now.policy.ts`), runs cross-model silent handoffs, and persists transcripts + thread maps.
  */
 
 function emitTurnError(state: CodexState, uuid: string, reason: string): void {
@@ -47,7 +44,7 @@ async function liveForTurn(state: CodexState, uuid: string): Promise<LiveCodex |
   return live;
 }
 
-async function runCodexUserTurn(
+async function giveCodexUserTurn(
   state: CodexState,
   entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
 ): Promise<void> {
@@ -76,11 +73,24 @@ async function runCodexUserTurn(
   await executeUserTurn(state, live, message);
 }
 
+async function runCodexUserTurn(
+  state: CodexState,
+  entry: Extract<QueuedCodexAction, { readonly kind: "user" }>,
+): Promise<void> {
+  state.inFlight = { uuid: entry.uuid, stage: "preparing", shouldStopOnStart: false };
+  try {
+    await giveCodexUserTurn(state, entry);
+  } finally {
+    state.inFlight = undefined;
+  }
+}
+
 function enqueueCodexUser(state: CodexState, parsed: JsonRecord, kick: () => void): void {
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
-  if (stringField(parsed, "priority") === "now" && state.isTurnRunning) {
-    state.queued.unshift({ kind: "user", line: parsed, uuid, isQueued: false });
-    interruptCodexTurn(state);
+  if (stringField(parsed, "priority") === "now") {
+    // Sent now: it waits like any message, then goes as far forward as Send now takes a waiting one.
+    state.queued.push({ kind: "user", line: parsed, uuid, isQueued: false });
+    sendCodexMessageNowByUuid(state, uuid);
     kick();
     return;
   }
