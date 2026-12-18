@@ -63,9 +63,13 @@ test("a process that exits before the thing happens fails the wait at once, with
 test("a thing that happens as the process exits still counts", async () => {
   const child = owning(Bun.spawn({ cmd: ["sh", "-c", "exit 0"], stdout: "ignore", stderr: "pipe" }));
   await child.exited;
-  await expect(
-    waitUntil(() => true, "what the process left", { ending: endingOf(child), noteAfterMs: NO_NOTE_MS }),
-  ).resolves.toBeUndefined();
+  // Awaited plainly, not through `.resolves`, which can leave an exited child unreaped (oven-sh/bun#45365).
+  expect(
+    await waitUntil(() => true, "what the process left", {
+      ending: endingOf(child),
+      noteAfterMs: NO_NOTE_MS,
+    }),
+  ).toBeUndefined();
 });
 
 test("a wait still going says what it waits for, in its own words, on stderr by default", async () => {

@@ -154,7 +154,13 @@ test("an input failure cleans up both the key and the Unix socket", async () => 
   const failedInput = Promise.withResolvers<void>();
   const world = await startSession({ failedInput: failedInput.promise });
   failedInput.reject(new Error("input failed"));
-  await expect(world.running).rejects.toThrow("input failed");
+  // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
+  const failure = await world.running.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(Error);
+  expect(failure).toMatchObject({ message: expect.stringContaining("input failed") });
   expect(await Bun.file(world.keyPath).exists()).toBe(false);
   expect(peerPathExists(world.socketPath)).toBe(false);
 });

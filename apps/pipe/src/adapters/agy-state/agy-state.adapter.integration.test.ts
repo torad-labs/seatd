@@ -178,7 +178,13 @@ test("homeRootTask recovers after a transient rejection and after a transient un
     });
 
     // First call hits the transient rejection and must not cache the rejected promise.
-    await expect(agy.ruleRealPath("GEMINI.md")).rejects.toThrow("transient mount failure");
+    // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
+    const failure = await agy.ruleRealPath("GEMINI.md").then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).toMatchObject({ message: expect.stringContaining("transient mount failure") });
     // Second call hits a transient undefined resolution and must clear homeRootTask for retry.
     expect(await agy.ruleRealPath("GEMINI.md")).toBeUndefined();
     // Third call retries, resolves home, and recovers cleanly.
