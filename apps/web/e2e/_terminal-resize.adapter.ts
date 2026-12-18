@@ -2,7 +2,7 @@ import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Page, WebSocketRoute } from "playwright";
 import { Observed } from "./_browser-observed.adapter.ts";
-import { waitForTerminal } from "./_terminal-journey.adapter.ts";
+import { runCommand, waitForTerminal, waitForVisibleCellPosition } from "./_terminal-journey.adapter.ts";
 
 type WireMessage = Parameters<WebSocketRoute["send"]>[0];
 const TARGET = /^TARGET$/u;
@@ -163,13 +163,13 @@ async function delayResizeAndPaint(page: Page): Promise<{
 }
 
 async function startResizeProbe(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
-  await page.keyboard.type(`python3 -u -c "exec(__import__('base64').b64decode('${btoa(RESIZE_PROBE)}'))"`);
-  await page.getByRole("button", { name: "Enter", exact: true }).click();
+  await runCommand(page, `python3 -u -c "exec(__import__('base64').b64decode('${btoa(RESIZE_PROBE)}'))"`);
   await waitForTerminal(page, "RESIZE_PROBE_READY");
 }
 
 async function readTargetPosition(page: Page): Promise<{ x: number; y: number; rowOffset: number }> {
+  // A pasted probe is answered at once, so the first paint of its TARGET span can still be to come when this reads.
+  await waitForVisibleCellPosition(page, "TARGET");
   const target = await page.locator("#terminal .xterm-rows span").filter({ hasText: TARGET }).boundingBox();
   const screen = await page.locator("#terminal .xterm-screen").boundingBox();
   if (target === null || screen === null) {

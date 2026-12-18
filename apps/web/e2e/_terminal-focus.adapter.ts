@@ -1,5 +1,5 @@
 import type { Page } from "playwright";
-import { pasteLiteral, waitForTerminal } from "./_terminal-journey.adapter.ts";
+import { pasteLiteral, runCommand, waitForTerminal } from "./_terminal-journey.adapter.ts";
 import { terminalText } from "./_terminal-modes.adapter.ts";
 
 // A real raw-mode application reports focus notifications separately from the user's bytes.
@@ -54,9 +54,7 @@ finally:
 `;
 
 export async function startFocusProbe(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
-  await page.keyboard.type(`python3 -u -c "exec(__import__('base64').b64decode('${btoa(FOCUS_PROBE)}'))"`);
-  await page.getByRole("button", { name: "Enter", exact: true }).click();
+  await runCommand(page, `python3 -u -c "exec(__import__('base64').b64decode('${btoa(FOCUS_PROBE)}'))"`);
   await waitForTerminal(page, "FOCUS_READY");
   await page.getByRole("button", { name: "Keyboard", exact: true }).click();
   await page.keyboard.type("_");

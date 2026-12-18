@@ -1,5 +1,5 @@
 import type { Page } from "playwright";
-import { waitForTerminal, waitForVisibleCellPosition } from "./_terminal-journey.adapter.ts";
+import { runCommand, waitForTerminal, waitForVisibleCellPosition } from "./_terminal-journey.adapter.ts";
 
 const TARGET_TEXT = "TARGET";
 
@@ -55,9 +55,7 @@ finally:
 `;
 
 export async function startCropProbe(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
-  await page.keyboard.type(`python3 -u -c "exec(__import__('base64').b64decode('${btoa(CROP_PROBE)}'))"`);
-  await page.getByRole("button", { name: "Enter", exact: true }).click();
+  await runCommand(page, `python3 -u -c "exec(__import__('base64').b64decode('${btoa(CROP_PROBE)}'))"`);
   await waitForTerminal(page, "CROP_READY");
 }
 
