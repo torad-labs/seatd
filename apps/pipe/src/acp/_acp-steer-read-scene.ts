@@ -6,12 +6,12 @@ import {
   type FakeAgy,
   findControlReply,
   type LineStream,
-  parsedRecord,
   ROSTER_RESULT,
   type SessionHarness,
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import { createStartGate, type StartGate, type StartHold } from "./_acp-start-hold.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { arrayField, isJsonRecord, stringField } from "./acp-json.policy.ts";
@@ -22,7 +22,7 @@ import { runAcpSession } from "./acp-session.service.ts";
  * a message given mid-step as agy 1.5.32 was seen to: the prompt it was steered into is answered `end_turn` at once,
  * the new one is read only when the step it is in ends, which its transcript shows as a step of its own (`read`), and a
  * `session/cancel` answers the running prompt `cancelled`. Each start of `agy` gives the next of the list, so an `agy`
- * that exits is followed by another, as a relaunch resuming the conversation is.
+ * that exits is followed by another, as a relaunch resuming the conversation is, and may be held (`holdNextStart`).
  */
 
 const MODEL_ARG = "--model=claude-antigravity--gem-4-neon";
@@ -131,6 +131,8 @@ interface ReadScene {
   sendLine(line: JsonRecord): void;
   /** Desktop sends a control request and the translator answers it. */
   control(id: string, request: JsonRecord): Promise<JsonRecord | undefined>;
+  /** The next start of an `agy` after the first waits, once begun, until the hold is released. */
+  holdNextStart(): StartHold;
   /** The event loop turns until the translator does nothing more. */
   quiet(): Promise<void>;
   /** When Desktop is next sent a line `isIt` names, `then` runs at that same instant, as `agy` writing a step does. */
@@ -166,21 +168,21 @@ interface AwaitedLine {
 
 /**
  * The translator's edges for a scene: Desktop's lines, each checked against the line awaited (`awaiting.line`), and
- * each start of `agy` the next of `agys`.
+ * each start of `agy` the next of `agys`, once `gate` lets it open.
  */
 function sceneDeps(
   harness: SessionHarness,
   agys: readonly SeenAgy[],
-  awaiting: { line: AwaitedLine | undefined },
+  edges: { readonly awaiting: { line: AwaitedLine | undefined }; readonly gate: StartGate },
 ): AcpSessionDeps {
   let starts = 0;
   return {
     ...harness.deps,
     writeLine: (line: JsonRecord): void => {
       harness.deps.writeLine(line);
-      const awaited = awaiting.line;
+      const awaited = edges.awaiting.line;
       if (awaited?.isIt(line) === true) {
-        awaiting.line = undefined;
+        edges.awaiting.line = undefined;
         awaited.run();
       }
     },
@@ -193,6 +195,7 @@ function sceneDeps(
       if (starts === 1 || next === undefined) {
         return await harness.deps.startAgy(...args);
       }
+      await edges.gate.pass();
       return { connection: next.agy.connection, reason: "" };
     },
   };
@@ -220,7 +223,8 @@ async function startReadScene(
     ...(watched && { wakeupWatch: wakeup.port }),
   });
   const awaiting: { line: AwaitedLine | undefined } = { line: undefined };
-  const deps = sceneDeps(harness, agys, awaiting);
+  const gate = createStartGate();
+  const deps = sceneDeps(harness, agys, { awaiting, gate });
   const stdin = createLineStream();
   const running = runAcpSession(deps, stdin.iterable);
   const scene: ReadScene = {
@@ -243,6 +247,7 @@ async function startReadScene(
       await waitUntil(() => findControlReply(harness.emitted, id) !== undefined, `the answer to ${id}`);
       return findControlReply(harness.emitted, id);
     },
+    holdNextStart: (): StartHold => gate.hold(),
     quiet: (): Promise<void> => quietOf(harness, agys),
     atLine: (isIt: (line: JsonRecord) => boolean, then: () => void): void => {
       awaiting.line = { isIt, run: then };
@@ -260,49 +265,5 @@ async function startReadScene(
   return scene;
 }
 
-function isEchoOf(uuid: string): (line: JsonRecord) => boolean {
-  return (line: JsonRecord): boolean => line.type === "user" && line.isReplay === true && line.uuid === uuid;
-}
-
-/** The uuids of the messages Desktop was shown as taken in, in the order shown. */
-function echoesOf(scene: ReadScene): readonly (string | undefined)[] {
-  return scene.harness.emitted
-    .filter((line) => line.type === "user" && line.isReplay === true)
-    .map((line) => stringField(line, "uuid"));
-}
-
-/** What Desktop was sent, each line reduced to what these tests follow: echoes, results and session states. */
-function shownOf(scene: ReadScene): readonly string[] {
-  return scene.harness.emitted.flatMap((line): string[] => {
-    if (line.type === "user" && line.isReplay === true) {
-      return [`echo ${stringField(line, "uuid")}`];
-    }
-    if (line.type === "result") {
-      return [
-        `result ${stringField(line, "user_message_uuid")} ${stringField(line, "stop_reason") ?? "error"}`,
-      ];
-    }
-    return [];
-  });
-}
-
-function queueRecordsOf(scene: ReadScene): readonly string[] {
-  return scene.harness.transcriptLines
-    .map((line) => parsedRecord(line))
-    .filter((line): line is JsonRecord => line?.type === "queue-operation")
-    .map((line) => `${stringField(line, "operation")} ${stringField(line, "commandUuid")}`);
-}
-
 export type { ReadScene, SeenAgy };
-export {
-  CANCELLED,
-  END_TURN,
-  echoesOf,
-  isEchoOf,
-  promptsOf,
-  promptTextOf,
-  queueRecordsOf,
-  readStepOf,
-  shownOf,
-  startReadScene,
-};
+export { CANCELLED, END_TURN, promptsOf, promptTextOf, readStepOf, startReadScene };

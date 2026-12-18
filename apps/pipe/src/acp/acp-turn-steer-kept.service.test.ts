@@ -2,14 +2,13 @@ import { expect, test } from "bun:test";
 import { controlLine, parsedRecord, updateEnvelope } from "./_acp-fake.ts";
 import {
   END_TURN,
-  isEchoOf,
   promptsOf,
   promptTextOf,
-  queueRecordsOf,
   type ReadScene,
   type SeenAgy,
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
+import { isEchoOf, queueRecordsOf } from "./_acp-steer-read-shown.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
@@ -249,4 +248,44 @@ test("Send now on a message agy was stopped holding unread, waiting with a mode 
   expect(stopsAfter).toBe(stopsBefore);
   expect(given).toBe(THIRD_PROMPT);
   expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
+});
+
+test("Send now on a message an exited agy held unread, taken for the agy opening in its place, answers too_late and stops nothing", async () => {
+  const scene = await startReadScene(2, { uuid: "u-1", text: "Run the suite" });
+  const [first, second] = scene.agys;
+  if (first === undefined || second === undefined) {
+    throw new Error("the scene has two agys");
+  }
+  scene.send("u-2", "Also check linux");
+  await waitUntil(() => promptsOf(first.agy).length === 2, "u-2 given");
+  // `agy` exits with `u-2` unread; the runner takes it for the `agy` opening in its place, which opens slowly.
+  const hold = scene.holdNextStart();
+  first.exit();
+  await waitUntil(hold.isBegun, "the agy opening in place of the one that exited");
+  const reply = await scene.control(
+    "now-1",
+    wireObject([
+      ["subtype", "update_queued_message"],
+      ["message_uuid", "u-2"],
+      ["priority", "now"],
+    ]),
+  );
+  await scene.quiet();
+  hold.release();
+  await waitUntil(() => promptsOf(second.agy).length > 0, "a prompt given to the agy opened in its place");
+  scene.read(1, 1);
+  await scene.quiet();
+  const given = promptsOf(second.agy).length;
+  for (let nth = 1; nth <= given; nth += 1) {
+    second.finish(nth, END_TURN);
+  }
+  await scene.quiet();
+  await scene.end();
+
+  const carrying = Array.from({ length: given }, (_, at) => promptTextOf(second.agy, at + 1)).filter((text) =>
+    text.includes("Also check linux"),
+  );
+  expect(answerOf(reply)).toEqual({ outcome: "too_late" });
+  expect(stopsOf(first) + stopsOf(second)).toBe(0);
+  expect(carrying).toHaveLength(1);
 });

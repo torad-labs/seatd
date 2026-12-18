@@ -5,9 +5,9 @@ import {
   promptTextOf,
   type ReadScene,
   type SeenAgy,
-  shownOf,
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
+import { shownOf } from "./_acp-steer-read-shown.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 

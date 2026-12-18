@@ -2,15 +2,13 @@ import { expect, test } from "bun:test";
 import { updateEnvelope } from "./_acp-fake.ts";
 import {
   END_TURN,
-  echoesOf,
   promptsOf,
   promptTextOf,
-  queueRecordsOf,
   type ReadScene,
   type SeenAgy,
-  shownOf,
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
+import { echoesOf, queueRecordsOf, shownOf } from "./_acp-steer-read-shown.ts";
 import { waitUntil } from "./_acp-wait.ts";
 
 /*

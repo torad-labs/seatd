@@ -30,7 +30,10 @@ function isPersonsMessage(entry: QueuedUserAction): boolean {
 
 /**
  * True for a message a Stop can reach before `agy` has it: the person's, unless `agy` already holds it unread
- * (`isHeldByAgy`), which no Stop takes back from `agy`.
+ * (`isHeldByAgy`), which no Stop takes back from `agy`. Send now names a message only through this, waiting
+ * (`waitingMessageOf`) or taken by the runner, so one `agy` holds is `too_late` before any position is decided. Nor
+ * could it reach the mode positions (`isModeHeldPastWork`) without this: those are only for a message whose hooks still
+ * wait for a mode change, and a held message's hooks admitted it before `agy` was first given it.
  */
 function isStoppable(entry: QueuedUserAction): boolean {
   return isPersonsMessage(entry) && entry.isHeldByAgy !== true;

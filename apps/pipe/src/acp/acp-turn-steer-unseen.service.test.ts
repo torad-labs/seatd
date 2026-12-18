@@ -6,9 +6,9 @@ import {
   promptTextOf,
   type ReadScene,
   type SeenAgy,
-  shownOf,
   startReadScene,
 } from "./_acp-steer-read-scene.ts";
+import { shownOf } from "./_acp-steer-read-shown.ts";
 
 /*
  * A read seen decides; with none, a Stop, an exit or a failure gives a message again, to the same `agy` only once
