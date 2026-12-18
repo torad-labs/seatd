@@ -84,7 +84,6 @@ function alteredFacts(facts: ProcessFacts): AlteredFacts {
     return { kind: "known", value: anotherStart(read.value) };
   };
   return {
-    isReadByThread: facts.isReadByThread,
     fact: (pid: number): Read<ProcessFact> => lifeOf(pid, facts.fact(pid)),
     identity: (pid: number): Read<ProcessIdentity> => lifeOf(pid, facts.identity(pid)),
     threads: (pid: number): Read<readonly string[]> => facts.threads(pid),

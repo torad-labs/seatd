@@ -177,29 +177,25 @@ function budgetTests(): void {
     });
   });
 
-  for (const { isReadByThread, kind, written } of [
-    { isReadByThread: true, kind: "unknown", written: "unknown" },
-    { isReadByThread: false, kind: "known", written: "complete" },
-  ] as const) {
-    test(`a process whose threads change between the two reads is ${kind} where reading by thread is ${isReadByThread}`, () => {
-      let reads = 0;
-      const { observer } = world({
-        facts: (facts: ProcessFactsMemory): ProcessFacts => ({
-          ...facts,
-          isReadByThread,
-          threads: (pid: number) => {
-            reads += 1;
-            if (pid === CHILD) {
-              return { kind: "known", value: [String(reads)] };
-            }
-            return facts.threads(pid);
-          },
-        }),
-      });
-      expect(observer.observe(scoped, { isFresh: true }).kind).toBe(kind);
-      expect(observer.writers(scoped, { isFresh: true }).kind).toBe(written);
+  // A process's open files are read until its threads hold still (ProcessFacts.openFiles), so a thread that started or
+  // ended between two reads of its process leaves nothing unread: the seat is still known, its writers complete.
+  test("a process whose threads change between the two reads is still known, and its writers complete", () => {
+    let reads = 0;
+    const { observer } = world({
+      facts: (facts: ProcessFactsMemory): ProcessFacts => ({
+        ...facts,
+        threads: (pid: number) => {
+          reads += 1;
+          if (pid === CHILD) {
+            return { kind: "known", value: [String(reads)] };
+          }
+          return facts.threads(pid);
+        },
+      }),
     });
-  }
+    expect(observer.observe(scoped, { isFresh: true }).kind).toBe("known");
+    expect(observer.writers(scoped, { isFresh: true }).kind).toBe("complete");
+  });
 }
 
 function cacheTests(): void {

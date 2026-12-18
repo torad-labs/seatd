@@ -72,13 +72,6 @@ export interface ProcessUse {
 }
 
 export interface ProcessFacts {
-  /**
-   * Whether a process's children and open files are read thread by thread, so that a thread that starts or ends
-   * between two reads can change what they saw: true on Linux, where each thread keeps its own children list and may
-   * keep its own descriptor table. False where both belong to the process (macOS), and a change in its threads says
-   * nothing about either, so a walk that reads a process twice compares its threads only where this is true.
-   */
-  readonly isReadByThread: boolean;
   /** One read of the host for one process: synchronous, since a walk reads a process twice and compares. */
   fact(pid: number): Read<ProcessFact>;
   /**
@@ -99,8 +92,11 @@ export interface ProcessFacts {
   /** True only when the host proves it is blocked reading its controlling terminal. False proves nothing. */
   hasTerminalInputWait(fact: ProcessFact): boolean;
   /**
-   * Its open regular files. More than `limit` descriptors to read, or a table that moved while it was read, is
-   * `unreadable`, never a partial list.
+   * Its open regular files: every descriptor held throughout the read by a thread alive throughout it. A thread that
+   * starts or ends meanwhile is no reason to refuse: where threads keep tables of their own (Linux), one that started
+   * is read too, until a listing is shown to name every thread alive (linux/open-files.ts names the one exception).
+   * More than `limit` descriptors, a table that did not hold still while it was read, or tables this reader may not
+   * read, is `unreadable`, never a partial list.
    */
   openFiles(pid: number, limit: number): Read<OpenFiles>;
   /**

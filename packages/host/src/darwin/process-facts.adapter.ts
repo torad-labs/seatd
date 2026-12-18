@@ -282,8 +282,6 @@ export function createDarwinProcessFacts(): ProcessFacts {
   const files = descriptorBuffers();
   checkLayout({ task: buffers.task, kinfo: buffers.kinfo }, timebase);
   return {
-    // A process's descriptor table and its children are the process's own (proc_pidinfo and proc_listpids by parent).
-    isReadByThread: false,
     fact: (pid: number): Read<ProcessFact> => {
       const task = taskOf(pid, buffers.task);
       if (task.kind !== "known") {
