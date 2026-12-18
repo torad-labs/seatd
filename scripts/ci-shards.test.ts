@@ -13,6 +13,7 @@ const workflowWith = (matrix: string, shard: string = THE_LEG_S_PART): string =>
 name: CI
 jobs:
   parts:
+    runs-on: ${expression("matrix.os")}
     strategy:
       matrix:
 ${matrix}
@@ -154,6 +155,32 @@ test("`continue-on-error` is reported, since a leg that failed would read as one
   expect(ciShardFindings(workflow).some((finding) => finding.includes("continue-on-error"))).toBe(true);
 });
 
+test("a leg that carries no `os` is its own platform, not folded into the ones it may not run on", () => {
+  // `runs-on` reads `matrix.os`, so `os` says which machine a leg lands on. Grouping instead by the keys the legs
+  // happen to share let one entry with no `os` take `os` out of the grouping and run every platform together, where
+  // a shard excluded on one platform was covered by the other's.
+  const matrix = `        os: [ubuntu-latest, macos-latest]
+        part: [static, 1/2, 2/2]
+        exclude:
+          - os: ubuntu-latest
+            part: 2/2
+          - os: macos-latest
+            part: 1/2
+        include:
+          - part: lint`;
+  const findings = ciShardFindings(workflowWith(matrix));
+  expect(findings.some((finding) => finding.includes("ubuntu-latest") && finding.includes("2/2"))).toBe(true);
+  expect(findings.some((finding) => finding.includes("macos-latest") && finding.includes("1/2"))).toBe(true);
+});
+
+test("a `--shard=` reading a variable set to a fixed shard is reported, whatever else the step mentions", () => {
+  const workflow = workflowWith(bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"])).replace(
+    `SHARD: ${expression("matrix.part")}`,
+    `SHARD: 1/4\n          PART: ${expression("matrix.part")}`,
+  );
+  expect(ciShardFindings(workflow).some((finding) => finding.includes("the leg's own"))).toBe(true);
+});
+
 test("a part that is no shard of the count is reported, whatever else the platform runs", () => {
   const matrix = perPlatform({ "macos-latest": ["static", "1/4", "2/4", "3/4", "4/4", "5/4"] });
   const findings = ciShardFindings(workflowWith(matrix));
@@ -189,6 +216,7 @@ test("a part that never reaches bun's --shard is reported", () => {
 name: CI
 jobs:
   parts:
+    runs-on: ${expression("matrix.os")}
     strategy:
       matrix:
         part: [static, 1/2, 2/2]

@@ -116,12 +116,30 @@ function legsOf(matrix: Readonly<Record<string, unknown>>): readonly Leg[] {
   return [...product, ...appended];
 }
 
+/** A `matrix.<key>` the job's `runs-on` reads. */
+const RUNS_ON_KEYS = /matrix\.(?<key>[A-Za-z_][\w-]*)/gu;
+
 /**
- * The keys that say which platform a leg belongs to: the ones every leg carries, less `part`. A key only some legs
- * have cannot name a platform -- an include entry that adds one field to one leg would otherwise split that platform
- * in two and have each half look short of shards.
+ * The keys that say which platform a leg belongs to: the ones the job's own `runs-on` reads, since those are what
+ * decide the machine a leg lands on and so which legs share a suite to cut. Taking instead every key the legs happen
+ * to carry was a hole: one leg without `os` -- an `include` entry naming only a `part`, say -- took `os` out of the
+ * grouping and ran every platform together, where an excluded shard on one platform was covered by the other's.
+ *
+ * With `runs-on` naming none, the keys every leg carries stand in, less `part`. A key only some legs have cannot name
+ * a platform by itself: an entry that adds one field to one leg would split that platform in two and leave each half
+ * looking short of shards. A leg missing a key `runs-on` reads is its own platform, named by what it does carry.
  */
-function platformKeysOf(legs: readonly Leg[]): readonly string[] {
+function platformKeysOf(legs: readonly Leg[], runsOn: string): readonly string[] {
+  const read = [...runsOn.matchAll(RUNS_ON_KEYS)].flatMap((found) => {
+    const key = found.groups?.key;
+    if (key === undefined || key === "part") {
+      return [];
+    }
+    return [key];
+  });
+  if (read.length > 0) {
+    return [...new Set(read)].sort((left, right) => left.localeCompare(right));
+  }
   const [first] = legs;
   if (first === undefined) {
     return [];
@@ -132,11 +150,12 @@ function platformKeysOf(legs: readonly Leg[]): readonly string[] {
 }
 
 /** The legs grouped by platform, each group holding that platform's shards. */
-function platformsOf(legs: readonly Leg[]): Map<string, string[]> {
-  const keys = platformKeysOf(legs);
+function platformsOf(legs: readonly Leg[], runsOn = ""): Map<string, string[]> {
+  const keys = platformKeysOf(legs, runsOn);
   const platforms = new Map<string, string[]>();
   for (const leg of legs) {
-    const platform = keys.map((key) => leg[key]).join(", ");
+    // A leg that carries none of these keys is named for itself, never folded into a platform it may not run on.
+    const platform = keys.map((key) => leg[key] ?? `no ${key}`).join(", ");
     const parts = platforms.get(platform) ?? [];
     parts.push(leg.part ?? "");
     platforms.set(platform, parts);

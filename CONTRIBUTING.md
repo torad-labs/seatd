@@ -305,9 +305,16 @@ an entry is matched against the product's own values and merged into every leg
 it belongs on, so an entry that silently overwrites another's `part` is read as
 the one job GitHub would run rather than as two. It also refuses the ways a
 complete matrix still leaves files unrun: a `--shard=` given a shard outright, a
-shard named in a step's `if`, and `continue-on-error`, each of which would keep
-the required checks green over files that never ran. It runs in `bun run check`
-and in CI's static part, which always runs, as well as in its own tests.
+shard named in a step's `if`, `continue-on-error`, and a `--shard=` whose
+argument is not the leg's own part, each of which would keep the required checks
+green over files that never ran. It runs in `bun run check` and in CI's static
+part, which always runs, as well as in its own tests.
+
+What it reads is the workflow, so what it proves is that the workflow names
+every shard and wires each leg's part to Bun. It cannot prove that a leg ran:
+a step skipped by a condition it does not recognise, or a script that exits
+before `bun test`, leaves its leg green either way. Proving that needs each leg
+to leave a marker for the aggregator to count, which is not built.
 
 For a serial comparison, use `bun test --timeout=30000` instead.
 
