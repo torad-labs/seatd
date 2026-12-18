@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import fc from "fast-check";
 import { orderOf, type TurnEvent, type TurnScript, turnScriptArb } from "./_acp-background-turn-model.ts";
 import { playTurn } from "./_acp-background-turn-run.ts";
+import { checkLimitsOf, type Orderings, orderingsOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
 
 /*
  * The generated model of a person's turn on `agy` while commands run in the background (`_acp-background-turn-model.ts`):
@@ -13,17 +14,25 @@ import { playTurn } from "./_acp-background-turn-run.ts";
  * the session at rest with no turn of `agy`'s own begun, and the person's next message given to `agy`; every card
  * answered once, a foreground one with its own output; the reply's text shown once, ACP's copy of it never. What this
  * model leaves out is in its header. `ACP_BACKGROUND_MODEL_SEED` replays a seed, which is in the property's name.
+ *
+ * The property checks a fixed number of orderings on every runner (`_acp-model-runs.ts`), so a pass covers the count in
+ * its name whatever the machine. `ACP_BACKGROUND_MODEL_RUNS` asks for another count, for a long sweep; a failure found
+ * past the default count replays with the same count and seed, on the same tree, by generating and shrinking again.
  */
 
+/**
+ * Orderings a check covers, in a few seconds. The rarest of `SITUATIONS` comes in about one draw in fourteen, so this
+ * many reach it about fourteen times; every situation was reached within 72 draws of each of 200 seeds measured.
+ */
 const RUNS = 200;
-/** A slow runner checks fewer orderings, never fewer than this. */
-const MIN_RUNS = 100;
-const BUDGET_MS = 40_000;
-const TIMEOUT_MS = 90_000;
 const COVERAGE_SEED = 20_261_217;
 const COVERAGE_RUNS = 1000;
 const [DRAWN_SEED = 0] = fc.sample(fc.noBias(fc.integer()), 1);
 const SEED = seedOf(Bun.env.ACP_BACKGROUND_MODEL_SEED);
+const ORDERINGS: Orderings = orderingsOf(RUNS, {
+  name: "ACP_BACKGROUND_MODEL_RUNS",
+  text: Bun.env.ACP_BACKGROUND_MODEL_RUNS,
+});
 
 function seedOf(text: string | undefined): number {
   if (text === undefined) {
@@ -98,8 +107,9 @@ const SITUATIONS: Readonly<Record<string, Situation>> = {
     script.isReplyEmpty && script.calls.some((kind) => kind !== "foreground"),
 };
 
+// The runner prints this name on a pass, so a green run says the seed and how many orderings it covered.
 test(
-  `once agy replied, the turn ends and the next message goes in, whatever is still open (seed ${SEED})`,
+  `once agy replied, the turn ends and the next message goes in, whatever is still open (seed ${SEED}, ${ORDERINGS.runs} orderings)`,
   async () => {
     let runs = 0;
     await fc.assert(
@@ -111,11 +121,13 @@ test(
           broken: [],
         });
       }),
-      { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: BUDGET_MS, markInterruptAsFailure: false },
+      { ...checkLimitsOf(ORDERINGS), seed: SEED },
     );
-    expect(runs).toBeGreaterThanOrEqual(MIN_RUNS);
+    // A backstop, not the guarantee: fast-check fails a run cut short (`_acp-model-runs.ts`), so this cannot fail
+    // today. It counts bodies started, not passed, and would catch a fast-check that one day let a short run pass.
+    expect(runs).toBeGreaterThanOrEqual(ORDERINGS.runs);
   },
-  TIMEOUT_MS,
+  propertyTimeoutOf(ORDERINGS),
 );
 
 /**
