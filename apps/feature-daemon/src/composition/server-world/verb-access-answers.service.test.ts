@@ -72,6 +72,7 @@ const ANSWERS: Readonly<Record<string, string>> = {
   readStyledScreen: "++++oommmo",
   seatInfo: "++++oommmo",
   seatProcessCheck: "mmmmoommmo",
+  signalLeader: "mmmmoommmo",
   waitFor: "mmmmoommmo",
   signalChannel: "mmmmoommmo",
   logOutput: "++++oommmo",

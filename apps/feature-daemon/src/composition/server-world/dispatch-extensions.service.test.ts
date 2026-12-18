@@ -228,7 +228,7 @@ describe("what stops an extension's verb before it runs", () => {
 });
 
 function spawnedResultOf(outcome: DispatchOutcome): JsonObject {
-  if (outcome.kind !== "spawned") {
+  if (outcome.kind !== "reply") {
     throw new Error(`expected a spawn, got ${outcome.kind}`);
   }
   const { result } = outcome;

@@ -18,6 +18,7 @@ import type {
   WaitOptions,
 } from "./screen.types.ts";
 import { DEFAULT_CAPTURE_LINES } from "./screen-capture.policy.ts";
+import { captureScreen, freezeScreen } from "./screen-capture.service.ts";
 import { drawScreen, resetScreen, restoreScreen } from "./screen-checkpoint.service.ts";
 import type { ScreenEngineFactory } from "./screen-engine-factory.port.ts";
 import type { ScreenEvents } from "./screen-events.port.ts";
@@ -39,6 +40,7 @@ function openScreen(runtime: ScreenRuntime, seat: SeatName, size: GridSize): voi
   if (runtime.screens.has(seat)) {
     throw new Error(`a screen is already open for seat ${seat}`);
   }
+  runtime.frozen.delete(seat);
   runtime.screens.set(seat, {
     seat,
     openedAt: runtime.clock.now(),
@@ -110,22 +112,6 @@ function readScreenCells(runtime: ScreenRuntime, seat: SeatName): Result<readonl
     return err({ kind: "noScreen", seat });
   }
   return ok(entry.engine.cells());
-}
-
-function captureScreen(
-  runtime: ScreenRuntime,
-  seat: SeatName,
-  lines: number,
-): Result<ScreenCapture, NoScreen> {
-  const entry = runtime.screens.get(seat);
-  if (entry === undefined) {
-    return err({ kind: "noScreen", seat });
-  }
-  const captured = entry.engine.capture(lines);
-  if (entry.isTruncated) {
-    return ok({ text: captured.text, isTruncated: true });
-  }
-  return ok(captured);
 }
 
 function markScreenTruncated(runtime: ScreenRuntime, seat: SeatName): void {
@@ -217,8 +203,13 @@ export interface ScreenService {
   resize(seat: SeatName, size: GridSize): void;
   /** Replaces the seat's screen engine in place at its current size, preserving watchers and waiters. */
   reset(seat: SeatName): void;
-  /** Closes and disposes a seat's screen. Closing an absent one does nothing. */
+  /** Closes and disposes a seat's screen, and drops what `freeze` kept of it. Closing an absent one does nothing. */
   close(seat: SeatName): void;
+  /**
+   * Closes and disposes a seat's screen as its process ends, keeping the text it held for `capture` until `close`.
+   * Every other read of the seat answers no screen, as after a close. Freezing an absent screen does nothing.
+   */
+  freeze(seat: SeatName): void;
   /**
    * Says the terminal produced output this screen never received. Its captures read as truncated and it draws
    * no checkpoint, which would claim a fidelity it lacks, until a whole replay rebuilds it (`restore`).
@@ -285,7 +276,7 @@ export function createScreenService(deps: ScreenServiceDeps): ScreenService {
       return { ...entry.size };
     },
     capture: (seat: SeatName, lines = DEFAULT_CAPTURE_LINES): Result<ScreenCapture, NoScreen> =>
-      captureScreen(runtime, seat, lines),
+      captureScreen(runtime, { seat, lines }),
     activityOf: (
       seat: SeatName,
     ): { readonly openedAt: number; readonly lastOutputAt: number | undefined } | undefined => {
@@ -308,6 +299,7 @@ export function createScreenService(deps: ScreenServiceDeps): ScreenService {
     close: (seat: SeatName): void => {
       closeScreen(runtime, seat);
     },
+    freeze: (seat: SeatName): void => freezeScreen(runtime, seat),
     markTruncated: (seat: SeatName): void => {
       markScreenTruncated(runtime, seat);
     },

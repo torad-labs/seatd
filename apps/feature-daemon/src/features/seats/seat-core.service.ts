@@ -42,6 +42,7 @@ export interface SeatRuntime {
   leader?: ExactProcess | undefined;
   token: string | undefined;
   extensionFields: ReplyFields;
+  /** Whether the screen service holds a screen for the seat, or the text a frozen one kept (`SeatScreens.freeze`). */
   isScreenOpen: boolean;
   /** False once the screen's parser failed, so no further chunk reaches it. */
   isFeeding: boolean;

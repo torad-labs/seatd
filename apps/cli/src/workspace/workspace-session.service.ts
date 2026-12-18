@@ -226,7 +226,6 @@ class WorkspaceSession {
     }
     this.notice = "";
     if (key === "d") {
-      this.input.flush();
       await this.writes.drained();
       this.finish();
       return;

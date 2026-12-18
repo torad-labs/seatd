@@ -157,23 +157,3 @@ export function takeWinningEnd(core: SeatCore, record: SeatRecord): string | und
   }
   return EPISODE_END_NAMES[end];
 }
-
-/**
- * A connection that spawned an episode lost it: the stamp it gets, if the episode is still open. A
- * daemon handing its seats to the terminal holder closes every connection on its way out, and the
- * seats run on for the next daemon, so a handover stamps none (20-terminal-holder.md section 6.3).
- */
-export function stampOwnershipLost(core: SeatCore, episode: EpisodeId): boolean {
-  if (core.isHandingOver) {
-    return false;
-  }
-  const stored = core.deps.episodes.get(episode);
-  if (stored === undefined || stored.terminal !== undefined) {
-    return false;
-  }
-  return decideStamp(core, {
-    seat: stored.seat,
-    episode,
-    terminal: { reason: "faultTruncated", at: core.deps.clock.now(), exit: undefined, cause: undefined },
-  });
-}

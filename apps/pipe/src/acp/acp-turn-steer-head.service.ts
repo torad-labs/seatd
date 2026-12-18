@@ -36,6 +36,7 @@ function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserA
     state.isTurnRunning &&
     !state.isClosed &&
     state.pendingPermissions.size === 0 &&
+    !state.steer.isOpenerRefused &&
     state.steer.activePrompt !== undefined &&
     state.steer.replied !== undefined;
   if (!canSteer) {

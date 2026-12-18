@@ -54,7 +54,9 @@ On Linux, seatd also uses:
 | `seatd-daemon` | Serves the client socket and every command, parses each terminal seat's screen, stores declarations, messages and history in SQLite, and talks to the holder over `holder.sock`. |
 
 Terminal seats have a PTY and a parsed screen. With the default separate holder running, **its PTYs survive a
-daemon restart or crash**: the next daemon takes them back. With the holder disabled, a daemon stop ends the PTYs
+daemon restart or crash** (with one exception, for seats an older daemon started: see
+[Upgrading or restarting the daemon without losing seats](#upgrading-or-restarting-the-daemon-without-losing-seats)):
+the next daemon takes them back. With the holder disabled, a daemon stop ends the PTYs
 it owns directly. **Restarting the holder ends the PTYs it owns.** For that reason, the holder is installed and
 enabled as a service of its own.
 
@@ -311,6 +313,18 @@ A pipe that reconnected **before** the upgrade may have several historical `seat
 did not record which of those episodes were the same continuous session. After upgrading, use the
 current ID from `seatd list` and confirm the worker's identity before directing more input to it.
 The daemon does not guess continuity from a reusable name or a matching timestamp.
+
+One kind of older seat is not carried over by a restart:
+
+- **Who:** a terminal seat started through the typed client's `spawn()`, or a raw protocol client, **without**
+  `detached`, under a daemon from before a seat outlived the connection that spawned it (every release up to 0.2.0),
+  whose spawner has since disconnected while its program kept running. `seatd spawn`, `respawn`, `isolate`, `start`,
+  `resume`, `restart` and `seat` always send `detached`, so their seats are not affected, and neither is any seat
+  started after the upgrade, whoever spawns it.
+- **What happens:** that older daemon recorded such a seat as ended at the disconnect. A daemon restart then releases
+  its terminal, which those builds already hung up at every restart; a later build also ends the program and what it
+  left in its scope.
+- **What to do:** before upgrading, stop or finish such seats, or start them again with the CLI.
 
 From a published release, `seatd upgrade` does steps 1 to 4 for you: it downloads the release for this platform,
 checks it against the release's `sha256sums.txt`, runs the new build from its own folder (it must load its screen

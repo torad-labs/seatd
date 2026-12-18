@@ -86,17 +86,6 @@ describe("what a start answers", () => {
     expect(Object.keys(reply)).toEqual(["seat", "pid", "token", "wakeSent", "warnings", "episode"]);
   });
 
-  test("a started seat is not owned by the connection that asked for it", async () => {
-    const world = harness();
-    await world.run("declare", DECLARE_ARGS);
-    // A `spawned` outcome would make the connection stamp the episode faultTruncated when the
-    // short-lived CLI hangs up, so a lifecycle verb must answer a plain reply.
-    expect((await world.run("start", { seat: "builder-a" })).kind).toBe("reply");
-    expect((await world.run("stop", { seat: "builder-a" })).kind).toBe("reply");
-    expect((await world.run("resume", { seat: "builder-a" })).kind).toBe("reply");
-    expect((await world.features.drive(world.run("restart", { seat: "builder-a" }))).kind).toBe("reply");
-  });
-
   test("the service's warnings reach the reply, and a shell seat is started without a wake", async () => {
     const world = harness();
     await world.run("declare", DECLARE_ARGS);

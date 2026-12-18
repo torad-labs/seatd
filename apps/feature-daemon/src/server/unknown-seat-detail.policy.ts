@@ -1,4 +1,5 @@
 import type { WireFailure } from "@seatd/protocol/protocol-result";
+import type { SeatEnd } from "@seatd/protocol/seat-end";
 import type { ExitedSeatFacts } from "#features/seats/seat.service.ts";
 import type { EpisodeEnd } from "#features/seats/seat.types.ts";
 import { isoTimeOf } from "#kernel/iso-time.ts";
@@ -103,6 +104,16 @@ function exitedClauseOf(
   return parts.join(", ");
 }
 
+/** How the seat ended, as the fields a refusal carries beside its sentence: only what the daemon recorded. */
+function seatEndOf(exited: ExitedSeatFacts): SeatEnd {
+  return {
+    exitCode: exited.exit?.code,
+    signal: exited.exit?.signal,
+    end: exited.endReason,
+    endedAt: exited.endedAt,
+  };
+}
+
 function candidatePrefixesOf(searchName: string): readonly string[] {
   const candidates: string[] = [];
   if (searchName.length >= MIN_PREFIX_CHARS) {
@@ -196,7 +207,11 @@ function enrichUnknownSeatFailure(context: UnknownSeatContext): WireFailure {
   if (clauses.length === 0) {
     return failure;
   }
-  return { code: "UNKNOWN_SEAT", reason: `${failure.reason} (${clauses.join("; ")})` };
+  const reason = `${failure.reason} (${clauses.join("; ")})`;
+  if (exited === undefined) {
+    return { code: "UNKNOWN_SEAT", reason };
+  }
+  return { code: "UNKNOWN_SEAT", reason, ended: seatEndOf(exited) };
 }
 
 export type { UnknownSeatContext };

@@ -53,7 +53,7 @@ async function restartAmid(run: Run, op: Extract<ModelOp, { kind: "restart" }>, 
   const dir = run.connections[amid.folder]?.witness.dir;
   const path = `${dir}/owner.json`;
   let ready: Ready | undefined;
-  if (dir !== undefined && isFolder(dir) && !run.faults.some((made) => made.fault.path === path)) {
+  if (dir !== undefined && (await isFolder(dir)) && !run.faults.some((made) => made.fault.path === path)) {
     ready = await readyFor(run, path, amid.how);
   }
   if (dir === undefined || ready === undefined) {

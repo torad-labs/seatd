@@ -1,6 +1,7 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
 import { noTokenReason, rootRefusalReason, tokenUnreadableReason } from "@seatd/client/connection-failure";
 import type { RootRefusal } from "@seatd/protocol/root-folder";
+import type { SeatEnd } from "@seatd/protocol/seat-end";
 import { describeVariableConflict, type VariableConflict } from "@seatd/protocol/variable-names";
 
 /** The reason `deliveryStatus` gives for a message id the outbox never issued (§3.4). */
@@ -42,6 +43,8 @@ export interface CliFailure {
   readonly reason: string;
   /** What to do next, a line of its own under the refusal and a `hint` field under `--json`. */
   readonly hint?: string | undefined;
+  /** How the seat a refusal names last ended, when the daemon sent it: `exitCode`, `signal`, `end` and `endedAt` under `--json`. */
+  readonly ended?: SeatEnd | undefined;
 }
 
 /**
@@ -57,9 +60,19 @@ export function failureOf(failure: ClientFailure): CliFailure {
         failure.error === "UNKNOWN_SEAT" ||
         (failure.error === "BACKEND_DENIED" && failure.reason.startsWith(UNKNOWN_MESSAGE_REASON));
       if (isUnknown) {
-        return { exitCode: EXIT_CODE.unknown, error: failure.error, reason: failure.reason };
+        return {
+          exitCode: EXIT_CODE.unknown,
+          error: failure.error,
+          reason: failure.reason,
+          ended: failure.ended,
+        };
       }
-      return { exitCode: EXIT_CODE.refused, error: failure.error, reason: failure.reason };
+      return {
+        exitCode: EXIT_CODE.refused,
+        error: failure.error,
+        reason: failure.reason,
+        ended: failure.ended,
+      };
     }
     case "protocol":
       return { exitCode: EXIT_CODE.refused, error: "PROTOCOL", reason: failure.reason };

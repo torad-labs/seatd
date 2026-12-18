@@ -1,4 +1,5 @@
 import { isAside, putBack } from "./_acp-ownership-absences.ts";
+import { isExpectedFsError } from "./acp-error.policy.ts";
 import { isJsonRecord } from "./acp-json.policy.ts";
 
 /*
@@ -76,21 +77,33 @@ function kindOf(within: string): EvidenceKind {
   return KINDS.find((known) => within.startsWith(known.under))?.kind ?? "other";
 }
 
-function isFolder(dir: string): boolean {
-  return Bun.spawnSync(["test", "-d", dir]).exitCode === 0;
+/**
+ * Whether `path` is a folder, as the system says of the path itself, a link followed: `test -d`'s own question, put
+ * to the system by this process. A spawned `test` stops every run the worker plays side by side for as long as it
+ * takes, and a run asks after each operation.
+ */
+async function isFolder(path: string): Promise<boolean> {
+  try {
+    return (await Bun.file(path).stat()).isDirectory();
+  } catch (error: unknown) {
+    if (isExpectedFsError(error)) {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** The entries of a folder, by name; none when there is no such folder. */
-function namesIn(dir: string): readonly string[] {
-  if (!isFolder(dir)) {
+async function namesIn(dir: string): Promise<readonly string[]> {
+  if (!(await isFolder(dir))) {
     return [];
   }
   return [...new Bun.Glob("*").scanSync({ cwd: dir, onlyFiles: false, dot: true })].toSorted();
 }
 
 /** The evidence files of one connection's folder, as the folder lists them now. */
-function evidenceIn(dir: string): readonly EvidenceFile[] {
-  if (!isFolder(dir)) {
+async function evidenceIn(dir: string): Promise<readonly EvidenceFile[]> {
+  if (!(await isFolder(dir))) {
     return [];
   }
   const found: string[] = [...new Bun.Glob("**/*").scanSync({ cwd: dir, onlyFiles: true, dot: true })];

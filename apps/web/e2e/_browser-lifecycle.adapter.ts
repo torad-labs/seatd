@@ -101,11 +101,17 @@ class HeldExchange {
   }
 
   waitForRequest(): Promise<void> {
-    return this.#observed.when(() => this.#browser !== undefined);
+    return this.#observed.when(
+      () => this.#browser !== undefined,
+      `the browser to send its ${this.#verb} request for ${this.#seat}`,
+    );
   }
 
   waitForReply(): Promise<void> {
-    return this.#observed.when(() => this.replies.some((reply) => typeof objectOf(reply)?.ok === "boolean"));
+    return this.#observed.when(
+      () => this.replies.some((reply) => typeof objectOf(reply)?.ok === "boolean"),
+      `a real reply to the ${this.#verb} request for ${this.#seat}`,
+    );
   }
 
   sendRequest(): void {
@@ -261,7 +267,7 @@ async function delayPairing(page: Page): Promise<{
   return {
     statuses: () => [...statuses],
     requests: () => requested,
-    waitForGrant: () => observed.when(() => held.length > 0),
+    waitForGrant: () => observed.when(() => held.length > 0, "a consumed invitation's successful grant"),
     release,
     async stop(): Promise<void> {
       await release();

@@ -1,10 +1,11 @@
-import { isErrorCode } from "./error-codes.ts";
+import { type ErrorCode, isErrorCode } from "./error-codes.ts";
 import { EVENT_FRAME_TYPE, SEAT_EVENT_KIND } from "./event-kinds.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { InboundMessage, ResponseFrame, SeatEventMessage } from "./messages.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
-import { UNKNOWN_MEMBER } from "./result-field-readers.ts";
+import { type OrUnknown, UNKNOWN_MEMBER } from "./result-field-readers.ts";
+import { readSeatEnd } from "./seat-end.ts";
 import type { ViewportInput } from "./viewport-input.ts";
 
 const MAX_VIEWPORT_ORIGIN = 100_000;
@@ -168,10 +169,15 @@ export function readResponseFrame(frame: JsonObject): ParseResult<ResponseFrame>
       return malformed("error frame carries no error code");
     }
     const reason = stringOf(frame, "reason") ?? "";
-    if (!isErrorCode(wireError)) {
-      return ok({ ok: false, error: UNKNOWN_MEMBER, reason });
+    const ended = readSeatEnd(frame);
+    let code: OrUnknown<ErrorCode> = UNKNOWN_MEMBER;
+    if (isErrorCode(wireError)) {
+      code = wireError;
     }
-    return ok({ ok: false, error: wireError, reason });
+    if (ended === undefined) {
+      return ok({ ok: false, error: code, reason });
+    }
+    return ok({ ok: false, error: code, reason, ended });
   }
   return malformed("frame is neither a reply nor an event");
 }

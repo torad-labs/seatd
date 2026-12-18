@@ -1,13 +1,14 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
+import { isPromptNotAdmitted, recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
 import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { openToolOf } from "./acp-open-tools.policy.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import { takenOf } from "./acp-peer-marks.service.ts";
-import { createPromptReads, isAwaitingRead, withUnnamedRead } from "./acp-prompt-reads.policy.ts";
+import { createPromptReads, withUnnamedRead } from "./acp-prompt-reads.policy.ts";
+import { takeUnreadAtTurnStart } from "./acp-read-table.service.ts";
 import { type AcpSessionState, releaseReadyHead } from "./acp-session-mcp.service.ts";
 import {
   isReadWatchable,
@@ -58,6 +59,7 @@ function createTurnSteerState(): TurnSteerState {
     ownBodies: [],
     givenBack: new Map(),
     replied: undefined,
+    isOpenerRefused: false,
     heldPrompt: undefined,
     cancellingPrompt: undefined,
   };
@@ -262,20 +264,22 @@ function observeInputRead(
 
 function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, uuid: string): void {
   endSteerableTurn(state);
-  state.steer.activePrompt = { uuid, answer, previous: undefined };
+  const opener: ActivePrompt = { uuid, answer, previous: undefined };
+  state.steer.activePrompt = opener;
   state.steer.isFinishedByAgy = false;
   state.steer.readAtFinish = new Set();
-  watchFinish(state, state.steer.activePrompt);
-  // What this `agy` holds unread from the turn before, kept at a Stop or past a failure (`settleSteersAtTurnEnd`), it
-  // reads first, and the turn waits on it too. A new `agy` holds nothing it was not given (`startReadsOf`).
-  const { reads } = state.steer;
-  const isHeld = (held: string): boolean => isAwaitingRead(reads, held);
-  const parked = state.steer.parked.filter(isHeld);
-  const carried = state.steer.unshown
-    .map((entry) => entry.uuid)
-    .filter((held) => held !== uuid && isHeld(held) && !parked.includes(held));
-  state.steer.parked = [];
-  state.steer.unreadPrompts = [...parked, ...carried, uuid];
+  watchFinish(state, opener);
+  void answer.then(
+    (settled: AcpAnswer): void => {
+      if (isPromptNotAdmitted(settled) && isPromptOfTurn(state.steer, opener)) {
+        state.steer.isOpenerRefused = true;
+      }
+    },
+    (error: unknown): void => {
+      state.deps.log(`seatd-pipe: the turn's opening prompt rejected: ${describeError(error)}`);
+    },
+  );
+  state.steer.unreadPrompts = takeUnreadAtTurnStart(state.steer, uuid);
   clearBackgroundTies(state.steer.background);
   state.steer.replied = Promise.withResolvers<void>();
 }
@@ -290,6 +294,7 @@ function endSteerableTurn(state: AcpSessionState): void {
   state.steer.activePrompt = undefined;
   state.steer.unreadPrompts = [];
   state.steer.replied = undefined;
+  state.steer.isOpenerRefused = false;
 }
 
 export {

@@ -16,8 +16,8 @@ async function rowTexts(run: Run): Promise<ReadonlyMap<string, string>> {
   const said = new Map<string, string>();
   for (const connection of run.connections) {
     const dir = `${connection.witness.dir}/rows`;
-    if (isFolder(connection.witness.dir)) {
-      for (const file of namesIn(dir)) {
+    if (await isFolder(connection.witness.dir)) {
+      for (const file of await namesIn(dir)) {
         const record = Bun.file(`${dir}/${file}`);
         if (await record.exists()) {
           said.set(`${dir}/${file}`, await record.text());

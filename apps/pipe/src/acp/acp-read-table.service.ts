@@ -5,6 +5,7 @@ import {
   bodyOfRead,
   createPromptReads,
   cutBodyOfRead,
+  isAwaitingRead,
   type SentPrompt,
 } from "./acp-prompt-reads.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -63,4 +64,19 @@ function isOwnReadStep(
   );
 }
 
-export { isOwnReadStep, noteOwnPrompt, startReadsOf };
+/**
+ * The prompts the turn opening with `uuid` waits on `agy` to read. What this `agy` holds unread from the turn before,
+ * kept at a Stop or past a failure (`settleSteersAtTurnEnd`), it reads first, and the turn waits on it too. A new `agy`
+ * holds nothing it was not given (`startReadsOf`).
+ */
+function takeUnreadAtTurnStart(steer: TurnSteerState, uuid: string): string[] {
+  const isHeld = (held: string): boolean => isAwaitingRead(steer.reads, held);
+  const parked = steer.parked.filter(isHeld);
+  const carried = steer.unshown
+    .map((entry) => entry.uuid)
+    .filter((held) => held !== uuid && isHeld(held) && !parked.includes(held));
+  steer.parked = [];
+  return [...parked, ...carried, uuid];
+}
+
+export { isOwnReadStep, noteOwnPrompt, startReadsOf, takeUnreadAtTurnStart };
