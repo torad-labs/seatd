@@ -1,5 +1,5 @@
 import { isJsonRecord, recordField } from "./acp-json.policy.ts";
-import { NOTHING_APPLIED, namesListOf } from "./acp-refusal-names.policy.ts";
+import { NOTHING_APPLIED, namesListOf, PERMISSIONS_REFUSAL } from "./acp-refusal-names.policy.ts";
 
 const START_SESSION = "mcp__ccd_session__start_session";
 
@@ -9,7 +9,6 @@ interface LaunchRules {
 }
 
 const PERMISSIONS = "permissions";
-const PERMISSIONS_REFUSAL = "Unsupported permissions; no settings changed.";
 
 /** What a permissions write held that the session does not take. Names only; rules and folders never travel here. */
 interface RuleRefusal {
