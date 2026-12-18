@@ -234,6 +234,25 @@ test("a `runs-on` that reads the matrix but names no key this can follow is repo
   expect(findings.some((finding) => finding.includes("cannot follow"))).toBe(true);
 });
 
+test("a matrix of objects keeps its platforms apart, as a cross-compile matrix is written", () => {
+  // `platform: {runner, target}`, read as `matrix.platform.runner`, is the usual shape for a cross-compile matrix.
+  // Read as plain text every object says `[object Object]`, which made both platforms one and their shards look
+  // complete: ubuntu never runs 2/2 here, and macOS never runs 1/2.
+  const entry = (runner: string, part: string): string =>
+    `          - platform:\n              runner: ${runner}\n              target: t-${runner}\n            part: ${part}`;
+  const matrix = `        include:\n${[
+    entry("ubuntu-latest", "static"),
+    entry("ubuntu-latest", "1/2"),
+    entry("macos-latest", "static"),
+    entry("macos-latest", "2/2"),
+  ].join("\n")}`;
+  const findings = ciShardFindings(
+    workflowWith(matrix, THE_LEG_S_PART, `${expression("matrix.platform.runner")}`),
+  );
+  expect(findings.some((finding) => finding.includes("2/2") && finding.includes("not run"))).toBe(true);
+  expect(findings.some((finding) => finding.includes("1/2") && finding.includes("not run"))).toBe(true);
+});
+
 test("a part that is no shard of the count is reported, whatever else the platform runs", () => {
   const matrix = perPlatform({ "macos-latest": ["static", "1/4", "2/4", "3/4", "4/4", "5/4"] });
   const findings = ciShardFindings(workflowWith(matrix));

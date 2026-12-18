@@ -25,15 +25,29 @@ function sequenceOf(value: unknown): readonly unknown[] {
   return [];
 }
 
-/** The strings in `value`, whether the workflow wrote one name or a list of them. */
+/**
+ * One matrix value as the text that tells it from another. A value may be an object -- `platform: {runner, target}`,
+ * read as `matrix.platform.runner`, is how a cross-compile matrix is usually written -- and `String` turns every one
+ * of those into `[object Object]`, which made every platform look like the same platform and its shards complete.
+ * Two entries writing one object with its keys in another order read as two platforms here, which fails loudly
+ * rather than quietly, so the order is left as the workflow wrote it.
+ */
+function valueText(value: unknown): string {
+  if (typeof value === "object" && value !== null) {
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+/** The values in `value`, whether the workflow wrote one or a list of them. */
 function namesOf(value: unknown): readonly string[] {
   if (Array.isArray(value)) {
-    return value.map(String);
+    return value.map(valueText);
   }
   if (value === undefined) {
     return [];
   }
-  return [String(value)];
+  return [valueText(value)];
 }
 
 /** A job's `matrix`, as a mapping. */
@@ -43,7 +57,7 @@ function matrixOfJob(job: unknown): Readonly<Record<string, unknown>> {
 
 /** An include or exclude entry as a leg: every field it names, as strings. */
 function entryLeg(entry: unknown): Leg {
-  return Object.fromEntries(Object.entries(mappingOf(entry)).map(([key, value]) => [key, String(value)]));
+  return Object.fromEntries(Object.entries(mappingOf(entry)).map(([key, value]) => [key, valueText(value)]));
 }
 
 /** Whether `leg` has every field `pattern` names, with the same value: GitHub's rule for excluding a leg. */
@@ -116,7 +130,11 @@ function legsOf(matrix: Readonly<Record<string, unknown>>): readonly Leg[] {
   return [...product, ...appended];
 }
 
-/** A key the job's `runs-on` reads from the matrix, written as `matrix.key`, `matrix['key']` or `matrix["key"]`. */
+/**
+ * A key the job's `runs-on` reads from the matrix, written as `matrix.key` or `matrix['key']`. A double-quoted
+ * `matrix["key"]` is not matched: `runs-on` is read through JSON, which escapes that quote, and Actions expressions
+ * take single-quoted strings only -- written anyway, it falls to the finding for a `runs-on` nothing can read.
+ */
 const RUNS_ON_KEYS = /matrix(?:\.(?<dotted>[A-Za-z_][\w-]*)|\[\s*["'](?<quoted>[^"']+)["']\s*\])/gu;
 /** Whether `runs-on` reads the matrix at all. */
 const READS_THE_MATRIX = /matrix/u;
