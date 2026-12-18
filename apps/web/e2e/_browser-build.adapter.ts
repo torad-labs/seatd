@@ -24,9 +24,9 @@ type RunCommand = (options: {
  * later journey file's build would be the same programs again. A build compiles each program, about 90 MB, and bun
  * first writes each into its working folder, the tree, then copies it out (31-container-check.md).
  *
- * The worlds only read the folder: each runs the programs with a state, home and runtime folder of its own, and the
- * sweep of abandoned folders leaves alone a folder whose owner still runs (_browser-folders.adapter.ts). So keeping
- * it across files carries nothing from one file's worlds to the next's.
+ * The worlds only read the folder: each runs the programs with a state and home folder of its own, and the sweep of
+ * abandoned folders leaves alone a folder whose owner still runs (_browser-folders.adapter.ts). So keeping it across
+ * files carries nothing from one file's worlds to the next's.
  */
 const programs: { built: Promise<string> | undefined } = { built: undefined };
 
@@ -34,10 +34,11 @@ const programs: { built: Promise<string> | undefined } = { built: undefined };
  * Removes `folder` once this process has ended. No hook of the process's own can: Bun runs no exit handler in a test
  * process, and a preload's `afterAll` runs after every file, since a worker never knows which file is its last. A
  * watcher in a session of its own outlives the process and removes the folder within a second of its end, however it
- * ended, a kill included. It waits on this process alone and removes only this process's folder, whose name carries
- * the process's PID and start, so no other test process's folder is ever its business. Should it be killed itself, or
- * its `rm` fail, the folder stays until the next browser world's sweep of ended owners' folders removes it, and that
- * sweep fails by name if it cannot (_browser-folders.adapter.ts).
+ * ended, a kill included. It waits on this process's PID and removes only this process's folder, whose name carries
+ * the process's PID and start, so no other test process's folder is ever its business; were the PID reused inside the
+ * watcher's one-second poll, the folder would merely wait until that unrelated process ended. Should the watcher be
+ * killed itself, or its `rm` fail, the folder stays until the next browser world's sweep of ended owners' folders
+ * removes it, and that sweep fails by name if it cannot (_browser-folders.adapter.ts).
  */
 function removeWhenEnded(folder: string): void {
   const watch = 'while kill -0 "$1" 2>/dev/null; do sleep 1; done; exec /bin/rm -rf -- "$2"';

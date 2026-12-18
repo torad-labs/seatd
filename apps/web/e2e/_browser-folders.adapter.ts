@@ -58,7 +58,7 @@ async function removeFolder(folder: string): Promise<void> {
   }
 }
 
-/** Removes the folders of browser worlds whose owning test process has ended. */
+/** Removes the folders of browser worlds and their programs whose owning test process has ended. */
 async function removeAbandonedFolders(): Promise<void> {
   for await (const name of new Bun.Glob(`${FOLDER_PREFIX}*`).scan({ cwd: "/tmp", onlyFiles: false })) {
     const owner = OWNED_FOLDER.exec(name)?.groups;

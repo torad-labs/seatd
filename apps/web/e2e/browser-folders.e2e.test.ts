@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "@seatd/host/_linux-tests";
-import { forgetBrowserFolder, ownedBrowserFolder } from "./_browser-folders.adapter.ts";
+import { forgetBrowserFolder, ownedBrowserFolder, ownedProgramsFolder } from "./_browser-folders.adapter.ts";
 
 /** The field of /proc/<pid>/stat, counted after the command's closing parenthesis, that holds its start. */
 const START_FIELD = 19;
@@ -51,4 +51,27 @@ test("a folder that names no owner is left for whoever made it", async () => {
   made.push(await ownedBrowserFolder(() => []));
 
   expect(await Bun.file(`${unnamed}/out/build-output`).exists()).toBe(true);
+});
+
+test("the programs folder is named for this process, swept once its owner ends, and emptied for a rerun", async () => {
+  const ended = Bun.spawn(["/bin/sleep", "30"]);
+  const endedOwner = `${ended.pid}.${await startOf(ended.pid)}`;
+  ended.kill("SIGKILL");
+  await ended.exited;
+  const abandoned = `/tmp/seatd-browser-${endedOwner}-programs`;
+  await Bun.write(`${abandoned}/seatd`, "old programs");
+  made.push(abandoned);
+
+  const first = await ownedProgramsFolder();
+  made.push(first.folder);
+
+  expect(first.folder).toBe(`/tmp/seatd-browser-${process.pid}.${await startOf("self")}-programs`);
+  expect(first.isNew).toBe(true);
+  expect(await Bun.file(`${abandoned}/seatd`).exists()).toBe(false);
+
+  await Bun.write(`${first.folder}/seatd`, "programs of the run before");
+  const rerun = await ownedProgramsFolder();
+
+  expect(rerun).toEqual({ folder: first.folder, isNew: false });
+  expect(await Bun.file(`${first.folder}/seatd`).exists()).toBe(false);
 });
