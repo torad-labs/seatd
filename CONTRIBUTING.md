@@ -175,8 +175,11 @@ ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit
 ```
 
 The hook runs Biome and ast-grep on the staged files alone, so a commit stays
-fast. It needs `bun` on `PATH` and refuses the commit with the reason when it
-cannot check.
+fast. It installs nothing: when either tool is missing from
+`node_modules/.bin`, it says the staged files went unchecked and lets the
+commit through, since `bun run check` is the merge bar and CI runs its checks
+on every pull request. When both are there it runs them through `bun`, so it
+then needs `bun` on `PATH`.
 
 ## Running the checks
 
@@ -262,18 +265,66 @@ bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 
 ### Tests
 
-After installing dependencies and building the native library, run the
-whole suite without repeating the static checks:
+After installing dependencies, run the whole suite without repeating the static
+checks; it builds the native library itself, before the workers start, so that
+a stale library does not have each of them start cargo on the same folder:
 
 ```sh
 bun run test
 ```
 
-The local check and test commands run four Bun workers. Each worker shares
-its module registry across files, as the serial runner does. CI uses two
-workers per shard. `scripts/test-timings.json` helps Bun start long files
+The local check and test commands run as many Bun workers as the machine holds:
+its CPUs less four, between four and eight (`scripts/host-sizing.ts`). The
+static checks run as many at a time on the same basis. Only the CPUs are read,
+and Bun reports a CPU quota as the CPU count, so a run inside a seatd group or
+a systemd scope is sized to its cap without being told. `SEATD_TEST_WORKERS=n`
+pins the worker count where a run has to be reproduced. Each worker shares its
+module registry across files, as the serial runner does. CI uses two workers
+per shard. `scripts/test-timings.json` helps Bun start long files
 early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
+
+The hints are CI's own measurements. Each shard prints every file's time, and
+this rewrites the file from a run whose every shard passed on both platforms,
+keeping each file's longest time on either. Several runs' logs may be joined.
+Every file is listed, because Bun weighs a file without a time as a middling
+one among those that have one:
+
+```sh
+gh run view <run id> --log | bun run test-timings
+```
+
+Refresh them when one shard takes much longer than the others; a stale hint
+unbalances the shards but leaves no test out.
+
+Each platform is cut on its own, because the same files take about 1.9x as long
+on a hosted macOS runner: ubuntu in five shards, macOS in six, each chosen so
+the platform's slowest test leg lands near its own static job, which is the
+floor no sharding beats. Cutting finer is not always faster: a file's time
+depends on what runs beside it, and macOS cut in eight gathered the heavy
+process-spawning files into one shard, which ran longer than four shards did.
+
+What leaves tests out is a matrix that no longer runs every shard of a platform.
+Bun's `--shard=i/n` cuts the discovered files into n ranges that hold each file
+once, so dropping `6/6` from macOS would leave a sixth of the suite unrun with
+both required checks still green. `scripts/ci-shards.ts` reads the workflow and
+refuses that, taking each platform's n from the matrix itself rather than from a
+number kept beside it, and expanding `include` and `exclude` as GitHub does --
+an entry is matched against the product's own values and merged into every leg
+it belongs on, so an entry that silently overwrites another's `part` is read as
+the one job GitHub would run rather than as two. It also refuses the ways a
+complete matrix still leaves files unrun: a `--shard=` given a shard outright, a
+shard named in a step's `if`, `continue-on-error`, and a `--shard=` whose
+argument is not the leg's own part, each of which would keep the required checks
+green over files that never ran. It runs in `bun run check` and in CI's static
+part, which always runs, as well as in its own tests.
+
+What it reads is the workflow, so what it proves is that the workflow names
+every shard and wires each leg's part to Bun. It cannot prove that a leg ran:
+a step skipped by a condition it does not recognise, or a script that exits
+before `bun test`, leaves its leg green either way. Proving that needs each leg
+to leave a marker for the aggregator to count, which is not built.
+
 For a serial comparison, use `bun test --timeout=30000` instead.
 
 Run the test files that cover your change by naming them:
@@ -422,10 +473,19 @@ that command before the test's own timeout. The number of orderings checked
 therefore depends on the runner's speed: a slow runner checks fewer, and the
 test fails if it checks fewer than 1,000.
 
+**Sweeping before merge.** One check draws a few thousand orderings, and the
+defects the model has found showed up about once in several hundred thousand.
+A change to the session model, or to anything under `apps/pipe/src/acp` that
+it drives, is swept before it merges: `bun run sweep:acp-model` runs 20 fresh
+seeds of 50,000 orderings each (`ACP_SWEEP_SEEDS` and `ACP_SWEEP_RUNS` change
+them), about twenty minutes on the build box, prints each failing seed with the
+command that replays it in the property test, and exits non-zero on any
+failure. It is not part of `bun run check`.
+
 **A violation.** Decide from the code whether it is intended. Either fix the
 translator, or add the violation to `EXCEPTIONS` in
 `_acp-session-model-exceptions.ts` with its condition
-(`_acp-session-model-conditions.ts`, `_acp-session-drain-conditions.ts`, or
+(`_acp-session-model-conditions.ts`, or
 `_acp-session-config-conditions.ts` for the picker's): the state of the run that produces it,
 read from the trace for the one request or message the violation is about, so
 the same violation about anything else, or anywhere else, still fails. Give a
@@ -456,11 +516,7 @@ updates from the same examples.
 | Where | What happens |
 | --- | --- |
 | Sweep, `auth/status_update` | `agy`'s sign-in state never reaches Desktop. |
-| Sweep, `$/cancel_request` withdrawing a pending permission request | Desktop's card stays open, and `agy` is answered only when the person answers or the session ends. |
-| Model, drain held by a turn `agy` began itself, at close (#86) | `closeAcpSession` never answers or refuses the held `seatd_drain_before_replace`. |
-| Model, drain held by a turn `agy` began itself, when `agy` exits (#86) | The turn ends without the action runner running again, so the drain stays held. |
 | Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
-| Model, `agy` refuses a turn's opening message after a message was steered into it (#89) | The opening message is neither given again nor reported, and the turn ends with the steered message's success. The model's `agy` refuses only at the door, as the real one does; a generated run reaches it when the opening message's open is held while `agy` ends and comes back, so its refusal arrives after the translator steered. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
 
 What the model picker's checks do not cover: a permission mode `agy` refuses

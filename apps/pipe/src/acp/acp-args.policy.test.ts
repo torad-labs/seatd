@@ -109,3 +109,14 @@ describe("claudeProjectFolderOf", () => {
     expect(slug.slice(MAX_SLUG_CHARS, HASH_SEPARATOR_END)).toBe("-");
   });
 });
+
+describe("isKeptClaudeModel", () => {
+  test("a model Desktop keeps is one that names Claude's family, and a name that names no family is the agent's own", () => {
+    for (const kept of ["claude-sonnet-4-6", "sonnet", "Opus-4.5", "haiku-4", "fable", "mythos-2"]) {
+      expect(isKeptClaudeModel(kept)).toBe(true);
+    }
+    for (const own of ["neon-4", "argon-high", "gemini-opus-clone"]) {
+      expect(isKeptClaudeModel(own)).toBe(false);
+    }
+  });
+});

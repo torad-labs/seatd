@@ -67,7 +67,7 @@ async function sendVerbReadBy<Value>(
     return err(reply.error);
   }
   if (!reply.value.ok) {
-    return err(refusedFailure(reply.value.error, reply.value.reason));
+    return err(refusedFailure(reply.value.error, reply.value.reason, { ended: reply.value.ended }));
   }
   const read = request.read(reply.value.result);
   if (!read.ok) {

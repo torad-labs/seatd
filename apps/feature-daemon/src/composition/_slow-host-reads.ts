@@ -25,7 +25,6 @@ function takingAnHourEach(facts: ProcessFacts): ProcessFacts {
     return read();
   };
   return {
-    isReadByThread: facts.isReadByThread,
     fact: (pid: number): Read<ProcessFact> => later(() => facts.fact(pid)),
     identity: (pid: number): Read<ProcessIdentity> => later(() => facts.identity(pid)),
     threads: (pid: number): Read<readonly string[]> => later(() => facts.threads(pid)),

@@ -129,7 +129,13 @@ test("a broken output consumer closes the source instead of stranding a writer",
     const pump = readStreamWithDrain(child.output, {
       onChunk: (): Promise<void> => Promise.reject(new Error("destination closed")),
     });
-    await expect(pump).rejects.toThrow("destination closed");
+    // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
+    const failure = await pump.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).toMatchObject({ message: expect.stringContaining("destination closed") });
     const exit = await child.exited;
     expect(exit.signal === "SIGPIPE" || exit.code === 1).toBe(true);
   } finally {
@@ -211,7 +217,12 @@ test("a write the child cannot take is reported as incomplete stdin and never as
     const tail = Array.fromAsync(reader.stdout);
     const output = child.output[Symbol.asyncIterator]();
     expect((await output.next()).value).toEqual(new TextEncoder().encode("shut"));
-    await expect(child.input?.write(new TextEncoder().encode("lost"))).rejects.toThrow();
+    // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
+    const written = await Promise.resolve(child.input?.write(new TextEncoder().encode("lost"))).then(
+      () => ({ isRefused: false }),
+      (error: unknown) => ({ isRefused: true, error }),
+    );
+    expect(written).toMatchObject({ isRefused: true });
     await Bun.write(mark, "");
     expect((await output.next()).done).toBe(true);
     expect((await child.exited).code).toBe(0);

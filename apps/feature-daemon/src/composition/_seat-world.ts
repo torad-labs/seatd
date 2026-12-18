@@ -29,7 +29,6 @@ import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory
 import { type Principal, parseRoleName } from "#kernel/principal.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createFaultyEngines, type FaultyEngines } from "./_seat-world-engines.ts";
-import { launchingOn } from "./_seat-world-lives.ts";
 import {
   createCountingIds,
   createWorldProbes,
@@ -40,6 +39,7 @@ import {
   wireSeatServices,
 } from "./_seat-world-parts.ts";
 import { servedScopes, type WorldScopeOptions, worldScopes } from "./_seat-world-scopes.ts";
+import { launchingOn } from "./seat-launcher-lives.memory.ts";
 
 /*
  * The seats feature as the daemon root composes it (`daemon-root.ts`), for the seat service's tests:

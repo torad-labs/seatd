@@ -187,6 +187,25 @@ describe("refused amounts", () => {
   });
 });
 
+describe("the refusal of an amount", () => {
+  test("says how that cap is written, in the spelling of its own unit", () => {
+    const spellings: readonly (readonly [CapName, string, string])[] = [
+      ["memoryMax", "lots", "a size such as 512M or 8G, or bytes"],
+      ["memoryHigh", "lots", "a size such as 512M or 8G, or bytes"],
+      ["cpuQuota", "lots", "a whole percent of one CPU such as 400%, from 1% to 100000%"],
+      ["tasksMax", "lots", "a whole number of tasks, at least 1"],
+      ["cpuWeight", "lots", "a whole weight from 1 to 10000"],
+      ["ioWeight", "lots", "a whole weight from 1 to 10000"],
+    ];
+    for (const [name, value, spelling] of spellings) {
+      expect(parseCaps({ [name]: value }, STRICT)).toEqual({
+        ok: false,
+        error: `caps.${name} must be ${spelling} (got "${value}")`,
+      });
+    }
+  });
+});
+
 describe("cap ceilings", () => {
   test("a cap is refused exactly when its amount is above the daemon's ceiling for it", () => {
     const draws = drawsFrom(CEILINGS_SEED);

@@ -1,0 +1,125 @@
+{
+  "about": "Each frame Claude Code sends Desktop (protocol-contract.json, cli_to_app_frames) that seatd-pipe --acp does not send in the recorded-corpus replay of apps/pipe/src/acp/acp-protocol-conformance.integration.test.ts, with when the translator does send it ('sent', and the test that holds it) or why it never does ('withheld'). A frame the replay shows is not listed here; one the contract adds fails that test until it is sent or listed. command_lifecycle_withheld names the states of command_lifecycle the translators never send, and why.",
+  "frames": {
+    "system/status": {
+      "sent": "while agy compacts the conversation before it answers ('compacting'); held by acp-turn-compacting-status.service.test.ts"
+    },
+    "system/compact_boundary": {
+      "sent": "where a compaction ends; held by acp-turn-compacting-status.service.test.ts"
+    },
+    "system/commands_changed": {
+      "sent": "once agy's commands are known, with Desktop's and agy's slash commands merged; held by acp-notifications.adapter.integration.test.ts"
+    },
+    "system/session_title_changed": {
+      "sent": "when the session's title changes; held by acp-notifications.adapter.integration.test.ts"
+    },
+    "system/task_notification": {
+      "sent": "when one of agy's subagents or background commands ends; held by acp-control-frames.policy.test.ts and acp-launch-forget.service.integration.test.ts"
+    },
+    "system/thinking_tokens": {
+      "sent": "while agy thinks, with the estimated count of its thinking; held by acp-session-controls.service.test.ts"
+    },
+    "control_cancel_request": {
+      "sent": "when a card the translator opened is closed by something other than its answer; held by acp-elicitation.service.test.ts and acp-change-approval.adapter.integration.test.ts"
+    },
+    "system/api_retry": {
+      "withheld": "Claude Code's report that it is retrying its own request to the model API. The translator sends the model no request of its own; agy calls its model, and ACP tells the translator nothing of agy's retries."
+    },
+    "system/api_error": {
+      "withheld": "Claude Code's report of a failed request to the model API. The translator sends none; a turn agy fails reaches Desktop as that turn's error result."
+    },
+    "rate_limit_event": {
+      "withheld": "Claude Code's report of its own account's rate limits. The translator has no account's limits to report; ACP carries none of agy's."
+    },
+    "auth_status": {
+      "withheld": "Claude Code's report on its own sign-in. The translator signs in to nothing; agy keeps its own sign-in, which ACP does not report."
+    },
+    "system/model_fallback": {
+      "withheld": "Claude Code's notice that it moved to a fallback model. The translator has no fallback model, and ACP reports no such move by agy."
+    },
+    "system/model_refusal_fallback": {
+      "withheld": "Claude Code's notice that the model refused and a fallback model answered. ACP reports no such fallback by agy, and the translator makes none."
+    },
+    "system/model_refusal_no_fallback": {
+      "withheld": "Claude Code's notice of a model refusal it could not fall back from. ACP reports no such event; a refused agy turn reaches Desktop as its result."
+    },
+    "system/model_consent_fallback": {
+      "withheld": "Claude Code's notice of a fallback the person must consent to. The translator offers no fallback, and ACP reports none."
+    },
+    "system/hook_started": {
+      "withheld": "Not sent yet. The translator runs Desktop's hooks itself (acp-hook-run.adapter.ts) and their outcome reaches Desktop through the turn, but it writes no hook event frames; Claude Code sends these only under --include-hook-events."
+    },
+    "system/hook_progress": {
+      "withheld": "Not sent yet, for the reason given for system/hook_started."
+    },
+    "system/hook_response": {
+      "withheld": "Not sent yet, for the reason given for system/hook_started."
+    },
+    "system/stop_hook_summary": {
+      "withheld": "Not sent yet, for the reason given for system/hook_started."
+    },
+    "system/session_metadata": {
+      "withheld": "The translator maps nothing from agy's ACP stream to this frame, and does not make one up."
+    },
+    "system/post_turn_summary": {
+      "withheld": "Claude Code's summary written after a turn by a model call of its own. The translator makes no model call of its own to write one."
+    },
+    "system/task_summary": {
+      "withheld": "Claude Code's summary of a task written by a model call of its own. The translator makes no model call of its own to write one."
+    },
+    "system/session_writes_lost": {
+      "withheld": "Claude Code's notice that its own session store lost writes. The translator maps nothing to it; a transcript write it cannot make is logged."
+    },
+    "system/plugin_install": {
+      "withheld": "Claude Code installs plugins; the translator installs none."
+    },
+    "system/task_updated": {
+      "withheld": "The translator reports a task's changes with system/task_progress and system/task_notification, and maps nothing to this frame."
+    },
+    "system/memory_recall": {
+      "withheld": "Claude Code's memory feature; the translator has no memory of its own to recall from, and ACP reports none of agy's."
+    },
+    "system/memory_saved": {
+      "withheld": "Claude Code's memory feature; the translator saves no memory, and ACP reports none that agy saves."
+    },
+    "system/file_snapshot": {
+      "withheld": "Claude Code's file checkpoints, taken before its own edits. The translator edits no file itself and ACP reports no checkpoint, so it has none to announce."
+    },
+    "system/checkpoint_done": {
+      "withheld": "Claude Code's file checkpoints, taken before its own edits. The translator edits no file itself and ACP reports no checkpoint, so it has none to announce."
+    },
+    "system/rewind_stand_in": {
+      "withheld": "The translator maps nothing from agy's ACP stream to this frame, and does not make one up."
+    },
+    "system/ui_invalidate": {
+      "withheld": "The translator maps nothing from agy's ACP stream to this frame, and does not make one up."
+    },
+    "tool_progress": {
+      "withheld": "The translator shows a running tool through its task rows and the assistant message, and maps nothing to this frame."
+    },
+    "tool_use_summary": {
+      "withheld": "Claude Code's summary of tool calls written by a model call of its own. The translator makes no model call of its own to write one."
+    },
+    "prompt_suggestion": {
+      "withheld": "Claude Code's suggested next prompt, written by a model call of its own. The translator makes no model call of its own to write one."
+    },
+    "keep_alive": {
+      "withheld": "The translator maps nothing from agy's ACP stream to this frame, and does not make one up."
+    },
+    "transcript_mirror": {
+      "withheld": "The translator maps nothing from agy's ACP stream to this frame, and does not make one up."
+    },
+    "active_goal": {
+      "withheld": "The translator maps nothing from agy's ACP stream to this frame, and does not make one up."
+    },
+    "autocompact_state": {
+      "withheld": "The translator does not compact on its own schedule; a compaction agy does is shown with system/status and system/compact_boundary."
+    }
+  },
+  "command_lifecycle_withheld": {
+    "completed": "Desktop takes 'completed' for the message its turn waits on, before any 'started' or reply, as Claude Code having dropped that message as a duplicate, and resends it or fails the turn. The corpus does not show when Claude Code sends 'completed', so the translators do not.",
+    "cancelled": "A queued message withdrawn by Desktop's cancel_async_message is answered in that request's response. The corpus does not show Claude Code also sending 'cancelled' for it, so the translators do not.",
+    "discarded": "Claude Code's state for a queued message the session ended before reading. The corpus has no example, so the translators do not send it.",
+    "refused": "Claude Code's state for a message it declined. A message a translator's hook blocks is answered with that turn's result; the corpus has no example of 'refused', so the translators do not send it."
+  }
+}

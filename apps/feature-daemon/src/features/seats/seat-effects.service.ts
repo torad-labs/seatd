@@ -72,16 +72,25 @@ export function extendEpisode(generation: SeatGeneration, record: SeatRecord): v
 }
 
 /**
- * Stops feeding the seat's screen and closes it, unless the seat was spawned to remain on exit and was not killed:
- * then its screen stays readable, frozen as the process left it, until the seat is reaped (`closeKeptScreen`).
+ * Stops feeding the seat's screen as its process ends. A seat spawned to remain on exit, and not killed, keeps its screen
+ * readable, frozen as the process left it, until the seat is reaped (`closeKeptScreen`). Any other seat that ends on
+ * its own keeps the text its process printed for `capture` until then, in place of its screen: a program that refuses
+ * at once still leaves what it said. A killed seat is reaped as it settles, so it keeps nothing.
  */
 export function closeScreen(generation: SeatGeneration, record: SeatRecord): void {
   const { runtime } = generation;
   runtime.isFeeding = false;
-  if (runtime.isRetainedOnExit && !record.isKillRequested) {
+  if (record.isKillRequested) {
+    closeKeptScreen(generation);
     return;
   }
-  closeKeptScreen(generation);
+  if (runtime.isRetainedOnExit) {
+    return;
+  }
+  closeOutputLog(generation);
+  if (runtime.isScreenOpen) {
+    generation.core.deps.screens.freeze(generation.seat);
+  }
 }
 
 /** Closes what a seat kept past its process: its screen, and its output log. Run when the seat is reaped. */

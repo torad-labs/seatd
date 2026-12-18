@@ -61,6 +61,7 @@ function _createProcess(
   options: {
     readonly pid: number;
     readonly isHangupIgnored: boolean;
+    readonly isKillIgnored: boolean;
     readonly exactStop: MemoryExactStop;
   },
 ): MemoryProcess {
@@ -102,7 +103,7 @@ function _createProcess(
     },
     signal: (signal: TerminalSignal): void => {
       terminal.signals.push(signal);
-      if (signal === "SIGKILL") {
+      if (signal === "SIGKILL" && !options.isKillIgnored) {
         terminal.exit({ code: undefined, signal });
       }
     },
@@ -160,6 +161,8 @@ export interface MemoryLauncherOptions {
   readonly exactStop?: MemoryExactStop;
   /** Processes that ignore the hangup a close sends, and end only on SIGKILL. Default false. */
   readonly isHangupIgnored?: boolean;
+  /** Processes SIGKILL does not end, as one in uninterruptible sleep: they stay past it. Default false. */
+  readonly isKillIgnored?: boolean;
 }
 
 export function createMemoryTerminalLauncher(options: MemoryLauncherOptions = {}): MemoryTerminalLauncher {
@@ -179,6 +182,7 @@ export function createMemoryTerminalLauncher(options: MemoryLauncherOptions = {}
       const started = _createProcess(spec, output, {
         pid: FIRST_PID + launched.length,
         isHangupIgnored: options.isHangupIgnored ?? false,
+        isKillIgnored: options.isKillIgnored ?? false,
         exactStop: options.exactStop ?? "kills",
       });
       launched.push(started.terminal);

@@ -62,14 +62,7 @@ describe("a slow observer", () => {
     harness.events.output(seat, encoder.encode("and more still"));
     expect(kindsOf(slow.accepted)).toEqual(["output", "diverged"]);
     expect(kindsOf(slow.queued)).toEqual(["diverged"]);
-  });
-
-  test("a diverged observer receives no further output", () => {
-    const { slow } = createSlowHarness();
-    harness.events.output(seat, encoder.encode("over the cap"));
-    harness.events.output(seat, encoder.encode("more"));
-    expect(outputEvents(slow)).toEqual([]);
-    expect(kindsOf(slow.accepted)).toEqual(["diverged"]);
+    expect(outputEvents(slow)).toEqual(["small"]);
   });
 
   test("one slow observer does not cost the others their output", () => {
@@ -101,12 +94,15 @@ describe("a slow observer that drains", () => {
     expect(kindsOf(slow.accepted)).toEqual(["diverged", "output", "diverged"]);
   });
 
-  test("draining without telling the service leaves output suppressed", () => {
+  test("emptying the observer's own queue does not end the divergence: output waits for the report that its socket drained", () => {
     const { slow } = createSlowHarness();
     harness.events.output(seat, encoder.encode("over the cap"));
     slow.drain();
     harness.events.output(seat, encoder.encode("hi"));
     expect(kindsOf(slow.accepted)).toEqual(["diverged"]);
+    harness.events.observerDrained(seat, slow);
+    harness.events.output(seat, encoder.encode("hi"));
+    expect(kindsOf(slow.accepted)).toEqual(["diverged", "output"]);
   });
 
   test("a hash change it takes while diverged does not let output through before it drains", () => {

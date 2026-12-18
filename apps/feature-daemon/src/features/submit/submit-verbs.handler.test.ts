@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
-import { shellSeatFailure, submitFailureOf } from "./submit-verbs.handler.ts";
+import { submitFailureOf } from "./submit-verbs.handler.ts";
 
 function seatNamed(raw: string): SeatName {
   const parsed = parseSeatName(raw);
@@ -31,8 +31,5 @@ describe("submit failures", () => {
       code: "SPAWN_FAILED",
       reason: "submit text must not contain the bracketed-paste END marker ([201~)",
     });
-  });
-  test("a shell seat meets the wall", () => {
-    expect(shellSeatFailure().code).toBe("BACKEND_DENIED");
   });
 });

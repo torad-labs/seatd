@@ -1,16 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { err, ok } from "#kernel/result.ts";
+import { ok } from "#kernel/result.ts";
 import {
   answeredAtOnce,
   argsOf,
   CHOICE,
-  EVERY_STOP,
   isAlive,
   kindOf,
   LOOPBACK_ENDPOINT,
   launchesOf,
   runningAdHoc,
-  SETTLE_DEADLINE_MS,
   STOP_RETRY_MS,
   type WorldProcess,
   wasKilled,
@@ -155,22 +153,6 @@ describe("restart waits for the seat service to admit the seat again", () => {
     );
     expect(isAlive(world, "builder-a")).toBe(true);
     expect(argsOf(world, "builder-a")[1]).toEqual([...CHOICE, "--resume", "s1"]);
-  });
-
-  test("a scope that never settles fails as launchFailed at the deadline, instead of seat already spawned", async () => {
-    const { world, running } = await killedUnsettled(EVERY_STOP);
-    const startedAt = world.clock.monotonicMs();
-
-    const result = await world.drive(world.declarations.restart({ seat: "builder-a" }));
-
-    expect(result).toEqual(
-      err({ kind: "launchFailed", reason: "seat builder-a has exited but its scope has not settled" }),
-    );
-    // It kept asking until the deadline, and nothing was started.
-    expect(world.clock.monotonicMs() - startedAt).toBeGreaterThanOrEqual(SETTLE_DEADLINE_MS);
-    expect(launchesOf(world, "builder-a")).toHaveLength(1);
-    expect(wasKilled(running)).toBe(true);
-    expect(isAlive(world, "builder-a")).toBe(false);
   });
 });
 

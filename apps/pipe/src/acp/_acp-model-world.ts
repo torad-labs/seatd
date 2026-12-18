@@ -20,6 +20,7 @@ import {
   type LaunchWorld,
   startAgyIn,
 } from "./_acp-model-launch.ts";
+import { readQuestions } from "./_acp-model-questions.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -34,6 +35,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 /** No timer of the translator may fire inside a run: a run lasts milliseconds, and an hour is far past it. */
 const NEVER_MS = 3_600_000;
+/** How long a card of the translator's own waits for Desktop's answer before it times out, as in the session itself. */
+const OWN_CARD_WAIT_MS = 120_000;
 /** Turns of the event loop that must pass with nothing new before the session counts as settled. */
 const QUIET_TURNS = 3;
 /** Past this many turns the session is busy forever, and the run says so instead of spinning. */
@@ -41,12 +44,19 @@ const MAX_SETTLE_TURNS = 5000;
 
 /**
  * What a run may add to the session: `agy`'s transcript, the clock its turns wait on and the time it reads, how long a
- * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, and Desktop's SDK bridge.
+ * reply settles, how long ACP's quiet takes to end a turn `agy` began over ACP, Desktop's SDK bridge, and the Send now
+ * table, as its own test gives it.
  */
 type SessionExtras = Partial<
   Pick<
     AcpSessionDeps,
-    "wakeupWatch" | "turnTimer" | "now" | "replySettleMs" | "unsolicitedIdleMs" | "startSdkBridge"
+    | "wakeupWatch"
+    | "turnTimer"
+    | "now"
+    | "replySettleMs"
+    | "unsolicitedIdleMs"
+    | "startSdkBridge"
+    | "sendNowRows"
   >
 >;
 
@@ -106,7 +116,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       replySettleMs: NEVER_MS,
       retryWaitMs: NEVER_MS,
       cancelTimeoutMs: NEVER_MS,
-      mcpCallTimeoutMs: NEVER_MS,
+      mcpCallTimeoutMs: OWN_CARD_WAIT_MS,
       ...extras,
     },
     stdin.iterable,
@@ -217,10 +227,16 @@ function isHolding(world: ModelWorld): boolean {
   if (launch === undefined) {
     return false;
   }
-  return launch.running.length + launch.written.length + launch.opening.length + launch.changing.length > 0;
+  const { running, written, unread, opening, changing } = launch;
+  return running.length + written.length + unread.length + opening.length + changing.length > 0;
 }
 
+/** Desktop closes its input; the translator has read what the live `agy` asked before then. */
 function closeInput(world: ModelWorld): void {
+  const launch = liveLaunch(world);
+  if (launch !== undefined) {
+    readQuestions(launch);
+  }
   if (!world.isInputClosed) {
     world.isInputClosed = true;
     world.trace.push({ kind: "input_closed" });
@@ -257,6 +273,7 @@ export {
   isHolding,
   liveAgent,
   liveLaunch,
+  OWN_CARD_WAIT_MS,
   settle,
   startModelSession,
 };

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { createFakeAgy, createSessionHarness } from "./_acp-fake.ts";
 import { commandHook, settingsOf } from "./_acp-hooks-scene.ts";
 import type { AcpSessionDeps } from "./acp.types.ts";
+import { createOpenCards } from "./acp-card-close.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { admitTypedLine, admittedVerdictOf } from "./acp-hook-admission.service.ts";
 import type { HookRunInput, HookRunner } from "./acp-hook-edge.types.ts";
@@ -54,7 +55,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
   return {
     ...BASE_FIELDS,
     deps,
-    pendingPermissions: new Map(),
+    pendingPermissions: createOpenCards(),
     approvedSessionPlaces: new Set(),
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),
@@ -85,6 +86,8 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     hookState: createHookSessionState(),
     ensureLive: (): Promise<undefined> => Promise.resolve(undefined),
     kickActions: (): void => undefined,
+    serveReadyControl: (): boolean => false,
+    wakeAfterCards: (): void => undefined,
   };
 }
 

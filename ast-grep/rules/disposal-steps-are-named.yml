@@ -1,0 +1,38 @@
+id: disposal-steps-are-named
+language: TypeScript
+severity: error
+message: A step of the daemon root's disposal is made with deferStep or adoptStep (composition/disposal-steps.ts); the composition never reaches .defer, .use or .adopt of a stack.
+note: >-
+  The root's disposal runs under the daemon's one force deadline. When a step does not finish in time, the daemon says
+  which step it was in and which it never reached (daemon-finish.ts), and it can only name the steps made through
+  disposal-steps.ts. A step made on a stack directly has no name, so a disposal that hangs in it is a daemon that
+  does not exit with nothing to say where. The rule holds the three names on anything in the composition, whatever the
+  stack is called or reached through: a call (stack.defer(...), s.defer(...), stack?.defer(...)), a quoted name
+  (stack["defer"](...)), a reference that is not called (stack.defer.bind(stack), const add = stack.use) and a
+  destructuring (const { defer } = stack). The file that makes the steps, the tests and the _ helpers are left out.
+  What it does not see is a name built at run time (stack[name], Reflect.get(stack, "defer")); the stack's own methods
+  are the only way to put a step on it, and neither of those is in the composition.
+files:
+  - apps/feature-daemon/src/composition/**/*.ts
+ignores:
+  - apps/feature-daemon/src/composition/disposal-steps.ts
+  - "**/*.test.ts"
+  - "**/_*.ts"
+rule:
+  any:
+    - kind: property_identifier
+      regex: ^(defer|use|adopt)$
+      inside:
+        kind: member_expression
+    - kind: string_fragment
+      regex: ^(defer|use|adopt)$
+      inside:
+        kind: string
+        inside:
+          kind: subscript_expression
+    - kind: shorthand_property_identifier_pattern
+      regex: ^(defer|use|adopt)$
+    - kind: pair_pattern
+      has:
+        field: key
+        regex: ^["']?(defer|use|adopt)["']?$

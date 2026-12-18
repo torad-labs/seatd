@@ -50,18 +50,28 @@ function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): vo
   }
 }
 
-/** During a self-turn, skip held prompts for other controls, never for a later mode change. */
+/**
+ * During a self-turn, skip held prompts for other controls, never for a later mode change. While a card is open no
+ * message starts a turn, as none is steered (`steerableHead`): `agy` would refuse it, waiting on its own question.
+ * The card holds messages and nothing else: a change sent after a message that waits for it, a mode change included,
+ * is made now, as it would be with no message waiting, and the message runs once the card is answered, under what
+ * the person chose last. A change sent before a message still goes first (`acp-served-change.service.ts`).
+ */
 function nextRunnableActionIndex(state: AcpSessionState): number {
   const selfTurn = state.wakeup?.isSelfTurnActive() === true;
+  const isCardOpen = state.pendingPermissions.size > 0;
+  let isMessageHeldPast = false;
   for (const [index, action] of state.queuedActions.entries()) {
     if (action.kind === "control") {
-      if (action.beginMode !== undefined && index > 0) {
+      if ((action.beginMode !== undefined && isMessageHeldPast) || action.serving !== undefined) {
         return -1;
       }
       return index;
     }
     const held = selfTurn && isHeldByHooks(state.hookState, action.line);
-    if (!(held || state.cancellingMessageUuids.has(action.uuid))) {
+    if (held || state.cancellingMessageUuids.has(action.uuid)) {
+      isMessageHeldPast = true;
+    } else if (!isCardOpen) {
       return index;
     }
   }
@@ -77,20 +87,7 @@ function yieldToWaitingNow(
   entry: QueuedUserAction,
   pending: InboxPrompt | undefined,
 ): boolean {
-  if (stringField(entry.line, "priority") === "now") {
-    return false;
-  }
-  let lastNow = -1;
-  for (let index = 0; index < state.queuedActions.length; index += 1) {
-    const action = state.queuedActions[index];
-    if (
-      action?.kind === "user" &&
-      stringField(action.line, "priority") === "now" &&
-      !isHeldByHooks(state.hookState, action.line)
-    ) {
-      lastNow = index;
-    }
-  }
+  const lastNow = yieldPlaceOf(state, entry);
   if (lastNow < 0) {
     return false;
   }
@@ -99,6 +96,22 @@ function yieldToWaitingNow(
   }
   state.queuedActions.splice(lastNow + 1, 0, entry);
   return true;
+}
+
+/**
+ * Where in the queue the last admitted `priority: "now"` message waits, which `entry`, taken for a normal turn, yields
+ * to (`yieldToWaitingNow`); -1 when `entry` yields to none: it is itself sent now, or no admitted one waits.
+ */
+function yieldPlaceOf(state: AcpSessionState, entry: QueuedUserAction): number {
+  if (stringField(entry.line, "priority") === "now") {
+    return -1;
+  }
+  return state.queuedActions.findLastIndex(
+    (action) =>
+      action.kind === "user" &&
+      stringField(action.line, "priority") === "now" &&
+      !isHeldByHooks(state.hookState, action.line),
+  );
 }
 
 /** Records `enqueue` for any non-`now` user prompt already waiting when a turn starts so the inbox marks it `held`. */
@@ -293,5 +306,6 @@ export {
   settleInboxSteer,
   waitForCancellingPrompt,
   withdrawReadSteer,
+  yieldPlaceOf,
   yieldToWaitingNow,
 };

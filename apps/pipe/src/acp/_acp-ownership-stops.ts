@@ -58,7 +58,7 @@ async function ownNamesOf(row: Row): Promise<readonly string[]> {
 /** The name records of the rows of `dir` that wait for their launch, other than `row`'s own. */
 async function waitingNamesIn(dir: string, row: Row): Promise<readonly string[]> {
   const names: string[] = [];
-  for (const file of namesIn(`${dir}/rows`)) {
+  for (const file of await namesIn(`${dir}/rows`)) {
     const { launchName, launch } = await rowSaid(`${dir}/rows/${file}`);
     const isWaiting = launch === undefined || launch === "pending";
     if (isWaiting && launchName !== undefined && file !== `${row.id}.json`) {
@@ -86,7 +86,7 @@ async function evidenceOf(run: Run, row: Row): Promise<ReadonlyMap<string, strin
     on.set(`${dir}/owner.json`, "the folder's owner record");
     on.set(record, "the row's own record");
     // Any other row of the folder may be a claim on the same launch: one that cannot be read is not one less.
-    for (const file of namesIn(`${dir}/rows`)) {
+    for (const file of await namesIn(`${dir}/rows`)) {
       if (`${dir}/rows/${file}` !== record) {
         on.set(`${dir}/rows/${file}`, "the record of another row of the folder");
       }

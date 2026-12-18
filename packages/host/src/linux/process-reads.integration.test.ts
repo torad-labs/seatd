@@ -73,6 +73,21 @@ function replacedRootTests(): void {
   });
 }
 
+function foreignTableTests(): void {
+  test("a /proc that names no process of this one's own, with no `self` or one that is no link, reads a missing pid as unreadable", async () => {
+    const withoutSelf = `/tmp/seatd-proc-reads-${crypto.randomUUID()}`;
+    const selfNoLink = `/tmp/seatd-proc-reads-${crypto.randomUUID()}`;
+    try {
+      await run(["mkdir", "-p", "--", withoutSelf]);
+      await Bun.write(`${selfNoLink}/self`, String(process.pid));
+      expect(createLinuxProcessFacts({ procRoot: withoutSelf }).fact(NOBODY).kind).toBe("unreadable");
+      expect(createLinuxProcessFacts({ procRoot: selfNoLink }).fact(NOBODY).kind).toBe("unreadable");
+    } finally {
+      await run(["rm", "-rf", "--", withoutSelf, selfNoLink]);
+    }
+  });
+}
+
 function childrenTests(): void {
   test("children are every thread's own, together and sorted; a thread's list that cannot be read is unreadable", async () => {
     const write = (root: string): Promise<unknown> =>
@@ -139,6 +154,22 @@ function openFilesTests(): void {
   });
 }
 
+function unreadableDescriptorTests(): void {
+  test("a descriptor whose access mode cannot be read leaves the open files unreadable, never a shorter list", async () => {
+    const write = async (root: string): Promise<unknown> => {
+      const table = `${root}/${PID}/task/${PID}`;
+      await Bun.write(`${root}/files/log`, "");
+      await run(["mkdir", "-p", `${table}/fd`, `${table}/fdinfo/${LOG}`]);
+      await run(["ln", "-s", `${root}/files/log`, `${table}/fd/${LOG}`]);
+      return undefined;
+    };
+    const read = await withProc(write, (root) =>
+      createLinuxProcessFacts({ procRoot: root }).openFiles(PID, ROOMY),
+    );
+    expect(read.kind).toBe("unreadable");
+  });
+}
+
 function openPathsTests(): void {
   test("open paths are read from the links alone: a file that is not there is still named, a socket is not", async () => {
     const write = async (root: string): Promise<unknown> => {
@@ -183,8 +214,10 @@ function environmentTests(): void {
 
 describe("Linux's /proc reader, for the observation core", () => {
   replacedRootTests();
+  foreignTableTests();
   childrenTests();
   openFilesTests();
+  unreadableDescriptorTests();
   openPathsTests();
   environmentTests();
 });

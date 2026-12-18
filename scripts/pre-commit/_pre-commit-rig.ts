@@ -41,6 +41,8 @@ interface HookRun {
   readonly calls: readonly string[];
   /** Whether `.git/index` was other after the hook ran than before. A commit by path writes it itself. */
   readonly isIndexChanged: boolean;
+  /** Whether the tree held node_modules once the hook ran, as a link too, however it came there. */
+  readonly hasNodeModules: boolean;
 }
 
 /** The calls the stand-ins logged, in order, or none when no stand-in ran. */
@@ -133,11 +135,15 @@ async function hookIn(
   const before = await indexOf(tree);
   const hook = await runToEnd(hookCommand(tree, staged, options), { cwd: tree, env });
   const after = await indexOf(tree);
+  const nodeModules = await runToEnd(["sh", "-c", "[ -e node_modules ] || [ -L node_modules ]"], {
+    cwd: tree,
+  });
   return {
     exit: hook.exit,
     stderr: hook.stderr,
     calls: await callsIn(toolLog),
     isIndexChanged: !Bun.deepEquals(before, after),
+    hasNodeModules: nodeModules.exit === 0,
   };
 }
 
@@ -174,13 +180,17 @@ export const AST_GREP = "bin/tools/ast-grep";
 
 /**
  * The project's runner standing in: `bun --bun x --no-install <tool> <arguments>` runs the tool's stand-in, and any
- * other call, as one that would let bun fetch a tool, fails, saying how it was called. The files `bun install` leaves
- * in node_modules/.bin say the tools are installed.
+ * other call, as one that would let bun fetch a tool or install, is logged and fails, saying how it was called. The
+ * files `bun install` leaves in node_modules/.bin say the tools are installed.
  */
 export const RUNNER_STAND_IN: Readonly<Record<string, string>> = {
   [RUNNER]: [
     "#!/bin/sh",
-    `[ "$1 $2 $3" = "--bun x --no-install" ] || { printf '%s\\n' "bun stand-in: called as bun $*" >&2; exit 127; }`,
+    `[ "$1 $2 $3" = "--bun x --no-install" ] || {`,
+    `  printf '%s\\n' "bun $*" >> "$TOOL_LOG"`,
+    `  printf '%s\\n' "bun stand-in: called as bun $*" >&2`,
+    "  exit 127",
+    "}",
     "shift 3",
     'tool="$1"',
     "shift",
@@ -189,6 +199,44 @@ export const RUNNER_STAND_IN: Readonly<Record<string, string>> = {
   ].join("\n"),
   "node_modules/.bin/biome": "",
   "node_modules/.bin/ast-grep": "",
+};
+
+/** A bun that logs every call and, called to install, leaves the tools behind as `bun install` would. */
+export const INSTALLING_RUNNER: Readonly<Record<string, string>> = {
+  [RUNNER]: [
+    "#!/bin/sh",
+    `printf '%s\\n' "bun $*" >> "$TOOL_LOG"`,
+    '[ "$1" = install ] && mkdir -p node_modules/.bin && : > node_modules/.bin/biome && : > node_modules/.bin/ast-grep',
+    "exit 0",
+    "",
+  ].join("\n"),
+};
+
+/**
+ * A package.json and the bun.lock that pins it, as a checkout has, so an install a hook guards with either still runs.
+ * Its one dependency is a folder beside it, so a real `bun install --frozen-lockfile` fills node_modules offline.
+ */
+export const INSTALLABLE_PACKAGES: Readonly<Record<string, string>> = {
+  "package.json": `{ "name": "seatd-tree", "private": true, "dependencies": { "seat-stub": "file:./seat-stub" } }\n`,
+  "seat-stub/package.json": `{ "name": "seat-stub", "version": "0.0.0" }\n`,
+  "bun.lock": [
+    "{",
+    '  "lockfileVersion": 2,',
+    '  "configVersion": 1,',
+    '  "workspaces": {',
+    '    "": {',
+    '      "name": "seatd-tree",',
+    '      "dependencies": {',
+    '        "seat-stub": "file:./seat-stub",',
+    "      },",
+    "    },",
+    "  },",
+    '  "packages": {',
+    '    "seat-stub": ["seat-stub@file:seat-stub", {}],',
+    "  }",
+    "}",
+    "",
+  ].join("\n"),
 };
 
 /** The TypeScript file every run writes, and stages unless a test says otherwise. */

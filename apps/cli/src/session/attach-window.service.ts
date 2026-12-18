@@ -2,7 +2,8 @@ import { describeFailure } from "@seatd/client/client-failure";
 import type { CallOptions, SeatdClient } from "@seatd/client/seatd-client";
 import { type ResizeResult, readResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import type { TerminalDimensions, TtyPort } from "../adapters/tty/tty.adapter.ts";
-import { detailOf, isClosedIoError } from "./attach-end.policy.ts";
+import { isClosedIoError } from "../cli/closed-io.policy.ts";
+import { detailOf } from "./attach-end.policy.ts";
 import { fitToTier, fittedNotice, type GridTier } from "./seat-size.policy.ts";
 
 export interface WindowSizerOptions {

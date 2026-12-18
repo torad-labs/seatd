@@ -20,6 +20,8 @@ const UNITS = [
   `${ESC}Xpayload${ESC}[31mvisible`,
   `${ESC}]0;title${ESC}]0;replacement\u0007`,
   `${ESC}Ppayload${ESC}]0;replacement\u0007`,
+  `${ESC}]0;C:\\dir\\file\u0007`,
+  `${ESC}Ppay\\load${ESC}\\`,
 ];
 
 for (const unit of UNITS) {

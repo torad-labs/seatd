@@ -1,3 +1,4 @@
+import type { Delivery } from "@seatd/host/process-signals.port";
 import type { SeatIsolation } from "#features/seats/seat-isolation.port.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
@@ -17,6 +18,7 @@ import {
   killSeat,
   resizeSeat,
   signalSeat,
+  signalSeatLeader,
 } from "./seat-control.service.ts";
 import { createSeatCore, type SeatCore } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
@@ -63,7 +65,6 @@ import type {
 import { sessionOfEpisode, sessionSentTo } from "./seat-session.service.ts";
 import { awaitSpawns, startSpawn } from "./seat-spawn.service.ts";
 import { reportUnheldDefaults } from "./seat-spawn-scope.service.ts";
-import { stampOwnershipLost } from "./seat-stamps.service.ts";
 import { scanSurvivors } from "./seat-survivors.service.ts";
 import {
   type OutputLogRefusal,
@@ -161,6 +162,8 @@ export interface SeatService {
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
   resize(seat: SeatName, size: GridSize): Result<void, SeatGone>;
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
+  /** Sends `signal` to a live seat's leader by its recorded life, never its pid alone, and says what became of it. */
+  signalLeader(seat: SeatName, signal: string): Result<Delivery, SeatGone>;
   /**
    * Resolves once the kill is issued and, for a scoped seat, its first scope stop has answered.
    *
@@ -232,13 +235,6 @@ export interface SeatService {
   liveEpisode(seat: SeatName): { readonly episode: EpisodeId; readonly label: string } | undefined;
   /** The seat whose current generation runs in a scope, or undefined for a scope no seat of this daemon runs in. */
   seatOfScope(scope: string): SeatName | undefined;
-  /**
-   * A connection that spawned an episode lost it: stamp that generation `faultTruncated`,
-   * first-stamp-wins, by episode identity so a later generation reusing the seat name is never
-   * touched. Returns whether this call won the stamp. A stamp whose write failed has still won: it
-   * waits to be written, as every terminal stamp does.
-   */
-  stampOwnershipLost(episode: EpisodeId): boolean;
   /**
    * The daemon's `SeatFleet`, at start: connects to the terminal holder and adopts every seat an
    * earlier daemon left running in it (20-terminal-holder.md section 6.2), and returns them. Without
@@ -326,6 +322,7 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
     delegateTerminalReplies: (seat: SeatName) => delegateTerminalReplies(core, seat),
     resize: (seat: SeatName, size: GridSize) => resizeSeat(core, { seat, size }),
     signal: (seat: SeatName, signal: SeatSignal) => signalSeat(core, { seat, signal }),
+    signalLeader: (seat: SeatName, signal: string) => signalSeatLeader(core, { seat, signal }),
     kill: (seat: SeatName, episodeLabel?: string) => killSeat(core, { seat, episodeLabel }),
     killEpisode: (episode: EpisodeId) => killEpisode(core, episode),
     awaitSpawns: (seat: SeatName) => awaitSpawns(core, seat),
@@ -344,7 +341,6 @@ export function createSeatService(deps: SeatServiceDeps): SeatService {
       setOutputLog(core, { seat, path, ...options }),
     respawn: (seat: SeatName, change: RespawnChange) => respawnSeat(core, { seat, change }),
     executableOf: (seat: SeatName) => deps.registry.get(seat)?.executable,
-    stampOwnershipLost: (episode: EpisodeId) => stampOwnershipLost(core, episode),
     liveRun: (seat: SeatName) => liveRunOf(core, seat),
     sessionSentTo: (seat: SeatName, pinned: EpisodeId | undefined) => sessionSentTo(core, { seat, pinned }),
     liveEpisode: (seat: SeatName) => liveEpisodeOf(core, seat),

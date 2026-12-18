@@ -1,9 +1,11 @@
 // The whole test suite as one command, shared by the check's "bun test" step and `bun run test` (test-full.ts): the
 // same workers, the same timeout, and the same reading of the JUnit report, which names every failed and every skipped
 // test.
-// Files run on four worker processes that each keep one module registry (`--no-isolate`), the slowest first by the
-// durations in scripts/test-timings.json.
+// Files run on worker processes that each keep one module registry (`--no-isolate`), the slowest first by the
+// durations in scripts/test-timings.json. How many workers is the machine's answer, not a constant: see workerCount.
 
+import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
+import { workerCountOf } from "./host-sizing.ts";
 import {
   describeFailed,
   describeSkipped,
@@ -16,12 +18,20 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 /** How many of the slowest test files a run names, with what each took. */
 const SLOWEST_FILES = 12;
-const WORKERS = 4;
+
+/** What this machine answers. Bun reads a CPU quota, so a capped run is sized to its cap without being told. */
+function workerCount(): number {
+  return workerCountOf({
+    asked: Bun.env[SEATD_VARIABLE.testWorkers.current],
+    cpus: navigator.hardwareConcurrency,
+  });
+}
 /**
  * How many concurrent test cases each worker runs: bunfig.toml runs every integration file's cases concurrently, and
- * Bun's default of 20 a worker would put up to 80 on the machine at once. Their processes, descriptors and load
+ * Bun's default of 20 a worker would put hundreds on the machine at once. Their processes, descriptors and load
  * crowd the tests that watch the host within a 50 ms window (process-roots, message-channels-direct-root). Four a
- * worker holds the total to 16 and leaves those windows alone, without a filter or a longer timeout.
+ * worker leaves those windows alone, without a filter or a longer timeout, and the host's own CPUs bound the total,
+ * since workerCount already leaves some of them free.
  */
 const CASES_PER_WORKER = 4;
 const TIMINGS_FILE = "scripts/test-timings.json";
@@ -30,7 +40,7 @@ const TIMINGS_FILE = "scripts/test-timings.json";
 export const testCommand = (report: string): readonly string[] => [
   "bun",
   "test",
-  `--parallel=${WORKERS}`,
+  `--parallel=${workerCount()}`,
   "--no-isolate",
   `--max-concurrency=${CASES_PER_WORKER}`,
   `--timings=${TIMINGS_FILE}`,

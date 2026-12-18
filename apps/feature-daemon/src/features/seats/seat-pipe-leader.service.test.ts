@@ -4,10 +4,13 @@ import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts"
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createPidControlMemory, type PidControlMemory } from "./pid-control.memory.ts";
+import type { SeatSignal } from "./seat.types.ts";
+import type { PidIdentity } from "./seat-pipe.port.ts";
 import {
   isLeaderRunning,
   type LeaderObservationDeps,
   type LeaderWatch,
+  signalLeader,
   watchOf,
 } from "./seat-pipe-leader.service.ts";
 
@@ -23,6 +26,8 @@ interface Leading {
   readonly deps: LeaderObservationDeps;
   readonly pids: PidControlMemory;
   readonly logger: MemoryLogger;
+  /** Settles once the host was asked to signal a process, whichever process that was and whatever it did of it. */
+  readonly signalAsked: Promise<void>;
   watch(): LeaderWatch;
 }
 
@@ -35,7 +40,15 @@ function seatNamed(raw: string): SeatName {
 }
 
 function leading(): Leading {
-  const pids = createPidControlMemory();
+  const memory = createPidControlMemory();
+  const { promise: signalAsked, resolve: wasAsked } = Promise.withResolvers<void>();
+  const pids: PidControlMemory = {
+    ...memory,
+    signal: async (target: PidIdentity, signal: SeatSignal): Promise<void> => {
+      await memory.signal(target, signal);
+      wasAsked();
+    },
+  };
   const logger = createMemoryLogger();
   const deps: LeaderObservationDeps = {
     clock: createManualClock(),
@@ -45,7 +58,7 @@ function leading(): Leading {
     scopeGraceMs: SCOPE_GRACE_MS,
   };
   const leader = { seat: seatNamed("leader"), pid: LEADER_PID, scope: undefined, isSeenInScope: false };
-  return { deps, pids, logger, watch: (): LeaderWatch => watchOf(deps, leader) };
+  return { deps, pids, logger, signalAsked, watch: (): LeaderWatch => watchOf(deps, leader) };
 }
 
 function warnings(logger: MemoryLogger): readonly string[] {
@@ -99,6 +112,45 @@ describe("a pipe seat's leader with no scope", () => {
     const world = leading();
     const watch = world.watch();
     expect(await isLeaderRunning(world.deps, watch)).toBe(false);
+    expect(warnings(world.logger)).toEqual([]);
+  });
+});
+
+describe("a signal for a pipe seat's leader", () => {
+  test("reaches the process the leader was bound to", async () => {
+    const world = leading();
+    world.pids.run(LEADER_PID);
+    const watch = world.watch();
+
+    signalLeader(world.deps, watch, "SIGTERM");
+    await world.signalAsked;
+
+    expect(world.pids.signals).toEqual([{ pid: LEADER_PID, signal: "SIGTERM" }]);
+  });
+
+  test("never reaches another process that took the pid after the leader ended", async () => {
+    const world = leading();
+    world.pids.run(LEADER_PID);
+    const watch = world.watch();
+    world.pids.end(LEADER_PID);
+    world.pids.run(LEADER_PID);
+
+    signalLeader(world.deps, watch, "SIGKILL");
+    await world.signalAsked;
+
+    expect(world.pids.signals).toEqual([]);
+  });
+
+  test("is dropped, not failed, when the host cannot be asked about the leader at all", () => {
+    const world = leading();
+    world.pids.run(LEADER_PID);
+    const unasked: LeaderObservationDeps = { ...world.deps, pids: undefined };
+    const leader = { seat: seatNamed("leader"), pid: LEADER_PID, scope: undefined, isSeenInScope: false };
+    const watch = watchOf(unasked, leader);
+
+    signalLeader(unasked, watch, "SIGTERM");
+
+    expect(world.pids.signals).toEqual([]);
     expect(warnings(world.logger)).toEqual([]);
   });
 });

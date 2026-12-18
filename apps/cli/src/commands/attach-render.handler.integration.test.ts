@@ -188,21 +188,26 @@ describe("seatd attach's viewport", () => {
   );
 });
 
-for (const isRawTransport of [false, true]) {
-  for (const isSafeRender of [false, true]) {
-    test(
-      `read-only native capability matches raw ${isRawTransport} and safe ${isSafeRender}`,
-      isolated(async (cleanups) => {
-        const { daemon, exit } = await attachRun({
-          cleanups,
-          attach: { isRawTransport, isSafeRender, isReadOnly: true },
-        });
-        // Every attach asks for the seat's mode checkpoint, --safe included, whose allowlist judges it.
-        expect(daemon.attachRequests[0]?.inputModes).toBe(true);
-        expect(daemon.attaches[0] === undefined).toBe(isRawTransport);
-        daemon.exit();
-        expect(await exit).toBe(0);
-      }),
-    );
-  }
+/** What a read-only attach asks of the daemon: the seat's mode checkpoint always, and never that its terminal queries be answered. */
+const READ_ONLY_REQUESTS = [
+  { isRawTransport: false, isSafeRender: false, asked: { viewport: { cols: 80, rows: 24 } } },
+  { isRawTransport: false, isSafeRender: true, asked: { viewport: { cols: 80, rows: 24 } } },
+  { isRawTransport: true, isSafeRender: false, asked: {} },
+  { isRawTransport: true, isSafeRender: true, asked: {} },
+];
+
+for (const { isRawTransport, isSafeRender, asked } of READ_ONLY_REQUESTS) {
+  test(
+    `a read-only attach never asks the daemon to answer the seat's terminal queries, raw ${isRawTransport} and safe ${isSafeRender}`,
+    isolated(async (cleanups) => {
+      const { daemon, exit } = await attachRun({
+        cleanups,
+        attach: { isRawTransport, isSafeRender, isReadOnly: true },
+      });
+      // Every attach asks for the seat's mode checkpoint, --safe included, whose allowlist judges it.
+      expect(daemon.attachRequests).toEqual([{ seat: SEAT, inputModes: true, ...asked }]);
+      daemon.exit();
+      expect(await exit).toBe(0);
+    }),
+  );
 }

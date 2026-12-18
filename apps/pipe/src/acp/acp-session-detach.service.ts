@@ -1,4 +1,5 @@
-import type { AcpConnection } from "./acp.types.ts";
+import type { AcpConnection, JsonValue } from "./acp.types.ts";
+import { closeCard } from "./acp-card-close.service.ts";
 import { permissionOutcomeOf } from "./acp-control.policy.ts";
 import { controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
@@ -39,15 +40,37 @@ function cancelPendingPermission(
   state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
 }
 
+/** Closes the card `questionId` as cancelled, `agy` or the waiting caller told so, and tells Desktop to drop it. */
+function cancelCard(state: AcpSessionState, questionId: string, isModeChange: boolean): void {
+  const pending = closeCard(state, questionId);
+  if (pending !== undefined) {
+    cancelPendingPermission(state, pending, isModeChange);
+    state.deps.writeLine(controlCancelRequest(questionId));
+  }
+}
+
 function dropPendingPermissions(state: AcpSessionState, isModeChange = false): void {
-  for (const [questionId, pending] of state.pendingPermissions.entries()) {
+  for (const [questionId, pending] of [...state.pendingPermissions.entries()]) {
     if (!isModeChange || pending.kind !== "elicitation") {
-      cancelPendingPermission(state, pending, isModeChange);
-      state.pendingPermissions.delete(questionId);
-      state.deps.writeLine(controlCancelRequest(questionId));
+      cancelCard(state, questionId, isModeChange);
     }
   }
   state.approvedSessionPlaces.clear();
+}
+
+/**
+ * `agy` withdrew its own request `requestId` (`$/cancel_request`): the card it opened closes for Desktop too, and `agy`
+ * is answered with the cancellation ACP asks for. A request with no card open is already answered: nothing changes.
+ */
+function withdrawAgentRequest(state: AcpSessionState, requestId: JsonValue): void {
+  for (const [questionId, pending] of state.pendingPermissions.entries()) {
+    const isAgents = pending.kind === "permission" || pending.kind === "elicitation";
+    if (isAgents && pending.agyRequestId === requestId) {
+      cancelCard(state, questionId, false);
+      tellSessionState(state);
+      return;
+    }
+  }
 }
 
 /** Drops every card and tells Desktop the state that leaves, while the session can still tell it. */
@@ -120,6 +143,9 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   trackImmediate(state, flushed);
   connection.close();
   state.live = undefined;
+  // The turn `agy` began itself ended with it, and that turn held the launcher's drain: the action runner runs again,
+  // so a drain with nothing left before it is answered now, not when the session closes.
+  state.kickActions();
 }
 
-export { detachDeadAcpSession, dropCards, dropPendingPermissions, interruptAcpTurn };
+export { detachDeadAcpSession, dropCards, dropPendingPermissions, interruptAcpTurn, withdrawAgentRequest };

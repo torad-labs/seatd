@@ -18,10 +18,7 @@ type DeclarationsContext = VerbContext<DeclarationsVerbPorts>;
 
 /**
  * The reply of `start`, `resume` and `restart`: the `spawn` shape, plus whether the wake turn was
- * typed and the warnings the resume argv carried (§3.3). The outcome is a plain reply, never the
- * connection-owned `spawned` kind: the CLI that asks for a start hangs up at once, and a seat a
- * declaration brought up is a template's seat, not the asking connection's, so its episode must
- * not be stamped `faultTruncated` when that connection closes.
+ * typed and the warnings the resume argv carried (§3.3).
  */
 function startedReply(started: SeatStartOutcome): VerbReply {
   const base: JsonObject = {

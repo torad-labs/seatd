@@ -1,4 +1,5 @@
 import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
+import { closeCard, openCard } from "./acp-card-close.service.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
@@ -15,6 +16,7 @@ import {
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /*
@@ -76,7 +78,7 @@ function emitElicitationBatch(
     content: next.content,
     summaries: next.summaries,
   };
-  state.pendingPermissions.set(questionId, pending);
+  openCard(state, questionId, pending);
   tellSessionState(state, live);
   state.deps.writeLine(canUseToolRequest(questionId, { toolUseId: batchToolUseId, card }));
 }
@@ -226,7 +228,8 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void 
   if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {
     return;
   }
-  for (const [questionId, pending] of state.pendingPermissions.entries()) {
+  for (const [questionId, pending] of [...state.pendingPermissions.entries()]) {
+    closeCard(state, questionId);
     if (pending.kind === "elicitation") {
       settleElicitationCard(state.live, pending, "Answered in chat.");
       state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
@@ -239,8 +242,33 @@ function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void 
     }
     state.deps.writeLine(controlCancelRequest(questionId));
   }
-  state.pendingPermissions.clear();
   tellSessionState(state);
 }
 
-export { closeOpenCardsForHuman, handleElicitationRequest, settleElicitationCard, settleElicitationResponse };
+/**
+ * Puts `entry` back first in the queue while a card is open, as `agy` would refuse it at the door: taken while it
+ * waited for its hooks or a mode change, it waits for the card's answer as a message still queued does
+ * (`nextRunnableActionIndex`).
+ */
+function waitsForCard(
+  state: AcpSessionState,
+  entry: QueuedUserAction,
+  pending: InboxPrompt | undefined,
+): boolean {
+  if (state.pendingPermissions.size === 0) {
+    return false;
+  }
+  if (pending !== undefined) {
+    state.steer.inboxPrompts.delete(entry.uuid);
+  }
+  state.queuedActions.unshift(entry);
+  return true;
+}
+
+export {
+  closeOpenCardsForHuman,
+  handleElicitationRequest,
+  settleElicitationCard,
+  settleElicitationResponse,
+  waitsForCard,
+};

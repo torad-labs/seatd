@@ -89,4 +89,4 @@ function submitVerbs(features: SubmitVerbPorts): SubmitVerbs {
 }
 
 export type { SubmitVerbPorts, SubmitVerbs };
-export { shellSeatFailure, submitFailureOf, submitVerbs };
+export { submitFailureOf, submitVerbs };

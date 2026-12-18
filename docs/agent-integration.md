@@ -155,8 +155,9 @@ reply.
 
 A `Result` is `{ ok: true, value }` or `{ ok: false, error }`, where `error.kind` is `refused`, `transport`,
 `protocol` or `closed`. A refusal carries `error.error` (such as `UNKNOWN_SEAT`) and `error.reason`; it may also be
-raised by the client before a request is sent (for example a missing capability). Unknown daemon codes read as
-`unknown`. Calls do not throw for refusals.
+raised by the client before a request is sent (for example a missing capability). A refusal of a seat the daemon
+forgot after it ended also carries `error.ended` (`exitCode`, `signal`, `end`, `endedAt`, each when recorded). Unknown
+daemon codes read as `unknown`. Calls do not throw for refusals.
 
 ### Example
 
@@ -356,7 +357,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Family | Verbs |
 |---|---|
 | Launch & lifecycle | `spawn`, `respawn`, `declare`, `undeclare`, `start`, `stop`, `resume`, `restart`, `recover`, `kill`, `quiesce`, `bypassOnFirstLaunch` |
-| Terminal & streams | `write`, `submit`, `submitDraft`, `readScreen`, `readStyledScreen`, `resize`, `signal`, `attach`, `subscribe`, `capture`, `watch`, `watchResize`, `logOutput` |
+| Terminal & streams | `write`, `submit`, `submitDraft`, `readScreen`, `readStyledScreen`, `resize`, `signal`, `signalLeader` (requires `signal-leader`), `attach`, `subscribe`, `capture`, `watch`, `watchResize`, `logOutput` |
 | Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck`, `builds` |
 | Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |
@@ -777,7 +778,7 @@ fi
 |---|---|
 | What a person would see now | `readScreen SEAT` → `{frame, hash}` |
 | Cheap change detection | `readScreen SEAT --since HASH` → `{unchanged:true, hash}` when nothing changed |
-| Scrollback as text | `capture SEAT --lines N` → `{text, isTruncated}` (≤ 128 KiB) |
+| Scrollback as text | `capture SEAT --lines N` → `{text, isTruncated}` (≤ 128 KiB); still answers after the program exits, while `list` shows the seat |
 | Colors and attributes | `readStyledScreen SEAT` → `{text, hash}` |
 | Is it busy? | `status SEAT` → `activity.state`: `working`, `idle`, `waiting`, `dead` |
 | Wait until the seat reports a target activity state | `wait SEAT --until idle,waiting --timeout 30m` |

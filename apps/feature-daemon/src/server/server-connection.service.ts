@@ -61,7 +61,6 @@ function contextOf(deps: ServerConnectionDeps): ConnectionContext {
     refusedForBacklog: 0,
     outbound: [],
     streams: [],
-    ownedEpisodes: [],
     lifetime: new AbortController(),
     state: { kind: "accepting" },
     isEnded: false,

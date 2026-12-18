@@ -158,6 +158,13 @@ describe("a stop a daemon took and went away before answering", () => {
     expect(scene.stopsAsked()).toBe(2);
   });
 
+  test("is answered by the next daemon with its own result when that daemon knows the seat and kills it", async () => {
+    const scene = await sceneOf({ hasToken: true, answers: { stops: [CLOSE_CONNECTION, KILLED] } });
+    const { end } = await stopOn(scene);
+    expect(end).toEqual({ kind: "answered", outcome: { ok: true, value: { isKilled: true } } });
+    expect(scene.stopsAsked()).toBe(2);
+  });
+
   test("whose stop a quiesced daemon refused, which did not run it, keeps the unknown seat as its answer", async () => {
     const scene = await sceneOf({ hasToken: true, answers: { stops: [QUIESCED, UNKNOWN] } });
     const { end } = await stopOn(scene);

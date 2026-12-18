@@ -8,11 +8,21 @@ import { stopHolder } from "./holder-stop.service.ts";
 /* Doc 20 section 3: the holder's stop, over memory terminals and a memory socket. */
 
 const KILL_AFTER_MS = 10_000;
+const KILLED_GRACE_MS = 2000;
+/** Enough turns for each phase of the stop to settle on the promise a timer or an exit gave it. */
+const SETTLE_TURNS = 10;
+const LEFT_BEHIND = "processes still ran after SIGKILL, and are left behind";
 const SECOND_REQUEST = 2;
 /** `stopping`, then each terminal's `exited`. */
 const STOP_FRAMES = 3;
 const HUNG_UP = { code: undefined, signal: "SIGHUP" };
 const KILLED = { code: undefined, signal: "SIGKILL" };
+
+async function settledTurns(): Promise<void> {
+  for (let turn = 0; turn < SETTLE_TURNS; turn += 1) {
+    await nextTurn();
+  }
+}
 
 describe("stopping", () => {
   test("tells the controller, closes every terminal, reports each exit, and ends the connection", async () => {
@@ -55,5 +65,34 @@ describe("stopping", () => {
     expect(kindsOf(late.messages())).toEqual(["welcome", "terminal", "replayEnd", "heldEnd", "stopping"]);
     world.clock.advance(KILL_AFTER_MS);
     await stopped;
+  });
+});
+
+describe("stopping, after SIGKILL", () => {
+  test("says nothing of a process left behind when SIGKILL ended every process", async () => {
+    const world = holderWorld({ isHangupIgnored: true });
+    await spawnThrough(world, controller(world));
+    const stopped = stopHolder(world);
+    await nextTurn();
+    world.clock.advance(KILL_AFTER_MS);
+    await stopped;
+    expect(world.logger.errors()).toEqual([]);
+  });
+
+  test("a process that outlives SIGKILL is left behind: the stop gives it 2 s, says so, and still ends the connection", async () => {
+    const world = holderWorld({ isHangupIgnored: true, isKillIgnored: true });
+    const peer = controller(world);
+    const terminal = await spawnThrough(world, peer);
+    const stopped = stopHolder(world);
+    await settledTurns();
+    world.clock.advance(KILL_AFTER_MS);
+    await settledTurns();
+    expect(terminal.signals).toEqual(["SIGKILL"]);
+    expect(world.logger.errors()).toEqual([]);
+    world.clock.advance(KILLED_GRACE_MS);
+    await stopped;
+    expect(world.logger.errors()).toEqual([LEFT_BEHIND]);
+    expect(kindsOf(peer.messages())).not.toContain("exited");
+    expect(peer.isEnded).toBe(true);
   });
 });

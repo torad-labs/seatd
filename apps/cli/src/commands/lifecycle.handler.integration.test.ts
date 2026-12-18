@@ -5,7 +5,7 @@ import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
-import { PLAIN_LOOKS } from "../style/look.policy.ts";
+import { PLAIN_LOOK, PLAIN_LOOKS } from "../style/look.policy.ts";
 import { recoverCommand } from "./lifecycle.handler.ts";
 
 /**
@@ -65,9 +65,18 @@ function startDaemon(recovered: JsonValue): { readonly socketPath: string; stop(
   return { socketPath, stop: () => server.stop(true) };
 }
 
+/** What the progress line's clearing draws, and the word `events` holds where the first line of the verdict came. */
+const CLEAR_LINE = "\r\u001b[2K";
+const VERDICT = "the verdict";
+
+/**
+ * Runs `recover` against a daemon that answers it with `recovered`. Given `events`, standard error is a terminal the
+ * progress line is drawn on, and every draw on it, and the first line of the verdict, are added there in order.
+ */
 async function runRecover(
   recovered: JsonValue,
   isJson: boolean,
+  events?: string[],
 ): Promise<{ readonly code: number; readonly out: string[]; readonly err: string[] }> {
   const daemon = startDaemon(recovered);
   try {
@@ -81,15 +90,26 @@ async function runRecover(
       const err: string[] = [];
       const output: Output = {
         out: (line: string): void => {
+          if (out.length === 0) {
+            events?.push(VERDICT);
+          }
           out.push(line);
         },
         err: (line: string): void => {
           err.push(line);
         },
+        drawErr: (text: string): Promise<void> => {
+          events?.push(text);
+          return Promise.resolve();
+        },
       };
+      let looks = PLAIN_LOOKS;
+      if (events !== undefined) {
+        looks = { out: PLAIN_LOOK, err: { ...PLAIN_LOOK, isLive: true } };
+      }
       const context: CommandContext = {
         client,
-        report: { command: "recover", isJson, output, looks: PLAIN_LOOKS },
+        report: { command: "recover", isJson, output, looks },
         environment: { env: {}, cwd: "/", isStdinTty: false, output, readStdin: async () => "" },
       };
       return { code: await recoverCommand(context), out, err };
@@ -188,5 +208,17 @@ describe("recover's exit code when a seat failed", () => {
 
     expect(run.code).toBe(RECOVER_FAILED_EXIT);
     expect(run.out.join("\n")).toContain("✗  builder-c  failed   corrupt");
+  });
+});
+
+describe("recover's progress line", () => {
+  test("is cleared before the verdict is printed, so the verdict does not land on it", async () => {
+    const events: string[] = [];
+
+    await runRecover({ recovered: [], failed: [] }, false, events);
+
+    const verdict = events.indexOf(VERDICT);
+    expect(verdict).toBeGreaterThan(0);
+    expect(events[verdict - 1]).toBe(CLEAR_LINE);
   });
 });

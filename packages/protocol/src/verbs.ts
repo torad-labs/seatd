@@ -36,6 +36,7 @@ import { SEAT_DONE_VERBS } from "./verb-seat-result.ts";
 import { SEAT_USAGE_VERB } from "./verb-seat-usage.ts";
 import { SESSION_BIND_VERB, SESSION_CLEAR_VERB, SESSION_INSPECT_VERB } from "./verb-session-identity.ts";
 import type { VerbArgumentMap, VerbName, VerbResultMap, VerbWaitsMap } from "./verb-set.types.ts";
+import { SIGNAL_LEADER_VERB } from "./verb-signal-leader.ts";
 import { ISOLATED_SPAWN, ISOLATION_RECONCILE, ISOLATION_STATUS } from "./verb-spawn-isolated.ts";
 import type { AddedCapability, VerbSpec } from "./verb-spec.ts";
 import { READ_STYLED_SCREEN_VERB } from "./verb-styled-screen.ts";
@@ -229,6 +230,7 @@ export const VERB_TABLE: VerbTable = {
   readStyledScreen: READ_STYLED_SCREEN_VERB,
   seatInfo: SEAT_INFO_VERB,
   seatProcessCheck: SEAT_PROCESS_CHECK_VERB,
+  signalLeader: SIGNAL_LEADER_VERB,
   waitFor: WAIT_FOR_VERB,
   signalChannel: SIGNAL_CHANNEL_VERB,
   logOutput: LOG_OUTPUT_VERB,

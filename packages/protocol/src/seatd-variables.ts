@@ -108,6 +108,9 @@ const SEATD_VARIABLE = {
   // Set by a program on the programs it starts: its own build, so a started program can say it is another build.
   starterBuild: { current: "SEATD_STARTER_BUILD", former: [] },
   pipeUnderTest: { current: "SEATD_PIPE_UNDER_TEST", former: [] },
+  // How many worker processes the whole suite runs on, where a machine or a run is not to be left to decide
+  // (test-command.ts).
+  testWorkers: { current: "SEATD_TEST_WORKERS", former: [] },
 } as const;
 
 /**

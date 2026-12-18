@@ -41,3 +41,17 @@ test("an action still takes exactly its operands, whether they come before or af
     value: { action: "now", seat: "builder", messageId: "m1" },
   });
 });
+
+test("--id and --from each need a value: left without one, or given an empty one, they are refused naming the option", () => {
+  for (const option of ["--id", "--from"]) {
+    for (const words of [
+      ["inbox", "send", "builder", option],
+      ["inbox", "send", `${option}=`, "builder", "hi"],
+    ]) {
+      expect(parseInboxCommand(words)).toMatchObject({
+        ok: false,
+        error: { reason: `${option} needs a value` },
+      });
+    }
+  }
+});

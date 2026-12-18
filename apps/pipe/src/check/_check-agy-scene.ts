@@ -46,7 +46,8 @@ function deleteLines(): readonly string[] {
 
 /**
  * The lines of the scripted agent's ACP side: it notes its pid and its parent's, opens conversation `id` in its store
- * and never answers a prompt; a stubborn one goes on running whatever it is asked, until it is killed.
+ * and notes each prompt it is sent in `prompted`, never answering one; a stubborn one goes on running whatever it
+ * is asked, until it is killed.
  */
 function acpLines(): readonly string[] {
   return [
@@ -54,6 +55,7 @@ function acpLines(): readonly string[] {
     'if (way.isStubborn === true) for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => undefined);',
     "for await (const line of console) {",
     "  const message = JSON.parse(line);",
+    '  if (message.method === "session/prompt") appendFileSync(prompted, "prompt\\n");',
     '  if (message.id === undefined || message.method === "session/prompt") continue;',
     "  let result = {};",
     '  if (message.method === "initialize") result = { protocolVersion: 1, agentCapabilities: {} };',
@@ -89,6 +91,7 @@ function conversingAgent(folder: string, input: AgentInput): string {
       `const asked = ${JSON.stringify(input.asked)};`,
       `const envs = ${JSON.stringify(input.envs)};`,
       `const pids = ${JSON.stringify(input.pids)};`,
+      `const prompted = ${JSON.stringify(input.prompted)};`,
       `const holder = ${JSON.stringify(input.holder)};`,
       `const index = ${JSON.stringify(`${input.store}/index.json`)};`,
       `const own = ${JSON.stringify(`${input.store}/conversations/${input.id}.db`)};`,
@@ -110,6 +113,8 @@ interface AgentInput {
   readonly envs: string;
   /** Where its ACP side notes its pid and its parent's (the run's recorder) when it starts, a line each time. */
   readonly pids: string;
+  /** Where its ACP side notes each prompt it is sent, a line each: the first scenario's message reached it. */
+  readonly prompted: string;
   readonly holder: string;
   readonly id: string;
   readonly way: DeleteWay;
