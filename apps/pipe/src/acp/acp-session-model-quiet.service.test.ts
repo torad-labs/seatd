@@ -29,7 +29,7 @@ import {
 import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import { QUIET_EXCEPTIONS } from "./_acp-session-quiet-exceptions.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
-import { type QuietOp, quietOpArb } from "./_acp-session-quiet-ops.ts";
+import { type QuietOp, quietSessionArb } from "./_acp-session-quiet-ops.ts";
 
 /*
  * The quiet model over a whole session (`_acp-session-quiet-model.ts`): whatever Desktop and `agy` do (messages,
@@ -232,7 +232,7 @@ test("each known violation still happens in its state, so its excuse never outli
 test(
   "over a fixed draw, the generator reaches every operation and check, and quiescence often",
   async () => {
-    const draws = fc.sample(fc.array(quietOpArb, { maxLength: MAX_OPS, size: "max" }), {
+    const draws = fc.sample(quietSessionArb(MAX_OPS), {
       seed: COVERAGE_SEED,
       numRuns: COVERAGE_RUNS,
     });
@@ -260,16 +260,12 @@ test(
 async function checkQuietModel(hasTranscript: boolean): Promise<number> {
   const details = await fc.check(
     // Whether an `agy` reads what one before it was lost holding is not known of a real one: drawn each way.
-    fc.asyncProperty(
-      fc.array(quietOpArb, { maxLength: MAX_OPS, size: "max" }),
-      fc.boolean(),
-      async (ops, isRead) => {
-        const { broken } = await runQuietModel(ops, hasTranscript, isRead);
-        if (broken.length > 0) {
-          throw new Error(broken.join("; "));
-        }
-      },
-    ),
+    fc.asyncProperty(quietSessionArb(MAX_OPS), fc.boolean(), async (ops, isRead) => {
+      const { broken } = await runQuietModel(ops, hasTranscript, isRead);
+      if (broken.length > 0) {
+        throw new Error(broken.join("; "));
+      }
+    }),
     { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: BUDGET_MS, timeout: RUN_TIMEOUT_MS },
   );
   if (details.failed) {

@@ -111,5 +111,64 @@ const quietOpArb: fc.Arbitrary<QuietOp> = fc.oneof(
   { weight: RARELY, arbitrary: plain("close_input") },
 );
 
+/**
+ * A settling ending: close up to three cards left open, finish a prompt still running so a Stop is answered, send a
+ * person's message, have `agy` read it, record its reply, and wait two settle waits. It adds no operation the draw
+ * lacks: each is one the model already draws, ordered so the turn's-end invariant is reached often.
+ */
+const QUIET_TAIL: readonly QuietOp[] = [
+  { kind: "answer", pick: 0, isAllowed: true },
+  { kind: "answer", pick: 0, isAllowed: true },
+  { kind: "answer", pick: 0, isAllowed: true },
+  { kind: "finish", end: "end_turn" },
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
+/** How the drawn ops pick the one session in `DRAWN_ENDING_PERIOD` that keeps its drawn ending. */
+const HASH_BASE = 31;
+const DRAWN_ENDING_PERIOD = 4;
+
+function opWeight(op: QuietOp): number {
+  if (op.kind === "update") {
+    return op.kind.length + op.update.length;
+  }
+  return op.kind.length;
+}
+
+/**
+ * Whether a drawn session keeps its drawn ending: one in four, picked by the ops themselves, so the same draw always
+ * gives the same session and drawing the ops still consumes the same random numbers as before.
+ */
+function isLeftAsDrawn(ops: readonly QuietOp[]): boolean {
+  let hash = 0;
+  for (const op of ops) {
+    hash = (hash * HASH_BASE + opWeight(op)) % DRAWN_ENDING_PERIOD;
+  }
+  return hash === 0;
+}
+
+/** The drawn session, with the settling ending appended when it has room and is not one left as drawn. */
+function settledSession(ops: readonly QuietOp[], maxLength: number): QuietOp[] {
+  if (ops.length + QUIET_TAIL.length > maxLength || isLeftAsDrawn(ops)) {
+    return [...ops];
+  }
+  return [...ops, ...QUIET_TAIL];
+}
+
+/**
+ * A session the quiet model draws: up to `maxLength` operations as drawn, and for most that leave room, the settling
+ * ending, so quiescence is reached by design instead of by drawing more; one drawn session in four (and every one too
+ * long to fit the ending) keeps its drawn ending so the end-of-run checks still meet arbitrary states. The drawn
+ * operations and their distribution are the same as before.
+ */
+function quietSessionArb(maxLength: number): fc.Arbitrary<QuietOp[]> {
+  return fc
+    .array(quietOpArb, { maxLength, size: "max" })
+    .map((ops): QuietOp[] => settledSession(ops, maxLength));
+}
+
 export type { QuietOp };
-export { quietOpArb };
+export { quietSessionArb };
