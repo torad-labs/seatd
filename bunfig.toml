@@ -2,5 +2,3 @@
 root = "."
 pathIgnorePatterns = ["**/native/target/**", "fixtures/**"]
 concurrentTestGlob = "**/*.integration.test.ts"
-# Only the compiled programs outlive a web journey, not the browser process.
-preload = ["./apps/web/e2e/_browser-build.adapter.ts"]

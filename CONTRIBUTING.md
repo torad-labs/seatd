@@ -279,7 +279,12 @@ static checks run as many at a time on the same basis. Only the CPUs are read,
 and Bun reports a CPU quota as the CPU count, so a run inside a seatd group or
 a systemd scope is sized to its cap without being told. `SEATD_TEST_WORKERS=n`
 pins the worker count where a run has to be reproduced. Each worker shares its
-module registry across files, as the serial runner does. CI uses two workers
+module registry across files, as the serial runner does. Under `--parallel` a
+preload's `afterAll` hook runs after every file, not once per worker, with or
+without `--no-isolate`; and Bun runs no exit handler in a test process. So
+`bunfig.toml` registers no preload, and the browser worlds build their programs
+once per test process and leave a small watcher to remove the folder when the
+process ends (`apps/web/e2e/_browser-build.adapter.ts`). CI uses two workers
 per shard. `scripts/test-timings.json` helps Bun start long files
 early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
