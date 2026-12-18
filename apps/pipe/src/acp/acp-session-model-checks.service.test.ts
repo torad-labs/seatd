@@ -20,7 +20,7 @@ const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "u
 const PROMPT_2: TraceEvent = { kind: "prompt", launch: 0, prompt: 2, message: "user-2" };
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
 const ASK: TraceEvent = { kind: "ask", launch: 0, id: 1001, method: "fs/read_text_file" };
-const REPLY: TraceEvent = { kind: "reply", launch: 0, id: 1001 };
+const REPLY: TraceEvent = { kind: "reply", launch: 0, id: 1001, answers: undefined };
 
 /** One message answered, a question asked and answered, a text streamed and drawn, then a clean close. */
 const CLEAN: Trace = [

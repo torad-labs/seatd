@@ -1,6 +1,6 @@
+import { noteRequest, type Outstanding, QUESTIONS } from "./_acp-model-questions.ts";
 import { answeredIdOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
-import type { JsonValue } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 
 /*
@@ -20,8 +20,6 @@ import { stringField } from "./acp-json.policy.ts";
 
 const INVARIANT: Invariant =
   "a person's message that can join the running turn is given to agy before that turn ends";
-/** Requests of `agy`'s that wait on the person: while one is unanswered, `agy` takes no new prompt. */
-const QUESTIONS: ReadonlySet<string> = new Set(["session/request_permission", "elicitation/create"]);
 /** Changes a message written after them is written for. */
 const CHANGES: ReadonlySet<string> = new Set([
   "set_model",
@@ -46,8 +44,11 @@ interface JoinWalk {
   readonly carried: Map<number, { readonly message: string; readonly opener: string }>;
   readonly ended: Set<number>;
   readonly gone: Set<number>;
-  /** Questions `agy` asked and the translator has not answered, by launch and id. */
-  readonly questions: string[];
+  /**
+   * Requests `agy` sent that no answer has ended, questions among them. An answer is matched to the request it ends
+   * by its id and its body, as `agy` asks under an id one of its requests still holds (`_acp-model-questions.ts`).
+   */
+  readonly outstanding: Outstanding[];
   /** Changes Desktop asked for that are not answered yet, by request id. */
   readonly changes: Set<string>;
   /** Messages that could join the turn as they arrived: each with its turn's opener and where it arrived. */
@@ -59,7 +60,7 @@ function canJoin(walk: JoinWalk, open: OpenTurn): boolean {
     open.isStopped ||
     walk.ended.has(open.lastPrompt) ||
     walk.gone.has(open.launch) ||
-    walk.questions.some((key) => key.startsWith(`${open.launch}:`));
+    walk.outstanding.some((request) => request.launch === open.launch && QUESTIONS.has(request.method));
   return !isTurnHeld && walk.changes.size === 0 && walk.sent.every((earlier) => walk.given.has(earlier));
 }
 
@@ -111,17 +112,6 @@ function onFrame(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "fr
   }
 }
 
-function questionKeyOf(launch: number, id: JsonValue): string {
-  return `${launch}:${JSON.stringify(id)}`;
-}
-
-function onReply(walk: JoinWalk, event: Extract<TraceEvent, { readonly kind: "reply" }>): void {
-  const at = walk.questions.indexOf(questionKeyOf(event.launch, event.id));
-  if (at >= 0) {
-    walk.questions.splice(at, 1);
-  }
-}
-
 function onEvent(walk: JoinWalk, event: TraceEvent, at: number): void {
   if (event.kind === "user") {
     if (event.priority === undefined && walk.open !== undefined && canJoin(walk, walk.open)) {
@@ -135,10 +125,8 @@ function onEvent(walk: JoinWalk, event: TraceEvent, at: number): void {
     onRefusedSteer(walk, event);
   } else if (event.kind === "exited" || event.kind === "closed") {
     walk.gone.add(event.launch);
-  } else if (event.kind === "ask" && QUESTIONS.has(event.method)) {
-    walk.questions.push(questionKeyOf(event.launch, event.id));
-  } else if (event.kind === "reply") {
-    onReply(walk, event);
+  } else if (event.kind === "ask" || event.kind === "reply") {
+    noteRequest(walk.outstanding, event);
   } else if (event.kind === "control") {
     onControl(walk, event);
   } else if (event.kind === "frame") {
@@ -165,7 +153,7 @@ function joinViolations(trace: Trace): readonly Violation[] {
     carried: new Map(),
     ended: new Set(),
     gone: new Set(),
-    questions: [],
+    outstanding: [],
     changes: new Set(),
     joinable: [],
   };

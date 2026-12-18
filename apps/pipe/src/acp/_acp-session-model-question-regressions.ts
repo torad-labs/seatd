@@ -8,11 +8,13 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * and another opened to be given the turn again; the held steer waits for a step of that turn to end, which the
  * model's `agy` never signals, and a message typed after it waits behind it, in the order sent, where the checker had
  * counted the refused steer as given. The other two: the person withdrew the held steer and pressed Stop, in either
- * order, and was told it was withdrawn, which the checker did not count as its answer. The last two: `agy` refused a
+ * order, and was told it was withdrawn, which the checker did not count as its answer. The next two: `agy` refused a
  * turn's opening message at the door over its unread question after a message was steered over it, and the turn
  * ended as that message's success, the opening message never given again nor reported (#89); now the turn ends as
- * the error its refusal is (`acp-refused-opener.service.ts`). Each holds every invariant, run on every check as
- * `REGRESSIONS` are.
+ * the error its refusal is (`acp-refused-opener.service.ts`). The last: `agy` asks a file read under the id of its
+ * unread question, the translator refuses the read, and a message typed while the question's card is open waits for
+ * Desktop's answer, as `agy` still waits on it; the checker had counted the refusal as the question's answer
+ * (`_acp-model-questions.ts`). Each holds every invariant, run on every check as `REGRESSIONS` are.
  */
 
 const NEON_NAME: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
@@ -78,6 +80,23 @@ const QUESTION_REGRESSIONS: readonly Regression[] = [
       DELIVER,
     ],
     flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    // Seed 1351427063: the translator's refusal of the file read ended, in the checker's count, the question agy had
+    // asked under the same id before it, which the translator had not read yet and Desktop had not answered.
+    name: "a message typed while agy waits on a question it shares an id with an answered request waits for the answer",
+    ops: [
+      { kind: "initialize" },
+      UNREAD_ASK,
+      USER,
+      { kind: "ask", method: "fs/read_text_file", isIdReused: true, isUnread: false },
+      USER,
+      DELIVER,
+      USER,
+      { kind: "answer", pick: 0, isAllowed: true },
+      { kind: "finish", end: "end_turn" },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
   },
 ];
 

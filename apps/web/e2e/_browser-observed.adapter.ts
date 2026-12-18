@@ -19,6 +19,29 @@ function awaiting<Result>(describe: () => string | Promise<string>, wait: Promis
   });
 }
 
+/** How long a fixture's wait may take, and what it waits for, in words that finish "still waiting for". */
+interface Deadline {
+  readonly limitMs: number;
+  readonly description: string;
+}
+
+/**
+ * `wait`, failing once `limitMs` has passed and naming what it waited for. For the waits a fixture makes outside a
+ * test's body, in a hook: the runner ends a hook at its budget saying only that a hook timed out, so each such wait
+ * carries a deadline of its own, shorter than the hook's, and `reportStillWaiting` names it while it is open. It ends
+ * the wait, not what was waited for: a process it timed out on is left running.
+ */
+function withinDeadline<Result>(wait: Promise<Result>, deadline: Deadline): Promise<Result> {
+  const expiry = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    expiry.reject(new Error(`Still waiting after ${deadline.limitMs} ms for ${deadline.description}`));
+  }, deadline.limitMs);
+  return awaiting(
+    () => deadline.description,
+    Promise.race([wait, expiry.promise]).finally(() => clearTimeout(timer)),
+  );
+}
+
 async function describeWait(entry: Wait): Promise<string> {
   try {
     return await entry.describe();
@@ -43,7 +66,9 @@ async function reportStillWaiting(): Promise<void> {
  * What a browser test waits for at the transport. The code that makes an observation says so with `changed()`,
  * and whoever waits resumes at that moment. No pause is polled and no deadline is set here, so no machine's
  * speed decides whether the observation counts; a wait that never ends is ended by the test's own timeout, and
- * `reportStillWaiting` then names it.
+ * `reportStillWaiting` then names it. A deadline here would add nothing: the one hang seen so far parked the
+ * worker's event loop, where no deadline in this process fires, this one, the fixture's or Bun's test budget, and only
+ * the CI leg's own timeout, in another process, ended it.
  */
 class Observed {
   readonly #waiters: Waiter[] = [];
@@ -73,4 +98,4 @@ class Observed {
   }
 }
 
-export { awaiting, Observed, reportStillWaiting };
+export { awaiting, Observed, reportStillWaiting, withinDeadline };

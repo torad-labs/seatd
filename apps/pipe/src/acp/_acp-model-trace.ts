@@ -43,8 +43,16 @@ type TraceEvent =
   | { readonly kind: "read"; readonly launch: number; readonly prompt: number; readonly isCut: boolean }
   /** `agy` sent a request. */
   | { readonly kind: "ask"; readonly launch: number; readonly id: number; readonly method: string }
-  /** The translator answered a request of `agy`, on that launch's connection. */
-  | { readonly kind: "reply"; readonly launch: number; readonly id: JsonValue }
+  /**
+   * The translator answered a request of `agy`, on that launch's connection: `answers` is the method whose response
+   * type the answer's body is, none for a refusal or a body no request type names (`_acp-model-questions.ts`).
+   */
+  | {
+      readonly kind: "reply";
+      readonly launch: number;
+      readonly id: JsonValue;
+      readonly answers: string | undefined;
+    }
   /** `agy` sent a `session/update` of this kind. */
   | { readonly kind: "update"; readonly launch: number; readonly update: string }
   /** `agy` streamed this text, as an agent message or thought chunk. */

@@ -1,6 +1,6 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
-import { isAsking, readQuestions } from "./_acp-model-questions.ts";
+import { answeredMethodOf, isAsking, readQuestions } from "./_acp-model-questions.ts";
 import { loseUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
 import { endingOf, promptMessagesOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
@@ -248,8 +248,8 @@ function launchAgy(world: LaunchWorld): FakeAgy {
     respondTo(world, () => launch, { method, params }),
   );
   const noteCancel = (method: string): void => cancelled(world, launch, method);
-  const replied = (id: JsonValue): void => {
-    world.trace.push({ kind: "reply", launch: index, id });
+  const replied = (id: JsonValue, answers: string | undefined): void => {
+    world.trace.push({ kind: "reply", launch: index, id, answers });
   };
   const agent: FakeAgy = {
     ...base,
@@ -267,11 +267,11 @@ function launchAgy(world: LaunchWorld): FakeAgy {
         );
       },
       respond: (id: JsonValue, result: JsonRecord): boolean => {
-        replied(id);
+        replied(id, answeredMethodOf(result));
         return base.connection.respond(id, result);
       },
       refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean => {
-        replied(id);
+        replied(id, undefined);
         return base.connection.refuse(id, failure);
       },
       close: (): void => {
