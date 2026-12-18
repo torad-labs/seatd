@@ -1,5 +1,4 @@
-import { afterAll } from "bun:test";
-import { forgetBrowserFolder, ownedBrowserFolder, removeFolder } from "./_browser-folders.adapter.ts";
+import { ownedBrowserFolder } from "./_browser-folders.adapter.ts";
 
 const REPOSITORY = Bun.fileURLToPath(new URL("../../../", import.meta.url));
 const BUILD_SCRIPT = `${REPOSITORY}/scripts/build.ts`;
@@ -19,20 +18,35 @@ type RunCommand = (options: {
 }) => Promise<unknown>;
 
 /**
- * The programs the browser worlds run, built into a folder of this test process's own, which the preload's `afterAll`
- * removes. Under `bun test --parallel` that hook runs after each test file, with or without `--no-isolate`, so the
- * programs are built for each journey file, removed after it, and built again for the next: the worlds of one file
- * share one build. A build compiles each program, about 90 MB, and bun first writes each into its working folder,
- * the tree, then copies it out (31-container-check.md).
+ * The programs the browser worlds run, built once in each test process into a folder of its own and kept until that
+ * process ends: under `bun test --parallel --no-isolate`, as the check and CI run it, once in each worker that runs a
+ * journey file, and in a run without `--parallel`, or of one file, once. The tree does not change during a run, so a
+ * later journey file's build would be the same programs again. A build compiles each program, about 90 MB, and bun
+ * first writes each into its working folder, the tree, then copies it out (31-container-check.md).
+ *
+ * The worlds only read the folder: each runs the programs with a state, home and runtime folder of its own, and the
+ * sweep of abandoned folders leaves alone a folder whose owner still runs (_browser-folders.adapter.ts). So keeping
+ * it across files carries nothing from one file's worlds to the next's.
  */
-const programs: { folder: string | undefined; built: Promise<string> | undefined } = {
-  folder: undefined,
-  built: undefined,
-};
+const programs: { built: Promise<string> | undefined } = { built: undefined };
+
+/**
+ * Removes `folder` once this process has ended. No hook of the process's own can: Bun runs no exit handler in a test
+ * process, and a preload's `afterAll` runs after every file, since a worker never knows which file is its last. A
+ * watcher in a session of its own outlives the process and removes the folder within a second of its end, however it
+ * ended.
+ */
+function removeWhenEnded(folder: string): void {
+  const watch = 'while kill -0 "$1" 2>/dev/null; do sleep 1; done; exec /bin/rm -rf -- "$2"';
+  Bun.spawn(["/bin/sh", "-c", watch, "sh", String(process.pid), folder], {
+    detached: true,
+    stdio: ["ignore", "ignore", "ignore"],
+  }).unref();
+}
 
 async function buildOnce(run: RunCommand): Promise<string> {
   const folder = await ownedBrowserFolder(() => []);
-  programs.folder = folder;
+  removeWhenEnded(folder);
   await run({
     command: [process.execPath, BUILD_SCRIPT, "--out", folder, ...WORLD_PROGRAMS],
     cwd: REPOSITORY,
@@ -46,41 +60,5 @@ function builtPrograms(run: RunCommand): Promise<string> {
   programs.built ??= buildOnce(run);
   return programs.built;
 }
-
-/** Removes the programs, built or not, once no world runs them. */
-async function removeBuiltPrograms(): Promise<void> {
-  let buildFailure: unknown;
-  if (programs.built !== undefined) {
-    try {
-      await programs.built;
-    } catch (error: unknown) {
-      // The build failure was already reported to the caller that awaited builtPrograms; still clean up.
-      buildFailure = error;
-    }
-  }
-  const { folder } = programs;
-  if (folder === undefined) {
-    return;
-  }
-  let removalFailure: unknown;
-  try {
-    await removeFolder(folder);
-  } catch (error: unknown) {
-    removalFailure = error;
-  }
-  forgetBrowserFolder(folder);
-  programs.folder = undefined;
-  programs.built = undefined;
-  if (removalFailure === undefined) {
-    return;
-  }
-  if (buildFailure !== undefined) {
-    throw new AggregateError([buildFailure, removalFailure], String(removalFailure));
-  }
-  throw removalFailure;
-}
-
-// Bun skips process exit handlers in tests. Under --parallel this runs after each test file, not once per worker.
-afterAll(removeBuiltPrograms);
 
 export { builtPrograms };

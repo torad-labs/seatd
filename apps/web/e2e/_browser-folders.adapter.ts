@@ -43,8 +43,9 @@ function startOf(pid: number): string | undefined {
 }
 
 /**
- * Removes `folder`, failing by name if `rm` has not ended within a deadline shorter than the hook budget the runner's
- * `--timeout=30000` gives the preload's `afterAll`, the shortest a removal runs under. Bun's own default is 5 s.
+ * Removes `folder`, failing by name if `rm` has not ended within a deadline shorter than the 30 s the runner's
+ * `--timeout=30000` gives a test or hook with no budget of its own, the shortest a removal runs under. Bun's own
+ * default is 5 s.
  */
 async function removeFolder(folder: string): Promise<void> {
   const removal = Bun.spawn(["/bin/rm", "-rf", "--", folder], { stdout: "ignore", stderr: "pipe" });
@@ -112,4 +113,4 @@ function forgetBrowserFolder(folder: string): void {
   unremoved.delete(folder);
 }
 
-export { forgetBrowserFolder, ownedBrowserFolder, removeFolder };
+export { forgetBrowserFolder, ownedBrowserFolder };
