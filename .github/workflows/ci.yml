@@ -22,8 +22,10 @@ jobs:
     name: ${{ matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # A hung test holds a leg for GitHub's six-hour default, and a hang looks exactly like honest work from outside:
-    # a shard that sat for 56 minutes is what asked for this. The slowest leg seen is under 7 minutes, so 20 turns a
-    # hang into a red leg with a log while leaving a slow runner room.
+    # a shard that sat for 56 minutes against the four minutes its leg takes is what asked for this. The slowest leg
+    # in main's history is about 9.5 minutes, so 20 is roughly twice the worst seen: a hang becomes a red leg with a
+    # log, and a slow runner is left room. A timed-out leg counts as cancelled, which both aggregators read as a
+    # failure.
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -76,7 +78,12 @@ jobs:
       # The library is what its sources, its lock, its toolchain file and the two scripts that build it make it, so a
       # run whose inputs are unchanged restores it instead of compiling 63 crates again in every one of this
       # workflow's jobs. The cache holds the library alone, not cargo's target folder: a few megabytes to restore
-      # against hundreds, and nothing of the build's own state to go stale.
+      # against hundreds.
+      #
+      # The paths hashed are the ones scripts/build.ts lists as NATIVE_SOURCES, plus the two scripts; keep them
+      # together. What the key does NOT cover is the runner image: a hit keeps serving the library an older image
+      # built, so a toolchain or linker change in a new image is not seen here until a source change. It is seen by
+      # macos-packaged.yml and release.yml, which build from scratch on pinned images.
       - name: Cache libseatd_screen
         id: native-cache
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
@@ -92,9 +99,13 @@ jobs:
               'scripts/build-native.ts',
               'scripts/build-native-target.ts') }}
 
-      # Installed whatever the cache did: tests of their own build the crate (the browser journeys among them), and
-      # with no toolchain they each set rustup downloading, which on the first run of this change raced itself into
-      # "component download failed" on both platforms. Eight to eleven seconds, against the build's thirty to fifty.
+      # Installed whatever the cache did, because a restored library can still send cargo to work: scripts/build.ts
+      # rebuilds it when it is older than the newest native source (isLibraryCurrent), and actions/cache restores the
+      # file with its own mtime while the checkout is new, so the web journey tests that call build.ts found every
+      # restored library stale. With no toolchain they each set rustup downloading at once and raced into "component
+      # download failed" on both platforms. The step below gives the restored library a current mtime, which is what
+      # the key already proves; this install is the eight to eleven seconds that keep a cargo build from starting on
+      # a runner that has no cargo.
       - name: Install Rust
         working-directory: packages/screen-engine/native
         # Without a toolchain argument, rustup uses the crate's rust-toolchain.toml (1.94.1, minimal).
@@ -118,6 +129,11 @@ jobs:
             printf 'the screen engine library is not at %s\n' "$library" >&2
             exit 1
           fi
+          # The cache key covers every input to the build, so a restored library is current by construction. Its
+          # mtime says otherwise — the archive keeps the time it was packed, and the checkout beside it is new — and
+          # scripts/build.ts rebuilds a library older than its sources, which handed the whole saving back on the
+          # shard holding the web journeys. Saying so here, once, is what the key already claims.
+          touch "$library"
           printf 'library: %s (%s bytes, restored from the cache: %s)\n' \
             "$library" "$(wc -c < "$library" | tr -d ' ')" "$FROM_CACHE"
 
