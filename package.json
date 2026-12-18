@@ -6,12 +6,14 @@
   "scripts": {
     "check": "bun scripts/check.ts",
     "test": "bun scripts/test-full.ts",
+    "test-timings": "bun scripts/test-timings-refresh.ts",
     "build": "bun scripts/build.ts",
     "build-native": "bun scripts/build-native.ts",
     "parity": "bun scripts/parity.ts",
     "bench-screen": "bun scripts/bench-screen.ts",
     "bench-fleet": "bun scripts/bench-fleet.ts",
-    "freeze-corpus": "bun scripts/freeze-corpus.ts"
+    "freeze-corpus": "bun scripts/freeze-corpus.ts",
+    "sweep:acp-model": "bun scripts/sweep-acp-model.ts"
   },
   "devDependencies": {
     "@ast-grep/cli": "0.51.0",

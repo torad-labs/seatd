@@ -1,5 +1,6 @@
 import type { AcpSessionDeps, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { answerDrains } from "./acp-action-drain.service.ts";
+import { createOpenCards } from "./acp-card-close.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
@@ -15,15 +16,21 @@ import {
   dispatchControlRequest,
   handleControlResponse,
   handleQueuedControl,
+  serveReadyControl,
 } from "./acp-session-controls.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import { ensureLiveSession } from "./acp-session-live.service.ts";
-import { type AcpSessionState, releaseReadyModes } from "./acp-session-mcp.service.ts";
+import {
+  type AcpSessionState,
+  type QueuedControlAction,
+  releaseReadyHead,
+} from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
-import { isPromptHeld } from "./acp-turn-end.service.ts";
+import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { createTurnSteerState, steerQueuedUser } from "./acp-turn-steer.service.ts";
+import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
 
 /* One Desktop stream-json session. Keep stdin responsive to control replies and interrupts during turns. */
@@ -32,17 +39,23 @@ import { createWakeupCoordinator } from "./acp-wakeup.service.ts";
  * The queued message `line` was sent as, by the line or its hooks' admission: Send now queues a copy of the line at
  * priority "now" under the same admission (`acp-send-now.service.ts`).
  */
-function queuedLineOf(state: AcpSessionState, line: JsonRecord): JsonRecord | undefined {
+function queuedEntryOf(state: AcpSessionState, line: JsonRecord): QueuedUserAction | undefined {
   const { admissions } = state.hookState;
   const admission = admissions.get(line);
   const isSent = (queued: JsonRecord): boolean =>
     queued === line || (admission !== undefined && admissions.get(queued) === admission);
   for (const action of state.queuedActions) {
     if (action.kind === "user" && isSent(action.line)) {
-      return action.line;
+      return action;
     }
   }
   return undefined;
+}
+
+/** Whether `queued`, sent now, owes a stop to the work running: the work it was sent during (`stopsFor`), still running. */
+function stopsRunningWork(state: AcpSessionState, queued: QueuedUserAction): boolean {
+  const isSameWork = queued.stopsFor !== undefined && state.dispatching?.entry === queued.stopsFor.work;
+  return isTurnInProgress(state) && isSameWork;
 }
 
 /** All inputs wait for the same mode. Only a typed message can close a card or interrupt. */
@@ -51,11 +64,10 @@ function admitUser(state: AcpSessionState, line: JsonRecord, delivery?: PeerDeli
     if (verdict.kind === "block") {
       delivery?.drop(verdict.reason);
     } else {
-      const queued = queuedLineOf(state, line);
+      const queued = queuedEntryOf(state, line);
       if (queued !== undefined && delivery === undefined) {
-        const busy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-        closeOpenCardsForHuman(state, queued);
-        if (stringField(queued, "priority") === "now" && busy) {
+        closeOpenCardsForHuman(state, queued.line);
+        if (stopsRunningWork(state, queued)) {
           interruptAcpTurn(state);
         }
       }
@@ -113,12 +125,12 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
 
 function createAcpSessionState(
   deps: AcpSessionDeps,
-  actions: Pick<AcpSessionState, "ensureLive" | "kickActions">,
+  actions: Pick<AcpSessionState, "ensureLive" | "kickActions" | "serveReadyControl" | "wakeAfterCards">,
 ): AcpSessionState {
   const earlySessionId = deps.launch.resume ?? deps.launch.sessionId ?? deps.uuid();
   return {
     deps,
-    pendingPermissions: new Map(),
+    pendingPermissions: createOpenCards(),
     approvedSessionPlaces: new Set(),
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),
@@ -168,6 +180,13 @@ function createAcpSessionState(
   };
 }
 
+/** What waits for the cards, woken once the last one closed: a message into the running turn, its end, the runner. */
+function wakeWaitingOnCards(state: AcpSessionState): void {
+  steerQueuedUser(state);
+  state.wakeup?.onTurnReadyToEnd();
+  state.kickActions();
+}
+
 function createActionDrain(
   state: AcpSessionState,
   sealInbox: () => void,
@@ -179,7 +198,7 @@ function createActionDrain(
   let draining: Promise<void> | undefined;
   const failed = Promise.withResolvers<never>();
   const kick = (): void => {
-    releaseReadyModes(state);
+    releaseReadyHead(state);
     if (draining !== undefined || state.isClosed) {
       return;
     }
@@ -227,6 +246,8 @@ async function runAcpSession(
         drain.kick();
       }
     },
+    serveReadyControl: (action: QueuedControlAction): boolean => serveReadyControl(state, action),
+    wakeAfterCards: (): void => wakeWaitingOnCards(state),
   });
   state.ownedSchedules = ownedSchedulesOf(state);
   const wakeup = createWakeupCoordinator(state);

@@ -17,7 +17,6 @@ export function foreignTableOf(root: string): ProcessFacts | undefined {
   }
   const notOurs = (): Read<never> => unreadable(`${root} is not this process's own process table`);
   return {
-    isReadByThread: true,
     fact: notOurs,
     identity: notOurs,
     threads: notOurs,

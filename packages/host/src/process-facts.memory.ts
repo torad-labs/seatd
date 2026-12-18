@@ -115,15 +115,10 @@ export interface ProcessFactsMemory extends ProcessFacts {
   remove(pid: number): void;
 }
 
-/**
- * A scripted table. `isReadByThread` is the host it stands for: Linux's, by thread, unless a test gives macOS's.
- */
-export function createProcessFactsMemory(
-  options: { readonly isReadByThread?: boolean } = {},
-): ProcessFactsMemory {
+/** A scripted table. */
+export function createProcessFactsMemory(): ProcessFactsMemory {
   const table: Table = new Map();
   return {
-    isReadByThread: options.isReadByThread ?? true,
     fact: (pid: number): Read<ProcessFact> =>
       readOf(table, { pid, read: "fact" }, (entry) => known(entry.fact)),
     identity: (pid: number): Read<ProcessIdentity> =>

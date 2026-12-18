@@ -68,17 +68,20 @@ async function foldersOf(run: Run): Promise<readonly FolderBefore[]> {
       unknown.add(path);
     }
   }
-  return run.connections
-    .filter((connection) => isFolder(connection.witness.dir))
-    .map((connection) => {
-      const { dir } = connection.witness;
-      return {
+  const folders: FolderBefore[] = [];
+  for (const connection of run.connections) {
+    const { dir } = connection.witness;
+    if (await isFolder(dir)) {
+      const rows = await namesIn(`${dir}/rows`);
+      folders.push({
         dir,
         isOpen: connection.isOpen,
         owner: owners.filter((fault) => fault.path === `${dir}/owner.json`),
-        rows: namesIn(`${dir}/rows`).map((file) => ({ file, isUnknown: unknown.has(`${dir}/rows/${file}`) })),
-      };
-    });
+        rows: rows.map((file) => ({ file, isUnknown: unknown.has(`${dir}/rows/${file}`) })),
+      });
+    }
+  }
+  return folders;
 }
 
 /**
@@ -99,21 +102,28 @@ type Found = Omit<Violation, "step" | "during">;
 
 const REMOVED = "no record is removed while the evidence of whose it is cannot be read";
 
-/** What was removed since `before` that nothing proved removable. */
-function removedSince(run: Run, before: readonly FolderBefore[]): readonly Found[] {
+/**
+ * What was removed between `before` and `now` that nothing proved removable. `now` is what one look at the folders
+ * saw, and the look after it begins from it: no removal falls between two looks.
+ */
+function removedSince(
+  run: Run,
+  folders: { readonly before: readonly FolderBefore[]; readonly now: readonly FolderBefore[] },
+): readonly Found[] {
   const found: Found[] = [];
-  for (const folder of before) {
+  for (const folder of folders.before) {
     // A record changed under a translator at work was unknown from then on, though it was whole before.
     const isChangedSince = run.faults.some(
       (made) => isBinding(run, made) && made.fault.path.startsWith(`${folder.dir}/`),
     );
     const isOwnerUnread = isOwnerUnknown(run, folder);
     const hasUnknown = isOwnerUnread || isChangedSince || folder.rows.some((row) => row.isUnknown);
-    if (isFolder(folder.dir)) {
+    const kept = folders.now.find((one) => one.dir === folder.dir);
+    if (kept !== undefined) {
       // On an open connection a row's record goes with `agy`'s own word that its call ended, and the folder is its
       // translator's own: there only the record itself, when it cannot be read, is in question.
       const isOwnerInDoubt = !folder.isOpen && isOwnerUnread;
-      const left = new Set(namesIn(`${folder.dir}/rows`));
+      const left = new Set(kept.rows.map((row) => row.file));
       if (folder.rows.some((row) => !left.has(row.file) && (isOwnerInDoubt || row.isUnknown))) {
         let subject = "a carried row's record was removed";
         if (folder.isOpen) {
@@ -262,21 +272,30 @@ function toldOf(run: Run, line: JsonRecord): readonly Found[] {
   return [];
 }
 
+/** What a check found, and the folders as it looked at them: where the next check begins. */
+interface Checked {
+  readonly found: readonly Found[];
+  readonly seen: readonly FolderBefore[];
+}
+
 /**
  * Every violation seen since the run last looked: over its processes, its Stop, what Desktop was told, its folders
- * and the rows Desktop is left with.
+ * and the rows Desktop is left with. The folders are looked at once, first, and the next check compares against that
+ * look, so a record removed after this check is seen by the next, never between the two.
  */
-async function checked(run: Run, before: readonly FolderBefore[]): Promise<readonly Found[]> {
+async function checked(run: Run, before: readonly FolderBefore[]): Promise<Checked> {
   const fresh = collect(run);
-  return [
+  const seen = await foldersOf(run);
+  const found = [
     ...endedSince(run),
     ...answeredSince(run),
     ...fresh.flatMap((line) => toldOf(run, line)),
-    ...removedSince(run, before),
+    ...removedSince(run, { before, now: seen }),
     ...(await writtenOver(run)),
     ...unlisted(run),
     ...closedSince(run),
   ];
+  return { found, seen };
 }
 
 export type { Found };

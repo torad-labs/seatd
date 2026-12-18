@@ -59,6 +59,15 @@ test("a failed delivery is not an exit or proof the worker did nothing", () => {
   expect(missing).not.toContain("retry");
 });
 
+test("a receipt with no delivery state, and a state with no receipt, each still show the delivery", () => {
+  const receiptOnly = render({ ...task, messageId: "receipt" });
+  expect(receiptOnly).toContain("delivery unknown");
+  expect(receiptOnly).toContain("seatd delivery-status receipt");
+  const stateOnly = render({ ...task, deliveryState: "failed" });
+  expect(stateOnly).toContain("delivery failed");
+  expect(stateOnly).not.toContain("seatd delivery-status");
+});
+
 test("lost pending claims keep the remaining dependency decision ahead of a new assignment", () => {
   const text = render(
     {

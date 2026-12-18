@@ -161,3 +161,56 @@ describe("json logger, fields that are not plain", () => {
     });
   });
 });
+
+/**
+ * A sink whose every write fails with `code`, as stderr does once its reader has gone or the disk is full. `attempts`
+ * holds each line the logger tried to write.
+ */
+function failingSink(code: string, attempts: string[]): Bun.BunFile {
+  const failure = Object.assign(new Error(`write failed: ${code}`), { code });
+  const writer = {
+    write: (text: string): number => {
+      attempts.push(text);
+      throw failure;
+    },
+    flush: (): number => 0,
+  };
+  return Object.assign(Bun.file("/dev/null"), { writer: () => writer });
+}
+
+describe("json logger, a sink that fails", () => {
+  for (const code of ["EPIPE", "EBADF", "ECONNRESET", "ERR_STREAM_DESTROYED"]) {
+    test(`a sink that is closed (${code}) is tried once: the observer is told, and no later line is written to it`, () => {
+      const attempts: string[] = [];
+      const told: unknown[] = [];
+      const logger = createJsonLogger({
+        sink: failingSink(code, attempts),
+        level: "info",
+        onSinkError: (error: unknown): void => {
+          told.push(error);
+        },
+      });
+      logger.info("first");
+      logger.warn("second");
+      logger.error("third");
+      expect(attempts).toHaveLength(1);
+      expect(told).toHaveLength(1);
+    });
+  }
+
+  test("a write that fails for any other reason (a full disk) does not silence the logger: the next line is tried", () => {
+    const attempts: string[] = [];
+    const told: unknown[] = [];
+    const logger = createJsonLogger({
+      sink: failingSink("ENOSPC", attempts),
+      level: "info",
+      onSinkError: (error: unknown): void => {
+        told.push(error);
+      },
+    });
+    logger.info("first");
+    logger.warn("second");
+    expect(attempts).toHaveLength(2);
+    expect(told).toHaveLength(2);
+  });
+});

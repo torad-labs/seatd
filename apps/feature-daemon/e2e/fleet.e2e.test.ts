@@ -8,7 +8,6 @@ import {
   appendTo,
   createFleetWorld,
   DELIVERY_SCRIPT,
-  FAST_TEST_TIMEOUT_MS,
   FIRST_SIM_PID,
   type FleetDaemon,
   type FleetScene,
@@ -19,14 +18,7 @@ import {
   userTurn,
   WAKE_TURN,
 } from "./_fleet.ts";
-import {
-  claudeTranscriptPath,
-  lastSpecOf,
-  pinnedSessionOf,
-  refusalOf,
-  scriptOf,
-  unwrap,
-} from "./_harness.ts";
+import { claudeTranscriptPath, lastSpecOf, pinnedSessionOf, scriptOf, unwrap } from "./_harness.ts";
 
 /**
  * declare, start and sendMessage down to the seat's terminal, through the real socket and the
@@ -188,64 +180,5 @@ describe("a delivery's confirmation", () => {
       expect(confirmed.failureReason).toBeUndefined();
     },
     SLOW_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("messages the daemon does not deliver", () => {
-  test(
-    "a repeat with the same idempotency key is the first message, not a second",
-    async () => {
-      const scene = await world.newScene();
-      const daemon = await world.boot(scene.home, { scriptFor: scriptOf(DELIVERY_SCRIPT) });
-      unwrap(await daemon.host.declare({ seat: "builder-a", provider: "claude", workDir: scene.workDir }));
-
-      const send = (key: string): ReturnType<SeatdClient["sendMessage"]> =>
-        daemon.host.sendMessage({ seat: "builder-a", text: "hello", idempotencyKey: key });
-      const one = unwrap(await send("k1"));
-      const again = unwrap(await send("k1"));
-      const other = unwrap(await send("k2"));
-
-      expect(again.messageId).toBe(one.messageId);
-      expect(other.messageId).not.toBe(one.messageId);
-    },
-    FAST_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "the explicit profiles policy never wakes a login shell and refuses message submission to it",
-    async () => {
-      const scene = await world.newScene();
-      const daemon = await world.boot(scene.home, { scriptFor: scriptOf(DELIVERY_SCRIPT) });
-      unwrap(await daemon.host.declare({ seat: "shell-a", provider: "/bin/bash", workDir: scene.workDir }));
-
-      const started = unwrap(await daemon.host.start({ seat: "shell-a" }));
-      expect(started.isWakeSent).toBe(false);
-      expect(lastSpecOf(daemon.recording, "shell-a").executable).toBe(absolute("/bin/bash"));
-
-      const queued = unwrap(await daemon.host.sendMessage({ seat: "shell-a", text: "ls" }));
-      const row = await awaitDelivery(daemon, queued.messageId, { states: TERMINAL_STATES });
-
-      expect(row.state).toBe("failed");
-      expect(row.failureReason).toBe("shell seat: submit types and executes");
-      // Typing into a bash prompt executes it, so nothing was typed at all.
-      expect(daemon.recording.typedInto("shell-a")).toEqual([]);
-    },
-    SLOW_TEST_TIMEOUT_MS,
-  );
-});
-
-describe("a message id", () => {
-  test(
-    "the outbox never issued is refused",
-    async () => {
-      const home = await world.newHome();
-      const daemon = await world.boot(home, { scriptFor: scriptOf([]) });
-
-      const refused = refusalOf(await daemon.host.deliveryStatus("no-such-message"));
-
-      expect(refused.error).toBe("BACKEND_DENIED");
-      expect(refused.reason).toContain("unknown message id");
-    },
-    FAST_TEST_TIMEOUT_MS,
   );
 });

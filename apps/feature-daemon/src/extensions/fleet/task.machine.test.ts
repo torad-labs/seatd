@@ -33,6 +33,13 @@ test("the reservation holds the seat before and after the last prerequisite clea
   expect(isClaimed(ready.state)).toBe(true);
 });
 
+test("a task holds its worker's seat while it waits, is assigned, works or is blocked, and lets the seat go once it is reported, verified, failed or cancelled", () => {
+  const held: readonly TaskState[] = ["pending", "assigned", "working", "blocked"];
+  const released: readonly TaskState[] = ["reported", "verified", "failed", "cancelled"];
+  expect(held.map((state) => isClaimed(state))).toEqual([true, true, true, true]);
+  expect(released.map((state) => isClaimed(state))).toEqual([false, false, false, false]);
+});
+
 for (const [state, row] of rows) {
   test(`task transitions from ${state}`, () => {
     expect(actions.map((action) => nextTaskState(state, action) ?? "-").join(" ")).toBe(row);

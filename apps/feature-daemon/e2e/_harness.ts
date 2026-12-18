@@ -64,6 +64,7 @@ export interface BootOptions
     | "attemptLimits"
     | "taskSignalStallMs"
     | "processObserver"
+    | "inboxListener"
   > {
   readonly launcher?: TestRootOptions["launcher"];
   scriptFor?(spec: ProcessSpec): SimScript;

@@ -1,4 +1,6 @@
+import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
+import { closeCard, openCard } from "./acp-card-close.service.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
@@ -147,18 +149,17 @@ function requestPlaceApproval(
     }
     deferred.resolve(outcome);
   };
-  state.pendingPermissions.set(requestId, { kind: "place", inputKey, toolUseId, resolve: resolved });
+  openCard(state, requestId, { kind: "place", inputKey, toolUseId, resolve: resolved });
   const cancel = (): void => {
-    if (state.pendingPermissions.delete(requestId)) {
+    if (closeCard(state, requestId) !== undefined) {
       state.deps.writeLine(controlCancelRequest(requestId));
       if (!state.isClosed && state.live === live) {
         tellSessionState(state);
-        state.wakeup?.onTurnReadyToEnd();
       }
       resolved("Desktop session approval timed out.");
     }
   };
-  const timer = setTimeout(cancel, state.deps.mcpCallTimeoutMs ?? PLACE_APPROVAL_TIMEOUT_MS);
+  const stopTimer = afterCardWait(state, PLACE_APPROVAL_TIMEOUT_MS, cancel);
   signal.addEventListener("abort", cancel, { once: true });
   if (state.isTurnRunning) {
     state.hasTurnDrawnOutput = true;
@@ -174,9 +175,17 @@ function requestPlaceApproval(
     }),
   );
   return deferred.promise.finally((): void => {
-    clearTimeout(timer);
+    stopTimer();
     signal.removeEventListener("abort", cancel);
   });
+}
+
+/**
+ * Calls `cancel` once a card of the translator's own has waited for Desktop's answer as long as it may, on the session's
+ * clock; the function it returns stops that wait.
+ */
+function afterCardWait(state: AcpSessionState, fallbackMs: number, cancel: () => void): () => void {
+  return (state.deps.turnTimer ?? SYSTEM_TIMER).after(state.deps.mcpCallTimeoutMs ?? fallbackMs, cancel);
 }
 
 /** The MCP path asks if ACP didn't already deliver this exact request's one-time approval. */
@@ -215,4 +224,11 @@ function approveStartPlace(
   return requestPlaceApproval(state, { input, inputKey: key, signal });
 }
 
-export { approveStartPlace, changeDecision, permissionDecision, permissionInputKey, placeKeyOfCard };
+export {
+  afterCardWait,
+  approveStartPlace,
+  changeDecision,
+  permissionDecision,
+  permissionInputKey,
+  placeKeyOfCard,
+};

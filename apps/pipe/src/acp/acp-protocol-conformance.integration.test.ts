@@ -32,7 +32,7 @@ import { endOwned } from "./_acp-owned-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord, SdkMessageForwarder } from "./acp.types.ts";
 import { DESKTOP_REQUEST_NAMES } from "./acp-desktop-request-names.policy.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { DECLARED_FEATURE_NAMES, decisionOf, NOTHING_TO_DO } from "./acp-request-decisions.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -42,7 +42,10 @@ import { runAcpSession } from "./acp-session.service.ts";
  *   checks each is answered in the tier the decision table gives it (`supported`, `rewind_files` partial, `noop`,
  *   `unsupported_request`, and `broken_line` for the name no Desktop sends), verifying response shapes and real side
  *   effects;
- * - replays the recorded corpus lifecycle with a clean structural frame diff.
+ * - replays the recorded corpus lifecycle with a clean structural frame diff, and holds that every frame Claude Code
+ *   sends Desktop (the contract's `cli_to_app_frames`) is one the translator sends in that replay, or is named in
+ *   `acp-cli-frames.json` with when it is sent or why it never is: a frame the translator should send and does not
+ *   fails here until it does, or until someone writes down why not.
  *
  * The sweep's `stop_task` is the real one (`_acp-conformance-sweep.ts`): a real shell runs the swept task's command
  * as `agy` would start it, the connection's own stop finds and signals it, and what the sweep holds is what the system
@@ -54,6 +57,9 @@ afterAll(endOwned);
 
 const CONTRACT_PATH = "fixtures/desktop-cli-protocol/protocol-contract.json";
 const CORPUS_PATH = "fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl";
+const UNSEEN_FRAMES_PATH = "fixtures/desktop-cli-protocol/acp-cli-frames.json";
+const ACP_SOURCE_DIR = "apps/pipe/src/acp";
+const CITED_TEST = /[\w.-]+\.test\.ts/gu;
 const EXPECTED_APP_SUBTYPES = 62;
 const EXPECTED_RESULT_COUNT = 2;
 const INSTALLED_REQUESTS: readonly string[] = [...recorded.requests, ...recorded.named_by_variable_requests];
@@ -66,6 +72,62 @@ const ACP_TIERS: RunnerTierSets = {
   noop: NOTHING_TO_DO,
   known: new Set(DESKTOP_REQUEST_NAMES),
 };
+
+/** `acp-cli-frames.json`: the contract frames the replay does not send, and the lifecycle states never sent. */
+function parseUnseenFrames(raw: unknown): {
+  readonly frames: ReadonlyMap<string, unknown>;
+  readonly withheldStates: ReadonlyMap<string, unknown>;
+} {
+  let file: JsonRecord = {};
+  if (isJsonRecord(raw)) {
+    file = raw;
+  }
+  return {
+    frames: new Map(Object.entries(recordField(file, "frames") ?? {})),
+    withheldStates: new Map(Object.entries(recordField(file, "command_lifecycle_withheld") ?? {})),
+  };
+}
+
+function isStated(text: unknown): text is string {
+  return typeof text === "string" && text.trim().length > 0;
+}
+
+/**
+ * What is wrong with one frame's entry: it says either when the frame is sent, naming a test here that holds it, or
+ * why it never is, and not both; an empty reason is no reason.
+ */
+async function faultOfEntry(key: string, value: unknown): Promise<string | undefined> {
+  if (!isJsonRecord(value)) {
+    return `${key}: not an object`;
+  }
+  const { sent, withheld } = value;
+  if (isStated(sent) === isStated(withheld)) {
+    return `${key}: needs one of a non-empty "sent" or "withheld"`;
+  }
+  if (!isStated(sent)) {
+    return undefined;
+  }
+  const cited = sent.match(CITED_TEST) ?? [];
+  const present = await Promise.all(cited.map((name) => Bun.file(`${ACP_SOURCE_DIR}/${name}`).exists()));
+  if (cited.length === 0 || present.includes(false)) {
+    return `${key}: "sent" must name tests in ${ACP_SOURCE_DIR} that exist`;
+  }
+  return undefined;
+}
+
+async function faultsOfUnseen(unseen: ReturnType<typeof parseUnseenFrames>): Promise<readonly string[]> {
+  const entries = await Promise.all(
+    [...unseen.frames.entries()].map(([key, value]) => faultOfEntry(key, value)),
+  );
+  const states = [...unseen.withheldStates.entries()]
+    .filter(([, why]) => !isStated(why))
+    .map(([state]) => `${state}: a withheld state needs a non-empty reason`);
+  return [...entries.filter((fault) => fault !== undefined), ...states];
+}
+
+function isCommandLifecycle(frame: JsonRecord): boolean {
+  return stringField(frame, "type") === "command_lifecycle";
+}
 
 async function replayCorpusThroughAcp(
   corpus: readonly RecordedProtocolLine[],
@@ -176,4 +238,17 @@ test("replays the recorded corpus lifecycle through runAcpSession with a clean f
   expect(emittedReport.unknownCliFrames).toEqual([]);
   expect(emittedReport.unknownCliSubtypes).toEqual([]);
   expect(diffFrameStreams(EXPECTED_MILESTONES, lifecycleMilestonesOf(emitted))).toEqual([]);
+
+  const unseen = parseUnseenFrames(await Bun.file(UNSEEN_FRAMES_PATH).json());
+  expect(await faultsOfUnseen(unseen)).toEqual([]);
+  const sent = new Set(emittedReport.seenCliFrames);
+  // Each frame Claude Code sends Desktop: sent here, or named with when it is sent or why it never is.
+  expect(contract.cliToAppFrames.filter((key) => !(sent.has(key) || unseen.frames.has(key)))).toEqual([]);
+  // What is named is a contract frame this replay does not send; one named as never sent is not sent.
+  expect(
+    [...unseen.frames.keys()].filter((key) => sent.has(key) || !contract.cliToAppFrames.includes(key)),
+  ).toEqual([]);
+  const states = new Set(emitted.filter(isCommandLifecycle).map((frame) => stringField(frame, "state")));
+  expect([...states].sort()).toEqual(["queued", "started"]);
+  expect([...unseen.withheldStates.keys()].filter((state) => states.has(state))).toEqual([]);
 });

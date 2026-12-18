@@ -62,7 +62,6 @@ function countedTable(): CountedTable {
       return read();
     });
   const facts: ProcessFacts = {
-    isReadByThread: table.isReadByThread,
     fact: (pid: number): Read<ProcessFact> => readable(pid, () => table.fact(pid)),
     identity: (pid: number): Read<ProcessIdentity> => readable(pid, () => table.identity(pid)),
     threads: (pid: number): Read<readonly string[]> => readable(pid, () => table.threads(pid)),

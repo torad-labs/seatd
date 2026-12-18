@@ -59,6 +59,7 @@ function testConsuming(create: () => TokenRepository): void {
     expect(tokens.consume("attach-token")).toEqual(builderAttach);
     expect(tokens.consume("attach-token")).toBeUndefined();
     expect(tokens.resolve("attach-token")).toBeUndefined();
+    expect(tokens.consume("never-issued")).toBeUndefined();
   });
 
   test("never consumes a grant without an expiry", () => {
@@ -67,12 +68,6 @@ function testConsuming(create: () => TokenRepository): void {
 
     expect(tokens.consume("seat-token")).toBeUndefined();
     expect(tokens.resolve("seat-token")).toEqual(builderSeat);
-  });
-
-  test("consumes nothing for an unknown token", () => {
-    const tokens = create();
-
-    expect(tokens.consume("never-issued")).toBeUndefined();
   });
 
   test("keeps no clock: a grant past its expiry still resolves, until something drops it", () => {

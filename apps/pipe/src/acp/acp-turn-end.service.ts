@@ -119,15 +119,17 @@ function omitPrompt(steer: TurnSteerState, refused: ActivePrompt): void {
  * Resolves with the answer that ends the running Desktop turn: the newest prompt's. A prompt superseded by a steer
  * resolves silently, and after a refused steer the turn goes on waiting for the prompt before it.
  */
-async function settledPromptAnswer(state: AcpSessionState): Promise<AcpAnswer> {
+async function settledPromptAnswer(state: AcpSessionState, onSettled: () => void): Promise<AcpAnswer> {
   const current = state.steer.activePrompt;
   if (current === undefined) {
+    onSettled();
     return { kind: "ended" };
   }
   const answer = await current.answer;
   if (state.steer.activePrompt !== current) {
-    return await settledPromptAnswer(state);
+    return await settledPromptAnswer(state, onSettled);
   }
+  onSettled();
   return answer;
 }
 
@@ -169,16 +171,21 @@ function isPromptHeld(state: AcpSessionState): boolean {
  */
 async function turnAnswer(state: AcpSessionState): Promise<AcpAnswer> {
   const { replied } = state.steer;
+  // The turn takes no steer once its last prompt is answered: one sent before the turn's end reads that answer would
+  // be left out of the turn's result (`steerableHead` steers only while `replied` is set).
+  const close = (): void => {
+    if (state.steer.replied === replied) {
+      state.steer.replied = undefined;
+    }
+  };
   if (replied === undefined) {
-    return await settledPromptAnswer(state);
+    return await settledPromptAnswer(state, close);
   }
-  const answer = await Promise.race([settledPromptAnswer(state), replied.promise.then(() => REPLIED)]);
+  const answer = await Promise.race([settledPromptAnswer(state, close), replied.promise.then(() => REPLIED)]);
   if (answer === REPLIED) {
     holdPrompt(state, state.steer.activePrompt);
   }
-  if (state.steer.replied === replied) {
-    state.steer.replied = undefined;
-  }
+  close();
   return answer;
 }
 

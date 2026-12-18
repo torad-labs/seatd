@@ -14,7 +14,6 @@ import {
 import {
   DRAIN_DEADLINE_MS,
   episodeId,
-  episodeOf,
   KILL_EXIT,
   STAMP_RETRY_DELAY_MS,
   STOP_RETRY_DELAY_MS,
@@ -23,12 +22,9 @@ import {
 
 /*
  * Who stamps how an episode ended, over the real seat service wired as the daemon root wires it
- * (`_seat-world.ts`): a connection lost to an episode's owner, a leader that vanished from its scope,
- * and the terminal stamp a refusing disk could not take, which waits to be written.
+ * (`_seat-world.ts`): a leader that vanished from its scope, and the terminal stamp a refusing disk
+ * could not take, which waits to be written.
  */
-
-/** An episode row no seat ever opened. */
-const UNKNOWN_EPISODE_ROW = 99;
 
 /** A labeled seat that was killed while the journal refused appends, and what heard its exit. */
 interface KilledSeat {
@@ -45,30 +41,6 @@ async function killedWhileDiskRefuses(world: SeatWorld, raw: string, label: stri
   await until(() => exitsHeard(watched).length === 1);
   return { seat, watched };
 }
-
-describe("ownership lost", () => {
-  test("stamps the named generation faultTruncated with no cause, journaling only the termination", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
-    expect(world.seats.stampOwnershipLost(episodeOf(seat))).toBe(true);
-    expect(world.stampOf(seat.episode)).toMatchObject({ reason: "faultTruncated", cause: undefined });
-    expect(world.journalKinds()).toEqual(["episode_labels_stamped", "episode_terminated"]);
-  });
-
-  test("loses to a kill that stamped first", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
-    expect(await world.seats.kill(seat.seat)).toEqual({ ok: true, value: undefined });
-    expect(world.seats.stampOwnershipLost(episodeOf(seat))).toBe(false);
-    expect(world.stampOf(seat.episode)?.reason).toBe("killed");
-  });
-
-  test("of an unknown episode stamps nothing", () => {
-    const world = createSeatWorld();
-    expect(world.seats.stampOwnershipLost(episodeId(UNKNOWN_EPISODE_ROW))).toBe(false);
-    expect(world.journalKinds()).toEqual([]);
-  });
-});
 
 describe("a vanished leader", () => {
   test("is found when its name is spawned again, stamped as a truncation, and frees the name", async () => {
@@ -138,11 +110,9 @@ describe("a terminal stamp whose write failed, then taken by the disk", () => {
     ]);
   });
 
-  test("is written before the next stamp once the disk takes it, and the first decided stamp wins", async () => {
+  test("is written before the next stamp once the disk takes it", async () => {
     const world = createSeatWorld();
     const { seat } = await killedWhileDiskRefuses(world, "eli-1", "ep-1");
-    // The connection that spawned it is lost while the killed stamp waits: it loses to the kill.
-    expect(world.seats.stampOwnershipLost(episodeOf(seat))).toBe(false);
     world.journal.isRefusingAppends = false;
     const next = await world.spawned(spawnRequest("eli-2"));
     await world.seats.kill(next.seat);
@@ -204,7 +174,7 @@ describe("a terminal stamp whose write failed, at its label and at drain", () =>
   });
 });
 
-describe("a terminal stamp whose write failed, for a spawn or a lost connection", () => {
+describe("a terminal stamp whose write failed, for a spawn", () => {
   test("of a spawn whose bookkeeping failed still stops the child and revokes its token, and its spawnFailed stamp wins once written", async () => {
     const world = createSeatWorld({ isCapping: true });
     const watched = world.watch(seatNamed("eli-1"));
@@ -225,20 +195,5 @@ describe("a terminal stamp whose write failed, for a spawn or a lost connection"
     expect(await world.seats.drain({ deadlineMs: DRAIN_DEADLINE_MS })).toEqual({ unsettled: 0 });
     expect(world.stampOf(episodeId(1))).toMatchObject({ reason: "spawnFailed", cause: "no screen" });
     expect(world.journalKinds()).toEqual(["episode_terminated", "episode_truncation_cause"]);
-  });
-
-  test("of a lost connection has won, and a kill after it loses", async () => {
-    const world = createSeatWorld();
-    const seat = await world.spawned(spawnRequest("eli-1", { episodeLabel: "ep-1" }));
-    const watched = world.watch(seat.seat);
-    world.journal.isRefusingAppends = true;
-    expect(world.seats.stampOwnershipLost(episodeOf(seat))).toBe(true);
-    expect(world.stampOf(seat.episode)).toBeUndefined();
-    world.journal.isRefusingAppends = false;
-    await world.seats.kill(seat.seat);
-    // The exit reports the stamp that won, never the kill that came after it.
-    expect(exitReportsHeard(watched).map((exit) => exit.end)).toEqual(["fault_truncated"]);
-    expect(world.stampOf(seat.episode)).toMatchObject({ reason: "faultTruncated", cause: undefined });
-    expect(world.journalKinds()).toEqual(["episode_labels_stamped", "episode_terminated"]);
   });
 });

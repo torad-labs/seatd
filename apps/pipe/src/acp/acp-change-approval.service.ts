@@ -1,10 +1,11 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
+import { closeCard, openCard } from "./acp-card-close.service.ts";
 import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { permissionInputKey } from "./acp-start-session-approval.service.ts";
+import { afterCardWait, permissionInputKey } from "./acp-start-session-approval.service.ts";
 
 /*
  * The fresh approval Desktop demands for a change of its own (`ccd_settings`, `ccd_session`, any Desktop SDK tool that
@@ -101,18 +102,17 @@ function requestChangeApproval(
     deferred.resolve(outcome);
   };
   const inputKey = permissionInputKey(options.input);
-  state.pendingPermissions.set(requestId, { kind: "change", inputKey, toolUseId, resolve: resolved });
+  openCard(state, requestId, { kind: "change", inputKey, toolUseId, resolve: resolved });
   const cancel = (): void => {
-    if (state.pendingPermissions.delete(requestId)) {
+    if (closeCard(state, requestId) !== undefined) {
       state.deps.writeLine(controlCancelRequest(requestId));
       if (!state.isClosed && state.live === live) {
         tellSessionState(state);
-        state.wakeup?.onTurnReadyToEnd();
       }
       resolved("Desktop change approval timed out.");
     }
   };
-  const timer = setTimeout(cancel, state.deps.mcpCallTimeoutMs ?? CHANGE_APPROVAL_TIMEOUT_MS);
+  const stopTimer = afterCardWait(state, CHANGE_APPROVAL_TIMEOUT_MS, cancel);
   options.signal.addEventListener("abort", cancel, { once: true });
   if (state.isTurnRunning) {
     state.hasTurnDrawnOutput = true;
@@ -127,7 +127,7 @@ function requestChangeApproval(
     }),
   );
   return deferred.promise.finally((): void => {
-    clearTimeout(timer);
+    stopTimer();
     options.signal.removeEventListener("abort", cancel);
   });
 }

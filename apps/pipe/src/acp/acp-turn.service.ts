@@ -299,10 +299,9 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     scheduleKindOf: (name: string): ScheduleKind | undefined => lifecycleOfName(state, name)?.scheduleKind,
     lifecycleOfRow: (rowId: string): TaskLifecycle | undefined => lifecycleOfRow(state, rowId),
     endUnconfirmedTask: (taskId: string): boolean => endUnconfirmedCommand(state, taskId, "stop"),
+    // A message is open only in a turn that is active and drawn: nothing opens one otherwise.
     flushOpenMessage: (stopReason: string): void => {
-      if (state.isTurnActive && !state.isSilent) {
-        closeMessage(state, stopReason);
-      }
+      closeMessage(state, stopReason);
     },
     compact: (compaction: Compaction): void => compactTranscript(state, compaction),
     endTurn: (end: TurnEnd): void => finishTurn(state, end),

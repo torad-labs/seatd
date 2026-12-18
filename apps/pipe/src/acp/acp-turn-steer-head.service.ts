@@ -15,11 +15,14 @@ function isSteerablePriority(line: JsonRecord): boolean {
 
 /**
  * Whether a queued request holds the messages behind it out of the running turn: a change the person made before them
- * that they are written for (`shouldKeepOrder` in `acp-request-decisions.policy.ts`, and a mode change). Any other only
- * waits for the turn to end, and holds nothing.
+ * that they are written for (`shouldKeepOrder` in `acp-request-decisions.policy.ts`, and a mode change), unless it is
+ * the same request sent again while the first was served (`queuedControlOf`). Any other only waits for the turn to
+ * end, and holds nothing.
  */
 function holdsLaterMessages(action: Extract<QueuedAction, { readonly kind: "control" }>): boolean {
-  return action.beginMode !== undefined || keepsOrderWithMessages(action.request);
+  return (
+    action.isRepeat !== true && (action.beginMode !== undefined || keepsOrderWithMessages(action.request))
+  );
 }
 
 /**
@@ -33,6 +36,7 @@ function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserA
     state.isTurnRunning &&
     !state.isClosed &&
     state.pendingPermissions.size === 0 &&
+    !state.steer.isOpenerRefused &&
     state.steer.activePrompt !== undefined &&
     state.steer.replied !== undefined;
   if (!canSteer) {
@@ -48,6 +52,18 @@ function steerableHead(state: AcpSessionState, isFreshOnly = false): QueuedUserA
     }
   }
   return undefined;
+}
+
+/**
+ * Whether `action` is a steer `agy` refused in the running turn, which is tried again only once a step of that turn
+ * ends or a question in it is answered. One refused in an earlier turn is a message like any other in this one, so it
+ * joins it in its place, and never holds a message sent after it out of a turn that message can join.
+ */
+function isRefusedInThisTurn(
+  state: AcpSessionState,
+  action: Extract<QueuedAction, { readonly kind: "user" }>,
+): boolean {
+  return action.steerOrder !== undefined && action.steerOrder > (state.promptStop?.steersFrom ?? 0);
 }
 
 /**
@@ -71,7 +87,7 @@ function steerVerdictOf(
   }
   const isIneligible =
     !isSteerablePriority(action.line) ||
-    (isFreshOnly && action.steerOrder !== undefined) ||
+    (isFreshOnly && isRefusedInThisTurn(state, action)) ||
     state.stoppedMessages?.has(action.uuid) === true;
   if (isIneligible) {
     return "hold";

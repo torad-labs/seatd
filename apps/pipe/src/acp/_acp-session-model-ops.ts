@@ -13,10 +13,10 @@ import {
  * The operations the session model draws from, each something Desktop or `agy` can do at any moment of a session:
  * Desktop's control requests (every one the installed Desktop can send, and a line naming one no Desktop sends), a
  * request sent again under an id it already used, the launcher's drain with and without leave to interrupt, messages,
- * withdrawing one and Send now on one, answers to question cards, junk lines, interrupts and closing its input; the
+ * one sent "later", which waits unsteered for the running turn's end, withdrawing one and Send now on one, answers to question cards, junk lines, interrupts and closing its input; the
  * model picker's requests (a model the roster offers or one it does not, a thinking level, which the model then holding
  * may not offer, and a read of the settings); `agy`'s updates of every kind, its requests (some under an id it already
- * used), ending the prompt it runs, the translator reading what `agy` wrote, exiting on its own, failing to start when
+ * used), withdrawing a question it asked, ending the prompt it runs, the translator reading what `agy` wrote, exiting on its own, failing to start when
  * the session next starts it, and being slow to answer an open or a change of settings. Each run also draws what
  * Desktop launched the session with: a model the roster offers or not, and no effort or one the model may not offer.
  */
@@ -49,7 +49,8 @@ type ModelOp =
   /** The effort picker, as `apply_flag_settings` with only `effortLevel`. */
   | { readonly kind: "effort"; readonly level: Level }
   | { readonly kind: "get_settings" }
-  | { readonly kind: "user" }
+  /** Desktop sends a message: at its default priority, which joins a running turn, or "later", which waits for its end. */
+  | { readonly kind: "user"; readonly priority?: "later" }
   /** Desktop withdraws a message it sent, picked from those it sent, as Desktop's cancel button does. */
   | { readonly kind: "cancel_message"; readonly pick: number }
   /** Desktop's Send now on a message it sent, `pick` counting back from the latest (`update_queued_message`). */
@@ -62,7 +63,15 @@ type ModelOp =
   | { readonly kind: "close_input" }
   | { readonly kind: "update"; readonly update: string }
   /** `agy` asks, under a new id or the one its previous request used. */
-  | { readonly kind: "ask"; readonly method: AgentRequestMethod; readonly isIdReused: boolean }
+  | {
+      readonly kind: "ask";
+      readonly method: AgentRequestMethod;
+      readonly isIdReused: boolean;
+      /** Written but not read yet: `agy` waits on it now, and the translator reads it with the next answers read. */
+      readonly isUnread?: boolean;
+    }
+  /** `agy` withdraws a question it asked that no one answered yet (`$/cancel_request`), `pick` choosing which. */
+  | { readonly kind: "withdraw"; readonly pick: number }
   /** `agy` ends the prompt it is running, and the translator reads every answer written before it. */
   | { readonly kind: "finish"; readonly end: PromptEnd }
   /** The translator reads the answers `agy` wrote and it has not read yet: refusals at the door and steered-into prompts. */
@@ -122,6 +131,7 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
   },
   { weight: 1, arbitrary: plain("get_settings") },
   { weight: OFTEN, arbitrary: plain("user") },
+  { weight: 1, arbitrary: fc.constant({ kind: "user" as const, priority: "later" as const }) },
   { weight: 1, arbitrary: fc.record({ kind: fc.constant("cancel_message" as const), pick: fc.nat() }) },
   { weight: SOMETIMES, arbitrary: fc.record({ kind: fc.constant("send_now" as const), pick: fc.nat() }) },
   {
@@ -149,8 +159,13 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
         { weight: OFTEN, arbitrary: fc.constant(false) },
         { weight: 1, arbitrary: fc.constant(true) },
       ),
+      isUnread: fc.oneof(
+        { weight: OFTEN, arbitrary: fc.constant(false) },
+        { weight: 1, arbitrary: fc.constant(true) },
+      ),
     }),
   },
+  { weight: 1, arbitrary: fc.record({ kind: fc.constant("withdraw" as const), pick: fc.nat() }) },
   {
     weight: OFTEN,
     arbitrary: fc.record({ kind: fc.constant("finish" as const), end: fc.constantFrom(...PROMPT_ENDS) }),

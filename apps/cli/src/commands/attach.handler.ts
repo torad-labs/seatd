@@ -1,6 +1,7 @@
 import { createProcessEndAdapter, type ProcessEndPort } from "../adapters/process-end/process-end.adapter.ts";
 import { createTtyAdapter, type TtyPort } from "../adapters/tty/tty.adapter.ts";
 import type { Output } from "../cli/cli-environment.types.ts";
+import { isClosedIoError } from "../cli/closed-io.policy.ts";
 import { terminalSafeOutput } from "../cli/terminal-safe.policy.ts";
 import { type AttachEnd, attachLost, detailOf, teardownLine } from "../session/attach-end.policy.ts";
 import { reconnectToSeat } from "../session/attach-reconnect.service.ts";
@@ -19,26 +20,6 @@ import {
 
 /** Attach's exit code for a detach or a seat that exited. */
 const ATTACH_EXIT_ENDED = 0;
-const EXPECTED_TEARDOWN_CODES: ReadonlySet<string> = new Set([
-  "EBADF",
-  "ENOTTY",
-  "EIO",
-  "EPIPE",
-  "ENXIO",
-  "ENODEV",
-  "ECONNRESET",
-  "ERR_STREAM_DESTROYED",
-  "ERR_SOCKET_CLOSED",
-]);
-const TEARDOWN_CODE_PREFIX = /^(?:EPIPE|EIO|EBADF|ENOTTY|ENXIO|ENODEV|ECONNRESET)\b/u;
-
-function isExpectedTeardownError(error: unknown): boolean {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
-    return EXPECTED_TEARDOWN_CODES.has(error.code);
-  }
-  return error instanceof Error && TEARDOWN_CODE_PREFIX.test(error.message);
-}
-
 /** The exit code of an attach that ended as `end` says. */
 function exitCodeOf(end: AttachEnd): AttachExitCode {
   if (end.cause === "detached" || end.cause === "seat-exited") {
@@ -82,7 +63,7 @@ async function runOneSession(attach: GuardedAttach, opened: OpenedStream): Promi
     try {
       client.close();
     } catch (error: unknown) {
-      if (!isExpectedTeardownError(error)) {
+      if (!isClosedIoError(error)) {
         attach.output.err(`attach: failed to close daemon connection: ${detailOf(error)}`);
       }
     }
@@ -134,7 +115,7 @@ async function runGuardedAttach(attach: GuardedAttach, first: OpenedStream): Pro
     try {
       tty.exitRawMode();
     } catch (error: unknown) {
-      if (!isExpectedTeardownError(error)) {
+      if (!isClosedIoError(error)) {
         attach.output.err(`attach: failed to exit raw mode: ${detailOf(error)}`);
       }
     }
@@ -177,14 +158,14 @@ export function installTerminalGuard(guarded: {
     try {
       guarded.tty.exitRawMode();
     } catch (error: unknown) {
-      if (!isExpectedTeardownError(error)) {
+      if (!isClosedIoError(error)) {
         guarded.output.err(`attach: failed to exit raw mode: ${detailOf(error)}`);
       }
     }
     try {
       guarded.tty.writeBeforeExit(TERMINAL_RESTORE);
     } catch (error: unknown) {
-      if (!isExpectedTeardownError(error)) {
+      if (!isClosedIoError(error)) {
         guarded.output.err(`attach: failed to restore terminal: ${detailOf(error)}`);
       }
     }

@@ -98,7 +98,7 @@ test("a steer agy refuses for an open permission goes back to the queue and runs
   expect(countOf(records, (line) => line.operation === "dequeue" && line.commandUuid === "u-2")).toBe(1);
 });
 
-test("two peer messages agy refuses for an open permission both go back and run in order, and the turn ends as agy ended it", async () => {
+test("two peer messages agy refuses for an open permission both go back in order, the second joining the turn the first opens", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const sent = [Promise.withResolvers<AcpAnswer>(), Promise.withResolvers<AcpAnswer>()] as const;
   const agy = createSteerableAgy(
@@ -125,10 +125,13 @@ test("two peer messages agy refuses for an open permission both go back and run 
     await Bun.sleep(SETTLE_MS);
   }
   firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
-  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === STEERED_TWICE);
+  await waitUntil(() => promptCalls(agy).length === STEERED_TWICE + 2);
+  await waitUntil(() => countOf(world.harness.emitted, (line) => line.type === "result") === 2);
+  await Bun.sleep(SETTLE_MS);
   world.stdin.end();
   await world.running;
 
+  expect(countOf(world.harness.emitted, (line) => line.type === "result")).toBe(2);
   const given = promptCalls(agy).map((call) => JSON.stringify(call.prompt));
   expect(given.slice(STEERED_TWICE).map((prompt) => prompt.includes("First peer"))).toEqual([true, false]);
   expect(given.slice(STEERED_TWICE).map((prompt) => prompt.includes("Second peer"))).toEqual([false, true]);

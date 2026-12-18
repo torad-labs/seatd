@@ -2,6 +2,7 @@ import { cellSafe } from "../style/cells.policy.ts";
 import { glyphsOf } from "../style/glyphs.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import type { Output } from "./cli-environment.types.ts";
+import { isClosedIoError } from "./closed-io.policy.ts";
 
 /** How often the spinner turns and its elapsed time is redrawn. */
 const FRAME_MS = 100;
@@ -9,31 +10,6 @@ const MS_PER_SECOND = 1000;
 const ESC = "\u001b";
 /** Back to the line's start, and the line erased: where each frame is drawn, and how the spinner is cleared. */
 const OVER_LINE = `\r${ESC}[2K`;
-
-const CLOSED_ERR_CODES: ReadonlySet<string> = new Set([
-  "EPIPE",
-  "EBADF",
-  "EIO",
-  "ECONNRESET",
-  "ENOTTY",
-  "ENXIO",
-  "ENODEV",
-  "ERR_STREAM_DESTROYED",
-]);
-const CLOSED_ERR_MESSAGE = /^(?:EPIPE|EBADF|EIO|ECONNRESET|ENOTTY|ENXIO|ENODEV|ERR_STREAM_DESTROYED)\b/u;
-
-function isTerminalDrawRefusal(error: unknown): boolean {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    CLOSED_ERR_CODES.has(error.code)
-  ) {
-    return true;
-  }
-  return error instanceof Error && CLOSED_ERR_MESSAGE.test(error.message);
-}
 
 const NO_SPINNER: Spinner = Object.freeze({
   say: (): void => undefined,
@@ -75,7 +51,7 @@ export function startSpinner(input: {
       })
       .catch((error: unknown): void => {
         clearInterval(timer);
-        if (isTerminalDrawRefusal(error)) {
+        if (isClosedIoError(error)) {
           isRefused = true;
           return;
         }

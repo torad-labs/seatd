@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import {
+  initialGridOf,
   inputRefusedFailure,
   spawnFailureOf,
   unknownSignalFailure,
@@ -153,5 +154,41 @@ describe("input the terminal did not take", () => {
     ] as const) {
       expect(inputRefusedFailure(seat, reason).reason).toContain("was not sent");
     }
+  });
+});
+
+describe("the grid a spawn asks to be born at", () => {
+  test("none asked leaves the seat to the canonical grid", () => {
+    expect(initialGridOf(undefined)).toEqual({ ok: true, value: undefined });
+  });
+
+  test("both axes, whole and in range, are the grid asked", () => {
+    expect(initialGridOf({ cols: 100, rows: 30 })).toEqual({ ok: true, value: { cols: 100, rows: 30 } });
+  });
+
+  test("one axis without the other is refused, whichever it is", () => {
+    for (const raw of [
+      { cols: 100, rows: undefined },
+      { cols: undefined, rows: 30 },
+    ]) {
+      expect(initialGridOf(raw)).toEqual({
+        ok: false,
+        error: { code: "MALFORMED", reason: "An initial grid needs both cols and rows." },
+      });
+    }
+  });
+
+  test("an axis the grid validator refuses is refused naming the axis and why", () => {
+    expect(initialGridOf({ cols: 1, rows: 24 })).toEqual({
+      ok: false,
+      error: { code: "MALFORMED", reason: "The initial grid is refused: cols is outOfRange." },
+    });
+  });
+
+  test("a grid of more cells than a screen may cost is refused naming the cell count", () => {
+    expect(initialGridOf({ cols: 1000, rows: 500 })).toEqual({
+      ok: false,
+      error: { code: "MALFORMED", reason: "The initial grid is refused: the cell count is tooManyCells." },
+    });
   });
 });

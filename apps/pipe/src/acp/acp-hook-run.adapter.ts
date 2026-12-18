@@ -5,6 +5,7 @@ import {
 } from "../adapters/host-files/hook-env-file.adapter.ts";
 import { hostSignals } from "../composition/platform.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
+import { captureOf, type PipeCapture } from "./acp-hook-capture.adapter.ts";
 import type { HookEnvFile, HookRunInput, HookRunner, HookRunOutcome } from "./acp-hook-edge.types.ts";
 import { type ChildEnv, childEnvWith, hookExportsOf } from "./acp-hook-env.policy.ts";
 
@@ -16,7 +17,9 @@ import { type ChildEnv, childEnvWith, hookExportsOf } from "./acp-hook-env.polic
  * credentials before they are merged (`acp-hook-env.policy.ts`). A hook still running at its timeout is killed with
  * its whole process group, as is one still running when the session ends (synchronously, so the group is gone
  * before the process may exit), and the run stops reading its output then, so a child that left the group and holds the
- * pipes never extends the wait; once the hook exits, a child it left running holds the run for a moment at most, as
+ * pipes never extends the wait (`acp-hook-capture.adapter.ts`: what the run had read is kept, an incomplete UTF-8 tail
+ * flushed; output a hook writes in the same instant it is stopped may be dropped, and nothing waits for it); once the
+ * hook exits, a child it left running holds the run for a moment at most, as
  * Claude Code's own run ends with its hook. Nothing a hook prints reaches the
  * translator's stdout, which is Desktop's stream-json wire. `CLAUDE_ENV_FILE` is a new owner-only file in a private
  * folder of its own (`hook-env-file.adapter.ts`), read back without following links, since what a hook writes there
@@ -28,8 +31,6 @@ import { type ChildEnv, childEnvWith, hookExportsOf } from "./acp-hook-env.polic
 const SHELL = "/bin/sh";
 /** Once the hook exited, how long a pipe a child of it still holds may take to hand over what the hook wrote. */
 const EXIT_DRAIN_GRACE_MS = 100;
-/** Most bytes retained from a single hook's stdout or stderr; extra output is still drained without buffering. */
-const MAX_HOOK_OUTPUT_BYTES = 1_048_576;
 const TRAILING_SLASHES = /\/+$/u;
 
 /** The hook's shell, which leads its process group in a session of its own: Bun's child, reaped once it has exited. */
@@ -50,84 +51,6 @@ function killGroup(child: HookChild): void {
       `seatd-pipe: could not kill hook process group ${child.pid}: the system answered ${delivery}\n`,
     );
   }
-}
-
-/** One output pipe read as it comes, so what arrived is kept when the run stops waiting on it. */
-interface PipeCapture {
-  readonly ended: Promise<void>;
-  text(): string;
-  stop(): void;
-}
-
-async function drainChunks(
-  nextChunk: () => Promise<IteratorResult<Uint8Array>>,
-  append: (bytes: Uint8Array) => void,
-): Promise<void> {
-  const source: AsyncIterable<Uint8Array> = {
-    [Symbol.asyncIterator]: (): AsyncIterator<Uint8Array> => ({ next: nextChunk }),
-  };
-  for await (const chunk of source) {
-    append(chunk);
-  }
-}
-
-function captureOf(stream: ReadableStream<Uint8Array>): PipeCapture {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let text = "";
-  let retainedBytes = 0;
-  let isFlushed = false;
-  const flush = (): void => {
-    if (!isFlushed) {
-      isFlushed = true;
-      text += decoder.decode();
-    }
-  };
-  const nextChunk = async (): Promise<IteratorResult<Uint8Array>> => {
-    const read = await reader.read();
-    if (read.done) {
-      return { value: undefined, done: true };
-    }
-    return { value: read.value, done: false };
-  };
-  const ended = drainChunks(nextChunk, (bytes: Uint8Array): void => {
-    if (isFlushed) {
-      return;
-    }
-    const remaining = MAX_HOOK_OUTPUT_BYTES - retainedBytes;
-    if (remaining <= 0) {
-      flush();
-      return;
-    }
-    let slice = bytes;
-    if (bytes.byteLength > remaining) {
-      slice = bytes.subarray(0, remaining);
-    }
-    retainedBytes += slice.byteLength;
-    text += decoder.decode(slice, { stream: true });
-    if (retainedBytes >= MAX_HOOK_OUTPUT_BYTES) {
-      flush();
-    }
-  })
-    .then(flush)
-    .catch((error: unknown) => {
-      if (errorCode(error) !== "ERR_INVALID_STATE") {
-        process.stderr.write(`seatd-pipe: hook output read failed: ${describeError(error)}\n`);
-      }
-      flush();
-    });
-  return {
-    ended,
-    text: (): string => text,
-    stop: (): void => {
-      flush();
-      reader.cancel().catch((error: unknown) => {
-        if (errorCode(error) !== "ERR_INVALID_STATE") {
-          process.stderr.write(`seatd-pipe: could not cancel hook output reader: ${describeError(error)}\n`);
-        }
-      });
-    },
-  };
 }
 
 /**
@@ -193,16 +116,16 @@ async function runHookCommand(
   }
   options.live.groups.add(child);
   let exitCode: number | undefined;
-  void child.exited.then(
-    (code: number) => {
+  void child.exited
+    .then((code: number): void => {
       exitCode = code;
+    })
+    .finally((): void => {
       options.live.groups.delete(child);
-    },
-    (error: unknown) => {
-      options.live.groups.delete(child);
+    })
+    .catch((error: unknown): void => {
       process.stderr.write(`seatd-pipe: hook child exit watch failed: ${describeError(error)}\n`);
-    },
-  );
+    });
   if (input.signal?.aborted === true) {
     killGroup(child);
   }

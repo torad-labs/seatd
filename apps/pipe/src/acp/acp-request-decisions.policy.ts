@@ -247,8 +247,17 @@ function isServedOn<R extends Route>(name: RequestName, route: R): name is Serve
   return decision.kind === "served" && decision.route === route;
 }
 
+/**
+ * Whether a request served from the queue is served at once while an `agy` is open, mid-turn included, instead of in
+ * its turn: what the queue's head waits on in a running turn (`canServeNow`, `releaseReadyHead`) and what Send now
+ * reads to know whether a mode change behind it begins before that turn ends (`acp-send-now.service.ts`).
+ */
+function isServedWhileAgyOpen(name: RequestName): boolean {
+  return isServedOn(name, "once-initialized") || isServedOn(name, "with-agy");
+}
+
 function isQueued(name: RequestName): name is QueuedRequest {
-  return isServedOn(name, "once-initialized") || isServedOn(name, "with-agy") || isServedOn(name, "in-queue");
+  return isServedWhileAgyOpen(name) || isServedOn(name, "in-queue");
 }
 
 /** Whether a queued request keeps the messages Desktop sent after it behind it. */
@@ -259,6 +268,17 @@ function keepsOrderWithMessages(request: JsonRecord): boolean {
   }
   const decision = decisionOf(name);
   return decision.kind === "served" && decision.shouldKeepOrder;
+}
+
+/** The changes of model or effort, sent to `agy` one behind another (`configureSession`). */
+const SETTINGS_CHANGES: ReadonlySet<string> = new Set(["set_model", "apply_flag_settings"]);
+
+/**
+ * Whether a request is a change of model or effort the messages sent after it are written for: one that reaches `agy`
+ * only once the change before it was answered, so it keeps its place ahead of them until `agy` was sent it.
+ */
+function isSettingsChange(request: JsonRecord): boolean {
+  return keepsOrderWithMessages(request) && SETTINGS_CHANGES.has(requestNameOf(request) ?? "");
 }
 
 const DECLARED_FEATURE_NAMES: readonly string[] = DECLARED_FEATURES.map(([feature]) => feature);
@@ -274,6 +294,8 @@ export {
   decisionOf,
   isQueued,
   isServedOn,
+  isServedWhileAgyOpen,
+  isSettingsChange,
   keepsOrderWithMessages,
   NOTHING_TO_DO,
   requestNameOf,

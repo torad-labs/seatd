@@ -1,6 +1,7 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { prepareTurnDelivery } from "./acp-delivery.service.ts";
-import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
+import { closeOpenCardsForHuman, waitsForCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";
@@ -19,6 +20,8 @@ import { stringField } from "./acp-json.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
+import { answerOfRefusedOpener } from "./acp-refused-opener.service.ts";
+import { enqueuePriorityNow } from "./acp-send-now.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { beginPromptTurn } from "./acp-session-turn-begin.service.ts";
@@ -32,8 +35,9 @@ import {
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
-import { forgetStop, isAnsweredAsStopped, sendNowBarrierOf } from "./acp-stop-unsent.service.ts";
+import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
+import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import {
   presentUserEntry,
   recordEnqueued,
@@ -57,7 +61,8 @@ async function resolveLiveAfterCancel(
     state.isClosed ||
     !stillAdmitted(state, pending) ||
     isAnsweredAsStopped(state, entry) ||
-    yieldToWaitingNow(state, entry, pending)
+    yieldToWaitingNow(state, entry, pending) ||
+    waitsForCard(state, entry, pending)
   ) {
     return undefined;
   }
@@ -156,7 +161,7 @@ async function executePromptTurn(
     let { answered } = sent;
     ({ inboxAnswered } = sent);
     hasStartedTurn = true;
-    let answer = await turnAnswer(state);
+    let answer = await answerOfRefusedOpener(await turnAnswer(state), answered);
     if (canReviveEndedPrompt(state, answer, { entry, pending })) {
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,
@@ -227,49 +232,41 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
   forgetStop(state, entry);
 }
 
-/**
- * Queues `entry` as a message sent at priority "now" at `sentAt` in the queue (its end for a line just sent, its
- * place for one Send now moves): ahead of the messages waiting before it, never past a barrier among them
- * (`sendNowBarrierOf`), and never behind anything queued after it.
- */
-function enqueuePriorityNow(
+/** What a line sent at priority "now" does to the work running: stops it, once its hooks admit it if they must. */
+function arrivalStopOf(
   state: AcpSessionState,
-  entry: QueuedUserAction,
-  options: { readonly isBusy: boolean; readonly sentAt?: number },
-): void {
-  const { isBusy, sentAt = state.queuedActions.length } = options;
-  const barrier = sendNowBarrierOf(state, sentAt);
-  let at = barrier + 1;
-  if (!isBusy && barrier < 0) {
-    at = state.queuedActions.findIndex((action) => action.kind === "user");
-    if (at < 0 || at > sentAt) {
-      at = sentAt;
-    }
+  line: JsonRecord,
+  isBusy: boolean,
+): "now" | "when-admitted" | "none" {
+  if (!isBusy) {
+    return "none";
   }
-  state.queuedActions.splice(at, 0, entry);
-  if (isBusy && !isHeldByHooks(state.hookState, entry.line)) {
-    interruptAcpTurn(state);
+  if (isHeldByHooks(state.hookState, line)) {
+    return "when-admitted";
   }
+  return "now";
 }
 
 function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDelivery?: PeerDelivery): void {
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
   const origin = queuedOriginOf(parsed);
-  const isBusy = state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-  if (!isHeldByHooks(state.hookState, parsed)) {
+  const isBusy = isTurnInProgress(state);
+  // Typed in place of an answer, it closes the open cards as it comes, unless a hook may still block it. One waiting
+  // only for a mode change closes them now: that change may wait behind a message an open card holds.
+  if (state.hookState.admissions.get(parsed)?.hasPromptHooks !== true) {
     closeOpenCardsForHuman(state, parsed);
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
-    enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, { isBusy });
+    const stop = arrivalStopOf(state, parsed, isBusy);
+    enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, { stop });
     state.kickActions();
     return;
   }
-  const isQueued = state.isTurnRunning;
   const isPeer = peerDelivery !== undefined;
   let queuedLive: LiveSession | undefined;
   let enqueued: Promise<void> | undefined;
-  if (isQueued && state.live !== undefined) {
+  if (state.isTurnRunning && state.live !== undefined) {
     queuedLive = state.live;
     enqueued = recordEnqueued(queuedLive, { parsed, uuid, isPeer, log: state.deps.log });
   }
@@ -277,15 +274,16 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
     kind: "user",
     line: parsed,
     uuid,
-    isQueued,
+    isQueued: state.isTurnRunning,
     origin,
     peerDelivery,
     enqueued,
   };
   state.queuedActions.push(entry);
+  tellCommandLifecycle(state, { entry, lifecycle: "queued" });
   observeQueuedPeerDrop(state, { entry, live: queuedLive });
   steerQueuedUser(state, { isFreshOnly: true });
   state.kickActions();
 }
 
-export { enqueuePriorityNow, enqueueUserLine, runUserTurn };
+export { enqueueUserLine, runUserTurn };

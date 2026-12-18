@@ -1,6 +1,7 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Result } from "@seatd/protocol/protocol-result";
+import { seatEndFields } from "@seatd/protocol/seat-end";
 import { markLine } from "../style/blocks.policy.ts";
 import { glyphsOf } from "../style/glyphs.policy.ts";
 import type { Looks } from "../style/look.policy.ts";
@@ -161,6 +162,7 @@ export function reportFailure(
     if (failure.hint !== undefined) {
       wire.hint = failure.hint;
     }
+    Object.assign(wire, seatEndFields(failure.ended));
     if (result !== undefined) {
       wire.result = result;
     }

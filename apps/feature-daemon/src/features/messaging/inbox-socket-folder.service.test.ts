@@ -27,6 +27,20 @@ describe("stale socket recovery and folder prepare retries", () => {
     await sockets.stop();
   });
 
+  test("a seat that goes live beside one with a socket gets its own, and the first keeps its", async () => {
+    const { listener, seats, sockets } = world([takingTurns("builder-a")]);
+    sockets.start();
+    await sockets.reconcile();
+    seats.push(takingTurns("builder-b"));
+
+    await sockets.reconcile();
+
+    expect(listener.bound()).toEqual([`${ROOT}/inbox/builder-a.sock`, `${ROOT}/inbox/builder-b.sock`]);
+    expect(sockets.pathOf("builder-a")).toBe(`${ROOT}/inbox/builder-a.sock`);
+    expect(sockets.pathOf("builder-b")).toBe(`${ROOT}/inbox/builder-b.sock`);
+    await sockets.stop();
+  });
+
   test("a transient folder.prepare() failure retries on future reconciles instead of disabling the inbox", async () => {
     const { folder, listener, sockets } = world([takingTurns("builder-a")]);
     folder.failNextPrepare();

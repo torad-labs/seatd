@@ -1,4 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import type { Delivery, ExactProcess, PidOnly, ProcessSignals } from "@seatd/host/process-signals.port";
+import { parseProcessStart } from "@seatd/host/process-start";
+import { createPipeEscapeDeps } from "./pipe-escape.adapter.ts";
 
 const SIGTERM_EXIT = 143;
 const ADAPTER_PATH = Bun.fileURLToPath(new URL("./pipe-escape.adapter.ts", import.meta.url));
@@ -24,4 +27,61 @@ test.each([
   const [exit, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
   expect(exit).toBe(SIGTERM_EXIT);
   expect(stdout).toBe(forwarded);
+});
+
+const RUN_PID = 4242;
+const RUN_START = parseProcessStart("48211937");
+
+function knownRun(): ExactProcess {
+  if (RUN_START === undefined) {
+    throw new Error("48211937 is not a process start");
+  }
+  return { pid: RUN_PID, start: RUN_START };
+}
+
+/** The process table as a host answers it, whatever is asked of it, except that a signal's delivery is `delivery`. */
+function signalsAnswering(delivery: Delivery): ProcessSignals {
+  return {
+    lifeOf: () => ({ kind: "absent" }),
+    presenceOf: () => "alive",
+    signal: () => delivery,
+    groupPresenceOf: () => "gone",
+    signalGroup: () => "gone",
+  };
+}
+
+/** What the launcher wrote on its standard error while it sent the escaped run a stop. */
+function saidSignalling(delivery: Delivery, run: ExactProcess | PidOnly): string {
+  const said: string[] = [];
+  const writing = spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array): boolean => {
+    said.push(String(chunk));
+    return true;
+  });
+  const deps = createPipeEscapeDeps({
+    isLinux: true,
+    signals: signalsAnswering(delivery),
+    signalExit: () => 0,
+  });
+  try {
+    deps.signalRun(run, "SIGTERM");
+  } finally {
+    writing.mockRestore();
+  }
+  return said.join("");
+}
+
+test.each<Delivery>(["refused", "unknown"])("a stop the system %s is said, not lost", (delivery) => {
+  expect(saidSignalling(delivery, knownRun())).toBe(
+    `seatd-pipe: SIGTERM was not sent to pid ${RUN_PID}: the system answered ${delivery}\n`,
+  );
+});
+
+test.each<Delivery>(["sent", "gone"])("a stop answered %s leaves nothing to say", (delivery) => {
+  expect(saidSignalling(delivery, knownRun())).toBe("");
+});
+
+test("a stop for an escaped run whose start is not known is not sent, and says why", () => {
+  expect(saidSignalling("sent", { pid: RUN_PID })).toBe(
+    `seatd-pipe: SIGTERM was not sent to pid ${RUN_PID}: its start is not known\n`,
+  );
 });

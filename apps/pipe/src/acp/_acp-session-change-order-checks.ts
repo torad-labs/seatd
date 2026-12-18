@@ -1,0 +1,138 @@
+import { desktopOf } from "./_acp-model-config.ts";
+import { answeredIdOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import type { Invariant, Violation } from "./_acp-session-invariants.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
+import { agyModeOf } from "./acp-permission-mode.policy.ts";
+
+/*
+ * A message a person sent after changing the model, the effort or the mode is never given to `agy` before `agy` was
+ * given that change, stated from the person's side: the message was written for the change, so it runs with it. A
+ * change counts as given once `agy` was asked for it, whether it took it or refused it (`config` and `mode_set`
+ * events), or once Desktop was answered that it failed. A later change of the same setting given first stands for
+ * the earlier ones: a message written between them then runs with what the person chose last. A mode no `agy` mode
+ * goes with is never sent, and holds nothing.
+ */
+
+const INVARIANT: Invariant =
+  "a message sent after a change of model, effort or mode reaches agy only once agy was given that change";
+
+/** A change Desktop asked for that `agy` was not given yet: the setting, its value as `agy` is asked for it, and id. */
+interface Unsent {
+  readonly setting: "model" | "thought_level" | "mode";
+  readonly value: string;
+  readonly id: string;
+}
+
+/** The change a Desktop request asks for, if it is one a message can be written for. */
+function changeOf(event: Extract<TraceEvent, { readonly kind: "control" }>): Unsent | undefined {
+  const subtype = stringField(event.request, "subtype");
+  let change: Pick<Unsent, "setting"> & { readonly value: string | undefined } = {
+    setting: "mode",
+    value: undefined,
+  };
+  if (subtype === "set_model") {
+    change = { setting: "model", value: stringField(event.request, "model") };
+  } else if (subtype === "apply_flag_settings") {
+    change = {
+      setting: "thought_level",
+      value: stringField(recordField(event.request, "settings"), "effortLevel"),
+    };
+  } else if (subtype === "set_permission_mode") {
+    change = { setting: "mode", value: agyModeOf(stringField(event.request, "mode")) };
+  }
+  if (change.value === undefined) {
+    return undefined;
+  }
+  return { setting: change.setting, value: change.value, id: event.id };
+}
+
+/** What a `config` event asked `agy` for, as Desktop names it. */
+function givenOf(event: Extract<TraceEvent, { readonly kind: "config" }>): Pick<Unsent, "setting" | "value"> {
+  if (event.option === "model") {
+    return { setting: "model", value: desktopOf(event.value) };
+  }
+  return { setting: "thought_level", value: event.value };
+}
+
+/** `agy` was asked for `value` of `setting`: that change, and every earlier one of the setting, is given. */
+function onGiven(unsent: Unsent[], setting: Unsent["setting"], value: string): void {
+  const last = unsent.findLastIndex((change) => change.setting === setting && change.value === value);
+  for (let at = last; at >= 0; at -= 1) {
+    if (unsent[at]?.setting === setting) {
+      unsent.splice(at, 1);
+    }
+  }
+}
+
+interface ChangeWalk {
+  readonly unsent: Unsent[];
+  /** The changes Desktop was not answered yet, by request id: one sent again under its id is the same request. */
+  readonly unanswered: Map<string, string>;
+  /** For each message Desktop sent, the changes not given yet as it was sent. */
+  readonly writtenFor: Map<string, readonly Unsent[]>;
+  readonly found: Violation[];
+}
+
+function keyOf(change: Unsent): string {
+  return `${change.setting}=${change.value}`;
+}
+
+/** A change Desktop asked for, unless it is one it sent again under the id of the same request not yet answered. */
+function onControl(walk: ChangeWalk, event: Extract<TraceEvent, { readonly kind: "control" }>): void {
+  const change = changeOf(event);
+  if (change === undefined || walk.unanswered.get(change.id) === keyOf(change)) {
+    return;
+  }
+  walk.unanswered.set(change.id, keyOf(change));
+  walk.unsent.push(change);
+}
+
+/**
+ * Desktop's answer to a change: it is answered; one saying it failed told the person, so it holds nothing. An answer
+ * is to the latest request sent under its id.
+ */
+function onFrame(walk: ChangeWalk, line: Extract<TraceEvent, { readonly kind: "frame" }>["line"]): void {
+  const id = answeredIdOf(line);
+  if (id === undefined) {
+    return;
+  }
+  walk.unanswered.delete(id);
+  const at = walk.unsent.findLastIndex((change) => change.id === id);
+  if (at >= 0 && stringField(recordField(line, "response"), "subtype") === "error") {
+    walk.unsent.splice(at, 1);
+  }
+}
+
+function onPrompt(walk: ChangeWalk, message: string): void {
+  if ((walk.writtenFor.get(message) ?? []).some((change) => walk.unsent.includes(change))) {
+    walk.found.push({
+      invariant: INVARIANT,
+      subject: "a message given before a change sent before it",
+      about: message,
+    });
+  }
+}
+
+/** Each message given to `agy` while a change Desktop sent before it was not given yet. */
+function changeOrderViolations(trace: Trace): readonly Violation[] {
+  const walk: ChangeWalk = { unsent: [], unanswered: new Map(), writtenFor: new Map(), found: [] };
+  for (const event of trace) {
+    if (event.kind === "control") {
+      onControl(walk, event);
+    } else if (event.kind === "user") {
+      walk.writtenFor.set(event.uuid, [...walk.unsent]);
+    } else if (event.kind === "config") {
+      const given = givenOf(event);
+      onGiven(walk.unsent, given.setting, given.value);
+    } else if (event.kind === "mode_set") {
+      onGiven(walk.unsent, "mode", event.mode);
+    } else if (event.kind === "frame") {
+      onFrame(walk, event.line);
+    } else if (event.kind === "prompt" && event.message !== undefined) {
+      onPrompt(walk, event.message);
+    }
+  }
+  return walk.found;
+}
+
+export { changeOrderViolations };

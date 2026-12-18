@@ -2,7 +2,8 @@ import type { Trace } from "./_acp-model-trace.ts";
 import { closeAndSettle, isHolding, liveLaunch, settle } from "./_acp-model-world.ts";
 import { applyOp, openCards } from "./_acp-session-model.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
-import { callStartSession, hangUpStartSessions } from "./_acp-session-quiet-bridge.ts";
+import { hangUpStartSessions } from "./_acp-session-quiet-bridge.ts";
+import { applyOwnCardOp } from "./_acp-session-quiet-cards.ts";
 import {
   desktopViewOf,
   QUIET_INVARIANTS,
@@ -11,7 +12,7 @@ import {
   textOnceViolations,
   unansweredViolations,
 } from "./_acp-session-quiet-checks.ts";
-import { exceptionFor } from "./_acp-session-quiet-drains.ts";
+import { exceptionFor } from "./_acp-session-quiet-exceptions.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
 import { isAcpCallOpen, isStopAwaited } from "./_acp-session-quiet-owed.ts";
 import {
@@ -41,8 +42,8 @@ import {
  * (`_acp-session-quiet-run.ts`), over the operations of `_acp-session-quiet-ops.ts`. After every operation, while
  * Desktop listens, it checks what Desktop is shown (`_acp-session-quiet-checks.ts`): never `idle` while a person's turn
  * is open, `requires_action` exactly while a card is open, no text drawn twice or out of order; and at the end every
- * text drawn and every Desktop request answered, but the one known drain (#86, `_acp-session-quiet-drains.ts`), which
- * is excused by name. Texts are counted where they fall, not by their words: a few words make every text, so a reply
+ * text drawn and every Desktop request answered; what is excused, by name, is in `_acp-session-quiet-exceptions.ts`.
+ * Texts are counted where they fall, not by their words: a few words make every text, so a reply
  * often begins as the one before it began and two turns may say the same. And quiescence: once the transcript's last
  * model step is a reply, `agy` has read every prompt it was given, no card is open, and nothing arrives after the
  * reply but ACP lines (of any kind, number and order) said while the person's turn was still open, ACP's copy of the
@@ -145,6 +146,8 @@ const QUIET_ONLY: ReadonlySet<string> = new Set([
   "echo",
   "say",
   "start_session",
+  "hang_up",
+  "outwait",
   "waiting",
   "quiet",
 ]);
@@ -163,11 +166,8 @@ function applyAgentSide(quiet: QuietState, op: QuietOp): void {
     echoReply(quiet);
   } else if (op.kind === "say") {
     sayWord(quiet, op.word);
-  } else if (op.kind === "start_session") {
-    const launch = liveLaunch(quiet.run.world);
-    if (launch !== undefined && launch.opening.length === 0) {
-      callStartSession(quiet.bridge, launch.index);
-    }
+  } else if (op.kind === "start_session" || op.kind === "hang_up" || op.kind === "outwait") {
+    applyOwnCardOp(quiet, op.kind);
   } else if (op.kind === "waiting" && !quiet.run.world.isInputClosed) {
     sayWaiting(quiet, op.isWaiting);
   }
@@ -270,6 +270,7 @@ async function runQuietModel(ops: readonly QuietOp[], hasTranscript = true): Pro
     hasOwnTurnWords: false,
     hasUnrecordedWords: false,
     isAfterUnrecordedWords: false,
+    ownTurnFrom: 0,
     promptsSeen: 0,
   };
   initializeQuiet(quiet);

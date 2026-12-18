@@ -4,6 +4,7 @@ import { canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-line.policy.ts";
 import { DONE_USAGE } from "./done-help.policy.ts";
 import { INBOX_USAGE_LINE } from "./inbox-usage.policy.ts";
+import { SIGNAL_USAGE } from "./signal-help.policy.ts";
 import { WAIT_USAGE } from "./wait-help.policy.ts";
 import { WORKSPACE_USAGE_LINE } from "./workspace-usage.policy.ts";
 
@@ -141,6 +142,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "type the text into the seat now, as it is, with no queue and no verdict; --paste wraps it in a bracketed paste; --enter presses Enter after it; text comes from stdin when none is given",
   ],
   interrupt: ["interrupt <seat>", "type C-c into the seat, with no Enter, as a keyboard's Ctrl-C would"],
+  signal: SIGNAL_USAGE,
   submitDraft: [
     "submit-draft <seat> [--draft <id>]",
     "with no --draft, print the text in the seat's input box and its id, pressing nothing; with --draft <id>, press Enter once on that same text and report whether the box cleared; nothing is typed, edited or cleared, and no key is sent when the frame it looked at showed a dialog, an empty box, no box, or other text",
@@ -195,6 +197,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "undeclare",
       "start",
       "stop",
+      "signal",
       "resume",
       "restart",
       "bypassOnFirstLaunch",
@@ -278,16 +281,6 @@ export const GENERAL_OPTIONS: readonly (readonly [option: string, summary: strin
 export const HELP_NOTES: readonly string[] = [
   `The daemon is found at <root>/seatd.sock. The token is $${SEATD_VARIABLE.seatToken.current} when set, else <root>/host.token. The old names ${SEATD_VARIABLE.root.former.join(" and ")} and ${SEATD_VARIABLE.seatToken.former.join(" and ")} still work. Tokens are never printed.`,
   "With --remote, roots, tokens and the launch environment come from the remote host. SSH handles authentication and host keys. Example: seatd --remote user@host attach build --read-only",
-];
-export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: string])[] = [
-  ["0", "ok"],
-  ["2", "bad invocation"],
-  ["3", "unknown seat or message"],
-  ["4", "refused, daemon unreachable, or a recover where any seat failed"],
-  [
-    "5",
-    "the outcome waited for did not come: a message failed, was unverifiable or did not settle (send-message --wait, inbox send), a seat did not reach the states before --timeout (wait), or a draft was not submitted or not found (submit-draft)",
-  ],
 ];
 /** The one line a bad invocation gets: the command's synopsis, and where to read more. */
 export function shortUsageOf(command: CommandName | undefined): string {

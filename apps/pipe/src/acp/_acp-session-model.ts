@@ -4,6 +4,7 @@ import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { END_TURN } from "./_acp-model-launch.ts";
+import { withdrawQuestion, writeQuestion } from "./_acp-model-questions.ts";
 import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
   closeInput,
@@ -15,7 +16,7 @@ import {
   startModelSession,
 } from "./_acp-model-world.ts";
 import type { AgentRequestMethod, ModelOp, PromptEnd } from "./_acp-session-model-ops.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -45,8 +46,14 @@ interface ModelRun {
   serial: number;
 }
 
-function startModelRun(flags?: LaunchFlags): ModelRun {
-  return { world: startModelSession(flags), messages: [], controls: [], lastAgentId: undefined, serial: 0 };
+function startModelRun(flags?: LaunchFlags, sendNowRows?: AcpSessionDeps["sendNowRows"]): ModelRun {
+  return {
+    world: startModelSession(flags, { sendNowRows }),
+    messages: [],
+    controls: [],
+    lastAgentId: undefined,
+    serial: 0,
+  };
 }
 
 function nextSerial(run: ModelRun): number {
@@ -120,11 +127,12 @@ function answerCard(run: ModelRun, op: Extract<ModelOp, { readonly kind: "answer
   run.world.stdin.push({ type: "control_response", response: successFor(id, decision) });
 }
 
-function sendMessage(run: ModelRun): void {
+function sendMessage(run: ModelRun, priority: "later" | undefined): void {
   const uuid = `user-${nextSerial(run)}`;
   run.messages.push(uuid);
-  run.world.trace.push({ kind: "user", uuid });
-  run.world.stdin.push({ type: "user", uuid, message: { role: "user", content: messageText(uuid) } });
+  run.world.trace.push({ kind: "user", uuid, priority });
+  const message = { role: "user", content: messageText(uuid) };
+  run.world.stdin.push({ type: "user", uuid, message, ...(priority !== undefined && { priority }) });
 }
 
 /**
@@ -194,7 +202,7 @@ function applyDesktop(run: ModelRun, op: ModelOp): void {
     return;
   }
   if (op.kind === "user") {
-    sendMessage(run);
+    sendMessage(run, op.priority);
   } else if (op.kind === "cancel_message") {
     askAboutMessage(run, op.pick, { subtype: "cancel_async_message" });
   } else if (op.kind === "send_now") {
@@ -261,20 +269,23 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
   } else if (launch !== undefined && op.kind === "update") {
     const params = updateOf(run, launch.index, op.update);
     launch.agent.emit({ jsonrpc: "2.0", method: "session/update", params });
+  } else if (launch !== undefined && op.kind === "withdraw") {
+    withdrawQuestion(run.world.trace, launch, op.pick);
   } else if (launch !== undefined && op.kind === "ask") {
     let id = FIRST_AGENT_ID + nextSerial(run);
     if (op.isIdReused && run.lastAgentId !== undefined) {
       id = run.lastAgentId;
     }
     run.lastAgentId = id;
-    run.world.trace.push({ kind: "ask", launch: launch.index, id, method: op.method });
-    launch.agent.emit({ jsonrpc: "2.0", id, method: op.method, params: requestParams(op.method, id) });
+    const params = requestParams(op.method, id);
+    writeQuestion(run.world.trace, launch, { id, method: op.method, params, isUnread: op.isUnread });
   }
 }
 
 const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
   "update",
   "ask",
+  "withdraw",
   "finish",
   "deliver",
   "exit",

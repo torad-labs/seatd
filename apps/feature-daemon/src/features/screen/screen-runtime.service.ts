@@ -3,7 +3,7 @@ import type { GridSize } from "#kernel/grid-size.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ScreenHash, WaitFailure, WaitOptions } from "./screen.types.ts";
+import type { ScreenCapture, ScreenHash, WaitFailure, WaitOptions } from "./screen.types.ts";
 import type { ScreenEngine, ScreenEngineFactory } from "./screen-engine-factory.port.ts";
 import type { ScreenEvents } from "./screen-events.port.ts";
 import type { SeatReplies } from "./seat-replies.port.ts";
@@ -130,6 +130,7 @@ export function createScreenRuntime(ports: ScreenRuntimePorts): ScreenRuntime {
   return {
     ...ports,
     screens: new Map(),
+    frozen: new Map(),
     dirty: new Set(),
     revisionDirty: new Set(),
     isFlushScheduled: false,
@@ -175,8 +176,9 @@ export function armSyncDeadline(runtime: ScreenRuntime, entry: ScreenEntry): voi
   });
 }
 
-/** Closes and disposes a seat's screen: its watchers dropped, its timers cleared, its waiters failed. */
+/** Closes and disposes a seat's screen: its watchers dropped, its timers cleared, its waiters failed, and the text `freezeScreen` kept of it gone. */
 export function closeScreen(runtime: ScreenRuntime, seat: SeatName): void {
+  runtime.frozen.delete(seat);
   const entry = runtime.screens.get(seat);
   if (entry === undefined) {
     return;
@@ -280,6 +282,8 @@ export interface ScreenRuntime {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly screens: Map<SeatName, ScreenEntry>;
+  /** What a seat's process printed, kept past its exit in place of its screen (`freezeScreen`), until it is closed. */
+  readonly frozen: Map<SeatName, ScreenCapture>;
   /** Seats whose text hash may have moved this turn. */
   readonly dirty: Set<SeatName>;
   /** Seats written this turn, whatever the hash did. */

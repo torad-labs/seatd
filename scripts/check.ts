@@ -6,6 +6,7 @@
 // See CONTRIBUTING.md.
 
 import { TEMP_FOLDER, withVariable } from "./environment.ts";
+import { staticStepsAtOnceOn } from "./host-sizing.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
 import { testCommand, testReportVerdict } from "./test-command.ts";
@@ -62,11 +63,11 @@ const ARGUMENT_BYTE_LIMIT = 1_048_576;
 const ARGUMENT_POINTER_BYTES = 8;
 /** The NUL that ends each argument and each variable. */
 const NUL_BYTES = 1;
-/**
- * How many steps run at once between the install and the tests: the native build and the static checks, two at a
- * time. The check machine holds 4 GiB, and tsc, knip and the native compile each take much of it.
- */
-const STATIC_STEPS_AT_ONCE = 2;
+
+/** What this machine answers. */
+function staticStepsAtOnce(): number {
+  return staticStepsAtOnceOn(navigator.hardwareConcurrency);
+}
 const MS_PER_SECOND = 1000;
 const BYTES_PER_MIB = 1_048_576;
 /** The environment every step runs in. */
@@ -135,8 +136,10 @@ const install: Step = {
   command: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"],
 };
 
-// Between the install and the tests, the native build and the static checks run two at a time, the build first. The
-// integration tests and parity load the screen engine's native library, so the build is done before they run.
+// Between the install and the tests, the native build and the static checks run as many at a time as the machine
+// holds, the build first. The integration tests and parity load the screen engine's native library, so the build is
+// done before they run, and so is every worker's: a stale library has each of them start cargo at once, which blocks
+// on cargo's own lock and says nothing while it waits (test-full.ts builds it for the same reason).
 const independent: StepPlan[] = [];
 if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
   independent.push({ name: "build-native", command: ["bun", "scripts/build-native.ts"] });
@@ -148,6 +151,7 @@ independent.push(
     command: toolCommand("depcruise", "--config", ".dependency-cruiser.mjs", "apps", "packages", "scripts"),
   },
   { name: "knip", command: toolCommand("knip") },
+  { name: "ci shards", command: ["bun", "scripts/ci-shards-check.ts"] },
   { name: "ast-grep", command: toolCommand("ast-grep", "scan", "apps", "packages", "scripts") },
   // One program types every workspace and scripts/, since they share tsconfig.base.json's settings. The packages
   // alone add isolatedDeclarations, which reports what the shared program cannot, so they are a second program.
@@ -265,7 +269,7 @@ async function runPlans(plans: readonly StepPlan[], width: number): Promise<(str
 const failed: string[] = [];
 for (const [plans, width] of [
   [[install], 1],
-  [independent, STATIC_STEPS_AT_ONCE],
+  [independent, staticStepsAtOnce()],
   [testsThenParity, 1],
 ] as const) {
   failed.push(...(await runPlans(plans, width)).filter((name) => name !== undefined));
