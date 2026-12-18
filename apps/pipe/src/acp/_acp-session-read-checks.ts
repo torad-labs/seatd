@@ -62,25 +62,33 @@ interface ReadWalk {
   readonly found: Violation[];
 }
 
-/** Whether `agy` took a prompt carrying `message`: one it did not turn away at the door. */
+/** The messages prompt number `prompt` carried. */
+function carriedBy(walk: ReadWalk, prompt: number): readonly string[] {
+  return [walk.messageOf.get(prompt) ?? "", ...(walk.joinedOf.get(prompt) ?? [])];
+}
+
+/** Whether `agy` took a prompt carrying `message`, first or joined: one it did not turn away at the door. */
 function isTaken(walk: ReadWalk, message: string, prompts: readonly number[]): boolean {
   return prompts.some(
-    (prompt) => walk.messageOf.get(prompt) === message && walk.endings.get(prompt) !== "refused",
+    (prompt) => carriedBy(walk, prompt).includes(message) && walk.endings.get(prompt) !== "refused",
   );
 }
 
 /**
  * `agy` finished the newest prompt of the turn: every prompt it took is read, those an `agy` before it on the
- * conversation kept unread among them.
+ * conversation kept unread among them, and with each every message it carried, those joined to it included: the
+ * prompt's text holds them, however an earlier prompt carrying one ended.
  */
 function onDone(walk: ReadWalk, prompt: number): void {
   const taken = walk.open?.prompts.filter((given) => walk.endings.get(given) !== "refused") ?? [];
   if (taken.at(-1) !== prompt) {
     return;
   }
-  for (const [given, message] of walk.messageOf) {
+  for (const given of walk.messageOf.keys()) {
     if (walk.endings.get(given) !== "refused" && !walk.lost.has(given)) {
-      walk.read.add(message);
+      for (const message of carriedBy(walk, given)) {
+        walk.read.add(message);
+      }
     }
   }
 }
@@ -106,19 +114,20 @@ function onEcho(walk: ReadWalk, message: string): void {
 }
 
 /**
- * The turn's result: each message steered into it `agy` took is shown, unless `agy` stopped or lost it unread (the
- * turn's last prompt or the message's own ending so, or its `agy` exited), or still holds it unread past a later
- * prompt it failed; such a message is shown at its read in a later turn.
+ * The turn's result: each message steered into it `agy` took, or joined to a prompt it took, is shown, unless `agy`
+ * stopped or lost it unread (the turn's last prompt or the message's own ending so, or its `agy` exited), or still
+ * holds it unread past a later prompt it failed; such a message is shown at its read in a later turn.
  */
 function onResult(walk: ReadWalk, turn: OpenTurn): void {
   const taken = turn.prompts.filter((prompt) => walk.endings.get(prompt) !== "refused");
   const isCut = (prompt: number | undefined): boolean => UNREAD_ENDINGS.has(walk.endings.get(prompt ?? -1));
   const isTurnCut = isCut(taken.at(-1));
+  // Every message a taken prompt carried, those joined to it included: each is shown at `agy`'s read of it.
   const steered = new Set(
-    taken.map((prompt) => walk.messageOf.get(prompt) ?? "").filter((m) => m !== turn.opener),
+    taken.flatMap((prompt) => carriedBy(walk, prompt)).filter((m) => m !== turn.opener && m !== ""),
   );
   const isUnshown = (message: string): boolean => {
-    const own = taken.findLast((prompt) => walk.messageOf.get(prompt) === message) ?? -1;
+    const own = taken.findLast((prompt) => carriedBy(walk, prompt).includes(message)) ?? -1;
     const isLost = walk.exited.has(walk.launchOf.get(own) ?? -1);
     const isLetGo = isTurnCut || isCut(own) || isLost || isHeldPastFailure(walk, turn, own);
     const isLeftUnread = isLetGo && !walk.read.has(message);
@@ -160,11 +169,6 @@ function onFrame(walk: ReadWalk, line: JsonRecord): void {
     onResult(walk, walk.open);
     walk.open = undefined;
   }
-}
-
-/** The messages prompt number `prompt` carried. */
-function carriedBy(walk: ReadWalk, prompt: number): readonly string[] {
-  return [walk.messageOf.get(prompt) ?? "", ...(walk.joinedOf.get(prompt) ?? [])];
 }
 
 /**

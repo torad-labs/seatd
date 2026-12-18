@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
 import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
+import { JOINED_REGRESSIONS } from "./_acp-session-joined-regressions.ts";
 import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
 import { CLOSE_REGRESSIONS } from "./_acp-session-model-close-regressions.ts";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
@@ -168,6 +169,7 @@ test.each(
     ...CHANGE_REGRESSIONS,
     ...QUESTION_REGRESSIONS,
     ...READ_REGRESSIONS,
+    ...JOINED_REGRESSIONS,
     ...CLOSE_REGRESSIONS,
   ].map((regression) => [regression.name, regression] as const),
 )("%s: the sequence that showed it holds every invariant", async (_name, regression) => {
