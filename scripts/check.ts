@@ -5,8 +5,6 @@
 // shebang runs on Bun, and a tool node_modules lacks fails rather than being fetched unpinned.
 // See CONTRIBUTING.md.
 
-import { freemem } from "node:os";
-
 import { TEMP_FOLDER, withVariable } from "./environment.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
@@ -65,22 +63,25 @@ const ARGUMENT_POINTER_BYTES = 8;
 /** The NUL that ends each argument and each variable. */
 const NUL_BYTES = 1;
 /**
- * The steps to run at once on a small machine: the figure this was for every machine, written for a check host with
- * 4 GiB, where tsc, knip and the native compile each take much of it.
+ * The steps to run at once on a machine with few cores: the figure this was for every machine, written for a check
+ * host with 4 GiB, where tsc, knip and the native compile each take much of it.
  */
 const LEAST_STATIC_STEPS = 2;
 /** The most to run at once: there are seven static steps, and the two tsc programs are the only heavy pair. */
 const MOST_STATIC_STEPS = 6;
-/** What the heaviest of these steps holds at peak, in MiB: tsc over the whole workspace, measured at 2.7 GiB. */
-const STATIC_STEP_MEMORY_MIB = 3072;
+/** The CPUs one of these steps is given: tsc over the whole workspace holds 2.7 GiB and keeps a core busy. */
+const CPUS_PER_STATIC_STEP = 2;
 
 /**
- * How many steps run at once between the install and the tests: as many as this machine's free memory holds, since
- * they are bound by memory rather than by CPU. The machine's load is not read, for the reason test-command.ts gives.
+ * How many steps run at once between the install and the tests: one per couple of this machine's CPUs. The steps are
+ * heavy in memory as well -- tsc over the workspace peaks at 2.7 GiB -- and the CPUs stand for that, since a machine
+ * with cores to spare has the memory to match, and reading memory would mean `node:os`, which dependency-cruiser
+ * keeps to the native build's load average. The machine's load is not read either, for the reason
+ * scripts/test-command.ts gives.
  */
 function staticStepsAtOnce(): number {
-  const byMemory = Math.floor(freemem() / BYTES_PER_MIB / STATIC_STEP_MEMORY_MIB);
-  return Math.max(LEAST_STATIC_STEPS, Math.min(MOST_STATIC_STEPS, byMemory));
+  const byCpus = Math.floor(navigator.hardwareConcurrency / CPUS_PER_STATIC_STEP);
+  return Math.max(LEAST_STATIC_STEPS, Math.min(MOST_STATIC_STEPS, byCpus));
 }
 const MS_PER_SECOND = 1000;
 const BYTES_PER_MIB = 1_048_576;

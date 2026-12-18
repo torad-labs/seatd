@@ -4,8 +4,6 @@
 // Files run on worker processes that each keep one module registry (`--no-isolate`), the slowest first by the
 // durations in scripts/test-timings.json. How many workers is the machine's answer, not a constant: see workerCount.
 
-import { freemem } from "node:os";
-
 import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 import {
   describeFailed,
@@ -20,8 +18,8 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 /** How many of the slowest test files a run names, with what each took. */
 const SLOWEST_FILES = 12;
 /**
- * The workers to run on a small machine, or one whose free memory allows no more. This was the figure for every
- * machine, written for a check host with 4 GiB.
+ * The workers to run on a machine with few cores. This was the figure for every machine, written for a check host
+ * with 4 GiB.
  */
 const LEAST_WORKERS = 4;
 /**
@@ -32,34 +30,28 @@ const LEAST_WORKERS = 4;
  * as fast and no less sound, and the rest waits on the journeys standing up under load.
  */
 const MOST_WORKERS = 8;
-/**
- * What one worker and the children of its tests hold at peak, in MiB, with room to spare. The whole suite was
- * measured at about 1 GiB resident across every worker, so on any machine with a few gigabytes free the CPUs decide.
- */
-const WORKER_MEMORY_MIB = 1536;
-const BYTES_PER_MIB = 1_048_576;
 /** The CPUs left for everything else on the machine: other agents, the editor, the daemon under test. */
 const SPARE_CPUS = 4;
 
 /**
- * How many workers the suite runs on: the asked-for count when one is set, else what this machine holds — its CPUs
- * less a few, bounded by its free memory and by the point where another worker buys nothing.
+ * How many workers the suite runs on: the asked-for count when one is set, else this machine's CPUs less a few,
+ * between `LEAST_WORKERS` and `MOST_WORKERS`.
  *
- * The machine's load is deliberately not read. A first version fell back to `LEAST_WORKERS` on a host whose load
- * reached three quarters of its CPUs, and on the shared build boxes, which sit near that all day, it turned "the
- * machine is busy" into "your check takes twice as long" and gave back the whole gain. The workers mostly wait on
- * child processes rather than saturating a core, `SPARE_CPUS` already leaves room, and a run that must stand aside
- * says so with the variable.
+ * Only the CPUs are read. Memory does not bind -- the whole suite was measured at about 1 GiB resident across every
+ * worker -- and `node:os` is kept to the native build's load average by dependency-cruiser, which is the right rule:
+ * a reading this did not need is not a reason to widen it. Nor is the machine's load read. A first version fell back
+ * to `LEAST_WORKERS` above three quarters of the CPUs, and the shared build boxes sit there all day, so it turned
+ * "the machine is busy" into "your check takes twice as long" and gave back the whole gain. The workers mostly wait
+ * on child processes rather than saturating a core, `SPARE_CPUS` already leaves room, and a run that must stand
+ * aside says so with the variable.
  */
 function workerCount(): number {
   const asked = Number(Bun.env[SEATD_VARIABLE.testWorkers.current]);
   if (Number.isInteger(asked) && asked > 0) {
     return asked;
   }
-  const cpus = navigator.hardwareConcurrency;
-  const byMemory = Math.floor(freemem() / BYTES_PER_MIB / WORKER_MEMORY_MIB);
-  const byCpus = cpus - SPARE_CPUS;
-  return Math.max(LEAST_WORKERS, Math.min(MOST_WORKERS, byCpus, byMemory));
+  const byCpus = navigator.hardwareConcurrency - SPARE_CPUS;
+  return Math.max(LEAST_WORKERS, Math.min(MOST_WORKERS, byCpus));
 }
 /**
  * How many concurrent test cases each worker runs: bunfig.toml runs every integration file's cases concurrently, and
