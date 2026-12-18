@@ -297,6 +297,25 @@ gh run view <run id> --log | bun run test-timings
 Refresh them when one shard takes much longer than the others; a stale hint
 unbalances the shards but leaves no test out.
 
+Those `file-times-ms` lines are the only part of a job's log that says where a
+shard's time went, so read them and not the log around them. Under `--parallel`
+the workers interleave their output, and a file's `##[group]` header is printed
+more than once — three times in seventeen seconds in one macOS shard — so a
+`(pass) … [N ms]` line cannot be attributed to the file whose header came
+before it. Attributing them anyway gives a file 883 s of test time inside a 14 s
+file, which is how you know it is wrong rather than merely surprising. A per-phase
+question — build against browser start against page load — is answered by
+instrumenting a run on a machine, never by parsing this log.
+
+A hint is a claim that a file costs about the same each run, so refreshing them
+only helps where that holds. Between two consecutive green runs the thirteen
+`apps/web/e2e` journeys went 231 s to 374 s on macOS, a mean of 1.96x per file
+and 4.36x at worst, while the `apps/pipe/src/acp` suites over five seconds held
+at 1.26x and fell 595 s to 540 s on the same runner in the same run. No cut
+balances a file set that costs twice as much one run as the next: for those
+files the number to fix is the variance, and the one to watch after a fix is the
+variance too, not the total.
+
 Each platform is cut on its own, because the same files take about 1.9x as long
 on a hosted macOS runner: ubuntu in five shards, macOS in six, each chosen so
 the platform's slowest test leg lands near its own static job, which is the
