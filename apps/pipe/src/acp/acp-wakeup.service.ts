@@ -2,9 +2,11 @@ import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { bodyOfRead, cutBodyOfRead } from "./acp-prompt-reads.policy.ts";
+import { isOwnReadStep } from "./acp-read-table.service.ts";
 import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { noteOwnRead } from "./acp-steer-read.service.ts";
 import {
   backgroundedCallOf,
   observeStepCalls,
@@ -143,9 +145,13 @@ function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: Wa
     return;
   }
   state.hasReadTranscript = true;
-  state.session.steer.isReadWatched = true;
-  state.session.steer.isAgyWatched = true;
   const readPrompt = observeStepRead(state, step);
+  // Only a read of one of this `agy`'s own prompts says its reads can be seen: a step new by its index may be one the
+  // `agy` before it wrote as it went.
+  const isOwn = step.kind === "user_input" && isOwnReadStep(state.session.steer, step);
+  if (readPrompt !== undefined || isOwn) {
+    noteOwnRead(state.session.steer);
+  }
   if (step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "retry_note") {
     readNoteStep(state, reports, step);
     return;

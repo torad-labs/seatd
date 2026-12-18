@@ -1,5 +1,6 @@
 import {
   answeredIdOf,
+  isOwnRead,
   type PromptEnding,
   resultOf,
   type TraceEvent,
@@ -55,6 +56,8 @@ interface TurnStops {
    */
   readonly unwatched: Set<string>;
   readonly watched: Set<number>;
+  /** The `agy` each prompt was given to: only a read of its own prompt shows its reads can be seen. */
+  readonly launchOf: Map<number, number>;
   /** Messages `agy` took in a prompt it did not refuse. */
   readonly taken: Set<string>;
   /** Steered messages `agy` refused in a turn a Stop ended, each owed a stopped answer of its own. */
@@ -83,6 +86,7 @@ function createTurnStops(stopped: Set<string>): TurnStops {
     read: new Set(),
     unwatched: new Set(),
     watched: new Set(),
+    launchOf: new Map(),
     taken: new Set(),
     owedSteers: new Set(),
     withdrawn: new Set(),
@@ -121,6 +125,7 @@ function onPrompt(
     turns.lastPrompt.set(message, event.prompt);
   }
   turns.messageOf.set(event.prompt, carried);
+  turns.launchOf.set(event.prompt, event.launch);
 }
 
 /**
@@ -259,23 +264,35 @@ function noteWithdrawn(turns: TurnStops, event: TraceEvent): void {
   }
 }
 
+/** A prompt `agy` ended: each of its messages was taken unless `agy` refused it. */
+function onPromptEnd(turns: TurnStops, event: Extract<TraceEvent, { kind: "prompt_end" }>): void {
+  turns.endings.set(event.prompt, event.ending);
+  for (const message of turns.messageOf.get(event.prompt) ?? []) {
+    if (event.ending !== "refused") {
+      turns.taken.add(message);
+    }
+  }
+}
+
+/** A read of a prompt: its messages are read, and a read of the launch's own prompt shows its reads can be seen. */
+function onRead(turns: TurnStops, event: Extract<TraceEvent, { kind: "read" }>): void {
+  if (isOwnRead(event, turns.launchOf, (prompt) => turns.messageOf.get(prompt) ?? [])) {
+    turns.watched.add(event.launch);
+  }
+  for (const message of turns.messageOf.get(event.prompt) ?? []) {
+    turns.read.add(message);
+  }
+}
+
 function noteTurnStop(turns: TurnStops, event: TraceEvent, opener: string | undefined): void {
   noteSendNow(turns, event, opener);
   noteWithdrawn(turns, event);
   if (event.kind === "prompt") {
     onPrompt(turns, event, opener);
   } else if (event.kind === "prompt_end") {
-    turns.endings.set(event.prompt, event.ending);
-    for (const message of turns.messageOf.get(event.prompt) ?? []) {
-      if (event.ending !== "refused") {
-        turns.taken.add(message);
-      }
-    }
+    onPromptEnd(turns, event);
   } else if (event.kind === "read") {
-    turns.watched.add(event.launch);
-    for (const message of turns.messageOf.get(event.prompt) ?? []) {
-      turns.read.add(message);
-    }
+    onRead(turns, event);
   } else if (opener !== undefined && event.kind === "control" && event.request.subtype === "interrupt") {
     turns.ended.set(opener, new Set(turns.members.get(opener)));
   } else if (opener !== undefined) {

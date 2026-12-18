@@ -1,4 +1,11 @@
-import { echoedOf, type PromptEnding, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import {
+  echoedOf,
+  isOwnRead,
+  type PromptEnding,
+  resultOf,
+  type Trace,
+  type TraceEvent,
+} from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import type { JsonRecord } from "./acp.types.ts";
 
@@ -165,7 +172,10 @@ function carriedBy(walk: ReadWalk, prompt: number): readonly string[] {
  * was given again, which it reads with it; any other it was not given, so does not act on.
  */
 function onRead(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "read" }>): void {
-  walk.watched.add(event.launch);
+  // Only a read of one of its own prompts shows that this `agy`'s reads can be seen (`isAgyWatched`).
+  if (isOwnRead(event, walk.launchOf, (prompt) => carriedBy(walk, prompt))) {
+    walk.watched.add(event.launch);
+  }
   let read = carriedBy(walk, event.prompt);
   if (walk.launchOf.get(event.prompt) !== event.launch) {
     const given = [...walk.launchOf]

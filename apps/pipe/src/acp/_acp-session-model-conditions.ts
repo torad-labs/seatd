@@ -1,4 +1,4 @@
-import { answeredIdOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import { answeredIdOf, isOwnRead, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -10,6 +10,12 @@ interface PromptGiven {
   readonly launch: number;
   readonly prompt: number;
   readonly message: string | undefined;
+  readonly joined?: readonly string[] | undefined;
+}
+
+/** The messages a prompt gave: its own, then those joined after it (`takeHeldBehind`). */
+function carriedBy(prompt: PromptGiven): readonly (string | undefined)[] {
+  return [prompt.message, ...(prompt.joined ?? [])];
 }
 
 /** What a run's trace says of `agy`'s prompts: each given, how each ended, which were read, and which `agy`s exited. */
@@ -42,7 +48,9 @@ function promptFactsOf(trace: Trace): PromptFacts {
 
 /** Whether `agy` on `launch` read a prompt carrying `message`, given to it or kept from the `agy` before it. */
 function isReadOn(facts: PromptFacts, launch: number, message: string | undefined): boolean {
-  return facts.prompts.some((given) => given.message === message && facts.read.get(given.prompt) === launch);
+  return facts.prompts.some(
+    (given) => carriedBy(given).includes(message) && facts.read.get(given.prompt) === launch,
+  );
 }
 
 /**
@@ -70,22 +78,29 @@ function isGivenUnwatched(trace: Trace, prompt: number): boolean {
   let isAnyRead = false;
   const watched = new Set<number>();
   const given = new Set<string | undefined>();
+  const launchOf = new Map<number, number>();
+  const textOf = new Map<number, readonly (string | undefined)[]>();
   for (const event of trace) {
     if (event.kind === "read") {
       isAnyRead = true;
-      watched.add(event.launch);
+      if (isOwnRead(event, launchOf, (other) => textOf.get(other) ?? [])) {
+        watched.add(event.launch);
+      }
     } else if (event.kind === "prompt" && event.prompt === prompt) {
       return !(isAnyRead && (watched.has(event.launch) || given.has(event.message)));
     } else if (event.kind === "prompt") {
       given.add(event.message);
+      launchOf.set(event.prompt, event.launch);
+      textOf.set(event.prompt, carriedBy(event));
     }
   }
   return false;
 }
 
 /**
- * Message `uuid` was steered into a turn on an `agy` that read it, or before any read of its own could be seen, and
- * exited holding its prompt, and only the turn's opening message went to the next `agy` (#87).
+ * Message `uuid` was steered into a turn, or given after the turn's own message in one prompt, on an `agy` that read
+ * it, or before any read of its own could be seen, and exited holding its prompt, and only the turn's opening message
+ * went to the next `agy` (#87).
  */
 function isReadSteerLostToRelaunch(trace: Trace, uuid: string | undefined): boolean {
   const facts = promptFactsOf(trace);
@@ -93,25 +108,22 @@ function isReadSteerLostToRelaunch(trace: Trace, uuid: string | undefined): bool
     facts.prompts.some(
       (opener) =>
         opener.launch === steered.launch &&
-        opener.prompt < steered.prompt &&
+        opener.prompt <= steered.prompt &&
+        opener.message !== uuid &&
         facts.prompts.some((resent) => resent.message === opener.message && resent.launch > steered.launch),
     );
   return facts.prompts.some(
     (steered) =>
-      steered.message === uuid &&
+      carriedBy(steered).includes(uuid) &&
       facts.exited.has(steered.launch) &&
       facts.endings.get(steered.prompt) === "ended" &&
       (isReadOn(facts, steered.launch, uuid) || isGivenUnwatched(trace, steered.prompt)) &&
-      !facts.prompts.some((later) => later.message === uuid && later.prompt > steered.prompt) &&
+      !facts.prompts.some((later) => carriedBy(later).includes(uuid) && later.prompt > steered.prompt) &&
       isOpenerResent(steered),
   );
 }
 
 type PromptEvent = Extract<TraceEvent, { readonly kind: "prompt" }>;
-
-function carriedBy(prompt: PromptEvent): readonly (string | undefined)[] {
-  return [prompt.message, ...(prompt.joined ?? [])];
-}
 
 /**
  * Message `uuid` was given again after another in one prompt, to an `agy` whose transcript then showed a read cut short
@@ -136,6 +148,73 @@ function isCreditedWithLostCopy(trace: Trace, uuid: string | undefined): boolean
       uuid !== undefined &&
       (given.joined ?? []).includes(uuid) &&
       trace.some((event) => isCopyRead(given, event)),
+  );
+}
+
+/**
+ * `agy` answered `cancelled` the prompt that gave message `uuid`, unread, with no `session/cancel` the translator sent
+ * that launch while the prompt ran (no Stop, no withdrawal, no Send now), and then finished a later prompt on the same
+ * launch, as when a question it withdrew had held that later one back.
+ */
+function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
+  const facts = promptFactsOf(trace);
+  const isCancelledByTranslator = (own: PromptGiven): boolean => {
+    const given = trace.findIndex((event) => event.kind === "prompt" && event.prompt === own.prompt);
+    const ended = trace.findIndex((event) => event.kind === "prompt_end" && event.prompt === own.prompt);
+    return trace.slice(given, ended).some((event) => event.kind === "cancel" && event.launch === own.launch);
+  };
+  return facts.prompts.some(
+    (own) =>
+      own.message === uuid &&
+      facts.endings.get(own.prompt) === "cancelled" &&
+      !facts.read.has(own.prompt) &&
+      !isCancelledByTranslator(own) &&
+      facts.prompts.some(
+        (later) =>
+          later.launch === own.launch &&
+          later.prompt > own.prompt &&
+          facts.endings.get(later.prompt) === "done",
+      ),
+  );
+}
+
+/**
+ * Message `uuid` was given to the same `agy` twice, and that `agy` let go of the later prompt unread by its end, with
+ * no read of a prompt of its own seen from the earlier prompt's end to the later one's: the translator gives a message
+ * to one `agy` again only on new evidence (`givenBack`).
+ */
+function isGivenBackSpent(trace: Trace, uuid: string | undefined): boolean {
+  const facts = promptFactsOf(trace);
+  const launchOf = new Map(facts.prompts.map((given) => [given.prompt, given.launch]));
+  const textOf = new Map(facts.prompts.map((given) => [given.prompt, carriedBy(given)]));
+  const endAt = (prompt: number): number => {
+    const at = trace.findIndex((event) => event.kind === "prompt_end" && event.prompt === prompt);
+    if (at === -1) {
+      return trace.length;
+    }
+    return at;
+  };
+  const isReadInTime = (prompt: number): boolean =>
+    trace.slice(0, endAt(prompt)).some((event) => event.kind === "read" && event.prompt === prompt);
+  const isOwnReadIn = (launch: number, from: number, to: number): boolean =>
+    trace
+      .slice(from, to)
+      .some(
+        (event) =>
+          event.kind === "read" &&
+          event.launch === launch &&
+          isOwnRead(event, launchOf, (prompt) => textOf.get(prompt) ?? []),
+      );
+  const mine = facts.prompts.filter((given) => carriedBy(given).includes(uuid));
+  return mine.some(
+    (later) =>
+      !isReadInTime(later.prompt) &&
+      mine.some(
+        (earlier) =>
+          earlier.launch === later.launch &&
+          earlier.prompt < later.prompt &&
+          !isOwnReadIn(later.launch, endAt(earlier.prompt), endAt(later.prompt)),
+      ),
   );
 }
 
@@ -187,6 +266,8 @@ function isSentNowAhead(trace: Trace, uuid: string | undefined): boolean {
 export {
   isCancelledAsSuccess,
   isCreditedWithLostCopy,
+  isGivenBackSpent,
+  isLetGoByOwnCancel,
   isOpenerResentAfterRead,
   isReadSteerLostToRelaunch,
   isSentNowAhead,

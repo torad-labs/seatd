@@ -105,6 +105,8 @@ interface TurnSteerState {
    * one, not a finish, and says nothing of the reads.
    */
   isFinishedByAgy: boolean;
+  /** The messages `agy` was waiting to read when it finished: a prompt given after its finish is not read by it. */
+  readAtFinish: ReadonlySet<string>;
   /**
    * The messages whose last prompt `agy` refused. A prompt it answered otherwise it keeps in its queue until it reads
    * it, through a Stop and an exit too, so a message given again is a second copy unless its last one was refused
@@ -137,16 +139,10 @@ interface TurnSteerState {
   /** The `agy` whose prompts `reads` holds, by its connection, and the conversation it runs (`startReadsOf`). */
   readsOf: { readonly connection: AcpConnection; readonly conversation: string } | undefined;
   /**
-   * True once a step of the watched conversation's transcript has been read: only then can `agy`'s reads be seen, so
-   * only then is a message shown at its read and given again when `agy` lets go of it unread. Until then a message is
-   * shown when it is given, and a Stop ends the turn with nothing given again.
-   */
-  isReadWatched: boolean;
-  /**
-   * True once a step of this `agy`'s own transcript has been read. A message first given to an `agy` that has shown no
-   * step yet is shown as it is given and not given again, as with no read to be seen: a relaunched `agy`'s transcript
-   * may not be where the one before it wrote. One given again after an `agy` before it let go of it is still shown at
-   * its read (`isReadWatched`).
+   * True once this `agy`'s transcript has shown a read of one of its own prompts: until then a message steered to it
+   * for the first time is shown as it is given and not given again. A new `agy` starts it false, whatever the one
+   * before it showed: its transcript may not be where the one before it wrote, and a step the one before it wrote late
+   * is not its own.
    */
   isAgyWatched: boolean;
   /**
@@ -157,6 +153,18 @@ interface TurnSteerState {
   lostCopies: SentPrompt[];
   /** How many messages have been steered into `agy`, which numbers each one. */
   steerCount: number;
+  /** How many reads of its own prompts this conversation's `agy`s have shown: the evidence a give again waits on. */
+  ownReads: number;
+  /**
+   * The texts of the prompts given to this `agy`, read or not (`noteOwnPrompt`): a transcript read of one is a read of
+   * its own (`isOwnReadStep`), and a new `agy` starts with none.
+   */
+  ownBodies: string[];
+  /**
+   * Each message given again when a turn ended with no read of it seen, with the `agy` it was then with and `ownReads`
+   * at that time: it is given again to that same `agy` only once a read of its has been seen since.
+   */
+  readonly givenBack: Map<string, { readonly connection: AcpConnection; readonly reads: number }>;
   /** Resolved once `agy` has given the turn's reply and only its background work holds `session/prompt` open. */
   replied: PromiseWithResolvers<void> | undefined;
   /** The prompt `agy` still holds open after a turn ended at its reply; `agy` streams its own work under it. */

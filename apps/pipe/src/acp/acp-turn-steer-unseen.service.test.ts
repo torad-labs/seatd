@@ -11,9 +11,9 @@ import {
 } from "./_acp-steer-read-scene.ts";
 
 /*
- * A message first given to `agy` is held for its read, and given again when `agy` lets go of it unread, only once a
- * step of this `agy`'s own transcript was read: one given to a relaunched `agy` whose transcript shows nothing is
- * handled as on main, whatever the one before it showed. And a read that could be of a copy a lost `agy` kept or of the prompt given again carrying
+ * A read seen decides; with none, a Stop, an exit or a failure gives a message again, to the same `agy` only once
+ * without a read of its seen since. A message steered for the first time to an `agy` whose transcript has shown no
+ * read of its own prompts is shown as it is given and not given again, as on main. And a read that could be of a copy a lost `agy` kept or of the prompt given again carrying
  * it is the read of every message either carried: a message taken as read too soon is shown early, and is not given
  * again should this `agy` too exit before it reads the prompt it holds, while one left unread would be given to `agy`
  * once more and run twice.
@@ -27,6 +27,8 @@ const LONG =
   );
 const CUT_AT = 40;
 const FINISH_ROUNDS = 4;
+/** The first `agy`, the one relaunched after it exits, and one more should that one exit too. */
+const THREE_AGYS = 3;
 
 function agyAt(scene: ReadScene, at: number): SeenAgy {
   const seen = scene.agys[at];
@@ -109,6 +111,94 @@ test("a relaunched agy whose transcript shows nothing is given a steered message
   expect(perStop).toEqual([1, 1, 1]);
   expect(shownAfterStops).toContain("result u-3 cancelled");
   expect(echoCount(scene, "u-4")).toBe(1);
+});
+
+test("a step the agy before wrote late, seen after the relaunch, is not the new agy's: a steered message is still given to it once through three Stops", async () => {
+  const scene = await startReadScene(2, { uuid: "u-1", text: "Count tilings" });
+  agyAt(scene, 0).finish(1, END_TURN);
+  await scene.quiet();
+  agyAt(scene, 0).exit();
+  await scene.quiet();
+  await send(scene, "u-3", "Count again");
+  scene.step({
+    kind: "tool_result",
+    status: "DONE",
+    content: "ok",
+    backgroundTaskId: undefined,
+    backgroundDescription: undefined,
+  });
+  await scene.quiet();
+  await send(scene, "u-4", ASIDE);
+  act(scene, 1, "c-10");
+  await scene.quiet();
+  const perStop = await stops(scene, ["s-1", "s-2", "s-3"], ASIDE);
+  await finishAll(scene);
+
+  expect(perStop).toEqual([1, 1, 1]);
+  expect(echoCount(scene, "u-4")).toBe(1);
+});
+
+test("a relaunched agy that read its first prompt and then shows no more is given a steered message again at the first Stop only, however many Stops follow", async () => {
+  const scene = await startReadScene(THREE_AGYS, { uuid: "u-1", text: "Count tilings" });
+  agyAt(scene, 0).finish(1, END_TURN);
+  await scene.quiet();
+  agyAt(scene, 0).exit();
+  await scene.quiet();
+  await send(scene, "u-3", "Count again");
+  scene.read(1, 1);
+  await scene.quiet();
+  await send(scene, "u-2", ASIDE);
+  act(scene, 1, "c-14");
+  await scene.quiet();
+  const perStop = await stops(scene, ["s-1", "s-2", "s-3"], ASIDE);
+  agyAt(scene, 1).exit();
+  await scene.quiet();
+  const afterExit = givenCount(scene, ASIDE);
+  await finishAll(scene);
+
+  expect(perStop).toEqual([2, 2, 2]);
+  expect(afterExit).toBe(2);
+  // Never read, it is never shown as taken in: the stopped turn's result answers it.
+  expect(echoCount(scene, "u-2")).toBe(0);
+});
+
+/**
+ * A watched `agy` exits holding a steered message unread; the relaunched one, whose transcript shows nothing, is given
+ * it again and acts. The exit says `agy` did not act on it, and so does each Stop: it is given again at the first, and
+ * to the same `agy` no more without a read of its seen since.
+ */
+async function heldThroughRelaunch(scene: ReadScene): Promise<number> {
+  await send(scene, "u-2", ASIDE);
+  agyAt(scene, 0).exit();
+  await scene.quiet();
+  const afterExit = givenCount(scene, ASIDE);
+  act(scene, 1, "c-12");
+  await scene.quiet();
+  return afterExit;
+}
+
+test("a message a watched agy exited holding, given again to a relaunched agy whose transcript shows nothing, is given once more at the first of three Stops only, and the turn has its result", async () => {
+  const scene = await startReadScene(THREE_AGYS, { uuid: "u-1", text: "Count tilings" });
+  const afterExit = await heldThroughRelaunch(scene);
+  const perStop = await stops(scene, ["s-1", "s-2", "s-3"], ASIDE);
+  const shownAfterStops = shownOf(scene);
+  await finishAll(scene);
+
+  expect(perStop).toEqual([afterExit + 1, afterExit + 1, afterExit + 1]);
+  expect(shownAfterStops.some((line) => line.startsWith("result "))).toBe(true);
+  expect(echoCount(scene, "u-2")).toBe(0);
+});
+
+test("a message a watched agy exited holding, given again to a relaunched agy whose transcript shows nothing, is given once to a third agy when that one exits too", async () => {
+  const scene = await startReadScene(THREE_AGYS, { uuid: "u-1", text: "Count tilings" });
+  const afterExit = await heldThroughRelaunch(scene);
+  agyAt(scene, 1).exit();
+  await scene.quiet();
+  const afterSecondExit = givenCount(scene, ASIDE);
+  await finishAll(scene);
+
+  expect(afterSecondExit).toBe(afterExit + 1);
+  expect(echoCount(scene, "u-2")).toBe(1);
 });
 
 /**

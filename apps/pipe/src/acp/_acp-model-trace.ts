@@ -233,6 +233,30 @@ function cancelledCardOf(line: JsonRecord): string | undefined {
   return stringField(line, "request_id");
 }
 
+/**
+ * Whether `agy` on `read.launch` had been given a prompt whose text is the read's (`carriedOf`, the messages each prompt
+ * carried): the same messages for a whole read, the same first one for a read cut short. The translator tells a read
+ * of an `agy`'s own only by the text of a prompt it gave that `agy` (`isAgyWatched`), so the read of a copy a lost `agy`
+ * kept is one too when this one was given that text again.
+ */
+function isOwnRead(
+  read: { readonly launch: number; readonly prompt: number; readonly isCut: boolean },
+  launchOf: ReadonlyMap<number, number>,
+  carriedOf: (prompt: number) => readonly (string | undefined)[],
+): boolean {
+  const text = carriedOf(read.prompt);
+  const isSameText = (given: readonly (string | undefined)[]): boolean => {
+    if (read.isCut) {
+      return given[0] === text[0];
+    }
+    return given.length === text.length && given.every((message, at) => message === text[at]);
+  };
+  return (
+    text[0] !== undefined &&
+    [...launchOf].some(([prompt, launch]) => launch === read.launch && isSameText(carriedOf(prompt)))
+  );
+}
+
 export type { PromptEnding, Trace, TraceEvent };
 export {
   answeredIdOf,
@@ -244,6 +268,7 @@ export {
   frameKeyOf,
   framesOf,
   isAgentWorkFrame,
+  isOwnRead,
   messageText,
   promptMessagesOf,
   resultOf,

@@ -34,7 +34,7 @@ import {
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
-import { joinUnreadSteers, showAtRead, takeHeldBehind } from "./acp-steer-read.service.ts";
+import { isReadWatchable, joinUnreadSteers, showAtRead, takeHeldBehind } from "./acp-steer-read.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
@@ -108,7 +108,7 @@ async function dispatchTurnPrompt(
     return { answered: sent.answer, inboxAnswered: undefined, joined: [] };
   }
   // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`), when reads can be seen.
-  if (pending === undefined && (entry.isHeldByAgy !== true || !state.steer.isReadWatched)) {
+  if (pending === undefined && (entry.isHeldByAgy !== true || !isReadWatchable(state))) {
     await presentUserEntry(state, live, entry);
   } else if (pending !== undefined) {
     pending.onTaken = (): void => recordInboxOutcome(live, entry.uuid, "inbox_entered");

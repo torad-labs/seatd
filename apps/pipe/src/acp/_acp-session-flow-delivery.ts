@@ -1,4 +1,4 @@
-import type { PromptEnding, TraceEvent } from "./_acp-model-trace.ts";
+import { isOwnRead, type PromptEnding, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import type { Turn } from "./_acp-session-outcome-checks.ts";
 import type { StopLedger } from "./_acp-session-stop-checks.ts";
@@ -216,7 +216,14 @@ function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kin
  * of the copy that one kept.
  */
 function onRead(state: FlowState, event: Extract<TraceEvent, { readonly kind: "read" }>): void {
-  state.watched.add(event.launch);
+  const carriedOf = (prompt: number): readonly string[] =>
+    state.turnOfPrompt
+      .get(prompt)
+      ?.prompts.filter((given) => given.prompt === prompt)
+      .map((given) => given.message) ?? [];
+  if (isOwnRead(event, state.launchOf, carriedOf)) {
+    state.watched.add(event.launch);
+  }
   state.readPrompts.add(event.prompt);
   const turn = state.turnOfPrompt.get(event.prompt);
   for (const { message } of turn?.prompts.filter((given) => given.prompt === event.prompt) ?? []) {

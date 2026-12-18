@@ -7,7 +7,7 @@ import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { bridgeGuidanceBlockOf, promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
 import { withPromptCopy } from "./acp-prompt-reads.policy.ts";
-import { startReadsOf } from "./acp-read-table.service.ts";
+import { noteOwnPrompt, startReadsOf } from "./acp-read-table.service.ts";
 import { noteFirstPrompt } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { expandedContentOf, hasExpandableSkillInvocation } from "./acp-skill-invocation.policy.ts";
@@ -190,6 +190,7 @@ function sendUserPrompt(
   // (agy 1.5.32). Only one it refused, saying it never took it, is not in its queue. A new `agy` holds none of them.
   const others = joined.map((held) => held.uuid);
   startReadsOf(state, live);
+  noteOwnPrompt(state.steer, prompt);
   if (state.steer.turnedAway.delete(entry.uuid)) {
     notePromptSent(state, entry.uuid, prompt, others);
   } else {

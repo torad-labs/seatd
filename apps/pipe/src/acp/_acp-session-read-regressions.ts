@@ -233,6 +233,22 @@ const HELD_SEQUENCES: readonly Regression[] = [
       { kind: "exit", isPromptFirst: false },
     ],
   },
+  {
+    name:
+      "a steered message whose prompt agy cancelled on its own, with no Stop, while a question it then withdrew held " +
+      "the next one back, is given once, as on main, though agy's finish of that later prompt is no read of it " +
+      "(seed 1544131808, shrunk)",
+    flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: "low" },
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "user" },
+      { kind: "withdraw", pick: 0 },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
 ];
 
 const READ_REGRESSIONS = bothWays(READ_SEQUENCES);

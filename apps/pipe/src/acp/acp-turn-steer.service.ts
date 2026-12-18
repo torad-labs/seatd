@@ -10,6 +10,7 @@ import { takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads, isAwaitingRead, withUnnamedRead } from "./acp-prompt-reads.policy.ts";
 import { type AcpSessionState, releaseReadyHead } from "./acp-session-mcp.service.ts";
 import {
+  isReadWatchable,
   noteJoinedRead,
   noteSteerRead,
   showUnlessReadWatched,
@@ -42,6 +43,7 @@ function createTurnSteerState(): TurnSteerState {
     unshown: [],
     readSteers: new Set(),
     isFinishedByAgy: false,
+    readAtFinish: new Set(),
     turnedAway: new Set(),
     inboxPrompts: new Map(),
     activePrompt: undefined,
@@ -49,10 +51,12 @@ function createTurnSteerState(): TurnSteerState {
     parked: [],
     reads: createPromptReads(),
     readsOf: undefined,
-    isReadWatched: false,
     isAgyWatched: false,
     lostCopies: [],
     steerCount: 0,
+    ownReads: 0,
+    ownBodies: [],
+    givenBack: new Map(),
     replied: undefined,
     heldPrompt: undefined,
     cancellingPrompt: undefined,
@@ -95,11 +99,12 @@ function submitSteer(
     ...state.steer.unreadPrompts.filter((uuid) => uuid !== entry.uuid),
     entry.uuid,
   ];
-  // Shown once `agy` reads it (`acp-steer-read.service.ts`), which is not before the step it is in ends; with no
-  // read to be seen, as it is given. So is one first given to an `agy` that has shown no step of its own yet.
+  // Shown once `agy` reads it (`acp-steer-read.service.ts`), which is not before the step it is in ends. One steered
+  // for the first time to an `agy` that has shown no read of its own yet is shown as it is given; one given again is
+  // held for its read, unless no read can be seen at all.
   let isWatched = state.steer.isAgyWatched;
   if (entry.steerOrder !== undefined || entry.isHeldByAgy === true) {
-    isWatched = state.steer.isReadWatched;
+    isWatched = isReadWatchable(state);
   }
   state.steer.unshown.push(accepted);
   showUnlessReadWatched(state, [accepted], isWatched);
@@ -259,6 +264,7 @@ function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, 
   endSteerableTurn(state);
   state.steer.activePrompt = { uuid, answer, previous: undefined };
   state.steer.isFinishedByAgy = false;
+  state.steer.readAtFinish = new Set();
   watchFinish(state, state.steer.activePrompt);
   // What this `agy` holds unread from the turn before, kept at a Stop or past a failure (`settleSteersAtTurnEnd`), it
   // reads first, and the turn waits on it too. A new `agy` holds nothing it was not given (`startReadsOf`).

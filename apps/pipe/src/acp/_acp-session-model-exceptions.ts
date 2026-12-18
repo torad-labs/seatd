@@ -2,6 +2,7 @@ import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { closeAndSettle, settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
+import { GIVEN_BACK_EXCEPTIONS } from "./_acp-session-given-back-exceptions.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { applyOp, startModelRun } from "./_acp-session-model.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
@@ -32,10 +33,11 @@ const EXCEPTIONS: readonly Exception[] = [
     subject: "a steered message agy lost, in a turn that ended as a success",
     verdict: "defect",
     why:
-      "The same revive, when agy had read a message steered into the turn before it ended, or was given it before " +
-      "any read of that agy's own could be seen: the translator gives the turn's opening message " +
-      "to the next agy (reviveAndResendPrompt) and the turn ends with a success, while the steered message, " +
-      "which may not have been acted on, is neither given again nor reported. #87.",
+      "The same revive, when agy had read a message steered into the turn, or given after the turn's own message in " +
+      "one prompt, before it ended, or was given it before any read of that agy's own could be seen: the translator " +
+      "gives the turn's opening message to the next agy (reviveAndResendPrompt) and the turn ends with a success, " +
+      "while the steered message, which may not have been acted on, is neither given again nor reported. #87. A " +
+      "read seen means the message is done on that agy, and where none can be seen the pipe gives no more than main.",
     cite: REVIVE_CITE,
     holdsFor: isReadSteerLostToRelaunch,
     minimal: [
@@ -179,6 +181,7 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "send_now", pick: 0 },
     ],
   },
+  ...GIVEN_BACK_EXCEPTIONS,
   ...CONFIG_EXCEPTIONS,
 ];
 
