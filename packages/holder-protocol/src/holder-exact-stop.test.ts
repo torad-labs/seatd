@@ -3,12 +3,7 @@ import type { Result } from "@seatd/protocol/protocol-result";
 import { handFrame } from "./_holder-fixtures.ts";
 import { encodeControllerMessage, encodeHolderMessage, encodeStopAnswered } from "./holder-encoders.ts";
 import { createHolderFrameDecoder, type RawFrame } from "./holder-frames.ts";
-import {
-  EXACT_STOP_CAPABILITY,
-  HOLDER_CAPABILITIES,
-  HOLDER_FRAME_KIND,
-  TERMINAL_WAIT_CAPABILITY,
-} from "./holder-protocol.ts";
+import { HOLDER_CAPABILITIES, HOLDER_FRAME_KIND } from "./holder-protocol.ts";
 import { readControllerFrame, readHolderFrame } from "./holder-readers.ts";
 
 const STOP_EXACT_KIND = 24;
@@ -92,10 +87,10 @@ describe("a stop answer", () => {
   });
 });
 
-describe("the capability", () => {
-  test("is one a controller offers in its hello, and is not the wait capability", () => {
-    expect(HOLDER_CAPABILITIES).toContain(EXACT_STOP_CAPABILITY);
-    expect(HOLDER_CAPABILITIES).toContain(TERMINAL_WAIT_CAPABILITY);
-    expect(EXACT_STOP_CAPABILITY).not.toBe(TERMINAL_WAIT_CAPABILITY);
+describe("the capabilities a controller offers in its hello", () => {
+  test("are spelled as a holder already running knows them, which includes exact stop and the wait", () => {
+    // A holder keeps running across a daemon's upgrade, and negotiates by these exact words: a renamed one is a
+    // capability the older side never hears of.
+    expect([...HOLDER_CAPABILITIES]).toEqual(["terminal-wait-v1", "exact-stop-v1", "output-gap-v1"]);
   });
 });

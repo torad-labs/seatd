@@ -14,6 +14,7 @@ import {
   startSeat,
 } from "./_cli.ts";
 import {
+  absolute,
   appendTo,
   BUILDER_SESSION,
   createFleetWorld,
@@ -84,15 +85,18 @@ describe("a message queued by command", () => {
   );
 
   test(
-    "words on the line are the text, after a bare -- they may look like options, and a repeat key is the same message",
+    "words on the line are the text, after a bare -- they may look like options, a repeat key is the same message and another key is another",
     async () => {
       const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(DELIVERY_SCRIPT) });
       await startSeat(daemon, workDir);
 
       const first = jsonOf(await seatd(daemon, OPTION_LIKE_MESSAGE));
       const repeat = jsonOf(await seatd(daemon, OPTION_LIKE_MESSAGE));
+      const otherKey = OPTION_LIKE_MESSAGE.map((word) => word.replace("k1", "k2"));
+      const other = jsonOf(await seatd(daemon, otherKey));
 
       expect(repeat.result?.messageId).toBe(first.result?.messageId);
+      expect(other.result?.messageId).not.toBe(first.result?.messageId);
       const row = jsonOf(await seatd(daemon, ["--json", "deliveryStatus", String(first.result?.messageId)]));
       expect(row.result).toMatchObject({ text: "host: --force now", idempotencyKey: "k1" });
     },
@@ -102,7 +106,7 @@ describe("a message queued by command", () => {
 
 describe("a message that is refused before it is queued", () => {
   test(
-    "an empty message is a bad invocation and nothing is queued",
+    "an empty message on standard input is a bad invocation, exit 2, that says the message is empty and prints no queued message",
     async () => {
       const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(DELIVERY_SCRIPT) });
       await startSeat(daemon, workDir);
@@ -111,6 +115,7 @@ describe("a message that is refused before it is queued", () => {
 
       expect(run.exitCode).toBe(EXIT_BAD_INVOCATION);
       expect(run.stderr).toContain("the message is empty");
+      expect(run.stdout).toBe("");
     },
     FAST_TEST_TIMEOUT_MS,
   );
@@ -264,11 +269,13 @@ describe("--wait on a message no transcript shows", () => {
 
 describe("--wait and deliveryStatus on a message that fails or is unknown", () => {
   test(
-    "--wait ends 5 when the explicit profiles policy refuses a message to a login shell",
+    "--wait ends 5 when the explicit profiles policy refuses a message to a login shell, which is never woken",
     async () => {
       const { daemon, workDir } = await bootWithWorkDir(world, { scriptFor: scriptOf(DELIVERY_SCRIPT) });
       unwrap(await daemon.host.declare({ seat: "shell-a", provider: "/bin/bash", workDir }));
-      unwrap(await daemon.host.start({ seat: "shell-a" }));
+      const started = unwrap(await daemon.host.start({ seat: "shell-a" }));
+      expect(started.isWakeSent).toBe(false);
+      expect(lastSpecOf(daemon.recording, "shell-a").executable).toBe(absolute("/bin/bash"));
 
       const run = await seatdDriven(daemon, ["--json", "sendMessage", "shell-a", "--wait", "ls"]);
 
