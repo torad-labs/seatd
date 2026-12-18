@@ -1,4 +1,5 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { prepareTurnDelivery } from "./acp-delivery.service.ts";
 import { closeOpenCardsForHuman, waitsForCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -279,6 +280,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
     enqueued,
   };
   state.queuedActions.push(entry);
+  tellCommandLifecycle(state, { entry, lifecycle: "queued" });
   observeQueuedPeerDrop(state, { entry, live: queuedLive });
   steerQueuedUser(state, { isFreshOnly: true });
   state.kickActions();
