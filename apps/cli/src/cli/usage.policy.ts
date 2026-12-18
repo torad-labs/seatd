@@ -197,6 +197,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "undeclare",
       "start",
       "stop",
+      "signal",
       "resume",
       "restart",
       "bypassOnFirstLaunch",
@@ -239,7 +240,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
     ],
   ],
   ["Messaging", ["inbox", "resolve", "sendMessage", "deliveryStatus", "waitFor", "signalChannel"]],
-  ["Keyboard", ["sendKey", "sendKeys", "type", "interrupt", "submitDraft", "signal"]],
+  ["Keyboard", ["sendKey", "sendKeys", "type", "interrupt", "submitDraft"]],
   ["Groups and workspaces", ["groupSet", "groupStatus", "workspace"]],
   ["Setup", ["whoami", "doctor", "version", "upgrade", "legacy"]],
 ];
@@ -280,16 +281,6 @@ export const GENERAL_OPTIONS: readonly (readonly [option: string, summary: strin
 export const HELP_NOTES: readonly string[] = [
   `The daemon is found at <root>/seatd.sock. The token is $${SEATD_VARIABLE.seatToken.current} when set, else <root>/host.token. The old names ${SEATD_VARIABLE.root.former.join(" and ")} and ${SEATD_VARIABLE.seatToken.former.join(" and ")} still work. Tokens are never printed.`,
   "With --remote, roots, tokens and the launch environment come from the remote host. SSH handles authentication and host keys. Example: seatd --remote user@host attach build --read-only",
-];
-export const EXIT_CODE_MEANINGS: readonly (readonly [code: string, meaning: string])[] = [
-  ["0", "ok"],
-  ["2", "bad invocation"],
-  ["3", "unknown seat or message"],
-  ["4", "refused, daemon unreachable, or a recover where any seat failed"],
-  [
-    "5",
-    "the outcome waited for did not come: a message failed, was unverifiable or did not settle (send-message --wait, inbox send), a seat did not reach the states before --timeout (wait), or a draft was not submitted or not found (submit-draft)",
-  ],
 ];
 /** The one line a bad invocation gets: the command's synopsis, and where to read more. */
 export function shortUsageOf(command: CommandName | undefined): string {

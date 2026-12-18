@@ -2,6 +2,7 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { CLI_VERSION } from "./cli-version.ts";
 import { aliasesOf, canonicalNameOf } from "./command-alias.policy.ts";
 import { COMMAND_SPECS, type CommandName, isCommandName } from "./command-spec.policy.ts";
+import { EXIT_CODE_MEANINGS } from "./exit-code-meanings.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
 import { groupOf, SHORT_SUMMARIES, SIBLING_BINARIES, stdoutKindOf } from "./help-content.policy.ts";
 import { examplesOf } from "./help-examples.policy.ts";
@@ -9,7 +10,7 @@ import { type HelpFamilyName, helpFamilyOf } from "./help-family.policy.ts";
 import { helpFlagsOf, helpOperandsOf } from "./help-flags.policy.ts";
 import { requestExampleOf } from "./help-requests.policy.ts";
 import { splitSynopsis } from "./help-view.policy.ts";
-import { EXIT_CODE_MEANINGS, GENERAL_OPTIONS, usageLineOf } from "./usage.policy.ts";
+import { GENERAL_OPTIONS, usageLineOf } from "./usage.policy.ts";
 
 /*
  * `seatd help --json`: the machine-readable index of the same help a person reads, generated from

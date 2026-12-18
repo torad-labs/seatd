@@ -1194,8 +1194,9 @@ seatd signal SEAT SIGNAL
 - **`interrupt`** writes one Ctrl-C byte (the program's own cancel key); it does not send a process signal directly.
 - **`signal`** sends one signal, by name, to the seat's leader process: `TERM`, `INT`, `HUP`, `USR1`, `USR2` or
   `KILL`, with or without `SIG`, in any case. It does what `kill -TERM <pid>` does, without reading the pid first:
-  seatd signals the process it recorded as the seat's leader, by its start time as well as its number, so a number
-  another program has taken since is never signalled. It reaches the leader only, not its children or its process
+  immediately before signalling, seatd checks that the process is still the one it started for the seat, by its
+  start time as well as its number. If it has ended, or its number has gone to another program, nothing is sent. A
+  gap of microseconds remains between that check and the signal, as in `stop`. It reaches the leader only, not its children or its process
   group (`stop` ends the whole seat, and sends `HUP` to every process of a scoped seat before it kills what is
   left). A numbered signal, and `STOP`, `TSTP`, `CONT` (they freeze a seat in a state seatd does not track), `QUIT`
   (it writes a core file) and `WINCH` (`resize` sends it with the size) are refused. Exit 0 means the signal was

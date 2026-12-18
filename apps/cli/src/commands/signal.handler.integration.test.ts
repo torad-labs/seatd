@@ -125,6 +125,8 @@ describe("signal", () => {
     const old = await run(["signal", "builder-a", "TERM"], { reply: answer("sent"), capabilities: [] });
     expect(old.code).toBe(EXIT_CODE.refused);
     expect(old.received).toEqual([]);
+    expect(old.err.join("\n")).toContain("the running daemon is older than this command");
+    expect(old.err.join("\n")).toContain("restart it so it runs the installed build");
   });
 });
 
