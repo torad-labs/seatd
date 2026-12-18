@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { CANONICAL, createHarness, type Harness, SYNC_DEADLINE_MS, seatNamed } from "./_screen-harness.ts";
+import {
+  CANONICAL,
+  createHarness,
+  encoder,
+  type Harness,
+  SYNC_DEADLINE_MS,
+  seatNamed,
+} from "./_screen-harness.ts";
 
 const seat = seatNamed("builder-a");
 let harness: Harness;
@@ -62,13 +69,14 @@ function revisionWatcherTests(): void {
     expect(revisions).toEqual([1]);
   });
 
-  test("watching a seat with no screen watches nothing", () => {
+  test("watching a seat with no screen watches nothing, not even once that seat gets a screen", () => {
     const missing = seatNamed("builder-b");
     let calls = 0;
     const unwatch = harness.screens.watchRevision(missing, () => {
       calls += 1;
     });
-    harness.feed("a");
+    harness.screens.open(missing, CANONICAL);
+    harness.screens.feed(missing, encoder.encode("a"));
     harness.clock.runDeferred();
     expect(calls).toBe(0);
     unwatch();
