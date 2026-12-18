@@ -46,3 +46,35 @@ test("a result while a message joined to a prompt agy took is unshown is a messa
     "a result while a steered message was not shown (user-2)",
   ]);
 });
+
+/**
+ * A steered message given to a fresh `agy` whose reads cannot be seen yet, so shown as it was given, lost with that
+ * `agy`, and given again to the next once that one's reads can be seen.
+ */
+const LOST_UNSEEN: Trace = [
+  { kind: "user", uuid: "user-1" },
+  echo("user-1"),
+  { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+  { kind: "user", uuid: "user-2" },
+  { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
+  echo("user-2"),
+  { kind: "exited", launch: 0 },
+  { kind: "prompt_end", prompt: 1, ending: "ended" },
+  { kind: "prompt_end", prompt: 2, ending: "ended" },
+  { kind: "prompt", launch: 1, prompt: 3, message: "user-1" },
+  { kind: "read", launch: 1, prompt: 3, isCut: false },
+];
+
+test("a message first shown unseen, given again as its own prompt to an agy whose reads show, waits to be read", () => {
+  const again: Trace = [{ kind: "prompt", launch: 1, prompt: 4, message: "user-2" }, echo("user-2")];
+  expect(brokenOf([...LOST_UNSEEN, ...again])).toEqual(["an echo before agy read the message (user-2)"]);
+});
+
+test("a message first shown unseen, given again joined to an agy whose reads show, waits to be read", () => {
+  const again: Trace = [
+    { kind: "user", uuid: "user-3" },
+    { kind: "prompt", launch: 1, prompt: 4, message: "user-3", joined: ["user-2"] },
+    echo("user-2"),
+  ];
+  expect(brokenOf([...LOST_UNSEEN, ...again])).toEqual(["an echo before agy read the message (user-2)"]);
+});

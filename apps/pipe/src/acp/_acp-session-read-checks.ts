@@ -51,8 +51,8 @@ interface ReadWalk {
   /** Messages `agy` has read. */
   readonly read: Set<string>;
   /**
-   * The `agy`s whose transcript has shown a read, and the messages first given to one once it had: only those can be
-   * shown at their read. With no read of that `agy`'s seen, the translator shows a message as it is given
+   * The `agy`s whose transcript has shown a read, and the messages given to one once it had: only those can be shown
+   * at their read. With no read of that `agy`'s seen, the translator shows a message as it is given
    * (`isReadWatched`, `isAgyWatched`).
    */
   readonly watched: Set<number>;
@@ -146,8 +146,12 @@ function onPrompt(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "p
   if (event.message === undefined) {
     return;
   }
-  if (walk.watched.has(event.launch) && ![...walk.messageOf.values()].includes(event.message)) {
-    walk.heldForRead.add(event.message);
+  // Every message given to an `agy` whose reads can be seen waits for its read, first or joined, whenever it was
+  // first given: one first given unseen was shown then, and an echo of it again before this `agy` reads it is early.
+  if (walk.watched.has(event.launch)) {
+    for (const message of [event.message, ...(event.joined ?? [])]) {
+      walk.heldForRead.add(message);
+    }
   }
   walk.messageOf.set(event.prompt, event.message);
   walk.joinedOf.set(event.prompt, event.joined ?? []);
