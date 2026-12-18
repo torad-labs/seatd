@@ -1,5 +1,4 @@
 import type { SessionInspection } from "@seatd/protocol/verb-session-identity";
-import { typedInvocation } from "../cli/command-alias.policy.ts";
 import { type Field, headingLine, tableLines } from "../style/blocks.policy.ts";
 import { glyphsOf } from "../style/glyphs.policy.ts";
 import type { Look } from "../style/look.policy.ts";
@@ -64,10 +63,7 @@ export function sessionBlock(input: {
   if (result.selection !== null) {
     lines.push([
       TABLE_INDENT,
-      toned(
-        "dim",
-        `${glyphsOf(look).arrow} ${typedInvocation("sessionBind")} ${result.seat} <session> ${result.selection}`,
-      ),
+      toned("dim", `${glyphsOf(look).arrow} seatd sessionBind ${result.seat} <session> ${result.selection}`),
     ]);
   }
   return lines;

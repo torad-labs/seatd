@@ -8,7 +8,6 @@ import type { Looks } from "../style/look.policy.ts";
 import { plainText, toned } from "../style/paint.policy.ts";
 import type { Block, Line } from "../style/rich-line.types.ts";
 import type { Output } from "./cli-environment.types.ts";
-import { typedInvocation } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-line.policy.ts";
 import { type CliFailure, EXIT_CODE, failureOf } from "./exit-codes.policy.ts";
 
@@ -88,7 +87,7 @@ export function printErr(output: Output, line: Printable): void {
  * the refusal's code and the exit code the command ends with, and what to do next when the failure says.
  */
 export function refusalBlock(context: ReportContext, failure: CliFailure): Block {
-  let invocation = typedInvocation(context.command);
+  let invocation = `seatd ${context.command}`;
   if (context.subject !== undefined) {
     invocation = `${invocation} ${context.subject}`;
   }

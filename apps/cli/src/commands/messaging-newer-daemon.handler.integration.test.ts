@@ -134,6 +134,6 @@ describe("a refusal whose code this build does not know", () => {
 
     expect(run.code).toBe(REFUSED_EXIT);
     expect(run.out).toEqual([]);
-    expect(run.err).toEqual(["✗ seatd delivery-status: unknown: slow down", "  unknown · exit 4"]);
+    expect(run.err).toEqual(["✗ seatd deliveryStatus: unknown: slow down", "  unknown · exit 4"]);
   });
 });

@@ -31,11 +31,6 @@ function canonicalNameOf(legacy: string): string {
   return CANONICAL_NAMES.get(legacy) ?? legacy;
 }
 
-/** The command as a person types it after `seatd`, for every line that tells them what to run or what was refused. */
-function typedInvocation(legacy: string): string {
-  return `seatd ${canonicalNameOf(legacy)}`;
-}
-
 function aliasesOf(legacy: string): readonly string[] {
   const internal = resolveCommandName(legacy);
   if (internal !== undefined && canonicalNameOf(internal) !== internal) {
@@ -48,4 +43,4 @@ function allCommandNames(): readonly string[] {
   return ALL_NAMES;
 }
 
-export { aliasesOf, allCommandNames, canonicalNameOf, resolveCommandName, typedInvocation };
+export { aliasesOf, allCommandNames, canonicalNameOf, resolveCommandName };

@@ -59,7 +59,7 @@ describe("sessionInspect", () => {
       "  #  session  path",
       "  1  s-a      /x/a.jsonl",
       "  2  s-b      /x/b.jsonl",
-      "  → seatd session-bind w <session> sel-1",
+      "  → seatd sessionBind w <session> sel-1",
     ]);
   });
 
