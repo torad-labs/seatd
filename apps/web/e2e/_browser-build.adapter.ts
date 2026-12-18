@@ -1,5 +1,5 @@
 import { afterAll } from "bun:test";
-import { forgetBrowserFolder, ownedBrowserFolder } from "./_browser-folders.adapter.ts";
+import { forgetBrowserFolder, ownedBrowserFolder, removeFolder } from "./_browser-folders.adapter.ts";
 
 const REPOSITORY = Bun.fileURLToPath(new URL("../../../", import.meta.url));
 const BUILD_SCRIPT = `${REPOSITORY}/scripts/build.ts`;
@@ -19,11 +19,11 @@ type RunCommand = (options: {
 }) => Promise<unknown>;
 
 /**
- * The programs every browser world of this test process runs, built once into a folder of the process's own, which
- * the preload removes after the whole invocation. A build compiles each program, about 90 MB, and bun first writes
- * each into its working folder, the tree, then copies it out: one build for each journey file was a dozen builds in
- * every whole check, 7 GB written to disk and the CPU to copy it (31-container-check.md). The worlds only run the
- * programs, each with a state, home and runtime folder of its own, so one build serves them all.
+ * The programs the browser worlds run, built into a folder of this test process's own, which the preload's `afterAll`
+ * removes. Under `bun test --parallel` that hook runs after each test file, with or without `--no-isolate`, so the
+ * programs are built for each journey file, removed after it, and built again for the next: the worlds of one file
+ * share one build. A build compiles each program, about 90 MB, and bun first writes each into its working folder,
+ * the tree, then copies it out (31-container-check.md).
  */
 const programs: { folder: string | undefined; built: Promise<string> | undefined } = {
   folder: undefined,
@@ -62,22 +62,25 @@ async function removeBuiltPrograms(): Promise<void> {
   if (folder === undefined) {
     return;
   }
-  const removal = Bun.spawn(["/bin/rm", "-rf", "--", folder], { stdout: "ignore", stderr: "pipe" });
-  const exitCode = await removal.exited;
+  let removalFailure: unknown;
+  try {
+    await removeFolder(folder);
+  } catch (error: unknown) {
+    removalFailure = error;
+  }
   forgetBrowserFolder(folder);
   programs.folder = undefined;
   programs.built = undefined;
-  if (exitCode !== 0) {
-    const stderr = (await new Response(removal.stderr).text()).trim();
-    const message = `Failed to remove built browser programs folder ${folder} (exit ${exitCode}): ${stderr}`;
-    if (buildFailure !== undefined) {
-      throw new AggregateError([buildFailure, new Error(message)], message);
-    }
-    throw new Error(message);
+  if (removalFailure === undefined) {
+    return;
   }
+  if (buildFailure !== undefined) {
+    throw new AggregateError([buildFailure, removalFailure], String(removalFailure));
+  }
+  throw removalFailure;
 }
 
-// Bun skips process exit handlers in tests. Only this shared build needs invocation-wide cleanup.
+// Bun skips process exit handlers in tests. Under --parallel this runs after each test file, not once per worker.
 afterAll(removeBuiltPrograms);
 
 export { builtPrograms };

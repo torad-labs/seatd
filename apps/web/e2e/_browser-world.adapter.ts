@@ -3,12 +3,14 @@ import { HOLDER_STOP_BUDGET_MS } from "../../terminal-holder/src/server/holder-s
 import { builtPrograms } from "./_browser-build.adapter.ts";
 import { forgetBrowserFolder, ownedBrowserFolder } from "./_browser-folders.adapter.ts";
 import { type Invitations, readInvitations } from "./_browser-invitations.adapter.ts";
+import { withinDeadline } from "./_browser-observed.adapter.ts";
 
 const BUILD_TIMEOUT_MS = 240_000;
 const COMMAND_TIMEOUT_MS = 20_000;
 const START_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 10_000;
 const SERVICE_EXIT_MARGIN_MS = 2000;
+const DRAIN_AFTER_KILL_TIMEOUT_MS = 10_000;
 const POLL_MS = 50;
 const LOG_LIMIT = 32_768;
 const SEAT = "browser-acceptance";
@@ -97,11 +99,15 @@ function startChild(options: CommandOptions): Child {
     },
   };
 }
+async function endGroup(child: Child, program: string): Promise<void> {
+  signalGroup(child.process.pid, "SIGKILL");
+  const description = `the output of ${program} (pid ${child.process.pid}) to close after its process group was killed, so a process outside the group still holds it open`;
+  await withinDeadline(child.drained, { limitMs: DRAIN_AFTER_KILL_TIMEOUT_MS, description });
+}
 async function runCommand(options: CommandOptions): Promise<{ exitCode: number; text: string }> {
   const child = startChild({ ...options, timeout: options.timeout ?? COMMAND_TIMEOUT_MS });
   const exitCode = await child.exited;
-  signalGroup(child.process.pid, "SIGKILL");
-  await child.drained;
+  await endGroup(child, options.command.join(" "));
   return { exitCode, text: child.log.trim() };
 }
 async function requireCommand(options: CommandOptions): Promise<string> {
@@ -194,8 +200,7 @@ async function stopService({ child, name, stopTimeoutMs }: Service): Promise<voi
     timer = setTimeout(() => signalGroup(child.process.pid, "SIGKILL"), stopTimeoutMs);
   }
   const exitCode = await child.exited.finally(() => clearTimeout(timer));
-  signalGroup(child.process.pid, "SIGKILL");
-  await child.drained;
+  await endGroup(child, name);
   if (exitCode !== 0) {
     throw new Error(`Browser fixture service ${name} exited ${exitCode}: ${child.log.trim()}`);
   }
