@@ -92,11 +92,11 @@ export interface ProcessFacts {
   /** True only when the host proves it is blocked reading its controlling terminal. False proves nothing. */
   hasTerminalInputWait(fact: ProcessFact): boolean;
   /**
-   * Its open regular files: every descriptor held throughout the read by a thread the host could name. A thread that
+   * Its open regular files: every descriptor held throughout the read by a thread alive throughout it. A thread that
    * starts or ends meanwhile is no reason to refuse: where threads keep tables of their own (Linux), one that started
-   * is read too, until two listings of the threads agree (linux/open-files.ts names what a listing can still miss).
-   * More than `limit` descriptors to read, or a table that did not hold still while it was read, is `unreadable`,
-   * never a partial list.
+   * is read too, until a listing is shown to name every thread alive (linux/open-files.ts names the one exception).
+   * More than `limit` descriptors, a table that did not hold still while it was read, or tables this reader may not
+   * read, is `unreadable`, never a partial list.
    */
   openFiles(pid: number, limit: number): Read<OpenFiles>;
   /**

@@ -3,6 +3,7 @@ import { afterAll, expect, test } from "@seatd/host/_linux-tests";
 import { createContainmentMembershipMemory } from "@seatd/host/containment-membership.memory";
 import { markOwnTable } from "@seatd/host/linux/_own-proc";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { createProcessObserver } from "./process-observation.adapter.ts";
 import type { ProcessObserver, ProcessOwner, ProcessWriters } from "./process-observation.types.ts";
 
@@ -27,6 +28,8 @@ const SESSION = 4;
 /** fdinfo's flags for a descriptor open to read (O_RDONLY) and one open to write (O_WRONLY | O_APPEND). */
 const READ_FLAGS = "0100000";
 const WRITE_FLAGS = "02001";
+/** A limit that holds a two-descriptor table, read once, and no more. */
+const TWO_DESCRIPTORS = 2;
 /** More threads, each starting while the one before is read, than one read lists before it answers unknown. */
 const ENDLESS_THREADS = 12;
 /**
@@ -48,6 +51,8 @@ afterAll(async () => {
   for (const program of programs) {
     program.kill();
   }
+  // Each program's end is awaited, so nothing of theirs is still being given back while a later file counts its own.
+  await Promise.all(programs.map((program) => program.exited));
   // A table made to refuse its reader is given back to its owner, so it can be removed.
   await Bun.spawn(["chmod", "-R", "u+rwx", "--", ...folders]).exited;
   await Bun.spawn(["rm", "-rf", "--", ...folders]).exited;
@@ -61,6 +66,7 @@ interface Seat {
   readonly tasks: string;
   readonly session: string;
   readonly observer: ProcessObserver;
+  readonly facts: ProcessFacts;
 }
 
 /** A thread's folder at `folder`, its table holding `descriptor` open on `target`; its fdinfo is written apart. */
@@ -115,8 +121,9 @@ function writtenSeat(): Seat {
   markOwnTable(procRoot);
   const membership = createContainmentMembershipMemory();
   membership.place(SCOPE, [LEADER]);
-  const observer = createProcessObserver({ facts: createLinuxProcessFacts({ procRoot }), membership });
-  return { folder, tasks, session: `${folder}/session.jsonl`, observer };
+  const facts = createLinuxProcessFacts({ procRoot });
+  const observer = createProcessObserver({ facts, membership });
+  return { folder, tasks, session: `${folder}/session.jsonl`, observer, facts };
 }
 
 function writtenPaths(writers: ProcessWriters): readonly string[] | "unknown" {
@@ -171,7 +178,7 @@ test("a thread that has ended, whose table refuses its reader, holds nothing, an
   const seat = writtenSeat();
   sessionThread(seat, `${seat.tasks}/${FIRST_THREAD}`);
   // A first thread that exited while another runs stays listed as a zombie. Its table refusing is a guard for a case
-  // not seen on the kernel tested (open-files.ts, ENDED_STATES): this drives the branch, not the kernel's behaviour.
+  // not seen on the kernel tested (descriptor-table.ts, ENDED_STATES): this drives the branch, not the kernel's behaviour.
   const ended = `${seat.tasks}/${LATER_THREAD}`;
   mkdirSync(`${ended}/fd`, { recursive: true });
   writeFileSync(`${ended}/stat`, statLine(LATER_THREAD, "Z"));
@@ -196,4 +203,27 @@ test("a seat whose threads never stop starting while they are read is unknown, n
   }
   renameSync(`${seat.folder}/staged/${FIRST_THREAD}`, `${seat.tasks}/${FIRST_THREAD}`);
   expect(seat.observer.writers(owner, { isFresh: true })).toEqual({ kind: "unknown" });
+});
+
+test("a table read again because it grew is charged only for what it grew by", async () => {
+  const seat = writtenSeat();
+  const first = `${seat.tasks}/${FIRST_THREAD}`;
+  // Mid-read, the table gains the session file, and the log's fdinfo becomes a plain file for the read that follows.
+  await logThatChanges(seat, first, {
+    script: `ln -s "$2" "$1/fd/${SESSION}" && printf 'flags:\\t${WRITE_FLAGS}\\n' > "$1/fdinfo/${SESSION}" && rm "$1/fdinfo/${LOG}" && printf 'flags:\\t${READ_FLAGS}\\n' > "$1/fdinfo/${LOG}"`,
+    paths: [first, seat.session],
+  });
+  const read = seat.facts.openFiles(LEADER, TWO_DESCRIPTORS);
+  expect(read.kind === "known" && read.value.descriptors).toBe(TWO_DESCRIPTORS);
+});
+
+test("a process whose every table refuses its reader is answered at once, naming the refusal", () => {
+  const seat = writtenSeat();
+  sessionThread(seat, `${seat.tasks}/${FIRST_THREAD}`);
+  chmodSync(`${seat.tasks}/${FIRST_THREAD}/fd`, 0);
+  const read = seat.facts.openFiles(LEADER, TWO_DESCRIPTORS);
+  // The reason a read that gave up after every pass would give names the refusal too, so it is told apart by its words.
+  expect(read.kind).toBe("unreadable");
+  expect(JSON.stringify(read)).toContain("EACCES");
+  expect(JSON.stringify(read)).not.toContain("did not hold still");
 });
