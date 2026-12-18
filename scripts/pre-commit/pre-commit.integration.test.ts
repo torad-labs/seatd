@@ -5,6 +5,8 @@ import {
   AST_GREP,
   BIOME,
   eachArgumentTool,
+  INSTALLABLE_PACKAGES,
+  INSTALLING_RUNNER,
   LOGGING_TOOLS,
   loggingTool,
   RUNNER_STAND_IN,
@@ -257,20 +259,13 @@ describe("the pre-commit hook, when no bun is on PATH", () => {
 });
 
 describe("the pre-commit hook, when the checkout has no tools", () => {
-  test("never calls bun install, so a first commit in a new worktree installs no packages", async () => {
-    // A bun that logs every call and, called to install, leaves the tools behind as `bun install` would.
-    const installingBun = [
-      "#!/bin/sh",
-      `printf '%s\\n' "bun $*" >> "$TOOL_LOG"`,
-      '[ "$1" = install ] && mkdir -p node_modules/.bin && : > node_modules/.bin/biome && : > node_modules/.bin/ast-grep',
-      "exit 0",
-      "",
-    ].join("\n");
-    const hook = await runHook({ "bin/bun": installingBun });
+  test("installs no packages, by bun install or any other way, so a first commit in a new worktree adds no node_modules", async () => {
+    const hook = await runHook({ ...INSTALLABLE_PACKAGES, ...INSTALLING_RUNNER });
 
     expect(hook.exit).toBe(0);
     expect(hook.calls.filter((call) => call.startsWith("bun install"))).toEqual([]);
     expect(hook.calls).toEqual([]);
+    expect(hook.hasNodeModules).toBe(false);
   });
 
   test("lets the commit through with a line naming both tools as unchecked and bun install as the way to have them", async () => {
@@ -278,7 +273,7 @@ describe("the pre-commit hook, when the checkout has no tools", () => {
 
     expect(hook.exit).toBe(0);
     expect(hook.stderr).toContain(
-      "pre-commit: Biome or ast-grep is not installed in this checkout, so neither checked the staged files.",
+      "pre-commit: not installed in this checkout: Biome and ast-grep, so neither tool checked the staged files.",
     );
     expect(hook.stderr).toContain("pre-commit: run bun install to have them checked at commit time");
   });
@@ -287,7 +282,18 @@ describe("the pre-commit hook, when the checkout has no tools", () => {
     const hook = await runHook({}, { isBunOffPath: true });
 
     expect(hook.exit).toBe(0);
-    expect(hook.stderr).toContain("Biome or ast-grep is not installed in this checkout");
+    expect(hook.stderr).toContain("pre-commit: not installed in this checkout: Biome and ast-grep,");
     expect(hook.stderr).not.toContain("bun is not on PATH");
+  });
+
+  test("names the one tool missing when the other is installed, and runs neither", async () => {
+    const withoutAstGrep = Object.fromEntries(
+      Object.entries(LOGGING_TOOLS).filter(([path]) => path !== "node_modules/.bin/ast-grep"),
+    );
+    const hook = await runHook(withoutAstGrep);
+
+    expect(hook.exit).toBe(0);
+    expect(hook.calls).toEqual([]);
+    expect(hook.stderr).toContain("pre-commit: not installed in this checkout: ast-grep,");
   });
 });

@@ -34,8 +34,11 @@ fi
 
 # Without both tools nothing below has work to do: the refusals for a stale copy and for a missing bun guard only what
 # the tools would read and run.
-if [ ! -e node_modules/.bin/biome ] || [ ! -e node_modules/.bin/ast-grep ]; then
-  echo "pre-commit: Biome or ast-grep is not installed in this checkout, so neither checked the staged files." >&2
+missing=
+[ -e node_modules/.bin/biome ] || missing=Biome
+[ -e node_modules/.bin/ast-grep ] || missing="${missing:+$missing and }ast-grep"
+if [ -n "$missing" ]; then
+  echo "pre-commit: not installed in this checkout: $missing, so neither tool checked the staged files." >&2
   echo "pre-commit: run bun install to have them checked at commit time; bun run check checks them before a merge." >&2
   exit 0
 fi
