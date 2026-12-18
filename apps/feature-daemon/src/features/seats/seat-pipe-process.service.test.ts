@@ -5,7 +5,12 @@ import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { createPidControlMemory, type PidControlMemory } from "./pid-control.memory.ts";
 import type { SeatExit } from "./seat.types.ts";
-import { type PipeProcessDeps, type RunningPipe, startPipeProcess } from "./seat-pipe-process.service.ts";
+import {
+  PIPE_REPLACE_GRACE_MS,
+  type PipeProcessDeps,
+  type RunningPipe,
+  startPipeProcess,
+} from "./seat-pipe-process.service.ts";
 
 /*
  * A pipe seat's process holds only its leader's pid. It ends when its caller reports the exit or when its leader
@@ -14,11 +19,11 @@ import { type PipeProcessDeps, type RunningPipe, startPipeProcess } from "./seat
 
 const LEADER_PID = 4000;
 const POLL_MS = 1000;
-/** Longer than the grace an unfinished replacement waits before it watches the old leader again. */
-const PAST_REPLACE_GRACE_MS = 40_000;
-const MICROTASK_TURNS = 20;
-/** Polls enough for a process that was still watched to have found its leader gone. */
-const POLLS_AFTER_LET_GO = 5;
+/**
+ * Long enough for a process still being watched to have found its leader gone, even one that waited out the
+ * replacement grace first. Every case that expects a silence passes this long beside a case that expects the exit.
+ */
+const NOTICE_MS: number = PIPE_REPLACE_GRACE_MS + POLL_MS * 2;
 
 interface Running {
   readonly clock: ManualClock;
@@ -83,10 +88,11 @@ function running(): Running {
   };
 }
 
-async function settled(): Promise<void> {
-  for (let turn = 0; turn < MICROTASK_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
+/** One turn of the event loop, which lets every settled promise run what follows it, however deep the chain. */
+function settled(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
 }
 
 describe("a pipe seat's process", () => {
@@ -96,7 +102,7 @@ describe("a pipe seat's process", () => {
     await world.pass(POLL_MS * 2);
     expect(world.exit()).toBeUndefined();
     world.pids.end(LEADER_PID);
-    await world.pass(POLL_MS * 2);
+    await world.pass(NOTICE_MS);
 
     expect(world.exit()).toEqual({ code: undefined, signal: undefined });
   });
@@ -106,7 +112,7 @@ describe("a pipe seat's process", () => {
 
     world.pipe.process[Symbol.dispose]();
     world.pids.end(LEADER_PID);
-    await world.pass(POLL_MS * POLLS_AFTER_LET_GO);
+    await world.pass(NOTICE_MS);
 
     expect(world.disposals).toHaveLength(1);
     expect(world.exit()).toBeUndefined();
@@ -118,7 +124,7 @@ describe("a pipe seat's process", () => {
     world.pipe.beginReplace();
     world.pipe.process[Symbol.dispose]();
     world.pids.end(LEADER_PID);
-    await world.pass(PAST_REPLACE_GRACE_MS);
+    await world.pass(NOTICE_MS);
 
     expect(world.exit()).toBeUndefined();
   });
@@ -128,7 +134,7 @@ describe("a pipe seat's process", () => {
 
     world.pipe.beginReplace();
     world.pids.end(LEADER_PID);
-    await world.pass(PAST_REPLACE_GRACE_MS);
+    await world.pass(NOTICE_MS);
 
     expect(world.exit()).toEqual({ code: undefined, signal: undefined });
   });

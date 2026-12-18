@@ -1,11 +1,11 @@
 import { PASTE_END, PASTE_START, seat, settle } from "./_submit-world.ts";
+import { SETTLE_MS } from "./_turn-entry-fixtures.ts";
 import type { ClaudeWorld } from "./_turn-entry-world.ts";
 import type { TurnEntryOutcome } from "./turn-entry.service.ts";
 
 /* One entry into a Claude-like box through the entry service, with the hooks it ran counted: what the service tests read. */
 
 const CLAUDE_RULE = { maxChars: 800, maxNewlines: 2 };
-const SETTLE_MS = 150;
 const LINE_COUNT = 30;
 const LINE_WIDTH = 99;
 
@@ -77,4 +77,4 @@ async function enterIn(world: ClaudeWorld, go: Go): Promise<Entered> {
 }
 
 export type { Entered, Go };
-export { CLAUDE_RULE, enterIn, LONG_TEXT, pastedPieces, SETTLE_MS };
+export { CLAUDE_RULE, enterIn, LONG_TEXT, pastedPieces };

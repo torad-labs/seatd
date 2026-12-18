@@ -246,25 +246,14 @@ function capTests(makeWorld: () => ScopeWorld): void {
     }));
 }
 
-/** What an implementation can be held to: the cap cases need a scope that can end a program past its cap. */
-interface SeatScopesContractOptions {
-  readonly canHoldCaps: boolean;
-}
-
 /** Registers the contract's tests for one implementation; each test makes a fresh world with `makeWorld`. */
-function seatScopesContract(
-  name: string,
-  makeWorld: () => ScopeWorld,
-  options: SeatScopesContractOptions = { canHoldCaps: true },
-): void {
+function seatScopesContract(name: string, makeWorld: () => ScopeWorld): void {
   describe(`SeatScopes: ${name}`, () => {
     prepareTests(makeWorld);
     stopTests(makeWorld);
     survivorTests(makeWorld);
     strayTests(makeWorld);
-    if (options.canHoldCaps) {
-      capTests(makeWorld);
-    }
+    capTests(makeWorld);
   });
 }
 

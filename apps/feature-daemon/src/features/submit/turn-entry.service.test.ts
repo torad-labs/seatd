@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ENTER, hashOf, PASTE_END, PASTE_START, START_MS, seat, settle } from "./_submit-world.ts";
-import { CLAUDE_RULE, enterIn, LONG_TEXT, pastedPieces, SETTLE_MS } from "./_turn-entry-enter.ts";
+import { CLAUDE_RULE, enterIn, LONG_TEXT, pastedPieces } from "./_turn-entry-enter.ts";
+import { SETTLE_MS } from "./_turn-entry-fixtures.ts";
 import { type ClaudeWorld, claudeWorld } from "./_turn-entry-world.ts";
 
 const ONE_NEWLINE = 1;

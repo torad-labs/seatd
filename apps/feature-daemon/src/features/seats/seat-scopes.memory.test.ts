@@ -15,7 +15,7 @@ const NEVER = 1_000_000;
 
 /**
  * A scripted world over the memory scopes: a started program is two pids placed in its scope, and a process is gone
- * once its scope is not running. The memory scopes hold no cap, so the suite's cap cases are not run on them.
+ * once its scope is not running. The memory scopes hold no cap, so the suite's cap cases state nothing of them.
  */
 function memoryWorld(): ScopeWorld {
   const scopes = createSeatScopesMemory({ isCapping: true, capabilities: NO_CAP_HELD });
@@ -60,4 +60,4 @@ function memoryWorld(): ScopeWorld {
   };
 }
 
-seatScopesContract("the memory scopes", memoryWorld, { canHoldCaps: false });
+seatScopesContract("the memory scopes", memoryWorld);

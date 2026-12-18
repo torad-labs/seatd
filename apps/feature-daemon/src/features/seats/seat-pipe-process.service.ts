@@ -208,4 +208,4 @@ function startPipeProcess(
 }
 
 export type { PipeProcessDeps, RunningPipe };
-export { pipeInputRefusal, startPipeProcess };
+export { PIPE_REPLACE_GRACE_MS, pipeInputRefusal, startPipeProcess };

@@ -4,6 +4,8 @@ import { createMemoryLogger, type MemoryLogger } from "#kernel/logger.memory.ts"
 import { createManualClock } from "#kernel/manual-clock.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createPidControlMemory, type PidControlMemory } from "./pid-control.memory.ts";
+import type { SeatSignal } from "./seat.types.ts";
+import type { PidIdentity } from "./seat-pipe.port.ts";
 import {
   isLeaderRunning,
   type LeaderObservationDeps,
@@ -19,12 +21,13 @@ import {
 
 const LEADER_PID = 4000;
 const SCOPE_GRACE_MS = 1000;
-const MICROTASK_TURNS = 10;
 
 interface Leading {
   readonly deps: LeaderObservationDeps;
   readonly pids: PidControlMemory;
   readonly logger: MemoryLogger;
+  /** Settles once the host was asked to signal a process, whichever process that was and whatever it did of it. */
+  readonly signalAsked: Promise<void>;
   watch(): LeaderWatch;
 }
 
@@ -37,7 +40,15 @@ function seatNamed(raw: string): SeatName {
 }
 
 function leading(): Leading {
-  const pids = createPidControlMemory();
+  const memory = createPidControlMemory();
+  const { promise: signalAsked, resolve: wasAsked } = Promise.withResolvers<void>();
+  const pids: PidControlMemory = {
+    ...memory,
+    signal: async (target: PidIdentity, signal: SeatSignal): Promise<void> => {
+      await memory.signal(target, signal);
+      wasAsked();
+    },
+  };
   const logger = createMemoryLogger();
   const deps: LeaderObservationDeps = {
     clock: createManualClock(),
@@ -47,15 +58,7 @@ function leading(): Leading {
     scopeGraceMs: SCOPE_GRACE_MS,
   };
   const leader = { seat: seatNamed("leader"), pid: LEADER_PID, scope: undefined, isSeenInScope: false };
-  return { deps, pids, logger, watch: (): LeaderWatch => watchOf(deps, leader) };
-}
-
-/** Lets a signal the leader's identity was still being read for reach the host. */
-async function delivered(watch: LeaderWatch): Promise<void> {
-  await watch.identity;
-  for (let turn = 0; turn < MICROTASK_TURNS; turn += 1) {
-    await Promise.resolve();
-  }
+  return { deps, pids, logger, signalAsked, watch: (): LeaderWatch => watchOf(deps, leader) };
 }
 
 function warnings(logger: MemoryLogger): readonly string[] {
@@ -120,7 +123,7 @@ describe("a signal for a pipe seat's leader", () => {
     const watch = world.watch();
 
     signalLeader(world.deps, watch, "SIGTERM");
-    await delivered(watch);
+    await world.signalAsked;
 
     expect(world.pids.signals).toEqual([{ pid: LEADER_PID, signal: "SIGTERM" }]);
   });
@@ -133,12 +136,12 @@ describe("a signal for a pipe seat's leader", () => {
     world.pids.run(LEADER_PID);
 
     signalLeader(world.deps, watch, "SIGKILL");
-    await delivered(watch);
+    await world.signalAsked;
 
     expect(world.pids.signals).toEqual([]);
   });
 
-  test("is dropped, not failed, when the host cannot be asked about the leader at all", async () => {
+  test("is dropped, not failed, when the host cannot be asked about the leader at all", () => {
     const world = leading();
     world.pids.run(LEADER_PID);
     const unasked: LeaderObservationDeps = { ...world.deps, pids: undefined };
@@ -146,7 +149,6 @@ describe("a signal for a pipe seat's leader", () => {
     const watch = watchOf(unasked, leader);
 
     signalLeader(unasked, watch, "SIGTERM");
-    await delivered(watch);
 
     expect(world.pids.signals).toEqual([]);
     expect(warnings(world.logger)).toEqual([]);
