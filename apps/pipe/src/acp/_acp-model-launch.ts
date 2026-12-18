@@ -1,6 +1,6 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
-import { readQuestions } from "./_acp-model-questions.ts";
+import { answeredMethodOf, outstandingAfter, QUESTIONS, readQuestions } from "./_acp-model-questions.ts";
 import { endingOf, messageOfPrompt, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -47,8 +47,6 @@ const STOPPING_REFUSAL: AcpAnswer = {
   code: INTERNAL_ERROR,
   message: `${NOT_ADDED}the running prompt is being cancelled; wait for it to finish, then send this prompt again`,
 };
-/** The requests of `agy`'s that wait on the person: while one is unanswered, `agy` refuses a new prompt. */
-const QUESTIONS: ReadonlySet<string> = new Set(["session/request_permission", "elicitation/create"]);
 
 interface OpenPrompt {
   readonly prompt: number;
@@ -130,15 +128,9 @@ function finishRunning(world: Pick<LaunchWorld, "trace">, launch: Launch, answer
 
 /** Whether a question `agy` asked on this launch is still unanswered. */
 function isAsking(trace: Trace, launch: number): boolean {
-  const open = new Map<string, number>();
-  for (const event of trace) {
-    if (event.kind === "ask" && event.launch === launch && QUESTIONS.has(event.method)) {
-      open.set(String(event.id), (open.get(String(event.id)) ?? 0) + 1);
-    } else if (event.kind === "reply" && event.launch === launch) {
-      open.set(String(event.id), (open.get(String(event.id)) ?? 0) - 1);
-    }
-  }
-  return [...open.values()].some((count) => count > 0);
+  return outstandingAfter(trace).some(
+    (request) => request.launch === launch && QUESTIONS.has(request.method),
+  );
 }
 
 function doorRefusalOf(world: LaunchWorld, launch: Launch): AcpAnswer | undefined {
@@ -245,8 +237,8 @@ function launchAgy(world: LaunchWorld): FakeAgy {
     respondTo(world, () => launch, { method, params }),
   );
   const noteCancel = (method: string): void => cancelled(world, launch, method);
-  const replied = (id: JsonValue): void => {
-    world.trace.push({ kind: "reply", launch: index, id });
+  const replied = (id: JsonValue, answers: string | undefined): void => {
+    world.trace.push({ kind: "reply", launch: index, id, answers });
   };
   const agent: FakeAgy = {
     ...base,
@@ -264,11 +256,11 @@ function launchAgy(world: LaunchWorld): FakeAgy {
         );
       },
       respond: (id: JsonValue, result: JsonRecord): boolean => {
-        replied(id);
+        replied(id, answeredMethodOf(result));
         return base.connection.respond(id, result);
       },
       refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean => {
-        replied(id);
+        replied(id, undefined);
         return base.connection.refuse(id, failure);
       },
       close: (): void => {

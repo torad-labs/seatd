@@ -1,5 +1,5 @@
-import type { TraceEvent } from "./_acp-model-trace.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
+import type { JsonRecord, JsonValue } from "./acp.types.ts";
 
 /*
  * Questions `agy` asks: a permission or an elicitation, which it waits on from the moment it writes it, refusing a
@@ -9,10 +9,77 @@ import type { JsonRecord } from "./acp.types.ts";
  * holds that refused steer until the question is answered or a step of the turn ends. What is still unread is read
  * before the session closes the launch, or Desktop its input: written earlier, it arrives first. `agy` may withdraw
  * a question no one answered, as ACP's `$/cancel_request` lets it.
+ *
+ * The model's `agy` may ask under an id one of its requests still holds. JSON-RPC names a request only by its id
+ * (ACP's `$/cancel_request` names one the same way), so an answer under that id does not say which request it ends;
+ * what does is its body. An answer to a question is that question's response type: a permission's carries `outcome`,
+ * an elicitation's `action` (ACP's RequestPermissionResponse and CreateElicitationResponse). A typed answer ends a
+ * request of its type, or failing one a question; a refusal, or a body no request type names, ends a request that is
+ * not a question: the translator answers each question it reads in that question's type and refuses only what it
+ * does not serve. Failing those, it ends the oldest under the id. Reading a shared id by the body is a reasonable
+ * reading, not one the protocol requires: nothing in JSON-RPC or ACP forbids the reuse. The model's `agy`, the turn
+ * it waits on and the checks over its trace all count what is outstanding this one way (`outstandingAfter`), so none
+ * can count a question answered that its `agy` still waits on.
  */
 
-/** The requests of `agy`'s that open a card, which it can withdraw. */
+/** The requests of `agy`'s that open a card, which it can withdraw; while one is unanswered it takes no new prompt. */
 const QUESTIONS: ReadonlySet<string> = new Set(["session/request_permission", "elicitation/create"]);
+/** The field only the answer to each question carries. */
+const ANSWER_FIELDS: readonly (readonly [field: string, method: string])[] = [
+  ["outcome", "session/request_permission"],
+  ["action", "elicitation/create"],
+];
+
+/** A request `agy` sent that no answer has ended yet. */
+interface Outstanding {
+  readonly launch: number;
+  readonly id: JsonValue;
+  readonly method: string;
+}
+
+/** The method whose answer `result` is, by the field only that answer carries; none for any other body. */
+function answeredMethodOf(result: JsonRecord): string | undefined {
+  return ANSWER_FIELDS.find(([field]) => result[field] !== undefined)?.[1];
+}
+
+/** Notes `event` in `open`, the requests still outstanding, oldest first: an ask adds one, a reply ends one. */
+function noteRequest(open: Outstanding[], event: TraceEvent): void {
+  if (event.kind === "ask") {
+    open.push({ launch: event.launch, id: event.id, method: event.method });
+    return;
+  }
+  if (event.kind !== "reply") {
+    return;
+  }
+  const key = JSON.stringify(event.id);
+  const sameId = open.filter(
+    (request) => request.launch === event.launch && JSON.stringify(request.id) === key,
+  );
+  const isTyped = event.answers !== undefined;
+  const ended =
+    sameId.find((request) => isTyped && request.method === event.answers) ??
+    sameId.find((request) => isTyped === QUESTIONS.has(request.method)) ??
+    sameId[0];
+  if (ended !== undefined) {
+    open.splice(open.indexOf(ended), 1);
+  }
+}
+
+/** The requests outstanding after `trace`, oldest first. */
+function outstandingAfter(trace: Trace): readonly Outstanding[] {
+  const open: Outstanding[] = [];
+  for (const event of trace) {
+    noteRequest(open, event);
+  }
+  return open;
+}
+
+/** The questions launch `launch` asked that no answer ended yet, by id, oldest first. */
+function unansweredQuestions(trace: Trace, launch: number): readonly JsonValue[] {
+  return outstandingAfter(trace)
+    .filter((request) => request.launch === launch && QUESTIONS.has(request.method))
+    .map((request) => request.id);
+}
 
 /** A launch's side of its questions: how it writes to the translator, and what it wrote that is not read yet. */
 interface Questioned {
@@ -41,22 +108,6 @@ function writeQuestion(
   }
 }
 
-/** The questions launch `index` asked that nothing answered yet, oldest first. */
-function unansweredQuestions(trace: readonly TraceEvent[], index: number): readonly number[] {
-  const open: number[] = [];
-  for (const event of trace) {
-    if (event.kind === "ask" && event.launch === index && QUESTIONS.has(event.method)) {
-      open.push(event.id);
-    } else if (event.kind === "reply" && event.launch === index && typeof event.id === "number") {
-      const at = open.indexOf(event.id);
-      if (at >= 0) {
-        open.splice(at, 1);
-      }
-    }
-  }
-  return open;
-}
-
 /**
  * `agy` withdraws an unanswered question, `pick` choosing which (`$/cancel_request`), written after all it wrote
  * before, so the translator reads it after the question. It waits on the question until the translator answers it.
@@ -82,4 +133,13 @@ function readQuestions(launch: Pick<Questioned, "agent" | "unread">): void {
   }
 }
 
-export { readQuestions, withdrawQuestion, writeQuestion };
+export type { Outstanding };
+export {
+  answeredMethodOf,
+  noteRequest,
+  outstandingAfter,
+  QUESTIONS,
+  readQuestions,
+  withdrawQuestion,
+  writeQuestion,
+};
