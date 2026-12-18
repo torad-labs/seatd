@@ -48,31 +48,22 @@ function membersOf(host: Host, containment: ContainmentKey): ReturnType<Containm
   return host.membership.members(containment, { processes: MAX_PROCESSES });
 }
 
-/** Whether a process read again is the one read, with the same threads where they bound what was read. */
-function isSameLife(
-  facts: ProcessFacts,
-  before: ObservedProcess,
-  after: Pick<ObservedProcess, "identity" | "tasks">,
-): boolean {
-  if (before.identity !== after.identity) {
-    return false;
-  }
-  // Where facts are read thread by thread (ProcessFacts), the threads bound what was read of them: each one's
-  // terminal-input wait and descriptors, and in a tree its children list. A scope's children come from its members.
-  return !facts.isReadByThread || sameIds(before.tasks, after.tasks);
-}
-
-/** Whether `before` is still the process read, with the same threads; in a tree, the same children too. */
+/**
+ * Whether `before` is still the process read, the same life of its pid; in a tree, with the same children too. Its
+ * threads may have started or ended since: nothing read of it is bound by them. Its open files are read until its
+ * threads hold still (ProcessFacts.openFiles), and its children, listed thread by thread in a tree, are compared here
+ * whole, and a child of a thread that ended is its process's still.
+ */
 function sameProcess(facts: ProcessFacts, before: ObservedProcess, coverage: "scope" | "tree"): boolean {
   // A scope's members are compared whole (`validate`), so a child that came or went is seen there, never here.
   if (coverage === "scope") {
     const after = ownReadOf(facts, before.pid);
-    return after.kind === "known" && isSameLife(facts, before, after.value.process);
+    return after.kind === "known" && after.value.process.identity === before.identity;
   }
   const after = topologyOf(facts, before.pid);
   return (
     after.kind === "known" &&
-    isSameLife(facts, before, after.value) &&
+    after.value.identity === before.identity &&
     sameIds(before.children, after.value.children)
   );
 }

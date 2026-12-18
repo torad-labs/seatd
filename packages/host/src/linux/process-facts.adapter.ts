@@ -205,8 +205,6 @@ export function createLinuxProcessFacts(options: { readonly procRoot?: string } 
   }
   const proc: ProcRoot = { root, identity: identityOf(root) };
   return {
-    // proc(5): task/<tid>/children is each thread's own, and a thread made without CLONE_FILES has its own table.
-    isReadByThread: true,
     fact: (pid: number): Read<ProcessFact> => factAt(proc, pid),
     identity: (pid: number): Read<ProcessIdentity> => identityAt(proc, pid),
     isExitedUnreaped: (pid: number): boolean => isExitedAt(proc, pid),
