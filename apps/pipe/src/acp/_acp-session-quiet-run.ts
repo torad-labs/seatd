@@ -2,13 +2,15 @@ import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-time
 import { updateParams } from "./_acp-agent-surface-rows.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
+import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
+import { forgetPrompts, takeKeptCopies } from "./_acp-model-reads.ts";
 import { resultOf, type Trace } from "./_acp-model-trace.ts";
 import { liveLaunch, startModelSession } from "./_acp-model-world.ts";
 import type { ModelRun } from "./_acp-session-model.ts";
 import { createQuietBridge, type QuietBridge, sdkServersOfInitialize } from "./_acp-session-quiet-bridge.ts";
 import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import { promptCalls, readStepOf } from "./_acp-steer-scene.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { JsonRecord, WakeupWatchPort } from "./acp.types.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -55,19 +57,37 @@ interface QuietRun {
   readonly hasTranscript: boolean;
 }
 
-function startQuietRun(hasTranscript: boolean): QuietRun {
+/** The transcript the session watches: this run's own, or none, in place of the model's (`_acp-model-reads.ts`). */
+function watchedTranscript(
+  hasTranscript: boolean,
+  transcript: QuietRun["transcript"],
+): WakeupWatchPort | undefined {
+  if (hasTranscript) {
+    return transcript.port;
+  }
+  return undefined;
+}
+
+/**
+ * A run with `agy`'s transcript watched or not, whose `agy` reads first what one before it was lost holding unread or
+ * not (`isLostCopyRead`, `_acp-model-reads.ts`): neither is known of a real one.
+ */
+function startQuietRun(hasTranscript: boolean, isLostCopyRead = false): QuietRun {
   const clock = manualPipeTimer();
   const transcript = createFakeWakeupWatch();
   const bridge = createQuietBridge();
-  const world = startModelSession(undefined, {
-    ...(hasTranscript && { wakeupWatch: transcript.port }),
-    turnTimer: clock,
-    // The session reads the time its waits run on: nothing it measures passes faster or slower than they do.
-    now: clock.now,
-    replySettleMs: SETTLE_WAIT_MS,
-    unsolicitedIdleMs: SETTLE_WAIT_MS,
-    startSdkBridge: bridge.start,
-  });
+  const world = startModelSession(
+    { ...DEFAULT_FLAGS, isLostCopyRead },
+    {
+      wakeupWatch: watchedTranscript(hasTranscript, transcript),
+      turnTimer: clock,
+      // The session reads the time its waits run on: nothing it measures passes faster or slower than they do.
+      now: clock.now,
+      replySettleMs: SETTLE_WAIT_MS,
+      unsolicitedIdleMs: SETTLE_WAIT_MS,
+      startSdkBridge: bridge.start,
+    },
+  );
   return {
     run: { world, messages: [], controls: [], lastAgentId: undefined, serial: 0 },
     clock,
@@ -109,9 +129,25 @@ function givenCount(quiet: QuietRun): number {
   return promptCalls(launch.agent).length;
 }
 
-/** The transcript of the live `agy` records that it read every prompt it was given; a new `agy` has read none. */
+/** The prompts the trace shows launch `index` was given, in the order given. */
+function promptsGiven(trace: Trace, index: number): number[] {
+  const given: number[] = [];
+  for (const event of trace) {
+    if (event.kind === "prompt" && event.launch === index) {
+      given.push(event.prompt);
+    }
+  }
+  return given;
+}
+
+/**
+ * The transcript of the live `agy` records that it read every prompt it was given; a new `agy` has read none. Given
+ * one, it reads first what an `agy` before it on the conversation was lost holding unread, when the run's `agy` does
+ * (`isLostCopyRead`, `_acp-model-reads.ts`).
+ */
 function readPrompts(quiet: QuietRun): void {
-  const launch = liveLaunch(quiet.run.world);
+  const { world } = quiet.run;
+  const launch = liveLaunch(world);
   if (launch === undefined) {
     return;
   }
@@ -120,9 +156,19 @@ function readPrompts(quiet: QuietRun): void {
     quiet.readCount = 0;
   }
   const given = promptCalls(launch.agent).length;
+  const own = promptsGiven(world.trace, launch.index);
+  if (given > quiet.readCount) {
+    for (const body of takeKeptCopies(world.reads, launch.index, own)) {
+      quiet.transcript.emit({ kind: "user_input", content: `<USER_REQUEST>\n${body}\n</USER_REQUEST>` });
+    }
+  }
   for (let nth = quiet.readCount + 1; nth <= given; nth += 1) {
     quiet.transcript.emit(readStepOf(launch.agent, nth));
   }
+  forgetPrompts(
+    world.reads,
+    own.slice(quiet.readCount, given).map((prompt) => ({ prompt })),
+  );
   quiet.readCount = given;
 }
 

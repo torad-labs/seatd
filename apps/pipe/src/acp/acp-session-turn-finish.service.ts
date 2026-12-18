@@ -28,9 +28,15 @@ interface SavedPromptContext {
   readonly hookPendingContext: string | undefined;
 }
 
-/** Desktop is told the state the session is in once the person's turn ended (`acp-desktop-state.service.ts`). */
-function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession): void {
-  tellSessionState(state, live);
+/**
+ * Desktop is told the state the session is in once the person's turn ended (`acp-desktop-state.service.ts`). A turn
+ * with no result (`isAnswered` false), its message given again as the next turn, is still open for Desktop: it is told
+ * nothing, as while `agy` is reopened to be given a prompt again.
+ */
+function tellDesktopTurnEnded(state: AcpSessionState, live: LiveSession, isAnswered = true): void {
+  if (isAnswered) {
+    tellSessionState(state, live);
+  }
 }
 
 async function finishPromptTurn(
@@ -56,11 +62,12 @@ async function finishPromptTurn(
     await settlement;
     dropPendingPermissions(state);
     await state.wakeup?.beforeTurnEnd();
-    await endPromptTurn(state, live, { answer, uuid, durationMs: Math.max(0, state.deps.now() - startedAt) });
+    const durationMs = Math.max(0, state.deps.now() - startedAt);
+    const isAnswered = await endPromptTurn(state, live, { answer, uuid, durationMs });
     observeStop(state);
     await keepFirstTurnBaseline(state, live);
     if (!state.isClosed) {
-      tellDesktopTurnEnded(state, live);
+      tellDesktopTurnEnded(state, live, isAnswered);
       hasWrittenIdle = true;
       state.wakeup?.onUserTurnEnded();
     }
@@ -156,6 +163,7 @@ async function reviveAndResendPrompt(
   deadLive: LiveSession,
   options: {
     readonly entry: QueuedUserAction;
+    readonly joined: readonly QueuedUserAction[];
     readonly pending: InboxPrompt | undefined;
     readonly saved: SavedPromptContext;
     readonly answered: Promise<AcpAnswer>;
@@ -194,7 +202,7 @@ async function reviveAndResendPrompt(
   if (isPromptStopped(state, options.entry.uuid)) {
     return { live: revived, answered: options.answered, answer: CANCELLED_ANSWER };
   }
-  const answered = sendUserPrompt(state, revived, options.entry);
+  const answered = sendUserPrompt(state, revived, options.entry, options.joined);
   options.beginTurn(revived, { answered, uuid: options.entry.uuid, isResent: true });
   const answer = await turnAnswer(state);
   return { live: revived, answered, answer };

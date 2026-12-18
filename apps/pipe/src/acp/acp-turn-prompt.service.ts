@@ -6,6 +6,8 @@ import { isInboxEntry, notePromptSent } from "./acp-inbox-cancel.service.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { bridgeGuidanceBlockOf, promptBlocksOf } from "./acp-prompt-blocks.policy.ts";
+import { withPromptCopy } from "./acp-prompt-reads.policy.ts";
+import { noteOwnPrompt, startReadsOf } from "./acp-read-table.service.ts";
 import { noteFirstPrompt } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { expandedContentOf, hasExpandableSkillInvocation } from "./acp-skill-invocation.policy.ts";
@@ -16,7 +18,8 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
 
 /*
  * Turns one queued Desktop user message into what `agy` and Desktop see: the queue `dequeue` record, the user
- * replay frame and transcript line (once per message, even when a refused steer re-queues it), and the
+ * replay frame and transcript line (once per message, even when a refused steer re-queues it; for a message steered
+ * into a running turn, once `agy` has read it, `acp-steer-read.service.ts`), and the
  * `session/prompt` blocks with the bridge's one-shot guidance and cross-model handoff context prepended, and a
  * typed Claude skill given as its body (`acp-skill-invocation.policy.ts`): what was typed expands, decided on
  * Desktop's content as sent and only when the user typed it (`acp-typed-turn.policy.ts`), before the content is
@@ -24,6 +27,11 @@ import { isTypedTurn } from "./acp-typed-turn.policy.ts";
  */
 
 const DEFAULT_ROSTER_SETTLE_MS = 80;
+/**
+ * What stands between two messages given in one prompt: a block of its own, no words, which `agy`'s read holds as it
+ * holds every text block, so the read still matches the prompt (`acp-prompt-reads.policy.ts`).
+ */
+const JOIN_BLOCK: JsonRecord = { type: "text", text: "\n\n" };
 /** Tracks user entries already persisted/replayed so concurrent steer/turn handoff never replays twice. */
 const replayedUserEntries = new WeakSet<QueuedUserAction>();
 
@@ -63,12 +71,8 @@ async function waitForRosterSettle(
   }
 }
 
-/** Builds the prompt blocks, consuming any pending guidance, handoff and skill refresh so each is sent once. */
-function promptForUserMessage(
-  state: AcpSessionState,
-  live: LiveSession,
-  entry: QueuedUserAction,
-): JsonRecord[] {
+/** The blocks of a message's own content, with nothing of the bridge's: a typed Claude skill is given as its body. */
+function messageBlocksOf(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): JsonRecord[] {
   const message = recordField(entry.line, "message") ?? { role: "user", content: "" };
   let { content } = message;
   // Until `agy` announces its roster or answers a prompt it may still own the typed name, so nothing expands yet.
@@ -78,7 +82,16 @@ function promptForUserMessage(
       nativeNames: new Set(state.commands.map((command) => command.name)),
     });
   }
-  const blocks = promptBlocksOf(content, { canTakeImages: live.canTakeImages });
+  return promptBlocksOf(content, { canTakeImages: live.canTakeImages });
+}
+
+/** Builds the prompt blocks, consuming any pending guidance, handoff and skill refresh so each is sent once. */
+function promptForUserMessage(
+  state: AcpSessionState,
+  live: LiveSession,
+  entry: QueuedUserAction,
+): JsonRecord[] {
+  const blocks = messageBlocksOf(state, live, entry);
   const guidance = state.pendingBridgeGuidance;
   state.pendingBridgeGuidance = undefined;
   const handoff = state.pendingHandoff;
@@ -155,17 +168,37 @@ function settleRosterAt(state: AcpSessionState, answer: AcpAnswer): void {
   }
 }
 
+/**
+ * Gives `agy` `entry`'s prompt, the blocks of each message `joined` to it after, in order (`takeHeldBehind`), each
+ * after a blank line of its own (`JOIN_BLOCK`), so one message's last words do not run into the next one's first.
+ */
 function sendUserPrompt(
   state: AcpSessionState,
   live: LiveSession,
   entry: QueuedUserAction,
+  joined: readonly QueuedUserAction[] = [],
 ): Promise<AcpAnswer> {
-  const prompt = promptForUserMessage(state, live, entry);
+  const prompt = [
+    ...promptForUserMessage(state, live, entry),
+    ...joined.flatMap((held) => [JOIN_BLOCK, ...messageBlocksOf(state, live, held)]),
+  ];
   if (state.dispatching?.entry === entry) {
     state.dispatching.phase = "given";
   }
-  // Before it goes: `agy` may write that it read the prompt at any moment after.
-  notePromptSent(state, entry.uuid, prompt);
+  // Before it goes: `agy` may write that it read the prompt at any moment after. A message given again whose earlier
+  // copy the same `agy` has not read is read twice: `agy` keeps a prompt it took until it reads it, through a Stop
+  // (agy 1.5.32). Only one it refused, saying it never took it, is not in its queue. A new `agy` holds none of them.
+  const others = joined.map((held) => held.uuid);
+  startReadsOf(state, live);
+  noteOwnPrompt(state.steer, prompt);
+  for (const uuid of [entry.uuid, ...others]) {
+    state.steer.turnedAwayGive.delete(uuid);
+  }
+  if (state.steer.turnedAway.delete(entry.uuid)) {
+    notePromptSent(state, entry.uuid, prompt, others);
+  } else {
+    state.steer.reads = withPromptCopy(state.steer.reads, entry.uuid, prompt, others);
+  }
   const answered = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
   void answered.then(
     (answer: AcpAnswer): void => settleRosterAt(state, answer),
@@ -204,17 +237,30 @@ function takeUnshownSteer(steer: TurnSteerState, entry: QueuedUserAction): boole
   return true;
 }
 
-/** Keep confirmed and displayed distinct: a foreground tool's result must precede its steered peer user line. */
-function showSteered(state: AcpSessionState): void {
-  const { live } = state;
-  if (live === undefined || state.steer.openForegroundTools.size > 0) {
+/** True once `entry` may be shown: `agy` read it, or Desktop was already shown it. */
+function isReadSteer(steer: TurnSteerState, entry: QueuedUserAction): boolean {
+  return steer.readSteers.has(entry.uuid) || wasPresented(entry);
+}
+
+/**
+ * Shows Desktop each message given to `agy` that `agy` has read, in the order given: its `dequeue` record and its echo,
+ * after the text `agy` said before it. None is shown ahead of an earlier one `agy` has not read, nor while a foreground
+ * tool's result, which comes first, is still to be drawn.
+ */
+function showSteered(state: AcpSessionState, live: LiveSession | undefined = state.live): void {
+  const { steer } = state;
+  if (live === undefined || steer.openForegroundTools.size > 0) {
     return;
   }
-  for (const entry of state.steer.unshown.splice(0)) {
+  let [next] = steer.unshown;
+  while (next !== undefined && isReadSteer(steer, next)) {
+    steer.unshown.shift();
+    steer.readSteers.delete(next.uuid);
     live.drawer.flushOpenMessage("end_turn");
-    presentUserEntry(state, live, entry).catch((error: unknown): void =>
+    presentUserEntry(state, live, next).catch((error: unknown): void =>
       state.deps.log(`seatd-pipe: could not write a steered user message's line: ${describeError(error)}`),
     );
+    [next] = steer.unshown;
   }
 }
 

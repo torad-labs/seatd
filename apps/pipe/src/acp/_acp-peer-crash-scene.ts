@@ -12,7 +12,14 @@ import {
 } from "./_acp-peer-scene.ts";
 import { type Ending, endingOf, waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
+import {
+  arrayField,
+  isJsonRecord,
+  parseJsonRecordLine,
+  recordField,
+  stringField,
+} from "./acp-json.policy.ts";
+import { bodyOfPrompt } from "./acp-prompt-reads.policy.ts";
 
 /*
  * The scene the crash-and-reopen cases share: a real `seatd-pipe --acp` steering a peer message into a foreground
@@ -126,7 +133,13 @@ interface CrashedSession {
 async function logReadWhileToolOpen(root: string, agyLog: string, ending: Ending): Promise<void> {
   const transcript = await transcriptOf(root);
   const uuid = await peerUuidOf(transcript);
-  const steps = [INSTRUCTION, PEER_TEXT].map((content) => JSON.stringify({ type: "USER_INPUT", content }));
+  // Each read holds its whole prompt's text, as a real `agy` writes it: the instruction's, then the peer message's.
+  const given = (await Bun.file(`${root}/given`).text()).split("\n").filter((line) => line !== "");
+  const steps = given.map((line) => {
+    const prompt = arrayField(recordField(parseJsonRecordLine(line), "params"), "prompt");
+    const content = `<USER_REQUEST>\n${bodyOfPrompt(prompt.filter(isJsonRecord))}\n</USER_REQUEST>`;
+    return JSON.stringify({ type: "USER_INPUT", content });
+  });
   await Bun.$`printf '%s\n' ${steps} >> ${agyLog}`.quiet();
   await waitUntil(
     async () => {

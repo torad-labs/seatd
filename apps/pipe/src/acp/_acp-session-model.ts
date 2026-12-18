@@ -1,21 +1,22 @@
 import { TRANSLATOR_DRAIN } from "../translator-drain.policy.ts";
-import { ELICITATION_PARAMS, PERMISSION_PARAMS, updateParams } from "./_acp-agent-surface-rows.ts";
+import { updateParams } from "./_acp-agent-surface-rows.ts";
 import { requestBodyForSubtype } from "./_acp-conformance-helpers.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { type LaunchFlags, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
-import { END_TURN } from "./_acp-model-launch.ts";
-import { withdrawQuestion, writeQuestion } from "./_acp-model-questions.ts";
+import { END_TURN, type Launch } from "./_acp-model-launch.ts";
+import { questionParams, withdrawQuestion, writeQuestion } from "./_acp-model-questions.ts";
+import { readNext } from "./_acp-model-reads.ts";
 import { cardIdOf, framesOf, messageText } from "./_acp-model-trace.ts";
 import {
   closeInput,
   deliverAnswers,
   exitAgent,
   finishPrompt,
-  liveLaunch,
   type ModelWorld,
+  speakingLaunch,
   startModelSession,
 } from "./_acp-model-world.ts";
-import type { AgentRequestMethod, ModelOp, PromptEnd } from "./_acp-session-model-ops.ts";
+import type { ModelOp, PromptEnd } from "./_acp-session-model-ops.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
@@ -220,19 +221,6 @@ function applyDesktop(run: ModelRun, op: ModelOp): void {
   }
 }
 
-function requestParams(method: AgentRequestMethod, serial: number): JsonRecord {
-  if (method === "session/request_permission") {
-    return {
-      ...PERMISSION_PARAMS,
-      toolCall: { ...recordField(PERMISSION_PARAMS, "toolCall"), toolCallId: `ask-${serial}` },
-    };
-  }
-  if (method === "elicitation/create") {
-    return { ...ELICITATION_PARAMS, toolCallId: `ask-${serial}` };
-  }
-  return { sessionId: "agy-sess-1", path: "/workspace/project/README.md" };
-}
-
 /** An update's params; a text update carries words no other update in the run carries. */
 function updateOf(run: ModelRun, launch: number, kind: string): JsonRecord {
   const params = updateParams(kind);
@@ -245,23 +233,16 @@ function updateOf(run: ModelRun, launch: number, kind: string): JsonRecord {
   return { ...params, update: { ...recordField(params, "update"), content: { type: "text", text } } };
 }
 
-/** The launch of `agy` that can speak: a live one whose open was answered, as there is no session before that. */
-function speakingLaunch(run: ModelRun): ReturnType<typeof liveLaunch> {
-  const launch = liveLaunch(run.world);
-  if (launch === undefined || launch.opening.length > 0) {
-    return undefined;
-  }
-  return launch;
-}
-
 function applyAgent(run: ModelRun, op: ModelOp): void {
-  const launch = speakingLaunch(run);
+  const launch = speakingLaunch(run.world);
   if (op.kind === "finish") {
     finishPrompt(run.world, PROMPT_ANSWERS.get(op.end) ?? END_TURN);
   } else if (op.kind === "exit") {
     exitAgent(run.world, op.isPromptFirst);
   } else if (op.kind === "deliver") {
     deliverAnswers(run.world);
+  } else if (launch !== undefined && op.kind === "read") {
+    readNext(run.world.reads, run.world.trace, { launch: launch.index, isCut: op.isCut });
   } else if (op.kind === "start") {
     run.world.canStart = op.canStart;
   } else if (op.kind === "slow_open") {
@@ -269,21 +250,29 @@ function applyAgent(run: ModelRun, op: ModelOp): void {
   } else if (launch !== undefined && op.kind === "update") {
     const params = updateOf(run, launch.index, op.update);
     launch.agent.emit({ jsonrpc: "2.0", method: "session/update", params });
-  } else if (launch !== undefined && op.kind === "withdraw") {
+  } else if (launch !== undefined) {
+    applyQuestion(run, launch, op);
+  }
+}
+
+/** `agy` asks a question, or withdraws one it asked. */
+function applyQuestion(run: ModelRun, launch: Launch, op: ModelOp): void {
+  if (op.kind === "withdraw") {
     withdrawQuestion(run.world.trace, launch, op.pick);
-  } else if (launch !== undefined && op.kind === "ask") {
+  } else if (op.kind === "ask") {
     let id = FIRST_AGENT_ID + nextSerial(run);
     if (op.isIdReused && run.lastAgentId !== undefined) {
       id = run.lastAgentId;
     }
     run.lastAgentId = id;
-    const params = requestParams(op.method, id);
+    const params = questionParams(op.method, id);
     writeQuestion(run.world.trace, launch, { id, method: op.method, params, isUnread: op.isUnread });
   }
 }
 
 const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
   "update",
+  "read",
   "ask",
   "withdraw",
   "finish",

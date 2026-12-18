@@ -9,7 +9,7 @@ import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 import { carryServedChanges } from "./acp-served-change.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
-import { isMessageAhead, isPersonsMessage, priorityNowPlaceOf } from "./acp-stop-unsent.service.ts";
+import { isMessageAhead, isStoppable, priorityNowPlaceOf } from "./acp-stop-unsent.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
@@ -25,6 +25,13 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
  * running is stopped for it. A message sent at priority "now" is queued the
  * same way (`enqueuePriorityNow`). A request for any other change is refused as one this session does not serve,
  * saying what it serves.
+ *
+ * A message `agy` was given and has not read yet is answered `too_late`, and nothing is stopped for it: `agy` reads it
+ * when the step it is in ends, and nothing makes it read sooner. Stopping the step (`session/cancel`) kills every
+ * command `agy` runs in the background and leaves the message unread in `agy`'s own queue until the next prompt (agy
+ * 1.5.32), and giving it again then would have `agy` read it twice. Desktop shows the message as sent until its echo,
+ * which comes at `agy`'s read (`acp-steer-read.service.ts`). So does one `agy` holds unread after a Stop
+ * (`isHeldByAgy`), which runs next.
  */
 
 const APPLIED = "applied";
@@ -64,7 +71,7 @@ function enqueuePriorityNow(
 /** The person's message `uuid` waiting in the queue, unless a Stop or a withdrawal reached it. */
 function waitingMessageOf(state: AcpSessionState, uuid: string): QueuedUserAction | undefined {
   const found = state.queuedActions.find((action) => action.kind === "user" && action.uuid === uuid);
-  if (found?.kind !== "user" || isReached(state, uuid) || !isPersonsMessage(found)) {
+  if (found?.kind !== "user" || isReached(state, uuid) || !isStoppable(found)) {
     return undefined;
   }
   return found;
@@ -266,7 +273,7 @@ function handleSendNowControl(state: AcpSessionState, requestId: string, request
   }
   const waiting = waitingMessageOf(state, uuid);
   let taken = takenMessageOf(state);
-  if (taken?.uuid !== uuid || !isPersonsMessage(taken)) {
+  if (taken?.uuid !== uuid || !isStoppable(taken)) {
     taken = undefined;
   }
   const stop = sendNowStopOf(state, { waiting, taken });

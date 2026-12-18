@@ -21,6 +21,7 @@ import {
   startAgyIn,
 } from "./_acp-model-launch.ts";
 import { readQuestions } from "./_acp-model-questions.ts";
+import { createModelReads, loseUnread } from "./_acp-model-reads.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -91,7 +92,14 @@ function sessionEndOf(
 
 /** A session Desktop launched with `flags`, with `extras` added to what the session is given. */
 function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionExtras = {}): ModelWorld {
-  const core: LaunchWorld = { launches: [], trace: [], promptCount: 0, canStart: true, isOpenSlow: false };
+  const core: LaunchWorld = {
+    launches: [],
+    trace: [],
+    promptCount: 0,
+    canStart: true,
+    isOpenSlow: false,
+    reads: createModelReads(flags.isLostCopyRead === true),
+  };
   const logs: string[] = [];
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
   const harness = createSessionHarness({
@@ -99,6 +107,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
     agy: createFakeAgy((): AcpAnswer => ENDED),
     unsolicitedIdleMs: NEVER_MS,
     readSettleMs: 0,
+    wakeupWatch: core.reads.port,
   });
   const stdin = createLineStream();
   const running = runAcpSession(
@@ -140,6 +149,15 @@ function liveLaunch(world: ModelWorld): Launch | undefined {
   return launch;
 }
 
+/** The launch of `agy` that can speak: a live one whose open was answered, as there is no session before that. */
+function speakingLaunch(world: ModelWorld): Launch | undefined {
+  const launch = liveLaunch(world);
+  if (launch === undefined || launch.opening.length > 0) {
+    return undefined;
+  }
+  return launch;
+}
+
 function liveAgent(world: ModelWorld): FakeAgy | undefined {
   return liveLaunch(world)?.agent;
 }
@@ -155,6 +173,7 @@ function exitAgent(world: ModelWorld, isPromptFirst = false): void {
   }
   launch.hasExited = true;
   world.trace.push({ kind: "exited", launch: launch.index });
+  loseUnread(world.reads, launch.index);
   const changes = launch.changing.splice(0);
   endOpens(launch);
   const endHeldChanges = (): void => {
@@ -275,5 +294,6 @@ export {
   liveLaunch,
   OWN_CARD_WAIT_MS,
   settle,
+  speakingLaunch,
   startModelSession,
 };

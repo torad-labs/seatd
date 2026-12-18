@@ -136,10 +136,31 @@ function commandAt(
   });
 }
 
+/** When Desktop was shown the message as taken in: its echo, the `isReplay` user line with the message's uuid. */
+function echoAt(timeline: readonly Observation[], message: SentMessage): number | undefined {
+  return firstAt(timeline, {
+    source: "desktopOut",
+    where: (record: JsonRecord): boolean =>
+      record.type === "user" && record.isReplay === true && record.uuid === message.uuid,
+  });
+}
+
+/** When the agent first streamed a thought (ACP `agent_thought_chunk`), from `after` on. */
+function thoughtAt(timeline: readonly Observation[], after: number): number | undefined {
+  return firstAt(timeline, {
+    source: "fromAgent",
+    after,
+    where: (record: JsonRecord): boolean =>
+      stringField(recordField(recordField(record, "params"), "update"), "sessionUpdate") ===
+      "agent_thought_chunk",
+  });
+}
+
 export type { Look };
 export {
   answeredAt,
   commandAt,
+  echoAt,
   firstSeen,
   givenAt,
   isRuleRecord,
@@ -148,4 +169,5 @@ export {
   repliedAt,
   resultAt,
   sentAt,
+  thoughtAt,
 };

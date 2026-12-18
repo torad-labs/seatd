@@ -3,7 +3,7 @@ import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { prepareTurnDelivery } from "./acp-delivery.service.ts";
 import { closeOpenCardsForHuman, waitsForCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
+import { arrivalStopOf } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";
 import {
   recordInboxOutcome,
@@ -35,6 +35,7 @@ import {
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
+import { isReadWatchable, joinUnreadSteers, showAtRead, takeHeldBehind } from "./acp-steer-read.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
@@ -86,6 +87,8 @@ type TurnPrompt = Parameters<typeof beginPromptTurn>[2];
 interface SentTurnPrompt {
   readonly answered: Promise<AcpAnswer>;
   readonly inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
+  /** The messages given in the prompt after the turn's own (`takeHeldBehind`). */
+  readonly joined: readonly QueuedUserAction[];
 }
 
 async function dispatchTurnPrompt(
@@ -103,11 +106,12 @@ async function dispatchTurnPrompt(
       return undefined;
     }
     beginPromptTurn(state, live, { answered: sent.answer, uuid: entry.uuid, isResent: false });
-    return { answered: sent.answer, inboxAnswered: undefined };
+    return { answered: sent.answer, inboxAnswered: undefined, joined: [] };
   }
-  if (pending === undefined) {
+  // One `agy` already holds is shown at `agy`'s read of it (`acp-steer-read.service.ts`), when reads can be seen.
+  if (pending === undefined && (entry.isHeldByAgy !== true || !isReadWatchable(state))) {
     await presentUserEntry(state, live, entry);
-  } else {
+  } else if (pending !== undefined) {
     pending.onTaken = (): void => recordInboxOutcome(live, entry.uuid, "inbox_entered");
     void presentUserEntry(state, live, { ...entry, isProvisional: true }).catch((error: unknown): void => {
       state.deps.log(`seatd-pipe: provisional user entry failed: ${describeError(error)}`);
@@ -119,15 +123,22 @@ async function dispatchTurnPrompt(
   }
   // What `agy` began on its own while the message waited ends here: from now on `agy` works on the person's turn.
   state.wakeup?.beforeUserTurn();
-  const answered = sendUserPrompt(state, live, entry);
+  // `agy` reads the copies it kept of messages it let go of with this prompt and does not act on them (agy 1.5.32).
+  const joined = takeHeldBehind(state, pending);
+  const answered = sendUserPrompt(state, live, entry, joined);
   let inboxAnswered: PromiseWithResolvers<AcpAnswer> | undefined;
   if (pending !== undefined) {
     inboxAnswered = Promise.withResolvers<AcpAnswer>();
     watchInboxResult(state, pending, { live, answered: inboxAnswered.promise });
   }
+  showAtRead(state, entry, joined);
   // Begin the turn synchronously after sendUserPrompt so updates emitted in the same microtask land in-turn.
   beginPromptTurn(state, live, { answered, uuid: entry.uuid, isResent: false });
-  return { answered, inboxAnswered };
+  if (entry.isHeldByAgy === true) {
+    // It goes on the turn `agy` let go of: a message that turn's `agy` refused is given again in it, not after it.
+    steerQueuedUser(state);
+  }
+  return { answered, inboxAnswered, joined };
 }
 
 async function executePromptTurn(
@@ -165,6 +176,7 @@ async function executePromptTurn(
     if (canReviveEndedPrompt(state, answer, { entry, pending })) {
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,
+        joined: joinUnreadSteers(state, { entry, joined: sent.joined }),
         pending,
         saved,
         answered,
@@ -232,21 +244,6 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
   forgetStop(state, entry);
 }
 
-/** What a line sent at priority "now" does to the work running: stops it, once its hooks admit it if they must. */
-function arrivalStopOf(
-  state: AcpSessionState,
-  line: JsonRecord,
-  isBusy: boolean,
-): "now" | "when-admitted" | "none" {
-  if (!isBusy) {
-    return "none";
-  }
-  if (isHeldByHooks(state.hookState, line)) {
-    return "when-admitted";
-  }
-  return "now";
-}
-
 function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDelivery?: PeerDelivery): void {
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
   const origin = queuedOriginOf(parsed);
@@ -258,7 +255,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
-    const stop = arrivalStopOf(state, parsed, isBusy);
+    const stop = arrivalStopOf(state.hookState, parsed, isBusy);
     enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, { stop });
     state.kickActions();
     return;

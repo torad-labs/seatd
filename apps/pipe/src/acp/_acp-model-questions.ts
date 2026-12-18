@@ -1,5 +1,8 @@
+import { ELICITATION_PARAMS, PERMISSION_PARAMS } from "./_acp-agent-surface-rows.ts";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
+import type { AgentRequestMethod } from "./_acp-session-model-ops.ts";
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import { recordField } from "./acp-json.policy.ts";
 
 /*
  * Questions `agy` asks: a permission or an elicitation, which it waits on from the moment it writes it, refusing a
@@ -88,6 +91,20 @@ interface Questioned {
   readonly unread: JsonRecord[];
 }
 
+/** The params of `agy`'s request `method`, a question or a read, its tool call named by `serial`. */
+function questionParams(method: AgentRequestMethod, serial: number): JsonRecord {
+  if (method === "session/request_permission") {
+    return {
+      ...PERMISSION_PARAMS,
+      toolCall: { ...recordField(PERMISSION_PARAMS, "toolCall"), toolCallId: `ask-${serial}` },
+    };
+  }
+  if (method === "elicitation/create") {
+    return { ...ELICITATION_PARAMS, toolCallId: `ask-${serial}` };
+  }
+  return { sessionId: "agy-sess-1", path: "/workspace/project/README.md" };
+}
+
 /** `agy` asks `ask`, read by the translator at once, or left unread until `readQuestions`. */
 function writeQuestion(
   trace: TraceEvent[],
@@ -133,12 +150,19 @@ function readQuestions(launch: Pick<Questioned, "agent" | "unread">): void {
   }
 }
 
+/** Whether a question `agy` asked on this launch is still unanswered: one it withdrew is, until it is answered. */
+function isAsking(trace: Trace, launch: number): boolean {
+  return unansweredQuestions(trace, launch).length > 0;
+}
+
 export type { Outstanding };
 export {
   answeredMethodOf,
+  isAsking,
   noteRequest,
   outstandingAfter,
   QUESTIONS,
+  questionParams,
   readQuestions,
   withdrawQuestion,
   writeQuestion,

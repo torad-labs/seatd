@@ -70,6 +70,11 @@ const MODEL_ROSTER: JsonRecord = {
 interface LaunchFlags {
   readonly model: string;
   readonly effort: Level | undefined;
+  /**
+   * Not a flag Desktop passes but how the run's `agy` behaves where a real one was not seen: whether one resuming the
+   * conversation reads first what the one before it had not read when it exited or was closed (`_acp-model-reads.ts`).
+   */
+  readonly isLostCopyRead?: boolean;
 }
 
 const DEFAULT_FLAGS: LaunchFlags = { model: NEON.desktop, effort: undefined };

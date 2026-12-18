@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
-import { answer, card, drawn, frame, result, stop, withdrawal } from "./_acp-model-trace-lines.ts";
+import { answer, card, drawn, echo, frame, result, stop, withdrawal } from "./_acp-model-trace-lines.ts";
 import { MORE_BROKEN } from "./_acp-session-broken.ts";
 import { INVARIANTS, type Invariant } from "./_acp-session-invariants.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
@@ -110,7 +110,7 @@ const BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
     ],
   ],
   [
-    "a message reaches agy again only after agy refused or lost it",
+    "a message reaches agy again only after agy refused or lost it, or was stopped before reading it",
     [
       USER_1,
       PROMPT_1,
@@ -243,6 +243,7 @@ test("a refused message never given again is told apart as the turn's opening on
     STEERED,
     { kind: "prompt_end", prompt, ending: "refused" },
     { kind: "prompt_end", prompt: other, ending: "done" },
+    echo("user-2"),
     result("user-1"),
     SETTLED,
   ];

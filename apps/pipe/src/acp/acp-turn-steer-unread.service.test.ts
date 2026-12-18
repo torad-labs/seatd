@@ -32,8 +32,6 @@ const SECOND = 2;
 const THIRD = 3;
 const FOURTH = 4;
 const REPLY_SETTLE_MS = 5;
-/** Where `agy` cuts the read of a message in these tests. */
-const CUT_AT = 8;
 
 function results(world: SteerWorld): number {
   return countOf(world.harness.emitted, (line) => line.type === "result");
@@ -43,9 +41,12 @@ function reply(content: string): WakeupTranscriptStep {
   return { kind: "planner", thinking: "", content, toolCalls: [], usage: undefined };
 }
 
-/** `agy`'s read of a message as it writes a long one's: cut short, so it names no message. */
-function cutReadOf(words: string): WakeupTranscriptStep {
-  return { kind: "user_input", content: `<USER_REQUEST>\n${words.slice(0, CUT_AT)}`, isTruncated: true };
+/**
+ * `agy`'s read of a message written in a shape the bridge does not know, without its request marks, so it names no
+ * message. (A read it cut short names the message its text starts, `withCutRead`.)
+ */
+function unnamedReadOf(words: string): WakeupTranscriptStep {
+  return { kind: "user_input", content: words };
 }
 
 function pushPeer(world: SteerWorld, uuid: string, content: string): void {
@@ -169,8 +170,8 @@ test("a read that names no message counts for a later message once agy has said 
   await waitUntil(() => promptCalls(agy).length === THIRD);
   turnedAway.resolve(PERMISSION_REFUSAL);
   await Bun.sleep(UNSTEERED_WAIT_MS);
-  // agy reads the later message, in a step it cut short, which names no message.
-  world.wakeup.emit(cutReadOf("Second peer"));
+  // agy reads the later message, in a step that names no message.
+  world.wakeup.emit(unnamedReadOf("Second peer"));
   // At its reply the earlier message is given again; agy reads it and replies once more.
   backgroundTheSuite(world);
   let resultsAtTheReply = 0;
@@ -204,8 +205,8 @@ test("a read that names no message counts for one whose request failed unexplain
   await waitUntil(() => promptCalls(agy).length === THIRD);
   failed.resolve(UNEXPLAINED_ERROR);
   await Bun.sleep(UNSTEERED_WAIT_MS);
-  // agy read the first message after all, in a step it cut short, which names no message.
-  world.wakeup.emit(cutReadOf("First peer"));
+  // agy read the first message after all, in a step that names no message.
+  world.wakeup.emit(unnamedReadOf("First peer"));
   backgroundTheSuite(world);
   await Bun.sleep(UNSTEERED_WAIT_MS);
   const resultsBeforeItsRead = results(world);

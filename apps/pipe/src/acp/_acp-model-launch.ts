@@ -1,7 +1,8 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
-import { answeredMethodOf, outstandingAfter, QUESTIONS, readQuestions } from "./_acp-model-questions.ts";
-import { endingOf, messageOfPrompt, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import { answeredMethodOf, isAsking, readQuestions } from "./_acp-model-questions.ts";
+import { loseUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
+import { endingOf, promptMessagesOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 
@@ -84,10 +85,16 @@ interface LaunchWorld {
   canStart: boolean;
   /** Whether `agy` holds its answer to an open or a change of settings until the model delivers it. */
   isOpenSlow: boolean;
+  /** What `agy` has read of the prompts it took, and its transcript (`_acp-model-reads.ts`). */
+  readonly reads: ModelReads;
 }
 
 function endPrompt(world: Pick<LaunchWorld, "trace">, open: OpenPrompt, answer: AcpAnswer): void {
-  world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: endingOf(answer) });
+  if (answer === WAITING_REFUSAL || answer === STOPPING_REFUSAL) {
+    world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: endingOf(answer), isAtDoor: true });
+  } else {
+    world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: endingOf(answer) });
+  }
   open.answer.resolve(answer);
 }
 
@@ -118,19 +125,13 @@ function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
 }
 
 /** `agy` ends the running prompt with `answer`, and the translator reads it and all written before it. */
-function finishRunning(world: Pick<LaunchWorld, "trace">, launch: Launch, answer: AcpAnswer): void {
+function finishRunning(world: Pick<LaunchWorld, "trace" | "reads">, launch: Launch, answer: AcpAnswer): void {
+  settleReads(world.reads, launch.index, { ending: endingOf(answer), running: launch.running });
   for (const open of launch.running.splice(0)) {
     launch.written.push({ open, answer });
   }
   launch.isStopping = false;
   deliver(world, launch);
-}
-
-/** Whether a question `agy` asked on this launch is still unanswered. */
-function isAsking(trace: Trace, launch: number): boolean {
-  return outstandingAfter(trace).some(
-    (request) => request.launch === launch && QUESTIONS.has(request.method),
-  );
 }
 
 function doorRefusalOf(world: LaunchWorld, launch: Launch): AcpAnswer | undefined {
@@ -146,8 +147,8 @@ function doorRefusalOf(world: LaunchWorld, launch: Launch): AcpAnswer | undefine
 function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Promise<AcpAnswer> {
   world.promptCount += 1;
   const open: OpenPrompt = { prompt: world.promptCount, answer: Promise.withResolvers<AcpAnswer>() };
-  const message = messageOfPrompt(params);
-  world.trace.push({ kind: "prompt", launch: launch.index, prompt: open.prompt, message });
+  const messages = promptMessagesOf(params);
+  world.trace.push({ kind: "prompt", launch: launch.index, prompt: open.prompt, ...messages });
   launch.hasTakenPrompt = true;
   const refusal = doorRefusalOf(world, launch);
   if (refusal !== undefined) {
@@ -157,6 +158,7 @@ function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Pro
   for (const steeredInto of launch.running.splice(0)) {
     launch.written.push({ open: steeredInto, answer: END_TURN });
   }
+  noteTaken(world.reads, launch.index, { prompt: open.prompt, params });
   launch.running.push(open);
   return open.answer.promise;
 }
@@ -165,7 +167,7 @@ function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Pro
 function losePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): void {
   world.promptCount += 1;
   const prompt = world.promptCount;
-  world.trace.push({ kind: "prompt", launch: launch.index, prompt, message: messageOfPrompt(params) });
+  world.trace.push({ kind: "prompt", launch: launch.index, prompt, ...promptMessagesOf(params) });
   world.trace.push({ kind: "prompt_end", prompt, ending: "ended" });
 }
 
@@ -230,6 +232,19 @@ function cancelled(world: LaunchWorld, launch: Launch, method: string): void {
   }
 }
 
+/** `launch`'s channel closed: what `agy` had not read goes as `loseUnread` says, and every request it holds ends. */
+function closeLaunch(world: LaunchWorld, launch: Launch): void {
+  readQuestions(launch);
+  launch.isClosed = true;
+  loseUnread(world.reads, launch.index);
+  world.trace.push({ kind: "closed", launch: launch.index });
+  const held = [...launch.written.splice(0).map(({ open }) => open), ...launch.running.splice(0)];
+  for (const open of held) {
+    endPrompt(world, open, ENDED);
+  }
+  endOpens(launch);
+}
+
 /** One launch of `agy`. Closing it ends what it holds, as a real channel ends the requests it still holds. */
 function launchAgy(world: LaunchWorld): FakeAgy {
   const index = world.launches.length;
@@ -264,14 +279,7 @@ function launchAgy(world: LaunchWorld): FakeAgy {
         return base.connection.refuse(id, failure);
       },
       close: (): void => {
-        readQuestions(launch);
-        launch.isClosed = true;
-        world.trace.push({ kind: "closed", launch: index });
-        const held = [...launch.written.splice(0).map(({ open }) => open), ...launch.running.splice(0)];
-        for (const open of held) {
-          endPrompt(world, open, ENDED);
-        }
-        endOpens(launch);
+        closeLaunch(world, launch);
         base.connection.close();
       },
     },

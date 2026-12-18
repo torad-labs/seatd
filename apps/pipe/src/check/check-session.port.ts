@@ -16,6 +16,12 @@ interface CheckSession {
   watch(listener: () => void): () => void;
   /** The time now, in milliseconds since the epoch. */
   now(): number;
+  /**
+   * Ends the agent running now as a person's kill does: a stop signal, sent to its recorder, which passes it on. Answers
+   * what became of the signal (`sent`, or why it was not), and the translator then starts the agent again as it does
+   * for a person.
+   */
+  endAgent(): string;
 }
 
 export type { CheckSession };

@@ -37,9 +37,12 @@ const SCENARIO_NAMES: readonly ScenarioName[] = [
   "midTurnForeground",
   "midTurnBackground",
   "midTurnWaiting",
+  "midTurnThinking",
   "sendNow",
+  "heldAtStop",
+  "exitHolding",
 ];
-const ANCHORS: readonly Anchor[] = ["firstCommand", "background"];
+const ANCHORS: readonly Anchor[] = ["firstCommand", "background", "backgroundThought"];
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Every agent check that reads whole, by harness id, and what made any other one unusable. */
@@ -177,7 +180,10 @@ function scenariosOf(reader: FieldReader): Readonly<Record<ScenarioName, Scenari
     midTurnForeground: scenarioOf(nested, "midTurnForeground"),
     midTurnBackground: scenarioOf(nested, "midTurnBackground"),
     midTurnWaiting: scenarioOf(nested, "midTurnWaiting"),
+    midTurnThinking: scenarioOf(nested, "midTurnThinking"),
     sendNow: scenarioOf(nested, "sendNow"),
+    heldAtStop: scenarioOf(nested, "heldAtStop"),
+    exitHolding: scenarioOf(nested, "exitHolding"),
   };
 }
 
@@ -198,6 +204,8 @@ function timesAndBoundsOf(reader: FieldReader): Pick<AgentCheck, "times" | "boun
       givenMs: millisecondsOf(bounds, "givenMs"),
       readMs: millisecondsOf(bounds, "readMs"),
       afterStepMs: millisecondsOf(bounds, "afterStepMs"),
+      readAfterUpdateMs: millisecondsOf(bounds, "readAfterUpdateMs"),
+      echoMs: millisecondsOf(bounds, "echoMs"),
       answerMs: millisecondsOf(bounds, "answerMs"),
     },
   };
@@ -234,6 +242,7 @@ function readAgentCheck(
     ...timesAndBoundsOf(reader),
     next: messageOf(reader, "next"),
     steer: messageOf(reader, "steer"),
+    act: messageOf(reader, "act"),
     scenarios: scenariosOf(reader),
   };
   if (!check.transcript.includes("{session}")) {

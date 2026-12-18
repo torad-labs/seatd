@@ -1,9 +1,12 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { bodyOfRead, cutBodyOfRead } from "./acp-prompt-reads.policy.ts";
+import { isOwnReadStep } from "./acp-read-table.service.ts";
 import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
+import { noteOwnRead } from "./acp-steer-read.service.ts";
 import {
   backgroundedCallOf,
   observeStepCalls,
@@ -76,6 +79,17 @@ function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: Wak
   }
 }
 
+/** What a read holds that names no prompt by its whole text: its text, or the start of it `agy` cut short. */
+function unnamedReadOf(step: WakeupTranscriptStep): {
+  readonly cut?: string | undefined;
+  readonly body?: string | undefined;
+} {
+  if (step.kind !== "user_input") {
+    return {};
+  }
+  return { cut: cutBodyOfRead(step), body: bodyOfRead(step) };
+}
+
 /** A step of a person's turn, or of one being resumed; `isInDesktopTurn` says whether Desktop's turn ran as it came. */
 function handleUserTurnStep(
   state: WakeupState,
@@ -93,7 +107,7 @@ function handleUserTurnStep(
     observeInputRead(state.session, readPrompt);
   } else if (step.kind === "user_input" || isChatQuestionStep(step)) {
     clearReplySettleTimer(state);
-    observeInputRead(state.session, undefined);
+    observeInputRead(state.session, undefined, unnamedReadOf(step));
   }
   if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
     let origin: string | undefined;
@@ -132,6 +146,12 @@ function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: Wa
   }
   state.hasReadTranscript = true;
   const readPrompt = observeStepRead(state, step);
+  // Only a read of one of this `agy`'s own prompts says its reads can be seen: a step new by its index may be one the
+  // `agy` before it wrote as it went.
+  const isOwn = step.kind === "user_input" && isOwnReadStep(state.session.steer, step);
+  if (readPrompt !== undefined || isOwn) {
+    noteOwnRead(state.session.steer);
+  }
   if (step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "retry_note") {
     readNoteStep(state, reports, step);
     return;

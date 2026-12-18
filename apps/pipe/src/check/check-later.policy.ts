@@ -124,4 +124,4 @@ function midTurnLater(judging: Judging, later: SentMessage | undefined): readonl
   ];
 }
 
-export { laterMessage, midTurnLater };
+export { givenMeasure, laterMessage, midTurnLater, neverSent };

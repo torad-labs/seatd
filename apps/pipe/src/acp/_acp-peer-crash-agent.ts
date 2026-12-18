@@ -1,7 +1,8 @@
 /**
  * A scripted agent: it opens `agy-1`; it takes a `session/resume` only for the id written in `own-session`, which is
  * how `agy` answers for a conversation of its own, and refuses every other. Its first prompt starts a foreground tool
- * and is never answered; it takes a steer; once `resumed` exists every prompt is written to `prompts` and answered.
+ * and is never answered; it takes a steer; each of the two is written to `given`. Once `resumed` exists every prompt is
+ * written to `prompts` and answered.
  */
 function agentOf(root: string, session: { readonly agy: string; readonly toolId: string }): string {
   const update = JSON.stringify({
@@ -37,8 +38,9 @@ function agentOf(root: string, session: { readonly agy: string; readonly toolId:
     "    *'\"session/prompt\"'*)",
     "      prompts=$((prompts + 1))",
     `      if [ -e '${root}/resumed' ]; then printf '%s\\n' "$line" >> '${root}/prompts';`,
-    `      elif [ "$prompts" = 1 ]; then printf '%s\\n' '${update}'; continue;`,
-    `      else touch '${root}/steered'; fi ;;`,
+    '      elif [ "$prompts" = 1 ]; then',
+    `        printf '%s\\n' "$line" >> '${root}/given'; printf '%s\\n' '${update}'; continue;`,
+    `      else printf '%s\\n' "$line" >> '${root}/given'; touch '${root}/steered'; fi ;;`,
     "  esac",
     `  if [ -f '${root}/prompt-reply' ] && printf '%s' "$line" | grep -q '"session/prompt"'; then`,
     `    printf '{"jsonrpc":"2.0","id":%s,%s}\\n' "$id" "$(cat '${root}/prompt-reply')"; continue;`,

@@ -1,8 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
 import { peerPathExists } from "../adapters/host-files/peer-files.adapter.ts";
 import { controlLine, findControlReply, updateEnvelope } from "./_acp-fake.ts";
+import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { peerMessage, receivePeerReceipt, sendPeerLines } from "./_acp-peer-scene.ts";
 import { type SceneOptions, startPeerSession, TURN_END } from "./_acp-peer-session-scene.ts";
+import { readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
@@ -59,16 +61,36 @@ function foregroundBuild(): JsonRecord {
   });
 }
 
-test("a peer steers immediately but stays behind the foreground tool result on Desktop and disk", async () => {
+/** What the peer's sender was told, and what Desktop and the disk showed of the peer at each point the tests look. */
+interface PeerDuringTool {
+  readonly receipt: unknown;
+  readonly prompts: number;
+  /** Whether Desktop, or the disk, showed the peer while the tool ran. */
+  readonly isShownWhileTool: readonly boolean[];
+  readonly atToolResult: readonly string[];
+  readonly shown: readonly string[];
+  readonly onDisk: readonly string[];
+}
+
+/**
+ * A peer steered in during a foreground tool; with `isWatched`, `agy`'s transcript showed a step in this life, and
+ * `agy` reads the peer after the tool's result.
+ */
+async function steerPeerDuringTool(isWatched: boolean): Promise<PeerDuringTool> {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const transcript = createFakeWakeupWatch();
   const world = await startSession({
     firstPrompt: firstPrompt.promise,
     canSteer: true,
+    ...(isWatched && { wakeupWatch: transcript.port }),
   });
   const sender = await receivePeerReceipt(world.root);
+  const onDesktop = (): readonly string[] => toolAndPeerOrder(world.harness.emitted);
+  let seen: Omit<PeerDuringTool, "onDisk">;
   try {
     world.stdin.push({ type: "user", message: { role: "user", content: "run a command" } });
     await waitUntil(() => world.agy.calls.some((call) => call.method === "session/prompt"));
+    transcript.emit(readStepOf(world.agy, 1));
     world.agy.emit(foregroundBuild());
     await waitUntil(() => world.harness.emitted.some((line) => JSON.stringify(line).includes(TOOL_ID)));
     await sendPeerLines(world.socketPath, [
@@ -76,28 +98,49 @@ test("a peer steers immediately but stays behind the foreground tool result on D
       peerMessage(world.root, "steer-busy", "what do you see?"),
       "",
     ]);
-    expect(await sender.receipt).toMatchObject(
-      wireObject([
-        ["status", "delivered"],
-        ["orig_msg_id", "steer-busy"],
-      ]),
-    );
-    expect(world.agy.calls.filter((call) => call.method === "session/prompt")).toHaveLength(2);
-    expect(toolAndPeerOrder(world.harness.emitted)).not.toContain("peer");
-    expect(toolAndPeerOrder(transcriptRecords(world.harness.transcriptLines))).not.toContain("peer");
-
+    const receipt = await sender.receipt;
+    const prompts = world.agy.calls.filter((call) => call.method === "session/prompt").length;
+    const isShownWhileTool = [
+      onDesktop(),
+      toolAndPeerOrder(transcriptRecords(world.harness.transcriptLines)),
+    ].map((order) => order.includes("peer"));
     world.agy.emit(
       updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: TOOL_ID, status: "completed" }),
     );
-    await waitUntil(() => toolAndPeerOrder(world.harness.emitted).includes("peer"));
-    expect(toolAndPeerOrder(world.harness.emitted)).toEqual(TOOL_ORDER);
+    await waitUntil(() => onDesktop().includes("tool_result"));
+    const atToolResult = onDesktop();
+    transcript.emit(readStepOf(world.agy, 2));
+    await waitUntil(() => onDesktop().includes("peer"));
+    seen = { receipt, prompts, isShownWhileTool, atToolResult, shown: onDesktop() };
   } finally {
     sender.close();
     firstPrompt.resolve(TURN_END);
     world.stdin.end();
     await world.running;
   }
-  expect(toolAndPeerOrder(transcriptRecords(world.harness.transcriptLines))).toEqual(TOOL_ORDER);
+  return { ...seen, onDisk: toolAndPeerOrder(transcriptRecords(world.harness.transcriptLines)) };
+}
+
+const DELIVERED = wireObject([
+  ["status", "delivered"],
+  ["orig_msg_id", "steer-busy"],
+]);
+
+test("a peer steers immediately but stays behind the foreground tool result on Desktop and disk", async () => {
+  const seen = await steerPeerDuringTool(false);
+
+  expect(seen.receipt).toMatchObject(DELIVERED);
+  expect([seen.prompts, ...seen.isShownWhileTool]).toEqual([2, false, false]);
+  expect([seen.shown, seen.onDisk]).toEqual([TOOL_ORDER, TOOL_ORDER]);
+});
+
+test("with agy's reads watched, a peer steered during a foreground tool stays behind its result and agy's read, on Desktop and disk", async () => {
+  const seen = await steerPeerDuringTool(true);
+
+  expect(seen.receipt).toMatchObject(DELIVERED);
+  expect([seen.prompts, ...seen.isShownWhileTool]).toEqual([2, false, false]);
+  expect(seen.atToolResult).not.toContain("peer");
+  expect([seen.shown, seen.onDisk]).toEqual([TOOL_ORDER, TOOL_ORDER]);
 });
 
 test("a peer steered during a foreground tool whose line cannot be saved is dropped and never reaches agy", async () => {

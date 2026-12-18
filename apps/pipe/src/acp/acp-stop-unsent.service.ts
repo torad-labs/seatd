@@ -1,5 +1,5 @@
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
-import { resultFrame } from "./acp-frames.policy.ts";
+import { errorResultFrame, resultFrame } from "./acp-frames.policy.ts";
 import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
 import { isSettingsChange } from "./acp-request-decisions.policy.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
@@ -28,6 +28,17 @@ function isPersonsMessage(entry: QueuedUserAction): boolean {
   return entry.peerDelivery === undefined && !isInboxEntry(entry) && isTypedTurn(entry);
 }
 
+/**
+ * True for a message a Stop can reach before `agy` has it: the person's, unless `agy` already holds it unread
+ * (`isHeldByAgy`), which no Stop takes back from `agy`. Send now names a message only through this, waiting
+ * (`waitingMessageOf`) or taken by the runner, so one `agy` holds is `too_late` before any position is decided. Nor
+ * could it reach the mode positions (`isModeHeldPastWork`) without this: those are only for a message whose hooks still
+ * wait for a mode change, and a held message's hooks admitted it before `agy` was first given it.
+ */
+function isStoppable(entry: QueuedUserAction): boolean {
+  return isPersonsMessage(entry) && entry.isHeldByAgy !== true;
+}
+
 /** Desktop's `interrupt` while no turn runs: marks the person's messages `agy` has not been given as stopped. */
 function stopUnsentMessages(state: AcpSessionState): void {
   if (isTurnInProgress(state)) {
@@ -42,16 +53,28 @@ function stopUnsentMessages(state: AcpSessionState): void {
       waiting.push(action);
     }
   }
-  for (const entry of waiting.filter(isPersonsMessage)) {
+  for (const entry of waiting.filter(isStoppable)) {
     state.stoppedMessages ??= new Set();
     state.stoppedMessages.add(entry.uuid);
   }
 }
 
 /**
+ * `entry` is answered without being shown: one taken from Desktop's queue and never shown is recorded as gone from it,
+ * as a withdrawn one is, so its answer leaves no entry waiting.
+ */
+function recordUnshownGone(state: AcpSessionState, entry: QueuedUserAction): void {
+  if (entry.isQueued && !wasPresented(entry)) {
+    recordWithdrawal(state, entry.uuid);
+  }
+}
+
+/**
  * Called at each step before `agy` is given `entry`: a message a Stop reached is answered, once, with a result saying
  * it was stopped, and the caller goes no further with it. One taken from Desktop's queue and not yet shown is
- * recorded as gone from it, as a withdrawn one is.
+ * recorded as gone from it, as a withdrawn one is. A message `agy` let go of unread past the bound on giving it back
+ * (`settleSteersAtTurnEnd`) is answered so too, or, past a failure, with an error result saying it was not run
+ * (`notRunReason`).
  */
 function isAnsweredAsStopped(state: AcpSessionState, entry: QueuedUserAction): boolean {
   if (state.stoppedMessages?.delete(entry.uuid) !== true) {
@@ -60,23 +83,23 @@ function isAnsweredAsStopped(state: AcpSessionState, entry: QueuedUserAction): b
   if (state.isClosed) {
     return true;
   }
-  if (entry.isQueued && !wasPresented(entry)) {
-    recordWithdrawal(state, entry.uuid);
-  }
+  recordUnshownGone(state, entry);
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
+  const context = { sessionId, uuid: (): string => state.deps.uuid() };
+  if (entry.notRunReason !== undefined) {
+    state.deps.writeLine(errorResultFrame(context, entry.notRunReason, entry.uuid));
+    return true;
+  }
   state.deps.writeLine(
-    resultFrame(
-      { sessionId, uuid: (): string => state.deps.uuid() },
-      {
-        userMessageUuid: entry.uuid,
-        stopReason: STOPPED_REASON,
-        error: undefined,
-        durationMs: 0,
-        usage: EMPTY_USAGE,
-        model: state.currentModel,
-        window: contextWindowOf(state),
-      },
-    ),
+    resultFrame(context, {
+      userMessageUuid: entry.uuid,
+      stopReason: STOPPED_REASON,
+      error: undefined,
+      durationMs: 0,
+      usage: EMPTY_USAGE,
+      model: state.currentModel,
+      window: contextWindowOf(state),
+    }),
   );
   return true;
 }
@@ -148,7 +171,9 @@ export {
   isAnsweredAsStopped,
   isMessageAhead,
   isPersonsMessage,
+  isStoppable,
   priorityNowPlaceOf,
+  recordUnshownGone,
   sendNowBarrierOf,
   stopUnsentMessages,
 };

@@ -302,6 +302,7 @@ export {
   markWaitingEnqueued,
   nextRunnableActionIndex,
   observeQueuedPeerDrop,
+  requeueInSendOrder,
   retireSteer,
   settleInboxSteer,
   waitForCancellingPrompt,

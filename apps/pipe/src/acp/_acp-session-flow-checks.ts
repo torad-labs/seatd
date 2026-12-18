@@ -1,16 +1,20 @@
-import {
-  isAgentWorkFrame,
-  type PromptEnding,
-  resultOf,
-  type Trace,
-  type TraceEvent,
-  withdrawnOf,
-} from "./_acp-model-trace.ts";
+import { isAgentWorkFrame, resultOf, type Trace, type TraceEvent, withdrawnOf } from "./_acp-model-trace.ts";
 import { startFailureCounter } from "./_acp-session-config-opens.ts";
+import {
+  checkFirstDelivery,
+  checkResend,
+  type FlowState,
+  isAccounted,
+  isResendable,
+  noteLetGo,
+  onPromptEnd,
+  onRead,
+} from "./_acp-session-flow-delivery.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
-import { createStopLedger, type StopLedger } from "./_acp-session-stop-checks.ts";
+import { createStopLedger } from "./_acp-session-stop-checks.ts";
 import { textViolations } from "./_acp-session-text-checks.ts";
+import type { JsonRecord } from "./acp.types.ts";
 
 /*
  * The data-flow invariants of the session model: what Desktop sends reaches `agy`, and what `agy` says reaches
@@ -27,90 +31,25 @@ import { textViolations } from "./_acp-session-text-checks.ts";
  *   ends it, its message not given again and its result saying stopped (`_acp-session-stop-checks.ts`);
  * - a turn's result comes only once `agy` has answered every prompt of the turn: a person is not shown a finished
  *   turn while `agy` still holds one of its messages. Production has one exception, a turn ended at `agy`'s reply
- *   while background work holds its prompt (`endTurnAtReply`); it needs `agy`'s transcript, which the model does not
- *   have, so it cannot occur here;
+ *   while background work holds its prompt (`endTurnAtReply`); it needs `agy`'s reply in its transcript, which the
+ *   model's `agy` writes only reads to, so it cannot occur here;
  * - work Desktop was shown is not run a second time without a word: a message `agy` was lost holding is given to
- *   the next `agy` only when nothing of its turn's work had reached Desktop (`isAgentWorkFrame`); otherwise the
- *   turn must say it failed, which the outcome rules hold;
+ *   the next `agy` only when nothing of its turn's work had reached Desktop (`isAgentWorkFrame`), or when it was
+ *   steered into the turn and `agy` had not read it, so none of the work was its; otherwise the turn must say it
+ *   failed, which the outcome rules hold;
  * - each turn's result says whether its messages were done (`_acp-session-outcome-checks.ts`);
  * - each text chunk `agy` streams reaches Desktop once, in the order `agy` said them (`_acp-session-text-checks.ts`).
  * Two restate the translator, because Desktop's contract and recorded session say nothing either way:
  * - a message reaches `agy` again only after `agy` refused or lost its prompt (`retireSteer`,
- *   `reviveAndResendPrompt`): any other resend has `agy` run it twice;
+ *   `reviveAndResendPrompt`), or was stopped before its transcript showed it read the message, which `agy` then keeps
+ *   unread and which is the next turn (`settleSteersAtTurnEnd`), or exited holding it unread: any other resend has
+ *   `agy` run it twice;
  * - a Desktop turn ends with one `result` naming the message that opened it (`user_message_uuid`), however many
  *   messages were steered into it, and a turn `agy` began itself with one naming none. The recorded session never
  *   sends a message mid-turn. This pins the translator's behavior, believed right because a steered message is shown
  *   to Desktop inside the running turn (`showSteered`) and Desktop sees the session go from running to idle once per
  *   result, as it does in the recorded session.
  */
-
-/** Endings after which a message may be given to `agy` again. */
-const RESENDABLE: ReadonlySet<PromptEnding | undefined> = new Set(["refused", "ended"]);
-
-interface FlowState {
-  readonly sent: string[];
-  readonly withdrawn: Set<string>;
-  /** Each message's prompts, in order. */
-  readonly prompts: Map<string, number[]>;
-  readonly endings: Map<number, PromptEnding>;
-  /** Messages Desktop was told by an error result of their own could not run, `agy` not holding them. */
-  readonly reported: Set<string>;
-  /** How many times `agy` had failed to start when each message was sent. */
-  readonly failuresAtSend: Map<string, number>;
-  startFailures: number;
-  /** Counts the times `agy` could not be started, as Desktop sees it (`startFailureCounter`). */
-  countStartFailures(event: TraceEvent): number;
-  readonly turns: Turn[];
-  readonly turnOfPrompt: Map<number, Turn>;
-  /** Prompts `agy` was lost holding after their turn's work had reached Desktop. */
-  readonly lostAfterWork: Set<number>;
-  open: Turn | undefined;
-  readonly stops: StopLedger;
-  readonly found: Violation[];
-}
-
-function isAccounted(state: FlowState, message: string): boolean {
-  return (
-    state.prompts.has(message) ||
-    state.withdrawn.has(message) ||
-    state.reported.has(message) ||
-    state.stops.stopped.has(message)
-  );
-}
-
-function checkFirstDelivery(state: FlowState, message: string): void {
-  const before = state.sent.slice(0, state.sent.indexOf(message));
-  if (before.some((earlier) => !isAccounted(state, earlier))) {
-    state.found.push({
-      invariant: "messages first reach agy in the order Desktop sent them",
-      subject: "a message overtook one sent before it",
-      about: message,
-    });
-  }
-}
-
-function checkResend(state: FlowState, message: string, earlier: number): void {
-  const ending = state.endings.get(earlier);
-  if (state.lostAfterWork.has(earlier)) {
-    state.found.push({
-      invariant:
-        "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
-      subject: "a message given to agy again after Desktop was shown its turn's work",
-      about: message,
-    });
-  }
-  if (!RESENDABLE.has(ending)) {
-    let subject = "while agy still held its earlier prompt";
-    if (ending !== undefined) {
-      subject = "after agy took its earlier prompt";
-    }
-    state.found.push({
-      invariant: "a message reaches agy again only after agy refused or lost it",
-      subject,
-      about: message,
-    });
-  }
-}
 
 function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: "prompt" }>): void {
   const { message } = event;
@@ -121,6 +60,26 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
       about: message,
     });
     return;
+  }
+  state.launchOf.set(event.prompt, event.launch);
+  if (state.gone.has(event.launch)) {
+    state.lost.add(event.prompt);
+  }
+  if (state.open === undefined) {
+    state.open = { opener: message, prompts: [], closed: undefined, hasShownWork: false };
+    state.turns.push(state.open);
+  }
+  for (const carried of [message, ...(event.joined ?? [])]) {
+    onGiven(state, { message: carried, prompt: event.prompt });
+  }
+}
+
+/** `agy` was given `message` in prompt number `prompt`, alone or with others. */
+function onGiven(state: FlowState, given: { readonly message: string; readonly prompt: number }): void {
+  const { message, prompt } = given;
+  state.letGo.delete(message);
+  if (!(state.watched.has(state.launchOf.get(prompt) ?? -1) || state.prompts.has(message))) {
+    state.unwatched.add(message);
   }
   if (state.withdrawn.has(message)) {
     state.found.push({
@@ -137,13 +96,12 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
   } else {
     checkResend(state, message, last);
   }
-  state.prompts.set(message, [...earlier, event.prompt]);
-  if (state.open === undefined) {
-    state.open = { opener: message, prompts: [], closed: undefined, hasShownWork: false };
-    state.turns.push(state.open);
+  state.prompts.set(message, [...earlier, prompt]);
+  const { open } = state;
+  if (open !== undefined) {
+    open.prompts.push({ prompt, message });
+    state.turnOfPrompt.set(prompt, open);
   }
-  state.open.prompts.push({ prompt: event.prompt, message });
-  state.turnOfPrompt.set(event.prompt, state.open);
 }
 
 /** A turn's result was written while `agy` still held some of the turn's prompts. */
@@ -159,12 +117,6 @@ function checkAnswered(state: FlowState, turn: Turn): void {
       about: message,
     });
   }
-}
-
-/** Whether `message` may yet be given to `agy`: it never was, or `agy` refused or lost its last prompt. */
-function isResendable(state: FlowState, message: string): boolean {
-  const last = state.prompts.get(message)?.at(-1);
-  return last === undefined || RESENDABLE.has(state.endings.get(last));
 }
 
 /** An error result for a message `agy` does not hold: Desktop's word that it could not run. */
@@ -214,6 +166,20 @@ function onResult(
   });
 }
 
+function onFrame(state: FlowState, line: JsonRecord): void {
+  if (state.open !== undefined && isAgentWorkFrame(line)) {
+    state.open.hasShownWork = true;
+  }
+  const withdrawn = withdrawnOf(line);
+  if (withdrawn !== undefined) {
+    state.withdrawn.add(withdrawn);
+  }
+  const result = resultOf(line);
+  if (result !== undefined) {
+    onResult(state, result);
+  }
+}
+
 function onEvent(state: FlowState, event: TraceEvent): void {
   state.startFailures = state.countStartFailures(event);
   state.stops.note(event, {
@@ -227,29 +193,34 @@ function onEvent(state: FlowState, event: TraceEvent): void {
     state.failuresAtSend.set(event.uuid, state.startFailures);
   } else if (event.kind === "prompt") {
     onPrompt(state, event);
+  } else if (event.kind === "read") {
+    onRead(state, event);
+  } else if (event.kind === "exited" || event.kind === "closed") {
+    state.gone.add(event.launch);
+    if (event.kind === "exited") {
+      state.exited.add(event.launch);
+    }
+  } else if (event.kind === "cancel") {
+    state.stoppedUpTo.set(event.launch, Math.max(-1, ...state.launchOf.keys()));
   } else if (event.kind === "prompt_end") {
-    state.endings.set(event.prompt, event.ending);
-    if (event.ending === "ended" && state.turnOfPrompt.get(event.prompt)?.hasShownWork === true) {
-      state.lostAfterWork.add(event.prompt);
-    }
+    onPromptEnd(state, event);
   } else if (event.kind === "frame") {
-    if (state.open !== undefined && isAgentWorkFrame(event.line)) {
-      state.open.hasShownWork = true;
-    }
-    const withdrawn = withdrawnOf(event.line);
-    if (withdrawn !== undefined) {
-      state.withdrawn.add(withdrawn);
-    }
-    const result = resultOf(event.line);
-    if (result !== undefined) {
-      onResult(state, result);
-    }
+    onFrame(state, event.line);
   }
+  noteLetGo(state);
 }
 
 function endViolations(state: FlowState): readonly Violation[] {
   const told = new Set([...state.withdrawn, ...state.reported, ...state.stops.stopped]);
-  const found: Violation[] = [...outcomeViolations({ turns: state.turns, told })];
+  const found: Violation[] = [
+    ...outcomeViolations({
+      turns: state.turns,
+      told,
+      read: state.read,
+      readLater: state.readLater,
+      unwatched: state.unwatched,
+    }),
+  ];
   if (state.open !== undefined) {
     found.push({
       invariant: "each Desktop turn ends with one result, naming the message that opened it",
@@ -258,6 +229,13 @@ function endViolations(state: FlowState): readonly Violation[] {
     });
   }
   found.push(...state.stops.endViolations((message) => isAccounted(state, message)));
+  for (const message of [...state.letGo].filter((held) => !told.has(held))) {
+    found.push({
+      invariant: "a message agy let go of unread is given to agy again",
+      subject: "a message agy held only as the copy it kept, which it reads and does not act on",
+      about: message,
+    });
+  }
   const unsettled = state.sent.filter((sent) => !(isAccounted(state, sent) || state.stops.owed.has(sent)));
   for (const message of unsettled) {
     found.push({
@@ -282,6 +260,17 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     turns: [],
     turnOfPrompt: new Map(),
     lostAfterWork: new Set(),
+    letGo: new Set(),
+    read: new Set(),
+    readPrompts: new Set(),
+    readLater: new Set(),
+    watched: new Set(),
+    unwatched: new Set(),
+    launchOf: new Map(),
+    exited: new Set(),
+    gone: new Set(),
+    lost: new Set(),
+    stoppedUpTo: new Map(),
     open: undefined,
     stops: createStopLedger(),
     found: [],

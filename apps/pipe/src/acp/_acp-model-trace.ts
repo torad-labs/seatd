@@ -27,14 +27,29 @@ type TraceEvent =
   | { readonly kind: "ops_end" }
   /** A line the translator wrote Desktop. */
   | { readonly kind: "frame"; readonly line: JsonRecord }
-  /** Launch `launch` of `agy` was given prompt number `prompt`, carrying Desktop's message `message`, if any. */
+  /**
+   * Launch `launch` of `agy` was given prompt number `prompt`, carrying Desktop's message `message`, if any, and after
+   * it the messages `joined`, when the one prompt gives several.
+   */
   | {
       readonly kind: "prompt";
       readonly launch: number;
       readonly prompt: number;
       readonly message: string | undefined;
+      readonly joined?: readonly string[] | undefined;
     }
-  | { readonly kind: "prompt_end"; readonly prompt: number; readonly ending: PromptEnding }
+  /**
+   * Prompt `prompt` ended as `ending`. `isAtDoor` when `agy` turned it away at the door, saying it never took it: a
+   * refusal with that message, not a prompt it took and failed with another error.
+   */
+  | {
+      readonly kind: "prompt_end";
+      readonly prompt: number;
+      readonly ending: PromptEnding;
+      readonly isAtDoor?: true | undefined;
+    }
+  /** `agy`'s transcript shows it read prompt number `prompt`, in a step it cut short (`isCut`) or whole. */
+  | { readonly kind: "read"; readonly launch: number; readonly prompt: number; readonly isCut: boolean }
   /** `agy` sent a request. */
   | { readonly kind: "ask"; readonly launch: number; readonly id: number; readonly method: string }
   /**
@@ -101,10 +116,26 @@ function messageText(uuid: string): string {
 
 const MESSAGE_TEXT = /^message (?<uuid>user-\d+)$/v;
 
-/** The Desktop message a `session/prompt` carries: its last block is the message's own text. */
-function messageOfPrompt(params: JsonRecord): string | undefined {
-  const last = arrayField(params, "prompt").filter(isJsonRecord).at(-1);
-  return MESSAGE_TEXT.exec(stringField(last, "text") ?? "")?.groups?.uuid;
+/**
+ * The Desktop messages a `session/prompt` carries, in order: each is a block of the message's own text, after any the
+ * translator puts first.
+ */
+function messagesOfPrompt(params: JsonRecord): readonly string[] {
+  return arrayField(params, "prompt")
+    .filter(isJsonRecord)
+    .flatMap((block) => MESSAGE_TEXT.exec(stringField(block, "text") ?? "")?.groups?.uuid ?? []);
+}
+
+/** A `prompt` event's message and the messages joined to it in the one prompt. */
+function promptMessagesOf(params: JsonRecord): {
+  readonly message: string | undefined;
+  readonly joined?: string[];
+} {
+  const [message, ...joined] = messagesOfPrompt(params);
+  if (joined.length === 0) {
+    return { message };
+  }
+  return { message, joined };
 }
 
 function framesOf(trace: Trace): readonly JsonRecord[] {
@@ -135,6 +166,14 @@ function answeredIdOf(line: JsonRecord): string | undefined {
     return undefined;
   }
   return stringField(recordField(line, "response"), "request_id");
+}
+
+/** The message an echo shows Desktop as taken in: the `isReplay` user line. */
+function echoedOf(line: JsonRecord): string | undefined {
+  if (line.type !== "user" || line.isReplay !== true) {
+    return undefined;
+  }
+  return stringField(line, "uuid");
 }
 
 /** The message a withdrawal answer says Desktop withdrew. */
@@ -211,18 +250,44 @@ function cancelledCardOf(line: JsonRecord): string | undefined {
   return stringField(line, "request_id");
 }
 
+/**
+ * Whether `agy` on `read.launch` had been given a prompt whose text is the read's (`carriedOf`, the messages each prompt
+ * carried): the same messages for a whole read, the same first one for a read cut short. The translator tells a read
+ * of an `agy`'s own only by the text of a prompt it gave that `agy` (`isAgyWatched`), so the read of a copy a lost `agy`
+ * kept is one too when this one was given that text again.
+ */
+function isOwnRead(
+  read: { readonly launch: number; readonly prompt: number; readonly isCut: boolean },
+  launchOf: ReadonlyMap<number, number>,
+  carriedOf: (prompt: number) => readonly (string | undefined)[],
+): boolean {
+  const text = carriedOf(read.prompt);
+  const isSameText = (given: readonly (string | undefined)[]): boolean => {
+    if (read.isCut) {
+      return given[0] === text[0];
+    }
+    return given.length === text.length && given.every((message, at) => message === text[at]);
+  };
+  return (
+    text[0] !== undefined &&
+    [...launchOf].some(([prompt, launch]) => launch === read.launch && isSameText(carriedOf(prompt)))
+  );
+}
+
 export type { PromptEnding, Trace, TraceEvent };
 export {
   answeredIdOf,
   cancelledCardOf,
   cardIdOf,
   drawnTextOf,
+  echoedOf,
   endingOf,
   frameKeyOf,
   framesOf,
   isAgentWorkFrame,
-  messageOfPrompt,
+  isOwnRead,
   messageText,
+  promptMessagesOf,
   resultOf,
   typeOf,
   withdrawnOf,

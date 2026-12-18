@@ -12,8 +12,11 @@ interface RecordRule {
   readonly textField: string | undefined;
 }
 
-/** Which agent command a mid-turn message waits for before it is sent: the first one, or the background one. */
-type Anchor = "firstCommand" | "background";
+/**
+ * What a mid-turn message waits for before it is sent: the agent's first command, its background one, or the first
+ * thought the agent streams after starting its background one.
+ */
+type Anchor = "firstCommand" | "background" | "backgroundThought";
 
 /** One scenario's agent-facing words: the prompt, the reply word that ends it, and, mid-turn, when to send. */
 interface ScenarioWords {
@@ -21,7 +24,10 @@ interface ScenarioWords {
   readonly reply: string;
   readonly anchor: Anchor | undefined;
   readonly delayMs: number;
-  /** For Send now: how long the check holds after the steered message before it sends the later one. */
+  /**
+   * For Send now: how long the check holds after the steered message before it sends the later one; for Stop on held
+   * messages, after the last of them before it sends Stop.
+   */
   readonly holdMs: number;
 }
 
@@ -62,6 +68,10 @@ interface CheckBounds {
    * agent was in none) to the agent recording that it read it. The agent's own step length is never judged.
    */
   readonly afterStepMs: number;
+  /** Mid-turn, from the last thing the agent streamed of the step a message waited behind to its read of it. */
+  readonly readAfterUpdateMs: number;
+  /** From the agent's read of a message sent mid-turn to Desktop being shown it as taken in (its echo). */
+  readonly echoMs: number;
   /** From Desktop's control request to its answer. */
   readonly answerMs: number;
 }
@@ -73,7 +83,10 @@ type ScenarioName =
   | "midTurnForeground"
   | "midTurnBackground"
   | "midTurnWaiting"
-  | "sendNow";
+  | "midTurnThinking"
+  | "sendNow"
+  | "heldAtStop"
+  | "exitHolding";
 
 interface AgentCheck {
   /** The harness id this check belongs to, as the harness map names it. */
@@ -100,6 +113,8 @@ interface AgentCheck {
   readonly bounds: CheckBounds;
   readonly next: CheckMessage;
   readonly steer: CheckMessage;
+  /** A message that asks the agent to run a command holding its marker, so the times it was run can be counted. */
+  readonly act: CheckMessage;
   readonly scenarios: Readonly<Record<ScenarioName, ScenarioWords>>;
 }
 

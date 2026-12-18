@@ -1,10 +1,19 @@
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
-import type { AgentCheck, CheckMessage, ScenarioName } from "./check-data.types.ts";
-import { commandAt, givenAt, readAt, repliedAt, resultAt, sentAt } from "./check-events.policy.ts";
+import type { AgentCheck, Anchor, CheckMessage, ScenarioName } from "./check-data.types.ts";
+import {
+  commandAt,
+  echoAt,
+  givenAt,
+  readAt,
+  repliedAt,
+  resultAt,
+  sentAt,
+  thoughtAt,
+} from "./check-events.policy.ts";
 import type { ScenarioRun } from "./check-result.types.ts";
 import type { CheckSession } from "./check-session.port.ts";
-import type { SentMessage, SentRequest } from "./check-timeline.types.ts";
+import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
 import { pause, waitFor } from "./check-waits.service.ts";
 
 /*
@@ -16,6 +25,14 @@ import { pause, waitFor } from "./check-waits.service.ts";
 /** How long Desktop leaves between saying a message waits and sending it, as the probe of Desktop saw. */
 const WAITING_LEAD_MS = 300;
 const MS_PER_SECOND = 1000;
+/** What the first message held is called, in each scenario that holds messages. */
+const HELD_LABEL = { heldAtStop: "the first held message", exitHolding: "the held message" } as const;
+/** What each anchor waits for, in the person's words. */
+const AWAITED: Readonly<Record<Anchor, string>> = {
+  firstCommand: "command",
+  background: "background command",
+  backgroundThought: "thought after starting its background command",
+};
 
 interface Driving {
   readonly session: CheckSession;
@@ -135,7 +152,10 @@ async function playReplyTurn(driving: Driving, name: ScenarioName): Promise<Scen
   return runOf(driving, { name, first, later });
 }
 
-/** Waits for the moment a mid-turn message is about: the agent's first command, or its background one. */
+/**
+ * Waits for the moment a mid-turn message is about: the agent's first command, its background one, or the first thought
+ * it streams after starting its background one, the step it then thinks in.
+ */
 async function anchorOf(
   driving: Driving,
   input: { readonly name: ScenarioName; readonly first: SentMessage },
@@ -143,14 +163,19 @@ async function anchorOf(
   const { session, check } = driving;
   const timeline = session.timeline();
   const after = sentAt(timeline, input.first) ?? session.now();
+  const { anchor } = check.scenarios[input.name];
   let text: string | undefined;
-  if (check.scenarios[input.name].anchor === "background") {
+  if (anchor === "background" || anchor === "backgroundThought") {
     text = check.backgroundCommand;
   }
-  return await waitFor(session, {
+  const started = await waitFor(session, {
     ms: check.times.scenarioMs,
     find: () => commandAt(timeline, { rule: check.commandStarted, after, text }),
   });
+  if (started === undefined || anchor !== "backgroundThought") {
+    return started;
+  }
+  return await waitFor(session, { ms: check.times.scenarioMs, find: () => thoughtAt(timeline, started) });
 }
 
 /** A message sent while the agent works: after its first command, or its background one, and a pause. */
@@ -160,13 +185,13 @@ async function playMidTurn(driving: Driving, name: ScenarioName): Promise<Scenar
   const first = firstOf(driving, name);
   const anchorAt = await anchorOf(driving, { name, first });
   if (anchorAt === undefined) {
-    const awaited = check.scenarios[name].anchor ?? "command";
-    const stopped = `the agent started no ${awaited} within ${seconds(check.times.scenarioMs)}`;
+    const awaited = AWAITED[check.scenarios[name].anchor ?? "firstCommand"];
+    const stopped = `the agent showed no ${awaited} within ${seconds(check.times.scenarioMs)}`;
     return runOf(driving, { name, first, stopped });
   }
   await pause(anchorAt + check.scenarios[name].delayMs - session.now());
   const later = await sendMidTurn(driving, check.next);
-  await waitFor(session, {
+  const read = await waitFor(session, {
     ms: check.times.scenarioMs,
     find: () => {
       if (givenAt(timeline, later) === undefined) {
@@ -175,6 +200,11 @@ async function playMidTurn(driving: Driving, name: ScenarioName): Promise<Scenar
       return readAt(timeline, { message: later, rule: check.read });
     },
   });
+  if (read !== undefined) {
+    // Desktop is shown the message as taken in at the read: watched past it for as long as that may take.
+    const echoWaitMs = check.bounds.echoMs + check.times.sameMomentMs;
+    await waitFor(session, { ms: echoWaitMs, find: () => echoAt(timeline, later) });
+  }
   return runOf(driving, { name, first, later, anchorAt });
 }
 
@@ -208,12 +238,57 @@ async function playSendNow(driving: Driving): Promise<ScenarioRun> {
   return runOf(driving, { name, first, steered, later, sendNow, anchorAt });
 }
 
+/**
+ * Messages sent while the agent thinks, each asking it to run a command of its own, then, before it reads them, what
+ * the person's own case took: Stop with two held (`heldAtStop`), or the agent ending with one held (`exitHolding`).
+ * The check waits for the result of the turn they make.
+ */
+async function playHeld(driving: Driving, name: "heldAtStop" | "exitHolding"): Promise<ScenarioRun> {
+  const { session, check } = driving;
+  const timeline = session.timeline();
+  const first = firstOf(driving, name);
+  const anchorAt = await anchorOf(driving, { name, first });
+  if (anchorAt === undefined) {
+    const stopped = `the agent showed no ${AWAITED.backgroundThought} within ${seconds(check.times.scenarioMs)}`;
+    return runOf(driving, { name, first, stopped });
+  }
+  await pause(anchorAt + check.scenarios[name].delayMs - session.now());
+  sendRequest(driving, {
+    label: "message waiting",
+    request: { subtype: "set_message_waiting", waiting: true },
+  });
+  await pause(WAITING_LEAD_MS);
+  const steered = sendMessage(driving, { label: HELD_LABEL[name], words: check.act });
+  let later: SentMessage | undefined;
+  if (name === "heldAtStop") {
+    later = sendMessage(driving, { label: "the second held message", words: check.act });
+  }
+  await pause(check.scenarios[name].holdMs);
+  if (name === "heldAtStop") {
+    sendRequest(driving, { label: "Stop", request: { subtype: "interrupt" } });
+  } else {
+    const ended = session.endAgent();
+    if (ended !== "sent") {
+      return runOf(driving, { name, first, steered, anchorAt, stopped: `the agent was not ended: ${ended}` });
+    }
+  }
+  const isResultOf = (seen: Observation): boolean =>
+    seen.source === "desktopOut" &&
+    seen.record.type === "result" &&
+    seen.record.user_message_uuid === steered.uuid;
+  await waitFor(session, { ms: check.times.scenarioMs, find: () => timeline.find(isResultOf)?.at });
+  return runOf(driving, { name, first, steered, later, anchorAt });
+}
+
 function playScenario(driving: Driving, name: ScenarioName): Promise<ScenarioRun> {
   if (name === "replyEndsTurn" || name === "parallelCommands") {
     return playReplyTurn(driving, name);
   }
   if (name === "sendNow") {
     return playSendNow(driving);
+  }
+  if (name === "heldAtStop" || name === "exitHolding") {
+    return playHeld(driving, name);
   }
   return playMidTurn(driving, name);
 }

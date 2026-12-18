@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
+import { JOINED_REGRESSIONS } from "./_acp-session-joined-regressions.ts";
 import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
 import { CLOSE_REGRESSIONS } from "./_acp-session-model-close-regressions.ts";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
@@ -11,6 +13,11 @@ import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
 import { TWICE_REGRESSIONS } from "./_acp-session-model-twice-regressions.ts";
+import {
+  HELD_REGRESSIONS,
+  LOST_COPY_REGRESSIONS,
+  READ_REGRESSIONS,
+} from "./_acp-session-read-regressions.ts";
 
 /*
  * The generated session model: random orderings of what Desktop and `agy` can do, from a drawn launch, driven
@@ -34,11 +41,11 @@ import { TWICE_REGRESSIONS } from "./_acp-session-model-twice-regressions.ts";
  * - an immediate reply that never lands holding shutdown (`finishImmediateControls`, a fixed second);
  * - a peer inbox message's read (acp-inbox-cancel.service.ts, `readSettleMs`; the model has no peer inbox).
  * The tunable durations are set far past a run, so none fires inside one; the fixed grace is reached only at the end,
- * when a reply has not landed. Nor is `agy`'s transcript, which the model has no watcher for (no `wakeupWatch`): the
- * reads of steered prompts, attempts `agy` throws away, and a turn ended at `agy`'s reply while background work holds
- * its prompt (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it. That turn
- * has a generated model of its own, with a transcript, in `acp-turn-background-model.service.test.ts`; and the end of
- * any turn at a reply that only ACP follows, with a transcript and a manual clock, in
+ * when a reply has not landed. `agy`'s transcript holds only its reads of the prompts it took (`_acp-model-reads.ts`):
+ * not the attempts `agy` throws away, nor a turn ended at `agy`'s reply while background work holds its prompt
+ * (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it. That turn has a
+ * generated model of its own, with a transcript, in `acp-turn-background-model.service.test.ts`; and the end of any
+ * turn at a reply that only ACP follows, with a transcript and a manual clock, in
  * `acp-session-model-quiet.service.test.ts`.
  */
 
@@ -162,6 +169,8 @@ test.each(
     ...RESENT_REGRESSIONS,
     ...CHANGE_REGRESSIONS,
     ...QUESTION_REGRESSIONS,
+    ...READ_REGRESSIONS,
+    ...JOINED_REGRESSIONS,
     ...CLOSE_REGRESSIONS,
   ].map((regression) => [regression.name, regression] as const),
 )("%s: the sequence that showed it holds every invariant", async (_name, regression) => {
@@ -171,9 +180,15 @@ test.each(
 });
 
 test.each(
-  [...SEND_NOW_REGRESSIONS, ...TWICE_REGRESSIONS, ...EXCUSED_RESENT_REGRESSIONS, ...OPENER_REGRESSIONS].map(
-    (regression) => [regression.name, regression] as const,
-  ),
+  [
+    ...SEND_NOW_REGRESSIONS,
+    ...TWICE_REGRESSIONS,
+    ...EXCUSED_RESENT_REGRESSIONS,
+    ...OPENER_REGRESSIONS,
+    ...HELD_REGRESSIONS,
+    ...LOST_COPY_REGRESSIONS,
+    ...GIVE_BACK_REGRESSIONS,
+  ].map((regression) => [regression.name, regression] as const),
 )(
   "%s: the sequence that showed it breaks no invariant but those a named exception excuses",
   async (_name, regression) => {

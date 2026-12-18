@@ -6,27 +6,31 @@ import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { openToolOf } from "./acp-open-tools.policy.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
-import { markPeerRead, takenOf } from "./acp-peer-marks.service.ts";
-import { createPromptReads } from "./acp-prompt-reads.policy.ts";
+import { takenOf } from "./acp-peer-marks.service.ts";
+import { createPromptReads, withUnnamedRead } from "./acp-prompt-reads.policy.ts";
+import { takeUnreadAtTurnStart } from "./acp-read-table.service.ts";
 import { type AcpSessionState, releaseReadyHead } from "./acp-session-mcp.service.ts";
+import {
+  isReadWatchable,
+  noteJoinedRead,
+  noteSteerRead,
+  showUnlessReadWatched,
+  watchFinish,
+} from "./acp-steer-read.service.ts";
 import {
   clearBackgroundTies,
   createBackgroundTies,
   observeCallAnnounced,
 } from "./acp-turn-background.service.ts";
 import { isPromptOfTurn } from "./acp-turn-end.service.ts";
-import {
-  presentUserEntry,
-  sendUserPrompt,
-  showSteered,
-  takeUnshownSteer,
-} from "./acp-turn-prompt.service.ts";
+import { sendUserPrompt, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 import { steerableHead } from "./acp-turn-steer-head.service.ts";
 
 /*
  * Steers queued Desktop messages (human, `seatd` inbox, or peer) into a running `agy` turn via a second
- * `session/prompt`, tracking foreground tool calls and unread prompt reads (`acp-turn-end.service.ts`).
+ * `session/prompt`, tracking foreground tool calls and unread prompt reads (`acp-turn-end.service.ts`). A message
+ * steered in is shown to Desktop when `agy` reads it (`acp-steer-read.service.ts`).
  */
 
 const TERMINAL_TOOL_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
@@ -38,11 +42,23 @@ function createTurnSteerState(): TurnSteerState {
     openForegroundTools: new Map(),
     background: createBackgroundTies(),
     unshown: [],
+    readSteers: new Set(),
+    isFinishedByAgy: false,
+    readAtFinish: new Set(),
+    turnedAway: new Set(),
+    turnedAwayGive: new Set(),
     inboxPrompts: new Map(),
     activePrompt: undefined,
     unreadPrompts: [],
+    parked: [],
     reads: createPromptReads(),
+    readsOf: undefined,
+    isAgyWatched: false,
+    lostCopies: [],
     steerCount: 0,
+    ownReads: 0,
+    ownBodies: [],
+    givenBack: new Map(),
     replied: undefined,
     isOpenerRefused: false,
     heldPrompt: undefined,
@@ -81,12 +97,20 @@ function submitSteer(
   const answer = sendUserPrompt(state, live, entry);
   const steered: ActivePrompt = { uuid: entry.uuid, answer, previous: state.steer.activePrompt };
   state.steer.activePrompt = steered;
+  watchFinish(state, steered);
   state.steer.unreadPrompts = [
     ...state.steer.unreadPrompts.filter((uuid) => uuid !== entry.uuid),
     entry.uuid,
   ];
+  // Shown once `agy` reads it (`acp-steer-read.service.ts`), which is not before the step it is in ends. One steered
+  // for the first time to an `agy` that has shown no read of its own yet is shown as it is given; one given again is
+  // held for its read, unless no read can be seen at all.
+  let isWatched = state.steer.isAgyWatched;
+  if (entry.steerOrder !== undefined || entry.isHeldByAgy === true) {
+    isWatched = isReadWatchable(state);
+  }
   state.steer.unshown.push(accepted);
-  showSteered(state);
+  showUnlessReadWatched(state, [accepted], isWatched);
   void answer.then(
     (settled: AcpAnswer): void => {
       if (pending !== undefined) {
@@ -116,26 +140,23 @@ function steerQueuedUser(state: AcpSessionState, options?: { readonly isFreshOnl
     steerQueuedUser(state, options);
     return;
   }
-  const hasForeground = state.steer.openForegroundTools.size > 0;
-  let persist: () => Promise<void> = (): Promise<void> => {
-    live.drawer.flushOpenMessage("end_turn");
-    return presentUserEntry(state, live, entry);
-  };
-  let steered: QueuedUserAction = { ...entry, isReplayed: true };
-  if (hasForeground) {
-    persist = (): Promise<void> => takenOf(live, entry);
-    steered = { ...entry, isQueued: false, isTaken: true };
-  }
-  steerPeer(state, live, { entry, delivery, isFreshOnly, isReplayPersist: !hasForeground, persist, steered });
+  // Its records are written before `agy` is given it; its own line, as anyone's, once `agy` reads it.
+  steerPeer(state, live, {
+    entry,
+    delivery,
+    isFreshOnly,
+    persist: (): Promise<void> => takenOf(live, entry),
+    steered: { ...entry, isQueued: false, isTaken: true },
+  });
 }
 
 function finishPeerSteer(
   state: AcpSessionState,
   peer: { readonly entry: QueuedUserAction; readonly delivery: PeerDelivery; readonly isFreshOnly: boolean },
-  options: { readonly isGiven: boolean; readonly hasReplayed: boolean },
+  isGiven: boolean,
 ): void {
   inFlightPeerSteers.delete(peer.entry);
-  if (options.isGiven) {
+  if (isGiven) {
     steerQueuedUser(state, { isFreshOnly: peer.isFreshOnly });
     return;
   }
@@ -143,9 +164,6 @@ function finishPeerSteer(
     (action) => action === peer.entry || (action.kind === "user" && action.uuid === peer.entry.uuid),
   );
   if (!peer.delivery.isDropped()) {
-    if (options.hasReplayed && queuedAt >= 0) {
-      state.queuedActions[queuedAt] = { ...peer.entry, isReplayed: true };
-    }
     return;
   }
   if (queuedAt >= 0) {
@@ -158,7 +176,6 @@ interface PeerSteerInput {
   readonly entry: QueuedUserAction;
   readonly delivery: PeerDelivery;
   readonly isFreshOnly: boolean;
-  readonly isReplayPersist?: boolean;
   persist(): Promise<void>;
   readonly steered: QueuedUserAction;
 }
@@ -168,20 +185,15 @@ function steerPeer(state: AcpSessionState, live: LiveSession, peer: PeerSteerInp
     return;
   }
   inFlightPeerSteers.add(peer.entry);
-  let hasReplayed = false;
-  const persistWithMark = async (): Promise<void> => {
-    await peer.persist();
-    hasReplayed = peer.isReplayPersist === true;
-  };
   void peer.delivery
-    .deliver(persistWithMark, (): boolean => {
+    .deliver(peer.persist, (): boolean => {
       if (steerableHead(state, peer.isFreshOnly) !== peer.entry || state.live !== live) {
         return false;
       }
       submitSteer(state, live, { queued: peer.entry, steered: peer.steered });
       return true;
     })
-    .then((isGiven: boolean): void => finishPeerSteer(state, peer, { isGiven, hasReplayed }))
+    .then((isGiven: boolean): void => finishPeerSteer(state, peer, isGiven))
     .catch((error: unknown): void => {
       inFlightPeerSteers.delete(peer.entry);
       state.deps.log(`seatd-pipe: peer steer failed: ${describeError(error)}`);
@@ -216,20 +228,37 @@ function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
   state.wakeup?.onTurnReadyToEnd();
 }
 
-function observeInputRead(state: AcpSessionState, named: string | undefined): void {
+/**
+ * `agy` read a prompt: the one `named` by its whole text; for any other read, the one `withUnnamedRead` takes it for,
+ * which for a read `agy` cut short may be one the turn does not wait on, and for a copy a lost `agy` kept is only of
+ * the messages this `agy` was given again.
+ */
+function observeInputRead(
+  state: AcpSessionState,
+  named: string | undefined,
+  options?: { readonly cut?: string | undefined; readonly body?: string | undefined },
+): void {
   if (!state.isTurnRunning) {
     return;
   }
-  const { unreadPrompts } = state.steer;
+  const { steer } = state;
+  const { unreadPrompts } = steer;
   let read = named;
+  let joined: readonly string[] = [];
+  let isByOrder = false;
   if (named === undefined) {
-    read = unreadPrompts.shift();
-  } else if (unreadPrompts.includes(named)) {
-    unreadPrompts.splice(unreadPrompts.indexOf(named), 1);
+    const { cut, body } = options ?? {};
+    const unnamed = { cut, body, oldest: unreadPrompts[0], own: steer.ownBodies };
+    const counted = withUnnamedRead(steer.reads, steer.lostCopies, unnamed);
+    steer.reads = counted.reads;
+    steer.lostCopies = [...counted.lost];
+    ({ read, joined, isByOrder } = counted);
   }
-  if (read !== undefined) {
-    markPeerRead(state, read);
+  if (read !== undefined && unreadPrompts.includes(read)) {
+    unreadPrompts.splice(unreadPrompts.indexOf(read), 1);
   }
+  noteSteerRead(state, read, { isByOrder });
+  noteJoinedRead(state, joined, { isByOrder });
   if (unreadPrompts.length === 0) {
     state.wakeup?.onTurnReadyToEnd();
   }
@@ -239,6 +268,9 @@ function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, 
   endSteerableTurn(state);
   const opener: ActivePrompt = { uuid, answer, previous: undefined };
   state.steer.activePrompt = opener;
+  state.steer.isFinishedByAgy = false;
+  state.steer.readAtFinish = new Set();
+  watchFinish(state, opener);
   void answer.then(
     (settled: AcpAnswer): void => {
       if (isPromptNotAdmitted(settled) && isPromptOfTurn(state.steer, opener)) {
@@ -249,7 +281,7 @@ function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, 
       state.deps.log(`seatd-pipe: the turn's opening prompt rejected: ${describeError(error)}`);
     },
   );
-  state.steer.unreadPrompts = [uuid];
+  state.steer.unreadPrompts = takeUnreadAtTurnStart(state.steer, uuid);
   clearBackgroundTies(state.steer.background);
   state.steer.replied = Promise.withResolvers<void>();
 }
@@ -258,6 +290,9 @@ function endSteerableTurn(state: AcpSessionState): void {
   state.steer.openForegroundTools.clear();
   clearBackgroundTies(state.steer.background);
   showSteered(state);
+  if (state.steer.activePrompt !== undefined) {
+    state.steer.parked = state.steer.unreadPrompts;
+  }
   state.steer.activePrompt = undefined;
   state.steer.unreadPrompts = [];
   state.steer.replied = undefined;

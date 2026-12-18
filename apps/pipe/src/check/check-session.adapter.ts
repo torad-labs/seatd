@@ -1,3 +1,4 @@
+import type { Delivery, ExactProcess } from "@seatd/host/process-signals.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import { expandHomePath } from "@seatd/pipe-plan/model-switch";
 import { parseJsonRecordLine, recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
@@ -9,6 +10,7 @@ import {
   writeExecutableSync,
   writeOwnTextSync,
 } from "../adapters/host-files/check-files.adapter.ts";
+import { hostSignals } from "../composition/platform.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { type CheckEnv, variableOf } from "./check-env.policy.ts";
 import { KEPT_TIMELINE_FILE } from "./check-kept.policy.ts";
@@ -21,7 +23,7 @@ import {
 } from "./check-launch.policy.ts";
 import { watchProcesses } from "./check-processes.adapter.ts";
 import type { ProcessRow } from "./check-processes.policy.ts";
-import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE } from "./check-recorder.adapter.ts";
+import { REAL_AGENT_VARIABLE, RECORD_FILE_VARIABLE, RECORDER_SOURCE } from "./check-recorder.adapter.ts";
 import { scrubbedRecord, scrubbedText } from "./check-scrub.policy.ts";
 import type { CheckSession } from "./check-session.port.ts";
 import type { EndedNow } from "./check-table.adapter.ts";
@@ -34,11 +36,15 @@ import { CHECK_WORKSPACE_MARK, CHECK_WORKSPACE_MARK_TEXT } from "./check-workspa
  * is read from the translator's stdout; the agent's side from the recorder's wire record; what the agent read, from
  * its transcript once the conversation's id is known. Every line goes on one timeline, which is also appended to
  * the run's `timeline.jsonl`. Requests the translator makes of Desktop (a tool permission, an MCP message) are
- * answered as Desktop answers them in bypass mode. Closing ends the translator, then everything seen under it.
+ * answered as Desktop answers them in bypass mode. Closing ends the translator, then everything seen under it. The
+ * agent can be ended as a person's kill ends it, through the recorder that started it: the life the recorder's pid
+ * named when its line was read, and no other process.
  */
 
 const POLL_MS = 200;
 const CLOSE_GRACE_MS = 3000;
+/** What ending the agent answers when no recorder of it was seen to name its pid. */
+const NO_RECORDER = "not sent: no recorder of the agent was seen";
 
 interface SessionStart {
   readonly self: SelfCommand;
@@ -163,11 +169,21 @@ function spawnTranslator(
   });
 }
 
-/** Follows the agent's side: the wire record, then the transcript once the conversation is known. */
-function followAgent(start: SessionStart, input: { folders: RunFolders; timeline: Timeline }): Tail {
+/**
+ * Follows the agent's side: the wire record, then the transcript once the conversation is known. Each recorder that
+ * starts an agent names its pid (`onRecorder`).
+ */
+function followAgent(
+  start: SessionStart,
+  input: { folders: RunFolders; timeline: Timeline; onRecorder(pid: number): void },
+): Tail {
   const { timeline } = input;
   const wire = tailFile(input.folders.wire, (line) => {
     const entry = parseJsonRecordLine(line);
+    if (entry?.source === RECORDER_SOURCE && typeof entry.pid === "number") {
+      input.onRecorder(entry.pid);
+      return;
+    }
     const record = parseJsonRecordLine(stringField(entry, "line") ?? "");
     const source = stringField(entry, "source");
     const at = entry?.at;
@@ -196,6 +212,26 @@ function followAgent(start: SessionStart, input: { folders: RunFolders; timeline
   return { poll };
 }
 
+/** The recorder of the agent running now, by the life its pid named when its line was read, and its agent's end. */
+function recorderOf(): { note(pid: number): void; endAgent(): Delivery | typeof NO_RECORDER } {
+  let recorder: ExactProcess | undefined;
+  return {
+    note: (pid: number): void => {
+      const life = hostSignals().lifeOf(pid);
+      recorder = undefined;
+      if (life.kind === "known") {
+        recorder = life.value;
+      }
+    },
+    endAgent: (): Delivery | typeof NO_RECORDER => {
+      if (recorder === undefined) {
+        return NO_RECORDER;
+      }
+      return hostSignals().signal(recorder, "SIGTERM");
+    },
+  };
+}
+
 function report(error: unknown): void {
   process.stderr.write(`seatd-pipe --check: ${String(error)}\n`);
 }
@@ -222,7 +258,8 @@ function startSession(start: SessionStart): RunningSession {
       write(desktopAnswerOf(record));
     }
   });
-  const agent = followAgent(start, { folders, timeline });
+  const recorder = recorderOf();
+  const agent = followAgent(start, { folders, timeline, onRecorder: recorder.note });
   const timer = setInterval(() => {
     agent.poll().then(() => undefined, report);
   }, POLL_MS);
@@ -250,6 +287,7 @@ function startSession(start: SessionStart): RunningSession {
       };
     },
     now: () => Date.now(),
+    endAgent: recorder.endAgent,
     conversation: timeline.conversation,
     agentVersion: timeline.agentVersion,
     close,

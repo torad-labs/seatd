@@ -1,9 +1,11 @@
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
 import { answeredAt, repliedAt, resultAt } from "./check-events.policy.ts";
+import { exitHoldingMeasures, heldAtStopMeasures } from "./check-held-stop.policy.ts";
 import { laterMessage, midTurnLater } from "./check-later.policy.ts";
 import { type Judging, judgedVerdictOf, measured, sentOf, unanswered } from "./check-measure.policy.ts";
 import type { Measure, QuestionId, QuestionResult, ScenarioRun } from "./check-result.types.ts";
 import type { Observation, SentMessage, SentRequest } from "./check-timeline.types.ts";
+import { waitingLater } from "./check-waiting-read.policy.ts";
 
 /*
  * The person's questions, answered from a run's timeline. Each question is asked of one scenario, and passes when
@@ -33,9 +35,21 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
     id: "mid-turn-waiting",
     asks: "Is a message sent mid-turn given to the agent and read promptly while the agent waits on its background command?",
   },
+  midTurnThinking: {
+    id: "mid-turn-thinking",
+    asks: "Is a message sent while the agent thinks given to it at once, read at its next step, and shown to Desktop only when the agent reads it?",
+  },
   sendNow: {
     id: "send-now",
     asks: "Is Send now on a message already handed over answered at once, and is a later message given to the agent without waiting for the turn to end?",
+  },
+  heldAtStop: {
+    id: "held-at-stop",
+    asks: "When the person presses Stop while the agent holds two messages it has not read, does each run once and show once, with one result for both?",
+  },
+  exitHolding: {
+    id: "exit-holding",
+    asks: "When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it?",
   },
 };
 
@@ -78,11 +92,11 @@ function sendNowAnswer(judging: Judging, request: SentRequest | undefined): Meas
 const TURN_OVER_NOTE = "the agent had finished its turn before the later message was sent";
 
 /**
- * Whether the first message's turn had already ended when the later message was sent, so a mid-turn question asks
+ * Whether the first message's turn had already ended when the `later` message was sent, so a mid-turn question asks
  * nothing: the agent finished before the moment the scenario waits for.
  */
-function isTurnOverFirst(judging: Judging): boolean {
-  const { first, later } = judging.run;
+function isTurnOverFirst(judging: Judging, later: SentMessage | undefined = judging.run.later): boolean {
+  const { first } = judging.run;
   const firstSent = sentOf(judging.timeline, first);
   const laterSent = sentOf(judging.timeline, later);
   if (firstSent === undefined || laterSent === undefined) {
@@ -101,12 +115,38 @@ function midTurnMeasures(judging: Judging): readonly Measure[] {
   return midTurnLater(judging, judging.run.later);
 }
 
+/** While the agent thinks: given at once, read at its next step, and shown at the read (`check-waiting-read.policy.ts`). */
+function waitingMeasures(judging: Judging): readonly Measure[] {
+  if (isTurnOverFirst(judging)) {
+    return midTurnMeasures(judging);
+  }
+  return waitingLater(judging, judging.run.later);
+}
+
 function sendNowMeasures(judging: Judging): readonly Measure[] {
   if (isTurnOverFirst(judging)) {
     return midTurnMeasures(judging);
   }
   const { run } = judging;
   return [sendNowAnswer(judging, run.sendNow), ...midTurnLater(judging, run.later).slice(0, 1)];
+}
+
+/** Stop while the agent holds messages it has not read (`check-held-stop.policy.ts`). */
+function heldMeasures(judging: Judging): readonly Measure[] {
+  if (isTurnOverFirst(judging)) {
+    return midTurnMeasures(judging);
+  }
+  return heldAtStopMeasures(judging);
+}
+
+/** The agent ended while it holds a message it has not read (`check-held-stop.policy.ts`). */
+function exitMeasures(judging: Judging): readonly Measure[] {
+  if (isTurnOverFirst(judging, judging.run.steered)) {
+    return [
+      unanswered("given to the agent", { boundMs: judging.check.bounds.givenMs, note: TURN_OVER_NOTE }),
+    ];
+  }
+  return exitHoldingMeasures(judging);
 }
 
 /** What each scenario's question is held to. */
@@ -119,7 +159,10 @@ const MEASURES: Readonly<Record<ScenarioName, (judging: Judging) => readonly Mea
   midTurnForeground: midTurnMeasures,
   midTurnBackground: midTurnMeasures,
   midTurnWaiting: midTurnMeasures,
+  midTurnThinking: waitingMeasures,
   sendNow: sendNowMeasures,
+  heldAtStop: heldMeasures,
+  exitHolding: exitMeasures,
 };
 
 /** The question a scenario run asks, answered from the timeline. */

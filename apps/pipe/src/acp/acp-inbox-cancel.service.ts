@@ -3,7 +3,7 @@ import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { withPromptSent, withRead } from "./acp-prompt-reads.policy.ts";
+import { type PromptRead, withPromptSent, withRead } from "./acp-prompt-reads.policy.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
@@ -158,24 +158,30 @@ function confirmInboxPrompt(state: AcpSessionState, uuid: string): void {
 }
 
 /** `agy` is being given this prompt: the text its read will hold is kept until that read is seen. */
-function notePromptSent(state: AcpSessionState, uuid: string, prompt: readonly JsonRecord[]): void {
-  state.steer.reads = withPromptSent(state.steer.reads, uuid, prompt);
+function notePromptSent(
+  state: AcpSessionState,
+  uuid: string,
+  prompt: readonly JsonRecord[],
+  joined: readonly string[] = [],
+): void {
+  state.steer.reads = withPromptSent(state.steer.reads, uuid, prompt, joined);
 }
 
 /**
- * `agy`'s transcript shows a read: the uuid of the prompt it is the read of, when it is exactly one prompt's. A seatd
- * message read is taken from here on, whatever its request does later: `agy`'s own conversation now holds it.
+ * `agy`'s transcript shows a read: the uuid of the prompt it is the read of, when it is exactly one prompt's, and the
+ * messages given with it in that prompt. A seatd message read is taken from here on, whatever its request does later:
+ * `agy`'s own conversation now holds it.
  */
 function observePromptRead(
   state: AcpSessionState,
   step: { readonly content?: string | undefined; readonly isTruncated?: boolean | undefined },
-): string | undefined {
+): Omit<PromptRead, "reads"> {
   const seen = withRead(state.steer.reads, step);
   state.steer.reads = seen.reads;
   if (seen.read !== undefined) {
     confirmInboxPrompt(state, seen.read);
   }
-  return seen.read;
+  return { read: seen.read, joined: seen.joined };
 }
 
 /**

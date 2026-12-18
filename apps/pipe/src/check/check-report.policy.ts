@@ -32,8 +32,15 @@ function secondsOf(ms: number): string {
 
 function measureText(measure: Measure): string {
   let bound = "information, not judged";
+  if (!measure.isInformation) {
+    bound = "judged by order";
+  }
   if (measure.boundMs !== undefined) {
     bound = `bound ${secondsOf(measure.boundMs)}`;
+  }
+  if (measure.ms === undefined && measure.isEndSeen) {
+    // One judged by a count or an order, not a time: what was seen is its note.
+    return `${measure.name}: ${measure.note ?? "seen"}`;
   }
   if (measure.ms === undefined) {
     return `${measure.name}: not measured, ${measure.note ?? "no reason recorded"}`;

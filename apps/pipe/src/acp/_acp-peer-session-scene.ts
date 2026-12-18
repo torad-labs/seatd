@@ -9,7 +9,13 @@ import {
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { inboxKeyPath, peerFolder, validPeerAuth } from "./_acp-peer-scene.ts";
-import type { AcpAnswer, AcpSessionDeps, DiscoveredSkills, SessionRecordStore } from "./acp.types.ts";
+import type {
+  AcpAnswer,
+  AcpSessionDeps,
+  DiscoveredSkills,
+  SessionRecordStore,
+  WakeupWatchPort,
+} from "./acp.types.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { createTranscriptStore } from "./acp-files.adapter.ts";
@@ -33,6 +39,8 @@ interface SceneOptions {
   readonly isTranscriptBroken?: boolean;
   readonly shutdown?: Promise<void>;
   readonly hooks?: SettingsHooks;
+  /** `agy`'s transcript, when a test shows what `agy` read. */
+  readonly wakeupWatch?: WakeupWatchPort;
   beforeBusyWrite?(): Promise<void>;
 }
 
@@ -152,7 +160,11 @@ async function startPeerSession(
   const root = await peerFolder();
   options.trackRoot(root);
   const agy = sceneAgent(options);
-  const harness = createSessionHarness({ argv: ["--session-id=peer-test", "--version=2.1.331"], agy });
+  const harness = createSessionHarness({
+    argv: ["--session-id=peer-test", "--version=2.1.331"],
+    agy,
+    ...(options.wakeupWatch !== undefined && { wakeupWatch: options.wakeupWatch }),
+  });
   const stdin = createLineStream();
   const recordPath = `${root}/sessions/${pid}.json`;
   const published = Promise.withResolvers<void>();

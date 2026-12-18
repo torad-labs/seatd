@@ -1,14 +1,18 @@
+import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { closeAndSettle, settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
+import { GIVEN_BACK_EXCEPTIONS } from "./_acp-session-given-back-exceptions.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { applyOp, startModelRun } from "./_acp-session-model.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import {
   isCancelledAsSuccess,
-  isOpenerResentOverSteer,
+  isCreditedWithLostCopy,
+  isOpenerResentAfterRead,
+  isReadSteerLostToRelaunch,
   isSentNowAhead,
-  isSteerLostToRelaunch,
+  isSteerHeldPastFailure,
 } from "./_acp-session-model-conditions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import type { AcpSessionDeps } from "./acp.types.ts";
@@ -21,7 +25,7 @@ import type { AcpSessionDeps } from "./acp.types.ts";
  * excused here only so the model can keep checking everything else.
  */
 
-const REVIVE_CITE = "executePromptTurn, canReviveEndedPrompt, reviveAndResendPrompt, submitSteer";
+const REVIVE_CITE = "executePromptTurn, canReviveEndedPrompt, reviveAndResendPrompt";
 
 const EXCEPTIONS: readonly Exception[] = [
   {
@@ -29,25 +33,33 @@ const EXCEPTIONS: readonly Exception[] = [
     subject: "a steered message agy lost, in a turn that ended as a success",
     verdict: "defect",
     why:
-      "When agy ends before answering a turn that drew nothing, the translator sends the turn's opening message to " +
-      "the next agy (reviveAndResendPrompt) but not the messages steered into that turn (steerQueuedUser), whose " +
-      "prompts ended with the old agy. Desktop was shown them, and the turn ends with a success result: they are " +
-      "dropped without a word. #87.",
+      "The same revive, when agy had read a message steered into the turn, or given after the turn's own message in " +
+      "one prompt, before it ended, or was given it before any read of that agy's own could be seen: the translator " +
+      "gives the turn's opening message to the next agy (reviveAndResendPrompt) and the turn ends with a success, " +
+      "while the steered message, which may not have been acted on, is neither given again nor reported. #87. A " +
+      "read seen means the message is done on that agy, and where none can be seen the pipe gives no more than main.",
     cite: REVIVE_CITE,
-    holdsFor: isSteerLostToRelaunch,
-    minimal: [{ kind: "user" }, { kind: "user" }, { kind: "exit" }],
+    holdsFor: isReadSteerLostToRelaunch,
+    minimal: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
+    ],
   },
   {
-    invariant: "a message reaches agy again only after agy refused or lost it",
+    invariant:
+      "a message reaches agy again only after agy refused or lost it, or was stopped before reading it",
     subject: "after agy took its earlier prompt",
     verdict: "defect",
     why:
-      "The same revive, when agy had already answered the turn's opening message and only a steered prompt was " +
-      "open when it ended: the opening message is given to the next agy a second time, so agy runs it twice, while " +
-      "the steered message it never answered is dropped. #87.",
+      "When agy ends before a turn drew anything, the translator gives the turn's opening message to the next agy. " +
+      "When agy had read that message and answered its prompt as a message was steered in, it is given a second " +
+      "time, so agy runs it twice; the steered message it had not read goes to the next agy after it. #87.",
     cite: REVIVE_CITE,
-    holdsFor: isOpenerResentOverSteer,
-    minimal: [{ kind: "user" }, { kind: "user" }, { kind: "exit" }],
+    holdsFor: isOpenerResentAfterRead,
+    minimal: [{ kind: "user" }, { kind: "read", isCut: false }, { kind: "user" }, { kind: "exit" }],
   },
   {
     invariant: "a turn agy stopped ends with an error result, as Claude Code's does",
@@ -62,6 +74,93 @@ const EXCEPTIONS: readonly Exception[] = [
     cite: "endPromptTurn, resultFrame",
     holdsFor: isCancelledAsSuccess,
     minimal: [{ kind: "user" }, { kind: "interrupt" }, { kind: "finish", end: "cancelled" }],
+  },
+  {
+    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
+    subject: "a steered message agy refused, in a turn that ended as a success",
+    verdict: "defect",
+    why:
+      "When a steered message's request fails after agy took it (an internal error rather than a refusal at the " +
+      "door) and agy's transcript shows it read the message, the translator does not give it again, since agy has " +
+      "it (retireSteer, withdrawReadSteer), and the turn ends on the answer to the prompt before it, a success: the " +
+      "person is not told the message failed. Found by the model's read operation; reported with the steered-message " +
+      "read change.",
+    cite: "retireSteer, settledPromptAnswer, endPromptTurn",
+    holdsFor: isSteerHeldPastFailure,
+    minimal: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "failed" },
+    ],
+  },
+  {
+    invariant:
+      "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
+    subject: "a refused steer of a stopped turn, never answered as stopped",
+    verdict: "defect",
+    why:
+      "The same message, failed and read, in a turn the person stopped: the translator takes it as one agy has " +
+      "(retireSteer, withdrawReadSteer), so it gets no answer saying it was stopped.",
+    cite: "retireSteer, settledPromptAnswer, endPromptTurn",
+    holdsFor: isSteerHeldPastFailure,
+    minimal: [
+      { kind: "user", priority: "later" },
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "read", isCut: true },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "failed" },
+    ],
+  },
+  {
+    invariant:
+      "a person's steered message is echoed to Desktop only after agy's read of it, and before the turn's result",
+    subject: "an echo before agy read the message",
+    verdict: "intended",
+    why:
+      "A read agy cut short can fit both the copy a lost agy kept and the prompt given again to the next agy carrying " +
+      "the same message and one after it. Whether a resumed agy reads such a copy is not known, so the read is taken " +
+      "as the read of every message either carried: where agy reads the copy first, the later message is shown a " +
+      "little before agy reads the prompt it still holds, and reads next. Taken as unread instead, it would be given " +
+      "to agy once more at a Stop where agy read the prompt, and run twice.",
+    cite: "withUnnamedRead, observeInputRead",
+    holdsFor: isCreditedWithLostCopy,
+    minimal: [
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: true },
+    ],
+    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
+  },
+  {
+    invariant: "a message agy let go of unread is given to agy again",
+    subject: "a message agy held only as the copy it kept, which it reads and does not act on",
+    verdict: "intended",
+    why:
+      "The cost of taking a read that fits both a lost agy's copy and the prompt given again as the read of every " +
+      "message either carried: where agy read only the copy, and exits too before it reads the prompt it holds, the " +
+      "later message, already shown, is not given to agy a third time. Agy saw it only as history. Taken as unread " +
+      "instead, the same exit after a read of the prompt would give it to agy again, and run it twice.",
+    cite: "withUnnamedRead, noteJoinedRead",
+    holdsFor: isCreditedWithLostCopy,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: true },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
   },
   {
     invariant: "messages first reach agy in the order Desktop sent them",
@@ -82,6 +181,7 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "send_now", pick: 0 },
     ],
   },
+  ...GIVEN_BACK_EXCEPTIONS,
   ...CONFIG_EXCEPTIONS,
 ];
 

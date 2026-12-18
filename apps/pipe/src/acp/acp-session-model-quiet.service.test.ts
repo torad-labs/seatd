@@ -259,12 +259,17 @@ test(
  */
 async function checkQuietModel(hasTranscript: boolean): Promise<number> {
   const details = await fc.check(
-    fc.asyncProperty(fc.array(quietOpArb, { maxLength: MAX_OPS, size: "max" }), async (ops) => {
-      const { broken } = await runQuietModel(ops, hasTranscript);
-      if (broken.length > 0) {
-        throw new Error(broken.join("; "));
-      }
-    }),
+    // Whether an `agy` reads what one before it was lost holding is not known of a real one: drawn each way.
+    fc.asyncProperty(
+      fc.array(quietOpArb, { maxLength: MAX_OPS, size: "max" }),
+      fc.boolean(),
+      async (ops, isRead) => {
+        const { broken } = await runQuietModel(ops, hasTranscript, isRead);
+        if (broken.length > 0) {
+          throw new Error(broken.join("; "));
+        }
+      },
+    ),
     { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: BUDGET_MS, timeout: RUN_TIMEOUT_MS },
   );
   if (details.failed) {
