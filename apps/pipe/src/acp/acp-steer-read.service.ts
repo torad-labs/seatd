@@ -197,14 +197,22 @@ function requeueHeld(state: AcpSessionState, entries: readonly QueuedUserAction[
 }
 
 /**
- * Whether message `entry` was given back to this `agy` at an earlier turn's end with no read of that `agy`'s own seen
- * since: with no new evidence, another Stop is no more reason to give it than the first was, and it would run once more
- * each time (`givenBack`).
+ * The `agy` that held the turn's prompts: the read table's owner (`startReadsOf`). An `agy` started in place of a lost
+ * one before the turn's end has been given nothing yet, so it is not the live connection that let go of them.
+ */
+function holderOf(state: AcpSessionState, live: LiveSession): LiveSession["connection"] {
+  return state.steer.readsOf?.connection ?? live.connection;
+}
+
+/**
+ * Whether message `entry` was given back to the `agy` that held it at an earlier turn's end with no read of that
+ * `agy`'s own seen since: with no new evidence, another Stop is no more reason to give it than the first was, and it
+ * would run once more each time (`givenBack`).
  */
 function isGivenBackHere(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): boolean {
   const { steer } = state;
   const back = steer.givenBack.get(entry.uuid);
-  return back?.connection === live.connection && back.reads === steer.ownReads;
+  return back?.connection === holderOf(state, live) && back.reads === steer.ownReads;
 }
 
 /**
@@ -263,7 +271,7 @@ function settleSteersAtTurnEnd(
   requeueHeld(state, again);
   for (const entry of unread) {
     if (again.includes(entry)) {
-      steer.givenBack.set(entry.uuid, { connection: live.connection, reads: steer.ownReads });
+      steer.givenBack.set(entry.uuid, { connection: holderOf(state, live), reads: steer.ownReads });
     } else {
       steer.givenBack.delete(entry.uuid);
     }

@@ -249,6 +249,22 @@ const HELD_SEQUENCES: readonly Regression[] = [
       { kind: "finish", end: "cancelled" },
     ],
   },
+  {
+    name:
+      "a message an exited agy held unread, given after a Stop to the agy started in its place, which cancels it unread, " +
+      "is given back once more: the bound counts the gives to the agy that let it go, whenever the next one started " +
+      "(seed 1362677747, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "slow_open", isSlow: true },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "interrupt" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
 ];
 
 const READ_REGRESSIONS = bothWays(READ_SEQUENCES);
