@@ -62,10 +62,13 @@ test("the programs folder is named for this process, swept once its owner ends, 
   await Bun.write(`${abandoned}/seatd`, "old programs");
   made.push(abandoned);
 
+  // A worker runs files one after another, so an earlier journey file may have made this process's folder already.
+  const mine = `/tmp/seatd-browser-${process.pid}.${await startOf("self")}-programs`;
+  await Bun.spawn(["/bin/rm", "-rf", "--", mine]).exited;
   const first = await ownedProgramsFolder();
   made.push(first.folder);
 
-  expect(first.folder).toBe(`/tmp/seatd-browser-${process.pid}.${await startOf("self")}-programs`);
+  expect(first.folder).toBe(mine);
   expect(first.isNew).toBe(true);
   expect(await Bun.file(`${abandoned}/seatd`).exists()).toBe(false);
 
