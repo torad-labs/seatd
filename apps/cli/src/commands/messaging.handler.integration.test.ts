@@ -52,12 +52,12 @@ describe("sendMessage --wait when the connection drops after the daemon accepted
     expect(run.err[0]).toContain(MESSAGE_ID);
     expect(run.err[0]).toContain("queued");
     const failure = run.err[1] ?? "";
-    expect(failure).toStartWith("✗ seatd sendMessage: cannot reach the daemon");
+    expect(failure).toStartWith("✗ seatd send-message: cannot reach the daemon");
     expect(run.err[2]).toBe(`  UNREACHABLE · exit ${REFUSED_EXIT}`);
     expect(failure).toContain("cannot reach the daemon");
     expect(failure).toContain(MESSAGE_ID);
     expect(failure).toContain("do not send it again");
-    expect(failure).toContain(`seatd deliveryStatus ${MESSAGE_ID}`);
+    expect(failure).toContain(`seatd delivery-status ${MESSAGE_ID}`);
   });
 
   test("under --json the one line on stdout is a failure that carries the accepted message", async () => {
@@ -118,7 +118,7 @@ describe("sendMessage --wait when the connection drops after the wait has read t
       });
       expect(reasonOf(reply)).toContain("actuated");
       expect(reasonOf(reply)).toContain("do not send it again");
-      expect(reasonOf(reply)).toContain(`seatd deliveryStatus ${MESSAGE_ID}`);
+      expect(reasonOf(reply)).toContain(`seatd delivery-status ${MESSAGE_ID}`);
     },
     SLOW_TEST_TIMEOUT_MS,
   );
@@ -167,7 +167,7 @@ describe("a message with nothing in it", () => {
         expect(fromStdin.code).toBe(2);
         expect(fromWords.err).toEqual(fromStdin.err);
         expect(fromWords.err).toEqual([
-          "✗ seatd sendMessage: bad invocation: the message is empty",
+          "✗ seatd send-message: bad invocation: the message is empty",
           "  USAGE · exit 2",
         ]);
         expect(daemon.verbs).not.toContain("sendMessage");

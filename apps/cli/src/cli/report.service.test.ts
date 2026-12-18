@@ -92,7 +92,7 @@ describe("reporting a refusal", () => {
       }),
       view: () => viewOf({ wire: null, out: [] }),
     });
-    expect(alreadyPrefixed.err[0]).toBe("✗ seatd sendMessage: unknown seat: worker-9");
+    expect(alreadyPrefixed.err[0]).toBe("✗ seatd send-message: unknown seat: worker-9");
   });
 
   test("a daemon that cannot be reached says so in its own words", () => {

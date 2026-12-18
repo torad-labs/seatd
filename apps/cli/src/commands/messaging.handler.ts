@@ -1,5 +1,6 @@
 import type { SendMessageRequest } from "@seatd/client/seatd-client";
 import type { DeliveryStatusResult, SendMessageResult } from "@seatd/protocol/verb-results-messaging";
+import { typedInvocation } from "../cli/command-alias.policy.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
 import {
@@ -106,7 +107,7 @@ function unsettledReason(input: {
   if (waited.lostRead === undefined) {
     return `message ${messageId} did not settle within ${WAIT_DEADLINE_MS / MS_PER_SECOND} s; it is ${waited.last.state}`;
   }
-  return `message ${messageId} was ${waited.last.state} when the daemon stopped answering: ${failureOf(waited.lostRead).reason}; it may still be delivered, so do not send it again (seatd deliveryStatus ${messageId} says where it stands)`;
+  return `message ${messageId} was ${waited.last.state} when the daemon stopped answering: ${failureOf(waited.lostRead).reason}; it may still be delivered, so do not send it again (${typedInvocation("deliveryStatus")} ${messageId} says where it stands)`;
 }
 
 /** What the spinner says while the message is in the state. */
@@ -153,7 +154,7 @@ async function awaitVerdict(accepted: SendMessageResult, context: CommandContext
       return reportFailure(context.report, {
         failure: {
           ...failure,
-          reason: `${failure.reason}; message ${messageId} was already queued and may still be delivered, so do not send it again (seatd deliveryStatus ${messageId} says where it stands)`,
+          reason: `${failure.reason}; message ${messageId} was already queued and may still be delivered, so do not send it again (${typedInvocation("deliveryStatus")} ${messageId} says where it stands)`,
         },
         result: sendMessageWire(accepted),
       });
@@ -215,7 +216,7 @@ export async function sendMessageCommand(
   // The id is the only handle on a message the daemon now owns. It goes out before the wait starts, so a
   // caller that is killed, times out or loses the connection mid-wait still knows what was queued.
   context.report.output.err(
-    `seatd sendMessage: message ${outcome.value.messageId} accepted (${outcome.value.state}) for ${command.seat}; waiting for its verdict`,
+    `${typedInvocation("sendMessage")}: message ${outcome.value.messageId} accepted (${outcome.value.state}) for ${command.seat}; waiting for its verdict`,
   );
   return awaitVerdict(outcome.value, context);
 }

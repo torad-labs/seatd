@@ -40,6 +40,7 @@ function closedOver(failure: Error): string[] {
 test("closing over a terminal that is gone says nothing, whether the failure carries a code or only the code's name", () => {
   expect(closedOver(Object.assign(new Error("closed"), { code: "EIO" }))).toEqual([]);
   expect(closedOver(new Error("EPIPE: broken pipe, write"))).toEqual([]);
+  expect(closedOver(Object.assign(new Error("Socket is closed"), { code: "ERR_SOCKET_CLOSED" }))).toEqual([]);
 });
 
 test("closing over a terminal that fails for any other reason says what failed, for raw mode and for the screen", () => {

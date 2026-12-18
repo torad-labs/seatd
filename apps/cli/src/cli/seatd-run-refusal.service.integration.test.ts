@@ -35,7 +35,7 @@ describe("a refusal of a command that acts on a message", () => {
     const onSeat = await refusedWithoutDaemon("status", "builder-a");
 
     expect(onMessage.code).toBe(EXIT_CODE.refused);
-    expect(onMessage.err[0]).toContain("seatd deliveryStatus m-17:");
+    expect(onMessage.err[0]).toContain("seatd delivery-status m-17:");
     expect(onSeat.err[0]).toContain("seatd status builder-a:");
   });
 });
