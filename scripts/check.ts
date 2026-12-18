@@ -6,6 +6,7 @@
 // See CONTRIBUTING.md.
 
 import { TEMP_FOLDER, withVariable } from "./environment.ts";
+import { staticStepsAtOnceOn } from "./host-sizing.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
 import { testCommand, testReportVerdict } from "./test-command.ts";
@@ -62,26 +63,10 @@ const ARGUMENT_BYTE_LIMIT = 1_048_576;
 const ARGUMENT_POINTER_BYTES = 8;
 /** The NUL that ends each argument and each variable. */
 const NUL_BYTES = 1;
-/**
- * The steps to run at once on a machine with few cores: the figure this was for every machine, written for a check
- * host with 4 GiB, where tsc, knip and the native compile each take much of it.
- */
-const LEAST_STATIC_STEPS = 2;
-/** The most to run at once: there are seven static steps, and the two tsc programs are the only heavy pair. */
-const MOST_STATIC_STEPS = 6;
-/** The CPUs one of these steps is given: tsc over the whole workspace holds 2.7 GiB and keeps a core busy. */
-const CPUS_PER_STATIC_STEP = 2;
 
-/**
- * How many steps run at once between the install and the tests: one per couple of this machine's CPUs. The steps are
- * heavy in memory as well -- tsc over the workspace peaks at 2.7 GiB -- and the CPUs stand for that, since a machine
- * with cores to spare has the memory to match, and reading memory would mean `node:os`, which dependency-cruiser
- * keeps to the native build's load average. The machine's load is not read either, for the reason
- * scripts/test-command.ts gives.
- */
+/** What this machine answers. */
 function staticStepsAtOnce(): number {
-  const byCpus = Math.floor(navigator.hardwareConcurrency / CPUS_PER_STATIC_STEP);
-  return Math.max(LEAST_STATIC_STEPS, Math.min(MOST_STATIC_STEPS, byCpus));
+  return staticStepsAtOnceOn(navigator.hardwareConcurrency);
 }
 const MS_PER_SECOND = 1000;
 const BYTES_PER_MIB = 1_048_576;

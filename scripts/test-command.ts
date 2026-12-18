@@ -5,6 +5,7 @@
 // durations in scripts/test-timings.json. How many workers is the machine's answer, not a constant: see workerCount.
 
 import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
+import { workerCountOf } from "./host-sizing.ts";
 import {
   describeFailed,
   describeSkipped,
@@ -17,41 +18,13 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 /** How many of the slowest test files a run names, with what each took. */
 const SLOWEST_FILES = 12;
-/**
- * The workers to run on a machine with few cores. This was the figure for every machine, written for a check host
- * with 4 GiB.
- */
-const LEAST_WORKERS = 4;
-/**
- * The most to run at once. Measured on a 16-core host: the suite takes 388-412 s on 4 workers, 194-211 s on 8,
- * 141-153 s on 12 and 131 s on 16. Past 8 it reddens: the browser journeys lose their race for the machine, and
- * seat-inspector-journey failed waiting 30 s for an element at both 12 and 16. Eight held over six runs, with one
- * failure in a pipe test that also cannot be pinned to the worker count. So the suite stops where it is still twice
- * as fast and no less sound, and the rest waits on the journeys standing up under load.
- */
-const MOST_WORKERS = 8;
-/** The CPUs left for everything else on the machine: other agents, the editor, the daemon under test. */
-const SPARE_CPUS = 4;
 
-/**
- * How many workers the suite runs on: the asked-for count when one is set, else this machine's CPUs less a few,
- * between `LEAST_WORKERS` and `MOST_WORKERS`.
- *
- * Only the CPUs are read. Memory does not bind -- the whole suite was measured at about 1 GiB resident across every
- * worker -- and `node:os` is kept to the native build's load average by dependency-cruiser, which is the right rule:
- * a reading this did not need is not a reason to widen it. Nor is the machine's load read. A first version fell back
- * to `LEAST_WORKERS` above three quarters of the CPUs, and the shared build boxes sit there all day, so it turned
- * "the machine is busy" into "your check takes twice as long" and gave back the whole gain. The workers mostly wait
- * on child processes rather than saturating a core, `SPARE_CPUS` already leaves room, and a run that must stand
- * aside says so with the variable.
- */
+/** What this machine answers. Bun reads a CPU quota, so a capped run is sized to its cap without being told. */
 function workerCount(): number {
-  const asked = Number(Bun.env[SEATD_VARIABLE.testWorkers.current]);
-  if (Number.isInteger(asked) && asked > 0) {
-    return asked;
-  }
-  const byCpus = navigator.hardwareConcurrency - SPARE_CPUS;
-  return Math.max(LEAST_WORKERS, Math.min(MOST_WORKERS, byCpus));
+  return workerCountOf({
+    asked: Bun.env[SEATD_VARIABLE.testWorkers.current],
+    cpus: navigator.hardwareConcurrency,
+  });
 }
 /**
  * How many concurrent test cases each worker runs: bunfig.toml runs every integration file's cases concurrently, and
