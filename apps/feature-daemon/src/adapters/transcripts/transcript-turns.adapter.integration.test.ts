@@ -197,49 +197,8 @@ describe("transcript adapter counting text too short to tell turns apart", () =>
   });
 });
 
-describe("transcript adapter counting identical repeat messages", () => {
-  test("countMatches counts distinct turns for identical repeat messages", () => {
-    withHome((homeDir) => {
-      const workDir = "/home/m/x";
-      const sessionId = "sess-repeat";
-      const stamped = "host: deploy please";
-      const normalized = normalizeTranscriptText(stamped);
-      const adapter = adapterFor(homeDir, () => ({
-        provider: "claude",
-        workDir,
-        harnessSessionId: sessionId,
-      }));
-      const path = locatedPath(adapter, "builder-a");
-
-      // Baseline file has one occurrence.
-      writeTranscript(path, [userLine(stamped)]);
-      const baselineBytes = sizeOf(adapter, path);
-      const baselineCount = adapter.countMatches(path, { fromByte: 0, toByte: baselineBytes, normalized });
-      expect(baselineCount).toBe(1);
-
-      // Append same message again: file now has two distinct turns with same normalized text.
-      appendLine(path, userLine(stamped));
-      const currentBytes = sizeOf(adapter, path);
-      const total = adapter.countMatches(path, { fromByte: 0, toByte: currentBytes, normalized });
-      expect(total).toBe(2);
-
-      // The distinct-turn rule: a new message needs a new turn after baseline.
-      // After baseline, total (2) > prior (1) holds, so the message is confirmed.
-      expect(total > baselineCount).toBe(true);
-
-      // If we take baseline again after two messages, a third identical needs its own turn.
-      const secondBaseline = total;
-      appendLine(path, userLine(stamped));
-      const afterThird = sizeOf(adapter, path);
-      const afterThirdTotal = adapter.countMatches(path, { fromByte: 0, toByte: afterThird, normalized });
-      expect(afterThirdTotal).toBe(IDENTICAL_SENDS_WRITTEN);
-      expect(afterThirdTotal > secondBaseline).toBe(true);
-    });
-  });
-});
-
 describe("transcript adapter counting from a baseline", () => {
-  test("countMatches respects fromByte/toByte slicing and baseline semantics", () => {
+  test("countMatches counts each identical repeat as its own turn, and from a baseline only the turns after it", () => {
     withHome((homeDir) => {
       const workDir = "/home/m/x";
       const sessionId = "sess-baseline";
@@ -264,6 +223,15 @@ describe("transcript adapter counting from a baseline", () => {
       const afterBaseline = adapter.countMatches(path, { fromByte: baseline, toByte: now, normalized });
       expect(total).toBe(2);
       expect(afterBaseline).toBe(1);
+
+      // A third identical message needs a turn of its own too: the count past either baseline keeps growing.
+      appendLine(path, userLine(stamped));
+      const afterThird = sizeOf(adapter, path);
+      expect(adapter.countMatches(path, { fromByte: 0, toByte: afterThird, normalized })).toBe(
+        IDENTICAL_SENDS_WRITTEN,
+      );
+      expect(adapter.countMatches(path, { fromByte: baseline, toByte: afterThird, normalized })).toBe(2);
+      expect(adapter.countMatches(path, { fromByte: now, toByte: afterThird, normalized })).toBe(1);
     });
   });
 });

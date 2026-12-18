@@ -1,10 +1,19 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import type { OutputLogSink } from "#features/seats/seat-output-log.port.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createOutputLogs } from "./output-log.adapter.ts";
 
 const SHARED_CAP = 5;
+const REOPENED_TIMES = 20;
 
 const folders: string[] = [];
 
@@ -42,6 +51,11 @@ function sinkAt(path: AbsolutePath): OutputLogSink {
     throw new Error(`output log refused: ${opened.error.reason}`);
   }
   return opened.value;
+}
+
+/** How many descriptors this process holds now, as the system lists them. */
+function openDescriptorCount(): number {
+  return readdirSync("/dev/fd").length;
 }
 
 describe("a seat output log", () => {
@@ -99,5 +113,19 @@ describe("a seat output log", () => {
     if (beside.ok) {
       beside.value.close();
     }
+  });
+});
+
+describe("a seat output log, once closed", () => {
+  test("a closed sink gives its file descriptor back, so a seat started again and again never runs the daemon out of them", () => {
+    const path = logPathInNewFolder();
+    const before = openDescriptorCount();
+    for (let round = 0; round < REOPENED_TIMES; round += 1) {
+      const sink = sinkAt(path);
+      expect(openDescriptorCount()).toBeGreaterThan(before);
+      sink.close();
+      sink.close();
+    }
+    expect(openDescriptorCount()).toBe(before);
   });
 });
