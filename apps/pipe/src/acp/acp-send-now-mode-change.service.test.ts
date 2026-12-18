@@ -39,9 +39,10 @@ interface Taken {
 
 /**
  * What waits in the queue ahead of the mode change: nothing; a rename, served only in its turn; or a read of the
- * settings sent before `agy` is open, served at once once it is, mid-turn included.
+ * settings sent before `agy` is open, served at once once it is, mid-turn included; or an earlier mode change and then a
+ * rename, so the change the message waits for is the later one, held by the rename.
  */
-type Ahead = "nothing" | "rename" | "settings-read";
+type Ahead = "nothing" | "rename" | "settings-read" | "mode-then-rename";
 
 /** A scene whose message taken waits at its hook until `admitTaken`, its turn running until `endTakenTurn`. */
 function sceneOf(): Taken {
@@ -92,7 +93,10 @@ async function takenWithModeBehind(ahead: Ahead): Promise<Taken> {
     () => scene.runs.some((run) => run.payload.prompt === TAKEN),
     "the taken message's hook runs",
   );
-  if (ahead === "rename") {
+  if (ahead === "mode-then-rename") {
+    scene.stdin.push(controlLine("mode-0", { subtype: "set_permission_mode", mode: "acceptEdits" }));
+  }
+  if (ahead === "rename" || ahead === "mode-then-rename") {
     scene.stdin.push(controlLine("rename-1", { subtype: "rename_session", title: "Renamed" }));
   } else if (ahead === "settings-read") {
     scene.stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
@@ -194,6 +198,26 @@ test("with a request served while agy is open queued ahead of that mode change, 
   }
   expect(outcome).toBe("applied");
   expect(taken.stops()).toBe(1);
+  expect(promptsOf(scene)).toEqual([expect.stringContaining(TAKEN), expect.stringContaining(URGENT)]);
+  expect(resultsOf(scene)).toEqual(["u-taken", "u-urgent"]);
+});
+
+test("with a mode change and then a rename queued ahead of the mode change a message's hooks await, Send now on that message is too late, and nothing is stopped", async () => {
+  const taken = await takenWithModeBehind("mode-then-rename");
+  const { scene } = taken;
+  const outcomes: (string | undefined)[] = [];
+  try {
+    outcomes.push(await sendNow(scene, "send-now-1", "u-urgent"));
+    taken.admitTaken();
+    await waitUntil(() => promptsOf(scene).length > 0, "the taken work's turn starts");
+    outcomes.push(await sendNow(scene, "send-now-2", "u-urgent"));
+    taken.endTakenTurn();
+    await waitUntil(() => resultsOf(scene).includes("u-taken"), "the taken work's result");
+  } finally {
+    await finish(taken);
+  }
+  expect(outcomes).toEqual(["too_late", "too_late"]);
+  expect(taken.stops()).toBe(0);
   expect(promptsOf(scene)).toEqual([expect.stringContaining(TAKEN), expect.stringContaining(URGENT)]);
   expect(resultsOf(scene)).toEqual(["u-taken", "u-urgent"]);
 });
