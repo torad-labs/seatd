@@ -6,6 +6,7 @@ import { result } from "./_acp-model-trace-lines.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import { runModel } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * What `agy` still waits on when it asks under an id another of its requests holds (`_acp-model-questions.ts`): the
@@ -117,7 +118,7 @@ async function firstEndingOf(ops: readonly ModelOp[]): Promise<string | undefine
 }
 
 test("a request written after an unread question reaches the translator after it", async () => {
-  const { trace } = await runModel(
+  const { trace, violations } = await runModel(
     [
       { kind: "user" },
       { kind: "ask", method: PERMISSION, isIdReused: false, isUnread: true },
@@ -126,13 +127,31 @@ test("a request written after an unread question reaches the translator after it
     ],
     FLAGS,
   );
-  const cardAt = trace.findIndex((event) => event.kind === "frame" && cardIdOf(event.line) !== undefined);
-  const refusedAt = trace.findIndex((event) => event.kind === "reply" && event.answers === undefined);
+  let permissionId: number | undefined;
+  let readId: number | undefined;
+  for (const event of trace) {
+    if (event.kind === "ask" && event.method === PERMISSION) {
+      permissionId = event.id;
+    } else if (event.kind === "ask" && event.method === READ) {
+      readId = event.id;
+    }
+  }
+  const cardAt = trace.findIndex((event) => {
+    if (event.kind !== "frame" || cardIdOf(event.line) === undefined) {
+      return false;
+    }
+    const request = recordField(event.line, "request");
+    return stringField(request, "tool_use_id") === `ask-${String(permissionId)}`;
+  });
+  const refusedAt = trace.findIndex(
+    (event) => event.kind === "reply" && event.answers === undefined && event.id === readId,
+  );
   expect(cardAt).toBeGreaterThanOrEqual(0);
   expect(refusedAt).toBeGreaterThan(cardAt);
+  expect(violations).toEqual([]);
 });
 
-test("agy refuses a prompt at the door while its question waits, though a read was asked under the same id", async () => {
+test("agy refuses a prompt at the door while its question waits", async () => {
   const ending = await firstEndingOf([
     { kind: "initialize" },
     { kind: "ask", method: PERMISSION, isIdReused: false, isUnread: true },

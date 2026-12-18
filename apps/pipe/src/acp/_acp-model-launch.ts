@@ -17,7 +17,7 @@ import { stringField } from "./acp-json.policy.ts";
  * - `agy` writes each answer to one channel, which carries them in the order written. What it decides on arrival
  *   waits in that channel until the model delivers it, so the translator may act before it sees an answer already
  *   given; `finish` decides the running prompt and delivers everything written. A question `agy` asks may wait there
- *   too, unread (`_acp-model-questions.ts`), and is read before what it wrote after;
+ *   too, unread (`_acp-model-questions.ts`), and is read before any request it wrote after;
  * - a launch that exits first delivers what it wrote and then ends the running prompt; one the session closes ends
  *   everything, as a closed channel ends the requests it still holds. A prompt sent to a launch that exited or was
  *   closed is given and ends at once, unanswered: the translator gave it, and no `agy` was there to take it.
@@ -61,7 +61,7 @@ interface Launch {
   readonly running: OpenPrompt[];
   /** Answers `agy` wrote that the translator has not read yet, in the order written. */
   readonly written: { readonly open: OpenPrompt; readonly answer: AcpAnswer }[];
-  /** Questions `agy` wrote that the translator has not read yet (`_acp-model-questions.ts`). */
+  /** Requests and notices `agy` wrote that the translator has not read yet (`_acp-model-questions.ts`). */
   readonly unread: JsonRecord[];
   /** The model and thinking level this launch holds. */
   readonly held: Held;

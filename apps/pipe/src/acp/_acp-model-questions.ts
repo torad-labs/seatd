@@ -7,11 +7,12 @@ import { recordField } from "./acp-json.policy.ts";
 /*
  * Questions `agy` asks: a permission or an elicitation, which it waits on from the moment it writes it, refusing a
  * new prompt at the door until it is answered (`_acp-model-launch.ts`). One the translator has not read yet waits in
- * `agy`'s channel and is read with what `agy` wrote after it, as a real one is when it crosses a prompt on the way:
- * a message typed then is steered to an `agy` still waiting on the question, which refuses it, and the translator
- * holds that refused steer until the question is answered or a step of the turn ends. What is still unread is read
- * before the session closes the launch, or Desktop its input: written earlier, it arrives first. `agy` may withdraw
- * a question no one answered, as ACP's `$/cancel_request` lets it.
+ * `agy`'s channel, and any request `agy` writes after it queues behind it, as a real pipe delivers what a process
+ * wrote in order: written earlier, it arrives first. A message typed then is steered to an `agy` still waiting on
+ * the question, which refuses it, and the translator holds that refused steer until the question is answered or a
+ * step of the turn ends. What is still unread is read before the session closes the launch, or Desktop its input.
+ * (`session/update` notifications are delivered as written and do not wait behind it.) `agy` may withdraw a question
+ * no one answered, as ACP's `$/cancel_request` lets it.
  *
  * The model's `agy` may ask under an id one of its requests still holds. JSON-RPC names a request only by its id
  * (ACP's `$/cancel_request` names one the same way), so an answer under that id does not say which request it ends;
@@ -84,7 +85,7 @@ function unansweredQuestions(trace: Trace, launch: number): readonly JsonValue[]
     .map((request) => request.id);
 }
 
-/** A launch's side of its questions: how it writes to the translator, and what it wrote that is not read yet. */
+/** A launch's side of its questions: how it writes to the translator, and the requests it wrote not read yet. */
 interface Questioned {
   readonly index: number;
   readonly agent: { emit(message: JsonRecord): void };
@@ -114,7 +115,10 @@ function writeAgentLine(launch: Pick<Questioned, "agent" | "unread">, line: Json
   }
 }
 
-/** `agy` asks `ask`, read by the translator at once, or left unread until `readQuestions`. */
+/**
+ * `agy` asks `ask`, left unread when `isUnread`; otherwise read now, or queued behind an earlier unread line and
+ * read with it by `readQuestions`.
+ */
 function writeQuestion(
   trace: TraceEvent[],
   launch: Questioned,
@@ -148,7 +152,7 @@ function withdrawQuestion(trace: readonly TraceEvent[], launch: Questioned, pick
   writeAgentLine(launch, notice);
 }
 
-/** The translator reads the questions `agy` wrote and it has not read yet. */
+/** The translator reads the requests `agy` wrote and it has not read yet. */
 function readQuestions(launch: Pick<Questioned, "agent" | "unread">): void {
   for (const request of launch.unread.splice(0)) {
     launch.agent.emit(request);
