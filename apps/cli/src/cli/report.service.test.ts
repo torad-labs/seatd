@@ -25,6 +25,7 @@ function sink(): { readonly output: Output; readonly out: string[]; readonly err
 const UNKNOWN_SEAT_EXIT = 3;
 const REFUSED_EXIT = 4;
 const DELIVERY_FAILED_EXIT = 5;
+const ENDED_AT_MS = 1_795_125_845_000;
 
 function contextOf(command: ReportContext["command"], isJson: boolean, output: Output): ReportContext {
   return { command, isJson, output, looks: PLAIN_LOOKS };
@@ -104,6 +105,42 @@ describe("reporting a refusal", () => {
     expect(written.err).toEqual([
       "✗ seatd list: cannot reach the daemon: Failed to connect",
       `  UNREACHABLE · exit ${REFUSED_EXIT}`,
+    ]);
+  });
+});
+
+describe("reporting a refusal of a seat that ended", () => {
+  test("under --json a refusal of a seat that ended carries how, beside the reason, and a human sees no change", () => {
+    const refused = err({
+      kind: "refused" as const,
+      error: "UNKNOWN_SEAT" as const,
+      reason: "unknown seat: probe (exited, exit 2)",
+      ended: { exitCode: 2, end: "natural", endedAt: ENDED_AT_MS },
+    });
+    const json = sink();
+    reportOutcome(contextOf("status", true, json.output), {
+      outcome: refused,
+      view: () => viewOf({ wire: null, out: [] }),
+    });
+    expect(json.out.map((line) => JSON.parse(line))).toEqual([
+      {
+        ok: false,
+        command: "status",
+        error: "UNKNOWN_SEAT",
+        reason: "unknown seat: probe (exited, exit 2)",
+        exitCode: 2,
+        end: "natural",
+        endedAt: ENDED_AT_MS,
+      },
+    ]);
+    const human = sink();
+    reportOutcome(contextOf("status", false, human.output), {
+      outcome: refused,
+      view: () => viewOf({ wire: null, out: [] }),
+    });
+    expect(human.err).toEqual([
+      "✗ seatd status: unknown seat: probe (exited, exit 2)",
+      `  UNKNOWN_SEAT · exit ${UNKNOWN_SEAT_EXIT}`,
     ]);
   });
 });

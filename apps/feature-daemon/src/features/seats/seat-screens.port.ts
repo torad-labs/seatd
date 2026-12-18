@@ -19,7 +19,10 @@ export interface SeatScreens {
   /** Replaces the seat's screen engine in place at its current size, preserving watchers and waiters. */
   reset(seat: SeatName): void;
   markTruncated(seat: SeatName): void;
+  /** Closes the screen, and drops the text `freeze` kept of it. */
   close(seat: SeatName): void;
+  /** Closes the screen as the seat's process ends, keeping what it printed readable by `capture` until `close`. */
+  freeze(seat: SeatName): void;
   /** The seat's screen as it stands, or undefined when it has none or holds a synchronized update. */
   checkpoint(seat: SeatName): ScreenDrawing | undefined;
   /** Opens the seat's screen rebuilt from `replay`, dropping the replies its queries ask for. */
