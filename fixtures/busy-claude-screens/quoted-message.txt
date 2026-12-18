@@ -1,0 +1,12 @@
+: it read the Enter to confirm|Esc to cancel text in
+  the code on your screen as a prompt. You are still working, so carry on with
+  the next part of the task and deliver it as asked. You need do nothing about
+  this message.
+
+· Sublimating… (8m 7s · ↓ 54.3k tokens · thinking with xhigh effort)
+                   276526 tokens·
+───────────────────────────────────── example-repo-feature-name-abc12-worker-2 ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5·xhigh  $279.94
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← 3 agen…
