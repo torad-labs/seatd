@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { controlLine, type FakeAgy } from "../acp/_acp-fake.ts";
+import { controlLine, type FakeAgy, findControlReply } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
@@ -8,6 +8,7 @@ import {
   endTurn,
   firstMessageRunning,
   gate,
+  initialized,
   openWorld,
   resultsOf,
   userLine,
@@ -97,4 +98,50 @@ test("launched with --continue, a message is told queued only once system/init h
   expect(named).toBe("thread-1");
   const told = world.emitted.filter((frame) => stringField(frame, "type") === "command_lifecycle");
   expect(told.map((frame) => stringField(frame, "session_id"))).toEqual([named, named]);
+});
+
+test("launched with --continue, a message withdrawn while Codex starts is never told queued, the one being given is", async () => {
+  const start = gate();
+  const world = openWorld({
+    ...DEFAULT_EDGES,
+    argv: ["--model=claude-oai--6.2-sol", "--continue"],
+    // Codex cannot start for initialize, so it is started again, and held, for the first message.
+    startCodex: async (call: number, codex: FakeAgy): Promise<FakeAgy | undefined> => {
+      if (call === 1) {
+        return undefined;
+      }
+      await start.wait();
+      return codex;
+    },
+  });
+  await initialized(world);
+  world.stdin.push(userLine("u-1"));
+  await waitUntil(start.isReached, "Codex being started for u-1");
+  world.stdin.push(userLine("u-2"));
+  world.stdin.push(
+    controlLine(
+      "withdraw-1",
+      wireObject([
+        ["subtype", "cancel_async_message"],
+        ["message_uuid", "u-2"],
+      ]),
+    ),
+  );
+  await waitUntil(() => findControlReply(world.emitted, "withdraw-1") !== undefined, "u-2 withdrawn");
+  expect(findControlReply(world.emitted, "withdraw-1")?.response).toMatchObject({
+    response: { cancelled: true },
+  });
+  // Both were taken in while no id was known: nothing is said of either yet.
+  expect(lifecycleOf(world.emitted)).toEqual([]);
+
+  start.open();
+  await waitUntil(() => world.given.includes("u-1"), "u-1's turn given to Codex");
+  endTurn(world, "turn-1");
+  await waitUntil(() => resultsOf(world).length === 1, "u-1 answered");
+  world.stdin.end();
+  await world.running;
+
+  // u-1, still being given to Codex when it opened, is told; u-2, withdrawn before, never is.
+  expect(lifecycleOf(world.emitted)).toEqual(["queued:u-1", "started:u-1"]);
+  expect(world.given).not.toContain("u-2");
 });
