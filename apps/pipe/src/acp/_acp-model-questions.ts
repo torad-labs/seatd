@@ -13,11 +13,13 @@ import type { JsonRecord, JsonValue } from "./acp.types.ts";
  * The model's `agy` may ask under an id one of its requests still holds. JSON-RPC names a request only by its id
  * (ACP's `$/cancel_request` names one the same way), so an answer under that id does not say which request it ends;
  * what does is its body. An answer to a question is that question's response type: a permission's carries `outcome`,
- * an elicitation's `action` (ACP's RequestPermissionResponse and CreateElicitationResponse). A refusal, or a body no
- * request type names, ends a request under its id that is not a question when one is outstanding: the translator
- * answers each question it reads in that question's type and refuses only what it does not serve. Otherwise it ends
- * the oldest. The model's `agy`, the turn it waits on and the checks over its trace all count what is outstanding
- * this one way (`outstandingAfter`), so none can count a question answered that its `agy` still waits on.
+ * an elicitation's `action` (ACP's RequestPermissionResponse and CreateElicitationResponse). A typed answer ends a
+ * request of its type, or failing one a question; a refusal, or a body no request type names, ends a request that is
+ * not a question: the translator answers each question it reads in that question's type and refuses only what it
+ * does not serve. Failing those, it ends the oldest under the id. Reading a shared id by the body is a reasonable
+ * reading, not one the protocol requires: nothing in JSON-RPC or ACP forbids the reuse. The model's `agy`, the turn
+ * it waits on and the checks over its trace all count what is outstanding this one way (`outstandingAfter`), so none
+ * can count a question answered that its `agy` still waits on.
  */
 
 /** The requests of `agy`'s that open a card, which it can withdraw; while one is unanswered it takes no new prompt. */
@@ -53,9 +55,10 @@ function noteRequest(open: Outstanding[], event: TraceEvent): void {
   const sameId = open.filter(
     (request) => request.launch === event.launch && JSON.stringify(request.id) === key,
   );
+  const isTyped = event.answers !== undefined;
   const ended =
-    sameId.find((request) => event.answers !== undefined && request.method === event.answers) ??
-    sameId.find((request) => event.answers === undefined && !QUESTIONS.has(request.method)) ??
+    sameId.find((request) => isTyped && request.method === event.answers) ??
+    sameId.find((request) => isTyped === QUESTIONS.has(request.method)) ??
     sameId[0];
   if (ended !== undefined) {
     open.splice(open.indexOf(ended), 1);
