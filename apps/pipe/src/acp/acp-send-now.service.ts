@@ -17,8 +17,12 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 /*
  * Desktop's Send now on a message it already handed to the session: `update_queued_message` with `message_uuid` and
  * `priority: "now"`, answered at once with `response.outcome`, as the phase table decides (`acp-send-now.policy.ts`).
- * Desktop's `askReadNow` takes `applied` as done; for any other outcome on an `agy` session it waits for a lifecycle
- * notice this session does not send, so `applied` is the only answer that moves a message, and it is given exactly
+ * Desktop's `sendSteeredNow` (19.39161.1, read from its bundle) takes `applied` from `askReadNow` as done. For any other
+ * answer it looks at whether it had this session's `command_lifecycle` for the message when it asked: with none yet,
+ * it waits for `queued` and asks again; with one, `too_late` ends the press with nothing more done, and any other
+ * answer makes Desktop withdraw the message and send it again at priority "now" itself. This session tells `queued`
+ * as a message enters its queue (`acp-command-lifecycle.policy.ts`), so `too_late` is final and carries no reason:
+ * `applied` is the only answer that moves a message, and it is given exactly
  * when the message goes next and the work running is stopped for it. A message sent at priority "now" is queued the
  * same way (`enqueuePriorityNow`). A request for any other change is refused as one this session does not serve,
  * saying what it serves.
@@ -81,16 +85,26 @@ function takenMessageOf(state: AcpSessionState): QueuedUserAction | undefined {
 }
 
 /**
- * Where the message the runner took stands: next, unless a message sent now goes first: one it yields to, admitted
- * and waiting (`yieldPlaceOf`, as the runner decides it), or one an earlier Send now moved ahead of it while it was
- * taken, which owes its turn a stop (`stopsFor`). That one goes first whether or not its admission is in yet: the
- * taken message yields to it once it is, or has its turn stopped for it. The earlier Send now was answered `applied`
- * on that promise, so a later one on the taken message cannot also take effect in this turn.
- * Known gap, left open: a line Desktop sends at priority "now" while the message is taken carries no `stopsFor`, so
- * while its admission still waits on a mode change this reads "taken" and answers `applied`, and the taken message
- * then yields to it once it is admitted. Found by reading, never run: the session model sends no priority "now" line.
- * Yielding to messages not yet admitted would close it, but could move the taken message behind a mode change sent
- * after it, a worse trade.
+ * Where the message the runner took stands: next, unless a message sent now may go first: one it yields to, admitted
+ * and waiting (`yieldPlaceOf`, as the runner decides it), or one sent now while it was taken, which owes its work a
+ * stop (`stopsFor`), whether Send now moved it or it came at priority "now" during a turn. Behind that one, Send now
+ * on the taken message is `too_late` because the order cannot be promised from what is known at the press, not
+ * because the other is sure to go first. Owed the stop at the start (`isAtStart`), the taken message yields or has its
+ * turn stopped as it starts. Owed it once the other's hooks admit it, it yields if they admit it before its yield, and
+ * runs first, unstopped, if they block it or outlast its turn. A false `applied` would tell the person their press
+ * took effect when it did not; a false `too_late` under-promises.
+ * Known gaps, left open:
+ * - A line Desktop sends at priority "now" while no turn runs carries no `stopsFor`. While its admission is pending
+ *   (waiting on a mode change, or its hooks deciding), this reads "taken" and answers `applied`, and the taken message
+ *   then yields to it if it is admitted first. Found by reading, never run: the session model sends no such line.
+ *   Counting a taken message as busy in `arrivalStopOf`, as `sendNowStopOf` does, would give it a `stopsFor` this
+ *   reads; not done here, as it changes what a typed priority "now" line does today, its owner's decision.
+ * - Send now on a waiting message during a turn `agy` began itself, with nothing taken, owes its stop to no message
+ *   (`stopsFor.work` undefined). While its hooks hold it, the runner takes a message past it (`nextRunnableActionIndex`);
+ *   if that one then waits, as for the cancel of a Stop to settle, Send now on it reads "taken" and answers `applied`,
+ *   and it yields to the other if that is admitted before its yield. Shown by a hand-run scene, not kept as a test.
+ * Both close, with the runner unchanged, by reading here any waiting message sent now that its hooks did not refuse,
+ * at the cost of more `too_late` answers on a taken message that then runs first.
  */
 function takenPositionOf(
   state: AcpSessionState,
