@@ -7,6 +7,7 @@ import type {
   ProcessUse,
   Read,
 } from "../process-facts.port.ts";
+import { childrenOf } from "./children-read.ts";
 import { MAX_ENVIRONMENT_BYTES, variablesAt } from "./environment.ts";
 import { foreignTableOf } from "./foreign-table.ts";
 import { openFilesOf, openPathsOf } from "./open-files.ts";
@@ -16,7 +17,6 @@ import {
   failedRead,
   identityOf,
   isIgnorableProcError,
-  POSITIVE_ID,
   type ProcRoot,
   unreadable,
 } from "./proc-root.ts";
@@ -34,48 +34,6 @@ const BYTES_PER_KIB = 1024;
 /** The proportional share of memory a process holds, in smaps_rollup (proc(5)). */
 const PSS_ROW = /^Pss:\s+(?<kib>\d+) kB$/mu;
 const WHITESPACE = /\s+/u;
-/** The pids a `children` file lists, sorted; anything else in it is no list this reader trusts. */
-function processIds(contents: string): number[] {
-  const trimmed = contents.trim();
-  if (trimmed === "") {
-    return [];
-  }
-  const ids = trimmed.split(WHITESPACE);
-  if (ids.some((id) => !(POSITIVE_ID.test(id) && Number.isSafeInteger(Number(id))))) {
-    throw new Error("process ids are unreadable");
-  }
-  return ids.map(Number);
-}
-
-/** One thread's children. A thread that ended is no proof its process did, so it throws as unreadable. */
-function childrenOfTask(task: string): number[] {
-  try {
-    return processIds(readFileSync(`${task}/children`, "utf8"));
-  } catch (error) {
-    if (codeOf(error) === "ENOENT") {
-      throw new Error("a thread ended while its children were read", { cause: error });
-    }
-    throw error;
-  }
-}
-
-/** The direct children of `pid`: each thread's own list (proc(5), task/<tid>/children), together. */
-function childrenOf(proc: ProcRoot, pid: number): Read<readonly number[]> {
-  const path = `${proc.root}/${pid}/task`;
-  let tasks: string[];
-  try {
-    tasks = readdirSync(path);
-  } catch (error) {
-    return failedRead(error, { proc, path });
-  }
-  try {
-    const children = new Set(tasks.flatMap((task) => childrenOfTask(`${path}/${task}`)));
-    return { kind: "known", value: [...children].sort((left, right) => left - right) };
-  } catch (error) {
-    return unreadable(`${path} cannot be read: ${String(error)}`);
-  }
-}
-
 /**
  * Whether a sleeping process on a terminal is in a call that reads one descriptor (proc(5), syscall), and that
  * descriptor is its terminal. Anything unread or unknown is false, which proves nothing.

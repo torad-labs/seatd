@@ -88,11 +88,18 @@ function foreignTableTests(): void {
   });
 }
 
+/** A live thread's stat line. */
+function threadStat(thread: number): string {
+  return `${thread} (thread) S 1 ${PID} ${PID} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0\n`;
+}
+
 function childrenTests(): void {
   test("children are every thread's own, together and sorted; a thread's list that cannot be read is unreadable", async () => {
     const write = (root: string): Promise<unknown> =>
       Promise.all([
+        Bun.write(`${root}/${PID}/task/${PID}/stat`, threadStat(PID)),
         Bun.write(`${root}/${PID}/task/${PID}/children`, `${THIRD_CHILD} ${FIRST_CHILD}\n`),
+        Bun.write(`${root}/${PID}/task/${OTHER_THREAD}/stat`, threadStat(OTHER_THREAD)),
         Bun.write(`${root}/${PID}/task/${OTHER_THREAD}/children`, `${SECOND_CHILD}\n`),
       ]);
     expect(
@@ -103,8 +110,9 @@ function childrenTests(): void {
     });
     const torn = (root: string): Promise<unknown> =>
       Promise.all([
+        Bun.write(`${root}/${PID}/task/${PID}/stat`, threadStat(PID)),
         Bun.write(`${root}/${PID}/task/${PID}/children`, `${FIRST_CHILD}\n`),
-        Bun.write(`${root}/${PID}/task/${OTHER_THREAD}/stat`, ""),
+        Bun.write(`${root}/${PID}/task/${OTHER_THREAD}/stat`, threadStat(OTHER_THREAD)),
       ]);
     const read = await withProc(torn, (root) => createLinuxProcessFacts({ procRoot: root }).children(PID));
     expect(read.kind).toBe("unreadable");
