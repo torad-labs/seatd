@@ -34,5 +34,7 @@ describe("the pre-commit hook, with the real tools", () => {
 
     // A resource runner may report its scope on stderr even when both tools pass.
     expect(hook.exit, hook.stderr).toBe(0);
+    // The hook lets a commit through unchecked when the tools are missing, so a pass alone does not say they ran.
+    expect(hook.stderr).not.toContain("not installed in this checkout");
   });
 });

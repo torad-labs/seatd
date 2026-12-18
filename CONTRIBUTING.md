@@ -175,8 +175,11 @@ ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit
 ```
 
 The hook runs Biome and ast-grep on the staged files alone, so a commit stays
-fast. It needs `bun` on `PATH` and refuses the commit with the reason when it
-cannot check.
+fast. It installs nothing: when either tool is missing from
+`node_modules/.bin`, it says the staged files went unchecked and lets the
+commit through, since `bun run check` is the merge bar and CI runs its checks
+on every pull request. When both are there it runs them through `bun`, so it
+then needs `bun` on `PATH`.
 
 ## Running the checks
 
