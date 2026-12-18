@@ -311,10 +311,12 @@ What the blocks will not give is a file's setup time by subtraction, because
 tests inside one file overlap up to `--max-concurrency` — about 120 macOS files
 in a run sum to more than their own file time, up to 3.97x — so
 `file time − Σ tests` is the non-test time only for a file whose tests do not
-run concurrently, and it holds module load and `afterAll` as well as
-`beforeAll`. A question about what happens inside `beforeAll`, such as a build
-against a browser start against a page load, is not in the log at all and is
-answered by instrumenting a run on a machine.
+run concurrently, and it holds module load, the world's start and its teardown
+as well as `beforeAll`. Be careful what you expect to find there: a browser
+journey launches Chrome on its first `newBrowserContext` and loads every page
+inside a test, so the browser's own start and its page loads are in the bodies,
+not the remainder. Which phase inside either is expensive is not in the log at
+all and is answered by instrumenting a run on a machine.
 
 Read a shard's cost over several runs, never two. A shard is its own job on its
 own VM and the VM is the largest single source of variation: the same files in
