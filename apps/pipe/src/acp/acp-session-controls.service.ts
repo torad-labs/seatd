@@ -23,7 +23,13 @@ import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { isQueued, isServedOn, type QueuedRequest, requestNameOf } from "./acp-request-decisions.policy.ts";
+import {
+  isQueued,
+  isServedOn,
+  isServedWhileAgyOpen,
+  type QueuedRequest,
+  requestNameOf,
+} from "./acp-request-decisions.policy.ts";
 import { isHeldWhileServed, serveQueuedControl } from "./acp-served-change.service.ts";
 import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { renameSession } from "./acp-session-commands.service.ts";
@@ -189,17 +195,16 @@ const FROM_QUEUE = readerOf<QueuedRequest, FromQueue>(
 );
 
 /**
- * Whether a request served from the queue is served at once instead: one `agy` applies from its next model call while
- * it is open, mid-turn included, and a read of the session once `initialize` was answered.
+ * Whether a request served from the queue is served at once instead: while `agy` is open, mid-turn included, one its
+ * route serves then (`isServedWhileAgyOpen`, which Send now reads too); before, a read once `initialize` was answered.
  */
 function canServeNow(state: AcpSessionState, name: QueuedRequest): boolean {
-  if (isServedOn(name, "with-agy")) {
-    return state.live !== undefined;
+  if (state.live !== undefined) {
+    return isServedWhileAgyOpen(name);
   }
-  if (isServedOn(name, "once-initialized")) {
-    return state.live !== undefined || state.hasEmittedSystemInit || state.unusableReason !== undefined;
-  }
-  return false;
+  return (
+    isServedOn(name, "once-initialized") && (state.hasEmittedSystemInit || state.unusableReason !== undefined)
+  );
 }
 
 function holdForDrain(state: AcpSessionState, asked: Asked, sealInbox: () => void): void {

@@ -3,7 +3,7 @@ import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { prepareTurnDelivery } from "./acp-delivery.service.ts";
 import { closeOpenCardsForHuman, waitsForCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
+import { arrivalStopOf } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";
 import {
   recordInboxOutcome,
@@ -244,21 +244,6 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
   forgetStop(state, entry);
 }
 
-/** What a line sent at priority "now" does to the work running: stops it, once its hooks admit it if they must. */
-function arrivalStopOf(
-  state: AcpSessionState,
-  line: JsonRecord,
-  isBusy: boolean,
-): "now" | "when-admitted" | "none" {
-  if (!isBusy) {
-    return "none";
-  }
-  if (isHeldByHooks(state.hookState, line)) {
-    return "when-admitted";
-  }
-  return "now";
-}
-
 function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDelivery?: PeerDelivery): void {
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
   const origin = queuedOriginOf(parsed);
@@ -270,7 +255,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
   }
   const isPeerOrigin = origin !== undefined && origin.kind === "peer";
   if (stringField(parsed, "priority") === "now" && !isPeerOrigin) {
-    const stop = arrivalStopOf(state, parsed, isBusy);
+    const stop = arrivalStopOf(state.hookState, parsed, isBusy);
     enqueuePriorityNow(state, { kind: "user", line: parsed, uuid, isQueued: false, origin }, { stop });
     state.kickActions();
     return;

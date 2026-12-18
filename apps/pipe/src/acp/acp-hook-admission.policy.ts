@@ -28,6 +28,21 @@ function isHeldByHooks(hooks: HookSessionState, line: JsonRecord): boolean {
   return admission !== undefined && admission.verdict?.kind !== "allow";
 }
 
+/** What a line sent at priority "now" does to the work running: stops it, once its hooks admit it if they must. */
+function arrivalStopOf(
+  hooks: HookSessionState,
+  line: JsonRecord,
+  isBusy: boolean,
+): "now" | "when-admitted" | "none" {
+  if (!isBusy) {
+    return "none";
+  }
+  if (isHeldByHooks(hooks, line)) {
+    return "when-admitted";
+  }
+  return "now";
+}
+
 /**
  * The text block hooks gave the model for the prompt `line`, sent once ahead of it: SessionStart's, with the first
  * prompt built after it, then the prompt's own UserPromptSubmit context. None when they gave nothing.
@@ -48,4 +63,4 @@ function takeHookContextBlocks(hooks: HookSessionState, line: JsonRecord): JsonR
   return [hookContextBlockOf(parts)];
 }
 
-export { isHeldByHooks, promptVerdictOf, takeHookContextBlocks };
+export { arrivalStopOf, isHeldByHooks, promptVerdictOf, takeHookContextBlocks };

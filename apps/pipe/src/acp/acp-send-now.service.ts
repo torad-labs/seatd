@@ -4,11 +4,12 @@ import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { yieldPlaceOf } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
+import { isServedWhileAgyOpen, requestNameOf } from "./acp-request-decisions.policy.ts";
 import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
 import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 import { carryServedChanges } from "./acp-served-change.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
-import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { isMessageAhead, isStoppable, priorityNowPlaceOf } from "./acp-stop-unsent.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -124,13 +125,40 @@ function positionOf(
   if (!admission.hasPromptHooks) {
     return "behind-mode";
   }
-  const isModeWaiting = state.queuedActions
-    .slice(0, sentAt)
-    .some((action) => action.kind === "control" && action.beginMode !== undefined);
-  if (isModeWaiting) {
+  if (isModeHeldPastWork(state, sentAt)) {
     return "behind-waiting-mode-then-hooks";
   }
   return "behind-sent-mode-then-hooks";
+}
+
+/**
+ * Whether `action`, ahead of a mode change in the queue, lets that change begin while the work runs, as the queue's
+ * head is taken in a running turn (`releaseReadyHead`): another mode change begins, and a request served while `agy`
+ * is open is served (`isServedWhileAgyOpen`, the route `canServeNow` reads). A message, or a request served only in
+ * its turn, holds the change until the work ends. A change on its way to `agy` (`serving`) needs no check of its own:
+ * only `serveQueuedControl` marks one, and only once `canServeNow` allowed it, so its route is already one of these.
+ */
+function givesWayMidTurn(action: QueuedAction): boolean {
+  if (action.kind !== "control") {
+    return false;
+  }
+  if (action.beginMode !== undefined) {
+    return true;
+  }
+  const name = requestNameOf(action.request);
+  return name !== undefined && isServedWhileAgyOpen(name);
+}
+
+/**
+ * Whether the last mode change queued before `sentAt`, the one a message sent there waits for, still waits behind
+ * something that holds it until the work running ends; with none, it begins as that work's turn starts, or has begun.
+ */
+function isModeHeldPastWork(state: AcpSessionState, sentAt: number): boolean {
+  const before = state.queuedActions.slice(0, sentAt);
+  const modeAt = before.findLastIndex(
+    (action) => action.kind === "control" && action.beginMode !== undefined,
+  );
+  return modeAt >= 0 && !before.slice(0, modeAt).every(givesWayMidTurn);
 }
 
 /** Queues `waiting` again as a message sent at priority "now", its hooks' admission kept. */
