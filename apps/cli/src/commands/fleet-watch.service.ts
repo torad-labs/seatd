@@ -14,10 +14,9 @@ import { connectToDaemon } from "../cli/fleet-connection.adapter.ts";
 import { type Printable, printOut, reportFailure } from "../cli/report.service.ts";
 import { plainText } from "../style/paint.policy.ts";
 import { fleetLines } from "../views/fleet-view.policy.ts";
+import { MIN_REFRESH_MS, paceOf } from "./fleet-watch-pace.policy.ts";
 
 const WATCH_MS = 25_000;
-const MIN_REFRESH_MS = 250;
-const MAX_RECONNECT_MS = 4000;
 const HOST_ROTATION_MS = 60_000;
 
 type Reply = Extract<ReturnType<typeof readFleetReply>, { ok: true }>["value"];
@@ -235,12 +234,13 @@ export async function followFleet(after: string | undefined, context: WatchConte
         end.resolve(code);
         return;
       }
-      let delay = Math.max(0, MIN_REFRESH_MS - (performance.now() - started));
-      if (watch.client === undefined) {
-        delay = watch.delayMs;
-        watch.delayMs = Math.min(MAX_RECONNECT_MS, delay * 2);
-      }
-      timer = setTimeout(step, delay);
+      const pace = paceOf({
+        connection: watch.client,
+        elapsedMs: performance.now() - started,
+        reconnectMs: watch.delayMs,
+      });
+      watch.delayMs = pace.reconnectMs;
+      timer = setTimeout(step, pace.waitMs);
     }, end.reject);
   };
   const dispose = createTtyAdapter().onDetachSignal(() => end.resolve(EXIT_CODE.ok));

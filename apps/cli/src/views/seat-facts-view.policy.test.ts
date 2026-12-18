@@ -66,6 +66,23 @@ describe("seatInfo", () => {
   });
 });
 
+describe("seatInfo for a seat the system ended", () => {
+  test("a seat whose process was ended by a signal names the signal", () => {
+    const lines = seatInfoBlock({
+      seat: "b",
+      state: "exited",
+      pid: undefined,
+      exitCode: undefined,
+      signal: "SIGKILL",
+      foreground: undefined,
+      viewers: 0,
+      isRetainedOnExit: false,
+      outputLog: undefined,
+    }).map(plainText);
+    expect(lines).toContain("  signal        SIGKILL");
+  });
+});
+
 describe("seatProcessCheck", () => {
   test("the verdict and what it was checked against, foreground unknown where it is not proven", () => {
     const lines = seatProcessCheckBlock({

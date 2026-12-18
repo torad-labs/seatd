@@ -124,3 +124,12 @@ test("a different attempt and an unconfirmed delivery cannot be presented as suc
   expect(failed.code).toBe(EXIT_CODE.deliveryFailed);
   expect(failed.printed).toContain("DELIVERY_FAILED");
 });
+
+test("a delivery the daemon could not verify, and one with no state, are each named for what they are", async () => {
+  const unverifiable = await run({ task: { ...accepted, deliveryState: "unverifiable" } });
+  expect(unverifiable.code).toBe(EXIT_CODE.deliveryFailed);
+  expect(unverifiable.printed).toContain("DELIVERY_UNVERIFIABLE");
+  const unsettled = await run({ task: { ...TASK, messageId: "m-1" } });
+  expect(unsettled.code).toBe(EXIT_CODE.deliveryFailed);
+  expect(unsettled.printed).toContain("DELIVERY_UNSETTLED");
+});
