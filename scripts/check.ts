@@ -5,6 +5,8 @@
 // shebang runs on Bun, and a tool node_modules lacks fails rather than being fetched unpinned.
 // See CONTRIBUTING.md.
 
+import { freemem } from "node:os";
+
 import { TEMP_FOLDER, withVariable } from "./environment.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
@@ -63,10 +65,23 @@ const ARGUMENT_POINTER_BYTES = 8;
 /** The NUL that ends each argument and each variable. */
 const NUL_BYTES = 1;
 /**
- * How many steps run at once between the install and the tests: the native build and the static checks, two at a
- * time. The check machine holds 4 GiB, and tsc, knip and the native compile each take much of it.
+ * The steps to run at once on a small machine: the figure this was for every machine, written for a check host with
+ * 4 GiB, where tsc, knip and the native compile each take much of it.
  */
-const STATIC_STEPS_AT_ONCE = 2;
+const LEAST_STATIC_STEPS = 2;
+/** The most to run at once: there are seven static steps, and the two tsc programs are the only heavy pair. */
+const MOST_STATIC_STEPS = 6;
+/** What the heaviest of these steps holds at peak, in MiB: tsc over the whole workspace, measured at 2.7 GiB. */
+const STATIC_STEP_MEMORY_MIB = 3072;
+
+/**
+ * How many steps run at once between the install and the tests: as many as this machine's free memory holds, since
+ * they are bound by memory rather than by CPU. The machine's load is not read, for the reason test-command.ts gives.
+ */
+function staticStepsAtOnce(): number {
+  const byMemory = Math.floor(freemem() / BYTES_PER_MIB / STATIC_STEP_MEMORY_MIB);
+  return Math.max(LEAST_STATIC_STEPS, Math.min(MOST_STATIC_STEPS, byMemory));
+}
 const MS_PER_SECOND = 1000;
 const BYTES_PER_MIB = 1_048_576;
 /** The environment every step runs in. */
@@ -135,8 +150,10 @@ const install: Step = {
   command: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"],
 };
 
-// Between the install and the tests, the native build and the static checks run two at a time, the build first. The
-// integration tests and parity load the screen engine's native library, so the build is done before they run.
+// Between the install and the tests, the native build and the static checks run as many at a time as the machine
+// holds, the build first. The integration tests and parity load the screen engine's native library, so the build is
+// done before they run, and so is every worker's: a stale library has each of them start cargo at once, which blocks
+// on cargo's own lock and says nothing while it waits (test-full.ts builds it for the same reason).
 const independent: StepPlan[] = [];
 if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
   independent.push({ name: "build-native", command: ["bun", "scripts/build-native.ts"] });
@@ -266,7 +283,7 @@ async function runPlans(plans: readonly StepPlan[], width: number): Promise<(str
 const failed: string[] = [];
 for (const [plans, width] of [
   [[install], 1],
-  [independent, STATIC_STEPS_AT_ONCE],
+  [independent, staticStepsAtOnce()],
   [testsThenParity, 1],
 ] as const) {
   failed.push(...(await runPlans(plans, width)).filter((name) => name !== undefined));
