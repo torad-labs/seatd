@@ -1,12 +1,13 @@
 import type { AcpAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { holderOf, isGivenBackHere } from "./acp-give-back.service.ts";
+import { answerSpent, isGivenBackHere, noteGivenBack } from "./acp-give-back.service.ts";
+import { isPromptNotAdmitted } from "./acp-inbox-cancel.service.ts";
 import { requeueInSendOrder, withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { markPeerRead } from "./acp-peer-marks.service.ts";
 import { isAwaitingRead, withJoinedTurnedAway } from "./acp-prompt-reads.policy.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
-import { isPersonsMessage } from "./acp-stop-unsent.service.ts";
+import { isPersonsMessage, recordUnshownGone } from "./acp-stop-unsent.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
 
@@ -31,10 +32,13 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction, TurnSteerState } from
  * opens the turn and has its result; the others are shown at `agy`'s read, as steered ones are. A message from a peer
  * or the inbox is shown at the turn's end, as it always was.
  *
- * A read seen decides. With none, how the prompt ended does: a Stop, an exit or a failure says `agy` did not act on
- * the message, so it is given again, but to the same `agy` only once without a read of its own seen since
- * (`givenBack`); a turn that ends as `agy` finishes it is a read of all it held. The transcript is evidence of reads
- * alone: a message steered for the first time to an `agy` that has shown no read of its own prompts yet
+ * A read seen decides, and a turn that ends as `agy` finishes it is a read of all it held. A person's message with
+ * neither is given again, however the turn ended: `agy` takes a message in only at a read, so with none seen it did not
+ * act on it. How the turn ended decides only for the turn's own message given again already: `agy` letting go of it
+ * once more, stopped by the person or by itself or gone (`isLetGo`), gives it again, and a failure ends it with the
+ * failure's result. To the `agy` a message would go to at the turn's end (`recipientOf`), it is given back only once
+ * without a read of that `agy`'s own seen since (`givenBack`); one it lets go of unread again is answered in place of
+ * a third give (`answerSpent`). The transcript is evidence of reads alone: a message steered for the first time to an `agy` that has shown no read of its own prompts yet
  * (`isAgyWatched`) is shown as it is given and not given again, and while no `agy` of the session has shown a read
  * of its own (`isReadWatchable`) every message is, as before reads were read.
  */
@@ -54,8 +58,14 @@ function watchFinish(state: AcpSessionState, prompt: ActivePrompt): void {
         const held = state.steer.reads.sent.flatMap((sent) => [sent.uuid, ...sent.joined]);
         state.steer.readAtFinish = new Set(held.filter((uuid) => !state.steer.turnedAway.has(uuid)));
       }
-      if (answer.kind === "refused") {
+      // Only a prompt `agy` turned away at the door, saying it never took it, is none: a refusal with another error
+      // is agy failing the prompt it took, which it may have held and acted on.
+      if (answer.kind === "refused" && isPromptNotAdmitted(answer)) {
         state.steer.turnedAway.add(prompt.uuid);
+        const sent = state.steer.reads.sent.findLast((entry) => entry.uuid === prompt.uuid);
+        for (const uuid of [prompt.uuid, ...(sent?.joined ?? [])]) {
+          state.steer.turnedAwayGive.add(uuid);
+        }
         state.steer.reads = withJoinedTurnedAway(state.steer.reads, prompt.uuid);
       }
     },
@@ -200,8 +210,7 @@ function requeueHeld(state: AcpSessionState, entries: readonly QueuedUserAction[
 /**
  * The person's messages `agy` did not read by the turn's end: none while no read of `agy`'s can be seen at all. Each is
  * given again, or is the turn's own message whose result the turn has. One given back to this `agy` already
- * (`isGivenBackHere`) is neither given again nor shown, as no message `agy` let go of unread is: the person can send it
- * again.
+ * (`isGivenBackHere`) is not given again, and is answered after the turn's result (`answerSpent`).
  */
 function unreadAtEnd(state: AcpSessionState): QueuedUserAction[] {
   return state.steer.unshown.filter(
@@ -246,22 +255,24 @@ function settleSteersAtTurnEnd(
     (entry) =>
       (entry.isHeldByAgy !== true || isGivenBack) && !isGivenBackHere(state, { live, answer }, entry),
   );
+  const own = unread.find((entry) => entry.uuid === uuid);
+  if (own !== undefined && !isGivenBack) {
+    // Given again and never shown, as `agy` did not read it: its turn's result answers it, and it leaves the queue.
+    recordUnshownGone(state, own);
+  }
   if (steer.isFinishedByAgy) {
     // `agy` has read all it held: no copy it kept, nor one a lost `agy` kept, is still to be read.
     steer.parked = [];
     steer.lostCopies = [];
   }
+  const spent = unread.filter((entry) => entry.uuid !== uuid && !again.includes(entry));
+  answerSpent(state, spent, answer);
   requeueHeld(state, again);
-  for (const entry of unread) {
-    if (again.includes(entry)) {
-      // Counted against the `agy` that let it go, not one started in its place before this end, given nothing yet.
-      steer.givenBack.set(entry.uuid, { connection: holderOf(state, live), reads: steer.ownReads });
-    } else {
-      steer.givenBack.delete(entry.uuid);
-    }
-  }
+  noteGivenBack(state, live, { unread, again });
   if (again.length > 0) {
     state.deps.log(`seatd-pipe: ${again.length} message(s) agy had not read when its turn ended run next`);
+  }
+  if (again.length + spent.length > 0) {
     state.kickActions();
   }
   return isGivenBack;

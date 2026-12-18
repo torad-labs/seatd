@@ -47,6 +47,12 @@ interface QueuedUserAction {
    * next turn, shown at `agy`'s read (`acp-steer-read.service.ts`), and never stopped, withdrawn or sent now.
    */
   readonly isHeldByAgy?: true | undefined;
+  /**
+   * Set on a person's message `agy` let go of unread again after it was given back, past a failure: it is not given a
+   * third time (`givenBack`), and its answer is an error result saying so, in place of the stopped one
+   * (`isAnsweredAsStopped`).
+   */
+  readonly notRunReason?: string | undefined;
 }
 
 /**
@@ -108,11 +114,18 @@ interface TurnSteerState {
   /** The messages `agy` was waiting to read when it finished: a prompt given after its finish is not read by it. */
   readAtFinish: ReadonlySet<string>;
   /**
-   * The messages whose last prompt `agy` refused. A prompt it answered otherwise it keeps in its queue until it reads
-   * it, through a Stop and an exit too, so a message given again is a second copy unless its last one was refused
-   * (`sendUserPrompt`). `agy` was never seen to answer a prompt it took with an error: a refusal says it never took it.
+   * The messages whose last prompt `agy` refused at the door, saying it never took it. A prompt it took it keeps in
+   * its queue until it reads it, through a Stop and an exit too, and one it failed with another error it may have
+   * held and acted on, so a message given again is a second copy unless its last one was turned away
+   * (`sendUserPrompt`).
    */
   readonly turnedAway: Set<string>;
+  /**
+   * The messages given in a prompt `agy` turned away at the door, the prompt's own and those given with it: a give of
+   * the message agy never held, which is none against the message's bound (`givenBack`, `isGivenBackHere`). A give-back
+   * counted before it stays, and it spends none; cleared when the message is given again (`sendUserPrompt`).
+   */
+  readonly turnedAwayGive: Set<string>;
   readonly inboxPrompts: Map<string, InboxPrompt>;
   activePrompt: ActivePrompt | undefined;
   /**

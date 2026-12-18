@@ -191,6 +191,9 @@ function sendUserPrompt(
   const others = joined.map((held) => held.uuid);
   startReadsOf(state, live);
   noteOwnPrompt(state.steer, prompt);
+  for (const uuid of [entry.uuid, ...others]) {
+    state.steer.turnedAwayGive.delete(uuid);
+  }
   if (state.steer.turnedAway.delete(entry.uuid)) {
     notePromptSent(state, entry.uuid, prompt, others);
   } else {

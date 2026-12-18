@@ -1,5 +1,5 @@
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
-import { resultFrame } from "./acp-frames.policy.ts";
+import { errorResultFrame, resultFrame } from "./acp-frames.policy.ts";
 import { isInboxEntry, recordWithdrawal } from "./acp-inbox-cancel.service.ts";
 import { isSettingsChange } from "./acp-request-decisions.policy.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
@@ -60,9 +60,21 @@ function stopUnsentMessages(state: AcpSessionState): void {
 }
 
 /**
+ * `entry` is answered without being shown: one taken from Desktop's queue and never shown is recorded as gone from it,
+ * as a withdrawn one is, so its answer leaves no entry waiting.
+ */
+function recordUnshownGone(state: AcpSessionState, entry: QueuedUserAction): void {
+  if (entry.isQueued && !wasPresented(entry)) {
+    recordWithdrawal(state, entry.uuid);
+  }
+}
+
+/**
  * Called at each step before `agy` is given `entry`: a message a Stop reached is answered, once, with a result saying
  * it was stopped, and the caller goes no further with it. One taken from Desktop's queue and not yet shown is
- * recorded as gone from it, as a withdrawn one is.
+ * recorded as gone from it, as a withdrawn one is. A message `agy` let go of unread past the bound on giving it back
+ * (`settleSteersAtTurnEnd`) is answered so too, or, past a failure, with an error result saying it was not run
+ * (`notRunReason`).
  */
 function isAnsweredAsStopped(state: AcpSessionState, entry: QueuedUserAction): boolean {
   if (state.stoppedMessages?.delete(entry.uuid) !== true) {
@@ -71,23 +83,23 @@ function isAnsweredAsStopped(state: AcpSessionState, entry: QueuedUserAction): b
   if (state.isClosed) {
     return true;
   }
-  if (entry.isQueued && !wasPresented(entry)) {
-    recordWithdrawal(state, entry.uuid);
-  }
+  recordUnshownGone(state, entry);
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
+  const context = { sessionId, uuid: (): string => state.deps.uuid() };
+  if (entry.notRunReason !== undefined) {
+    state.deps.writeLine(errorResultFrame(context, entry.notRunReason, entry.uuid));
+    return true;
+  }
   state.deps.writeLine(
-    resultFrame(
-      { sessionId, uuid: (): string => state.deps.uuid() },
-      {
-        userMessageUuid: entry.uuid,
-        stopReason: STOPPED_REASON,
-        error: undefined,
-        durationMs: 0,
-        usage: EMPTY_USAGE,
-        model: state.currentModel,
-        window: contextWindowOf(state),
-      },
-    ),
+    resultFrame(context, {
+      userMessageUuid: entry.uuid,
+      stopReason: STOPPED_REASON,
+      error: undefined,
+      durationMs: 0,
+      usage: EMPTY_USAGE,
+      model: state.currentModel,
+      window: contextWindowOf(state),
+    }),
   );
   return true;
 }
@@ -161,6 +173,7 @@ export {
   isPersonsMessage,
   isStoppable,
   priorityNowPlaceOf,
+  recordUnshownGone,
   sendNowBarrierOf,
   stopUnsentMessages,
 };

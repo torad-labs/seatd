@@ -20,9 +20,10 @@ import { stringField } from "./acp-json.policy.ts";
  *   prompt (outside a Desktop turn, or as one ends) until a result naming no message or the next prompt, which ends
  *   it; so the answer is required only when that turn surely ended.
  * A message answered so is never given to `agy`; one sent after the Stop is not reached. One `agy` refused or lost and
- * the translator holds to give again may be answered so too, and is then told. A request Desktop sends again under an
- * id it used reaches the messages too, and owes nothing more. What a Stop while a Desktop turn is open owes that turn
- * is in `_acp-session-turn-stop-checks.ts`.
+ * the translator holds to give again may be answered so too, and is then told, and so may one the same `agy` took
+ * twice and let go of unread, past the translator's bound on giving it back (`letGoTwiceOf`). A request Desktop sends
+ * again under an id it used reaches the messages too, and owes nothing more. What a Stop while a Desktop turn is open
+ * owes that turn is in `_acp-session-turn-stop-checks.ts`.
  */
 
 /** The updates that begin a turn `agy` takes on its own (`SELF_TURN_TRIGGERS`). */
@@ -116,6 +117,72 @@ function unansweredViolations(messages: readonly string[]): readonly Violation[]
   );
 }
 
+/**
+ * The messages of `opener`'s turn, which just ended, that a stopped answer may be given in place of a third give: when
+ * the translator stopped the turn (`isStopped`, its `session/cancel`) or the turn's last prompt `agy` took ended
+ * `cancelled`, each it had not read that the same `agy` took twice (`answerSpent`). A stopped answer is never a claim
+ * that `agy` read it, and a message taken once is still owed to `agy` again.
+ */
+function letGoTwiceOf(
+  turns: ReturnType<typeof createTurnStops>,
+  turn: { readonly opener: string; readonly isStopped: boolean },
+): readonly string[] {
+  const { opener } = turn;
+  const isTaken = (prompt: number): boolean => turns.endings.get(prompt) !== "refused";
+  const taken = (turns.turnPrompts.get(opener) ?? []).filter((given) => isTaken(given.prompt));
+  const last = taken.at(-1);
+  if (last === undefined || !(turn.isStopped || turns.endings.get(last.prompt) === "cancelled")) {
+    return [];
+  }
+  const isTakenTwice = (message: string): boolean => {
+    const launch = turns.launchOf.get(turns.lastPrompt.get(message) ?? -1);
+    const gives = [...turns.messageOf].filter(
+      ([prompt, carried]) =>
+        carried.includes(message) && turns.launchOf.get(prompt) === launch && isTaken(prompt),
+    );
+    return gives.length > 1;
+  };
+  return [...(turns.members.get(opener) ?? [])].filter(
+    (message) => message !== opener && !turns.read.has(message) && isTakenTwice(message),
+  );
+}
+
+/**
+ * Follows the turn `opener` opened: the translator's `session/cancel` while it runs, and at its end, its result
+ * (`event`) or its message handed over with none, notes `letGoTwiceOf`.
+ */
+function noteLetGoTwice(
+  turns: ReturnType<typeof createTurnStops>,
+  seen: { readonly letGoTwice: Set<string>; readonly stopped: Set<string> },
+  end: { readonly opener: string | undefined; readonly event: TraceEvent | undefined },
+): void {
+  const { opener, event } = end;
+  if (opener !== undefined && event?.kind === "cancel") {
+    seen.stopped.add(opener);
+  }
+  const isEnd = event === undefined || (event.kind === "frame" && resultOf(event.line)?.uuid === opener);
+  if (opener === undefined || !isEnd) {
+    return;
+  }
+  for (const message of letGoTwiceOf(turns, { opener, isStopped: seen.stopped.has(opener) })) {
+    seen.letGoTwice.add(message);
+  }
+}
+
+function reachAll(
+  reached: Set<string>,
+  owed: Set<string>,
+  messages: readonly string[],
+  isOwing: boolean,
+): void {
+  for (const message of messages) {
+    reached.add(message);
+    if (isOwing) {
+      owed.add(message);
+    }
+  }
+}
+
 function createStopLedger(): StopLedger {
   const agy = createAgyActivity();
   const controlIds = new Set<string>();
@@ -123,14 +190,7 @@ function createStopLedger(): StopLedger {
   const owed = new Set<string>();
   const stopped = new Set<string>();
   const turns = createTurnStops(stopped);
-  const reachAll = (messages: readonly string[], isOwing: boolean): void => {
-    for (const message of messages) {
-      reached.add(message);
-      if (isOwing) {
-        owed.add(message);
-      }
-    }
-  };
+  const seenTurns = { letGoTwice: new Set<string>(), stopped: new Set<string>() };
   return {
     stopped,
     owed,
@@ -139,16 +199,20 @@ function createStopLedger(): StopLedger {
       const isTurnOpen = desktop.opener !== undefined;
       agy.note(event, isTurnOpen);
       noteTurnStop(turns, event, desktop.opener);
+      noteLetGoTwice(turns, seenTurns, { opener: desktop.opener, event });
       if (event.kind === "control" && event.request.subtype === "interrupt" && !isTurnOpen) {
-        reachAll(desktop.unsent(), agy.isIdle() && !controlIds.has(event.id));
-        reachAll(desktop.givenBack(), false);
+        reachAll(reached, owed, desktop.unsent(), agy.isIdle() && !controlIds.has(event.id));
+        reachAll(reached, owed, desktop.givenBack(), false);
       }
       if (event.kind === "control") {
         controlIds.add(event.id);
       }
     },
     isStoppedAnswer: (result: ResultSeen, isTold: boolean): boolean => {
-      const isReached = reached.has(result.uuid) || turns.owedSteers.has(result.uuid);
+      const isReached =
+        reached.has(result.uuid) ||
+        turns.owedSteers.has(result.uuid) ||
+        seenTurns.letGoTwice.has(result.uuid);
       if (!result.isStopped || isTold || !isReached) {
         return false;
       }
@@ -175,7 +239,10 @@ function createStopLedger(): StopLedger {
       ...unansweredViolations([...owed].filter((message) => !(stopped.has(message) || isSettled(message)))),
       ...turnStopEndViolations(turns),
     ],
-    givenBack: (opener: string): void => settleGivenBack(turns, opener),
+    givenBack: (opener: string): void => {
+      noteLetGoTwice(turns, seenTurns, { opener, event: undefined });
+      settleGivenBack(turns, opener);
+    },
   };
 }
 

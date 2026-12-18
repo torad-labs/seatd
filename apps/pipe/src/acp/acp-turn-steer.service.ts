@@ -46,6 +46,7 @@ function createTurnSteerState(): TurnSteerState {
     isFinishedByAgy: false,
     readAtFinish: new Set(),
     turnedAway: new Set(),
+    turnedAwayGive: new Set(),
     inboxPrompts: new Map(),
     activePrompt: undefined,
     unreadPrompts: [],

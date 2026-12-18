@@ -38,7 +38,16 @@ type TraceEvent =
       readonly message: string | undefined;
       readonly joined?: readonly string[] | undefined;
     }
-  | { readonly kind: "prompt_end"; readonly prompt: number; readonly ending: PromptEnding }
+  /**
+   * Prompt `prompt` ended as `ending`. `isAtDoor` when `agy` turned it away at the door, saying it never took it: a
+   * refusal with that message, not a prompt it took and failed with another error.
+   */
+  | {
+      readonly kind: "prompt_end";
+      readonly prompt: number;
+      readonly ending: PromptEnding;
+      readonly isAtDoor?: true | undefined;
+    }
   /** `agy`'s transcript shows it read prompt number `prompt`, in a step it cut short (`isCut`) or whole. */
   | { readonly kind: "read"; readonly launch: number; readonly prompt: number; readonly isCut: boolean }
   /** `agy` sent a request. */

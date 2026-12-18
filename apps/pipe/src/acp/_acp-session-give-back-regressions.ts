@@ -89,6 +89,102 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "finish", end: "cancelled" },
     ],
   },
+  {
+    name:
+      "a message given back once, let go of unread again with no read of the agy's own since the turn end that gave " +
+      "it back, is not given a third time: a read before that end the give-back already answered (seed 5252, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "deliver" },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "cancelled" },
+      { kind: "finish", end: "cancelled" },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
+  },
+  {
+    name:
+      "a message lost with an exited agy goes to the agy started in its place, whose reads cannot be seen, at most " +
+      "twice: the third Stop gives it nothing, however the message waits unread (unreadAtEnd, isReadWatchable)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "interrupt" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "interrupt" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "interrupt" },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
+    name:
+      "a read of the agy's own prompt after a message was given back to it is new evidence: the message, let go of " +
+      "unread again, is given to it once more (seed 202 with the bound's read clause removed, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
+    name:
+      "a message given back as its own turn, whose prompt agy answers end_turn with a steer after it that agy refuses, " +
+      "is answered by its turn's result and not given again: only agy letting go of it, stopped or gone, gives it " +
+      "back (seed 404 with that clause of isGivenBack removed, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+      { kind: "finish", end: "failed" },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
+  },
+  {
+    name:
+      "a message given to the agy started after an exit in a prompt agy answered with an internal error, then " +
+      "cancelled unread again, was held by that agy twice: an error on a prompt it took is not a refusal at the " +
+      "door, and it is spent, not given a third time (seed 5252 at 30000 runs, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "finish", end: "failed" },
+      { kind: "finish", end: "cancelled" },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
+  },
+  {
+    name:
+      "a message given back and let go of unread again in a turn the person stopped, whose newest prompt agy turned " +
+      "away, is answered as stopped: the Stop, not the prompt's own ending, stopped it (seed 202 at 30000 runs, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "failed" },
+      { kind: "interrupt" },
+      { kind: "finish", end: "failed" },
+    ],
+  },
 ];
 
 const GIVE_BACK_REGRESSIONS = bothWays(GIVE_BACK_SEQUENCES);

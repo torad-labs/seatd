@@ -22,6 +22,8 @@ function carriedBy(prompt: PromptGiven): readonly (string | undefined)[] {
 interface PromptFacts {
   readonly prompts: readonly PromptGiven[];
   readonly endings: ReadonlyMap<number, string>;
+  /** Prompts `agy` turned away at the door, saying it never took them. */
+  readonly atDoor: ReadonlySet<number>;
   /** Each prompt read, with the launch whose `agy` read it: one kept unread is read by a later `agy`. */
   readonly read: ReadonlyMap<number, number>;
   readonly exited: ReadonlySet<number>;
@@ -31,6 +33,7 @@ function promptFactsOf(trace: Trace): PromptFacts {
   const exited = new Set<number>();
   const read = new Map<number, number>();
   const endings = new Map<number, string>();
+  const atDoor = new Set<number>();
   const prompts: PromptGiven[] = [];
   for (const event of trace) {
     if (event.kind === "exited") {
@@ -39,11 +42,14 @@ function promptFactsOf(trace: Trace): PromptFacts {
       read.set(event.prompt, event.launch);
     } else if (event.kind === "prompt_end") {
       endings.set(event.prompt, event.ending);
+      if (event.isAtDoor === true) {
+        atDoor.add(event.prompt);
+      }
     } else if (event.kind === "prompt") {
       prompts.push(event);
     }
   }
-  return { prompts, endings, read, exited };
+  return { prompts, endings, atDoor, read, exited };
 }
 
 /** Whether `agy` on `launch` read a prompt carrying `message`, given to it or kept from the `agy` before it. */
@@ -185,9 +191,12 @@ function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
 
 /**
  * Message `uuid` was given to the same `agy` twice, and that `agy` let go of the later prompt unread by its end, still
- * there, with no read of a prompt of its own seen from the earlier prompt's end to the later one's: the translator gives
- * a message to one `agy` again only on new evidence (`givenBack`). One that `agy` let go of by exiting goes to the
- * `agy` started in its place, which was not given it.
+ * there, with no read of a prompt of its own seen from the turn end that gave it back (the last prompt end before the
+ * later prompt was given) to the later one's end: the translator gives a message to one `agy` again only on new
+ * evidence, counting reads from the turn end that gave it back (`givenBack`), so a read before that end, which the give
+ * back already answered, is none. A prompt `agy` turned away at the door (`isAtDoor`) it never held: it is neither
+ * give, so it neither spends the message nor is the later one spent (`givenBack`, `isGivenBackHere`). One that `agy`
+ * let go of by exiting goes to the `agy` started in its place, which was not given it.
  */
 function isGivenBackSpent(trace: Trace, uuid: string | undefined): boolean {
   const facts = promptFactsOf(trace);
@@ -211,17 +220,19 @@ function isGivenBackSpent(trace: Trace, uuid: string | undefined): boolean {
           event.launch === launch &&
           isOwnRead(event, launchOf, (prompt) => textOf.get(prompt) ?? []),
       );
-  const mine = facts.prompts.filter((given) => carriedBy(given).includes(uuid));
+  const givenBackAt = (prompt: number): number => {
+    const given = trace.findIndex((event) => event.kind === "prompt" && event.prompt === prompt);
+    return trace.slice(0, given).findLastIndex((event) => event.kind === "prompt_end");
+  };
+  const mine = facts.prompts.filter(
+    (given) => carriedBy(given).includes(uuid) && !facts.atDoor.has(given.prompt),
+  );
   return mine.some(
     (later) =>
       !isReadInTime(later.prompt) &&
       facts.endings.get(later.prompt) !== "ended" &&
-      mine.some(
-        (earlier) =>
-          earlier.launch === later.launch &&
-          earlier.prompt < later.prompt &&
-          !isOwnReadIn(later.launch, endAt(earlier.prompt), endAt(later.prompt)),
-      ),
+      !isOwnReadIn(later.launch, givenBackAt(later.prompt), endAt(later.prompt)) &&
+      mine.some((earlier) => earlier.launch === later.launch && earlier.prompt < later.prompt),
   );
 }
 

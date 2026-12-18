@@ -4,9 +4,9 @@ import { isGivenBackSpent, isLetGoByOwnCancel } from "./_acp-session-model-condi
 
 /*
  * The known violations of a message given back to `agy` with no read of it seen, judged
- * (`_acp-session-model-exceptions.ts` says how an exception is read). With no read seen, a Stop, an exit or a failure
- * gives a message again, but to the same `agy` only once without a read of its own seen since (`givenBack`); a prompt
- * `agy` cancelled on its own gives it once, as main does.
+ * (`_acp-session-model-exceptions.ts` says how an exception is read). With no read seen, a message is given again, but
+ * to the same `agy` only once without a read of its own seen since (`givenBack`); past that it is answered in place of
+ * a third give (`answerSpent`). A prompt `agy` cancelled on its own, read after, gives it once, as main does.
  */
 
 const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
@@ -38,22 +38,24 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
     subject: "a message agy held only as the copy it kept, which it reads and does not act on",
     verdict: "intended",
     why:
-      "With no read seen, a Stop, an exit or a failure gives a message again, but to the same agy only once without " +
-      "a read of its own seen since: given at every further Stop, it would run once more each time, where main gives " +
-      "it no more. It is not shown either, as no message agy let go of unread is, and the person can send it again. " +
-      "An agy started in place of one that exited holding it was not given it, and is.",
-    cite: "unreadAtEnd, givenBack",
+      "A message given to the agy started in place of one that exited, in a prompt that agy answered with an error " +
+      "other than a refusal at its door, then given back and let go of unread again. That error does not say agy " +
+      "never took the prompt, as a door refusal does: agy may have held the message and acted on it, so it is not " +
+      "given a third time and is answered after the turn's result, as stopped when the turn was stopped and saying " +
+      "it was not sent a third time otherwise, not left in Desktop's queue. A give a door refusal turns away is " +
+      "none, and does not spend it.",
+    cite: "unreadAtEnd, givenBack, isPromptNotAdmitted",
     holdsFor: isGivenBackSpent,
     minimal: [
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
       { kind: "user" },
-      { kind: "interrupt" },
-      { kind: "finish", end: "cancelled" },
-      { kind: "interrupt" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "finish", end: "failed" },
       { kind: "finish", end: "cancelled" },
     ],
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
   {
     invariant: "each Desktop turn ends with one result, naming the message that opened it",
@@ -78,9 +80,10 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
     subject: "an error result for a message agy did not hold, though agy never failed to start",
     verdict: "intended",
     why:
-      "A message given back to agy as its own turn, whose prompt the same agy then fails with no read of its own seen " +
-      "since, is not given a third time: its turn ends with the failure's result, where it would otherwise go back " +
-      "to the queue. Given at every further failure, it would run once more each time.",
+      "A message given back to agy, whose prompt the same agy then fails with no read of its own seen since, is not " +
+      "given a third time: as its turn's own message, the turn ends with the failure's result; given with it, it is " +
+      "answered after that result with an error saying it was not sent a third time. Either would otherwise go back " +
+      "to the queue, and given at every further failure, it would run once more each time.",
     cite: "unreadAtEnd, givenBack",
     holdsFor: isGivenBackSpent,
     minimal: [
@@ -99,19 +102,26 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
     verdict: "intended",
     why:
       "A steered message given back to agy once already, which the same agy lets go of unread again with no read of " +
-      "its own seen since, is not given a third time, and the turn it was given in ends as that turn ended. Given at " +
-      "every further Stop, it would run once more each time.",
+      "its own seen since, is not given a third time, and the turn it was given in ends as that turn ended. A " +
+      "prompt agy answered with an error other than a refusal at its door counts as a give, as agy may have held " +
+      "it. Given at every further Stop, it would run once more each time.",
     cite: "unreadAtEnd, givenBack",
     holdsFor: isGivenBackSpent,
     minimal: [
       { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "user" },
+      { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
-      { kind: "user", priority: "later" },
-      { kind: "send_now", pick: 0 },
-      { kind: "finish", end: "cancelled" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "finish", end: "failed" },
+      { kind: "read", isCut: false },
       { kind: "finish", end: "cancelled" },
     ],
+    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
   },
 ];
 

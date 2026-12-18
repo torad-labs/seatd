@@ -90,7 +90,11 @@ interface LaunchWorld {
 }
 
 function endPrompt(world: Pick<LaunchWorld, "trace">, open: OpenPrompt, answer: AcpAnswer): void {
-  world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: endingOf(answer) });
+  if (answer === WAITING_REFUSAL || answer === STOPPING_REFUSAL) {
+    world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: endingOf(answer), isAtDoor: true });
+  } else {
+    world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: endingOf(answer) });
+  }
   open.answer.resolve(answer);
 }
 
