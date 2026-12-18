@@ -1,5 +1,5 @@
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
-import { isDialogShowing } from "#features/harnesses/pane-dialog.policy.ts";
+import { isDialogHolding, isWorkingShown } from "#features/harnesses/pane-dialog.policy.ts";
 import type { TurnActivity, TurnBox } from "#features/messaging/turn-entry.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import {
@@ -51,7 +51,7 @@ function frameOf(
  * line while it asks a question, so with that line showing, a dialog's words near the bottom are printed text.
  */
 function viewOf(turn: TurnFrame): EntryView {
-  if (!isWorking(turn) && isDialogShowing(turn.frame, turn.profile.heldPasteDialogs)) {
+  if (isDialogHolding(turn.frame, turn.profile)) {
     return "dialog";
   }
   if (showsInputBox(turn.frame, turn.box)) {
@@ -60,16 +60,9 @@ function viewOf(turn: TurnFrame): EntryView {
   return "boxHidden";
 }
 
-function matches(frame: string, patterns: readonly RegExp[]): boolean {
-  return patterns.some((pattern) => {
-    pattern.lastIndex = 0;
-    return pattern.test(frame);
-  });
-}
-
 /** Whether the program's working line shows on the frame now: the screen at this moment, never the lagging activity. */
 function isWorking(turn: TurnFrame): boolean {
-  return matches(turn.frame, turn.profile.status?.working ?? []);
+  return isWorkingShown(turn.frame, turn.profile);
 }
 
 /** What the program is doing, from the frame: a dialog is waiting, the working line is working, else idle. */
@@ -131,4 +124,4 @@ function rowsNeededOf(box: InputBox): number {
 }
 
 export type { TurnFrame };
-export { activityOf, boxOf, frameOf, isWorking, matches, rowsNeededOf, ruleOf, viewOf };
+export { activityOf, boxOf, frameOf, isWorking, rowsNeededOf, ruleOf, viewOf };

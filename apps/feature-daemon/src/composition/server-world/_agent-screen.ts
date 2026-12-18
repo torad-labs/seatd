@@ -14,6 +14,8 @@ const BOX_RULE = "─".repeat(BOX_WIDTH);
 const BOX_PROMPT = "❯ ";
 /** What the program shows while it starts, before its input box. */
 const STARTING_BANNER = "starting the agent...";
+/** The working line the claude profile reads as working, shown while the program runs a turn. */
+const WORKING_LINE = "✻ Working… (1s)";
 /** A numbered selector, which the pane gate holds a paste for because Enter would answer it. */
 const SELECTOR = ["Do you want to proceed?", "❯ 1. Yes", "  2. No"];
 
@@ -24,6 +26,7 @@ interface AgentView {
   readonly input: string;
   readonly isStarting: boolean;
   readonly isModalShown: boolean;
+  readonly isWorkingShown: boolean;
 }
 
 function selectorLine(view: AgentView, line: string): string {
@@ -43,5 +46,9 @@ export function agentFrame(view: AgentView): Uint8Array {
     return encoder.encode(`${HOME}${STARTING_BANNER}${ERASE_TO_LINE_END}${below.join("")}${ERASE_BELOW}`);
   }
   const box = [BOX_RULE, `${BOX_PROMPT}${view.input}`, BOX_RULE].map((line) => `${line}${ERASE_TO_LINE_END}`);
-  return encoder.encode(`${HOME}${box.join("\r\n")}${below.join("")}${ERASE_BELOW}`);
+  let working = "";
+  if (view.isWorkingShown) {
+    working = `${WORKING_LINE}${ERASE_TO_LINE_END}\r\n`;
+  }
+  return encoder.encode(`${HOME}${working}${box.join("\r\n")}${below.join("")}${ERASE_BELOW}`);
 }

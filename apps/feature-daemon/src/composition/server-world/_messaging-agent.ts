@@ -37,6 +37,7 @@ interface AgentState {
   heldEcho: HeldEcho | undefined;
   enterToIgnore: number;
   isModalShown: boolean;
+  isWorkingShown: boolean;
   isStarting: boolean;
   pieceSize: number;
   nextPaste: (() => void) | undefined;
@@ -56,6 +57,7 @@ function createState(options: AgentProgramOptions): AgentState {
     heldEcho: undefined,
     enterToIgnore: 0,
     isModalShown: false,
+    isWorkingShown: false,
     isStarting: false,
     pieceSize: Number.POSITIVE_INFINITY,
     nextPaste: undefined,
@@ -208,6 +210,14 @@ function controlsOf(state: AgentState): AgentControls {
       state.isModalShown = false;
       draw(state);
     },
+    showWorking: (): void => {
+      state.isWorkingShown = true;
+      draw(state);
+    },
+    clearWorking: (): void => {
+      state.isWorkingShown = false;
+      draw(state);
+    },
     startUp: (): void => {
       state.isStarting = true;
       draw(state);
@@ -241,6 +251,9 @@ export interface AgentControls {
   /** Draws a numbered selector under the input line, until `clearModal`. */
   showModal(): void;
   clearModal(): void;
+  /** Draws the program's working line above the input box, until `clearWorking`. */
+  showWorking(): void;
+  clearWorking(): void;
   /** Shows a starting banner and no input box until `finishStarting`, as a program that has just started. */
   startUp(): void;
   finishStarting(): void;
