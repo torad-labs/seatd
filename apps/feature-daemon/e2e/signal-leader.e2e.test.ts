@@ -14,7 +14,15 @@ const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 
 const EXIT_UNKNOWN_SEAT = 3;
-const HOLD_SECONDS = 30;
+/*
+ * How long one turn of the hold lasts, and so the longest a correctly delivered signal can take to be seen. It is not
+ * a timeout and nothing waits on it: shorten it only, never lengthen it. macOS `/bin/sh` is bash 3.2, which does not
+ * look for a pending trap on entering `wait`, so a signal landing between `sleep &` and `wait $!` sits until that
+ * sleep ends. At thirty seconds that lost one run in three hundred here (2 in 600, the marker arriving at 30,011 ms
+ * against 3 ms otherwise); at one second the same miss is a second late instead of half a minute, and every test
+ * below waits on its marker rather than on a clock. The signal is delivered and the trap is never lost either way.
+ */
+const HOLD_SECONDS = 1;
 
 /**
  * A shell that writes `armed` once its trap is set, then writes `caught` when the signal comes. Each marker is written

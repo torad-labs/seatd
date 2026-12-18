@@ -35,9 +35,14 @@ const SERVE = "echo ready; exec sleep 600";
 /**
  * A command that takes the stop signal, notes each one it takes in `counted` and runs on until it is killed: what
  * it was sent is its own count, and only the system can say that it has ended.
+ *
+ * Each turn of the hold is a second, so a signal is counted within a second of arriving. macOS `/bin/sh` is bash 3.2,
+ * which does not look for a pending trap on entering `wait`: a signal landing between `sleep &` and `wait $!` waits
+ * for that sleep to end, so the length of the sleep is the longest a delivered signal can go unnoted. Shorten it
+ * only, never lengthen it.
  */
 function countingCommand(counted: string): string {
-  return `trap 'printf x >> "${counted}"' TERM; echo ready; while :; do sleep 600 & wait $!; done`;
+  return `trap 'printf x >> "${counted}"' TERM; echo ready; while :; do sleep 1 & wait $!; done`;
 }
 
 /** How a translator is started: what its launcher tells it of itself and of the sessions before it. */
