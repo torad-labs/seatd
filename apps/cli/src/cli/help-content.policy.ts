@@ -161,7 +161,7 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   readScreen:
     "read-screen prints the visible screen only. capture prints scrollback too; read-styled-screen keeps styles.",
   capture:
-    "capture prints scrollback and the screen as plain text, and still does once the program has exited while list shows the seat. read-screen prints just the visible screen.",
+    "capture prints scrollback and the screen as plain text. It still works after the program has exited, for as long as list shows the seat. read-screen prints just the visible screen.",
   spawn:
     "spawn takes a literal JSON request on stdin. For a named seat, declare then start is the simpler path.",
   screenState: "screen-state judges a frame conservatively and grants no input authority.",

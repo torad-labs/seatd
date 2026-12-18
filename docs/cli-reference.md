@@ -158,7 +158,9 @@ With `--json` placed before the command, an ordinary invocation prints one envel
   optional fields beside it: `exitCode` (the program's exit code), `signal` (the signal that ended it), `end` (`natural`,
   `signaled`, `killed`, `spawnFailed`, `daemonShutdown` or `faultTruncated`) and `endedAt` (milliseconds since the
   epoch). Each is present only when the daemon recorded it, so a killed seat has `end` and no `exitCode`. A program
-  that does not read them sees the refusal as before.
+  that does not read them sees the refusal as before. `spawnFailed` means the program ended inside the launch window:
+  it may have run and printed, so do not read it as "never started", and read `exitCode` for its code. In the CLI's
+  `--json` refusal, `exitCode` is the seat program's exit code, while the CLI's own exit status is 3 or 4.
 - A refusal can still carry `result` (for example `doctor`'s checks, the row of a failed delivery, or the detail of a
   `resolve` refusal).
 - A refusal with a known next step adds `"hint"`: `NO_TOKEN` and `UNREACHABLE` name the start order (`seatd-holder`,
@@ -746,7 +748,7 @@ seatd capture SEAT [--lines COUNT]
 
 Plain text of scrollback plus screen, the latest 1000 rows by default (`--lines` 1–10000), bounded to 128 KiB. A seat
 whose program has exited keeps what it printed for `capture` for as long as `list` still shows the seat, so a program
-that refuses at once and exits can be read afterwards; its other screen reads end with its exit. A seat that was killed
+that refuses at once and exits can be read afterwards. Its other screen reads end with its exit, except for a seat started with `remainOnExit`, which keeps its screen. A seat that was killed
 keeps nothing, and a seat is dropped from `list` when its name is started again, when it is undeclared, or when
 64 newer seats have exited.
 JSON result: `{"text":"...","isTruncated":false}`. The flag is true when the requested output was clipped or

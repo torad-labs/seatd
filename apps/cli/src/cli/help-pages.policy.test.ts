@@ -173,8 +173,8 @@ describe("terminal and messaging help", () => {
     expect(pageText("wait")).toContain("not its output");
   });
 
-  test("capture's page says it still reads a program that has exited while list shows the seat", () => {
-    expect(pageText("capture")).toContain("once the program has exited while list shows the seat");
+  test("capture's page says it still works after the program has exited, while list shows the seat", () => {
+    expect(pageText("capture")).toContain("still works after the program has exited");
   });
 
   test("send-message's page names its legacy alias; list has none to name", () => {

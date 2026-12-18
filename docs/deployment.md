@@ -312,6 +312,14 @@ did not record which of those episodes were the same continuous session. After u
 current ID from `seatd list` and confirm the worker's identity before directing more input to it.
 The daemon does not guess continuity from a reusable name or a matching timestamp.
 
+A terminal seat started through the typed client's `spawn()`, or a raw protocol client, **without** `detached`, under
+a daemon from before a seat outlived the connection that spawned it (every release up to 0.2.0), and whose spawner
+has since disconnected while its program kept running, is recorded as ended at that disconnect. A daemon restart then
+releases its terminal, which those builds already hung up at every restart; a later build also ends the program and
+what it left in its scope. Stop or finish such seats first, or start them again with the CLI. `seatd spawn`,
+`respawn`, `isolate`, `start`, `resume`, `restart` and `seat` always send `detached`, so their seats are not
+affected, and neither is any seat started after the upgrade, whoever spawns it.
+
 From a published release, `seatd upgrade` does steps 1 to 4 for you: it downloads the release for this platform,
 checks it against the release's `sha256sums.txt`, runs the new build from its own folder (it must load its screen
 library there), refuses a build whose daemon could not open your `seatd.db`, replaces the programs and library in the
