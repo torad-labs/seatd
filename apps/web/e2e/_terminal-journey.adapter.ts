@@ -88,6 +88,20 @@ export async function pasteLiteral(page: Page, text: string): Promise<void> {
 }
 
 /**
+ * Starts `command` in the seat's shell from the control mode's Keyboard button: the command is pasted in one stretch
+ * from the clipboard, not typed key by key, and Enter is the control's own Enter. A probe's command is about 2,400
+ * characters, and typing it one key at a time took most of the seconds these journeys spent on a loaded host; the
+ * shell's line editor receives the same bytes either way. Keys are still typed one at a time by the other journeys and
+ * by the short presses these journeys make afterwards.
+ */
+export async function runCommand(page: Page, command: string): Promise<void> {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Keyboard", exact: true }).click();
+  await pasteLiteral(page, command);
+  await page.getByRole("button", { name: "Enter", exact: true }).click();
+}
+
+/**
  * Pastes two lines into a receiver that asked for bracketed paste, and proves the paste arrived bracketed: the lines
  * are shown and nothing runs until Enter. The receiver is a Bun program the seat's shell starts, not the shell's own
  * line editor, since macOS's /bin/bash is 3.2 and has no bracketed paste.

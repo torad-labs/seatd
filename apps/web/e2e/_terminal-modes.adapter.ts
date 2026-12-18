@@ -1,5 +1,5 @@
 import type { Page } from "playwright";
-import { waitForTerminal } from "./_terminal-journey.adapter.ts";
+import { runCommand, waitForTerminal } from "./_terminal-journey.adapter.ts";
 import { type observeTerminalSizes, waitForCurrentViewportSize } from "./_terminal-size.adapter.ts";
 
 const MOUSE_X = 30;
@@ -62,9 +62,7 @@ finally:
 
 export async function startModeProbe(page: Page): Promise<void> {
   try {
-    await page.getByRole("button", { name: "Keyboard", exact: true }).click();
-    await page.keyboard.type(`python3 -u -c "exec(__import__('base64').b64decode('${btoa(MODE_PROBE)}'))"`);
-    await page.getByRole("button", { name: "Enter", exact: true }).click();
+    await runCommand(page, `python3 -u -c "exec(__import__('base64').b64decode('${btoa(MODE_PROBE)}'))"`);
     await waitForTerminal(page, "REPLAY_EVICTED");
   } catch (cause) {
     const notice = await page.locator("#notice").textContent();
