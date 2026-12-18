@@ -1,3 +1,4 @@
+import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { seatCapCeilingsOf } from "#composition/cap-ceilings.ts";
 import {
   createRevocationPost,
@@ -15,6 +16,7 @@ import {
   seatNoticesOf,
   seatScreensOf,
 } from "#composition/seat-bridges.ts";
+import { launchingOn } from "#composition/seat-launcher-lives.memory.ts";
 import {
   type AccessService,
   createAccessService,
@@ -28,6 +30,7 @@ import { type EpisodeExtensions, NO_REPLY_FIELDS } from "#features/seats/episode
 import { createSeatRepositoryMemory } from "#features/seats/seat.repository.memory.ts";
 import { createSeatService, type SeatLimits, type SeatService } from "#features/seats/seat.service.ts";
 import type { SeatCredentials } from "#features/seats/seat-credentials.port.ts";
+import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { DraftSubmitService } from "#features/submit/draft-submit.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
 import type { SubmitLimits } from "#features/submit/submit.types.ts";
@@ -55,6 +58,16 @@ interface MemoryCoreOptions {
   readonly maxSeats?: number;
   readonly nameMaxBytes?: number;
   readonly episodeExtensions?: EpisodeExtensions;
+  /** The host's processes, on which each process the launcher starts runs as a life of its pid. */
+  readonly lives?: ProcessSignalsMemory;
+}
+
+/** The launcher the seat service is handed: one whose processes run on `lives`, where the world has them. */
+function launcherOn(launcher: SeatLauncher, lives: ProcessSignalsMemory | undefined): SeatLauncher {
+  if (lives === undefined) {
+    return launcher;
+  }
+  return launchingOn(launcher, lives);
 }
 
 function createMemoryAccess(doubles: MemoryDoubles): AccessService {
@@ -93,7 +106,8 @@ function createMemorySeats(
 ): SeatService {
   const { events, screens, seatChanges } = wiring;
   return createSeatService({
-    launcher: doubles.launcher,
+    launcher: launcherOn(doubles.launcher, options?.lives),
+    lives: options?.lives,
     holding: undefined,
     scopes: doubles.scopes,
     membership: doubles.scopes.membership,

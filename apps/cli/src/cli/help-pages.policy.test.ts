@@ -14,7 +14,7 @@ import { HELP_GROUPS } from "./usage.policy.ts";
  * command's page carries its own flags and examples rather than the shared options repeated.
  */
 
-const MOST_SUMMARY_LINES = 72;
+const MOST_SUMMARY_LINES = 73;
 const MOST_SUMMARY_BYTES = 3400;
 /** The lines of the first-seat quick start, after its heading. */
 const QUICK_START_LINE_COUNT = 4;
@@ -173,13 +173,24 @@ describe("terminal and messaging help", () => {
     expect(pageText("wait")).toContain("not its output");
   });
 
-  test("capture's page says it still reads a program that has exited while list shows the seat", () => {
-    expect(pageText("capture")).toContain("once the program has exited while list shows the seat");
+  test("capture's page says it still works after the program has exited, while list shows the seat", () => {
+    expect(pageText("capture")).toContain("still works after the program has exited");
   });
 
   test("send-message's page names its legacy alias; list has none to name", () => {
     expect(pageText("sendMessage")).toContain("Aliases: sendMessage");
     expect(pageText("list")).toContain("Aliases: none");
+  });
+});
+
+describe("signal's page", () => {
+  test("says it reaches the leader only, by recorded life, by name, and what exit 4 means", () => {
+    const text = pageText("signal");
+    expect(text).toContain("signal <seat> <signal>");
+    expect(text).toContain("leader process only");
+    expect(text).toContain("is still the one it recorded as the seat's leader");
+    expect(text).toContain("TERM, INT, HUP, USR1, USR2 and KILL");
+    expect(text).toContain("Exit 4, NOT_SENT");
   });
 });
 

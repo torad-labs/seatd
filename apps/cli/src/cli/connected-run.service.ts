@@ -1,5 +1,4 @@
 import { placeRoot } from "@seatd/client/root-finder";
-import { answerCommand } from "../commands/answer.handler.ts";
 import { runAttach } from "../commands/attach.handler.ts";
 import { attemptLeasesCommand } from "../commands/attempt-leases.handler.ts";
 import { daemonLostAtStart } from "../commands/capacity-wait.handler.ts";
@@ -8,12 +7,6 @@ import { bypassOnFirstLaunchCommand } from "../commands/first-launch-bypass.hand
 import { fleetCommand } from "../commands/fleet.handler.ts";
 import { groupSetCommand, groupStatusCommand } from "../commands/groups.handler.ts";
 import { isolateCommand } from "../commands/isolate.handler.ts";
-import {
-  interruptCommand,
-  sendKeyCommand,
-  sendKeysCommand,
-  typeCommand,
-} from "../commands/keyboard.handler.ts";
 import {
   declareCommand,
   recoverCommand,
@@ -24,11 +17,9 @@ import {
 } from "../commands/lifecycle.handler.ts";
 import { deliveryStatusCommand, sendMessageCommand } from "../commands/messaging.handler.ts";
 import { renameCommand } from "../commands/rename.handler.ts";
-import { resizeCommand } from "../commands/resize.handler.ts";
 import { screenStateCommand } from "../commands/screen-state.handler.ts";
 import { sessionIdentityCommand } from "../commands/session-identity.handler.ts";
 import { setModelCommand } from "../commands/set-model.handler.ts";
-import { submitDraftCommand } from "../commands/submit-draft.handler.ts";
 import { subscribeCommand } from "../commands/subscribe.handler.ts";
 import { taskSignalsCommand } from "../commands/task-signals.handler.ts";
 import { terminalToolsCommand } from "../commands/terminal-tools.handler.ts";
@@ -40,6 +31,7 @@ import { credentialRefusal } from "./credential-refusal.policy.ts";
 import { EXIT_CODE, rootFailureOf } from "./exit-codes.policy.ts";
 import { connectToDaemon } from "./fleet-connection.adapter.ts";
 import { isInspectionCommand, runInspection } from "./inspection-run.service.ts";
+import { runKeyboard } from "./keyboard-run.service.ts";
 import { type ReportContext, reportFailure } from "./report.service.ts";
 
 /** Commands that run themselves, opening a connection of their own when they need one. */
@@ -63,34 +55,6 @@ function runLaunch(
     return declareCommand({ ...command, request: { ...command.request, env } }, context);
   }
   return startCommand({ ...command, request: { ...command.request, env } }, context);
-}
-
-function runKeyboard(
-  command: Extract<
-    ConnectedCommand,
-    { readonly name: "sendKey" | "sendKeys" | "type" | "interrupt" | "submitDraft" | "resize" | "answer" }
-  >,
-  context: CommandContext,
-): Promise<number> {
-  if (command.name === "resize") {
-    return resizeCommand(command, context);
-  }
-  if (command.name === "answer") {
-    return answerCommand(command, context);
-  }
-  if (command.name === "submitDraft") {
-    return submitDraftCommand(command, context);
-  }
-  if (command.name === "sendKey") {
-    return sendKeyCommand(command, context);
-  }
-  if (command.name === "sendKeys") {
-    return sendKeysCommand(command, context);
-  }
-  if (command.name === "type") {
-    return typeCommand(command, context);
-  }
-  return interruptCommand(command, context);
 }
 
 function runLifecycle(
@@ -235,6 +199,7 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
     case "sendKeys":
     case "type":
     case "interrupt":
+    case "signal":
     case "submitDraft":
       return runKeyboard(command, context);
     case "groupSet":

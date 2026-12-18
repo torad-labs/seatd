@@ -167,6 +167,7 @@ const OPERAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   messageId: "the message id send-message returned",
   group: "the group's name",
   key: "a key name, such as Enter, Escape, Up, C-c or y",
+  signal: "TERM, INT, HUP, USR1, USR2 or KILL, by name, with or without SIG",
   pid: "the process id to check",
   procStart: "that process's start identity, as seat-info reports it",
 };

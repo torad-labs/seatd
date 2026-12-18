@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { runWaitAgainst, startWaitDaemon } from "../commands/_wait-daemon.ts";
 import type { CliEnvironment } from "./cli-environment.types.ts";
 import { COMMAND_SPECS, isCommandName } from "./command-spec.policy.ts";
+import { EXIT_CODE_MEANINGS } from "./exit-code-meanings.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
 import { exitCodesOf } from "./help-content.policy.ts";
 import { runSeatd } from "./seatd-run.service.ts";
-import { EXIT_CODE_MEANINGS } from "./usage.policy.ts";
 
 /*
  * A command's help page lists every exit code its handler can end with, and none it cannot: the codes

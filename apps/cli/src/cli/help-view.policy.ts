@@ -3,9 +3,10 @@ import { padToCells, wrapToCells } from "../style/cells.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Block, Line } from "../style/rich-line.types.ts";
+import { EXIT_CODE_MEANINGS } from "./exit-code-meanings.policy.ts";
 import { examplesOf } from "./help-examples.policy.ts";
 import { type HelpFamilyName, helpFamilyOf } from "./help-family.policy.ts";
-import { EXIT_CODE_MEANINGS, GENERAL_OPTIONS, HELP_NOTES } from "./usage.policy.ts";
+import { GENERAL_OPTIONS, HELP_NOTES } from "./usage.policy.ts";
 
 /*
  * The shared drawing of every help page: how a synopsis, a wrapped paragraph, an aligned row and
