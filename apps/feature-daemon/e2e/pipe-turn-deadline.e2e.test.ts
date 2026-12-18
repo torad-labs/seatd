@@ -66,9 +66,17 @@ test(
     daemon.root.clock.advance(HOLD_MS + 1);
     daemon.root.clock.advance(GONE_AFTER_MS + 1);
     const startedAt = performance.now();
-    await expect(turnTo(daemon, { seat: SEAT, words: "never taken" })).rejects.toThrow(
-      "the last refusal was: pipe seat: the seat's launcher has not asked for input in 6000 ms",
+    // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
+    const failure = await turnTo(daemon, { seat: SEAT, words: "never taken" }).then(
+      () => undefined,
+      (error: unknown) => error,
     );
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).toMatchObject({
+      message: expect.stringContaining(
+        "the last refusal was: pipe seat: the seat's launcher has not asked for input in 6000 ms",
+      ),
+    });
     expect(performance.now() - startedAt).toBeLessThan(TURN_DEADLINE_MS + END_SLACK_MS);
   },
   LONG_TEST_TIMEOUT_MS,

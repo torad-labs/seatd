@@ -20,7 +20,13 @@ test("a consumer that fails closes the source, so a child still writing ends ins
         return Promise.reject(new Error("destination closed"));
       },
     });
-    await expect(pump).rejects.toThrow("destination closed");
+    // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
+    const failure = await pump.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).toMatchObject({ message: expect.stringContaining("destination closed") });
     // Whether the child ended is the signal. If the source were left open, dd would block on a full pipe and
     // this never returns, so the test fails as a hang, at the limit the run sets (30 s under the check's
     // `--timeout`, Bun's 5 s for a bare `bun test`), which is what tells a hang from honest work. How the
