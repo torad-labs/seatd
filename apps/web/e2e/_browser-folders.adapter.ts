@@ -1,6 +1,7 @@
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import { withinDeadline } from "./_browser-observed.adapter.ts";
 
 /**
  * The folders browser worlds run in. Each names the test process that owns it, by its PID and its start as the host
@@ -15,6 +16,8 @@ const OWNED_FOLDER = /^seatd-browser-(?<pid>\d+)\.(?<start>\d+)-/u;
  * macOS socket path is at most 103 bytes, so a short random tail tells one world's folder from another's.
  */
 const TAIL_LENGTH = 8;
+/** Below the 30 s a hook with no budget of its own gets, so the removal's own failure is the one reported. */
+const REMOVE_TIMEOUT_MS = 20_000;
 
 /** A service a world started, leading a process group of its own. */
 interface Service {
@@ -36,9 +39,17 @@ function startOf(pid: number): string | undefined {
   return read.value.start;
 }
 
+/**
+ * Removes `folder`, failing by name if `rm` has not ended within a deadline shorter than the default hook budget, the
+ * shortest a removal runs under (the preload's `afterAll`).
+ */
 async function removeFolder(folder: string): Promise<void> {
   const removal = Bun.spawn(["/bin/rm", "-rf", "--", folder], { stdout: "ignore", stderr: "pipe" });
-  if ((await removal.exited) !== 0) {
+  const exited = withinDeadline(removal.exited, {
+    limitMs: REMOVE_TIMEOUT_MS,
+    description: `rm -rf ${folder} (pid ${removal.pid}) to end`,
+  });
+  if ((await exited) !== 0) {
     throw new Error(`Browser folder ${folder} was not removed: ${await new Response(removal.stderr).text()}`);
   }
 }
@@ -98,4 +109,4 @@ function forgetBrowserFolder(folder: string): void {
   unremoved.delete(folder);
 }
 
-export { forgetBrowserFolder, ownedBrowserFolder };
+export { forgetBrowserFolder, ownedBrowserFolder, removeFolder };

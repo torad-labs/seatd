@@ -1,6 +1,6 @@
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
 import { afterAll, afterEach } from "@seatd/host/_seated-tests";
-import { reportStillWaiting } from "./_browser-observed.adapter.ts";
+import { reportStillWaiting, withinDeadline } from "./_browser-observed.adapter.ts";
 import type { typeMarker } from "./_terminal-journey.adapter.ts";
 
 type Page = Parameters<typeof typeMarker>[0];
@@ -37,6 +37,9 @@ const CHROME_PATH = ofThisPlatform({
   darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 });
 
+/** How much sooner than the journey's teardown budget the browser's own close deadline ends, so it is what fails. */
+const CLOSE_MARGIN_MS = 10_000;
+
 /** One lazy browser per journey file, one isolated context per viewer. Close it within the journey's own
  * teardown budget: Playwright's graceful close alone can consume the entire default Bun hook deadline. */
 function journeyContexts(
@@ -49,7 +52,11 @@ function journeyContexts(
   afterEach(reportStillWaiting);
   afterAll(async () => {
     // Bun stops running subsequent hooks when one fails. Neither owner may strand the other.
-    const results = await Promise.allSettled([stopWorld(), closeBrowser(browser)]);
+    const closed = withinDeadline(closeBrowser(browser), {
+      limitMs: cleanupMs - CLOSE_MARGIN_MS,
+      description: "Chrome to finish launching and then close",
+    });
+    const results = await Promise.allSettled([stopWorld(), closed]);
     const failures = results.filter((result) => result.status === "rejected");
     if (failures.length > 0) {
       throw new AggregateError(

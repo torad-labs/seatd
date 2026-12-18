@@ -1,5 +1,5 @@
 import { afterAll } from "bun:test";
-import { forgetBrowserFolder, ownedBrowserFolder } from "./_browser-folders.adapter.ts";
+import { forgetBrowserFolder, ownedBrowserFolder, removeFolder } from "./_browser-folders.adapter.ts";
 
 const REPOSITORY = Bun.fileURLToPath(new URL("../../../", import.meta.url));
 const BUILD_SCRIPT = `${REPOSITORY}/scripts/build.ts`;
@@ -20,10 +20,12 @@ type RunCommand = (options: {
 
 /**
  * The programs every browser world of this test process runs, built once into a folder of the process's own, which
- * the preload removes after the whole invocation. A build compiles each program, about 90 MB, and bun first writes
- * each into its working folder, the tree, then copies it out: one build for each journey file was a dozen builds in
- * every whole check, 7 GB written to disk and the CPU to copy it (31-container-check.md). The worlds only run the
- * programs, each with a state, home and runtime folder of its own, so one build serves them all.
+ * the preload removes once this process's files have run. Under `bun test --parallel` each worker is a process of
+ * its own, so each worker builds them, and removes them when its own share of the files is done. A build compiles
+ * each program, about 90 MB, and bun first writes each into its working folder, the tree, then copies it out: one
+ * build for each journey file was a dozen builds in every whole check, 7 GB written to disk and the CPU to copy it
+ * (31-container-check.md). The worlds only run the programs, each with a state, home and runtime folder of its own,
+ * so one build serves all of a process's worlds.
  */
 const programs: { folder: string | undefined; built: Promise<string> | undefined } = {
   folder: undefined,
@@ -62,22 +64,25 @@ async function removeBuiltPrograms(): Promise<void> {
   if (folder === undefined) {
     return;
   }
-  const removal = Bun.spawn(["/bin/rm", "-rf", "--", folder], { stdout: "ignore", stderr: "pipe" });
-  const exitCode = await removal.exited;
+  let removalFailure: unknown;
+  try {
+    await removeFolder(folder);
+  } catch (error: unknown) {
+    removalFailure = error;
+  }
   forgetBrowserFolder(folder);
   programs.folder = undefined;
   programs.built = undefined;
-  if (exitCode !== 0) {
-    const stderr = (await new Response(removal.stderr).text()).trim();
-    const message = `Failed to remove built browser programs folder ${folder} (exit ${exitCode}): ${stderr}`;
-    if (buildFailure !== undefined) {
-      throw new AggregateError([buildFailure, new Error(message)], message);
-    }
-    throw new Error(message);
+  if (removalFailure === undefined) {
+    return;
   }
+  if (buildFailure !== undefined) {
+    throw new AggregateError([buildFailure, removalFailure], String(removalFailure));
+  }
+  throw removalFailure;
 }
 
-// Bun skips process exit handlers in tests. Only this shared build needs invocation-wide cleanup.
+// Bun skips process exit handlers in tests. Only this shared build needs cleanup once the process's files have run.
 afterAll(removeBuiltPrograms);
 
 export { builtPrograms };

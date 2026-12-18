@@ -19,6 +19,28 @@ function awaiting<Result>(describe: () => string | Promise<string>, wait: Promis
   });
 }
 
+/** How long a fixture's wait may take, and what it waits for, in words that finish "still waiting for". */
+interface Deadline {
+  readonly limitMs: number;
+  readonly description: string;
+}
+
+/**
+ * `wait`, failing once `limitMs` has passed and naming what it waited for. For the waits a fixture makes outside a
+ * test's body, in a hook: the runner ends a hook at its budget saying only that a hook timed out, so each such wait
+ * carries a deadline of its own, shorter than the hook's, and `reportStillWaiting` names it while it is open.
+ */
+function withinDeadline<Result>(wait: Promise<Result>, deadline: Deadline): Promise<Result> {
+  const expiry = Promise.withResolvers<never>();
+  const timer = setTimeout(() => {
+    expiry.reject(new Error(`Still waiting after ${deadline.limitMs} ms for ${deadline.description}`));
+  }, deadline.limitMs);
+  return awaiting(
+    () => deadline.description,
+    Promise.race([wait, expiry.promise]).finally(() => clearTimeout(timer)),
+  );
+}
+
 async function describeWait(entry: Wait): Promise<string> {
   try {
     return await entry.describe();
@@ -73,4 +95,4 @@ class Observed {
   }
 }
 
-export { awaiting, Observed, reportStillWaiting };
+export { awaiting, Observed, reportStillWaiting, withinDeadline };
