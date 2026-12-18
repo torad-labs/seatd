@@ -1,4 +1,5 @@
 import type { AcpAnswer } from "./acp.types.ts";
+import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
@@ -50,6 +51,10 @@ function beginPromptTurn(
     state.promptStop = { uuid: prompt.uuid, isStopped: false, steersFrom, steersUntil: undefined };
   }
   tellSessionState(state, live);
+  const work = state.dispatching?.entry;
+  if (!prompt.isResent && work?.uuid === prompt.uuid) {
+    tellCommandLifecycle(state, { entry: work, lifecycle: "started", live });
+  }
   live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
   if (compactsBeforeAnswering(state)) {
     live.drawer.showCompacting();

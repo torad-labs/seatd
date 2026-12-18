@@ -7,6 +7,7 @@ import { translatorInput } from "../acp/acp-input-admission.service.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { messageTextOf } from "../acp/acp-transcript.policy.ts";
 import type { CodexSessionDeps, CodexState, QueuedCodexAction } from "./codex.types.ts";
+import { tellCodexCommandLifecycle } from "./codex-command-lifecycle.service.ts";
 import { dropApprovals, settlePendingMcp } from "./codex-events.service.ts";
 import { stopRunningTurn } from "./codex-interrupt.service.ts";
 import { CODEX_DEFAULT_CONTEXT_WINDOW } from "./codex-protocol.policy.ts";
@@ -32,6 +33,7 @@ function enqueueCodexUser(state: CodexState, parsed: JsonRecord, kick: () => voi
   }
   const isQueued = state.isTurnRunning;
   state.queued.push({ kind: "user", line: parsed, uuid, isQueued });
+  tellCodexCommandLifecycle(state, { line: parsed, uuid, lifecycle: "queued" });
   if (isQueued && state.live !== undefined) {
     state.live.drawer.recordQueueOperation({
       operation: "enqueue",
