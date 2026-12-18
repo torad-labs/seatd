@@ -81,14 +81,25 @@ function takenMessageOf(state: AcpSessionState): QueuedUserAction | undefined {
 }
 
 /**
- * Where the message the runner took stands: next, unless it yields to an admitted message sent now that waits
- * (`yieldPlaceOf`, as the runner decides it), which then goes first.
+ * Where the message the runner took stands: next, unless a message sent now goes first: one it yields to, admitted
+ * and waiting (`yieldPlaceOf`, as the runner decides it), or one an earlier Send now moved ahead of it while it was
+ * taken, which owes its turn a stop (`stopsFor`). That one goes first whether or not its admission is in yet: the
+ * taken message yields to it once it is, or has its turn stopped for it. The earlier Send now was answered `applied`
+ * on that promise, so a later one on the taken message cannot also take effect in this turn.
+ * Known gap, left open: a line Desktop sends at priority "now" while the message is taken carries no `stopsFor`, so
+ * while its admission still waits on a mode change this reads "taken" and answers `applied`, and the taken message
+ * then yields to it once it is admitted. Found by reading, never run: the session model sends no priority "now" line.
+ * Yielding to messages not yet admitted would close it, but could move the taken message behind a mode change sent
+ * after it, a worse trade.
  */
 function takenPositionOf(
   state: AcpSessionState,
   taken: QueuedUserAction,
 ): Extract<SendNowPosition, "behind-message" | "taken"> {
-  if (yieldPlaceOf(state, taken) >= 0) {
+  const isOwedStop = state.queuedActions.some(
+    (action) => action.kind === "user" && action.stopsFor?.work === taken,
+  );
+  if (isOwedStop || yieldPlaceOf(state, taken) >= 0) {
     return "behind-message";
   }
   return "taken";
