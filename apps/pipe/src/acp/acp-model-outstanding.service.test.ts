@@ -1,17 +1,19 @@
 import { expect, test } from "bun:test";
 import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import { outstandingAfter } from "./_acp-model-questions.ts";
-import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
+import { cardIdOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { result } from "./_acp-model-trace-lines.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import { runModel } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * What `agy` still waits on when it asks under an id another of its requests holds (`_acp-model-questions.ts`): the
  * transition table of the requests outstanding, one row per way an answer under a shared id can be read; the join
- * check, which a question holds and a file read does not; and the model's `agy`, which refuses a prompt at the door
- * while its question is unanswered and takes one once it is, whatever was answered under the same id.
+ * check, which a question holds and a file read does not; the model's `agy`, which refuses a prompt at the door
+ * while its question is unanswered and takes one once it is, whatever was answered under the same id; and the order
+ * the translator reads `agy`'s requests in.
  */
 
 const READ = "fs/read_text_file";
@@ -115,7 +117,41 @@ async function firstEndingOf(ops: readonly ModelOp[]): Promise<string | undefine
   return ended.ending;
 }
 
-test("agy refuses a prompt at the door while its question waits, though a read under the same id was refused", async () => {
+test("a request written after an unread question reaches the translator after it", async () => {
+  const { trace, violations } = await runModel(
+    [
+      { kind: "user" },
+      { kind: "ask", method: PERMISSION, isIdReused: false, isUnread: true },
+      { kind: "ask", method: READ, isIdReused: false, isUnread: false },
+      { kind: "deliver" },
+    ],
+    FLAGS,
+  );
+  let permissionId: number | undefined;
+  let readId: number | undefined;
+  for (const event of trace) {
+    if (event.kind === "ask" && event.method === PERMISSION) {
+      permissionId = event.id;
+    } else if (event.kind === "ask" && event.method === READ) {
+      readId = event.id;
+    }
+  }
+  const cardAt = trace.findIndex((event) => {
+    if (event.kind !== "frame" || cardIdOf(event.line) === undefined) {
+      return false;
+    }
+    const request = recordField(event.line, "request");
+    return stringField(request, "tool_use_id") === `ask-${String(permissionId)}`;
+  });
+  const refusedAt = trace.findIndex(
+    (event) => event.kind === "reply" && event.answers === undefined && event.id === readId,
+  );
+  expect(cardAt).toBeGreaterThanOrEqual(0);
+  expect(refusedAt).toBeGreaterThan(cardAt);
+  expect(violations).toEqual([]);
+});
+
+test("agy refuses a prompt at the door while its question waits", async () => {
   const ending = await firstEndingOf([
     { kind: "initialize" },
     { kind: "ask", method: PERMISSION, isIdReused: false, isUnread: true },
