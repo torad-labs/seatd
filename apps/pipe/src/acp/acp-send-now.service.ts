@@ -126,15 +126,16 @@ function positionOf(
 
 /**
  * Whether `action`, ahead of a mode change in the queue, lets that change begin while the work runs, as the queue's
- * head is taken in a running turn (`releaseReadyHead`): another mode change begins, a change on its way to `agy`
- * (`serving`) leaves once sent, and a request served while `agy` is open is served (`isServedWhileAgyOpen`, the route
- * `canServeNow` reads). A message, or a request served only in its turn, holds the change until the work ends.
+ * head is taken in a running turn (`releaseReadyHead`): another mode change begins, and a request served while `agy`
+ * is open is served (`isServedWhileAgyOpen`, the route `canServeNow` reads). A message, or a request served only in
+ * its turn, holds the change until the work ends. A change on its way to `agy` (`serving`) needs no check of its own:
+ * only `serveQueuedControl` marks one, and only once `canServeNow` allowed it, so its route is already one of these.
  */
 function givesWayMidTurn(action: QueuedAction): boolean {
   if (action.kind !== "control") {
     return false;
   }
-  if (action.beginMode !== undefined || action.serving !== undefined) {
+  if (action.beginMode !== undefined) {
     return true;
   }
   const name = requestNameOf(action.request);
