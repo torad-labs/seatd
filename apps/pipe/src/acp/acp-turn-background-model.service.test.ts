@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import fc from "fast-check";
 import { orderOf, type TurnEvent, type TurnScript, turnScriptArb } from "./_acp-background-turn-model.ts";
 import { playTurn } from "./_acp-background-turn-run.ts";
-import { checkLimitsOf, propertyTimeoutOf, runsOf } from "./_acp-model-runs.ts";
+import { checkLimitsOf, type Orderings, orderingsOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
 
 /*
  * The generated model of a person's turn on `agy` while commands run in the background (`_acp-background-turn-model.ts`):
@@ -17,7 +17,7 @@ import { checkLimitsOf, propertyTimeoutOf, runsOf } from "./_acp-model-runs.ts";
  *
  * The property checks a fixed number of orderings on every runner (`_acp-model-runs.ts`), so a pass covers the count in
  * its name whatever the machine. `ACP_BACKGROUND_MODEL_RUNS` asks for another count, for a long sweep; a failure found
- * past the default count replays with the same count and seed, on the same tree.
+ * past the default count replays with the same count and seed, on the same tree, by generating and shrinking again.
  */
 
 /**
@@ -29,7 +29,10 @@ const COVERAGE_SEED = 20_261_217;
 const COVERAGE_RUNS = 1000;
 const [DRAWN_SEED = 0] = fc.sample(fc.noBias(fc.integer()), 1);
 const SEED = seedOf(Bun.env.ACP_BACKGROUND_MODEL_SEED);
-const ORDERINGS: number = runsOf(Bun.env.ACP_BACKGROUND_MODEL_RUNS, "ACP_BACKGROUND_MODEL_RUNS") ?? RUNS;
+const ORDERINGS: Orderings = orderingsOf(RUNS, {
+  name: "ACP_BACKGROUND_MODEL_RUNS",
+  text: Bun.env.ACP_BACKGROUND_MODEL_RUNS,
+});
 
 function seedOf(text: string | undefined): number {
   if (text === undefined) {
@@ -106,7 +109,7 @@ const SITUATIONS: Readonly<Record<string, Situation>> = {
 
 // The runner prints this name on a pass, so a green run says the seed and how many orderings it covered.
 test(
-  `once agy replied, the turn ends and the next message goes in, whatever is still open (seed ${SEED}, ${ORDERINGS} orderings)`,
+  `once agy replied, the turn ends and the next message goes in, whatever is still open (seed ${SEED}, ${ORDERINGS.runs} orderings)`,
   async () => {
     let runs = 0;
     await fc.assert(
@@ -120,7 +123,9 @@ test(
       }),
       { ...checkLimitsOf(ORDERINGS), seed: SEED },
     );
-    expect(runs).toBeGreaterThanOrEqual(ORDERINGS);
+    // A backstop, not the guarantee: fast-check fails a run cut short (`_acp-model-runs.ts`), so this cannot fail
+    // today. It counts bodies started, not passed, and would catch a fast-check that one day let a short run pass.
+    expect(runs).toBeGreaterThanOrEqual(ORDERINGS.runs);
   },
   propertyTimeoutOf(ORDERINGS),
 );
