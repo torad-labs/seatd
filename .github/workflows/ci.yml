@@ -104,6 +104,12 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'static' && steps.install.outcome == 'success' }}
         run: bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 
+      # scripts/ci-shards.test.ts holds this too, but it is itself in a shard: a matrix that drops the shard holding it
+      # would drop the check with it, so the part that always runs asks as well.
+      - name: Test shards cover the suite
+        if: ${{ !cancelled() && matrix.part == 'static' }}
+        run: bun scripts/ci-shards-check.ts
+
       - name: Set up Linux test services
         if: ${{ !cancelled() && matrix.part != 'static' && runner.os == 'Linux' }}
         # The real scope and daemon capacity suites need a cgroup-delegated systemd
