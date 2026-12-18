@@ -54,7 +54,7 @@ const QUESTION_REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON_NAME, effort: undefined },
   },
   {
-    // Seed -1893716330, the #89 exception's sequence: the question is read only once agy asks again under its id.
+    // Seed -1893716330, the #89 exception's sequence: the question and the read asked after it wait unread together.
     name: "an opening message agy refused over a question not yet read, with a message steered over it, ends as an error",
     ops: [
       USER,

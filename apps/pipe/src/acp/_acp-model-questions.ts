@@ -105,6 +105,15 @@ function questionParams(method: AgentRequestMethod, serial: number): JsonRecord 
   return { sessionId: "agy-sess-1", path: "/workspace/project/README.md" };
 }
 
+/** A line `agy` writes: read now, or queued behind what it wrote before and is still unread. */
+function writeAgentLine(launch: Pick<Questioned, "agent" | "unread">, line: JsonRecord): void {
+  if (launch.unread.length > 0) {
+    launch.unread.push(line);
+  } else {
+    launch.agent.emit(line);
+  }
+}
+
 /** `agy` asks `ask`, read by the translator at once, or left unread until `readQuestions`. */
 function writeQuestion(
   trace: TraceEvent[],
@@ -121,7 +130,7 @@ function writeQuestion(
   if (ask.isUnread === true) {
     launch.unread.push(request);
   } else {
-    launch.agent.emit(request);
+    writeAgentLine(launch, request);
   }
 }
 
@@ -136,11 +145,7 @@ function withdrawQuestion(trace: readonly TraceEvent[], launch: Questioned, pick
     return;
   }
   const notice: JsonRecord = { jsonrpc: "2.0", method: "$/cancel_request", params: { requestId: id } };
-  if (launch.unread.length > 0) {
-    launch.unread.push(notice);
-  } else {
-    launch.agent.emit(notice);
-  }
+  writeAgentLine(launch, notice);
 }
 
 /** The translator reads the questions `agy` wrote and it has not read yet. */
