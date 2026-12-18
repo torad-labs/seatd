@@ -15,14 +15,18 @@ afterEach(cleanups.runAll);
 
 const EXIT_UNKNOWN_SEAT = 3;
 /*
- * How long one turn of the hold lasts, and so the longest a correctly delivered signal can take to be seen. It is not
- * a timeout and nothing waits on it: shorten it only, never lengthen it. macOS `/bin/sh` is bash 3.2, which does not
- * look for a pending trap on entering `wait`, so a signal landing between `sleep &` and `wait $!` sits until that
- * sleep ends. At thirty seconds that lost one run in three hundred here (2 in 600, the marker arriving at 30,011 ms
- * against 3 ms otherwise); at one second the same miss is a second late instead of half a minute, and every test
- * below waits on its marker rather than on a clock. The signal is delivered and the trap is never lost either way.
+ * How long one turn of the hold lasts, and so the longest a correctly delivered signal can take to be seen. The hold
+ * stays in the foreground, with no `wait` and no background job: macOS `/bin/sh` is bash 3.2, which can lose or defer
+ * a signal that reaches it as it begins to wait, so a shell parked in `wait` may see the trap late by a whole sleep
+ * or never see it at all (`packages/host/src/process-exit.integration.test.ts` says the same of its own program). A
+ * foreground sleep is not itself sent a signal aimed at the leader alone, so the sleep must stay short rather than
+ * the hold clever: the shell returns from it and runs the pending trap within this long. Measured on bash 3.2.57,
+ * one TERM a few ms into the hold: `sleep 1 & wait $!` lost the trap outright 8 times in 20,000 runs and was over
+ * 0.3 s late 104 times, no better when the whole group was signalled; this foreground form lost none in 13,000 and
+ * was never later than 0.25 s. Shorten it if you like; lengthening it only delays a signal, and bringing `wait`
+ * back loses one for good however short the hold, which no timeout above can rescue.
  */
-const HOLD_SECONDS = 1;
+const HOLD_SECONDS = 0.05;
 
 /**
  * A shell that writes `armed` once its trap is set, then writes `caught` when the signal comes. Each marker is written
@@ -35,7 +39,7 @@ function trapScript(trap: { readonly signal: string; readonly after: string; rea
     `mark() { echo "$2" > ${dir}/.$1.part && mv ${dir}/.$1.part ${dir}/$1; }`,
     `trap 'mark caught ${signal}; ${after}' ${signal}`,
     "mark armed ready",
-    `while :; do sleep ${HOLD_SECONDS} & wait $!; done`,
+    `while :; do sleep ${HOLD_SECONDS}; done`,
   ].join("\n");
 }
 
