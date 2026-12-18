@@ -131,21 +131,26 @@ const QUIET_TAIL: readonly QuietOp[] = [
 const HASH_BASE = 31;
 const DRAWN_ENDING_PERIOD = 4;
 
-function opWeight(op: QuietOp): number {
+/** The text of `op` the hash reads: its kind, and the update's name for an update. */
+function opName(op: QuietOp): string {
   if (op.kind === "update") {
-    return op.kind.length + op.update.length;
+    return `${op.kind} ${op.update}`;
   }
-  return op.kind.length;
+  return op.kind;
 }
 
 /**
- * Whether a drawn session keeps its drawn ending: one in four, picked by the ops themselves, so the same draw always
- * gives the same session and drawing the ops still consumes the same random numbers as before.
+ * Whether a drawn session keeps its drawn ending: chosen deterministically from the op kinds, about one in four of
+ * the draws that fit the ending, so the same draw always gives the same session and drawing the ops still consumes
+ * the same random numbers as before.
  */
 function isLeftAsDrawn(ops: readonly QuietOp[]): boolean {
   let hash = 0;
   for (const op of ops) {
-    hash = (hash * HASH_BASE + opWeight(op)) % DRAWN_ENDING_PERIOD;
+    for (const character of opName(op)) {
+      const code = character.codePointAt(0) ?? 0;
+      hash = (hash * HASH_BASE + code) % DRAWN_ENDING_PERIOD;
+    }
   }
   return hash === 0;
 }
@@ -160,9 +165,9 @@ function settledSession(ops: readonly QuietOp[], maxLength: number): QuietOp[] {
 
 /**
  * A session the quiet model draws: up to `maxLength` operations as drawn, and for most that leave room, the settling
- * ending, so quiescence is reached by design instead of by drawing more; one drawn session in four (and every one too
- * long to fit the ending) keeps its drawn ending so the end-of-run checks still meet arbitrary states. The drawn
- * operations and their distribution are the same as before.
+ * ending, so quiescence is reached by design instead of by drawing more; about one in four of those with room, chosen
+ * from the op kinds (and every one too long to fit the ending), keeps its drawn ending so the end-of-run checks still
+ * meet arbitrary states. The drawn operations and their distribution are the same as before.
  */
 function quietSessionArb(maxLength: number): fc.Arbitrary<QuietOp[]> {
   return fc

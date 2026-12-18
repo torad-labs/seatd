@@ -47,8 +47,8 @@ import { type QuietOp, quietSessionArb } from "./_acp-session-quiet-ops.ts";
 const MAX_OPS = 30;
 /**
  * Sessions each property covers on every runner (`_acp-model-runs.ts`). With the settling tail the generator reaches
- * quiescence in about half of its draws, so 5,000 watched sessions check about 2,500 of them, more than the old
- * generator's 640 at 20,000, and every named situation still comes in hundreds of times. `ACP_QUIET_RUNS` sets both.
+ * quiescence in about half of its draws, so 5,000 watched sessions check about 2,500 of them, where main's 5,000
+ * draws checked about 160; every named situation still comes in hundreds of times. `ACP_QUIET_RUNS` sets both.
  */
 const WATCHED_RUNS = 5000;
 const RUNS = 5000;

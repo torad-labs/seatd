@@ -16,10 +16,11 @@ const RUN_TIMEOUT_MS = 10_000;
  * The latest a property at its default count may go on, generating and shrinking together: CI runs the default count,
  * and its test leg ends at 20 minutes, its setup and the shard's other files included. A default run that has not
  * checked every ordering by then fails as interrupted, so for the default count this bounds the whole run, not only
- * shrinking. It bounds one property: a file of two may take twice it. A count asked through a knob is a sweep, which
- * CI does not run, and is not held to it.
+ * shrinking. 450 s keeps the quiet model's two properties (each with `RUN_TIMEOUT_MS` and `REPORT_GRACE_MS`) and its
+ * 90 s coverage test inside the leg: 2 * (450 + 10 + 30) + 90 = 1070 s. A count asked through a knob is a sweep,
+ * which CI does not run, and is not held to it.
  */
-const DEADLINE_CAP_MS = 600_000;
+const DEADLINE_CAP_MS = 450_000;
 /** The test's own timeout comes this long after the deadline, so fast-check's report, not the runner's, ends it. */
 const REPORT_GRACE_MS = 30_000;
 

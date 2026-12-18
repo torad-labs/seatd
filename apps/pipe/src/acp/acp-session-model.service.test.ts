@@ -89,8 +89,9 @@ const sequenceArb: fc.Arbitrary<ModelOp[]> = fc.array(modelOpArb, { maxLength: M
 /** The command that replays this run, from its smallest failing ordering's `path` when it has one. */
 function replayCommand(path: string | null): string {
   let knobs = `ACP_MODEL_SEED=${SEED}`;
-  if (path !== null) {
-    knobs += ` ACP_MODEL_PATH=${path}`;
+  const replayPath = path ?? PATH;
+  if (replayPath !== undefined) {
+    knobs += ` ACP_MODEL_PATH=${replayPath}`;
   }
   if (ORDERINGS.isAsked) {
     knobs += ` ACP_MODEL_RUNS=${ORDERINGS.runs}`;
