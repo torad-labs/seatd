@@ -12,8 +12,9 @@ import { stringField } from "./acp-json.policy.ts";
  * A read whose text is exactly one outstanding prompt's text is that prompt's read, and a sender is told so, so it may
  * not be a guess; it is also the read of each message given in that one prompt with the first. Part of a text proves
  * nothing: the message "1" is inside most longer ones. A read two prompts' text both match is neither's: either may
- * have been turned away. A read `agy` cut short is the first prompt's whose text starts so. Any other read is taken by
- * order, as `agy` reads its prompts in the order given: the oldest the turn waits on (`withUnnamedRead`).
+ * have been turned away. A read `agy` cut short is the first prompt's whose text starts so, or none's when that is not
+ * plain. Any other read is taken by order, as `agy` reads its prompts in the order given: the oldest the turn waits on
+ * (`withUnnamedRead`).
  *
  * Only a read says anything. That no read of a prompt has shown says nothing of it: `agy` can write the step after it
  * answers the prompt's request (measured, agy 1.5.17: a prompt sent as it stopped the running one was answered
@@ -198,6 +199,12 @@ function isReadOf(copy: string, read: UnnamedRead): boolean {
   return read.cut !== undefined && read.cut !== "" && copy.startsWith(read.cut);
 }
 
+/** Whether a cut read's start fits a prompt given to this `agy`, read or not: a prompt of its own explains the read. */
+function isOwnCut(read: UnnamedRead): boolean {
+  const { cut } = read;
+  return cut !== undefined && cut !== "" && (read.own ?? []).some((body) => body.startsWith(cut));
+}
+
 /**
  * A read whose whole text names no prompt. First, a read of a copy a lost `agy` kept unread (`lost`, by their texts),
  * which is no prompt of this `agy`'s: `agy` reads such a copy first, with the next prompt it takes, as it reads one it
@@ -205,10 +212,12 @@ function isReadOf(copy: string, read: UnnamedRead): boolean {
  * and waits to read. Whether `agy` reads such a copy is not known, so a cut read that could be the copy's or that of a
  * prompt given again starting with the same words is the read of every message either carried: one taken as read too
  * soon is shown early, and `agy` still reads it from the prompt it holds unless it exits first, when it is not given
- * again; one left unread would be given to `agy` once more and run twice. Else the read of the first prompt given whose text starts as a cut read's does
- * (`withCutRead`); else, by the order `agy` reads its prompts in, the read of the first prompt given carrying the
- * oldest message the turn waits on (`oldest`), whose text `agy` wrote in a shape the bridge does not know (about 1.5%
- * of reads).
+ * again; one left unread would be given to `agy` once more and run twice. Else a cut read is the read of the prompt
+ * `withCutRead` says, or of none when the start it holds fits a prompt given to this `agy` (`own`) that `withCutRead`
+ * declines: that read is explained by a prompt of this `agy`'s, so order says nothing of it, and the message waits for
+ * a read that names it. Only a read no prompt of this `agy`'s explains, whose text `agy` wrote in a shape the bridge
+ * does not know (about 1.5% of reads), is taken by the order `agy` reads its prompts in: the read of the first prompt
+ * given carrying the oldest message the turn waits on (`oldest`).
  */
 function withUnnamedRead(
   reads: PromptReads,
@@ -233,7 +242,7 @@ function withUnnamedRead(
     };
   }
   const cut = withCutRead(reads, read.cut, read.own);
-  if (cut.read !== undefined) {
+  if (cut.read !== undefined || isOwnCut(read)) {
     return { ...cut, lost, isByOrder: false };
   }
   const { oldest } = read;

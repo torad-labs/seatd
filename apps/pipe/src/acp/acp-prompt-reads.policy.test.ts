@@ -158,6 +158,23 @@ test("a cut read an earlier prompt of this agy's also fits credits nothing: the 
   expect(withRead(ambiguous.reads, stepOf("message 10")).read).toBe("later");
 });
 
+test("a cut read an earlier prompt of this agy's also fits is not taken by order: the oldest waited on stays unread", () => {
+  const reads = sent(createPromptReads(), "later", "message 10");
+  const own = ["message 1", "message 10"];
+
+  const counted = withUnnamedRead(reads, [], { cut: "message 1", body: undefined, oldest: "later", own });
+  const named = withUnnamedRead(counted.reads, [], {
+    cut: "message 10",
+    body: undefined,
+    oldest: "later",
+    own,
+  });
+
+  expect([counted.read, counted.joined, counted.isByOrder]).toEqual([undefined, [], false]);
+  expect(isAwaitingRead(counted.reads, "later")).toBe(true);
+  expect([named.read, named.isByOrder]).toEqual(["later", false]);
+});
+
 test("a prompt given again in place of one turned away replaces that one only: a copy kept from before stays", () => {
   const kept = withPromptCopy(createPromptReads(), "a", [text("first words")]);
   const refused = withPromptCopy(kept, "a", [text(REPORT)]);
