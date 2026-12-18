@@ -90,7 +90,7 @@ export interface ProcessFacts {
   /**
    * Its direct children, sorted. A thread that starts or ends meanwhile is no reason to refuse: where threads keep
    * children lists of their own (Linux), one that ended is left out and the read is repeated until the threads hold
-   * still, bounded (linux/children-read.ts states the one exception); past the bound it is `unreadable`, never a short
+   * still, bounded (linux/children-read.ts names the exceptions); past the bound it is `unreadable`, never a short
    * list.
    */
   children(pid: number): Read<readonly number[]>;

@@ -18,10 +18,13 @@ import { codeOf, failedRead, POSITIVE_ID, type ProcRoot, unreadable } from "./pr
  *
  * So a completed pass names every thread alive at its count, read all of them whole while they were alive, and saw
  * none of them end or move meanwhile: every direct child of the process alive throughout the read is in the answer.
- * The exceptions are the kernel's own `children` sequence, which may skip when children exit during its read
- * (fs/proc/array.c), and a thread id reused inside the read. A process reaped has no task/ (ENOENT, absent); one
- * exited and unreaped still lists its first thread, ended, and holds no child of its own. Past MAX_PASSES listings
- * the read is unreadable, never a short list.
+ * The exceptions are three. The kernel's own `children` sequence may skip when children exit during its read
+ * (fs/proc/array.c); a thread id can be reused inside the read; and in exit_notify() under tasklist_lock's write lock,
+ * between forget_original_parent() and `tsk->exit_state = ...`, `__state` is still TASK_RUNNING, so a
+ * `/proc/task/<tid>/stat` read can show `R` for a thread whose children have already moved — no userspace read can
+ * close that nanosecond-scale window, which a pass could be accepted inside. A process reaped has no task/ (ENOENT,
+ * absent); one exited and unreaped still lists its first thread, ended, and holds no child of its own. Past MAX_PASSES
+ * listings the read is unreadable, never a short list.
  */
 
 const MAX_PASSES = 8;

@@ -14,7 +14,7 @@ import { descriptorBuffers, type OpenFilesReads, openFilesOf } from "./open-file
 
 /** Descriptors the child holds: two files at start, and one added or toggled during the read. */
 const LIMIT = 64;
-/** Both listings of every pass pause and change the table: enough for MAX_PASSES readings (two listings each). */
+/** Both listings of every pass pause and change the table: enough for MAX_PASSES passes (two listings each). */
 const ENDLESS_PAUSES = 16;
 const READY = "ready";
 
@@ -229,5 +229,5 @@ test("a table that never holds still is unreadable after the bound, never a shor
       pausingReads(scene, ENDLESS_PAUSES),
     );
     expect(read.kind).toBe("unreadable");
-    expect(JSON.stringify(read)).toContain("did not hold still for 8 readings");
+    expect(JSON.stringify(read)).toContain("did not hold still for 8 passes");
   }));

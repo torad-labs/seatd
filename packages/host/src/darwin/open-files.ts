@@ -18,14 +18,14 @@ import {
  * pass is read whole, and a table that moves while it is read (a listing differs, or a descriptor closes) discards
  * that pass and reads it again from the start. A pass whose two listings agree and whose descriptors were all read
  * names each regular file of the table those listings name, and only when no pass holds still within MAX_PASSES
- * readings is it `unreadable`, never a partial list. The listing names each descriptor's number and type, not the
+ * passes is it `unreadable`, never a partial list. The listing names each descriptor's number and type, not the
  * file it holds, so a vnode replaced on the same open descriptor number is not a change the two listings can see.
  * The paths alone (`openPathsOf`) are read from one listing, as only the descriptors held throughout matter to them.
  */
 
 const ESRCH = 3;
 const EBADF = 9;
-/** The readings of one process's descriptor table a read may make; one whose table never settles is unreadable. */
+/** The passes of one process's descriptor table a read may make; one whose table never settles is unreadable. */
 const MAX_PASSES = 8;
 
 /** The libproc calls a descriptor-table pass makes, injected in tests to hold the reader at one call. */
@@ -180,7 +180,7 @@ function openFilesOf(
       return read;
     }
   }
-  return unreadable(`${request.pid}'s descriptor table did not hold still for ${MAX_PASSES} readings of it`);
+  return unreadable(`${request.pid}'s descriptor table did not hold still for ${MAX_PASSES} passes`);
 }
 
 /** The path `descriptor` names when it is a regular file; undefined for anything else, or one closed meanwhile. */
