@@ -297,24 +297,26 @@ gh run view <run id> --log | bun run test-timings
 Refresh them when one shard takes much longer than the others; a stale hint
 unbalances the shards but leaves no test out.
 
-Those `file-times-ms` lines are the only part of a job's log that says where a
-shard's time went, so read them and not the log around them. Under `--parallel`
-the workers interleave their output, and a file's `##[group]` header is printed
-more than once — three times in seventeen seconds in one macOS shard — so a
-`(pass) … [N ms]` line cannot be attributed to the file whose header came
-before it. Attributing them anyway gives a file 883 s of test time inside a 14 s
-file, which is how you know it is wrong rather than merely surprising. A per-phase
-question — build against browser start against page load — is answered by
-instrumenting a run on a machine, never by parsing this log.
+A job's log carries each test's own time as well, and it is attributable: Bun
+1.4.5 flushes a file's finished tests in `##[group]<file>:` blocks that each run
+to their `##[endgroup]`, never nested, with no `(pass)` line outside one, so
+every line belongs to its block's header. What the blocks will not give is a
+file's setup time by subtraction, because tests inside a file overlap up to
+`--max-concurrency` — 125 macOS files sum to more than their own file time, up
+to 3.97x — so `file time − Σ tests` is the non-test time only for a file whose
+tests do not run concurrently. A question about what happens inside `beforeAll`,
+such as a build against a browser start against a page load, is not in the log
+at all and is answered by instrumenting a run on a machine.
 
-A hint is a claim that a file costs about the same each run, so refreshing them
-only helps where that holds. Between two consecutive green runs the thirteen
-`apps/web/e2e` journeys went 231 s to 374 s on macOS, a mean of 1.96x per file
-and 4.36x at worst, while the `apps/pipe/src/acp` suites over five seconds held
-at 1.26x and fell 595 s to 540 s on the same runner in the same run. No cut
-balances a file set that costs twice as much one run as the next: for those
-files the number to fix is the variance, and the one to watch after a fix is the
-variance too, not the total.
+Read a shard's cost over several runs, never two. A shard is its own job on its
+own VM and the VM is the largest single source of variation: the same files in
+one macOS shard ran about 1.8x slower in one run than in five others, and files
+that stayed put across a pair of runs moved 1.33x up in one shard while moving
+0.84x down in another. Across eight green runs on one cut a leg's own wall time
+ranged 213 s to 358 s. So two runs cannot show that a change helped or that a
+set of files is volatile — pick a pair out of eight and the same set reads as
+1.96x or as 1.40x. Judge a change by the slowest leg across runs, and refresh
+the hints when a shard is reliably the long one rather than once.
 
 Each platform is cut on its own, because the same files take about 1.9x as long
 on a hosted macOS runner: ubuntu in five shards, macOS in six, each chosen so
