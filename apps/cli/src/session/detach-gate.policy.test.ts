@@ -32,6 +32,20 @@ describe("the detach chord as the operator is told it", () => {
   });
 });
 
+describe("the prefix the environment names", () => {
+  test("a single control character is the prefix as it is typed", () => {
+    expect(resolveDetachPrefix("\u0002")).toBe("\u0002");
+    expect(resolveDetachPrefix("\u001d")).toBe("\u001d");
+    expect(resolveDetachPrefix("\u001f")).toBe("\u001f");
+  });
+
+  test("a single character that is not a control character is no prefix: Ctrl-A stays, so a plain key never detaches", () => {
+    for (const spec of ["x", "~", "\u0000", "\u007f"]) {
+      expect(resolveDetachPrefix(spec)).toBe("\u0001");
+    }
+  });
+});
+
 describe("the detach chord typed while a program in the seat has the terminal report keys", () => {
   test("Ctrl-A as kitty reports it, then d in a later read, detaches with nothing sent", () => {
     expect(typed(KITTY_CTRL_A, "d")).toEqual({ forwarded: "", shouldDetach: true });
