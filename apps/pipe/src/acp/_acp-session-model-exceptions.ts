@@ -140,6 +140,29 @@ const EXCEPTIONS: readonly Exception[] = [
     flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
   },
   {
+    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
+    subject: "a steered message agy was stopped before reading, in a turn that ended as a success",
+    verdict: "intended",
+    why:
+      "The same read the echo rule takes as the read of every message a prompt either carried: a steered message " +
+      "given with the turn's own to the agy resuming the conversation, shown at the cut read of the copy the lost " +
+      "agy kept, is not given again when that turn ends cancelled. Taken as unread instead, it would be given to agy " +
+      "once more, where agy read the prompt it held, and run twice.",
+    cite: "withUnnamedRead, noteJoinedRead, unreadAtEnd",
+    holdsFor: isCreditedWithLostCopy,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: true },
+      { kind: "user", priority: "later" },
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: true },
+      { kind: "finish", end: "cancelled" },
+    ],
+    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
+  },
+  {
     invariant: "a message agy let go of unread is given to agy again",
     subject: "a message agy held only as the copy it kept, which it reads and does not act on",
     verdict: "intended",
