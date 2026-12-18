@@ -58,9 +58,64 @@ test("a matrix with no shard at all is reported, since no test file would run", 
   ]);
 });
 
-test("a matrix of shards alone is reported, since the static checks would have no part", () => {
-  const findings = ciShardFindings(workflowOf(["1/2", "2/2"]));
-  expect(findings.some((finding) => finding.includes("static checks"))).toBe(true);
+test("a matrix of shards alone is left alone: where the static checks live is not this rule's business", () => {
+  expect(ciShardFindings(workflowOf(["1/2", "2/2"]))).toEqual([]);
+});
+
+test("a part that is no shard of the count is reported, whatever else the matrix names", () => {
+  const findings = ciShardFindings(workflowOf(["static", "1/4", "2/4", "3/4", "4/4", "5/4"]));
+  expect(findings.some((finding) => finding.includes("5/4") && finding.includes("no shard of 4"))).toBe(true);
+  expect(findings.some((finding) => finding.includes("not run"))).toBe(false);
+});
+
+test("a zero shard is reported, since Bun counts its shards from one", () => {
+  const findings = ciShardFindings(workflowOf(["static", "0/2", "1/2", "2/2"]));
+  expect(findings.some((finding) => finding.includes("0/2"))).toBe(true);
+});
+
+test("a count far past the shards named is reported as the count being wrong, not as shards missing", () => {
+  const findings = ciShardFindings(workflowOf(["static", "1/99"]));
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toContain("the count itself looks wrong");
+});
+
+test("a matrix whose legs are added or dropped by include or exclude is refused rather than read", () => {
+  for (const key of ["include", "exclude"]) {
+    const withKey = workflowOf(["static", "1/4", "2/4", "3/4", "4/4"]).replace(
+      "        part: [static, 1/4, 2/4, 3/4, 4/4]\n",
+      `        part: [static, 1/4, 2/4, 3/4, 4/4]\n        ${key}:\n          - part: 4/4\n            os: macos-latest\n`,
+    );
+    const findings = ciShardFindings(withKey);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toContain(key);
+  }
+});
+
+test("a sharded run narrowed to paths is reported, since a shard of those is not a shard of the suite", () => {
+  const narrowed = workflowOf(["static", "1/2", "2/2"]).replace(
+    "--timings=scripts/test-timings.json",
+    "--timings=scripts/test-timings.json apps/pipe",
+  );
+  const findings = ciShardFindings(narrowed);
+  expect(findings.some((finding) => finding.includes("apps/pipe"))).toBe(true);
+});
+
+test("an aggregator that reads the matrix's result in its own condition is accepted", () => {
+  const inCondition = workflowOf(["static", "1/2", "2/2"]).replace(
+    `          RESULT: ${expression("needs.parts.result")}\n        run: test "$RESULT" = success`,
+    `        if: ${expression("needs.parts.result == 'success'")}\n        run: echo done`,
+  );
+  expect(ciShardFindings(inCondition)).toEqual([]);
+});
+
+test("a part passed to Bun through the job's own variables is accepted", () => {
+  const jobLevel = workflowOf(["static", "1/2", "2/2"])
+    .replace(`          SHARD: ${expression("matrix.part")}\n`, "")
+    .replace(
+      "    steps:\n      - name: Tests",
+      `    env:\n      SHARD: ${expression("matrix.part")}\n    steps:\n      - name: Tests`,
+    );
+  expect(ciShardFindings(jobLevel)).toEqual([]);
 });
 
 test("a part that never reaches bun's --shard is reported", () => {
