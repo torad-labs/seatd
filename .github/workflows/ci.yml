@@ -13,11 +13,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Each OS runs the check as five jobs at once: the static checks and parity (`static`), and the tests in four
-  # shards. Bun cuts the shards itself, by the durations in scripts/test-timings.json. Four because each shard added
-  # buys less wall time than the one before while paying another runner's install and native build in full, and four
-  # is the last count where that trade is clearly worth it. A shard is a contiguous range in path order and no cut
-  # ever splits a file, so the slowest single file sets a floor no count can go under.
+  # Each OS runs the check as the static checks and parity (`static`) plus its own test shards, all at once. Bun cuts
+  # the shards itself, by the durations in scripts/test-timings.json. A shard is a contiguous range in path order and
+  # no cut ever splits a file, so the slowest single file sets a floor no count can go under; the other floor is the
+  # platform's own static job, which no amount of sharding touches. Each platform is cut until its slowest test leg
+  # reaches about that floor and no further, since a leg past it buys wall time nobody waits for.
   parts:
     name: ${{ matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -30,8 +30,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        part: [static, 1/4, 2/4, 3/4, 4/4]
+        # Each platform is cut on its own, because the same files take about 1.9x as long on a hosted macOS runner:
+        # ubuntu in five, macOS in six. Cutting finer than this made macOS slower, not faster: a file's time depends
+        # on what runs beside it, and a fine cut gathers the heavy process-spawning files into one shard where they
+        # contend. At eight, macOS 8/8 measured 440 s of file time against 224 s of hints taken when those files had
+        # lighter neighbours. scripts/ci-shards.ts holds every platform's shards to 1/n ... n/n.
+        include:
+          - os: ubuntu-latest
+            part: static
+          - os: ubuntu-latest
+            part: 1/5
+          - os: ubuntu-latest
+            part: 2/5
+          - os: ubuntu-latest
+            part: 3/5
+          - os: ubuntu-latest
+            part: 4/5
+          - os: ubuntu-latest
+            part: 5/5
+          - os: macos-latest
+            part: static
+          - os: macos-latest
+            part: 1/6
+          - os: macos-latest
+            part: 2/6
+          - os: macos-latest
+            part: 3/6
+          - os: macos-latest
+            part: 4/6
+          - os: macos-latest
+            part: 5/6
+          - os: macos-latest
+            part: 6/6
     defaults:
       run:
         shell: bash
