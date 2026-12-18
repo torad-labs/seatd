@@ -239,10 +239,12 @@ mode change it waits for; during a turn, the turn is stopped for it at once, or,
 decide (its own, or those that run once a mode change already sent is in), once they admit it and
 only if that same work still runs. When the person presses does not change what Send now does: a
 message the runner has taken yields to the one sent now if it can, and otherwise the stop Send now
-owes its turn, the one the turn running a moment later would get, is made as that turn starts. Send now on the taken message itself is `applied` and moves nothing, unless it
-yields to a message sent now, or a message sent now while it was taken (by Send now, or at priority "now" during a
-turn) owes its work a stop. Then it is `too_late`: the order cannot be promised at the press, since with hooks still
-deciding on that message, the taken one goes second if they admit it first and runs first if they block it. A message that would still follow another message, that waits on a
+owes its turn, the one the turn running a moment later would get, is made as that turn starts. Send now on the taken message itself is `applied` and moves nothing, unless
+a message sent now may go first: one that owes its work a stop (moved by Send now, or sent at priority "now" during a
+turn, while it was taken), or, unless the taken message was itself sent now, any waiting message sent now that its
+hooks did not refuse. Then it is `too_late`: the order cannot be promised at the press, since the taken message yields
+only to one admitted by the time it reaches its yield, and hooks still deciding or a mode change may hold that one
+past it, when the taken message runs first. A message that would still follow another message, that waits on a
 mode change still queued behind the running work and then on its hooks, or that is not waiting is
 answered `too_late`, keeps its place and stops nothing. A steer `agy` refused goes back in the
 queue in the order sent; one refused in an earlier turn joins the running turn as any message
