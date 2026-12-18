@@ -111,8 +111,9 @@ async function openUse(run: Run, call: Call): Promise<void> {
 }
 
 /** The launch the witness recorded since `before`, when it recorded exactly one. */
-function recordedSince(dir: string, before: readonly string[]): string | undefined {
-  const made = namesIn(`${dir}/launches`).filter((name) => !(before.includes(name) || name.includes(".")));
+async function recordedSince(dir: string, before: readonly string[]): Promise<string | undefined> {
+  const named = await namesIn(`${dir}/launches`);
+  const made = named.filter((name) => !(before.includes(name) || name.includes(".")));
   if (made.length === 1) {
     return made[0];
   }
@@ -159,7 +160,7 @@ async function witnessLaunch(run: Run, op: Extract<ModelOp, { kind: "witness" }>
   }
   const callId = CALL_IDS[op.call];
   const { dir } = connection.witness;
-  const before = namesIn(`${dir}/launches`);
+  const before = await namesIn(`${dir}/launches`);
   let child: Launched;
   let command = SERVE;
   let counted: string | undefined;
@@ -183,7 +184,7 @@ async function witnessLaunch(run: Run, op: Extract<ModelOp, { kind: "witness" }>
   if (!isAwaited) {
     use = newest;
   }
-  const token = recordedSince(dir, before);
+  const token = await recordedSince(dir, before);
   let maybe: Use | undefined;
   if (isAwaited && newest?.leftAt === op.step) {
     maybe = newest;
