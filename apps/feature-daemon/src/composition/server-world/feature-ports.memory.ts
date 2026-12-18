@@ -1,3 +1,4 @@
+import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import { groupCapCeilingsOf } from "#composition/cap-ceilings.ts";
 import { activityHistoryOf } from "#composition/daemon-activity-history.ts";
@@ -132,6 +133,8 @@ const SOURCE_BUILDS: DaemonBuilds = { daemon: { kind: "source", bun: "1.4.5" }, 
 
 export interface MemoryFeaturesOptions {
   readonly clock?: ManualClock;
+  /** The host's processes, on which each seat's leader runs as a life of its pid; absent, no leader's life is read. */
+  readonly lives?: ProcessSignalsMemory;
   /** The builds `builds` answers; absent, a daemon run from source with no holder. */
   readonly builds?: DaemonBuilds;
   /** Seats run in capped scopes, so a kill waits on the scope stop until the test ends the process. */
