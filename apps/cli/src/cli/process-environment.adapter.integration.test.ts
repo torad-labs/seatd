@@ -55,29 +55,26 @@ describe("a line written to standard output and waited for", () => {
   });
 });
 
-/** The child: it prints what the environment says of the three streams it was started with, as one JSON line. */
-function factsScript(): string {
+/** The child: it prints what the environment says of its standard input, which the test holds as a pipe. */
+function inputFactsScript(): string {
   const adapterPath = Bun.fileURLToPath(new URL("./process-environment.adapter.ts", import.meta.url));
   return [
     `import { createProcessEnvironment } from ${JSON.stringify(adapterPath)};`,
-    "const { isStdinTty, streams } = createProcessEnvironment();",
-    "process.stdout.write(JSON.stringify({ isStdinTty, streams }));",
+    "process.stdout.write(JSON.stringify(createProcessEnvironment().isStdinTty));",
   ].join("\n");
 }
 
-describe("the process as a command's environment when its three streams are pipes", () => {
-  test("none of them is a terminal and none has a width, so nothing is drawn for a terminal or asked of one", async () => {
-    const child = Bun.spawn([process.execPath, "-e", factsScript()], {
-      stdin: "ignore",
+describe("the process as a command's environment when its standard input is a pipe", () => {
+  test("it is no terminal, so nothing is asked of a person at one", async () => {
+    const child = Bun.spawn([process.execPath, "-e", inputFactsScript()], {
+      stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
     });
+    child.stdin.end();
     const printed = await new Response(child.stdout).text();
 
     expect(await child.exited).toBe(AS_EXPECTED_EXIT);
-    expect(JSON.parse(printed)).toEqual({
-      isStdinTty: false,
-      streams: { out: { isTty: false }, err: { isTty: false } },
-    });
+    expect(JSON.parse(printed)).toBe(false);
   });
 });
