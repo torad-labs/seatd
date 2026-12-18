@@ -5,7 +5,6 @@ import { Observed } from "./_browser-observed.adapter.ts";
 import { runCommand, waitForTerminal, waitForVisibleCellPosition } from "./_terminal-journey.adapter.ts";
 
 type WireMessage = Parameters<WebSocketRoute["send"]>[0];
-const TARGET = /^TARGET$/u;
 const TARGET_X = 2;
 const TARGET_Y = 4;
 const encoder = new TextEncoder();
@@ -169,13 +168,13 @@ async function startResizeProbe(page: Page): Promise<void> {
 
 async function readTargetPosition(page: Page): Promise<{ x: number; y: number; rowOffset: number }> {
   // A pasted probe is answered at once, so the first paint of its TARGET span can still be to come when this reads.
-  await waitForVisibleCellPosition(page, "TARGET");
-  const target = await page.locator("#terminal .xterm-rows span").filter({ hasText: TARGET }).boundingBox();
-  const screen = await page.locator("#terminal .xterm-screen").boundingBox();
-  if (target === null || screen === null) {
-    throw new Error("The application target has no rendered screen position.");
-  }
-  return { x: target.x + TARGET_X, y: target.y + TARGET_Y, rowOffset: target.y - screen.y };
+  // The position comes from the same measurement as the wait: the row span is disposable, and a later query can miss it.
+  const target = await waitForVisibleCellPosition(page, "TARGET");
+  return {
+    x: target.left + TARGET_X,
+    y: target.top + TARGET_Y,
+    rowOffset: target.top - target.screenTop,
+  };
 }
 
 export { delayResizeAndPaint, readTargetPosition, startResizeProbe };

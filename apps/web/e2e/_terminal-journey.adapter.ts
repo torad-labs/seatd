@@ -22,6 +22,18 @@ async function pressPaste(page: Page): Promise<void> {
   }
 }
 
+/**
+ * Where a visible cell sits: its centre relative to the xterm screen, and its top-left in page coordinates, read in
+ * one measurement because the DOM row spans are disposable and a later query can miss the span the wait saw.
+ */
+interface VisibleCell {
+  readonly x: number;
+  readonly y: number;
+  readonly left: number;
+  readonly top: number;
+  readonly screenTop: number;
+}
+
 export async function visibleText(page: Page): Promise<string> {
   await page.getByRole("button", { name: "History", exact: true }).click();
   await page.locator("#history-state").filter({ hasText: "Retained history" }).waitFor();
@@ -151,14 +163,11 @@ export async function endSeat(page: Page, sockets: readonly BrowserSocket[]): Pr
   await closed;
 }
 
-/** Reads the visible cell's position relative to the xterm screen without retaining its disposable row span. */
-export async function waitForVisibleCellPosition(
-  page: Page,
-  text: string,
-): Promise<{ x: number; y: number }> {
+/** Reads the visible cell's position without retaining its disposable row span. */
+export async function waitForVisibleCellPosition(page: Page, text: string): Promise<VisibleCell> {
   return await page.evaluate(
     ({ wanted, timeout }) =>
-      new Promise<{ x: number; y: number }>((resolve, reject) => {
+      new Promise<VisibleCell>((resolve, reject) => {
         let frame = 0;
         const measure = (): { screen: DOMRect | undefined; matches: DOMRect[] } => {
           const screen = document.querySelector("#terminal .xterm-screen");
@@ -187,6 +196,9 @@ export async function waitForVisibleCellPosition(
             resolve({
               x: rect.left - screen.left + rect.width / 2,
               y: rect.top - screen.top + rect.height / 2,
+              left: rect.left,
+              top: rect.top,
+              screenTop: screen.top,
             });
             return;
           }
@@ -208,3 +220,5 @@ export async function waitForVisibleCellPosition(
     { wanted: text, timeout: CELL_POSITION_TIMEOUT_MS },
   );
 }
+
+export type { VisibleCell };
