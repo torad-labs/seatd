@@ -75,11 +75,13 @@ async function writeProcess(
     return;
   }
   for (let place = 0; place < process.threads; place += 1) {
+    const thread = `${folder}/task/${process.pid * THREAD_ID_SCALE + place}`;
+    await Bun.write(`${thread}/stat`, statLine(process));
     // Each child was started by its own thread where there are enough, so no one thread's list names them all.
     const listed = children
       .filter((_child, index) => index % process.threads === place)
       .map((child) => `${child} `);
-    await Bun.write(`${folder}/task/${process.pid * THREAD_ID_SCALE + place}/children`, listed.join(""));
+    await Bun.write(`${thread}/children`, listed.join(""));
   }
 }
 
