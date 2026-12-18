@@ -262,16 +262,22 @@ bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 
 ### Tests
 
-After installing dependencies and building the native library, run the
-whole suite without repeating the static checks:
+After installing dependencies, run the whole suite without repeating the static
+checks; it builds the native library itself, before the workers start, so that
+a stale library does not have each of them start cargo on the same folder:
 
 ```sh
 bun run test
 ```
 
-The local check and test commands run four Bun workers. Each worker shares
-its module registry across files, as the serial runner does. CI uses two
-workers per shard. `scripts/test-timings.json` helps Bun start long files
+The local check and test commands run as many Bun workers as the machine holds:
+its CPUs less four, between four and eight (`scripts/host-sizing.ts`). The
+static checks run as many at a time on the same basis. Only the CPUs are read,
+and Bun reports a CPU quota as the CPU count, so a run inside a seatd group or
+a systemd scope is sized to its cap without being told. `SEATD_TEST_WORKERS=n`
+pins the worker count where a run has to be reproduced. Each worker shares its
+module registry across files, as the serial runner does. CI uses two workers
+per shard. `scripts/test-timings.json` helps Bun start long files
 early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
 
