@@ -16,12 +16,17 @@ afterEach(cleanups.runAll);
 const EXIT_UNKNOWN_SEAT = 3;
 const HOLD_SECONDS = 30;
 
-/** A shell that writes `armed` once its trap is set, then writes `caught` when the signal comes. */
+/**
+ * A shell that writes `armed` once its trap is set, then writes `caught` when the signal comes. Each marker is written
+ * under a temporary name in the same folder and then moved to its own, so it appears whole: a test that finds the file
+ * finds its text.
+ */
 function trapScript(trap: { readonly signal: string; readonly after: string; readonly dir: string }): string {
   const { signal, after, dir } = trap;
   return [
-    `trap 'echo ${signal} > ${dir}/caught; ${after}' ${signal}`,
-    `: > ${dir}/armed`,
+    `mark() { echo "$2" > ${dir}/.$1.part && mv ${dir}/.$1.part ${dir}/$1; }`,
+    `trap 'mark caught ${signal}; ${after}' ${signal}`,
+    "mark armed ready",
     `while :; do sleep ${HOLD_SECONDS} & wait $!; done`,
   ].join("\n");
 }
