@@ -16,7 +16,10 @@ const OWNED_FOLDER = /^seatd-browser-(?<pid>\d+)\.(?<start>\d+)-/u;
  * macOS socket path is at most 103 bytes, so a short random tail tells one world's folder from another's.
  */
 const TAIL_LENGTH = 8;
-/** Below the 30 s a hook with no budget of its own gets, so the removal's own failure is the one reported. */
+/**
+ * Below the 30 s a hook with no budget of its own gets under the runner's `--timeout=30000` (Bun's own default is
+ * 5 s), so the removal's own failure is the one reported.
+ */
 const REMOVE_TIMEOUT_MS = 20_000;
 
 /** A service a world started, leading a process group of its own. */
@@ -40,8 +43,8 @@ function startOf(pid: number): string | undefined {
 }
 
 /**
- * Removes `folder`, failing by name if `rm` has not ended within a deadline shorter than the default hook budget, the
- * shortest a removal runs under (the preload's `afterAll`).
+ * Removes `folder`, failing by name if `rm` has not ended within a deadline shorter than the hook budget the runner's
+ * `--timeout=30000` gives the preload's `afterAll`, the shortest a removal runs under. Bun's own default is 5 s.
  */
 async function removeFolder(folder: string): Promise<void> {
   const removal = Bun.spawn(["/bin/rm", "-rf", "--", folder], { stdout: "ignore", stderr: "pipe" });
