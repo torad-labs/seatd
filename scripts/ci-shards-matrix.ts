@@ -130,9 +130,16 @@ const RUNS_ON_KEYS = /matrix\.(?<key>[A-Za-z_][\w-]*)/gu;
  * looking short of shards. A leg missing a key `runs-on` reads is its own platform, named by what it does carry.
  */
 function platformKeysOf(legs: readonly Leg[], runsOn: string): readonly string[] {
+  // Actions resolves `matrix.OS` to the matrix's `os`, so the key a leg carries is found however `runs-on` spells it.
+  const [first] = legs;
+  const carried = new Map(Object.keys(first ?? {}).map((key) => [key.toLowerCase(), key]));
   const read = [...runsOn.matchAll(RUNS_ON_KEYS)].flatMap((found) => {
-    const key = found.groups?.key;
-    if (key === undefined || key === "part") {
+    const spelled = found.groups?.key;
+    if (spelled === undefined) {
+      return [];
+    }
+    const key = carried.get(spelled.toLowerCase()) ?? spelled;
+    if (key === "part") {
       return [];
     }
     return [key];
@@ -140,7 +147,6 @@ function platformKeysOf(legs: readonly Leg[], runsOn: string): readonly string[]
   if (read.length > 0) {
     return [...new Set(read)].sort((left, right) => left.localeCompare(right));
   }
-  const [first] = legs;
   if (first === undefined) {
     return [];
   }

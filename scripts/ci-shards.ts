@@ -119,7 +119,9 @@ export function ciShardFindings(yaml: string): string[] {
   }
   const [job = ""] = sharded;
   const findings: string[] = [];
-  const runsOn = String(mappingOf(jobs[job])["runs-on"] ?? "");
+  // Stringified rather than cast: `runs-on` is a label, a list of them, or a mapping of `group` and `labels`, and a
+  // mapping cast to a string says only `[object Object]`, which would hide the `matrix.<key>` its labels read.
+  const runsOn = JSON.stringify(mappingOf(jobs[job])["runs-on"] ?? "");
   for (const [platform, parts] of platformsOf(legsOf(matrixOfJob(jobs[job])), runsOn)) {
     findings.push(...shardFindings(whereOf(job, platform), parts));
   }

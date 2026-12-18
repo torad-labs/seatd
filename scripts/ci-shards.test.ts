@@ -4,16 +4,21 @@ import { ciShardFindings } from "./ci-shards.ts";
 /** An Actions expression, built rather than written, so the source holds no `${{` of its own. */
 const expression = (body: string): string => `$${"{{"} ${body} ${"}}"}`;
 
+/** How ci.yml writes its `runs-on`: one label, from the leg's own `os`. */
+const ONE_LABEL = `${expression("matrix.os")}`;
+/** GitHub's other form: a mapping, whose labels read the same key. */
+const A_LABEL_MAPPING = `\n      group: hosted\n      labels: ${expression("matrix.os")}`;
+
 /** What `--shard=` is given in the workflows below, inside the quotes the template writes: the leg's own part, by way
  * of the variable ci.yml sets from it. */
 const THE_LEG_S_PART = "$SHARD";
 
 /** The matrix of a workflow of ci.yml's shape, indented as its own block, and what its `--shard=` is given. */
-const workflowWith = (matrix: string, shard: string = THE_LEG_S_PART): string => `
+const workflowWith = (matrix: string, shard: string = THE_LEG_S_PART, runsOn: string = ONE_LABEL): string => `
 name: CI
 jobs:
   parts:
-    runs-on: ${expression("matrix.os")}
+    runs-on: ${runsOn}
     strategy:
       matrix:
 ${matrix}
@@ -181,6 +186,24 @@ test("a `--shard=` reading a variable set to a fixed shard is reported, whatever
   expect(ciShardFindings(workflow).some((finding) => finding.includes("the leg's own"))).toBe(true);
 });
 
+test("a `runs-on` mapping still says which machine a leg lands on", () => {
+  // `runs-on` takes a label, a list of them, or a mapping of `group` and `labels`. Read as a plain string, a mapping
+  // says only `[object Object]`, and the grouping fell back to the keys the legs share -- the rule the test above
+  // shows is wrong.
+  const matrix = `        os: [ubuntu-latest, macos-latest]
+        part: [static, 1/2, 2/2]
+        exclude:
+          - os: ubuntu-latest
+            part: 2/2
+          - os: macos-latest
+            part: 1/2
+        include:
+          - part: lint`;
+  const findings = ciShardFindings(workflowWith(matrix, THE_LEG_S_PART, A_LABEL_MAPPING));
+  expect(findings.some((finding) => finding.includes("ubuntu-latest") && finding.includes("2/2"))).toBe(true);
+  expect(findings.some((finding) => finding.includes("macos-latest") && finding.includes("1/2"))).toBe(true);
+});
+
 test("a part that is no shard of the count is reported, whatever else the platform runs", () => {
   const matrix = perPlatform({ "macos-latest": ["static", "1/4", "2/4", "3/4", "4/4", "5/4"] });
   const findings = ciShardFindings(workflowWith(matrix));
@@ -216,7 +239,7 @@ test("a part that never reaches bun's --shard is reported", () => {
 name: CI
 jobs:
   parts:
-    runs-on: ${expression("matrix.os")}
+    runs-on: ${ONE_LABEL}
     strategy:
       matrix:
         part: [static, 1/2, 2/2]
