@@ -54,3 +54,30 @@ describe("a line written to standard output and waited for", () => {
     }
   });
 });
+
+/** The child: it prints what the environment says of the three streams it was started with, as one JSON line. */
+function factsScript(): string {
+  const adapterPath = Bun.fileURLToPath(new URL("./process-environment.adapter.ts", import.meta.url));
+  return [
+    `import { createProcessEnvironment } from ${JSON.stringify(adapterPath)};`,
+    "const { isStdinTty, streams } = createProcessEnvironment();",
+    "process.stdout.write(JSON.stringify({ isStdinTty, streams }));",
+  ].join("\n");
+}
+
+describe("the process as a command's environment when its three streams are pipes", () => {
+  test("none of them is a terminal and none has a width, so nothing is drawn for a terminal or asked of one", async () => {
+    const child = Bun.spawn([process.execPath, "-e", factsScript()], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const printed = await new Response(child.stdout).text();
+
+    expect(await child.exited).toBe(AS_EXPECTED_EXIT);
+    expect(JSON.parse(printed)).toEqual({
+      isStdinTty: false,
+      streams: { out: { isTty: false }, err: { isTty: false } },
+    });
+  });
+});
