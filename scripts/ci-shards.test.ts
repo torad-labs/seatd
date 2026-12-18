@@ -253,6 +253,25 @@ test("a matrix of objects keeps its platforms apart, as a cross-compile matrix i
   expect(findings.some((finding) => finding.includes("1/2") && finding.includes("not run"))).toBe(true);
 });
 
+test("an `exclude` of an object value drops its leg however its keys are ordered", () => {
+  // GitHub matches an entry against a value, not against the text of one, so `{target, runner}` excludes the leg
+  // `{runner, target}` names. Compared as the workflow spelled them, the entry matched nothing and a leg the run
+  // would not have was counted as covering its shard.
+  const matrix = `        platform:
+          - runner: ubuntu-latest
+            target: t-ubuntu-latest
+        part: [static, 1/2, 2/2]
+        exclude:
+          - platform:
+              target: t-ubuntu-latest
+              runner: ubuntu-latest
+            part: 2/2`;
+  const findings = ciShardFindings(
+    workflowWith(matrix, THE_LEG_S_PART, `${expression("matrix.platform.runner")}`),
+  );
+  expect(findings.some((finding) => finding.includes("2/2") && finding.includes("not run"))).toBe(true);
+});
+
 test("a part that is no shard of the count is reported, whatever else the platform runs", () => {
   const matrix = perPlatform({ "macos-latest": ["static", "1/4", "2/4", "3/4", "4/4", "5/4"] });
   const findings = ciShardFindings(workflowWith(matrix));

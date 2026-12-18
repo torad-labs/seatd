@@ -29,12 +29,22 @@ function sequenceOf(value: unknown): readonly unknown[] {
  * One matrix value as the text that tells it from another. A value may be an object -- `platform: {runner, target}`,
  * read as `matrix.platform.runner`, is how a cross-compile matrix is usually written -- and `String` turns every one
  * of those into `[object Object]`, which made every platform look like the same platform and its shards complete.
- * Two entries writing one object with its keys in another order read as two platforms here, which fails loudly
- * rather than quietly, so the order is left as the workflow wrote it.
+ *
+ * An object's keys are written in order, at every level, because GitHub matches an `exclude` or `include` entry
+ * against a value, not against the text of one: an entry writing `{target, runner}` where the dimension wrote
+ * `{runner, target}` drops the same leg. Compared as the workflow spelled them, that entry matched nothing and the
+ * guard kept a leg the run would not have.
  */
 function valueText(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(valueText).join(",")}]`;
+  }
   if (typeof value === "object" && value !== null) {
-    return JSON.stringify(value);
+    const fields = Object.entries(value)
+      .map(([key, field]): readonly [string, string] => [key, valueText(field)])
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, field]) => `${JSON.stringify(key)}:${field}`);
+    return `{${fields.join(",")}}`;
   }
   return String(value);
 }
