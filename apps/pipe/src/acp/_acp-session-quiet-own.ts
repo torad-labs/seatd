@@ -1,4 +1,4 @@
-import type { Trace } from "./_acp-model-trace.ts";
+import { resultOf, type Trace } from "./_acp-model-trace.ts";
 import { isHolding } from "./_acp-model-world.ts";
 import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import type { QuietOp } from "./_acp-session-quiet-ops.ts";
@@ -43,6 +43,8 @@ interface OwnTurn {
    * which the translator passes over, so the reply is not sure to end it.
    */
   isAfterUnrecordedWords: boolean;
+  /** Where in the trace that turn began: a turn's end Desktop was shown after it ended that turn. */
+  ownTurnFrom: number;
 }
 
 /** Whether a turn of `agy`'s own is still open that quiet does not end: thoughts or calls alone, or a call running. */
@@ -88,9 +90,12 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
     quiet.isOwnTurnSaid = false;
   }
   const isOwnLine = isOwnTurnLine(op) && view.personTurn === undefined;
-  // Once Desktop was told the last one ended, a line said with no turn open begins another.
-  if (isOwnLine && (!quiet.isOwnTurnSaid || view.told === "idle")) {
+  // Once Desktop was shown the last one ended, a line said with no turn open begins another: shown its end, or told
+  // `idle`. A card open at rest keeps Desktop told `requires_action` across that end, so the end itself is looked for.
+  const isLastShownEnded = view.told === "idle" || isEndShownSince(quiet.run.world.trace, quiet.ownTurnFrom);
+  if (isOwnLine && (!quiet.isOwnTurnSaid || isLastShownEnded)) {
     quiet.isOwnTurnSaid = true;
+    quiet.ownTurnFrom = quiet.run.world.trace.length;
     quiet.hasOwnTurnText = false;
     quiet.hasOwnTurnWords = false;
     quiet.isAfterUnrecordedWords = quiet.hasUnrecordedWords;
@@ -99,6 +104,11 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
   const isStepAtRest = (op.kind === "work" || op.kind === "reply") && view.personTurn === undefined;
   const isRecorded = isStepAtRest || op.kind === "user";
   quiet.hasUnrecordedWords = (quiet.hasUnrecordedWords && !isRecorded) || isTextOp(op);
+}
+
+/** Whether Desktop was shown a turn's end at or after `from` in the trace. */
+function isEndShownSince(trace: Trace, from: number): boolean {
+  return trace.slice(from).some((event) => event.kind === "frame" && resultOf(event.line) !== undefined);
 }
 
 /** Whether the turn of `agy`'s own said text since its last call, and words a step will record. */

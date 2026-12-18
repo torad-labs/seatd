@@ -69,60 +69,6 @@ function isCancelledAsSuccess(trace: Trace, uuid: string | undefined): boolean {
   );
 }
 
-/** Where the last result naming message `uuid` sits, and whether it is an error; none when no result names it. */
-function messageResultOf(
-  trace: Trace,
-  uuid: string | undefined,
-): { readonly at: number; readonly isError: boolean } | undefined {
-  const at = trace.findLastIndex((event) => event.kind === "frame" && resultOf(event.line)?.uuid === uuid);
-  const closing = trace[at];
-  if (closing?.kind !== "frame") {
-    return undefined;
-  }
-  return { at, isError: resultOf(closing.line)?.isError === true };
-}
-
-/**
- * When prompt `given` went to launch `launch`, that `agy` had asked a question the translator had not read: neither
- * answered it nor showed Desktop anything it asked since. No card was open, so nothing held the message back.
- */
-function isQuestionUnreadWhenGiven(trace: Trace, given: number, launch: number): boolean {
-  return trace.slice(0, given).some((asked, at) => {
-    if (asked.kind !== "ask" || asked.launch !== launch) {
-      return false;
-    }
-    return !trace
-      .slice(at + 1, given)
-      .some(
-        (event) =>
-          (event.kind === "reply" && event.launch === launch && event.id === asked.id) ||
-          (event.kind === "frame" && stringField(event.line, "type") === "control_request"),
-      );
-  });
-}
-
-/**
- * Message `uuid` opened a turn whose prompt `agy` refused at the door because it had asked a question the translator
- * had not read yet, a refusal the translator read only after it had steered another message into the turn, and the
- * turn ended as a success (#89). The prompt judged is the message's last, the one that opened the turn its result
- * ends; an earlier one may have been refused and given again. With the question read, a card is open and no message
- * starts a turn, so the refusal does not happen.
- */
-function isOpenerRefusedOverUnreadQuestion(trace: Trace, uuid: string | undefined): boolean {
-  const given = trace.findLastIndex((event) => event.kind === "prompt" && event.message === uuid);
-  const opener = trace[given];
-  if (opener?.kind !== "prompt" || !isQuestionUnreadWhenGiven(trace, given, opener.launch)) {
-    return false;
-  }
-  const refusedAt = trace.findIndex(
-    (event) => event.kind === "prompt_end" && event.prompt === opener.prompt && event.ending === "refused",
-  );
-  const isSteeredBefore = trace
-    .slice(given + 1, refusedAt)
-    .some((event) => event.kind === "prompt" && event.launch === opener.launch && event.message !== uuid);
-  return refusedAt > given && isSteeredBefore && messageResultOf(trace, uuid)?.isError === false;
-}
-
 /**
  * Desktop's Send now on message `uuid` was answered `applied` before `agy` was first given it: the message was waiting,
  * and goes ahead of the messages still waiting, as one sent at priority "now" does.
@@ -148,10 +94,4 @@ function isSentNowAhead(trace: Trace, uuid: string | undefined): boolean {
   );
 }
 
-export {
-  isCancelledAsSuccess,
-  isOpenerRefusedOverUnreadQuestion,
-  isOpenerResentOverSteer,
-  isSentNowAhead,
-  isSteerLostToRelaunch,
-};
+export { isCancelledAsSuccess, isOpenerResentOverSteer, isSentNowAhead, isSteerLostToRelaunch };

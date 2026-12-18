@@ -5,7 +5,6 @@ import type { SeatEvent } from "#features/events/event.types.ts";
 import type { EventSubscription } from "#features/events/events.service.ts";
 import type { SeatObserver } from "#features/events/seat-observer.port.ts";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { Principal } from "#kernel/principal.ts";
@@ -158,12 +157,6 @@ export interface ConnectionContext extends ServerConnectionDeps {
   refusedForBacklog: number;
   readonly outbound: OutboundEntry[];
   readonly streams: ActiveStream[];
-  /**
-   * The episode generations this connection spawned, by episode identity. Stamped
-   * `faultTruncated` when the connection is lost, so a later generation reusing a seat name is
-   * never touched (`server/SocketServer.kt:1193-1206,1629-1642`).
-   */
-  readonly ownedEpisodes: EpisodeId[];
   /**
    * Aborted when the connection is released, which ends the waiting extension call it runs
    * (09-wire-protocol.md, Waiting verbs). Its signal goes with each verb to the dispatch.

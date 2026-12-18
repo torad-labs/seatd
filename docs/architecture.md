@@ -247,9 +247,15 @@ queue in the order sent; one refused in an earlier turn joins the running turn a
 does, so it never holds a message typed after it out of a turn that message can join. No message
 starts a turn while a card is open, as none is steered: `agy` refuses a prompt while it waits on its
 own question, and a turn's opening message refused at the door, once a message was steered over it,
-would get no result of its own. A message sent "later" waits for the card's answer; one typed in
-place of an answer closes the cards as it comes, even while it waits for a mode change; and once
-Desktop's input is closed, a card left open between turns, which no one can answer now, is refused.
+would get no result of its own. A card holds messages and nothing else: a change sent after a
+message waiting for it, a mode change included, is made at once, and the message runs under it once
+the card closes. A message sent "later" waits for the card's answer; one typed in place of an
+answer closes the cards as it comes, even while it waits for a mode change, and Send now on one
+waiting does the same, so its `applied` is true; and once Desktop's input is closed, a card left
+open between turns, which no one can answer now, is refused. However a card closes (answered,
+typed over, withdrawn by `agy`, timed out or aborted, lost with `agy`, refused), it leaves the open
+set through `closeCard`, which wakes what waits for it; the ast-grep rule
+`cards-leave-from-one-place` refuses any other way.
 
 Desktop offers a request that sits behind a feature only to a program whose initialize answer or
 `system/init` lists that feature in `capabilities`, and it keeps every feature a session's process

@@ -9,7 +9,6 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 /** The options as they are built, before they are handed over read-only. */
 interface SpawnOptionsDraft {
   initialGrid?: RawInitialGrid;
-  isDetached?: boolean;
   unsetEnv?: readonly string[];
   shouldRemainOnExit?: boolean;
   outputLog?: string;
@@ -56,9 +55,9 @@ export const SPAWN_OPTIONS_CAPABILITY = "spawn-options";
 /** The PTY and screen are born at the caller's explicit cols and rows, before any process output. */
 export const SPAWN_GRID_CAPABILITY = "spawn-grid";
 /**
- * A spawn or respawn sent with `detached` outlives the connection that sent it: losing that connection does not
- * end its generation, so the next daemon takes the seat over. A caller that exits right after its call, as the
- * seatd command does, sends it once the hello lists this.
+ * Offered when `spawn` and `respawn` accept `detached`. It is kept for compatibility and changes nothing: a seat's
+ * life never depends on the connection that spawned it. A seat ends when its program ends or someone stops it; after
+ * its caller's connection closes it stays an ordinary live seat, its episode open, and the next daemon takes it over.
  */
 export const SPAWN_DETACHED_CAPABILITY = "spawn-detached";
 
@@ -72,8 +71,6 @@ export const MAX_UNSET_ENV = 64;
 export interface SpawnOptions {
   /** Explicit wire cols and rows, or no override when both fields are omitted. */
   readonly initialGrid?: RawInitialGrid;
-  /** The generation outlives the connection that asked for it, instead of ending when that connection is lost. */
-  readonly isDetached?: boolean;
   /** Names the seat's environment goes without, whatever the env sent or a respawned seat had. */
   readonly unsetEnv?: readonly string[];
   /** The seat stays, its screen readable, once its process exits, until it is killed or respawned. */
@@ -94,6 +91,7 @@ export function parseSpawnOptions(args: JsonObject): ParseResult<SpawnOptions> {
   if (!remainOnExit.ok) {
     return remainOnExit;
   }
+  // Accepted for compatibility and kept nowhere: every seat outlives the connection that spawned it.
   const detached = parseFlag(args, "detached");
   if (!detached.ok) {
     return detached;
@@ -120,9 +118,6 @@ export function parseSpawnOptions(args: JsonObject): ParseResult<SpawnOptions> {
   }
   if (remainOnExit.value !== undefined) {
     options.shouldRemainOnExit = remainOnExit.value;
-  }
-  if (detached.value !== undefined) {
-    options.isDetached = detached.value;
   }
   if (outputLog.value !== undefined) {
     options.outputLog = outputLog.value;

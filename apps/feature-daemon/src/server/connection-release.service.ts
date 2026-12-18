@@ -63,22 +63,6 @@ function returnUnwrittenReplies(ctx: ConnectionContext): void {
   }
 }
 
-/**
- * Stamps every recorded generation `faultTruncated` for losing this connection and forgets
- * them, so the release stamps what it knows and a spawn completing after the release stamps
- * its own the same way. Each stamp is contained: one failure breaks nothing else.
- */
-export function stampOwnedEpisodes(ctx: ConnectionContext): void {
-  const owned = ctx.ownedEpisodes.splice(0);
-  for (const episode of owned) {
-    try {
-      ctx.features.seats.stampOwnershipLost(episode);
-    } catch (error) {
-      ctx.logger.warn("ownership stamp failed", { episode, error });
-    }
-  }
-}
-
 /** An attach principal's connection is its only one, so the writer forgets its markers with it. */
 export function releaseAttribution(ctx: ConnectionContext, released: Principal): void {
   if (released.kind === "attach") {
@@ -87,8 +71,8 @@ export function releaseAttribution(ctx: ConnectionContext, released: Principal):
 }
 
 /**
- * Releases everything the connection holds, once: the timers, the streams, the generations it spawned,
- * the rest, the waiting call it runs, and last the replies it never wrote.
+ * Releases everything the connection holds, once: the timers, the streams, the rest, the waiting call it runs,
+ * and last the replies it never wrote. A seat it spawned is not among them: its life never depends on this connection.
  */
 export function releaseEverything(ctx: ConnectionContext, hasUnauthenticatedSlot: boolean): void {
   if (ctx.hasReleased) {
@@ -99,9 +83,6 @@ export function releaseEverything(ctx: ConnectionContext, hasUnauthenticatedSlot
   clearTimerNamed(ctx, "idle");
   clearTimerNamed(ctx, "incomplete");
   releaseStreams(ctx);
-  // The connection is gone, so every generation it spawned ends `faultTruncated` here, keyed by
-  // episode identity, ahead of the session, slot and inbound release below.
-  stampOwnedEpisodes(ctx);
   releaseHeldResources(ctx, hasUnauthenticatedSlot);
   // A waiting call it runs stops waiting: no reply can reach the peer, and none holds the drain.
   ctx.lifetime.abort();

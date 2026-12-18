@@ -10,13 +10,11 @@ import type { SeatProcessCheckArguments } from "@seatd/protocol/verb-seat-proces
 import type { SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
 import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import type { EpisodeId } from "#kernel/episode-id.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { launchedEpisodeField } from "#kernel/seat-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
-import { connectionOwned } from "./connection-owned.policy.ts";
 import type { SeatService } from "./seat.service.ts";
 import { initialGridOf, spawnFailureOf } from "./seat-refusals.handler.ts";
 
@@ -27,13 +25,6 @@ interface SeatToolsPorts {
   inboxOf?(name: SeatName): string | undefined;
 }
 type Context = VerbContext<SeatToolsPorts>;
-type RespawnAnswer =
-  | VerbReply
-  | {
-      readonly kind: "spawned";
-      readonly result: JsonValue;
-      readonly episode: EpisodeId | undefined;
-    };
 
 function absolutePath(path: string | undefined): Result<AbsolutePath | undefined, WireFailure> {
   if (path === undefined) {
@@ -134,7 +125,7 @@ function runLogOutput(context: Context, args: LogOutputArguments): Promise<VerbR
   return Promise.resolve(outputLogReply(context, args));
 }
 
-async function runRespawn(context: Context, args: RespawnArguments): Promise<RespawnAnswer> {
+async function runRespawn(context: Context, args: RespawnArguments): Promise<VerbReply> {
   const seat = parseSeatName(args.seat);
   if (!seat.ok) {
     return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
@@ -185,7 +176,7 @@ async function runRespawn(context: Context, args: RespawnArguments): Promise<Res
     return { kind: "refused", failure: spawnFailureOf(failure) };
   }
   return {
-    kind: "spawned",
+    kind: "reply",
     result: withExtensionFields(
       {
         seat: spawned.value.seat,
@@ -195,7 +186,6 @@ async function runRespawn(context: Context, args: RespawnArguments): Promise<Res
       },
       spawned.value.extensionFields,
     ),
-    episode: connectionOwned(args, spawned.value.episode),
   };
 }
 
@@ -203,7 +193,7 @@ interface SeatToolsVerbs {
   readonly seatInfo: VerbHandler<SeatArguments, VerbReply>;
   readonly seatProcessCheck: VerbHandler<SeatProcessCheckArguments, VerbReply>;
   readonly logOutput: VerbHandler<LogOutputArguments, VerbReply>;
-  readonly respawn: VerbHandler<RespawnArguments, RespawnAnswer>;
+  readonly respawn: VerbHandler<RespawnArguments, VerbReply>;
 }
 
 export function seatToolsVerbs(features: SeatToolsPorts): SeatToolsVerbs {

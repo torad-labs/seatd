@@ -5,7 +5,7 @@ import { deferStep, unfinishedSteps } from "./disposal-steps.ts";
 
 const DEADLINE_MS = 15_000;
 const EXIT_OK = 0;
-const EXIT_FAILED = 1;
+const EXIT_CRASHED = 1;
 
 /** A root whose disposal is `stack` and whose one force deadline is a timer of the clock, as the daemon's is. */
 function rootOver(stack: AsyncDisposableStack, clock: ManualClock, hasPassed = false): EndingRoot {
@@ -20,6 +20,13 @@ function rootOver(stack: AsyncDisposableStack, clock: ManualClock, hasPassed = f
     unfinished: () => unfinishedSteps(stack),
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
+}
+
+/** One turn of the event loop, which is all a settled promise needs to run what follows it. */
+function oneTurn(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
 }
 
 function neverFinishes(): Promise<void> {
@@ -38,7 +45,15 @@ test("a disposal that finishes ends with the code the run gave, and says nothing
   expect(said).toEqual([]);
 });
 
-test("a step that never finishes ends at the deadline with a failure and one line naming where it stood", async () => {
+/** Finishes a run that gave `runCode` over a disposal whose server step never finishes, and answers what it did. */
+async function finishOverHungStep(runCode: number): Promise<{
+  /** What the finish had done before the deadline passed: nothing. */
+  readonly before: { readonly answer: number | undefined; readonly said: readonly string[] };
+  readonly answer: number | undefined;
+  readonly failure: unknown;
+  readonly said: readonly string[];
+  readonly reached: readonly string[];
+}> {
   const clock = createManualClock();
   const stack = new AsyncDisposableStack();
   const reached: string[] = [];
@@ -46,14 +61,38 @@ test("a step that never finishes ends at the deadline with a failure and one lin
   deferStep(stack, "the server", neverFinishes);
   deferStep(stack, "the seat reader", () => reached.push("the seat reader"));
   const said: string[] = [];
-  const ending = finishDaemon(rootOver(stack, clock), EXIT_OK, (line) => said.push(line));
-  await Bun.sleep(1);
-  expect(said).toEqual([]);
+  let answer: number | undefined;
+  let failure: unknown;
+  void finishDaemon(rootOver(stack, clock), runCode, (line) => said.push(line)).then(
+    (code) => {
+      answer = code;
+    },
+    (error: unknown) => {
+      failure = error;
+    },
+  );
+  await oneTurn();
+  const before = { answer, said: [...said] };
   clock.advance(DEADLINE_MS);
-  expect(await ending).toBe(EXIT_FAILED);
+  await oneTurn();
+  return { before, answer, failure, said, reached };
+}
+
+// A finish that waited on the disposal alone would have no answer here, which is the daemon that does not exit.
+test("a step that never finishes ends a requested stop at the deadline with exit 0 and one line naming where it stood", async () => {
+  const { before, answer, failure, said, reached } = await finishOverHungStep(EXIT_OK);
+  expect(before).toEqual({ answer: undefined, said: [] });
+  expect(answer).toBe(EXIT_OK);
+  expect(failure).toBeUndefined();
   expect(said).toHaveLength(1);
   expect(said[0]).toContain("in step: the server; not reached: the database");
   expect(reached).toEqual(["the seat reader"]);
+});
+
+test("a step that never finishes after a run that failed leaves that failure's code", async () => {
+  const { answer, said } = await finishOverHungStep(EXIT_CRASHED);
+  expect(answer).toBe(EXIT_CRASHED);
+  expect(said).toHaveLength(1);
 });
 
 test("a deadline that passed before the run ended leaves the disposal no time, and the run's code stands", async () => {

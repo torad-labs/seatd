@@ -2,7 +2,8 @@ import type { Trace } from "./_acp-model-trace.ts";
 import { closeAndSettle, isHolding, liveLaunch, settle } from "./_acp-model-world.ts";
 import { applyOp, openCards } from "./_acp-session-model.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
-import { callStartSession, hangUpStartSessions } from "./_acp-session-quiet-bridge.ts";
+import { hangUpStartSessions } from "./_acp-session-quiet-bridge.ts";
+import { applyOwnCardOp } from "./_acp-session-quiet-cards.ts";
 import {
   desktopViewOf,
   QUIET_INVARIANTS,
@@ -145,6 +146,8 @@ const QUIET_ONLY: ReadonlySet<string> = new Set([
   "echo",
   "say",
   "start_session",
+  "hang_up",
+  "outwait",
   "waiting",
   "quiet",
 ]);
@@ -163,11 +166,8 @@ function applyAgentSide(quiet: QuietState, op: QuietOp): void {
     echoReply(quiet);
   } else if (op.kind === "say") {
     sayWord(quiet, op.word);
-  } else if (op.kind === "start_session") {
-    const launch = liveLaunch(quiet.run.world);
-    if (launch !== undefined && launch.opening.length === 0) {
-      callStartSession(quiet.bridge, launch.index);
-    }
+  } else if (op.kind === "start_session" || op.kind === "hang_up" || op.kind === "outwait") {
+    applyOwnCardOp(quiet, op.kind);
   } else if (op.kind === "waiting" && !quiet.run.world.isInputClosed) {
     sayWaiting(quiet, op.isWaiting);
   }
@@ -270,6 +270,7 @@ async function runQuietModel(ops: readonly QuietOp[], hasTranscript = true): Pro
     hasOwnTurnWords: false,
     hasUnrecordedWords: false,
     isAfterUnrecordedWords: false,
+    ownTurnFrom: 0,
     promptsSeen: 0,
   };
   initializeQuiet(quiet);

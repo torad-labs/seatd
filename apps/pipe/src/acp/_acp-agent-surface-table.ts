@@ -103,14 +103,8 @@ const NOTIFICATIONS: readonly (readonly [SurfaceRow, Disposition])[] = [
         params: PERMISSION_PARAMS,
       },
     },
-    {
-      kind: "dropped",
-      verdict: "gap",
-      reason:
-        "agy withdrew its permission request, yet Desktop's card stays open and agy is not answered until the " +
-        "person answers or the session ends",
-      cite: NOTICE_FIELDS,
-    },
+    // The card closes for Desktop at once rather than at the end, and `agy` is answered then, as cancelled.
+    { kind: "answered" },
   ],
   [notification("notifications/message", { level: "info", data: "A log line." }), INFORMATIONAL],
   [notification("_vendor/note", { message: "Shown." }, "with a message"), INFORMATIONAL],

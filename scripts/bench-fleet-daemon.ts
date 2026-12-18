@@ -7,7 +7,7 @@ import { runCommand } from "./systemd-acceptance/systemd-scope-rig.ts";
 
 const DAEMON = Bun.fileURLToPath(new URL("../apps/feature-daemon/src/main.ts", import.meta.url));
 // A daemon that has not published its token this long after it started is not going to.
-const STARTUP_MS = 20_000;
+const STARTUP_MS = 45_000;
 // The daemon ends itself within SHUTDOWN_DEADLINE_MS of a stop signal; the run waits that and this margin more.
 const EXIT_MARGIN_MS = 5000;
 const EXIT_GRACE_MS: number = SHUTDOWN_DEADLINE_MS + EXIT_MARGIN_MS;

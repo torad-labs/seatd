@@ -1,5 +1,6 @@
 import type { ErrorCode } from "@seatd/protocol/error-codes";
 import type { OrUnknown } from "@seatd/protocol/result-field-readers";
+import type { SeatEnd } from "@seatd/protocol/seat-end";
 
 /**
  * Why a call did not return a result. A refusal is the daemon answering; the other three are the
@@ -10,9 +11,16 @@ export type ClientFailure =
    * The daemon replied `ok:false`. Its reason is passed through untouched, and so is its code when this build
    * knows it. A code it does not know reads as `"unknown"`, since a newer daemon may add one, and the refusal
    * does not end the client. One refusal is the client's own: a request too large for one frame never leaves,
-   * and is refused `MALFORMED`, as the daemon would answer a frame it cannot take.
+   * and is refused `MALFORMED`, as the daemon would answer a frame it cannot take. `ended` is how the seat the refusal
+   * names last ended, when the daemon sent it: a refusal of a seat that has been forgotten says so in words in `reason`,
+   * and here as fields.
    */
-  | { readonly kind: "refused"; readonly error: OrUnknown<ErrorCode>; readonly reason: string }
+  | {
+      readonly kind: "refused";
+      readonly error: OrUnknown<ErrorCode>;
+      readonly reason: string;
+      readonly ended?: SeatEnd;
+    }
   /** The socket could not be opened, could not be written to, went away, or the daemon stopped answering. */
   | { readonly kind: "transport"; readonly reason: string }
   /**
@@ -30,8 +38,21 @@ export type HelloMismatch =
   | { readonly kind: "notSeatd" }
   | { readonly kind: "otherVersion"; readonly protocolVersion: number };
 
-export function refusedFailure(error: OrUnknown<ErrorCode>, reason: string): ClientFailure {
-  return { kind: "refused", error, reason };
+/** What a refusal may carry beyond its code and reason. */
+export interface RefusedFailureOptions {
+  /** How the seat the refusal names last ended, when the daemon sent it. */
+  readonly ended?: SeatEnd | undefined;
+}
+
+export function refusedFailure(
+  error: OrUnknown<ErrorCode>,
+  reason: string,
+  options: RefusedFailureOptions = {},
+): ClientFailure {
+  if (options.ended === undefined) {
+    return { kind: "refused", error, reason };
+  }
+  return { kind: "refused", error, reason, ended: options.ended };
 }
 
 export function transportFailure(reason: string): ClientFailure {

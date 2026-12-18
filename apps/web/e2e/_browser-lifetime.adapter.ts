@@ -1,5 +1,6 @@
 import { ofThisPlatform } from "@seatd/host/_platform-tests";
-import { afterAll } from "@seatd/host/_seated-tests";
+import { afterAll, afterEach } from "@seatd/host/_seated-tests";
+import { reportStillWaiting } from "./_browser-observed.adapter.ts";
 import type { typeMarker } from "./_terminal-journey.adapter.ts";
 
 type Page = Parameters<typeof typeMarker>[0];
@@ -44,6 +45,8 @@ function journeyContexts(
   cleanupMs: number,
 ): (options?: BrowserContextOptions) => Promise<BrowserContext> {
   let browser: Promise<Browser> | undefined;
+  // The runner stops a test at its limit without saying what it waited for; this says it.
+  afterEach(reportStillWaiting);
   afterAll(async () => {
     // Bun stops running subsequent hooks when one fails. Neither owner may strand the other.
     const results = await Promise.allSettled([stopWorld(), closeBrowser(browser)]);

@@ -35,6 +35,8 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 /** No timer of the translator may fire inside a run: a run lasts milliseconds, and an hour is far past it. */
 const NEVER_MS = 3_600_000;
+/** How long a card of the translator's own waits for Desktop's answer before it times out, as in the session itself. */
+const OWN_CARD_WAIT_MS = 120_000;
 /** Turns of the event loop that must pass with nothing new before the session counts as settled. */
 const QUIET_TURNS = 3;
 /** Past this many turns the session is busy forever, and the run says so instead of spinning. */
@@ -114,7 +116,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       replySettleMs: NEVER_MS,
       retryWaitMs: NEVER_MS,
       cancelTimeoutMs: NEVER_MS,
-      mcpCallTimeoutMs: NEVER_MS,
+      mcpCallTimeoutMs: OWN_CARD_WAIT_MS,
       ...extras,
     },
     stdin.iterable,
@@ -271,6 +273,7 @@ export {
   isHolding,
   liveAgent,
   liveLaunch,
+  OWN_CARD_WAIT_MS,
   settle,
   startModelSession,
 };
