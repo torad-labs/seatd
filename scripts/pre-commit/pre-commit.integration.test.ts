@@ -257,30 +257,37 @@ describe("the pre-commit hook, when no bun is on PATH", () => {
 });
 
 describe("the pre-commit hook, when the checkout has no tools", () => {
-  test("installs the tools when the checkout has none, then runs them", async () => {
-    const bun = [
+  test("never calls bun install, so a first commit in a new worktree installs no packages", async () => {
+    // A bun that logs every call and, called to install, leaves the tools behind as `bun install` would.
+    const installingBun = [
       "#!/bin/sh",
       `printf '%s\\n' "bun $*" >> "$TOOL_LOG"`,
       '[ "$1" = install ] && mkdir -p node_modules/.bin && : > node_modules/.bin/biome && : > node_modules/.bin/ast-grep',
       "exit 0",
       "",
     ].join("\n");
-    const hook = await runHook({ "bin/bun": bun });
+    const hook = await runHook({ "bin/bun": installingBun });
 
     expect(hook.exit).toBe(0);
-    expect(hook.calls).toEqual([
-      "bun install --frozen-lockfile --ignore-scripts",
-      `bun --bun x --no-install biome check --colors=off --no-errors-on-unmatched --files-ignore-unknown=true ${SEAT_SOURCE}`,
-      `bun --bun x --no-install ast-grep scan ${SEAT_SOURCE}`,
-    ]);
+    expect(hook.calls.filter((call) => call.startsWith("bun install"))).toEqual([]);
+    expect(hook.calls).toEqual([]);
   });
 
-  test("refuses the commit with a plain reason when the tools cannot be installed", async () => {
-    const hook = await runHook({ "bin/bun": loggingTool("bun", 1) });
+  test("lets the commit through with a line naming both tools as unchecked and bun install as the way to have them", async () => {
+    const hook = await runHook({ "bin/bun": loggingTool("bun") });
 
-    expect(hook.exit).toBe(1);
-    expect(hook.calls).toEqual(["bun install --frozen-lockfile --ignore-scripts"]);
-    expect(hook.stderr).toContain("Run bun install, then commit again.");
-    expect(hook.stderr).not.toContain("not found");
+    expect(hook.exit).toBe(0);
+    expect(hook.stderr).toContain(
+      "pre-commit: Biome or ast-grep is not installed in this checkout, so neither checked the staged files.",
+    );
+    expect(hook.stderr).toContain("pre-commit: run bun install to have them checked at commit time");
+  });
+
+  test("lets the commit through when no bun is on PATH either, since it would run nothing", async () => {
+    const hook = await runHook({}, { isBunOffPath: true });
+
+    expect(hook.exit).toBe(0);
+    expect(hook.stderr).toContain("Biome or ast-grep is not installed in this checkout");
+    expect(hook.stderr).not.toContain("bun is not on PATH");
   });
 });
