@@ -64,8 +64,11 @@ describe("public activity from real seat processes", () => {
         seat: "child",
         provider: "/bin/sh",
         // The `read` blocks with no end, and bash 3.2, macOS `/bin/sh`, can hold a HUP or TERM that lands just before
-        // it for as long as it blocks. The stop never relies on the trap: these seats run under no scope, so the
-        // drain SIGKILLs the shell, and its death hangs up the terminal's foreground group, which ends the child.
+        // it for as long as it blocks. The stop does not rely on the traps while this daemon has no terminal holder
+        // and its seats run under no scope: the drain SIGKILLs the shell, and its death hangs up the terminal's
+        // foreground group, which ends the child. Neither trap runs on that path. They are kept for an end that
+        // signals instead: with a holder the drain hands the seats over and ends none, so whatever ends the shell
+        // later by HUP or TERM depends on the trap, and a read with no end can hold it.
         extraArgs: [
           "-c",
           [
