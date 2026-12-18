@@ -21,6 +21,10 @@ jobs:
   parts:
     name: ${{ matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # A hung test holds a leg for GitHub's six-hour default, and a hang looks exactly like honest work from outside:
+    # a shard that sat for 56 minutes is what asked for this. The slowest leg seen is under 7 minutes, so 20 turns a
+    # hang into a red leg with a log while leaving a slow runner room.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -69,14 +73,51 @@ jobs:
         id: install
         run: bun install --frozen-lockfile --ignore-scripts
 
+      # The library is what its sources, its lock, its toolchain file and the two scripts that build it make it, so a
+      # run whose inputs are unchanged restores it instead of compiling 63 crates again in every one of this
+      # workflow's jobs. The cache holds the library alone, not cargo's target folder: a few megabytes to restore
+      # against hundreds, and nothing of the build's own state to go stale.
+      - name: Cache libseatd_screen
+        id: native-cache
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: packages/screen-engine/native/target/release/libseatd_screen.*
+          key: >-
+            native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(
+              'packages/screen-engine/native/src/**',
+              'packages/screen-engine/native/vendor/**',
+              'packages/screen-engine/native/Cargo.toml',
+              'packages/screen-engine/native/Cargo.lock',
+              'packages/screen-engine/native/rust-toolchain.toml',
+              'scripts/build-native.ts',
+              'scripts/build-native-target.ts') }}
+
       - name: Install Rust
+        if: ${{ steps.native-cache.outputs.cache-hit != 'true' }}
         working-directory: packages/screen-engine/native
         # Without a toolchain argument, rustup uses the crate's rust-toolchain.toml (1.94.1, minimal).
         run: rustup toolchain install --no-self-update
 
       - name: Build libseatd_screen
-        id: native
+        if: ${{ steps.native-cache.outputs.cache-hit != 'true' }}
         run: bun run build-native
+
+      # What the steps below need is the library, not a build of it: with a cache hit there is no build to read an
+      # outcome from, and a restored file that is missing or empty would otherwise be found only by a failing test.
+      - name: The screen engine library is there
+        id: native
+        if: ${{ !cancelled() }}
+        env:
+          FROM_CACHE: ${{ steps.native-cache.outputs.cache-hit || 'no' }}
+        run: |
+          set -euo pipefail
+          read -r library < <(bun -e 'import { DEFAULT_LIBRARY_PATH } from "./packages/screen-engine/src/rio-screen-library.ts"; console.log(DEFAULT_LIBRARY_PATH)')
+          if [ ! -s "$library" ]; then
+            printf 'the screen engine library is not at %s\n' "$library" >&2
+            exit 1
+          fi
+          printf 'library: %s (%s bytes, restored from the cache: %s)\n' \
+            "$library" "$(wc -c < "$library" | tr -d ' ')" "$FROM_CACHE"
 
       # These are the commands from scripts/check.ts. Lint the whole tree here so
       # a shallow checkout or a workflow-only change never limits Biome coverage.
@@ -198,6 +239,7 @@ jobs:
     needs: parts
     if: ${{ always() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
