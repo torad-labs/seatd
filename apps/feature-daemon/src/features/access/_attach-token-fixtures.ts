@@ -75,24 +75,8 @@ export const mintedEffects: readonly AttachTokenEffect[] = [
   { kind: "replyMinted", minted },
 ];
 
-/** The legacy's reason texts (`server/auth/Auth.kt:198-233`); the machine passes them through. */
-export const breaches: readonly MintLimitBreach[] = [
-  {
-    limit: "outstandingGlobal",
-    reason: "MINT_LEASE_EXHAUSTED: 64 outstanding attach leases (global cap)",
-  },
-  {
-    limit: "outstandingPerSeat",
-    reason: "MINT_LEASE_EXHAUSTED: 2 outstanding attach leases for seat 'builder-a' (per-seat cap)",
-  },
-  {
-    limit: "issuanceGlobal",
-    reason: "MINT_LEASE_EXHAUSTED: issuance-rate exceeded — 300 mints in the last 60000ms (global rate)",
-  },
-  {
-    limit: "issuancePerRequesterSeat",
-    reason:
-      "MINT_LEASE_EXHAUSTED: issuance-rate exceeded — 30 mints in the last 60000ms " +
-      "for 'host|builder-a' (per requester+seat rate)",
-  },
-];
+/** The legacy's reason text (`server/auth/Auth.kt:198-233`); the machine passes any limit's through as it is. */
+export const breach: MintLimitBreach = {
+  limit: "outstandingGlobal",
+  reason: "MINT_LEASE_EXHAUSTED: 64 outstanding attach leases (global cap)",
+};

@@ -77,4 +77,4 @@ async function enterIn(world: ClaudeWorld, go: Go): Promise<Entered> {
 }
 
 export type { Entered, Go };
-export { CLAUDE_RULE, enterIn, LONG_TEXT, pastedPieces };
+export { CLAUDE_RULE, enterIn, LONG_TEXT, pastedPieces, SETTLE_MS };

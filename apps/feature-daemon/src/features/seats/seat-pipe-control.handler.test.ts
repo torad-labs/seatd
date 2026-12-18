@@ -103,6 +103,12 @@ test("pipeControl routes answerQuestion directly and preserves answered / not-pe
     action: { kind: "answerQuestion", toolUseId: "toolu_1", answers: { question: "A" } },
   });
   const cmd1 = await expectCommand(poll1);
+  expect(cmd1).toEqual({
+    id: cmd1.id,
+    kind: "answerQuestion",
+    toolUseId: "toolu_1",
+    answers: { question: "A" },
+  });
   const nextPoll = pollLauncher(world.inputs, desk, ["answer-question"]);
   await reportOutcome(world.inputs, desk, {
     id: cmd1.id,
@@ -124,6 +130,7 @@ test("pipeControl routes answerQuestion directly and preserves answered / not-pe
     action: { kind: "answerQuestion", toolUseId: "toolu_missing", deny: true },
   });
   const cmd2 = await expectCommand(nextPoll);
+  expect(cmd2).toEqual({ id: cmd2.id, kind: "answerQuestion", toolUseId: "toolu_missing", deny: true });
   const reason = 'no pending AskUserQuestion matching toolUseId "toolu_missing"';
   await reportOutcome(world.inputs, desk, { id: cmd2.id, ok: false, reason, errorKind: "not-pending" });
   expect(decodedValueOf(await missingCall)).toEqual({
