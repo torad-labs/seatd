@@ -29,10 +29,13 @@ import type {
  * Stop reached; a change already on its way to `agy` moves ahead with it):
  * - `free`: it is the next message `agy` is given, and nothing holds it;
  * - `behind-mode`: it is the next message, held only by a mode change the session itself is waiting on;
- * - `behind-waiting-mode-then-hooks`: it is the next message, held by a mode change still waiting in the queue for the
- *   running work to end, and its UserPromptSubmit hooks, which run only once that change is in, still have to admit it;
- * - `behind-sent-mode-then-hooks`: the same, but the change was already sent to `agy`, so it can be in mid-turn and the
- *   hooks then decide while the work still runs;
+ * - `behind-waiting-mode-then-hooks`: it is the next message, held by a mode change that cannot begin until the work
+ *   running ends, since something served only in its turn waits in the queue ahead of it (a request such as a rename,
+ *   or a message a Stop or a withdrawal reached), and its UserPromptSubmit hooks, which run only once that change is
+ *   in, still have to admit it;
+ * - `behind-sent-mode-then-hooks`: the same, but the change begins while that work runs (it was sent to `agy`, or
+ *   nothing ahead of it waits for the work's end, so it begins as the work's turn starts), and the hooks then decide
+ *   while the work still runs;
  * - `hooks-deciding`: it is the next message, and its UserPromptSubmit hooks are deciding whether it may run;
  * - `behind-message`: a message that will run still waits ahead of it, before the barrier it may not pass;
  * - `blocked`: its hooks refused it, so it never runs;
@@ -48,8 +51,9 @@ import type {
  *   the runner had taken) is stopped once its hooks admit it and that work runs, if it has not ended; work begun later
  *   is not stopped (`stopsFor`): `applied`;
  * - `too-late`: nothing changes: `too_late`.
- * A message held behind a mode change still waiting in the queue, and its hooks, cannot stop the work it was pressed
- * during: the hooks run only once the change is in, which needs that work's end.
+ * A message held behind a mode change that cannot begin until the work it was pressed during ends, and its hooks,
+ * cannot stop that work: the hooks run only once the change is in, which needs that work's end. A mode change merely
+ * still queued is not that: one nothing ahead holds begins as the work's turn starts (`releaseReadyHead`).
  */
 
 const SEND_NOW_ROWS: SendNowRows = namingEvery<SendNowPair, SendNowDecision>()([
