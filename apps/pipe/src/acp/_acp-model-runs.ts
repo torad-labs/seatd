@@ -1,10 +1,9 @@
-import fc, { type UniversalPlugin } from "fast-check";
+import fc, { type RunDetails, type UniversalPlugin } from "fast-check";
 
 /*
  * How many orderings a generated model's property checks, and how long it may take. A property that uses this checks a
  * fixed count on every runner, so a pass covers the count its name gives, whatever the machine; a knob of its own asks
- * for another, as a long sweep does. On this tree the background-turn model uses it; the session and quiet models still
- * run under a time budget, and move here in their own change.
+ * for another, as a long sweep does. The session, quiet and background-turn models use it.
  *
  * A seed names the same orderings only on the same tree: the arbitraries alone draw them, so a change to an arbitrary,
  * or to what it imports, draws others from that seed, while a change only to the code under test draws the same ones
@@ -84,10 +83,37 @@ function checkLimitsOf(orderings: Orderings): CheckLimits {
   };
 }
 
+/**
+ * The details of `check` when it passed; otherwise what it found is thrown with the command `replayOf` gives: a failure
+ * with fast-check's report and the path of its smallest ordering, or the deadline reached before any failure, which
+ * rejects `fc.check` instead of returning details, and has no path.
+ */
+async function passOf<Ts>(
+  check: Promise<RunDetails<Ts>>,
+  replayOf: (path: string | null) => string,
+): Promise<RunDetails<Ts>> {
+  let details: RunDetails<Ts>;
+  try {
+    details = await check;
+  } catch (error: unknown) {
+    let message = String(error);
+    if (error instanceof Error) {
+      ({ message } = error);
+    }
+    throw new Error(`${message}\n\nReplay: ${replayOf(null)}`, { cause: error });
+  }
+  if (details.failed) {
+    const report = fc.defaultReportMessage(details) ?? "";
+    const replay = replayOf(details.counterexamplePath);
+    throw new Error(`${report}\n${String(details.errorInstance)}\n\nReplay: ${replay}`);
+  }
+  return details;
+}
+
 /** A property's own timeout over `orderings`. */
 function propertyTimeoutOf(orderings: Orderings): number {
   return deadlineOf(orderings) + REPORT_GRACE_MS;
 }
 
 export type { Orderings };
-export { checkLimitsOf, orderingsOf, propertyTimeoutOf };
+export { checkLimitsOf, orderingsOf, passOf, propertyTimeoutOf };

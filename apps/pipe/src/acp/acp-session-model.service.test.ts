@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { checkLimitsOf, type Orderings, orderingsOf, passOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
 import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
 import { JOINED_REGRESSIONS } from "./_acp-session-joined-regressions.ts";
 import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
@@ -50,27 +51,19 @@ import {
  */
 
 const MAX_OPS = 40;
-/** Ten seconds or so on the build box, depending on its load; a slower runner checks fewer (CONTRIBUTING.md). */
-const RUNS = 5000;
 /**
- * Generation and shrinking stop here, so a failure is reported with its replay command well before the test's own
- * timeout; a slow box runs fewer orderings, never fewer than `MIN_RUNS`.
+ * Orderings a check covers on every runner (`_acp-model-runs.ts`): about ten seconds on Linux, up to twenty on hosted
+ * macOS. The rarest situation in `_acp-session-model-coverage.ts` comes in about one draw in two hundred, so this many
+ * reach it about twenty-five times.
  */
-const BUDGET_MS = 45_000;
-const MIN_RUNS = 1000;
-/** A run that hangs fails as itself, with its seed, instead of as the test's timeout. */
-const RUN_TIMEOUT_MS = 10_000;
-const TIMEOUT_MS = 90_000;
+const RUNS = 5000;
 const [DRAWN_SEED = 0] = fc.sample(fc.noBias(fc.integer()), 1);
 /** `ACP_MODEL_SEED` and `ACP_MODEL_PATH` replay a failure; a run without them draws a seed of its own. */
 const SEED = seedOf(Bun.env.ACP_MODEL_SEED);
 const PATH: string | undefined = Bun.env.ACP_MODEL_PATH;
 const THIS_FILE = "apps/pipe/src/acp/acp-session-model.service.test.ts";
-/**
- * `ACP_MODEL_RUNS` asks for that many orderings with no time budget, as the long sweep does (`bun run sweep:acp-model`,
- * CONTRIBUTING.md); a single run still fails as itself after `RUN_TIMEOUT_MS`.
- */
-const ASKED_RUNS: number | undefined = runsOf(Bun.env.ACP_MODEL_RUNS);
+/** `ACP_MODEL_RUNS` asks for another count, as the long sweep does (`bun run sweep:acp-model`, CONTRIBUTING.md). */
+const ORDERINGS: Orderings = orderingsOf(RUNS, { name: "ACP_MODEL_RUNS", text: Bun.env.ACP_MODEL_RUNS });
 /** The coverage check's own, fixed draw. */
 const COVERAGE_SEED = 20_261_215;
 const COVERAGE_RUNS = 1000;
@@ -91,61 +84,43 @@ function seedOf(text: string | undefined): number {
   return seed;
 }
 
-/** The orderings asked for, refused at once when not a positive whole number. */
-function runsOf(text: string | undefined): number | undefined {
-  if (text === undefined) {
-    return undefined;
-  }
-  const runs = Number(text);
-  if (!Number.isSafeInteger(runs) || runs <= 0) {
-    throw new Error(`ACP_MODEL_RUNS must be a positive whole number; got "${text}"`);
-  }
-  return runs;
-}
-
-/** The property's own timeout: its budget's, or, for runs asked for, as long as every one of them may take. */
-function propertyTimeoutOf(): number {
-  if (ASKED_RUNS === undefined) {
-    return TIMEOUT_MS;
-  }
-  return ASKED_RUNS * RUN_TIMEOUT_MS;
-}
-
 const sequenceArb: fc.Arbitrary<ModelOp[]> = fc.array(modelOpArb, { maxLength: MAX_OPS, size: "max" });
 
-function replayCommand(details: {
-  readonly seed: number;
-  readonly counterexamplePath: string | null;
-}): string {
-  return `ACP_MODEL_SEED=${details.seed} ACP_MODEL_PATH=${details.counterexamplePath ?? ""} bun test ${THIS_FILE}`;
+/** The command that replays this run, from its smallest failing ordering's `path` when it has one. */
+function replayCommand(path: string | null): string {
+  let knobs = `ACP_MODEL_SEED=${SEED}`;
+  if (path !== null) {
+    knobs += ` ACP_MODEL_PATH=${path}`;
+  }
+  if (ORDERINGS.isAsked) {
+    knobs += ` ACP_MODEL_RUNS=${ORDERINGS.runs}`;
+  }
+  return `${knobs} bun test ${THIS_FILE}`;
 }
 
 test(
-  `over any ordering of Desktop and agent operations, every invariant holds (ACP_MODEL_SEED=${SEED})`,
+  `over any ordering of Desktop and agent operations, every invariant holds (ACP_MODEL_SEED=${SEED}, ${ORDERINGS.runs} orderings)`,
   async () => {
-    const details = await fc.check(
-      fc.asyncProperty(launchFlagsArb, sequenceArb, async (flags, ops) => {
-        expect(unexcused(await runModel(ops, flags))).toEqual([]);
-      }),
-      {
-        numRuns: ASKED_RUNS ?? RUNS,
-        seed: SEED,
-        ...(PATH !== undefined && { path: PATH, endOnFailure: true }),
-        ...(ASKED_RUNS === undefined && { interruptAfterTimeLimit: BUDGET_MS }),
-        timeout: RUN_TIMEOUT_MS,
-      },
+    const details = await passOf(
+      fc.check(
+        fc.asyncProperty(launchFlagsArb, sequenceArb, async (flags, ops) => {
+          expect(unexcused(await runModel(ops, flags))).toEqual([]);
+        }),
+        {
+          ...checkLimitsOf(ORDERINGS),
+          seed: SEED,
+          ...(PATH !== undefined && { path: PATH, endOnFailure: true }),
+        },
+      ),
+      replayCommand,
     );
-    if (details.failed) {
-      const report = fc.defaultReportMessage(details) ?? "";
-      throw new Error(`${report}\n${String(details.errorInstance)}\n\nReplay: ${replayCommand(details)}`);
-    }
-    let minimum = ASKED_RUNS ?? MIN_RUNS;
+    let minimum = ORDERINGS.runs;
     if (PATH !== undefined) {
       minimum = 1;
     }
     expect(details.numRuns).toBeGreaterThanOrEqual(minimum);
   },
-  propertyTimeoutOf(),
+  propertyTimeoutOf(ORDERINGS),
 );
 
 test("each named exception still happens, so the table never outlives the behavior it excuses", async () => {

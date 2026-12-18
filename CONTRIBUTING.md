@@ -510,12 +510,20 @@ name both: a pass with one named says nothing of the other, and a
 **Replaying a failure.** fast-check shrinks a failing run to its shortest
 sequence, and the failure ends with the command that replays it:
 `ACP_MODEL_SEED=<seed> ACP_MODEL_PATH=<path> bun test apps/pipe/src/acp/acp-session-model.service.test.ts`.
-The seed is also in the property's name, which the runner prints whether the
-test passes, fails or times out. Generation and shrinking stop after 45
-seconds and a single run after 10, so a failure or a hang is reported with
-that command before the test's own timeout. The number of orderings checked
-therefore depends on the runner's speed: a slow runner checks fewer, and the
-test fails if it checks fewer than 1,000.
+The seed and the number of orderings are also in the property's name, which
+the runner prints whether the test passes, fails or times out. Every runner
+checks the same 5,000 orderings, with no time budget, so a pass covers that
+many whatever the machine's speed. A single run that hangs fails as itself
+after 10 seconds. At the default count the whole property, generation and
+shrinking together, ends by a ten-minute deadline, inside CI's 20-minute leg:
+reaching it fails the property, and if an ordering had failed, prints the
+smallest one found so far. A count asked for with `ACP_MODEL_RUNS=<n>` is a
+sweep and is not held to that deadline. A seed draws the same orderings only
+on the same tree: a change to an arbitrary draws others, and a change only to
+the code under test may fail one it drew before. The quiet model
+(`ACP_QUIET_RUNS`, 5,000 sessions with the transcript watched and without) and
+the background-turn model (`ACP_BACKGROUND_MODEL_RUNS`, 200) work the same
+way.
 
 **Sweeping before merge.** One check draws a few thousand orderings, and the
 defects the model has found showed up about once in several hundred thousand.

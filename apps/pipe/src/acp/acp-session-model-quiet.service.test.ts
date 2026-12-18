@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { checkLimitsOf, type Orderings, orderingsOf, passOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
 import {
   A_CALL_THEN_THE_HELD_PROMPT_ANSWERED,
   A_CARD_ANSWERED_AT_REST,
@@ -44,14 +45,21 @@ import { type QuietOp, quietSessionArb } from "./_acp-session-quiet-ops.ts";
  */
 
 const MAX_OPS = 30;
+/**
+ * Sessions each property covers on every runner (`_acp-model-runs.ts`). With the settling tail the generator reaches
+ * quiescence in about half of its draws, so 5,000 watched sessions check about 2,500 of them, more than the old
+ * generator's 640 at 20,000, and every named situation still comes in hundreds of times. `ACP_QUIET_RUNS` sets both.
+ */
+const WATCHED_RUNS = 5000;
 const RUNS = 5000;
-/** Generation and shrinking stop here, so a failure is reported well before the test's own timeout. */
-const BUDGET_MS = 40_000;
-const MIN_RUNS = 1000;
-const RUN_TIMEOUT_MS = 10_000;
 const TIMEOUT_MS = 90_000;
 const [DRAWN_SEED = 0] = fc.sample(fc.noBias(fc.integer()), 1);
 const SEED: number = seedOf(Bun.env.ACP_QUIET_SEED);
+const WATCHED_ORDERINGS: Orderings = orderingsOf(WATCHED_RUNS, {
+  name: "ACP_QUIET_RUNS",
+  text: Bun.env.ACP_QUIET_RUNS,
+});
+const ORDERINGS: Orderings = orderingsOf(RUNS, { name: "ACP_QUIET_RUNS", text: Bun.env.ACP_QUIET_RUNS });
 const THIS_FILE = "apps/pipe/src/acp/acp-session-model-quiet.service.test.ts";
 /**
  * The coverage check's own, fixed draw, of which at least one in `COVERAGE_SHARE` must reach quiescence: a Stop, an
@@ -253,41 +261,36 @@ test(
   TIMEOUT_MS,
 );
 
-/**
- * Runs the property over drawn sessions, with `agy`'s transcript watched or not; a find is thrown with how to replay
- * it. Says how many sessions were run.
- */
-async function checkQuietModel(hasTranscript: boolean): Promise<number> {
-  const details = await fc.check(
-    // Whether an `agy` reads what one before it was lost holding is not known of a real one: drawn each way.
-    fc.asyncProperty(quietSessionArb(MAX_OPS), fc.boolean(), async (ops, isRead) => {
-      const { broken } = await runQuietModel(ops, hasTranscript, isRead);
-      if (broken.length > 0) {
-        throw new Error(broken.join("; "));
-      }
-    }),
-    { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: BUDGET_MS, timeout: RUN_TIMEOUT_MS },
+/** Runs the property over drawn sessions, transcript watched or not; throws a find with its replay; says how many. */
+async function checkQuietModel(hasTranscript: boolean, orderings: Orderings): Promise<number> {
+  const details = await passOf(
+    fc.check(
+      // Whether an `agy` reads what one before it was lost holding is not known of a real one: drawn each way.
+      fc.asyncProperty(quietSessionArb(MAX_OPS), fc.boolean(), async (ops, isRead) => {
+        const { broken } = await runQuietModel(ops, hasTranscript, isRead);
+        if (broken.length > 0) {
+          throw new Error(broken.join("; "));
+        }
+      }),
+      { ...checkLimitsOf(orderings), seed: SEED },
+    ),
+    () => `ACP_QUIET_SEED=${SEED} ACP_QUIET_RUNS=${orderings.runs} bun test ${THIS_FILE}`,
   );
-  if (details.failed) {
-    const report = fc.defaultReportMessage(details) ?? "";
-    const replay = `ACP_QUIET_SEED=${details.seed} bun test ${THIS_FILE}`;
-    throw new Error(`${report}\n${String(details.errorInstance)}\n\nReplay: ${replay}`);
-  }
   return details.numRuns;
 }
 
 test(
-  `over any session, Desktop's state, text and answers hold, and a reply nothing but ACP, answers and settled cards follow ends the turn, and any of agy's own, within two settle waits (ACP_QUIET_SEED=${SEED})`,
+  `over any session, Desktop's state, text and answers hold, and a reply nothing but ACP, answers and settled cards follow ends the turn, and any of agy's own, within two settle waits (ACP_QUIET_SEED=${SEED}, ${WATCHED_ORDERINGS.runs} orderings)`,
   async () => {
-    expect(await checkQuietModel(true)).toBeGreaterThanOrEqual(MIN_RUNS);
+    expect(await checkQuietModel(true, WATCHED_ORDERINGS)).toBeGreaterThanOrEqual(WATCHED_ORDERINGS.runs);
   },
-  TIMEOUT_MS,
+  propertyTimeoutOf(WATCHED_ORDERINGS),
 );
 
 test(
-  `over any session with no transcript watched, Desktop's state, text and answers hold, and Desktop is idle once agy holds no prompt and no card is open (ACP_QUIET_SEED=${SEED})`,
+  `over any session with no transcript watched, Desktop's state, text and answers hold, and Desktop is idle once agy holds no prompt and no card is open (ACP_QUIET_SEED=${SEED}, ${ORDERINGS.runs} orderings)`,
   async () => {
-    expect(await checkQuietModel(false)).toBeGreaterThanOrEqual(MIN_RUNS);
+    expect(await checkQuietModel(false, ORDERINGS)).toBeGreaterThanOrEqual(ORDERINGS.runs);
   },
-  TIMEOUT_MS,
+  propertyTimeoutOf(ORDERINGS),
 );
