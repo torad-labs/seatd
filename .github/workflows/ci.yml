@@ -14,9 +14,10 @@ concurrency:
 
 jobs:
   # Each OS runs the check as five jobs at once: the static checks and parity (`static`), and the tests in four
-  # shards. Bun cuts the shards itself, by the durations in scripts/test-timings.json. Four, because three left the
-  # slowest shard well above the static checks: a cut can never split one file, and the two ownership files are
-  # 130 s and 127 s of a single shard on macOS.
+  # shards. Bun cuts the shards itself, by the durations in scripts/test-timings.json. Four because each shard added
+  # buys less wall time than the one before while paying another runner's install and native build in full, and four
+  # is the last count where that trade is clearly worth it. A shard is a contiguous range in path order and no cut
+  # ever splits a file, so the slowest single file sets a floor no count can go under.
   parts:
     name: ${{ matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -146,7 +147,7 @@ jobs:
         # Hosted VMs provide PTYs and Chrome. The suite registers platform-specific
         # tests only on their OS. turn-inbox-claude.e2e.test.ts is opt-in and needs
         # an authenticated Claude Code installation, so it is not enabled here.
-        # This job's quarter of the files, by the recorded durations, on two workers that each keep their own module
+        # This job's share of the files, by the recorded durations, on two workers that each keep their own module
         # registry. A test that fails or is skipped fails the job.
         env:
           SHARD: ${{ matrix.part }}
