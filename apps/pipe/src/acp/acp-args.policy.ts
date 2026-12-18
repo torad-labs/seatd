@@ -31,7 +31,6 @@ const NON_PROJECT_CHARS = /[^a-zA-Z0-9]/gu;
 const OTHER_LAB_PATTERN =
   /ark-code|astron|command-r|deepseek|doubao|gemini|gemma|glm|gpt|grok|hermes|hy3|kimi|lfm|\bling\b|llama|longcat|mimo|minimax|mistral|mixtral|moonshot|nemotron|openai|phi-|qianfan|qwen|tc-code|\bunic\b|yi-|stepfun|step-3|seed-|bytedance|hunyuan|granite|amazon\.nova|nova-|devstral|ministral|ernie|codex|arcee|trinity|abab|phi\d|\bk2\.|\bm2\.|jamba|arctic|solar|mercury|zamba|kat-coder|\bds-|dpsk/giu;
 const CLAUDE_WORDS = ["claude", "sonnet", "opus", "haiku", "fable", "mythos", "anthropic"] as const;
-const TIER_ALIAS = /^(?:sonnet|opus|haiku|fable|mythos)(?:-[\d.]+)?$/u;
 const NEUTRAL_LABS: Readonly<Record<string, string>> = {
   gpt: "oai",
   openai: "oai",
@@ -121,9 +120,6 @@ function isKeptClaudeModel(id: string): boolean {
   OTHER_LAB_PATTERN.lastIndex = 0;
   if (OTHER_LAB_PATTERN.test(lower)) {
     return false;
-  }
-  if (TIER_ALIAS.test(lower)) {
-    return true;
   }
   return CLAUDE_WORDS.some((word) => lower.includes(word));
 }
