@@ -13,8 +13,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Each OS runs the check as four jobs at once: the static checks and parity (`static`), and the tests in three
-  # shards. Bun cuts the shards itself, by the durations in scripts/test-timings.json.
+  # Each OS runs the check as five jobs at once: the static checks and parity (`static`), and the tests in four
+  # shards. Bun cuts the shards itself, by the durations in scripts/test-timings.json. Four, because three left the
+  # slowest shard well above the static checks: a cut can never split one file, and the two ownership files are
+  # 130 s and 127 s of a single shard on macOS.
   parts:
     name: ${{ matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -22,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        part: [static, 1/3, 2/3, 3/3]
+        part: [static, 1/4, 2/4, 3/4, 4/4]
     defaults:
       run:
         shell: bash
@@ -144,7 +146,7 @@ jobs:
         # Hosted VMs provide PTYs and Chrome. The suite registers platform-specific
         # tests only on their OS. turn-inbox-claude.e2e.test.ts is opt-in and needs
         # an authenticated Claude Code installation, so it is not enabled here.
-        # This job's third of the files, by the recorded durations, on two workers that each keep their own module
+        # This job's quarter of the files, by the recorded durations, on two workers that each keep their own module
         # registry. A test that fails or is skipped fails the job.
         env:
           SHARD: ${{ matrix.part }}
