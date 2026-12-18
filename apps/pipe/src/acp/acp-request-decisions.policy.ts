@@ -247,8 +247,17 @@ function isServedOn<R extends Route>(name: RequestName, route: R): name is Serve
   return decision.kind === "served" && decision.route === route;
 }
 
+/**
+ * Whether a request served from the queue is served at once while an `agy` is open, mid-turn included, instead of in
+ * its turn: what the queue's head waits on in a running turn (`canServeNow`, `releaseReadyHead`) and what Send now
+ * reads to know whether a mode change behind it begins before that turn ends (`acp-send-now.service.ts`).
+ */
+function isServedWhileAgyOpen(name: RequestName): boolean {
+  return isServedOn(name, "once-initialized") || isServedOn(name, "with-agy");
+}
+
 function isQueued(name: RequestName): name is QueuedRequest {
-  return isServedOn(name, "once-initialized") || isServedOn(name, "with-agy") || isServedOn(name, "in-queue");
+  return isServedWhileAgyOpen(name) || isServedOn(name, "in-queue");
 }
 
 /** Whether a queued request keeps the messages Desktop sent after it behind it. */
@@ -285,6 +294,7 @@ export {
   decisionOf,
   isQueued,
   isServedOn,
+  isServedWhileAgyOpen,
   isSettingsChange,
   keepsOrderWithMessages,
   NOTHING_TO_DO,
