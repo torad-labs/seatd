@@ -152,22 +152,27 @@ function isCreditedWithLostCopy(trace: Trace, uuid: string | undefined): boolean
 }
 
 /**
- * `agy` answered `cancelled` the prompt that gave message `uuid`, unread, with no `session/cancel` the translator sent
- * that launch while the prompt ran (no Stop, no withdrawal, no Send now), and then finished a later prompt on the same
- * launch, as when a question it withdrew had held that later one back.
+ * `agy` answered `cancelled` the prompt that gave message `uuid`, unread by that end, with no `session/cancel` the
+ * translator sent that launch while the prompt ran (no Stop, no withdrawal, no Send now), and then finished a later
+ * prompt on the same launch, as when a question it withdrew had held that later one back. A read of the prompt after
+ * that end is `agy` reading the copy it kept, its own history, and says nothing of whether it acted on the message.
  */
 function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
   const facts = promptFactsOf(trace);
-  const isCancelledByTranslator = (own: PromptGiven): boolean => {
+  const spanOf = (own: PromptGiven): readonly TraceEvent[] => {
     const given = trace.findIndex((event) => event.kind === "prompt" && event.prompt === own.prompt);
     const ended = trace.findIndex((event) => event.kind === "prompt_end" && event.prompt === own.prompt);
-    return trace.slice(given, ended).some((event) => event.kind === "cancel" && event.launch === own.launch);
+    return trace.slice(given, ended);
   };
+  const isCancelledByTranslator = (own: PromptGiven): boolean =>
+    spanOf(own).some((event) => event.kind === "cancel" && event.launch === own.launch);
+  const isReadBeforeEnd = (own: PromptGiven): boolean =>
+    spanOf(own).some((event) => event.kind === "read" && event.prompt === own.prompt);
   return facts.prompts.some(
     (own) =>
       own.message === uuid &&
       facts.endings.get(own.prompt) === "cancelled" &&
-      !facts.read.has(own.prompt) &&
+      !isReadBeforeEnd(own) &&
       !isCancelledByTranslator(own) &&
       facts.prompts.some(
         (later) =>
@@ -179,9 +184,10 @@ function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
 }
 
 /**
- * Message `uuid` was given to the same `agy` twice, and that `agy` let go of the later prompt unread by its end, with
- * no read of a prompt of its own seen from the earlier prompt's end to the later one's: the translator gives a message
- * to one `agy` again only on new evidence (`givenBack`).
+ * Message `uuid` was given to the same `agy` twice, and that `agy` let go of the later prompt unread by its end, still
+ * there, with no read of a prompt of its own seen from the earlier prompt's end to the later one's: the translator gives
+ * a message to one `agy` again only on new evidence (`givenBack`). One that `agy` let go of by exiting goes to the
+ * `agy` started in its place, which was not given it.
  */
 function isGivenBackSpent(trace: Trace, uuid: string | undefined): boolean {
   const facts = promptFactsOf(trace);
@@ -209,6 +215,7 @@ function isGivenBackSpent(trace: Trace, uuid: string | undefined): boolean {
   return mine.some(
     (later) =>
       !isReadInTime(later.prompt) &&
+      facts.endings.get(later.prompt) !== "ended" &&
       mine.some(
         (earlier) =>
           earlier.launch === later.launch &&

@@ -1,7 +1,8 @@
 /*
  * The invariants the session model checks over a run's trace: the protocol ones (`_acp-session-model-checks.ts`)
  * and the data-flow ones, from Desktop to `agy` and back (`_acp-session-flow-checks.ts`,
- * `_acp-session-outcome-checks.ts`, `_acp-session-text-checks.ts`, `_acp-session-read-checks.ts`), and the model picker's
+ * `_acp-session-outcome-checks.ts`, `_acp-session-text-checks.ts`, `_acp-session-read-checks.ts`,
+ * `_acp-session-give-back-checks.ts`), and the model picker's
  * (`_acp-session-config-checks.ts`). A violation names its invariant, a subject (the
  * Desktop subtype, agent method, frame or kind of message it concerns) and what it is about (the request id, message
  * uuid or text), so a known one can be excused for the one request or message it concerns and any other still fails.
@@ -26,6 +27,7 @@ const INVARIANTS = [
   "a steered message agy refused in a turn a Stop ended is answered once as stopped and never given to agy again",
   "a message reaches agy again only after agy refused or lost it, or was stopped before reading it",
   "a message agy let go of unread is given to agy again",
+  "a message is given again only on new evidence, never to an agy that let it go unread twice",
   "messages first reach agy in the order Desktop sent them",
   "a person's message that can join the running turn is given to agy before that turn ends",
   "a message sent after a change of model, effort or mode reaches agy only once agy was given that change",

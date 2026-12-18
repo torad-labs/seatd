@@ -1,5 +1,6 @@
 import type { AcpAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { holderOf, isGivenBackHere } from "./acp-give-back.service.ts";
 import { requeueInSendOrder, withdrawReadSteer } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { markPeerRead } from "./acp-peer-marks.service.ts";
@@ -197,25 +198,6 @@ function requeueHeld(state: AcpSessionState, entries: readonly QueuedUserAction[
 }
 
 /**
- * The `agy` that held the turn's prompts: the read table's owner (`startReadsOf`). An `agy` started in place of a lost
- * one before the turn's end has been given nothing yet, so it is not the live connection that let go of them.
- */
-function holderOf(state: AcpSessionState, live: LiveSession): LiveSession["connection"] {
-  return state.steer.readsOf?.connection ?? live.connection;
-}
-
-/**
- * Whether message `entry` was given back to the `agy` that held it at an earlier turn's end with no read of that
- * `agy`'s own seen since: with no new evidence, another Stop is no more reason to give it than the first was, and it
- * would run once more each time (`givenBack`).
- */
-function isGivenBackHere(state: AcpSessionState, live: LiveSession, entry: QueuedUserAction): boolean {
-  const { steer } = state;
-  const back = steer.givenBack.get(entry.uuid);
-  return back?.connection === holderOf(state, live) && back.reads === steer.ownReads;
-}
-
-/**
  * The person's messages `agy` did not read by the turn's end: none while no read of `agy`'s can be seen at all. Each is
  * given again, or is the turn's own message whose result the turn has. One given back to this `agy` already
  * (`isGivenBackHere`) is neither given again nor shown, as no message `agy` let go of unread is: the person can send it
@@ -259,9 +241,10 @@ function settleSteersAtTurnEnd(
   // unless `agy` let go of it again before reading it, and then not to an `agy` it was given back to already.
   const isGivenBack =
     isLetGo(state, answer) &&
-    unread.some((entry) => entry.uuid === uuid && !isGivenBackHere(state, live, entry));
+    unread.some((entry) => entry.uuid === uuid && !isGivenBackHere(state, { live, answer }, entry));
   const again = unread.filter(
-    (entry) => (entry.isHeldByAgy !== true || isGivenBack) && !isGivenBackHere(state, live, entry),
+    (entry) =>
+      (entry.isHeldByAgy !== true || isGivenBack) && !isGivenBackHere(state, { live, answer }, entry),
   );
   if (steer.isFinishedByAgy) {
     // `agy` has read all it held: no copy it kept, nor one a lost `agy` kept, is still to be read.
@@ -271,6 +254,7 @@ function settleSteersAtTurnEnd(
   requeueHeld(state, again);
   for (const entry of unread) {
     if (again.includes(entry)) {
+      // Counted against the `agy` that let it go, not one started in its place before this end, given nothing yet.
       steer.givenBack.set(entry.uuid, { connection: holderOf(state, live), reads: steer.ownReads });
     } else {
       steer.givenBack.delete(entry.uuid);

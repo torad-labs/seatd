@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
 import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
 import { CLOSE_REGRESSIONS } from "./_acp-session-model-close-regressions.ts";
 import { SITUATIONS, type Situation, situationsOf } from "./_acp-session-model-coverage.ts";
@@ -182,6 +183,7 @@ test.each(
     ...OPENER_REGRESSIONS,
     ...HELD_REGRESSIONS,
     ...LOST_COPY_REGRESSIONS,
+    ...GIVE_BACK_REGRESSIONS,
   ].map((regression) => [regression.name, regression] as const),
 )(
   "%s: the sequence that showed it breaks no invariant but those a named exception excuses",

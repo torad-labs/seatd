@@ -4,6 +4,7 @@ import { answeredIdOf, frameKeyOf, framesOf, type Trace } from "./_acp-model-tra
 import { changeOrderViolations } from "./_acp-session-change-order-checks.ts";
 import { configViolations } from "./_acp-session-config-checks.ts";
 import { flowViolations } from "./_acp-session-flow-checks.ts";
+import { giveBackViolations } from "./_acp-session-give-back-checks.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { joinViolations } from "./_acp-session-join-checks.ts";
 import { readViolations } from "./_acp-session-read-checks.ts";
@@ -181,6 +182,7 @@ function violationsOf(trace: Trace, options: { readonly isEnd: boolean }): reado
     ...settleViolations(trace, options.isEnd),
     ...flowViolations(trace, options),
     ...readViolations(trace),
+    ...giveBackViolations(trace),
     ...joinViolations(trace),
     ...changeOrderViolations(trace),
     ...sendNowViolations(trace),

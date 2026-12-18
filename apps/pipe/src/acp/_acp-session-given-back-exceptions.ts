@@ -18,7 +18,8 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
       "Agy answered the prompt of a steered message cancelled on its own, with no Stop asked for, and went on to " +
       "finish a later prompt of the turn. Whether it acted on the message is not known, and main gives it once, as " +
       "the pipe does: given again, it could run twice, which the person cannot take back, while one lost they can " +
-      "send again.",
+      "send again. An own cancel is not a Stop, an exit or a failure, so no read evidence asks for it again: a read " +
+      "of the prompt after it ended is agy reading the copy it kept, its own history, at which it is shown.",
     cite: "isReadByEnd, settleSteersAtTurnEnd",
     holdsFor: isLetGoByOwnCancel,
     minimal: [
@@ -39,7 +40,8 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
     why:
       "With no read seen, a Stop, an exit or a failure gives a message again, but to the same agy only once without " +
       "a read of its own seen since: given at every further Stop, it would run once more each time, where main gives " +
-      "it no more. It is not shown either, as no message agy let go of unread is, and the person can send it again.",
+      "it no more. It is not shown either, as no message agy let go of unread is, and the person can send it again. " +
+      "An agy started in place of one that exited holding it was not given it, and is.",
     cite: "unreadAtEnd, givenBack",
     holdsFor: isGivenBackSpent,
     minimal: [

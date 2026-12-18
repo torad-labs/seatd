@@ -10,8 +10,9 @@ import { wireObject } from "./acp-json.policy.ts";
  * breaking one invariant and nothing else. The model picker's are in `_acp-session-config-broken.ts`; here too is a
  * message sent while a turn ran, with nothing holding it, that `agy` was given only after the turn's result, a
  * Send now answered `applied` whose message `agy` was given after one waiting before it, a message sent after a change
- * of effort that `agy` was given before the change, a steered message shown as taken in before `agy` read it, and one
- * `agy` was stopped holding unread that was never given to it again.
+ * of effort that `agy` was given before the change, a steered message shown as taken in before `agy` read it, one given
+ * a third time to the `agy` that let it go unread twice, and one `agy` was stopped holding unread that was never given
+ * to it again.
  */
 
 const HELD_OUT: Trace = [
@@ -105,6 +106,18 @@ const LET_GO: Trace = [
   { kind: "settled", failure: undefined },
 ];
 
+/** A steered message given back once, let go of unread again by the same `agy` at a Stop, then given it a third time. */
+const GIVEN_PAST_BOUND: Trace = [
+  ...LET_GO.slice(0, -1),
+  { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
+  ...stop("d-3"),
+  { kind: "prompt_end", prompt: 3, ending: "cancelled" },
+  { kind: "prompt", launch: 0, prompt: 4, message: "user-2" },
+  { kind: "prompt_end", prompt: 4, ending: "done" },
+  result("user-2"),
+  { kind: "settled", failure: undefined },
+];
+
 const MORE_BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
   ...CONFIG_BROKEN,
   ["a person's message that can join the running turn is given to agy before that turn ends", HELD_OUT],
@@ -118,6 +131,10 @@ const MORE_BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
     ECHOED_UNREAD,
   ],
   ["a message agy let go of unread is given to agy again", LET_GO],
+  [
+    "a message is given again only on new evidence, never to an agy that let it go unread twice",
+    GIVEN_PAST_BOUND,
+  ],
 ]);
 
 export { MORE_BROKEN };

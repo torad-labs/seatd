@@ -78,7 +78,8 @@ const READ_SEQUENCES: readonly Regression[] = [
 /**
  * Reads of the copies `agy`s lost on the conversation kept, which are the read only of a message the `agy` reading them
  * was given again, whether they come or not. A turn `agy` ends as cancelled is a success saying so (#90), and the
- * opening message of a turn `agy` was lost in is given again (#87), which named exceptions excuse.
+ * opening message of a turn `agy` was lost in is given again (#87), which named exceptions excuse. So is the copy an
+ * `agy` keeps of a prompt it ended cancelled on its own, which it reads after that end.
  */
 const LOST_COPY_SEQUENCES: readonly Regression[] = [
   {
@@ -134,6 +135,43 @@ const LOST_COPY_SEQUENCES: readonly Regression[] = [
       { kind: "exit", isPromptFirst: false },
       { kind: "read", isCut: false },
       { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
+    name:
+      "a steered message whose prompt agy ended cancelled on its own, read only after that end, is not given again: " +
+      "that read is agy reading the copy it kept, which says nothing of whether it acted",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: true, isUnread: true },
+      { kind: "withdraw", pick: 0 },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: true },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
+  },
+  {
+    name:
+      "a read agy cut short of a prompt whose turn is over is not the read of a later message whose text starts the " +
+      "same: that message is shown at its own read or the turn's end, never early (seed -1620254491, shrunk)",
+    ops: [
+      { kind: "user", priority: "later" },
+      { kind: "set_model", isOffered: false, pick: 0 },
+      { kind: "set_model", isOffered: false, pick: 0 },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "send_now", pick: 0 },
+      { kind: "set_model", isOffered: false, pick: 0 },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "user" },
+      { kind: "user", priority: "later" },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "read", isCut: true },
     ],
   },
 ];
@@ -249,26 +287,10 @@ const HELD_SEQUENCES: readonly Regression[] = [
       { kind: "finish", end: "cancelled" },
     ],
   },
-  {
-    name:
-      "a message an exited agy held unread, given after a Stop to the agy started in its place, which cancels it unread, " +
-      "is given back once more: the bound counts the gives to the agy that let it go, whenever the next one started " +
-      "(seed 1362677747, shrunk)",
-    ops: [
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "user" },
-      { kind: "slow_open", isSlow: true },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "interrupt" },
-      { kind: "finish", end: "end_turn" },
-      { kind: "finish", end: "cancelled" },
-    ],
-  },
 ];
 
 const READ_REGRESSIONS = bothWays(READ_SEQUENCES);
 const LOST_COPY_REGRESSIONS = bothWays(LOST_COPY_SEQUENCES);
 const HELD_REGRESSIONS = bothWays(HELD_SEQUENCES);
 
-export { HELD_REGRESSIONS, LOST_COPY_REGRESSIONS, READ_REGRESSIONS };
+export { bothWays, HELD_REGRESSIONS, LOST_COPY_REGRESSIONS, READ_REGRESSIONS };
