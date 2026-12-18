@@ -297,6 +297,45 @@ gh run view <run id> --log | bun run test-timings
 Refresh them when one shard takes much longer than the others; a stale hint
 unbalances the shards but leaves no test out.
 
+A job's log carries each test's own time as well, and it is attributable: the
+logs show a file's finished tests arriving in `##[group]<file>:` blocks that
+each run to their `##[endgroup]`, never nested, with no pass or fail line
+outside one, so every line belongs to its block's header. A file's header
+appears several times because its tests arrive in pieces, each piece in a block
+of its own carrying tests of its own. That was checked on the Bun pinned in
+`.tool-versions`, 1.4.5 at the time, so re-check it after a bump: no pass or
+fail line sits outside a block, and no file's summed test time exceeds
+`--max-concurrency` times its own file time.
+
+What the blocks will not give is a file's setup time by subtraction, because
+tests inside one file overlap up to `--max-concurrency` — about 120 macOS files
+in a run sum to more than their own file time, up to 3.97x — so
+`file time − Σ tests` is the non-test time only for a file whose tests do not
+run concurrently, and it holds module load, the world's start and its teardown
+as well as `beforeAll`. Be careful what you expect to find there: a browser
+journey launches Chrome on its first `newBrowserContext` and loads every page
+inside a test, so the browser's own start and its page loads are in the bodies,
+not the remainder. Which phase inside either is expensive is not in the log at
+all and is answered by instrumenting a run on a machine.
+
+Read a shard's cost over several runs, never two. A shard is its own job on its
+own VM and the VM is the largest single source of variation: the same files in
+one macOS shard ran about 1.8x slower in one run than in five others, and files
+that stayed put across a pair of runs moved 1.33x up in one shard while moving
+0.84x down in another. Over six green runs on one cut, the slowest leg's job
+time ranged 213 s to 358 s. So two runs cannot show that a change helped or
+that a set of files is volatile — pick a pair out of eight and the same set's
+mean per-file change reads as 1.96x or as 1.40x. Judge a change by the slowest
+leg across runs, and refresh the hints when a shard is reliably the long one
+rather than once.
+
+A hint is worth less for a file whose own cost swings. Over eight runs the
+`apps/web/e2e` journeys averaged 2.17x between their own fastest and slowest on
+macOS and 2.35x on ubuntu, against 1.82x and 1.41x for the `apps/pipe/src/acp`
+suites over five seconds — while both sets' totals varied alike, because small
+files average out. So an unstable file is worth making stable for the sake of
+the cut, whatever the shards do.
+
 Each platform is cut on its own, because the same files take about 1.9x as long
 on a hosted macOS runner: ubuntu in five shards, macOS in six, each chosen so
 the platform's slowest test leg lands near its own static job, which is the
