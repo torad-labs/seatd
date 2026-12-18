@@ -3,6 +3,7 @@ import { EVENT_FRAME_TYPE, type SeatEventKind } from "./event-kinds.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { MAX_FRAME_BYTES } from "./limits.ts";
 import type { WireFailure } from "./protocol-result.ts";
+import { seatEndFields } from "./seat-end.ts";
 import type { ViewportInput, ViewportPaintPhase } from "./viewport-input.ts";
 
 const frameText = new TextEncoder();
@@ -60,7 +61,7 @@ export function buildOkFrame(result: JsonValue): JsonObject {
 
 /** A refusal (`server/SocketServer.kt:445-448`). */
 export function buildErrorFrame(failure: WireFailure): JsonObject {
-  return { ok: false, error: failure.code, reason: failure.reason };
+  return { ok: false, error: failure.code, reason: failure.reason, ...seatEndFields(failure.ended) };
 }
 
 /** The reply to the token frame (`server/SocketServer.kt:460-470`). */

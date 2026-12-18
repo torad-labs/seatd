@@ -126,3 +126,38 @@ test("explains live pipe-seat screen refusals and leaves live-seat token/viewpor
     "card-rows-close-worker-5",
   );
 });
+
+test("says how the seat ended in fields beside the sentence, only those the daemon recorded", () => {
+  const context = {
+    failure: { code: "UNKNOWN_SEAT" as const, reason: "unknown seat: probe" },
+    rawTarget: "probe",
+    nowMs: NOW_MS,
+    liveNames: [],
+    isLiveSeat: false,
+    isLivePipeSeat: false,
+  };
+  const exitedWith = (facts: {
+    readonly endReason: "natural" | "killed" | "signaled";
+    readonly exit: { readonly code: number | undefined; readonly signal: string | undefined } | undefined;
+  }): ReturnType<typeof enrichUnknownSeatFailure> =>
+    enrichUnknownSeatFailure({
+      ...context,
+      exited: { seat: seatNamed("probe"), endedAt: EXITED_AT_MS, isSeatId: false, ...facts },
+    });
+  expect(exitedWith({ endReason: "natural", exit: { code: 2, signal: undefined } }).ended).toEqual({
+    exitCode: 2,
+    signal: undefined,
+    end: "natural",
+    endedAt: EXITED_AT_MS,
+  });
+  expect(
+    exitedWith({ endReason: "signaled", exit: { code: undefined, signal: "SIGTERM" } }).ended,
+  ).toMatchObject({
+    signal: "SIGTERM",
+    end: "signaled",
+  });
+  const killed = exitedWith({ endReason: "killed", exit: undefined });
+  expect(killed.reason).toContain("killed");
+  expect(killed.ended).toMatchObject({ end: "killed", endedAt: EXITED_AT_MS });
+  expect(killed.ended?.exitCode).toBeUndefined();
+});

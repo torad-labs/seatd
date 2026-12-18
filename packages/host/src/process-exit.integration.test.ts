@@ -5,7 +5,7 @@ import { createLinuxProcessFacts } from "./linux/process-facts.adapter.ts";
 import type { ProcessFacts, Read } from "./process-facts.port.ts";
 
 /*
- * A process read through this platform's ProcessFacts while it ends by itself, as a command does in the moment a stop
+ * A process read through this platform's ProcessFacts while it exits, as a command does in the moment a stop
  * reaches it, read in turn, each order in its turn, until the child's own handle reports its exit. Once one read has
  * found it ended, no read finds it live again and no list holds it, and none fails to say; once its exit is reported,
  * every read finds it ended or does not hold it. A process in its last moment has a definite answer, which a stop gives
@@ -44,11 +44,12 @@ const BATCHES: readonly number[] = Array.from(
   (_unused: unknown, at: number): number => at + 1,
 );
 /**
- * Waits, without loading the machine, until it is sent the signal the test ends it with, then ends by itself: its
- * exit begins when the test says. Its own child, a short sleep, ends by itself too, and bounds how long a signal that
- * reaches an older bash just before it waits is left untaken.
+ * Waits, without loading the machine and with no child of its own, until it is sent the signal the test ends it with,
+ * which it leaves to the kernel: the signal's own action ends it, through the exit any process takes, as the test
+ * says. No shell traps the signal, since macOS's bash can lose a signal that reaches it as it starts to wait.
  */
-const ENDS_ON_ITS_SIGNAL = "trap 'exit 0' USR1; while :; do sleep 0.1 & wait $!; done";
+const ENDS_ON_ITS_SIGNAL: readonly string[] = ["sleep", "600"];
+const ITS_SIGNAL = "SIGTERM";
 const COLUMNS = 80;
 const ROWS = 24;
 
@@ -189,7 +190,7 @@ async function contradictionReading(watched: Watched, released: Released): Promi
 /** One child, read from the signal that begins its exit to the exit's report: the first contradiction, or nothing. */
 async function oneExitRead(): Promise<string | undefined> {
   // On a terminal of its own, which makes it the leader of a session and of a group of its own.
-  const child = Bun.spawn(["bash", "-c", ENDS_ON_ITS_SIGNAL], {
+  const child = Bun.spawn([...ENDS_ON_ITS_SIGNAL], {
     terminal: { cols: COLUMNS, rows: ROWS, data: (): void => undefined },
   });
   const released: Released = { child, isExited: false };
@@ -199,7 +200,7 @@ async function oneExitRead(): Promise<string | undefined> {
   try {
     const watched = await untilLive(released);
     // Sent in the turn that reads: the exit is read from its start.
-    child.kill("SIGUSR1");
+    child.kill(ITS_SIGNAL);
     return await contradictionReading(watched, released);
   } finally {
     child.kill("SIGKILL");

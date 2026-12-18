@@ -154,6 +154,11 @@ With `--json` placed before the command, an ordinary invocation prints one envel
   `NAME_CONFLICT`, `UNREACHABLE`, `DAEMON_LOST`, `QUIESCED`, `UNSUPPORTED`, `PROTOCOL`, `REFUSED`, `WAIT_TIMEOUT`, `DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`,
   `DELIVERY_UNSETTLED`, `DOCTOR_FAILED`, `LEGACY_START_FAILED`, `LEGACY_FAILED`, and the named `resolve` and inbox
   refusals. The list is not exhaustive: read the code first and the `reason` for detail.
+- An `UNKNOWN_SEAT` refusal of a seat the daemon has forgotten after it ended says how in its `reason` sentence and in
+  optional fields beside it: `exitCode` (the program's exit code), `signal` (the signal that ended it), `end` (`natural`,
+  `signaled`, `killed`, `spawnFailed`, `daemonShutdown` or `faultTruncated`) and `endedAt` (milliseconds since the
+  epoch). Each is present only when the daemon recorded it, so a killed seat has `end` and no `exitCode`. A program
+  that does not read them sees the refusal as before.
 - A refusal can still carry `result` (for example `doctor`'s checks, the row of a failed delivery, or the detail of a
   `resolve` refusal).
 - A refusal with a known next step adds `"hint"`: `NO_TOKEN` and `UNREACHABLE` name the start order (`seatd-holder`,
@@ -739,7 +744,11 @@ strings. Human output escapes terminal control characters.
 seatd capture SEAT [--lines COUNT]
 ```
 
-Plain text of scrollback plus screen, the latest 1000 rows by default (`--lines` 1–10000), bounded to 128 KiB.
+Plain text of scrollback plus screen, the latest 1000 rows by default (`--lines` 1–10000), bounded to 128 KiB. A seat
+whose program has exited keeps what it printed for `capture` for as long as `list` still shows the seat, so a program
+that refuses at once and exits can be read afterwards; its other screen reads end with its exit. A seat that was killed
+keeps nothing, and a seat is dropped from `list` when its name is started again, when it is undeclared, or when
+64 newer seats have exited.
 JSON result: `{"text":"...","isTruncated":false}`. The flag is true when the requested output was clipped or
 the daemon knows the screen is missing terminal output. A complete replay can restore the missing bytes
 if the holder still has them. Live gap detection requires a holder and daemon supporting `output-gap-v1`.
