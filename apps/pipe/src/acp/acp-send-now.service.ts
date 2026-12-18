@@ -2,7 +2,6 @@ import type { JsonRecord } from "./acp.types.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
-import { yieldPlaceOf } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { isServedWhileAgyOpen, requestNameOf } from "./acp-request-decisions.policy.ts";
 import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
@@ -17,9 +16,13 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 /*
  * Desktop's Send now on a message it already handed to the session: `update_queued_message` with `message_uuid` and
  * `priority: "now"`, answered at once with `response.outcome`, as the phase table decides (`acp-send-now.policy.ts`).
- * Desktop's `askReadNow` takes `applied` as done; for any other outcome on an `agy` session it waits for a lifecycle
- * notice this session does not send, so `applied` is the only answer that moves a message, and it is given exactly
- * when the message goes next and the work running is stopped for it. A message sent at priority "now" is queued the
+ * Desktop's `sendSteeredNow` (19.39161.1, read from its bundle) takes `applied` from `askReadNow` as done. For any
+ * other answer it looks at whether it had this session's `command_lifecycle` for the message when it asked: with none
+ * yet, it waits for `queued` and asks again; with one, `too_late` ends the press with nothing more done, and any other
+ * answer makes Desktop withdraw the message and send it again at priority "now" itself. This session tells `queued`
+ * as a message enters its queue (`acp-command-lifecycle.policy.ts`), so `too_late` is final and carries no reason:
+ * `applied` is the only answer that moves a message, and it is given exactly when the message goes next and the work
+ * running is stopped for it. A message sent at priority "now" is queued the
  * same way (`enqueuePriorityNow`). A request for any other change is refused as one this session does not serve,
  * saying what it serves.
  *
@@ -88,17 +91,47 @@ function takenMessageOf(state: AcpSessionState): QueuedUserAction | undefined {
 }
 
 /**
- * Where the message the runner took stands: next, unless it yields to an admitted message sent now that waits
- * (`yieldPlaceOf`, as the runner decides it), which then goes first.
+ * Where the message the runner took stands: next, unless a message sent now may go first. One that owes its work a
+ * stop (`stopsFor`), written when Send now moved it, or it came at priority "now" during a turn, while this one was
+ * taken: owed at the start (`isAtStart`), this one yields or has its turn stopped as it starts. Or, unless this one
+ * was itself sent now, any waiting message sent now that its hooks did not refuse: this one yields to it if it is
+ * admitted by this one's yield (`yieldToWaitingNow`), which a press cannot know, since hooks may still decide, or a
+ * mode change hold it. So Send now here is `too_late` because the order cannot be promised from what is known at the
+ * press, not because the other is sure to go first. A false `applied` would tell the person their press took effect
+ * when it did not; a false `too_late` under-promises. The second reading covers a line sent at priority "now" while
+ * no turn runs, which carries no `stopsFor`, so counting a taken message as busy in `arrivalStopOf` to give it one is
+ * not needed. It would also cover a message Send now moved during a turn `agy` began itself, which owes its stop to no
+ * message, were the runner to take another past it and that one to wait: a route inferred in review, not shown. What
+ * stays open is `too_late` on a taken message that then runs first, untouched: the other is refused by its hooks
+ * after the press, its hooks or a mode change outlast this one's yield or turn, or this one was already past its yield.
  */
 function takenPositionOf(
   state: AcpSessionState,
   taken: QueuedUserAction,
 ): Extract<SendNowPosition, "behind-message" | "taken"> {
-  if (yieldPlaceOf(state, taken) >= 0) {
+  const isOwedStop = state.queuedActions.some(
+    (action) => action.kind === "user" && action.stopsFor?.work === taken,
+  );
+  if (
+    isOwedStop ||
+    (!isSentNow(taken) && state.queuedActions.some((action) => isMaybeYieldedTo(state, action)))
+  ) {
     return "behind-message";
   }
   return "taken";
+}
+
+function isSentNow(entry: QueuedUserAction): boolean {
+  return stringField(entry.line, "priority") === "now";
+}
+
+/** A waiting message sent now that its hooks did not refuse: admitted, or still to be decided. */
+function isMaybeYieldedTo(state: AcpSessionState, action: QueuedAction): boolean {
+  return (
+    action.kind === "user" &&
+    isSentNow(action) &&
+    state.hookState.admissions.get(action.line)?.verdict?.kind !== "block"
+  );
 }
 
 /** Where `waiting` stands for Send now (`SendNowPosition`), were it moved as far as a message sent now goes. */

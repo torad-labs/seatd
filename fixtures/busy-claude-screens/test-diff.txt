@@ -1,0 +1,14 @@
+oEqual(["paste-buffer", "send-keys"]);
+      768 +  });
+      769 +});
+  ⎿  (files that changed while this command ran, by the command or by
+     another process; a convenience view, not a review or audit of the
+     command)
+
+✽ Sublimating… (9m 58s · ↓ 68.2k tokens · thinking with xhigh effort)
+                   294949 tokens·
+───────────────────────────────────── example-repo-feature-name-abc12-worker-2 ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5·xhigh  $280.90
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← 3 agen…

@@ -46,9 +46,12 @@ function frameOf(
   return { frame: read.value.frame, profile, box: profile.inputBox, rows: size.rows, columns: size.cols };
 }
 
-/** A dialog has focus, no box is drawn, or the box is drawn and nothing covers it. */
+/**
+ * A dialog has focus, no box is drawn, or the box is drawn and nothing covers it. A program does not draw its working
+ * line while it asks a question, so with that line showing, a dialog's words near the bottom are printed text.
+ */
 function viewOf(turn: TurnFrame): EntryView {
-  if (isDialogShowing(turn.frame, turn.profile.heldPasteDialogs)) {
+  if (!isWorking(turn) && isDialogShowing(turn.frame, turn.profile.heldPasteDialogs)) {
     return "dialog";
   }
   if (showsInputBox(turn.frame, turn.box)) {

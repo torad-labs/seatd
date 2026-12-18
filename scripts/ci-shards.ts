@@ -1,104 +1,24 @@
 // What CI's test shards have to hold for a green `Check (…)` to mean the whole suite ran. Bun's `--shard=i/n` cuts the
-// discovered test files into n ranges that together hold every file once, so the suite is covered only while the jobs
-// the workflow's matrix names are the whole of 1/n … n/n. The aggregators read `needs.<job>.result` over the matrix,
-// which proves every job it names ran and passed, and nothing proves the matrix names them all: a matrix shortened to
-// 1/4, 2/4, 3/4 leaves a quarter of the files unrun with both aggregators still green. This reads the workflow and
-// refuses that.
+// discovered test files into n ranges that together hold every file once, so the suite is covered only while the legs
+// a platform runs are the whole of 1/n … n/n. The aggregators read `needs.<job>.result` over the matrix, which proves
+// every leg it names ran and passed, and nothing proves the matrix names them all: a matrix shortened to 1/4, 2/4, 3/4
+// leaves a quarter of the files unrun with both aggregators still green. This reads the workflow and refuses that.
 //
-// The count comes from the matrix itself. Neither this nor the workflow says how many shards there should be: a second
-// place to say four would be a second place to forget.
+// Each platform is held on its own, because they do not share a count: the same files take about 1.9× as long on a
+// hosted macOS runner, so macOS is cut into more shards than ubuntu. What has to hold is that every platform's own
+// shards are complete, not that the two agree.
+//
+// The counts come from the matrix itself. Neither this nor the workflow says how many shards a platform should have: a
+// second place to say the number would be a second place to forget.
 
-/** A shard job's `part`, as `i/n`. */
+import { legsOf, mappingOf, matrixOfJob, platformsOf, runsOnIsUnreadable } from "./ci-shards-matrix.ts";
+import { wiringFindings } from "./ci-shards-wiring.ts";
+
+/** A shard leg's `part`, as `i/n`. */
 const SHARD = /^(?<index>\d+)\/(?<count>\d+)$/u;
-/** Whitespace between a command's words. */
-const SPACES = /\s+/u;
-/** How far a count may exceed the parts named before the count itself, not a missing shard, is what is wrong. */
+/** How far a count may exceed the shards named before the count itself, not a missing shard, is what is wrong. */
 const SPARE_SHARDS = 4;
-/** The keys that add or drop legs of a matrix, which this reads nothing of: a matrix using them is refused. */
-const MATRIX_KEYS_NOT_READ = ["include", "exclude"] as const;
-
-/** `value` as a mapping, or an empty one: YAML the workflow's shape does not fit is reported, never read. */
-function mappingOf(value: unknown): Readonly<Record<string, unknown>> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return {};
-  }
-  return Object.fromEntries(Object.entries(value));
-}
-
-/** `value` as a sequence, or an empty one. */
-function sequenceOf(value: unknown): readonly unknown[] {
-  if (Array.isArray(value)) {
-    return value;
-  }
-  return [];
-}
-
-/** The strings in `value`, whether the workflow wrote one name or a list of them. */
-function namesOf(value: unknown): readonly string[] {
-  if (Array.isArray(value)) {
-    return value.map(String);
-  }
-  if (value === undefined) {
-    return [];
-  }
-  return [String(value)];
-}
-
-/** A job's `matrix`, as a mapping. */
-function matrixOfJob(job: unknown): Readonly<Record<string, unknown>> {
-  return mappingOf(mappingOf(mappingOf(job).strategy).matrix);
-}
-
-/** The `part` values of a job's matrix, empty when it has no such matrix. */
-function partsOfJob(job: unknown): readonly string[] {
-  return sequenceOf(matrixOfJob(job).part).map(String);
-}
-
-/** A job's steps, each as a mapping. */
-function stepsOfJob(job: unknown): readonly Readonly<Record<string, unknown>>[] {
-  return sequenceOf(mappingOf(job).steps).map(mappingOf);
-}
-
-/** Whether a step's `run`, its `if`, or any of its variables mentions `text`. */
-function stepMentions(step: Readonly<Record<string, unknown>>, text: string): boolean {
-  const inRun = String(step.run ?? "").includes(text);
-  const inCondition = String(step.if ?? "").includes(text);
-  const inEnvironment = Object.values(mappingOf(step.env)).some((value) => String(value).includes(text));
-  return inRun || inCondition || inEnvironment;
-}
-
-/** Whether a job mentions `text` anywhere a step of it could read: its own `if` and variables, or any step. */
-function jobMentions(job: unknown, text: string): boolean {
-  const fields = mappingOf(job);
-  const inCondition = String(fields.if ?? "").includes(text);
-  const inEnvironment = Object.values(mappingOf(fields.env)).some((value) => String(value).includes(text));
-  return inCondition || inEnvironment || stepsOfJob(job).some((step) => stepMentions(step, text));
-}
-
-/**
- * The arguments of a `bun test` command that are neither flags nor the words of the command, which narrow the run to
- * the paths they name. A shard of a narrowed suite holds a share of those paths, not of the suite.
- */
-function pathArgumentsOf(run: string): readonly string[] {
-  const line = run.split("\n").find((text) => text.includes("bun test"));
-  if (line === undefined) {
-    return [];
-  }
-  const words = line
-    .slice(line.indexOf("bun test") + "bun test".length)
-    .split(SPACES)
-    .filter(Boolean);
-  const paths: string[] = [];
-  for (const word of words) {
-    const continues = word === "\\" || word.startsWith("-") || word.startsWith("|") || word.startsWith("$(");
-    if (!(continues || word.includes("="))) {
-      paths.push(word);
-    }
-  }
-  return paths;
-}
-
-/** Every shard `i/n` the parts name. A part of any other shape, `static` among them, is none of this rule's business. */
+/** Every shard `i/n` among `parts`. A part of any other shape, `static` among them, is none of this rule's business. */
 function shardsOf(parts: readonly string[]): readonly {
   readonly part: string;
   readonly index: number;
@@ -114,17 +34,17 @@ function shardsOf(parts: readonly string[]): readonly {
   return shards;
 }
 
-/** What is wrong with the shards `parts` names, under the job's name, as lines to print. */
-function shardFindings(job: string, parts: readonly string[]): string[] {
+/** What is wrong with the shards one platform runs, named by `where`, as lines to print. */
+function shardFindings(where: string, parts: readonly string[]): string[] {
   const shards = shardsOf(parts);
   if (shards.length === 0) {
-    return [`\`${job}\` names no test shard: every test file would go unrun`];
+    return [`${where} runs no test shard: every test file would go unrun there`];
   }
   const counts = [...new Set(shards.map((shard) => shard.count))];
   const named = shards.map((shard) => shard.part).join(", ");
   if (counts.length > 1) {
     return [
-      `\`${job}\` cuts the suite into ${counts.join(" and ")} at once (${named}): a run's shards share one ` +
+      `${where} cuts the suite into ${counts.join(" and ")} at once (${named}): one platform's shards share a ` +
         "denominator, or the files of the odd one out are run twice or not at all",
     ];
   }
@@ -133,14 +53,14 @@ function shardFindings(job: string, parts: readonly string[]): string[] {
   const outside = shards.filter((shard) => shard.index < 1 || shard.index > count);
   if (outside.length > 0) {
     findings.push(
-      `\`${job}\` names ${outside.map((shard) => shard.part).join(", ")}, which is no shard of ${count}: ` +
+      `${where} names ${outside.map((shard) => shard.part).join(", ")}, which is no shard of ${count}: ` +
         `Bun takes only 1/${count} to ${count}/${count}`,
     );
   }
-  if (count > parts.length + SPARE_SHARDS) {
+  if (count > shards.length + SPARE_SHARDS) {
     findings.push(
-      `\`${job}\` cuts the suite into ${count} but names ${shards.length} shard(s): far more of the suite would go ` +
-        "unrun than is named here, so the count itself looks wrong",
+      `${where} cuts the suite into ${count} but runs ${shards.length} shard(s): far more of the suite would go ` +
+        "unrun than is run, so the count itself looks wrong",
     );
     return findings;
   }
@@ -152,52 +72,23 @@ function shardFindings(job: string, parts: readonly string[]): string[] {
   if (missing.length > 0) {
     const them = missing.map((index) => `${index}/${count}`).join(", ");
     findings.push(
-      `\`${job}\` cuts the suite into ${count} and runs ${inside.length} of them: ${them} not run, so those files ` +
+      `${where} cuts the suite into ${count} and runs ${inside.length} of them: ${them} not run, so those files ` +
         "pass nowhere while the aggregators stay green",
     );
   }
   const twice = indexes.filter((index, at) => indexes.indexOf(index) !== at);
   if (twice.length > 0) {
-    findings.push(`\`${job}\` names ${twice.map((index) => `${index}/${count}`).join(", ")} more than once`);
+    findings.push(`${where} names ${twice.map((index) => `${index}/${count}`).join(", ")} more than once`);
   }
   return findings;
 }
 
-/** What is wrong with how a part reaches Bun, and with the jobs that read the matrix's result. */
-function wiringFindings(jobs: Readonly<Record<string, unknown>>, job: string): string[] {
-  const findings: string[] = [];
-  const shardSteps = stepsOfJob(jobs[job]).filter((step) => String(step.run ?? "").includes("--shard="));
-  const passesPart = shardSteps.length > 0 && jobMentions(jobs[job], "matrix.part");
-  if (!passesPart) {
-    findings.push(
-      `no step of \`${job}\` passes its \`matrix.part\` to \`bun test --shard\`: the parts held here would not be ` +
-        "the shards Bun cuts",
-    );
+/** How to name the platform a group of legs belongs to, in a finding. */
+function whereOf(job: string, platform: string): string {
+  if (platform === "") {
+    return `\`${job}\``;
   }
-  for (const step of shardSteps) {
-    const paths = pathArgumentsOf(String(step.run ?? ""));
-    if (paths.length > 0) {
-      findings.push(
-        `a sharded \`bun test\` of \`${job}\` names ${paths.join(", ")}: a shard of those paths is not a shard of ` +
-          "the suite, so the files outside them run nowhere",
-      );
-    }
-  }
-  const readers = Object.entries(jobs).filter(
-    ([name, other]) => name !== job && namesOf(mappingOf(other).needs).includes(job),
-  );
-  if (readers.length === 0) {
-    findings.push(`no job needs \`${job}\`, so nothing reads whether its jobs passed`);
-    return findings;
-  }
-  for (const [name, reader] of readers) {
-    const readsResult =
-      jobMentions(reader, `needs.${job}.result`) || jobMentions(reader, `needs.${job}.outputs`);
-    if (!readsResult) {
-      findings.push(`\`${name}\` needs \`${job}\` but no step of it reads \`needs.${job}.result\``);
-    }
-  }
-  return findings;
+  return `\`${job}\` on ${platform}`;
 }
 
 /** Why `error` stopped the read, in a line. */
@@ -217,7 +108,9 @@ export function ciShardFindings(yaml: string): string[] {
     return [`the workflow is not readable as YAML: ${describeError(error)}`];
   }
   const jobs = mappingOf(mappingOf(parsed).jobs);
-  const sharded = Object.keys(jobs).filter((name) => partsOfJob(jobs[name]).length > 0);
+  const sharded = Object.keys(jobs).filter((name) =>
+    legsOf(matrixOfJob(jobs[name])).some((leg) => leg.part !== undefined),
+  );
   if (sharded.length === 0) {
     return ["no job has a `part` matrix, so there is nothing to hold: has the workflow been rewritten?"];
   }
@@ -225,12 +118,22 @@ export function ciShardFindings(yaml: string): string[] {
     return [`${sharded.length} jobs have a \`part\` matrix (${sharded.join(", ")}): this reads one`];
   }
   const [job = ""] = sharded;
-  const unread = MATRIX_KEYS_NOT_READ.filter((key) => matrixOfJob(jobs[job])[key] !== undefined);
-  if (unread.length > 0) {
+  const findings: string[] = [];
+  // Stringified rather than cast: `runs-on` is a label, a list of them, or a mapping of `group` and `labels`, and a
+  // mapping cast to a string says only `[object Object]`, which would hide the `matrix.<key>` its labels read.
+  const runsOn = JSON.stringify(mappingOf(jobs[job])["runs-on"] ?? "");
+  const legs = legsOf(matrixOfJob(jobs[job]));
+  if (runsOnIsUnreadable(runsOn, legs)) {
+    // Rather than fall back to the keys the legs share, which cannot tell one platform's shards from another's when a
+    // leg carries no `os`: an unreadable `runs-on` is said out loud, so a spelling this does not know fails the check
+    // instead of passing an incomplete matrix.
     return [
-      `\`${job}\`'s matrix has ${unread.join(" and ")}, which add or drop legs: this reads the \`part\` list alone, ` +
-        "so it cannot say the shards still cover the suite",
+      `the \`runs-on\` of \`${job}\` reads the matrix in a way this cannot follow (${runsOn}), so which platform ` +
+        "each leg lands on is unknown and its shards cannot be held to 1/n … n/n",
     ];
   }
-  return [...shardFindings(job, partsOfJob(jobs[job])), ...wiringFindings(jobs, job)];
+  for (const [platform, parts] of platformsOf(legs, runsOn)) {
+    findings.push(...shardFindings(whereOf(job, platform), parts));
+  }
+  return [...findings, ...wiringFindings(jobs, job)];
 }

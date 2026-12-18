@@ -1,0 +1,12 @@
+onst CONFIRM_FOOTER = /Enter to confirm|Esc to cancel/u;
+     222:function readQuestionState(frame: string): QuestionScreenState  {
+     264:function textArrived(frame: string, before: readonly string[]): string
+     | null {
+
+✽ Sublimating… (7m 26s · ↓ 49.0k tokens · thinking with xhigh effort)
+                   268456 tokens·
+───────────────────────────────────── example-repo-feature-name-abc12-worker-2 ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5·xhigh  $279.57
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← 3 agen…

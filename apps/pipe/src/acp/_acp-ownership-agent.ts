@@ -35,9 +35,14 @@ const SERVE = "echo ready; exec sleep 600";
 /**
  * A command that takes the stop signal, notes each one it takes in `counted` and runs on until it is killed: what
  * it was sent is its own count, and only the system can say that it has ended.
+ *
+ * The hold is a short foreground sleep, as every other counting fixture here uses: macOS `/bin/sh` is bash 3.2, which
+ * can lose or defer a signal that reaches it as it begins to wait, so a shell parked in `wait` may note a TERM a whole
+ * sleep late or never note it at all. Nothing in this file needs a shell that waits, so it does not have one. These
+ * tests carry no platform guard and do run under bash 3.2.
  */
 function countingCommand(counted: string): string {
-  return `trap 'printf x >> "${counted}"' TERM; echo ready; while :; do sleep 600 & wait $!; done`;
+  return `trap 'printf x >> "${counted}"' TERM; echo ready; while :; do sleep 0.05; done`;
 }
 
 /** How a translator is started: what its launcher tells it of itself and of the sessions before it. */

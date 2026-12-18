@@ -3,7 +3,26 @@ import type { StatusActivity, StatusActivityObservation, StatusActivityState } f
 
 const DEFAULT_OUTPUT_WINDOW_MS = 2000;
 
+/** How many of the frame's last content rows a program draws a question in (the dialog gate's reach). */
+const QUESTION_ROWS = 8;
+
 type Assessment = Pick<StatusActivity, "state" | "source"> & { readonly reason: string };
+
+/** The frame's last content rows, without the empty ones a tall grid leaves under its content. */
+function questionRows(frame: string): string {
+  const rows = frame.split("\n");
+  while (rows.length > 0 && rows.at(-1)?.trim() === "") {
+    rows.pop();
+  }
+  return rows.slice(-QUESTION_ROWS).join("\n");
+}
+
+function matchesAny(patterns: readonly RegExp[], text: string): boolean {
+  return patterns.some((pattern) => {
+    pattern.lastIndex = 0;
+    return pattern.test(text);
+  });
+}
 
 function patternState(
   observation: StatusActivityObservation,
@@ -12,15 +31,17 @@ function patternState(
   if (patterns === undefined || frame === undefined) {
     return undefined;
   }
-  // A prompt requiring a response takes priority over any older work visible above it.
-  if (patterns.waiting.some((pattern) => pattern.test(frame))) {
-    return "waiting";
-  }
-  if (patterns.working.some((pattern) => pattern.test(frame))) {
+  // A program hides its busy line and its empty prompt while it asks a question, so either one showing means no
+  // question is open. The words of a question are looked for only where the program draws one, at the bottom of the
+  // screen: elsewhere they are text the program printed (code, a diff, a quoted message), not a question.
+  if (matchesAny(patterns.working, frame)) {
     return "working";
   }
-  if (patterns.idle.some((pattern) => pattern.test(frame))) {
+  if (matchesAny(patterns.idle, frame)) {
     return "idle";
+  }
+  if (matchesAny(patterns.waiting, questionRows(frame))) {
+    return "waiting";
   }
   return undefined;
 }

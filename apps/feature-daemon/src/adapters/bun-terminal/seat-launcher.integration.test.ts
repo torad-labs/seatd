@@ -1,5 +1,13 @@
 import { describe, expect, test } from "@seatd/host/_seated-tests";
-import { collect, envWith, scopeNamed, scriptSpec, specOf, start } from "./_seat-launcher-fixtures.ts";
+import {
+  collect,
+  envWith,
+  LOOP_FOREVER,
+  scopeNamed,
+  scriptSpec,
+  specOf,
+  start,
+} from "./_seat-launcher-fixtures.ts";
 import { createBunTerminalAdapter } from "./seat-launcher.adapter.ts";
 
 /** Ctrl-C: the byte a terminal's line discipline turns into SIGINT. */
@@ -78,7 +86,15 @@ describe("bun terminal launcher: input", () => {
   });
 
   test("a control character is read as one by the terminal", async () => {
-    using seatProcess = await start(scriptSpec("trap 'echo got-int; exit 3' INT; echo ready; read line"));
+    // The terminal turns ^C into SIGINT as the byte arrives, whatever the program is doing. The shell waits in short
+    // sleeps rather than in `read`: bash 3.2, macOS `/bin/sh`, can leave a signal that lands just before a blocking
+    // builtin pending for as long as that builtin blocks, and `read` has no end. `read -t` is not portable here: `sh`
+    // may be dash, which has no `read -t`. The SIGINT goes to the terminal's whole foreground group, so the `sleep`
+    // child takes it too; a shell with an INT trap whose foreground child a SIGINT ended runs the trap and exits 3.
+    // That is measured under dash and inferred for bash 3.2.
+    using seatProcess = await start(
+      scriptSpec(`trap 'echo got-int; exit 3' INT; echo ready; ${LOOP_FOREVER}`),
+    );
     const output = collect(seatProcess);
 
     await output.waitFor("ready");

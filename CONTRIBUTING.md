@@ -175,8 +175,11 @@ ln -sf ../../scripts/pre-commit.sh .git/hooks/pre-commit
 ```
 
 The hook runs Biome and ast-grep on the staged files alone, so a commit stays
-fast. It needs `bun` on `PATH` and refuses the commit with the reason when it
-cannot check.
+fast. It installs nothing: when either tool is missing from
+`node_modules/.bin`, it says the staged files went unchecked and lets the
+commit through, since `bun run check` is the merge bar and CI runs its checks
+on every pull request. When both are there it runs them through `bun`, so it
+then needs `bun` on `PATH`.
 
 ## Running the checks
 
@@ -262,16 +265,22 @@ bun --bun x --no-install tsc --noEmit -p packages/tsconfig.json
 
 ### Tests
 
-After installing dependencies and building the native library, run the
-whole suite without repeating the static checks:
+After installing dependencies, run the whole suite without repeating the static
+checks; it builds the native library itself, before the workers start, so that
+a stale library does not have each of them start cargo on the same folder:
 
 ```sh
 bun run test
 ```
 
-The local check and test commands run four Bun workers. Each worker shares
-its module registry across files, as the serial runner does. CI uses two
-workers per shard. `scripts/test-timings.json` helps Bun start long files
+The local check and test commands run as many Bun workers as the machine holds:
+its CPUs less four, between four and eight (`scripts/host-sizing.ts`). The
+static checks run as many at a time on the same basis. Only the CPUs are read,
+and Bun reports a CPU quota as the CPU count, so a run inside a seatd group or
+a systemd scope is sized to its cap without being told. `SEATD_TEST_WORKERS=n`
+pins the worker count where a run has to be reproduced. Each worker shares its
+module registry across files, as the serial runner does. CI uses two workers
+per shard. `scripts/test-timings.json` helps Bun start long files
 early and balance the shards. Its values are scheduling hints in milliseconds,
 not a list of tests to run. New files participate through normal discovery.
 
@@ -288,13 +297,72 @@ gh run view <run id> --log | bun run test-timings
 Refresh them when one shard takes much longer than the others; a stale hint
 unbalances the shards but leaves no test out.
 
-What does leave tests out is a matrix that no longer names every shard. Bun's
-`--shard=i/n` cuts the discovered files into n ranges that hold each file once,
-so dropping `4/4` from the workflow's matrix would leave a quarter of the suite
-unrun with both required checks still green. `scripts/ci-shards.ts` reads the
-workflow and refuses that, taking n from the matrix itself rather than from a
-number kept beside it. It runs in `bun run check` and in CI's static part, which
-always runs, as well as in its own tests.
+A job's log carries each test's own time as well, and it is attributable: the
+logs show a file's finished tests arriving in `##[group]<file>:` blocks that
+each run to their `##[endgroup]`, never nested, with no pass or fail line
+outside one, so every line belongs to its block's header. A file's header
+appears several times because its tests arrive in pieces, each piece in a block
+of its own carrying tests of its own. That was checked on the Bun pinned in
+`.tool-versions`, 1.4.5 at the time, so re-check it after a bump: no pass or
+fail line sits outside a block, and no file's summed test time exceeds
+`--max-concurrency` times its own file time.
+
+What the blocks will not give is a file's setup time by subtraction, because
+tests inside one file overlap up to `--max-concurrency` — about 120 macOS files
+in a run sum to more than their own file time, up to 3.97x — so
+`file time − Σ tests` is the non-test time only for a file whose tests do not
+run concurrently, and it holds module load, the world's start and its teardown
+as well as `beforeAll`. Be careful what you expect to find there: a browser
+journey launches Chrome on its first `newBrowserContext` and loads every page
+inside a test, so the browser's own start and its page loads are in the bodies,
+not the remainder. Which phase inside either is expensive is not in the log at
+all and is answered by instrumenting a run on a machine.
+
+Read a shard's cost over several runs, never two. A shard is its own job on its
+own VM and the VM is the largest single source of variation: the same files in
+one macOS shard ran about 1.8x slower in one run than in five others, and files
+that stayed put across a pair of runs moved 1.33x up in one shard while moving
+0.84x down in another. Over six green runs on one cut, the slowest leg's job
+time ranged 213 s to 358 s. So two runs cannot show that a change helped or
+that a set of files is volatile — pick a pair out of eight and the same set's
+mean per-file change reads as 1.96x or as 1.40x. Judge a change by the slowest
+leg across runs, and refresh the hints when a shard is reliably the long one
+rather than once.
+
+A hint is worth less for a file whose own cost swings. Over eight runs the
+`apps/web/e2e` journeys averaged 2.17x between their own fastest and slowest on
+macOS and 2.35x on ubuntu, against 1.82x and 1.41x for the `apps/pipe/src/acp`
+suites over five seconds — while both sets' totals varied alike, because small
+files average out. So an unstable file is worth making stable for the sake of
+the cut, whatever the shards do.
+
+Each platform is cut on its own, because the same files take about 1.9x as long
+on a hosted macOS runner: ubuntu in five shards, macOS in six, each chosen so
+the platform's slowest test leg lands near its own static job, which is the
+floor no sharding beats. Cutting finer is not always faster: a file's time
+depends on what runs beside it, and macOS cut in eight gathered the heavy
+process-spawning files into one shard, which ran longer than four shards did.
+
+What leaves tests out is a matrix that no longer runs every shard of a platform.
+Bun's `--shard=i/n` cuts the discovered files into n ranges that hold each file
+once, so dropping `6/6` from macOS would leave a sixth of the suite unrun with
+both required checks still green. `scripts/ci-shards.ts` reads the workflow and
+refuses that, taking each platform's n from the matrix itself rather than from a
+number kept beside it, and expanding `include` and `exclude` as GitHub does --
+an entry is matched against the product's own values and merged into every leg
+it belongs on, so an entry that silently overwrites another's `part` is read as
+the one job GitHub would run rather than as two. It also refuses the ways a
+complete matrix still leaves files unrun: a `--shard=` given a shard outright, a
+shard named in a step's `if`, `continue-on-error`, and a `--shard=` whose
+argument is not the leg's own part, each of which would keep the required checks
+green over files that never ran. It runs in `bun run check` and in CI's static
+part, which always runs, as well as in its own tests.
+
+What it reads is the workflow, so what it proves is that the workflow names
+every shard and wires each leg's part to Bun. It cannot prove that a leg ran:
+a step skipped by a condition it does not recognise, or a script that exits
+before `bun test`, leaves its leg green either way. Proving that needs each leg
+to leave a marker for the aggregator to count, which is not built.
 
 For a serial comparison, use `bun test --timeout=30000` instead.
 
