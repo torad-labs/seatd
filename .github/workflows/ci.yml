@@ -92,8 +92,10 @@ jobs:
               'scripts/build-native.ts',
               'scripts/build-native-target.ts') }}
 
+      # Installed whatever the cache did: tests of their own build the crate (the browser journeys among them), and
+      # with no toolchain they each set rustup downloading, which on the first run of this change raced itself into
+      # "component download failed" on both platforms. Eight to eleven seconds, against the build's thirty to fifty.
       - name: Install Rust
-        if: ${{ steps.native-cache.outputs.cache-hit != 'true' }}
         working-directory: packages/screen-engine/native
         # Without a toolchain argument, rustup uses the crate's rust-toolchain.toml (1.94.1, minimal).
         run: rustup toolchain install --no-self-update
