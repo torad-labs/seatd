@@ -288,6 +288,14 @@ gh run view <run id> --log | bun run test-timings
 Refresh them when one shard takes much longer than the others; a stale hint
 unbalances the shards but leaves no test out.
 
+What does leave tests out is a matrix that no longer names every shard. Bun's
+`--shard=i/n` cuts the discovered files into n ranges that hold each file once,
+so dropping `4/4` from the workflow's matrix would leave a quarter of the suite
+unrun with both required checks still green. `scripts/ci-shards.ts` reads the
+workflow and refuses that, taking n from the matrix itself rather than from a
+number kept beside it. It runs in `bun run check` and in CI's static part, which
+always runs, as well as in its own tests.
+
 For a serial comparison, use `bun test --timeout=30000` instead.
 
 Run the test files that cover your change by naming them:
