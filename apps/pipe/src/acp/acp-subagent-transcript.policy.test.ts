@@ -3,6 +3,7 @@ import { wireObject } from "./acp-json.policy.ts";
 import { isTranscriptForPrompt } from "./acp-subagent-prompt-match.policy.ts";
 import {
   conversationIdFromUpdate,
+  normalizeTranscriptArgs,
   subagentConversationIdFromText,
   subagentStepFramesOf,
   subagentStepsFromChunk,
@@ -131,4 +132,23 @@ test("extracts subagentConversationId from agy timestamped GENERIC DONE spawn st
   expect(parseWakeupStepsFromChunk(line)).toMatchObject([
     { kind: "tool_result", status: "DONE", subagentConversationId: id },
   ]);
+});
+
+test("a tool argument `agy` wrote as JSON text is read as the value it holds, `null` and nulls inside included", () => {
+  const args = normalizeTranscriptArgs({
+    nothing: "null",
+    list: '[1, null, "a"]',
+    count: "7",
+    flag: "true",
+    words: "plain text",
+    kept: 'not "closed',
+  });
+  expect(args).toEqual({
+    nothing: null,
+    list: [1, null, "a"],
+    count: 7,
+    flag: true,
+    words: "plain text",
+    kept: 'not "closed',
+  });
 });

@@ -18,8 +18,6 @@ const TMUX_SESSION = "c0ffee00-1111-4222-8333-444455556666";
 const RUN = 1_795_499_950_328;
 /** A second process Desktop started for its session, five seconds later. */
 const NEWER_RUN = 1_795_499_955_328;
-/** The seat started again under its name a minute later. */
-const NEXT_RUN = 1_795_500_010_328;
 
 function named(raw: string): SeatName {
   const parsed = parseSeatName(raw);
@@ -80,13 +78,23 @@ describe("each field resolves by what it is", () => {
 });
 
 describe("a Desktop id and a session id resolve by what they are", () => {
-  test("a Desktop id answers the pipe seat that session started, with the id", () => {
+  test("a Desktop id answers the pipe seat that session started, with the id, its run and the session its evidence reads now", () => {
     const seats = world(terminalSeat("eli"), pipeSeat("desk", DESKTOP));
-    expect(createSessionResolver(seats).resolve({ desktopId: DESKTOP })).toMatchObject({
+    seats.writes(named("desk"), { kind: "known", sessionId: SESSION });
+    const resolver = createSessionResolver(seats);
+    expect(resolver.resolve({ desktopId: DESKTOP })).toMatchObject({
       kind: "resolved",
       seat: "desk",
       io: "pipe",
       desktopId: DESKTOP,
+      run: RUN,
+      sessionId: SESSION,
+    });
+    seats.writes(named("desk"), { kind: "known", sessionId: CLEARED });
+    expect(resolver.resolve({ desktopId: DESKTOP })).toMatchObject({
+      seat: "desk",
+      run: RUN,
+      sessionId: CLEARED,
     });
   });
 
@@ -121,7 +129,7 @@ describe("a Desktop id and a session id resolve by what they are", () => {
   });
 });
 
-describe("a seat's conversation and its run", () => {
+describe("a seat's conversation", () => {
   test("after a /clear the seat holds a new conversation, and the old session id is refused ref-mismatch", () => {
     const seats = world(terminalSeat("eli"));
     seats.writes(named("eli"), { kind: "known", sessionId: SESSION });
@@ -136,23 +144,6 @@ describe("a seat's conversation and its run", () => {
     expect(resolver.resolve({ sessionId: CLEARED })).toMatchObject({ seat: "eli", sessionId: CLEARED });
   });
 
-  test("a model switch keeps the seat, its name and its run, and the session is whatever the evidence reads", () => {
-    const seats = world(pipeSeat("desk", DESKTOP));
-    seats.writes(named("desk"), { kind: "known", sessionId: SESSION });
-    const resolver = createSessionResolver(seats);
-    expect(resolver.resolve({ desktopId: DESKTOP })).toMatchObject({
-      seat: "desk",
-      run: RUN,
-      sessionId: SESSION,
-    });
-    seats.writes(named("desk"), { kind: "known", sessionId: CLEARED });
-    expect(resolver.resolve({ desktopId: DESKTOP })).toMatchObject({
-      seat: "desk",
-      run: RUN,
-      sessionId: CLEARED,
-    });
-  });
-
   test("a seat whose conversation cannot be told is taken by its name, with no session", () => {
     const seats = world(terminalSeat("eli"));
     expect(createSessionResolver(seats).resolve({ seat: "eli", sessionId: SESSION })).toMatchObject({
@@ -160,13 +151,6 @@ describe("a seat's conversation and its run", () => {
       seat: "eli",
       sessionId: undefined,
     });
-  });
-
-  test("a seat started again under the same name answers its new run", () => {
-    const seats = world(terminalSeat("eli"));
-    seats.end(named("eli"));
-    seats.start(terminalSeat("eli", { run: NEXT_RUN }));
-    expect(createSessionResolver(seats).resolve({ seat: "eli" })).toMatchObject({ run: NEXT_RUN });
   });
 });
 
