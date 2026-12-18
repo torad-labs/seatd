@@ -88,7 +88,7 @@ export function readSignalLeaderResult(result: JsonValue): ParseResult<SignalLea
 
 /**
  * Sends one signal to a seat's leader process, as `kill -SIGNAL <pid>` would. Immediately before signalling, seatd
- * checks that the process is still the one it started for the seat, by its start time as well as its number, so a
+ * checks that the process is still the one it recorded as the seat's leader, by its start time as well as its number, so a
  * process that took the number after the leader ended is not signalled; a gap of microseconds remains between that
  * check and the signal. Only the leader: its children are not signalled. The host, a role and a seat may call it; an attach
  * principal may not.

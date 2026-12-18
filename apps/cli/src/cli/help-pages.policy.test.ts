@@ -188,7 +188,7 @@ describe("signal's page", () => {
     const text = pageText("signal");
     expect(text).toContain("signal <seat> <signal>");
     expect(text).toContain("leader process only");
-    expect(text).toContain("is still the one it started for the seat");
+    expect(text).toContain("is still the one it recorded as the seat's leader");
     expect(text).toContain("TERM, INT, HUP, USR1, USR2 and KILL");
     expect(text).toContain("Exit 4, NOT_SENT");
   });
