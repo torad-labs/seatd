@@ -246,7 +246,8 @@ function observeInputRead(
   let joined: readonly string[] = [];
   let isByOrder = false;
   if (named === undefined) {
-    const unnamed = { cut: options?.cut, body: options?.body, oldest: unreadPrompts[0] };
+    const { cut, body } = options ?? {};
+    const unnamed = { cut, body, oldest: unreadPrompts[0], own: steer.ownBodies };
     const counted = withUnnamedRead(steer.reads, steer.lostCopies, unnamed);
     steer.reads = counted.reads;
     steer.lostCopies = [...counted.lost];

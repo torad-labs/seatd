@@ -161,11 +161,15 @@ function cutBodyOfRead(step: {
 /**
  * A read `agy` cut short (`cut`, the start of the text it holds): the read of the first copy, in the order `agy` was
  * given them and reads them, whose text starts so, and of none when none does. A copy of a message whose turn is over
- * counts too: `agy` still reads it, and a later message whose text starts the same is not read by it.
+ * counts too: `agy` still reads it, and a later message whose text starts the same is not read by it. The table holds
+ * only what `agy` has yet to read, so the texts of every prompt given to this `agy` (`own`, in the order given) say
+ * which it is: the first that starts so, when it is no longer in the table, was read already, and so is this.
  */
-function withCutRead(reads: PromptReads, cut: string | undefined): PromptRead {
-  const candidate = reads.sent.find((sent) => cut !== undefined && cut !== "" && sent.body.startsWith(cut));
-  if (candidate === undefined) {
+function withCutRead(reads: PromptReads, cut: string | undefined, own: readonly string[] = []): PromptRead {
+  const isFit = (body: string): boolean => cut !== undefined && cut !== "" && body.startsWith(cut);
+  const candidate = reads.sent.find((sent) => isFit(sent.body));
+  const first = own.find(isFit);
+  if (candidate === undefined || (first !== undefined && first !== candidate.body)) {
     return { reads, read: undefined, joined: [] };
   }
   return {
@@ -182,6 +186,8 @@ interface UnnamedRead {
   /** The whole text of a read `agy` did not cut short (`bodyOfRead`). */
   readonly body: string | undefined;
   readonly oldest: string | undefined;
+  /** The texts of the prompts given to this `agy`, in the order given (`ownBodies`). */
+  readonly own?: readonly string[] | undefined;
 }
 
 /** Whether `copy`, the text of a prompt a lost `agy` held unread, is what `read` holds. */
@@ -211,7 +217,7 @@ function withUnnamedRead(
 ): PromptRead & { readonly lost: readonly SentPrompt[]; readonly isByOrder: boolean } {
   const copy = lost.find((kept) => isReadOf(kept.body, read));
   if (copy !== undefined) {
-    const cut = withCutRead(reads, read.cut);
+    const cut = withCutRead(reads, read.cut, read.own);
     const carried = [copy.uuid, ...copy.joined];
     if (cut.read !== undefined) {
       carried.push(cut.read, ...cut.joined);
@@ -226,7 +232,7 @@ function withUnnamedRead(
       isByOrder: false,
     };
   }
-  const cut = withCutRead(reads, read.cut);
+  const cut = withCutRead(reads, read.cut, read.own);
   if (cut.read !== undefined) {
     return { ...cut, lost, isByOrder: false };
   }

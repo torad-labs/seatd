@@ -146,6 +146,18 @@ test("a read agy cut short is the read of the first copy given whose text starts
   expect(withCutRead(reads, "").read).toBeUndefined();
 });
 
+test("a cut read an earlier prompt of this agy's also fits credits nothing: the later message waits for its own read", () => {
+  const reads = sent(createPromptReads(), "later", "message 10");
+  const own = ["message 1", "message 10"];
+
+  const ambiguous = withCutRead(reads, "message 1", own);
+
+  expect(ambiguous.read).toBeUndefined();
+  expect(isAwaitingRead(ambiguous.reads, "later")).toBe(true);
+  expect(withCutRead(ambiguous.reads, "message 10", own).read).toBe("later");
+  expect(withRead(ambiguous.reads, stepOf("message 10")).read).toBe("later");
+});
+
 test("a prompt given again in place of one turned away replaces that one only: a copy kept from before stays", () => {
   const kept = withPromptCopy(createPromptReads(), "a", [text("first words")]);
   const refused = withPromptCopy(kept, "a", [text(REPORT)]);
