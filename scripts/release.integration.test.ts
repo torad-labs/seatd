@@ -12,9 +12,9 @@ import { runToEnd, setUp, withTree } from "./_temp-tree.ts";
 
 /**
  * This file's own limit for a case, not the suite's 30 s: a case runs real processes (the heaviest, four lanes, about 250
- * starts of git, tar and the scripts' own steps), 8 to 11 s on a hosted macOS runner and 30 s at its worst with four cases
- * running together, so 120 s is four times the worst seen. Nothing here waits on a clock; the limit only tells a hang
- * from honest work.
+ * starts of git, tar and the scripts' own steps), 8 to 11 s on a hosted macOS runner. One was cut off there at the suite's
+ * 30 s with four cases running together, so how long it needed is not known; 120 s is four times that limit. Nothing here
+ * waits on a clock; the limit only tells a hang from honest work.
  */
 const RELEASE_CASE_TIMEOUT_MS = 120_000;
 
