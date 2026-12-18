@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { runSystemctlVerb } from "./pipe-systemd-scope.adapter.ts";
 
 /*
@@ -53,5 +53,20 @@ test("reports timeout when systemctl hangs past the bound", async () => {
     expect(errors.some((line) => line.includes("timed out"))).toBe(true);
   } finally {
     await Bun.file(scriptPath).delete();
+  }
+});
+
+test("a systemctl that answered leaves no timeout waiting behind it", async () => {
+  jest.useFakeTimers();
+  try {
+    const ok = await runSystemctlVerb(Bun.which("true") ?? "/usr/bin/true", "stop", {
+      scope: "seat-quick.scope",
+      env: {},
+      onError: (): void => undefined,
+    });
+    expect(ok).toBe(true);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
   }
 });
