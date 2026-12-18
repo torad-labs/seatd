@@ -52,3 +52,19 @@ test("a spinner whose every draw is taken clears its line when stopped", async (
   await spinner.stop();
   expect(drawn.at(-1)).toBe("\r\u001b[2K");
 });
+
+test("a draw refused because the stream's socket is closed stops the spinner without failing the command", async () => {
+  const drawn: string[] = [];
+  const output: Output = {
+    out: (): void => undefined,
+    err: (): void => undefined,
+    drawErr: (text: string): Promise<void> => {
+      drawn.push(text);
+      return Promise.reject(Object.assign(new Error("Socket is closed"), { code: "ERR_SOCKET_CLOSED" }));
+    },
+  };
+  const spinner = startSpinner({ output, look: LIVE_LOOK, isJson: false, text: "waiting", now: () => 0 });
+
+  await expect(spinner.stop()).resolves.toBeUndefined();
+  expect(drawn).toHaveLength(1);
+});

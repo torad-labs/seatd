@@ -49,7 +49,9 @@ async function readDimensions(tty: Pick<TtyPort, "getDimensions">): Promise<Term
 
 /**
  * Interactive attach uses the native stream by default. A read-only viewer uses a bounded crop;
- * its watch and watchResize verbs never participate in the program's terminal sizing.
+ * its watch and watchResize verbs never participate in the program's terminal sizing. A read-only viewer is opened
+ * as a watch, which `openAttach` builds from the seat, the viewport and the mode checkpoint alone, so it never
+ * carries the request to answer the program's terminal queries, whatever this says.
  */
 function attachRequestOf(choice: StreamChoice, dimensions: TerminalDimensions | undefined): AttachRequest {
   if (choice.isRawTransport) {
@@ -58,7 +60,7 @@ function attachRequestOf(choice: StreamChoice, dimensions: TerminalDimensions | 
     return {
       seat: choice.seat,
       shouldRestoreInputModes: true,
-      ...(!choice.isSafeRender && choice.isReadOnly !== true && { shouldAnswerTerminalQueries: true }),
+      ...(!choice.isSafeRender && { shouldAnswerTerminalQueries: true }),
     };
   }
   return {
