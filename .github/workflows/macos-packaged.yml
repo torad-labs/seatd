@@ -211,7 +211,13 @@ jobs:
             printf 'full=%s\n' "$full_launcher"
           } >> "$GITHUB_OUTPUT"
 
+      # Both uploads carry evidence away; neither is a check. GitHub's artifact endpoint is reachable or it is not,
+      # and an `Unable to make request: ENOTFOUND` from it failed a job whose every real step had passed, which sends
+      # the next reader looking for a packaging defect that is not there. The archives' own existence is asserted by
+      # the unpack step above, which read both of them to identify the programs, so nothing here is the only thing
+      # holding it; `if-no-files-found: error` stays so a genuinely missing archive is still said out loud in the log.
       - name: Upload the archives
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-packaged-archives-${{ matrix.platform }}
@@ -271,6 +277,7 @@ jobs:
 
       - name: Upload the logs
         if: ${{ !cancelled() }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-packaged-logs-${{ matrix.platform }}
