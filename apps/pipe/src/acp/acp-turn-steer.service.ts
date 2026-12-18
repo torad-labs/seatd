@@ -1,6 +1,6 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
+import { isPromptNotAdmitted, recordInboxOutcome, watchInboxPrompt } from "./acp-inbox-cancel.service.ts";
 import { retireSteer, settleInboxSteer } from "./acp-inbox-steer.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -44,6 +44,7 @@ function createTurnSteerState(): TurnSteerState {
     reads: createPromptReads(),
     steerCount: 0,
     replied: undefined,
+    isOpenerRefused: false,
     heldPrompt: undefined,
     cancellingPrompt: undefined,
   };
@@ -236,7 +237,18 @@ function observeInputRead(state: AcpSessionState, named: string | undefined): vo
 
 function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, uuid: string): void {
   endSteerableTurn(state);
-  state.steer.activePrompt = { uuid, answer, previous: undefined };
+  const opener: ActivePrompt = { uuid, answer, previous: undefined };
+  state.steer.activePrompt = opener;
+  void answer.then(
+    (settled: AcpAnswer): void => {
+      if (isPromptNotAdmitted(settled) && isPromptOfTurn(state.steer, opener)) {
+        state.steer.isOpenerRefused = true;
+      }
+    },
+    (error: unknown): void => {
+      state.deps.log(`seatd-pipe: the turn's opening prompt rejected: ${describeError(error)}`);
+    },
+  );
   state.steer.unreadPrompts = [uuid];
   clearBackgroundTies(state.steer.background);
   state.steer.replied = Promise.withResolvers<void>();
@@ -249,6 +261,7 @@ function endSteerableTurn(state: AcpSessionState): void {
   state.steer.activePrompt = undefined;
   state.steer.unreadPrompts = [];
   state.steer.replied = undefined;
+  state.steer.isOpenerRefused = false;
 }
 
 export {

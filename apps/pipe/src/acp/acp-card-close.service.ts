@@ -16,14 +16,39 @@ type OpenCards = AcpSessionState["pendingPermissions"];
 /** The writable map behind each session's open cards. */
 const WRITABLE = new WeakMap<OpenCards, Map<string, PendingPermission>>();
 
+/**
+ * What the session reads of its cards: only the reading methods, frozen, so no cast reaches the writable map; even
+ * `forEach` hands its callback this view as the map.
+ */
+function readOnlyViewOf(cards: Map<string, PendingPermission>): OpenCards {
+  const view: OpenCards = Object.freeze({
+    get size(): number {
+      return cards.size;
+    },
+    get: (questionId: string): PendingPermission | undefined => cards.get(questionId),
+    has: (questionId: string): boolean => cards.has(questionId),
+    entries: (): MapIterator<[string, PendingPermission]> => cards.entries(),
+    keys: (): MapIterator<string> => cards.keys(),
+    values: (): MapIterator<PendingPermission> => cards.values(),
+    forEach: (each: (pending: PendingPermission, questionId: string, map: OpenCards) => void): void => {
+      for (const [questionId, pending] of cards) {
+        each(pending, questionId, view);
+      }
+    },
+    [Symbol.iterator]: (): MapIterator<[string, PendingPermission]> => cards[Symbol.iterator](),
+  });
+  return view;
+}
+
 /** A session's open cards, empty, which only this file can change. */
 function createOpenCards(): OpenCards {
   const cards = new Map<string, PendingPermission>();
-  WRITABLE.set(cards, cards);
-  return cards;
+  const view = readOnlyViewOf(cards);
+  WRITABLE.set(view, cards);
+  return view;
 }
 
-function writableOf(state: AcpSessionState): Map<string, PendingPermission> {
+function writableOf(state: Pick<AcpSessionState, "pendingPermissions">): Map<string, PendingPermission> {
   const cards = WRITABLE.get(state.pendingPermissions);
   if (cards === undefined) {
     throw new Error("the session's open cards were not made by createOpenCards");
@@ -32,7 +57,11 @@ function writableOf(state: AcpSessionState): Map<string, PendingPermission> {
 }
 
 /** Opens the card `questionId`, which then holds the messages waiting behind it until it closes. */
-function openCard(state: AcpSessionState, questionId: string, pending: PendingPermission): void {
+function openCard(
+  state: Pick<AcpSessionState, "pendingPermissions">,
+  questionId: string,
+  pending: PendingPermission,
+): void {
   writableOf(state).set(questionId, pending);
 }
 
