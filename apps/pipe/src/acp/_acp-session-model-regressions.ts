@@ -221,6 +221,21 @@ const REGRESSIONS: readonly Regression[] = [
       { kind: "exit" },
     ],
   },
+  {
+    name:
+      "a message refused at agy's door before any read was seen, given again once reads were seen, is not told " +
+      "stopped when agy exits holding it under a Stop (seed 1 at 20000 orderings, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "end_turn" },
+      { kind: "interrupt" },
+      { kind: "exit", isPromptFirst: false },
+    ],
+  },
 ];
 
 export type { Regression };

@@ -76,6 +76,36 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
     ],
   },
   {
+    name:
+      "a message Desktop was shown as it was steered into a turn agy had not read for yet, given again to the next " +
+      "agy as the turn's own, ends its turn with its result (seed 495796636, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "deliver" },
+      { kind: "answer", pick: 0, isAllowed: false },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
+    name:
+      "a steered message given with the turn's own to the agy resuming it, shown at a cut read of the copy the lost " +
+      "one kept, is not given again when that turn is stopped (seed -18580076, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: true },
+      { kind: "user", priority: "later" },
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: true },
+      { kind: "finish", end: "cancelled" },
+    ],
+  },
+  {
     name: "a steered message agy read before a Stop is not given to it again, at that Stop or the next",
     ops: [
       { kind: "user" },

@@ -51,10 +51,11 @@ interface TurnStops {
   readonly messageOf: Map<number, readonly string[]>;
   readonly read: Set<string>;
   /**
-   * Messages given before any read of `agy`'s was seen, or first given to an `agy` that had shown none of its own (one
-   * of `watched`), so none of their reads could be.
+   * Messages given before any read of `agy`'s was seen, or to an `agy` that had shown none of its own (one of
+   * `watched`), so none of their reads could be, each with the prompt of its latest such give: one given again once
+   * reads are seen is not unwatched at its last prompt.
    */
-  readonly unwatched: Set<string>;
+  readonly unwatched: Map<string, number>;
   readonly watched: Set<number>;
   /** The `agy` each prompt was given to: only a read of its own prompt shows its reads can be seen. */
   readonly launchOf: Map<number, number>;
@@ -84,7 +85,7 @@ function createTurnStops(stopped: Set<string>): TurnStops {
     endings: new Map(),
     messageOf: new Map(),
     read: new Set(),
-    unwatched: new Set(),
+    unwatched: new Map(),
     watched: new Set(),
     launchOf: new Map(),
     taken: new Set(),
@@ -120,7 +121,7 @@ function onPrompt(
   turns.turnPrompts.set(turn, [...(turns.turnPrompts.get(turn) ?? []), given]);
   for (const message of carried) {
     if (turns.read.size === 0 || !(turns.watched.has(event.launch) || turns.lastPrompt.has(message))) {
-      turns.unwatched.add(message);
+      turns.unwatched.set(message, event.prompt);
     }
     turns.lastPrompt.set(message, event.prompt);
   }
@@ -194,7 +195,7 @@ function settleGivenBack(turns: TurnStops, opener: string): void {
 function tellLost(turns: TurnStops, opener: string): void {
   const isLost = (message: string): boolean =>
     endingOf(turns, turns.lastPrompt.get(message)) === "ended" &&
-    (turns.read.has(message) || turns.unwatched.has(message));
+    (turns.read.has(message) || turns.unwatched.get(message) === turns.lastPrompt.get(message));
   for (const message of [opener, ...[...(turns.members.get(opener) ?? [])].filter(isLost)]) {
     turns.stopped.add(message);
   }

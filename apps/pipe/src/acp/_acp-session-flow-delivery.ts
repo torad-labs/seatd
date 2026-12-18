@@ -36,6 +36,8 @@ interface FlowState {
   readonly readPrompts: Set<number>;
   /** Messages a later `agy` on the conversation read, from the copy the one before it kept unread. */
   readonly readLater: Set<string>;
+  /** Messages Desktop was shown as taken in (their echo frame): one is not held for `agy`'s read (`wasPresented`). */
+  readonly presented: Set<string>;
   /**
    * The `agy`s whose transcript has shown a read, and the messages first given to one before it had: with no read of
    * that `agy`'s to be seen, the translator takes such a message as `agy`'s when it is given, and gives none again
@@ -128,7 +130,9 @@ function noteLetGo(state: FlowState): void {
 
 /**
  * The open turn's message was given again after `agy` let go of it unread, and `agy` let go of it unread once more: it
- * goes back to the queue, still handed over, and the turn ends with no result (`settleSteersAtTurnEnd`).
+ * goes back to the queue, still handed over, and the turn ends with no result (`settleSteersAtTurnEnd`). A message
+ * Desktop was already shown as taken in (its echo frame, `showUnlessReadWatched`, `wasPresented`) is not held for
+ * `agy`'s read, so the turn ends with its result as any turn does.
  */
 function closeGivenBack(state: FlowState): void {
   const { open } = state;
@@ -137,7 +141,7 @@ function closeGivenBack(state: FlowState): void {
   const isGivenAgain = prompts.some(
     (given) => state.turnOfPrompt.get(given) !== open && state.endings.get(given) !== "refused",
   );
-  const isUnread = open !== undefined && !state.read.has(open.opener);
+  const isUnread = open !== undefined && !state.read.has(open.opener) && !state.presented.has(open.opener);
   if (open !== undefined && last !== undefined && isGivenAgain && isUnread && isDropped(state, last)) {
     state.open = undefined;
     state.stops.givenBack(open.opener);

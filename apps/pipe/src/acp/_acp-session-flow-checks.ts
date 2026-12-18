@@ -1,4 +1,11 @@
-import { isAgentWorkFrame, resultOf, type Trace, type TraceEvent, withdrawnOf } from "./_acp-model-trace.ts";
+import {
+  echoedOf,
+  isAgentWorkFrame,
+  resultOf,
+  type Trace,
+  type TraceEvent,
+  withdrawnOf,
+} from "./_acp-model-trace.ts";
 import { startFailureCounter } from "./_acp-session-config-opens.ts";
 import {
   checkFirstDelivery,
@@ -170,6 +177,10 @@ function onFrame(state: FlowState, line: JsonRecord): void {
   if (state.open !== undefined && isAgentWorkFrame(line)) {
     state.open.hasShownWork = true;
   }
+  const echoed = echoedOf(line);
+  if (echoed !== undefined) {
+    state.presented.add(echoed);
+  }
   const withdrawn = withdrawnOf(line);
   if (withdrawn !== undefined) {
     state.withdrawn.add(withdrawn);
@@ -264,6 +275,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     read: new Set(),
     readPrompts: new Set(),
     readLater: new Set(),
+    presented: new Set(),
     watched: new Set(),
     unwatched: new Set(),
     launchOf: new Map(),
