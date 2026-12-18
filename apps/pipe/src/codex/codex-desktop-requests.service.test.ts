@@ -165,7 +165,9 @@ test("requests waiting for initialize hold the next message until each is answer
   stdin.end();
   await running;
 
-  const order = emitted.map((frame) => {
+  // Where the message stands (`command_lifecycle`) is said as it comes; the answers are what wait for one another.
+  const answers = emitted.filter((frame) => frame.type !== "command_lifecycle");
+  const order = answers.map((frame) => {
     if (frame.type === "result") {
       return "result";
     }
