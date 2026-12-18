@@ -20,7 +20,7 @@ test("a consumer that fails closes the source, so a child still writing ends ins
         return Promise.reject(new Error("destination closed"));
       },
     });
-    // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
+    // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
     const failure = await pump.then(
       () => undefined,
       (error: unknown) => error,

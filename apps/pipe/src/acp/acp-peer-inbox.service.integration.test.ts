@@ -154,7 +154,7 @@ test("an input failure cleans up both the key and the Unix socket", async () => 
   const failedInput = Promise.withResolvers<void>();
   const world = await startSession({ failedInput: failedInput.promise });
   failedInput.reject(new Error("input failed"));
-  // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
+  // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
   const failure = await world.running.then(
     () => undefined,
     (error: unknown) => error,

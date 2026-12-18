@@ -57,7 +57,7 @@ function failureTests(makeWorld: () => UserManagerWorld): void {
   test("the call never rejects: a manager that cannot be reached answers false", () =>
     inWorld(makeWorld, async (world) => {
       const unreachable = await world.managed("unreachable");
-      // Awaited plainly, not through `.resolves`, which can leave an exited child unreaped (oven-sh/bun#45365).
+      // Not through `.resolves`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
       expect(await unreachable.isStopping()).toBe(false);
     }));
 }

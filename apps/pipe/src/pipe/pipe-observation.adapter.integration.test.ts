@@ -129,7 +129,7 @@ test("a broken output consumer closes the source instead of stranding a writer",
     const pump = readStreamWithDrain(child.output, {
       onChunk: (): Promise<void> => Promise.reject(new Error("destination closed")),
     });
-    // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
+    // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
     const failure = await pump.then(
       () => undefined,
       (error: unknown) => error,
@@ -217,7 +217,7 @@ test("a write the child cannot take is reported as incomplete stdin and never as
     const tail = Array.fromAsync(reader.stdout);
     const output = child.output[Symbol.asyncIterator]();
     expect((await output.next()).value).toEqual(new TextEncoder().encode("shut"));
-    // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
+    // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
     const written = await Promise.resolve(child.input?.write(new TextEncoder().encode("lost"))).then(
       () => ({ isRefused: false }),
       (error: unknown) => ({ isRefused: true, error }),

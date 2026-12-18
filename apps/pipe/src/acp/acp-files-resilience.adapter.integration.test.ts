@@ -86,13 +86,7 @@ test("appendLine rejects and logs non-required write errors without poisoning su
     },
   );
 
-  // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
-  const failure = await store.appendLine('{"first":1}').then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  expect(failure).toBeInstanceOf(Error);
-  expect(failure).toMatchObject({ message: expect.stringContaining("permission denied") });
+  await expect(store.appendLine('{"first":1}')).rejects.toThrow("permission denied");
   expect(logs.some((line) => line.includes("permission denied"))).toBe(true);
 
   await store.appendLine('{"second":2}');

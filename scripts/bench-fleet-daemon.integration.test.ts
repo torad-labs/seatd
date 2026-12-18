@@ -11,7 +11,7 @@ test("a fresh benchmark home accepts an authenticated roster read and disappears
   });
   expect(daemon.exitCode).toBe(0);
   expect(report.host.isOpen).toBe(false);
-  // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
+  // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
   const leftBehind = await Bun.file(report.home)
     .stat()
     .then(
@@ -29,14 +29,14 @@ test("interrupting setup before the first handshake removes the private home", a
     controller.abort(new Error("interrupted"));
     return connect();
   });
-  // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
+  // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
   const failure = await setup.then(
     () => undefined,
     (error: unknown) => error,
   );
   expect(failure).toBeInstanceOf(Error);
   expect(failure).toMatchObject({ message: expect.stringContaining("interrupted") });
-  // Awaited plainly, not through `.rejects`, which can leave an exited child unreaped (oven-sh/bun#45365).
+  // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
   const leftBehind = await Bun.file(directory)
     .stat()
     .then(
