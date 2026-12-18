@@ -35,9 +35,16 @@ const SERVE = "echo ready; exec sleep 600";
 /**
  * A command that takes the stop signal, notes each one it takes in `counted` and runs on until it is killed: what
  * it was sent is its own count, and only the system can say that it has ended.
+ *
+ * Each turn of the hold is a second, which is the same hold the signal tests use and is kept so for one reason only:
+ * nothing here depends on its length. macOS `/bin/sh` is bash 3.2, which does not look for a pending trap on entering
+ * `wait`, so elsewhere the sleep's length is the longest a delivered signal can go unnoted. That does not arise here:
+ * a stop signals the whole group (`ProcessSignals.signalGroup`, `_acp-ownership-waits.ts`), so the backgrounded sleep
+ * `wait` is blocked on is signalled too, dies, and `wait` returns with the trap running at once. These tests carry no
+ * platform guard and do run under bash 3.2 — it is group delivery that closes the window, not absence of exposure.
  */
 function countingCommand(counted: string): string {
-  return `trap 'printf x >> "${counted}"' TERM; echo ready; while :; do sleep 600 & wait $!; done`;
+  return `trap 'printf x >> "${counted}"' TERM; echo ready; while :; do sleep 1 & wait $!; done`;
 }
 
 /** How a translator is started: what its launcher tells it of itself and of the sessions before it. */
