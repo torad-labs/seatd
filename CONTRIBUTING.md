@@ -288,13 +288,19 @@ gh run view <run id> --log | bun run test-timings
 Refresh them when one shard takes much longer than the others; a stale hint
 unbalances the shards but leaves no test out.
 
-What does leave tests out is a matrix that no longer names every shard. Bun's
-`--shard=i/n` cuts the discovered files into n ranges that hold each file once,
-so dropping `4/4` from the workflow's matrix would leave a quarter of the suite
-unrun with both required checks still green. `scripts/ci-shards.ts` reads the
-workflow and refuses that, taking n from the matrix itself rather than from a
-number kept beside it. It runs in `bun run check` and in CI's static part, which
-always runs, as well as in its own tests.
+Each platform is cut on its own, because the same files take about 1.9x as long
+on a hosted macOS runner: ubuntu in five shards, macOS in eight, each chosen so
+the platform's slowest test leg lands near its own static job, which is the
+floor no sharding beats.
+
+What leaves tests out is a matrix that no longer runs every shard of a platform.
+Bun's `--shard=i/n` cuts the discovered files into n ranges that hold each file
+once, so dropping `8/8` from macOS would leave an eighth of the suite unrun with
+both required checks still green. `scripts/ci-shards.ts` reads the workflow and
+refuses that, taking each platform's n from the matrix itself rather than from a
+number kept beside it, and reading `include` and `exclude` as GitHub does so a
+leg dropped by either is caught too. It runs in `bun run check` and in CI's
+static part, which always runs, as well as in its own tests.
 
 For a serial comparison, use `bun test --timeout=30000` instead.
 
