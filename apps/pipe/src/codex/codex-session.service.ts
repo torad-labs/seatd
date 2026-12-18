@@ -122,6 +122,7 @@ function createCodexState(deps: CodexSessionDeps): CodexState {
     resumeSessionId: deps.launch.resume,
     resumeThreadId: undefined,
     hasEmittedSystemInit: false,
+    queuedUntold: [],
     hasAnsweredInitialize: false,
     currentModel: deps.launch.model ?? `${deps.prefix}default`,
     effort: deps.launch.effort,

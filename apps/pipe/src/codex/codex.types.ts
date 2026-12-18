@@ -194,6 +194,11 @@ interface CodexState {
   stoppedAhead: JsonRecord[];
   /** Messages the person stopped while no Codex could be started, so not yet recorded; recorded once one is. */
   readonly stoppedUnrecorded: StoppedUnrecorded[];
+  /**
+   * Desktop's messages taken into the queue before the session had an id of its own to say (`--continue`, whose id
+   * is the thread's): told `queued` once `system/init` names that id (`codex-command-lifecycle.service.ts`).
+   */
+  readonly queuedUntold: { readonly line: JsonRecord; readonly uuid: string }[];
   gatewayModelsNote: string | undefined;
   activeTurnId: NamedTurnId | undefined;
   /** The running turn once Codex has said `turn/started` for it; until then no stop can be sent to it. */

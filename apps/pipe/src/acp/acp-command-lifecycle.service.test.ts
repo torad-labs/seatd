@@ -8,6 +8,14 @@ import {
   type LineStream,
   ROSTER_RESULT,
 } from "./_acp-fake.ts";
+import {
+  createSteerableAgy,
+  isReplayOf,
+  promptCalls,
+  queueFollowUp,
+  sendSuiteToBackground,
+  startTurn,
+} from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
@@ -151,4 +159,30 @@ test("a message Desktop did not send under its own uuid is never told of", async
   await session.running;
 
   expect(lifecycleOf(session.emitted)).toEqual([]);
+});
+
+test("a message folded into the running turn, as agy sessions run, is told queued and shown, and never started", async () => {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const secondPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createSteerableAgy(firstPrompt, () => {
+    firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    return secondPrompt.promise;
+  });
+  // Steering on, as `acp-process.adapter.ts` runs every session: a message sent while agy works joins its turn.
+  const world = await startTurn(agy, { firstPrompt, canSteerTurns: true });
+  const { emitted } = world.harness;
+  sendSuiteToBackground(world);
+  queueFollowUp(world);
+  await waitUntil(() => promptCalls(agy).length === 2, "the peer's message given to the running turn");
+  expect(lifecycleOf(emitted)).toEqual(["queued:u-1", "started:u-1", "queued:u-2"]);
+  secondPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  await waitUntil(() => resultCount(emitted) === 1, "the turn answered");
+  world.stdin.end();
+  await world.running;
+
+  // Desktop holds it accepted on `queued`, and delivered on its echo; no turn of its own ever starts for it.
+  expect(lifecycleOf(emitted)).toEqual(["queued:u-1", "started:u-1", "queued:u-2"]);
+  expect(emitted.filter(isReplayOf("u-2"))).toHaveLength(1);
+  const results = emitted.filter((frame) => stringField(frame, "type") === "result");
+  expect(results.map((frame) => stringField(frame, "user_message_uuid"))).toEqual(["u-1"]);
 });

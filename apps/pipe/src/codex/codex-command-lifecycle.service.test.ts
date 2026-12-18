@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { controlLine, type FakeAgy } from "../acp/_acp-fake.ts";
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { stringField, wireObject } from "../acp/acp-json.policy.ts";
@@ -6,6 +7,7 @@ import {
   DEFAULT_EDGES,
   endTurn,
   firstMessageRunning,
+  gate,
   openWorld,
   resultsOf,
   userLine,
@@ -16,6 +18,9 @@ import {
  * `queued` as soon as the message is taken in, even while another turn runs, and `started` when its own turn begins,
  * under the uuid Desktop sent.
  */
+
+/** Long enough for the session to read a line pushed to its stdin; Codex's start is held, so nothing races it. */
+const READ_SETTLE_MS = 20;
 
 function lifecycleOf(emitted: readonly JsonRecord[]): readonly string[] {
   return emitted
@@ -55,4 +60,41 @@ test("a message sent while a Codex turn runs is told queued at once, and started
       ["session_id", "desktop-send-now"],
     ]),
   );
+});
+
+test("launched with --continue, a message is told queued only once system/init has named the session's id", async () => {
+  const start = gate();
+  const world = openWorld({
+    ...DEFAULT_EDGES,
+    // No --session-id and no --resume: the session's id is Codex's thread, known once Codex opens.
+    argv: ["--model=claude-oai--6.2-sol", "--continue"],
+    startCodex: async (_call: number, codex: FakeAgy): Promise<FakeAgy> => {
+      await start.wait();
+      return codex;
+    },
+  });
+  world.stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(start.isReached, "Codex being started");
+  world.stdin.push(userLine("u-1"));
+  // The line is read in the next ticks; Codex stays held at its start meanwhile, so no id is known when it is.
+  await Bun.sleep(READ_SETTLE_MS);
+  // Taken in while no id is known: nothing is said of it yet.
+  expect(lifecycleOf(world.emitted)).toEqual([]);
+
+  start.open();
+  await waitUntil(() => world.given.includes("u-1"), "u-1's turn given to Codex");
+  endTurn(world, "turn-1");
+  await waitUntil(() => resultsOf(world).length === 1, "u-1 answered");
+  world.stdin.end();
+  await world.running;
+
+  expect(lifecycleOf(world.emitted)).toEqual(["queued:u-1", "started:u-1"]);
+  const init = world.emitted.findIndex((frame) => stringField(frame, "subtype") === "init");
+  const firstTold = world.emitted.findIndex((frame) => stringField(frame, "type") === "command_lifecycle");
+  expect(init).toBeGreaterThanOrEqual(0);
+  expect(firstTold).toBeGreaterThan(init);
+  const named = stringField(world.emitted[init], "session_id");
+  expect(named).toBe("thread-1");
+  const told = world.emitted.filter((frame) => stringField(frame, "type") === "command_lifecycle");
+  expect(told.map((frame) => stringField(frame, "session_id"))).toEqual([named, named]);
 });

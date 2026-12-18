@@ -9,6 +9,7 @@ import { appendUserSessionTitle, lastUserSessionTitle } from "../acp/acp-session
 import { lastUuidOfTranscript } from "../acp/acp-transcript.policy.ts";
 import { createTurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexConnection, CodexState, LiveCodex } from "./codex.types.ts";
+import { tellUntoldQueued } from "./codex-command-lifecycle.service.ts";
 import { forwardSdkToDesktop } from "./codex-events.service.ts";
 import { drainCodexIncoming } from "./codex-incoming.service.ts";
 import { codexBridgeReshapeOf } from "./codex-mcp-reshape.policy.ts";
@@ -142,11 +143,20 @@ async function finalizeLiveCodex(
     unknownNoticesLogged: new Set(),
   };
   state.live = live;
+  announceLiveCodex(state, live);
+  return live;
+}
+
+/**
+ * Names the session to Desktop once, in `system/init`, when its first Codex is live; then tells `queued` for the
+ * messages that waited for that name (`codex-command-lifecycle.service.ts`).
+ */
+function announceLiveCodex(state: CodexState, live: LiveCodex): void {
   if (!state.hasEmittedSystemInit) {
     state.hasEmittedSystemInit = true;
     state.deps.writeLine(
       systemInitFrame(
-        { sessionId, uuid: () => state.deps.uuid() },
+        { sessionId: live.sessionId, uuid: () => state.deps.uuid() },
         {
           cwd: state.deps.cwd,
           model: state.currentModel,
@@ -158,7 +168,7 @@ async function finalizeLiveCodex(
       ),
     );
   }
-  return live;
+  tellUntoldQueued(state);
 }
 
 async function prepareCodexMcp(state: CodexState, parsedMcp: ParsedMcpServers): Promise<ParsedMcpServers> {

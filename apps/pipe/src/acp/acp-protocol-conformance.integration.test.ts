@@ -58,6 +58,8 @@ afterAll(endOwned);
 const CONTRACT_PATH = "fixtures/desktop-cli-protocol/protocol-contract.json";
 const CORPUS_PATH = "fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl";
 const UNSEEN_FRAMES_PATH = "fixtures/desktop-cli-protocol/acp-cli-frames.json";
+const ACP_SOURCE_DIR = "apps/pipe/src/acp";
+const CITED_TEST = /[\w.-]+\.test\.ts/gu;
 const EXPECTED_APP_SUBTYPES = 62;
 const EXPECTED_RESULT_COUNT = 2;
 const INSTALLED_REQUESTS: readonly string[] = [...recorded.requests, ...recorded.named_by_variable_requests];
@@ -73,27 +75,54 @@ const ACP_TIERS: RunnerTierSets = {
 
 /** `acp-cli-frames.json`: the contract frames the replay does not send, and the lifecycle states never sent. */
 function parseUnseenFrames(raw: unknown): {
-  readonly frames: ReadonlyMap<string, JsonRecord>;
-  readonly withheldStates: ReadonlySet<string>;
+  readonly frames: ReadonlyMap<string, unknown>;
+  readonly withheldStates: ReadonlyMap<string, unknown>;
 } {
   let file: JsonRecord = {};
   if (isJsonRecord(raw)) {
     file = raw;
   }
-  const frames = new Map(Object.entries(recordField(file, "frames") ?? {}).filter(isNamedEntry));
-  const withheld = Object.entries(recordField(file, "command_lifecycle_withheld") ?? {});
-  const withheldStates = new Set(
-    withheld.filter(([, why]) => typeof why === "string" && why.length > 0).map(([state]) => state),
-  );
-  return { frames, withheldStates };
+  return {
+    frames: new Map(Object.entries(recordField(file, "frames") ?? {})),
+    withheldStates: new Map(Object.entries(recordField(file, "command_lifecycle_withheld") ?? {})),
+  };
 }
 
-function isNamedEntry(entry: readonly [string, unknown]): entry is [string, JsonRecord] {
-  const [, value] = entry;
-  return (
-    isJsonRecord(value) &&
-    (stringField(value, "sent") !== undefined || stringField(value, "withheld") !== undefined)
+function isStated(text: unknown): text is string {
+  return typeof text === "string" && text.trim().length > 0;
+}
+
+/**
+ * What is wrong with one frame's entry: it says either when the frame is sent, naming a test here that holds it, or
+ * why it never is, and not both; an empty reason is no reason.
+ */
+async function faultOfEntry(key: string, value: unknown): Promise<string | undefined> {
+  if (!isJsonRecord(value)) {
+    return `${key}: not an object`;
+  }
+  const { sent, withheld } = value;
+  if (isStated(sent) === isStated(withheld)) {
+    return `${key}: needs one of a non-empty "sent" or "withheld"`;
+  }
+  if (!isStated(sent)) {
+    return undefined;
+  }
+  const cited = sent.match(CITED_TEST) ?? [];
+  const present = await Promise.all(cited.map((name) => Bun.file(`${ACP_SOURCE_DIR}/${name}`).exists()));
+  if (cited.length === 0 || present.includes(false)) {
+    return `${key}: "sent" must name tests in ${ACP_SOURCE_DIR} that exist`;
+  }
+  return undefined;
+}
+
+async function faultsOfUnseen(unseen: ReturnType<typeof parseUnseenFrames>): Promise<readonly string[]> {
+  const entries = await Promise.all(
+    [...unseen.frames.entries()].map(([key, value]) => faultOfEntry(key, value)),
   );
+  const states = [...unseen.withheldStates.entries()]
+    .filter(([, why]) => !isStated(why))
+    .map(([state]) => `${state}: a withheld state needs a non-empty reason`);
+  return [...entries.filter((fault) => fault !== undefined), ...states];
 }
 
 function isCommandLifecycle(frame: JsonRecord): boolean {
@@ -211,6 +240,7 @@ test("replays the recorded corpus lifecycle through runAcpSession with a clean f
   expect(diffFrameStreams(EXPECTED_MILESTONES, lifecycleMilestonesOf(emitted))).toEqual([]);
 
   const unseen = parseUnseenFrames(await Bun.file(UNSEEN_FRAMES_PATH).json());
+  expect(await faultsOfUnseen(unseen)).toEqual([]);
   const sent = new Set(emittedReport.seenCliFrames);
   // Each frame Claude Code sends Desktop: sent here, or named with when it is sent or why it never is.
   expect(contract.cliToAppFrames.filter((key) => !(sent.has(key) || unseen.frames.has(key)))).toEqual([]);
@@ -220,5 +250,5 @@ test("replays the recorded corpus lifecycle through runAcpSession with a clean f
   ).toEqual([]);
   const states = new Set(emitted.filter(isCommandLifecycle).map((frame) => stringField(frame, "state")));
   expect([...states].sort()).toEqual(["queued", "started"]);
-  expect([...unseen.withheldStates].filter((state) => states.has(state))).toEqual([]);
+  expect([...unseen.withheldStates.keys()].filter((state) => states.has(state))).toEqual([]);
 });

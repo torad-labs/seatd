@@ -8,8 +8,18 @@ import type { CodexState } from "./codex.types.ts";
 
 /*
  * Tells Desktop where a message it sent stands, as Claude Code does: `queued` once `seatd-pipe --codex` took it into
- * its queue, `started` once its own turn began.
+ * its queue, `started` once its own turn began. Each frame carries the session id `system/init` names. Launched with
+ * `--resume` or `--session-id`, that id is known from the start. Launched with neither (`--continue`), it is Codex's
+ * thread, known only once Codex opens; Desktop takes the id of a frame that comes before `system/init` for the
+ * session's own, so a `queued` then waits, and is told right after `system/init` for a message still waiting or being
+ * given to Codex. One withdrawn, stopped or answered meanwhile is not told.
  */
+
+/** The id `system/init` names, or will: undefined while it is still Codex's thread to give. */
+function sessionIdToTell(state: CodexState): string | undefined {
+  const { launch } = state.deps;
+  return state.live?.sessionId ?? state.resumeSessionId ?? launch.resume ?? launch.sessionId;
+}
 
 function tellCodexCommandLifecycle(
   state: CodexState,
@@ -19,8 +29,28 @@ function tellCodexCommandLifecycle(
   if (uuid === undefined || uuid !== told.uuid) {
     return;
   }
-  const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
+  const sessionId = sessionIdToTell(state);
+  if (sessionId === undefined) {
+    state.queuedUntold.push({ line: told.line, uuid });
+    return;
+  }
   state.deps.writeLine(commandLifecycleFrame(sessionId, { uuid, state: told.lifecycle }));
 }
 
-export { tellCodexCommandLifecycle };
+/** Whether message `uuid` still waits in the queue, or is the one being given to Codex and was not stopped. */
+function isStillOwed(state: CodexState, uuid: string): boolean {
+  const isWaiting = state.queued.some((entry) => entry.kind === "user" && entry.uuid === uuid);
+  const isGiven = state.inFlight?.uuid === uuid && state.inFlight.stage !== "stopped";
+  return isWaiting || isGiven;
+}
+
+/** Once `system/init` has named the session's id: tells `queued` for each message that waited for it. */
+function tellUntoldQueued(state: CodexState): void {
+  for (const held of state.queuedUntold.splice(0)) {
+    if (isStillOwed(state, held.uuid)) {
+      tellCodexCommandLifecycle(state, { ...held, lifecycle: "queued" });
+    }
+  }
+}
+
+export { tellCodexCommandLifecycle, tellUntoldQueued };
