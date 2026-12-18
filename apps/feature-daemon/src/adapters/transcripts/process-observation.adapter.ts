@@ -27,7 +27,9 @@ import { isExpectedFsError } from "./transcript-files.ts";
 /*
  * The seat's processes, read through the host's two contracts (.dev/plans/macos-support, milestone 03): ProcessFacts
  * for what each process is, ContainmentMembership for who is in the seat's scope. Every read is bounded and read twice,
- * and anything that moved between the two is unknown. Nothing here knows which platform answers.
+ * and the seat is unknown when, between the two, its scope's members or mark changed, a process's life changed, or in
+ * a tree a process's children changed. The rest of what is read of a process (its run state, CPU time, threads and
+ * terminal-input wait) is a sample from the first read, never compared. Nothing here knows which platform answers.
  */
 
 const MAX_CACHE = 256;
@@ -50,9 +52,10 @@ function membersOf(host: Host, containment: ContainmentKey): ReturnType<Containm
 
 /**
  * Whether `before` is still the process read, the same life of its pid; in a tree, with the same children too. Its
- * threads may have started or ended since: nothing read of it is bound by them. Its open files are read until its
- * threads hold still (ProcessFacts.openFiles), and its children, listed thread by thread in a tree, are compared here
- * whole, and a child of a thread that ended is its process's still.
+ * threads are not compared: they are kept as the first read sampled them (activity counts them), and no answer that
+ * must be whole rests on them. Its open files are read until its threads hold still (ProcessFacts.openFiles), and its
+ * children, listed thread by thread in a tree, are compared here whole; a child of a thread that ended is its
+ * process's still.
  */
 function sameProcess(facts: ProcessFacts, before: ObservedProcess, coverage: "scope" | "tree"): boolean {
   // A scope's members are compared whole (`validate`), so a child that came or went is seen there, never here.

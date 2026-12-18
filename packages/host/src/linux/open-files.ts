@@ -1,16 +1,23 @@
-import { constants, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { constants, existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import type { OpenFile, OpenFiles } from "../process-facts.port.ts";
+import { codeOf } from "./proc-root.ts";
 
 /*
  * A Linux process's open regular files, from every thread's descriptor table under /proc/<pid>/task (proc(5)):
  * threads can hold tables of their own, so each is read and the answer is their union. A table is listed, each
- * descriptor read, and the table listed again; a table that moved while it was read, or a descriptor whose file
- * changed, is read again. The threads are listed again after every pass, and a thread that started since is read too,
- * until a listing names no thread left unread: then every descriptor held throughout the read is named. A thread that
- * ended needs no read, as what its table held is held no longer, or by a thread that remains; a process that ended
+ * descriptor read, and the table listed again; a table that moved while it was read, a descriptor whose file changed,
+ * or a thread whose table the kernel refused mid-exit (ESRCH, EACCES or EPERM), is read again on the next pass. The
+ * threads are listed again after every pass, and a thread that started since is read too. The read ends when two
+ * listings in a row name the same threads, every one of them read whole, and the last thread named is still there: a
+ * listing of task/ is no snapshot, and stops early when the thread it has just named ends, so a listing whose last
+ * thread ended may have left later threads out. A thread that ended (its table gone, or its stat line `Z` or `X`)
+ * needs no read: the table it held is closed, or held by a thread that remains and is read in its own right. Then
+ * every descriptor held throughout the read by a thread that each listing named is in the answer. What this cannot
+ * rule out: a thread with a table of its own that both of the last two listings left out, which needs the thread
+ * named just before it to end as each listing named it, and a thread id reused within the read. A process that ended
  * leaves no threads to list. A process whose threads or tables do not hold still within MAX_PASSES listings throws:
- * the caller answers `unreadable`, never a partial list. The paths alone (`openPathsOf`) are read from one listing
- * and the links only, as only the descriptors held throughout matter to them.
+ * the caller answers `unreadable`, never a partial list. The paths alone (`openPathsOf`) are read from one listing and
+ * the links only, as only the descriptors held throughout matter to them.
  */
 
 const OCTAL_BASE = 8;
@@ -21,6 +28,19 @@ const FD_FLAGS = /^flags:\s*(?<flags>[0-7]+)$/mu;
  * two or three (a Bun program starts its threads in a burst just after it starts); one that never settles is unknown.
  */
 const MAX_PASSES = 8;
+/** What the kernel answers for a thread's table while that thread is ending: its table is read again next pass. */
+const ENDING_CODES: ReadonlySet<string> = new Set(["ESRCH", "EACCES", "EPERM"]);
+/**
+ * The states of a thread's stat line that has ended (proc(5)), read only when its table refuses its reader. This is a
+ * guard for a case not seen: a first thread that exited while another runs stays listed as a zombie, and a review
+ * held that its table refuses a reader that is not root, which would refuse the seat for as long as it runs. On
+ * 7.2.12 (OrbStack, December 2026) such a thread's table was owned by its user, readable and empty, so the refusal
+ * was not observed; no other kernel was tested. It rests on a claim about the kernel that no test here proves: a
+ * thread has released its descriptor table before its stat line shows `Z` or `X`. Believed because do_exit() in
+ * kernel/exit.c calls exit_files() before exit_notify(), and exit_notify() is what sets exit_state to EXIT_ZOMBIE or
+ * EXIT_DEAD, the field get_task_state() in fs/proc/array.c prints as `Z` or `X`. Check that order before relying on it.
+ */
+const ENDED_STATES: ReadonlySet<string> = new Set(["Z", "X", "x"]);
 
 /** One read of a process's tables: the threads read whole, what they hold, and every descriptor listed to read it. */
 interface Scan {
@@ -32,7 +52,12 @@ interface Scan {
 }
 
 function isClosed(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
+  return codeOf(error) === "ENOENT";
+}
+
+function isEnding(error: unknown): boolean {
+  const code = codeOf(error);
+  return code !== undefined && ENDING_CODES.has(code);
 }
 
 function isWritable(table: string, descriptor: string): boolean {
@@ -46,7 +71,7 @@ function isWritable(table: string, descriptor: string): boolean {
 
 /**
  * The regular file one descriptor holds, undefined for anything else or one closed while it was read, or `moved` for
- * one that came to hold another file while it was read.
+ * one that came to hold another file, or whose thread the kernel refused as it ended, while it was read.
  */
 function regularFile(table: string, descriptor: string): OpenFile | "moved" | undefined {
   try {
@@ -72,22 +97,44 @@ function regularFile(table: string, descriptor: string): OpenFile | "moved" | un
     if (isClosed(error)) {
       return undefined;
     }
+    if (isEnding(error)) {
+      return "moved";
+    }
+    throw error;
+  }
+}
+
+/** Whether a thread's own stat line says it has ended; a line that cannot be read proves nothing. */
+function hasEnded(table: string): boolean {
+  try {
+    const line = readFileSync(`${table}/stat`, "utf8");
+    return ENDED_STATES.has(line.slice(line.lastIndexOf(") ") + 2).charAt(0));
+  } catch (error) {
+    if (codeOf(error) !== undefined) {
+      return false;
+    }
     throw error;
   }
 }
 
 /**
- * One thread's descriptors, sorted, or undefined for a thread that ended. A thread that ended is no proof its process
- * did, so it never reads as the process's absence.
+ * One thread's descriptors, sorted; `ended` for a thread that ended, which is no proof its process did, so it never
+ * reads as the process's absence; `moved` for a table the kernel refused while its thread was ending.
  */
-function listingOf(table: string): string[] | undefined {
+function listingOf(table: string): string[] | "ended" | "moved" {
   try {
     return readdirSync(`${table}/fd`).sort();
   } catch (error) {
     if (isClosed(error)) {
-      return undefined;
+      return "ended";
     }
-    throw error;
+    if (!isEnding(error)) {
+      throw error;
+    }
+    if (hasEnded(table)) {
+      return "ended";
+    }
+    return "moved";
   }
 }
 
@@ -103,7 +150,8 @@ function filesOfTable(table: string, descriptors: readonly string[]): OpenFile[]
       files.push(file);
     }
   }
-  if (descriptors.join(" ") !== listingOf(table)?.join(" ")) {
+  const after = listingOf(table);
+  if (typeof after === "string" || descriptors.join(" ") !== after.join(" ")) {
     return undefined;
   }
   return files;
@@ -111,14 +159,17 @@ function filesOfTable(table: string, descriptors: readonly string[]): OpenFile[]
 
 /**
  * Reads one thread's table and keeps what it held: `settled` once it is read whole or its thread ended, as a thread
- * that ended holds nothing more to read; `moved` when it changed while it was read, for the next pass to read again;
- * `over` once the descriptors listed pass the scan's limit.
+ * that ended holds nothing more to read; `moved` when it changed or was refused while it was read, for the next pass
+ * to read again; `over` once the descriptors listed pass the scan's limit.
  */
 function readTable(scan: Scan, task: string): "settled" | "moved" | "over" {
   const table = `${scan.tasks}/${task}`;
   const listed = listingOf(table);
-  if (listed === undefined) {
-    return "settled";
+  if (typeof listed === "string") {
+    if (listed === "ended") {
+      return "settled";
+    }
+    return "moved";
   }
   scan.descriptors += listed.length;
   if (scan.descriptors > scan.limit) {
@@ -146,6 +197,24 @@ function readPass(scan: Scan, tasks: readonly string[]): boolean {
     }
   }
   return true;
+}
+
+/**
+ * Whether a listing of the threads ends the read: it names the threads the one before it named, every one read whole,
+ * and its last thread is still there, so the listing did not stop early when that thread ended.
+ */
+function holdsStill(
+  scan: Scan,
+  listings: { readonly before: readonly string[]; readonly now: readonly string[] },
+): boolean {
+  const { before, now } = listings;
+  const named = new Set(before);
+  const last = now.at(-1);
+  return (
+    now.length === named.size &&
+    now.every((task) => named.has(task) && scan.settled.has(task)) &&
+    (last === undefined || existsSync(`${scan.tasks}/${last}`))
+  );
 }
 
 /** What one descriptor's link names, or undefined for one closed while the table was read. Never touches that file. */
@@ -176,14 +245,17 @@ export function openFilesOf(
     files: new Map(),
     descriptors: 0,
   };
+  let before: readonly string[] | undefined;
   for (let pass = 0; pass < MAX_PASSES; pass += 1) {
-    const tasks = readdirSync(scan.tasks);
-    if (tasks.every((task) => scan.settled.has(task))) {
+    // The kernel's order, never sorted: the last thread a listing names is the one it may have stopped early at.
+    const now = readdirSync(scan.tasks);
+    if (before !== undefined && holdsStill(scan, { before, now })) {
       return { files: [...scan.files.values()], descriptors: scan.descriptors };
     }
-    if (!readPass(scan, tasks)) {
+    if (!readPass(scan, now)) {
       return undefined;
     }
+    before = now;
   }
   throw new Error(`its threads or their descriptor tables did not hold still for ${MAX_PASSES} listings`);
 }
