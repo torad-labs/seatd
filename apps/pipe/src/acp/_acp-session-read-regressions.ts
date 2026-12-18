@@ -84,7 +84,7 @@ const LOST_COPY_SEQUENCES: readonly Regression[] = [
   {
     name:
       "a cut read of the copy a lost agy kept, which the prompt given again with a later message starts as, is the " +
-      "copy's, and shows only the message it carried (seed 778496502, shrunk)",
+      "read of every message either carried (seed 778496502, shrunk)",
     ops: [
       { kind: "user" },
       { kind: "interrupt" },

@@ -144,6 +144,7 @@ function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: Wa
   }
   state.hasReadTranscript = true;
   state.session.steer.isReadWatched = true;
+  state.session.steer.isAgyWatched = true;
   const readPrompt = observeStepRead(state, step);
   if (step.kind === "wakeup_message" || step.kind === "checkpoint" || step.kind === "retry_note") {
     readNoteStep(state, reports, step);

@@ -143,6 +143,13 @@ interface TurnSteerState {
    */
   isReadWatched: boolean;
   /**
+   * True once a step of this `agy`'s own transcript has been read. A message first given to an `agy` that has shown no
+   * step yet is shown as it is given and not given again, as with no read to be seen: a relaunched `agy`'s transcript
+   * may not be where the one before it wrote. One given again after an `agy` before it let go of it is still shown at
+   * its read (`isReadWatched`).
+   */
+  isAgyWatched: boolean;
+  /**
    * The prompts `agy`s before this one on the conversation had not read when they were lost. Whether the next `agy`
    * reads the copies a lost one kept is not known; a read of one of their texts that matches no prompt given to this
    * `agy` is such a copy's read: of the messages it carried that this `agy` was given again, and of no other.

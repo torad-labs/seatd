@@ -37,10 +37,11 @@ interface FlowState {
   /** Messages a later `agy` on the conversation read, from the copy the one before it kept unread. */
   readonly readLater: Set<string>;
   /**
-   * Whether `agy`'s transcript has shown a read yet, and the messages first given to it before one had: with no read
-   * to be seen, the translator takes such a message as `agy`'s when it is given, and gives none again (`isReadWatched`).
+   * The `agy`s whose transcript has shown a read, and the messages first given to one before it had: with no read of
+   * that `agy`'s to be seen, the translator takes such a message as `agy`'s when it is given, and gives none again
+   * (`isReadWatched`, `isAgyWatched`).
    */
-  isWatched: boolean;
+  readonly watched: Set<number>;
   readonly unwatched: Set<string>;
   /** The `agy` each prompt was given to, the ones that exited on their own, and the last prompt each was stopped in. */
   readonly launchOf: Map<number, number>;
@@ -215,7 +216,7 @@ function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kin
  * of the copy that one kept.
  */
 function onRead(state: FlowState, event: Extract<TraceEvent, { readonly kind: "read" }>): void {
-  state.isWatched = true;
+  state.watched.add(event.launch);
   state.readPrompts.add(event.prompt);
   const turn = state.turnOfPrompt.get(event.prompt);
   for (const { message } of turn?.prompts.filter((given) => given.prompt === event.prompt) ?? []) {

@@ -44,10 +44,11 @@ interface ReadWalk {
   /** Messages `agy` has read. */
   readonly read: Set<string>;
   /**
-   * Whether `agy`'s transcript has shown a read yet, and the messages first given once it had: only those can be shown
-   * at their read. With no read to be seen, the translator shows a message as it is given (`isReadWatched`).
+   * The `agy`s whose transcript has shown a read, and the messages first given to one once it had: only those can be
+   * shown at their read. With no read of that `agy`'s seen, the translator shows a message as it is given
+   * (`isReadWatched`, `isAgyWatched`).
    */
-  isWatched: boolean;
+  readonly watched: Set<number>;
   readonly heldForRead: Set<string>;
   readonly echoed: Set<string>;
   open: OpenTurn | undefined;
@@ -129,7 +130,7 @@ function onPrompt(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "p
   if (event.message === undefined) {
     return;
   }
-  if (walk.isWatched && ![...walk.messageOf.values()].includes(event.message)) {
+  if (walk.watched.has(event.launch) && ![...walk.messageOf.values()].includes(event.message)) {
     walk.heldForRead.add(event.message);
   }
   walk.messageOf.set(event.prompt, event.message);
@@ -164,7 +165,7 @@ function carriedBy(walk: ReadWalk, prompt: number): readonly string[] {
  * was given again, which it reads with it; any other it was not given, so does not act on.
  */
 function onRead(walk: ReadWalk, event: Extract<TraceEvent, { readonly kind: "read" }>): void {
-  walk.isWatched = true;
+  walk.watched.add(event.launch);
   let read = carriedBy(walk, event.prompt);
   if (walk.launchOf.get(event.prompt) !== event.launch) {
     const given = [...walk.launchOf]
@@ -210,7 +211,7 @@ function readViolations(trace: Trace): readonly Violation[] {
     gone: new Set(),
     lost: new Set(),
     read: new Set(),
-    isWatched: false,
+    watched: new Set(),
     heldForRead: new Set(),
     echoed: new Set(),
     open: undefined,

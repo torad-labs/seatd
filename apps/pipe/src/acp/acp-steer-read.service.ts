@@ -32,6 +32,7 @@ import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-ste
  *
  * All of this needs `agy`'s reads to be seen: a transcript step of its conversation read (`isReadWatched`). Until one
  * is, a message is shown as it is given and a Stop ends the turn with nothing given again, as before reads were read.
+ * So is a message first given to an `agy` started again that has shown no step of its own yet (`isAgyWatched`).
  */
 
 /**
@@ -86,10 +87,15 @@ function noteSteerRead(
 
 /**
  * The messages `given` to `agy` are shown as they are given while no read of `agy`'s can be seen (`isReadWatched`),
- * as the turn's own message is: with nothing to show a read, holding one back would hold it for good.
+ * as the turn's own message is: with nothing to show a read, holding one back would hold it for good. One first given
+ * to an `agy` that has shown no step of its own yet is too (`isWatched`, from `isAgyWatched`).
  */
-function showUnlessReadWatched(state: AcpSessionState, given: readonly QueuedUserAction[]): void {
-  if (state.steer.isReadWatched || given.length === 0) {
+function showUnlessReadWatched(
+  state: AcpSessionState,
+  given: readonly QueuedUserAction[],
+  isWatched = state.steer.isReadWatched,
+): void {
+  if (isWatched || given.length === 0) {
     return;
   }
   for (const entry of given) {

@@ -49,8 +49,12 @@ interface TurnStops {
   /** The messages each prompt carried, and the messages `agy`'s transcript showed it read. */
   readonly messageOf: Map<number, readonly string[]>;
   readonly read: Set<string>;
-  /** Messages given before any read of `agy`'s was seen, so none of their reads could be. */
+  /**
+   * Messages given before any read of `agy`'s was seen, or first given to an `agy` that had shown none of its own (one
+   * of `watched`), so none of their reads could be.
+   */
   readonly unwatched: Set<string>;
+  readonly watched: Set<number>;
   /** Messages `agy` took in a prompt it did not refuse. */
   readonly taken: Set<string>;
   /** Steered messages `agy` refused in a turn a Stop ended, each owed a stopped answer of its own. */
@@ -78,6 +82,7 @@ function createTurnStops(stopped: Set<string>): TurnStops {
     messageOf: new Map(),
     read: new Set(),
     unwatched: new Set(),
+    watched: new Set(),
     taken: new Set(),
     owedSteers: new Set(),
     withdrawn: new Set(),
@@ -110,10 +115,10 @@ function onPrompt(
   const given = { prompt: event.prompt, message: event.message };
   turns.turnPrompts.set(turn, [...(turns.turnPrompts.get(turn) ?? []), given]);
   for (const message of carried) {
-    turns.lastPrompt.set(message, event.prompt);
-    if (turns.read.size === 0) {
+    if (turns.read.size === 0 || !(turns.watched.has(event.launch) || turns.lastPrompt.has(message))) {
       turns.unwatched.add(message);
     }
+    turns.lastPrompt.set(message, event.prompt);
   }
   turns.messageOf.set(event.prompt, carried);
 }
@@ -267,6 +272,7 @@ function noteTurnStop(turns: TurnStops, event: TraceEvent, opener: string | unde
       }
     }
   } else if (event.kind === "read") {
+    turns.watched.add(event.launch);
     for (const message of turns.messageOf.get(event.prompt) ?? []) {
       turns.read.add(message);
     }

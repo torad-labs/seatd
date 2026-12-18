@@ -1,4 +1,4 @@
-import { answeredIdOf, resultOf, type Trace } from "./_acp-model-trace.ts";
+import { answeredIdOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -62,21 +62,29 @@ function isOpenerResentAfterRead(trace: Trace, uuid: string | undefined): boolea
   );
 }
 
-/** Prompt number `prompt` was given before `agy`'s transcript showed any read, so none of its reads could be seen. */
+/**
+ * Prompt number `prompt` was given before `agy`'s transcript showed any read, or first gave its message to an `agy`
+ * whose transcript had shown no read of its own (`isAgyWatched`), so none of its reads could be seen.
+ */
 function isGivenUnwatched(trace: Trace, prompt: number): boolean {
+  let isAnyRead = false;
+  const watched = new Set<number>();
+  const given = new Set<string | undefined>();
   for (const event of trace) {
     if (event.kind === "read") {
-      return false;
-    }
-    if (event.kind === "prompt" && event.prompt === prompt) {
-      return true;
+      isAnyRead = true;
+      watched.add(event.launch);
+    } else if (event.kind === "prompt" && event.prompt === prompt) {
+      return !(isAnyRead && (watched.has(event.launch) || given.has(event.message)));
+    } else if (event.kind === "prompt") {
+      given.add(event.message);
     }
   }
   return false;
 }
 
 /**
- * Message `uuid` was steered into a turn on an `agy` that read it, or before any read of `agy`'s could be seen, and
+ * Message `uuid` was steered into a turn on an `agy` that read it, or before any read of its own could be seen, and
  * exited holding its prompt, and only the turn's opening message went to the next `agy` (#87).
  */
 function isReadSteerLostToRelaunch(trace: Trace, uuid: string | undefined): boolean {
@@ -96,6 +104,38 @@ function isReadSteerLostToRelaunch(trace: Trace, uuid: string | undefined): bool
       (isReadOn(facts, steered.launch, uuid) || isGivenUnwatched(trace, steered.prompt)) &&
       !facts.prompts.some((later) => later.message === uuid && later.prompt > steered.prompt) &&
       isOpenerResent(steered),
+  );
+}
+
+type PromptEvent = Extract<TraceEvent, { readonly kind: "prompt" }>;
+
+function carriedBy(prompt: PromptEvent): readonly (string | undefined)[] {
+  return [prompt.message, ...(prompt.joined ?? [])];
+}
+
+/**
+ * Message `uuid` was given again after another in one prompt, to an `agy` whose transcript then showed a read cut short
+ * that fits a copy an `agy` lost before it kept of a prompt carrying a message of that one too (`withUnnamedRead`).
+ */
+function isCreditedWithLostCopy(trace: Trace, uuid: string | undefined): boolean {
+  const prompts = trace.filter((event): event is PromptEvent => event.kind === "prompt");
+  const { exited } = promptFactsOf(trace);
+  const isCopyRead = (given: PromptEvent, event: TraceEvent): boolean =>
+    event.kind === "read" &&
+    event.isCut &&
+    event.launch === given.launch &&
+    prompts.some(
+      (kept) =>
+        kept.prompt === event.prompt &&
+        kept.launch < given.launch &&
+        exited.has(kept.launch) &&
+        carriedBy(kept).some((message) => carriedBy(given).includes(message)),
+    );
+  return prompts.some(
+    (given) =>
+      uuid !== undefined &&
+      (given.joined ?? []).includes(uuid) &&
+      trace.some((event) => isCopyRead(given, event)),
   );
 }
 
@@ -146,6 +186,7 @@ function isSentNowAhead(trace: Trace, uuid: string | undefined): boolean {
 
 export {
   isCancelledAsSuccess,
+  isCreditedWithLostCopy,
   isOpenerResentAfterRead,
   isReadSteerLostToRelaunch,
   isSentNowAhead,

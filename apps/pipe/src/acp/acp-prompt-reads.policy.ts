@@ -195,9 +195,11 @@ function isReadOf(copy: string, read: UnnamedRead): boolean {
 /**
  * A read whose whole text names no prompt. First, a read of a copy a lost `agy` kept unread (`lost`, by their texts),
  * which is no prompt of this `agy`'s: `agy` reads such a copy first, with the next prompt it takes, as it reads one it
- * kept through a Stop (agy 1.5.32), so a cut read that could be the copy's or that of a prompt given again starting
- * with the same words is the copy's. It is the read of the messages the copy carried that this `agy` was given again
- * and waits to read, and of no other. Else the read of the first prompt given whose text starts as a cut read's does
+ * kept through a Stop (agy 1.5.32). It is the read of the messages the copy carried that this `agy` was given again
+ * and waits to read. Whether `agy` reads such a copy is not known, so a cut read that could be the copy's or that of a
+ * prompt given again starting with the same words is the read of every message either carried: one taken as read too
+ * soon is shown early, and `agy` still reads it from the prompt it holds unless it exits first, when it is not given
+ * again; one left unread would be given to `agy` once more and run twice. Else the read of the first prompt given whose text starts as a cut read's does
  * (`withCutRead`); else, by the order `agy` reads its prompts in, the read of the first prompt given carrying the
  * oldest message the turn waits on (`oldest`), whose text `agy` wrote in a shape the bridge does not know (about 1.5%
  * of reads).
@@ -209,7 +211,13 @@ function withUnnamedRead(
 ): PromptRead & { readonly lost: readonly SentPrompt[]; readonly isByOrder: boolean } {
   const copy = lost.find((kept) => isReadOf(kept.body, read));
   if (copy !== undefined) {
-    const given = [copy.uuid, ...copy.joined].filter((uuid) => isAwaitingRead(reads, uuid));
+    const cut = withCutRead(reads, read.cut);
+    const carried = [copy.uuid, ...copy.joined];
+    if (cut.read !== undefined) {
+      carried.push(cut.read, ...cut.joined);
+    }
+    const given = carried.filter((uuid, at) => isAwaitingRead(reads, uuid) && carried.indexOf(uuid) === at);
+    // The prompt stays in the table: where `agy` read the copy, it still reads the prompt next.
     return {
       reads,
       read: undefined,

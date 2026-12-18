@@ -50,6 +50,7 @@ function createTurnSteerState(): TurnSteerState {
     reads: createPromptReads(),
     readsOf: undefined,
     isReadWatched: false,
+    isAgyWatched: false,
     lostCopies: [],
     steerCount: 0,
     replied: undefined,
@@ -95,9 +96,13 @@ function submitSteer(
     entry.uuid,
   ];
   // Shown once `agy` reads it (`acp-steer-read.service.ts`), which is not before the step it is in ends; with no
-  // read to be seen, as it is given.
+  // read to be seen, as it is given. So is one first given to an `agy` that has shown no step of its own yet.
+  let isWatched = state.steer.isAgyWatched;
+  if (entry.steerOrder !== undefined || entry.isHeldByAgy === true) {
+    isWatched = state.steer.isReadWatched;
+  }
   state.steer.unshown.push(accepted);
-  showUnlessReadWatched(state, [accepted]);
+  showUnlessReadWatched(state, [accepted], isWatched);
   void answer.then(
     (settled: AcpAnswer): void => {
       if (pending !== undefined) {

@@ -23,6 +23,9 @@ import {
 /** The connection each coordinator's transcript is watched for, by its own name (`AcpConnection.generation`). */
 const watchedGenerations = new WeakMap<WakeupState, string | undefined>();
 
+/** The `agy` connection each coordinator's transcript is watched for. */
+const watchedConnections = new WeakMap<WakeupState, LiveSession["connection"]>();
+
 /** Watches the live conversation's transcript in place of whichever one was watched before. */
 function watchConversation(
   state: WakeupState,
@@ -30,12 +33,19 @@ function watchConversation(
   onStep: (step: WakeupTranscriptStep) => void,
 ): void {
   state.watcher?.stop();
+  // Whether this `agy`'s own reads can be seen is known once a step of its transcript is read, whatever the one before
+  // it showed: an `agy` started again may write its transcript elsewhere. Told by the connection itself, as one
+  // started with no launch witness has no generation to tell it by.
+  if (watchedConnections.get(state) !== live.connection) {
+    state.session.steer.isAgyWatched = false;
+  }
+  watchedConnections.set(state, live.connection);
   if (state.watchedConversation !== live.acpSessionId) {
     // Counted against the old conversation's steps, every early step of this one would look already seen.
     state.lastSeenStepIndex = undefined;
     state.watchedConversation = live.acpSessionId;
-    // Whether this conversation's reads can be seen is known once a step of its transcript is read.
     state.session.steer.isReadWatched = false;
+    state.session.steer.isAgyWatched = false;
   }
   watchedGenerations.set(state, live.connection.generation);
   state.watcher = state.session.deps.wakeupWatch?.watch({ agySessionId: live.acpSessionId, onStep });

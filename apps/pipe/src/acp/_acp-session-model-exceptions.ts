@@ -1,3 +1,4 @@
+import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import { closeAndSettle, settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
@@ -6,6 +7,7 @@ import { applyOp, startModelRun } from "./_acp-session-model.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import {
   isCancelledAsSuccess,
+  isCreditedWithLostCopy,
   isOpenerResentAfterRead,
   isReadSteerLostToRelaunch,
   isSentNowAhead,
@@ -31,7 +33,7 @@ const EXCEPTIONS: readonly Exception[] = [
     verdict: "defect",
     why:
       "The same revive, when agy had read a message steered into the turn before it ended, or was given it before " +
-      "any read of agy's could be seen: the translator gives the turn's opening message " +
+      "any read of that agy's own could be seen: the translator gives the turn's opening message " +
       "to the next agy (reviveAndResendPrompt) and the turn ends with a success, while the steered message, " +
       "which may not have been acted on, is neither given again nor reported. #87.",
     cite: REVIVE_CITE,
@@ -109,6 +111,54 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "read", isCut: false },
       { kind: "finish", end: "failed" },
     ],
+  },
+  {
+    invariant:
+      "a person's steered message is echoed to Desktop only after agy's read of it, and before the turn's result",
+    subject: "an echo before agy read the message",
+    verdict: "intended",
+    why:
+      "A read agy cut short can fit both the copy a lost agy kept and the prompt given again to the next agy carrying " +
+      "the same message and one after it. Whether a resumed agy reads such a copy is not known, so the read is taken " +
+      "as the read of every message either carried: where agy reads the copy first, the later message is shown a " +
+      "little before agy reads the prompt it still holds, and reads next. Taken as unread instead, it would be given " +
+      "to agy once more at a Stop where agy read the prompt, and run twice.",
+    cite: "withUnnamedRead, observeInputRead",
+    holdsFor: isCreditedWithLostCopy,
+    minimal: [
+      { kind: "user" },
+      { kind: "interrupt" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "finish", end: "end_turn" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: true },
+    ],
+    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
+  },
+  {
+    invariant: "a message agy let go of unread is given to agy again",
+    subject: "a message agy held only as the copy it kept, which it reads and does not act on",
+    verdict: "intended",
+    why:
+      "The cost of taking a read that fits both a lost agy's copy and the prompt given again as the read of every " +
+      "message either carried: where agy read only the copy, and exits too before it reads the prompt it holds, the " +
+      "later message, already shown, is not given to agy a third time. Agy saw it only as history. Taken as unread " +
+      "instead, the same exit after a read of the prompt would give it to agy again, and run it twice.",
+    cite: "withUnnamedRead, noteJoinedRead",
+    holdsFor: isCreditedWithLostCopy,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: true },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
   },
   {
     invariant: "messages first reach agy in the order Desktop sent them",
