@@ -217,6 +217,22 @@ const HELD_SEQUENCES: readonly Regression[] = [
       "turn's result, as before reads were watched (seeds 216005069 and -1841811935, shrunk)",
     ops: [{ kind: "user" }, { kind: "user" }, { kind: "interrupt" }, { kind: "exit", isPromptFirst: false }],
   },
+  {
+    name:
+      "a message an agy exited holding unread, given to the next agy as its turn's own and let go of unread again as " +
+      "that agy exits too, is given back once more, not reported as a message that could not run (seed 681162957, " +
+      "shrunk)",
+    flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: "low" },
+    ops: [
+      { kind: "user", priority: "later" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "exit", isPromptFirst: false },
+    ],
+  },
 ];
 
 const READ_REGRESSIONS = bothWays(READ_SEQUENCES);
