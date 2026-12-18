@@ -116,8 +116,10 @@ function legsOf(matrix: Readonly<Record<string, unknown>>): readonly Leg[] {
   return [...product, ...appended];
 }
 
-/** A `matrix.<key>` the job's `runs-on` reads. */
-const RUNS_ON_KEYS = /matrix\.(?<key>[A-Za-z_][\w-]*)/gu;
+/** A key the job's `runs-on` reads from the matrix, written as `matrix.key`, `matrix['key']` or `matrix["key"]`. */
+const RUNS_ON_KEYS = /matrix(?:\.(?<dotted>[A-Za-z_][\w-]*)|\[\s*["'](?<quoted>[^"']+)["']\s*\])/gu;
+/** Whether `runs-on` reads the matrix at all. */
+const READS_THE_MATRIX = /matrix/u;
 
 /**
  * The keys that say which platform a leg belongs to: the ones the job's own `runs-on` reads, since those are what
@@ -129,12 +131,12 @@ const RUNS_ON_KEYS = /matrix\.(?<key>[A-Za-z_][\w-]*)/gu;
  * a platform by itself: an entry that adds one field to one leg would split that platform in two and leave each half
  * looking short of shards. A leg missing a key `runs-on` reads is its own platform, named by what it does carry.
  */
-function platformKeysOf(legs: readonly Leg[], runsOn: string): readonly string[] {
-  // Actions resolves `matrix.OS` to the matrix's `os`, so the key a leg carries is found however `runs-on` spells it.
-  const [first] = legs;
-  const carried = new Map(Object.keys(first ?? {}).map((key) => [key.toLowerCase(), key]));
+function matrixKeysIn(runsOn: string, legs: readonly Leg[] = []): readonly string[] {
+  // Actions resolves `matrix.OS` to the matrix's `os`, so a key is found however `runs-on` spells it. The spellings
+  // are taken from every leg, not the first: an entry that carries no `os` can be the first leg of all.
+  const carried = new Map(legs.flatMap((leg) => Object.keys(leg)).map((key) => [key.toLowerCase(), key]));
   const read = [...runsOn.matchAll(RUNS_ON_KEYS)].flatMap((found) => {
-    const spelled = found.groups?.key;
+    const spelled = found.groups?.dotted ?? found.groups?.quoted;
     if (spelled === undefined) {
       return [];
     }
@@ -144,9 +146,20 @@ function platformKeysOf(legs: readonly Leg[], runsOn: string): readonly string[]
     }
     return [key];
   });
+  return [...new Set(read)].sort((left, right) => left.localeCompare(right));
+}
+
+/** Whether `runs-on` reads the matrix but names no key this can read: the platform a leg lands on is then unknown. */
+function runsOnIsUnreadable(runsOn: string, legs: readonly Leg[]): boolean {
+  return READS_THE_MATRIX.test(runsOn) && matrixKeysIn(runsOn, legs).length === 0;
+}
+
+function platformKeysOf(legs: readonly Leg[], runsOn: string): readonly string[] {
+  const read = matrixKeysIn(runsOn, legs);
   if (read.length > 0) {
-    return [...new Set(read)].sort((left, right) => left.localeCompare(right));
+    return read;
   }
+  const [first] = legs;
   if (first === undefined) {
     return [];
   }
@@ -169,4 +182,4 @@ function platformsOf(legs: readonly Leg[], runsOn = ""): Map<string, string[]> {
   return platforms;
 }
 
-export { type Leg, legsOf, mappingOf, matrixOfJob, namesOf, platformsOf, sequenceOf };
+export { type Leg, legsOf, mappingOf, matrixOfJob, namesOf, platformsOf, runsOnIsUnreadable, sequenceOf };

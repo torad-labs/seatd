@@ -8,6 +8,12 @@ const expression = (body: string): string => `$${"{{"} ${body} ${"}}"}`;
 const ONE_LABEL = `${expression("matrix.os")}`;
 /** GitHub's other form: a mapping, whose labels read the same key. */
 const A_LABEL_MAPPING = `\n      group: hosted\n      labels: ${expression("matrix.os")}`;
+/** The key as a quoted name, for the bracket syntax below. */
+const QUOTED_OS = "'os'";
+/** The same mapping, reading the same key in bracket syntax, which Actions reads the same way. */
+const A_BRACKET_READ: string = A_LABEL_MAPPING.replace(".os", `[${QUOTED_OS}]`);
+/** A reading of the matrix that names no key at all. */
+const AN_UNREADABLE_LABEL = `${expression("matrix")}`;
 
 /** What `--shard=` is given in the workflows below, inside the quotes the template writes: the leg's own part, by way
  * of the variable ci.yml sets from it. */
@@ -202,6 +208,30 @@ test("a `runs-on` mapping still says which machine a leg lands on", () => {
   const findings = ciShardFindings(workflowWith(matrix, THE_LEG_S_PART, A_LABEL_MAPPING));
   expect(findings.some((finding) => finding.includes("ubuntu-latest") && finding.includes("2/2"))).toBe(true);
   expect(findings.some((finding) => finding.includes("macos-latest") && finding.includes("1/2"))).toBe(true);
+});
+
+test("a platform key is read in bracket syntax too, and from whichever leg carries it", () => {
+  // `matrix['os']` is as valid as `matrix.os`, and the leg that carries `os` may not be the first one.
+  const matrix = `        os: [ubuntu-latest, macos-latest]
+        part: [static, 1/2, 2/2]
+        exclude:
+          - os: ubuntu-latest
+            part: 2/2
+          - os: macos-latest
+            part: 1/2
+        include:
+          - part: lint`;
+  const findings = ciShardFindings(workflowWith(matrix, THE_LEG_S_PART, A_BRACKET_READ));
+  expect(findings.some((finding) => finding.includes("ubuntu-latest") && finding.includes("2/2"))).toBe(true);
+  expect(findings.some((finding) => finding.includes("macos-latest") && finding.includes("1/2"))).toBe(true);
+});
+
+test("a `runs-on` that reads the matrix but names no key this can follow is reported, not guessed at", () => {
+  // Falling back to the keys the legs share cannot tell one platform's shards from another's once a leg carries no
+  // `os`, so a spelling this does not know fails the check rather than passing an incomplete matrix quietly.
+  const matrix = bothPlatforms(["static", "1/2", "2/2"]);
+  const findings = ciShardFindings(workflowWith(matrix, THE_LEG_S_PART, AN_UNREADABLE_LABEL));
+  expect(findings.some((finding) => finding.includes("cannot follow"))).toBe(true);
 });
 
 test("a part that is no shard of the count is reported, whatever else the platform runs", () => {

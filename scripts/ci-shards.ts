@@ -11,7 +11,7 @@
 // The counts come from the matrix itself. Neither this nor the workflow says how many shards a platform should have: a
 // second place to say the number would be a second place to forget.
 
-import { legsOf, mappingOf, matrixOfJob, platformsOf } from "./ci-shards-matrix.ts";
+import { legsOf, mappingOf, matrixOfJob, platformsOf, runsOnIsUnreadable } from "./ci-shards-matrix.ts";
 import { wiringFindings } from "./ci-shards-wiring.ts";
 
 /** A shard leg's `part`, as `i/n`. */
@@ -122,7 +122,17 @@ export function ciShardFindings(yaml: string): string[] {
   // Stringified rather than cast: `runs-on` is a label, a list of them, or a mapping of `group` and `labels`, and a
   // mapping cast to a string says only `[object Object]`, which would hide the `matrix.<key>` its labels read.
   const runsOn = JSON.stringify(mappingOf(jobs[job])["runs-on"] ?? "");
-  for (const [platform, parts] of platformsOf(legsOf(matrixOfJob(jobs[job])), runsOn)) {
+  const legs = legsOf(matrixOfJob(jobs[job]));
+  if (runsOnIsUnreadable(runsOn, legs)) {
+    // Rather than fall back to the keys the legs share, which cannot tell one platform's shards from another's when a
+    // leg carries no `os`: an unreadable `runs-on` is said out loud, so a spelling this does not know fails the check
+    // instead of passing an incomplete matrix.
+    return [
+      `the \`runs-on\` of \`${job}\` reads the matrix in a way this cannot follow (${runsOn}), so which platform ` +
+        "each leg lands on is unknown and its shards cannot be held to 1/n … n/n",
+    ];
+  }
+  for (const [platform, parts] of platformsOf(legs, runsOn)) {
     findings.push(...shardFindings(whereOf(job, platform), parts));
   }
   return [...findings, ...wiringFindings(jobs, job)];
