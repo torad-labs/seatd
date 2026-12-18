@@ -9,7 +9,9 @@
 // shards are complete, not that the two agree.
 //
 // The counts come from the matrix itself. Neither this nor the workflow says how many shards a platform should have: a
-// second place to say eight would be a second place to forget.
+// second place to say the number would be a second place to forget.
+
+import { legsOf, mappingOf, matrixOfJob, namesOf, platformsOf, sequenceOf } from "./ci-shards-matrix.ts";
 
 /** A shard leg's `part`, as `i/n`. */
 const SHARD = /^(?<index>\d+)\/(?<count>\d+)$/u;
@@ -17,81 +19,14 @@ const SHARD = /^(?<index>\d+)\/(?<count>\d+)$/u;
 const SPACES = /\s+/u;
 /** How far a count may exceed the shards named before the count itself, not a missing shard, is what is wrong. */
 const SPARE_SHARDS = 4;
-/** The matrix keys that are not dimensions of its product. */
-const MATRIX_SHAPING_KEYS = ["include", "exclude"];
-
-/** One job of the matrix: the value the run gives each dimension. */
-type Leg = Readonly<Record<string, string>>;
-
-/** `value` as a mapping, or an empty one: YAML the workflow's shape does not fit is reported, never read. */
-function mappingOf(value: unknown): Readonly<Record<string, unknown>> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return {};
-  }
-  return Object.fromEntries(Object.entries(value));
-}
-
-/** `value` as a sequence, or an empty one. */
-function sequenceOf(value: unknown): readonly unknown[] {
-  if (Array.isArray(value)) {
-    return value;
-  }
-  return [];
-}
-
-/** The strings in `value`, whether the workflow wrote one name or a list of them. */
-function namesOf(value: unknown): readonly string[] {
-  if (Array.isArray(value)) {
-    return value.map(String);
-  }
-  if (value === undefined) {
-    return [];
-  }
-  return [String(value)];
-}
-
-/** A job's `matrix`, as a mapping. */
-function matrixOfJob(job: unknown): Readonly<Record<string, unknown>> {
-  return mappingOf(mappingOf(mappingOf(job).strategy).matrix);
-}
-
-/** An include or exclude entry as a leg: every field it names, as strings. */
-function entryLeg(entry: unknown): Leg {
-  return Object.fromEntries(Object.entries(mappingOf(entry)).map(([key, value]) => [key, String(value)]));
-}
-
-/** Whether `leg` has every field `pattern` names, with the same value: GitHub's rule for excluding a leg. */
-function legMatches(leg: Leg, pattern: Leg): boolean {
-  return Object.entries(pattern).every(([key, value]) => leg[key] === value);
-}
-
-/**
- * Every job the matrix runs: the product of its dimensions, less what `exclude` removes, plus what `include` adds.
- * An include entry that matches a leg of the product only adds fields to it, so it adds no leg of its own; one that
- * matches none is a leg in its own right, which is how a platform is given more shards than the product gives it.
- */
-function legsOf(matrix: Readonly<Record<string, unknown>>): readonly Leg[] {
-  const dimensions = Object.entries(matrix).filter(([key]) => !MATRIX_SHAPING_KEYS.includes(key));
-  // With no dimension of its own, a matrix is its `include` entries alone, not one leg with no fields.
-  let legs: Leg[] = [];
-  if (dimensions.length > 0) {
-    legs = [{}];
-  }
-  for (const [key, value] of dimensions) {
-    const values = namesOf(value);
-    legs = legs.flatMap((leg) => values.map((each) => ({ ...leg, [key]: each })));
-  }
-  for (const pattern of sequenceOf(matrix.exclude).map(entryLeg)) {
-    legs = legs.filter((leg) => !legMatches(leg, pattern));
-  }
-  for (const entry of sequenceOf(matrix.include).map(entryLeg)) {
-    if (!legs.some((leg) => legMatches(leg, entry))) {
-      legs.push(entry);
-    }
-  }
-  return legs;
-}
-
+/** A shard spelled out in a workflow's text, wherever it sits. */
+const SPELLED_SHARD = /\d+\/\d+/u;
+/** Every shard spelled out in one piece of text. */
+const SPELLED_SHARDS = /\d+\/\d+/gu;
+/** What a `bun test` is given for its `--shard=`. */
+const SHARD_ARGUMENT = /--shard=(?<argument>\S+)/u;
+/** The quotes a workflow may put around that argument. */
+const ARGUMENT_QUOTES = /["']/gu;
 /** A job's steps, each as a mapping. */
 function stepsOfJob(job: unknown): readonly Readonly<Record<string, unknown>>[] {
   return sequenceOf(mappingOf(job).steps).map(mappingOf);
@@ -209,33 +144,79 @@ function whereOf(job: string, platform: string): string {
   return `\`${job}\` on ${platform}`;
 }
 
-/** The legs grouped by everything but their `part`: one group per platform, each holding that platform's shards. */
-function platformsOf(legs: readonly Leg[]): Map<string, string[]> {
-  const platforms = new Map<string, string[]>();
-  for (const leg of legs) {
-    const platform = Object.entries(leg)
-      .filter(([key]) => key !== "part")
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([, value]) => value)
-      .join(", ");
-    const parts = platforms.get(platform) ?? [];
-    parts.push(leg.part ?? "");
-    platforms.set(platform, parts);
-  }
-  return platforms;
+/** What `--shard=` is given, as the workflow wrote it: `"$SHARD"`, `${{ matrix.part }}`, or a shard spelled out. */
+function shardArgumentOf(run: string): string {
+  const [, argument = ""] = SHARD_ARGUMENT.exec(run) ?? [];
+  return argument.replaceAll(ARGUMENT_QUOTES, "");
 }
 
-/** What is wrong with how a part reaches Bun, and with the jobs that read the matrix's result. */
-function wiringFindings(jobs: Readonly<Record<string, unknown>>, job: string): string[] {
+/** A step of a sharded job, as this rule reads one. */
+type Step = Readonly<Record<string, unknown>>;
+
+/**
+ * What is wrong with how the leg's part reaches Bun: a `--shard=` given a shard of its own rather than the part, so
+ * every leg runs that same one and the rest of the suite runs nowhere.
+ */
+function shardArgumentFindings(shardSteps: readonly Step[], job: string): string[] {
   const findings: string[] = [];
-  const shardSteps = stepsOfJob(jobs[job]).filter((step) => String(step.run ?? "").includes("--shard="));
-  const passesPart = shardSteps.length > 0 && jobMentions(jobs[job], "matrix.part");
-  if (!passesPart) {
+  if (!shardSteps.some((step) => stepMentions(step, "matrix.part"))) {
     findings.push(
       `no step of \`${job}\` passes its \`matrix.part\` to \`bun test --shard\`: the parts held here would not be ` +
         "the shards Bun cuts",
     );
   }
+  for (const step of shardSteps) {
+    const argument = shardArgumentOf(String(step.run ?? ""));
+    if (SPELLED_SHARD.test(argument)) {
+      findings.push(
+        `a \`bun test\` of \`${job}\` is given \`--shard=${argument}\` outright: every leg would run that one ` +
+          "shard and the rest of the suite would run nowhere",
+      );
+    }
+  }
+  return findings;
+}
+
+/**
+ * The two ways a leg stays green over files it never ran: a shard named in a step's `if`, since a step that does not
+ * run leaves its leg green, and `continue-on-error`, which has a failing leg read as a passing one.
+ */
+function excusedLegFindings(
+  jobs: Readonly<Record<string, unknown>>,
+  job: string,
+  steps: readonly Step[],
+): string[] {
+  const findings: string[] = [];
+  for (const step of steps) {
+    const named = String(step.if ?? "").match(SPELLED_SHARDS) ?? [];
+    if (named.length > 0) {
+      findings.push(
+        `a step of \`${job}\` names ${named.join(", ")} in its \`if\`: a step that does not run leaves its leg ` +
+          "green, so that shard's files would pass nowhere",
+      );
+    }
+  }
+  const excused = [
+    mappingOf(jobs[job])["continue-on-error"],
+    ...steps.map((step) => step["continue-on-error"]),
+  ];
+  if (excused.some((value) => value !== undefined)) {
+    findings.push(
+      `\`${job}\` carries \`continue-on-error\`: a leg that fails would still read as one that passed, and the ` +
+        "aggregators would stay green over files that did not pass",
+    );
+  }
+  return findings;
+}
+
+/** What is wrong with how a part reaches Bun, and with the jobs that read the matrix's result. */
+function wiringFindings(jobs: Readonly<Record<string, unknown>>, job: string): string[] {
+  const steps = stepsOfJob(jobs[job]);
+  const shardSteps = steps.filter((step) => String(step.run ?? "").includes("--shard="));
+  const findings: string[] = [
+    ...shardArgumentFindings(shardSteps, job),
+    ...excusedLegFindings(jobs, job, steps),
+  ];
   for (const step of shardSteps) {
     const paths = pathArgumentsOf(String(step.run ?? ""));
     if (paths.length > 0) {

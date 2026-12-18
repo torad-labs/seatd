@@ -289,18 +289,25 @@ Refresh them when one shard takes much longer than the others; a stale hint
 unbalances the shards but leaves no test out.
 
 Each platform is cut on its own, because the same files take about 1.9x as long
-on a hosted macOS runner: ubuntu in five shards, macOS in eight, each chosen so
+on a hosted macOS runner: ubuntu in five shards, macOS in six, each chosen so
 the platform's slowest test leg lands near its own static job, which is the
-floor no sharding beats.
+floor no sharding beats. Cutting finer is not always faster: a file's time
+depends on what runs beside it, and macOS cut in eight gathered the heavy
+process-spawning files into one shard, which ran longer than four shards did.
 
 What leaves tests out is a matrix that no longer runs every shard of a platform.
 Bun's `--shard=i/n` cuts the discovered files into n ranges that hold each file
-once, so dropping `8/8` from macOS would leave an eighth of the suite unrun with
+once, so dropping `6/6` from macOS would leave a sixth of the suite unrun with
 both required checks still green. `scripts/ci-shards.ts` reads the workflow and
 refuses that, taking each platform's n from the matrix itself rather than from a
-number kept beside it, and reading `include` and `exclude` as GitHub does so a
-leg dropped by either is caught too. It runs in `bun run check` and in CI's
-static part, which always runs, as well as in its own tests.
+number kept beside it, and expanding `include` and `exclude` as GitHub does --
+an entry is matched against the product's own values and merged into every leg
+it belongs on, so an entry that silently overwrites another's `part` is read as
+the one job GitHub would run rather than as two. It also refuses the ways a
+complete matrix still leaves files unrun: a `--shard=` given a shard outright, a
+shard named in a step's `if`, and `continue-on-error`, each of which would keep
+the required checks green over files that never ran. It runs in `bun run check`
+and in CI's static part, which always runs, as well as in its own tests.
 
 For a serial comparison, use `bun test --timeout=30000` instead.
 

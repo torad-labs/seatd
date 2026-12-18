@@ -4,8 +4,12 @@ import { ciShardFindings } from "./ci-shards.ts";
 /** An Actions expression, built rather than written, so the source holds no `${{` of its own. */
 const expression = (body: string): string => `$${"{{"} ${body} ${"}}"}`;
 
-/** The matrix of a workflow of ci.yml's shape, indented as its own block. */
-const workflowWith = (matrix: string): string => `
+/** What `--shard=` is given in the workflows below, inside the quotes the template writes: the leg's own part, by way
+ * of the variable ci.yml sets from it. */
+const THE_LEG_S_PART = "$SHARD";
+
+/** The matrix of a workflow of ci.yml's shape, indented as its own block, and what its `--shard=` is given. */
+const workflowWith = (matrix: string, shard: string = THE_LEG_S_PART): string => `
 name: CI
 jobs:
   parts:
@@ -16,7 +20,7 @@ ${matrix}
       - name: Tests
         env:
           SHARD: ${expression("matrix.part")}
-        run: bun test --shard="$SHARD" --timings=scripts/test-timings.json
+        run: bun test --shard="${shard}" --timings=scripts/test-timings.json
   check:
     needs: parts
     steps:
@@ -89,13 +93,65 @@ test("one platform cut into two counts at once is reported", () => {
   expect(findings[0]).toContain("4 and 3");
 });
 
-test("the same shard twice in a list is reported, where in `include` it is one leg with more fields", () => {
+test("the same shard twice is reported, named in a list or in `include`", () => {
   const listed = ciShardFindings(workflowWith(bothPlatforms(["static", "1/3", "2/3", "2/3"])));
   expect(listed.some((finding) => finding.includes("more than once"))).toBe(true);
   expect(listed.some((finding) => finding.includes("3/3") && finding.includes("not run"))).toBe(true);
-  // An include entry that matches a leg extends it, so naming 2/3 twice there is one leg and no defect.
+  // Two include entries naming the same shard are two jobs, not one: GitHub never matches an entry against a leg
+  // another entry created, so the second does not extend the first.
   const included = perPlatform({ "macos-latest": ["static", "1/2", "2/2", "2/2"] });
-  expect(ciShardFindings(workflowWith(included))).toEqual([]);
+  expect(ciShardFindings(workflowWith(included)).some((finding) => finding.includes("more than once"))).toBe(
+    true,
+  );
+});
+
+test("an `include` that overwrites the `part` of an existing leg is read as GitHub runs it", () => {
+  // With `os` the only dimension, `part` is a field no product leg holds, so every entry joins the leg of its own
+  // `os` and overwrites the `part` the entry before it added. GitHub runs two jobs, 5/5 on ubuntu and 6/6 on macOS.
+  // Reading each entry as a leg of its own would see thirteen legs with every shard accounted for, and eleven of the
+  // twelve shards would run nowhere with both aggregators green.
+  const matrix = `        os: [ubuntu-latest, macos-latest]
+${perPlatform({
+  "ubuntu-latest": ["static", "1/5", "2/5", "3/5", "4/5", "5/5"],
+  "macos-latest": ["static", "1/6", "2/6", "3/6", "4/6", "5/6", "6/6"],
+})}`;
+  const findings = ciShardFindings(workflowWith(matrix));
+  expect(findings.some((finding) => finding.includes("ubuntu-latest") && finding.includes("not run"))).toBe(
+    true,
+  );
+  expect(findings.some((finding) => finding.includes("macos-latest") && finding.includes("1 shard(s)"))).toBe(
+    true,
+  );
+});
+
+test("an `include` that only adds a field to a leg leaves that platform whole", () => {
+  const matrix = `${bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"])}
+        include:
+          - os: macos-latest
+            part: 4/4
+            slow: true`;
+  expect(ciShardFindings(workflowWith(matrix))).toEqual([]);
+});
+
+test("a `bun test` given a shard outright is reported, since every leg would run that one", () => {
+  const workflow = workflowWith(bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"]), "1/4");
+  expect(ciShardFindings(workflow).some((finding) => finding.includes("outright"))).toBe(true);
+});
+
+test("a shard named in a step's `if` is reported, since a step that does not run leaves its leg green", () => {
+  const workflow = workflowWith(bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"])).replace(
+    "      - name: Tests\n",
+    `      - name: Tests\n        if: ${expression("matrix.part != '4/4'")}\n`,
+  );
+  expect(ciShardFindings(workflow).some((finding) => finding.includes("in its `if`"))).toBe(true);
+});
+
+test("`continue-on-error` is reported, since a leg that failed would read as one that passed", () => {
+  const workflow = workflowWith(bothPlatforms(["static", "1/4", "2/4", "3/4", "4/4"])).replace(
+    "    steps:\n      - name: Tests",
+    "    continue-on-error: true\n    steps:\n      - name: Tests",
+  );
+  expect(ciShardFindings(workflow).some((finding) => finding.includes("continue-on-error"))).toBe(true);
 });
 
 test("a part that is no shard of the count is reported, whatever else the platform runs", () => {

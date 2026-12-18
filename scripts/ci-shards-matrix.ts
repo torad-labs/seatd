@@ -1,0 +1,147 @@
+// How GitHub expands a job's `strategy.matrix` into the jobs it runs, and which of them belong to one platform. The
+// shard rules in ci-shards.ts hold each platform's shards to 1/n ... n/n, and they can only do that over the legs the
+// run will really have: a matrix is not its `include` entries, and an entry that overwrites another's field is not a
+// leg of its own. See CONTRIBUTING.md.
+
+/** The matrix keys that are not dimensions of its product. */
+const MATRIX_SHAPING_KEYS = ["include", "exclude"];
+
+/** One job of the matrix: the value the run gives each dimension. */
+type Leg = Readonly<Record<string, string>>;
+
+/** `value` as a mapping, or an empty one: YAML the workflow's shape does not fit is reported, never read. */
+function mappingOf(value: unknown): Readonly<Record<string, unknown>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {};
+  }
+  return Object.fromEntries(Object.entries(value));
+}
+
+/** `value` as a sequence, or an empty one. */
+function sequenceOf(value: unknown): readonly unknown[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  return [];
+}
+
+/** The strings in `value`, whether the workflow wrote one name or a list of them. */
+function namesOf(value: unknown): readonly string[] {
+  if (Array.isArray(value)) {
+    return value.map(String);
+  }
+  if (value === undefined) {
+    return [];
+  }
+  return [String(value)];
+}
+
+/** A job's `matrix`, as a mapping. */
+function matrixOfJob(job: unknown): Readonly<Record<string, unknown>> {
+  return mappingOf(mappingOf(mappingOf(job).strategy).matrix);
+}
+
+/** An include or exclude entry as a leg: every field it names, as strings. */
+function entryLeg(entry: unknown): Leg {
+  return Object.fromEntries(Object.entries(mappingOf(entry)).map(([key, value]) => [key, String(value)]));
+}
+
+/** Whether `leg` has every field `pattern` names, with the same value: GitHub's rule for excluding a leg. */
+function legMatches(leg: Leg, pattern: Leg): boolean {
+  return Object.entries(pattern).every(([key, value]) => leg[key] === value);
+}
+
+/** The matrix keys that are dimensions of its product, in the order the workflow wrote them. */
+function dimensionKeysOf(matrix: Readonly<Record<string, unknown>>): readonly string[] {
+  return Object.keys(matrix).filter((key) => !MATRIX_SHAPING_KEYS.includes(key));
+}
+
+/**
+ * Whether an include entry belongs on the product leg `original`. GitHub decides this on the product's own values
+ * alone: an entry joins a combination when it can do so without overwriting a value the product gave it, and the
+ * fields it names outside those keys are added, overwriting what an earlier entry added. So the test is against the
+ * leg as the product made it, never as an earlier entry left it, and never against a leg `include` created.
+ */
+function entryBelongs(original: Leg, entry: Leg, dimensions: readonly string[]): boolean {
+  return dimensions.every((key) => entry[key] === undefined || entry[key] === original[key]);
+}
+
+/** The product of the matrix's dimensions, less what `exclude` removes. */
+function productOf(matrix: Readonly<Record<string, unknown>>, dimensions: readonly string[]): Leg[] {
+  // With no dimension of its own, a matrix is its `include` entries alone, not one leg with no fields.
+  let product: Leg[] = [];
+  if (dimensions.length > 0) {
+    product = [{}];
+  }
+  for (const key of dimensions) {
+    const values = namesOf(matrix[key]);
+    product = product.flatMap((leg) => values.map((each) => ({ ...leg, [key]: each })));
+  }
+  for (const pattern of sequenceOf(matrix.exclude).map(entryLeg)) {
+    product = product.filter((leg) => !legMatches(leg, pattern));
+  }
+  return product;
+}
+
+/**
+ * Every job the matrix runs, as GitHub expands it: the product of its dimensions, then each `include` entry merged
+ * into every product leg it belongs on, or appended as a leg of its own when it belongs on none. Appending is how a
+ * platform is given more shards than the product gives it; merging is how a leg is given one more field.
+ *
+ * Reading the two as one was a hole. An entry that names a dimension's value and a `part` the product has no
+ * dimension for overwrites the `part` an earlier entry added, so a matrix GitHub runs as two jobs read here as
+ * thirteen with every shard accounted for, and eleven shards would run nowhere with both aggregators green.
+ */
+function legsOf(matrix: Readonly<Record<string, unknown>>): readonly Leg[] {
+  const dimensions = dimensionKeysOf(matrix);
+  const product = productOf(matrix, dimensions);
+  // The legs as the product made them, beside the copies the entries write into: an entry is matched against the
+  // first and merged into the second, so one entry's field does not hide the next entry's leg from it.
+  const originals: readonly Leg[] = product.map((leg) => ({ ...leg }));
+  const appended: Leg[] = [];
+  for (const entry of sequenceOf(matrix.include).map(entryLeg)) {
+    const at = originals.flatMap((leg, index) => {
+      if (entryBelongs(leg, entry, dimensions)) {
+        return [index];
+      }
+      return [];
+    });
+    if (at.length === 0) {
+      appended.push(entry);
+    }
+    for (const index of at) {
+      Object.assign(product[index] ?? {}, entry);
+    }
+  }
+  return [...product, ...appended];
+}
+
+/**
+ * The keys that say which platform a leg belongs to: the ones every leg carries, less `part`. A key only some legs
+ * have cannot name a platform -- an include entry that adds one field to one leg would otherwise split that platform
+ * in two and have each half look short of shards.
+ */
+function platformKeysOf(legs: readonly Leg[]): readonly string[] {
+  const [first] = legs;
+  if (first === undefined) {
+    return [];
+  }
+  return Object.keys(first)
+    .filter((key) => key !== "part" && legs.every((leg) => leg[key] !== undefined))
+    .sort((left, right) => left.localeCompare(right));
+}
+
+/** The legs grouped by platform, each group holding that platform's shards. */
+function platformsOf(legs: readonly Leg[]): Map<string, string[]> {
+  const keys = platformKeysOf(legs);
+  const platforms = new Map<string, string[]>();
+  for (const leg of legs) {
+    const platform = keys.map((key) => leg[key]).join(", ");
+    const parts = platforms.get(platform) ?? [];
+    parts.push(leg.part ?? "");
+    platforms.set(platform, parts);
+  }
+  return platforms;
+}
+
+export { type Leg, legsOf, mappingOf, matrixOfJob, namesOf, platformsOf, sequenceOf };
