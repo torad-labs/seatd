@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { ENTER, PASTE_END, PASTE_START, seat, settle } from "./_submit-world.ts";
+import { ENTER, hashOf, PASTE_END, PASTE_START, START_MS, seat, settle } from "./_submit-world.ts";
 import { CLAUDE_RULE, enterIn, LONG_TEXT, pastedPieces } from "./_turn-entry-enter.ts";
+import { SETTLE_MS } from "./_turn-entry-fixtures.ts";
 import { type ClaudeWorld, claudeWorld } from "./_turn-entry-world.ts";
 
 const ONE_NEWLINE = 1;
@@ -23,6 +24,7 @@ describe("a whole message entered into a Claude-like box", () => {
     const { outcome, typingStarts } = await enterIn(world, { text: LONG_TEXT });
 
     expect(outcome).toMatchObject({ kind: "entered", enterPresses: 1 });
+    expect(outcome.screenHash).toBe(hashOf(world.screen));
     expect(typingStarts).toBe(1);
     const sent = world.keyboard.sent(seat);
     const pieces = pastedPieces(sent);
@@ -48,6 +50,15 @@ describe("a whole message entered into a Claude-like box", () => {
 
     expect(outcome).toMatchObject({ kind: "entered", pieceCount: 1 });
     expect(world.keyboard.sent(seat)).toEqual([`${PASTE_START}Ship it.${PASTE_END}`, ENTER]);
+  });
+
+  test("a piece the box can show nothing of waits out the settle window before the entry goes on", async () => {
+    const world = claudeWorld({ hasShellMode: true });
+
+    const { outcome } = await enterIn(world, { text: "!", hiddenPrefix: "!" });
+
+    expect(outcome).toMatchObject({ kind: "entered" });
+    expect(world.clock.monotonicMs() - START_MS).toBeGreaterThanOrEqual(SETTLE_MS);
   });
 
   test("a leading ! the program takes as a mode switch is expected without it, and the entry still completes", async () => {

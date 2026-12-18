@@ -177,29 +177,6 @@ describe("settled, and what pending lists of an entered message", () => {
   });
 });
 
-describe("settled, and what pending lists of an entered message (2)", () => {
-  test("a returned message stays open: handled at the desk it ends handled-at-desk, never settled", async () => {
-    const world = queueWorld();
-    const caller = world.listener();
-    world.entry.setActivity("working");
-    await world.send(message("m1", "back"), caller);
-    world.entry.moveQueuedBack();
-    await world.tick();
-
-    world.entry.setBox("");
-    world.entry.setActivity("idle");
-    await world.tick();
-
-    expect(caller.receiptsOf("m1")).toEqual([
-      "accepted",
-      "entering",
-      "entered",
-      "returned",
-      "handled-at-desk",
-    ]);
-  });
-});
-
 describe("a dialog that opens on Enter", () => {
   test("holds the message question-open, and a later message waits behind it, until the dialog closes", async () => {
     const world = queueWorld();

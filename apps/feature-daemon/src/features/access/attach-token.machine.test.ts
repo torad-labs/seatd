@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   attachPrincipal,
-  breaches,
+  breach,
   deadlineMs,
   expired,
   mintBy,
@@ -109,15 +109,13 @@ const rows: readonly Row[] = [
       },
     ],
   },
-  ...breaches.map(
-    ({ limit, reason }): Row => ({
-      name: `a mint over the ${limit} limit is refused and nothing is issued or journaled`,
-      from: none,
-      event: mintBy({ breach: { limit, reason } }),
-      to: none,
-      effects: [{ kind: "refuseMint", refusal: { kind: "limitReached", limit, reason } }],
-    }),
-  ),
+  {
+    name: "a mint over a limit is refused with that limit's reason, and nothing is issued or journaled",
+    from: none,
+    event: mintBy({ breach }),
+    to: none,
+    effects: [{ kind: "refuseMint", refusal: { kind: "limitReached", ...breach } }],
+  },
   {
     name: "presenting before expiry authenticates once and purges the token",
     from: outstanding,

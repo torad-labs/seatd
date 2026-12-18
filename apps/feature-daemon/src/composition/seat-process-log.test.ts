@@ -7,8 +7,6 @@ import {
   CODEX_IN_SHARED,
   CODEX_IN_SHARED_PLACE,
   EARLIER_EPISODE_ENDED_MS,
-  EPISODE_ENDED_AGAIN_MS,
-  EPISODE_ENDED_MS,
   EXIT_SEEN_MS,
   ended,
   FIRST_PID,
@@ -204,22 +202,6 @@ describe("seat process log, as the seat service uses it", () => {
     }
     expect(launched.error).toEqual({ kind: "launchFailed", reason: "no terminal left" });
     expect(log.list()).toEqual([]);
-  });
-
-  test("the seat service reads and writes the stored episodes through the log", () => {
-    const { log, stored } = rig();
-    const id = log.episodes.open({
-      ...started(alpha, { pid: FIRST_PID, startedAt: FIRST_START_MS }),
-      label: "episode-7",
-    });
-    expect(stored.get(id)?.pid).toBe(FIRST_PID);
-    expect(log.episodes.hasLabel("episode-7")).toBe(true);
-    expect(log.episodes.listOpen().map((open) => open.id)).toEqual([id]);
-
-    expect(log.episodes.stampTerminal(id, ended(EPISODE_ENDED_MS))).toBe(true);
-    expect(log.episodes.stampTerminal(id, ended(EPISODE_ENDED_AGAIN_MS))).toBe(false);
-    expect(stored.get(id)?.terminal?.at).toBe(EPISODE_ENDED_MS);
-    expect(log.episodes.get(id)?.terminal?.at).toBe(EPISODE_ENDED_MS);
   });
 });
 

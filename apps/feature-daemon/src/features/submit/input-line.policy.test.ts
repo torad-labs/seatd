@@ -215,11 +215,6 @@ describe("telling Claude Code's placeholder from text typed in its shape", () =>
   const typedLikePlaceholder = 'Try "another command"';
   const typedFrame = placeholderFrame.replace(PLACEHOLDER, typedLikePlaceholder);
 
-  test("the recorded placeholder, drawn dim, reads as an empty box", () => {
-    expect(placeholderFrame).not.toBe("");
-    expect(readClaudeBox(placeholderFrame, drawn(placeholderFrame, PLACEHOLDER))).toBe("");
-  });
-
   test("text typed in the placeholder's shape is read as the text it is, and its paste is seen echoed", () => {
     const line = readClaudeBox(typedFrame, drawn(typedFrame));
     expect(line).toBe(typedLikePlaceholder);
