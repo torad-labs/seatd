@@ -357,7 +357,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Family | Verbs |
 |---|---|
 | Launch & lifecycle | `spawn`, `respawn`, `declare`, `undeclare`, `start`, `stop`, `resume`, `restart`, `recover`, `kill`, `quiesce`, `bypassOnFirstLaunch` |
-| Terminal & streams | `write`, `submit`, `submitDraft`, `readScreen`, `readStyledScreen`, `resize`, `signal`, `attach`, `subscribe`, `capture`, `watch`, `watchResize`, `logOutput` |
+| Terminal & streams | `write`, `submit`, `submitDraft`, `readScreen`, `readStyledScreen`, `resize`, `signal`, `signalLeader` (requires `signal-leader`), `attach`, `subscribe`, `capture`, `watch`, `watchResize`, `logOutput` |
 | Inspection | `list`, `alive`, `whoami`, `identify`, `attach_token_mint`, `status`, `seatInfo`, `seatProcessCheck`, `screenState`, `seatUsage`, `activityHistory`, `sessionInspect`, `sessionBind`, `sessionClear`, `seatRename`, `harnessProfilesCheck`, `builds` |
 | Messaging | `sendMessage`, `deliveryStatus`, `waitFor`, `signalChannel`, `resolveSession`, `inboxStatus` |
 | Workspaces & groups | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete`, `groupSet`, `groupStatus` |

@@ -156,7 +156,7 @@ test("Desktop request_id-first control lines swap cleanly and replay initialize 
   expect(next.read()).toBe(`${DESKTOP_INIT}\n${DESKTOP_SET_MODEL}\n`);
 });
 
-test("a large line that is not a control line streams through without being held", async () => {
+test("a large line that is not a control line streams through as it arrives, without being held to its end", async () => {
   const old = program();
   let isSwapAsked = false;
   const options: RelayOptions = {
@@ -167,12 +167,18 @@ test("a large line that is not a control line streams through without being held
     },
   };
   const relay = createRelay(old.sink, options);
-  const words = "x".repeat(ONE_MIB);
+  const head = `{"type":"user","message":"${"x".repeat(ONE_MIB)}`;
+  const tail = '"}\n';
+  let readBeforeTail = "";
   await relay.pump(
-    piecesOf([`${INITIALIZE}\n{"type":"user","message":"${words}"}\n`], () => Promise.resolve()),
+    piecesOf([head, tail], () => {
+      readBeforeTail = old.read();
+      return Promise.resolve();
+    }),
   );
   expect(isSwapAsked).toBe(false);
-  expect(old.read()).toBe(`${INITIALIZE}\n{"type":"user","message":"${words}"}\n`);
+  expect(readBeforeTail).toBe(head);
+  expect(old.read()).toBe(`${head}${tail}`);
 });
 
 test("a control line that does not cross goes to the program running, whole", async () => {

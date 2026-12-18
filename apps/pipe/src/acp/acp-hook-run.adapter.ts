@@ -116,16 +116,16 @@ async function runHookCommand(
   }
   options.live.groups.add(child);
   let exitCode: number | undefined;
-  void child.exited.then(
-    (code: number) => {
+  void child.exited
+    .then((code: number): void => {
       exitCode = code;
+    })
+    .finally((): void => {
       options.live.groups.delete(child);
-    },
-    (error: unknown) => {
-      options.live.groups.delete(child);
+    })
+    .catch((error: unknown): void => {
       process.stderr.write(`seatd-pipe: hook child exit watch failed: ${describeError(error)}\n`);
-    },
-  );
+    });
   if (input.signal?.aborted === true) {
     killGroup(child);
   }

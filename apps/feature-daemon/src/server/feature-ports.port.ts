@@ -1,3 +1,4 @@
+import type { Delivery } from "@seatd/host/process-signals.port";
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import type { VerbArgumentMap, VerbName, WaitingVerbName } from "@seatd/protocol/verb-set.types";
 import type { AttachMintCommand, AuthenticationFailure } from "#features/access/access.service.ts";
@@ -118,7 +119,8 @@ export interface ServerSeats {
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
   /**
    * With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md). The seat never depends on the
-   * calling connection: it ends when its program ends or someone stops it, and the next daemon takes it over.
+   * calling connection: it ends when its program ends or someone stops it. Its launcher keeps the program while the
+   * daemon is away and registers it again if the next daemon admits it.
    */
   spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;
   /** Pipe seats' launches, and what their callers report of the processes they started. */
@@ -129,6 +131,8 @@ export interface ServerSeats {
   write(seat: SeatName, bytes: Uint8Array, options?: WriteOptions): Result<void, SeatWriteFailure>;
   resize(seat: SeatName, size: GridSize): Result<void, SeatGone>;
   signal(seat: SeatName, signal: SeatSignal): Result<void, SeatGone>;
+  /** Sends `signal` to a live seat's leader by its recorded life, never its pid alone, and says what became of it. */
+  signalLeader(seat: SeatName, signal: string): Result<Delivery, SeatGone>;
   /** With `episodeLabel`, only a seat whose current generation was spawned under it (`SeatService.kill`). */
   kill(seat: SeatName, episodeLabel?: string): Promise<Result<void, SeatGone>>;
   killEpisode(episode: EpisodeId): Promise<EpisodeStop>;

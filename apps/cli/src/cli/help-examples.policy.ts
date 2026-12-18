@@ -1,4 +1,5 @@
 import { DONE_EXAMPLES } from "./done-help.policy.ts";
+import { SIGNAL_EXAMPLES } from "./signal-help.policy.ts";
 import type { HelpTopic } from "./usage.policy.ts";
 import { WAIT_EXAMPLES } from "./wait-help.policy.ts";
 
@@ -232,6 +233,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["interrupt", "demo", "--root", "/tmp/seatd-root"],
     ["interrupt", "demo", "--json"],
   ],
+  signal: SIGNAL_EXAMPLES,
   submitDraft: [
     ["submit-draft", "agent"],
     ["submit-draft", "agent", "--draft", "1234abcd1234abcd"],

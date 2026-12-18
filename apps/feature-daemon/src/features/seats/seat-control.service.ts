@@ -1,3 +1,4 @@
+import type { Delivery } from "@seatd/host/process-signals.port";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import { ok, type Result } from "#kernel/result.ts";
@@ -7,6 +8,7 @@ import type { SeatCore, SeatGeneration } from "./seat-core.service.ts";
 import { dispatch } from "./seat-dispatch.service.ts";
 import { liveRuntime } from "./seat-input.service.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
+import { signalLeaderLife } from "./seat-leader-life.service.ts";
 import type { ScopeStopOutcome } from "./seat-scopes.port.ts";
 import { seatGone } from "./seat-state-view.policy.ts";
 
@@ -128,6 +130,24 @@ export function signalSeat(
   return withLiveProcess(core, target.seat, (seatProcess) => {
     seatProcess.signal(target.signal);
   });
+}
+
+/**
+ * Sends `signal` to the leader of a live seat, by the life recorded when it became the seat's and never by its pid
+ * alone, as `kill -SIGNAL <pid>` would reach it and no further: its children are not signalled. What became of the
+ * signal is the host's answer (`Delivery`): `unknown` where the leader's life cannot be confirmed, and nothing is sent
+ * then. A seat that is not running, or is being killed, is gone.
+ */
+export function signalSeatLeader(
+  core: SeatCore,
+  target: { readonly seat: SeatName; readonly signal: string },
+): Result<Delivery, SeatGone> {
+  const record = core.deps.registry.get(target.seat);
+  const runtime = core.runtimes.get(target.seat);
+  if (record?.state.kind !== "live" || runtime === undefined) {
+    return seatGone(target.seat);
+  }
+  return ok(signalLeaderLife({ core, runtime }, { pid: record.state.pid, signal: target.signal }));
 }
 
 /**
