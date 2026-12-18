@@ -87,7 +87,12 @@ export interface ProcessFacts {
   isExitedUnreaped?(pid: number): boolean;
   /** Its threads, each an opaque id, sorted: compared and counted, never read. A read of its own, as it costs more. */
   threads(pid: number): Read<readonly string[]>;
-  /** Its direct children, sorted. */
+  /**
+   * Its direct children, sorted. A thread that starts or ends meanwhile is no reason to refuse: where threads keep
+   * children lists of their own (Linux), one that ended is left out and the read is repeated until the threads hold
+   * still, bounded (linux/children-read.ts names the exceptions); past the bound it is `unreadable`, never a short
+   * list.
+   */
   children(pid: number): Read<readonly number[]>;
   /** True only when the host proves it is blocked reading its controlling terminal. False proves nothing. */
   hasTerminalInputWait(fact: ProcessFact): boolean;
