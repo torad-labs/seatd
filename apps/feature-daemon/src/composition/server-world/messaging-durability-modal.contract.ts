@@ -190,9 +190,48 @@ function describeMessagingModalProbes(daemons: DurabilityDaemons): void {
   });
 }
 
+function describeMessagingModalWorkingLine(daemons: DurabilityDaemons): void {
+  describe("messaging modal hold over a seat showing its working line", () => {
+    test("a seat showing its working line is not held by dialog-shaped words at the bottom of its frame", async () => {
+      const world = await daemons.boot();
+      world.terminal("builder-a").showWorking();
+      world.terminal("builder-a").showModal();
+      const sent = accepted(world.messaging, { recipient: "builder-a", text: "ping" });
+
+      await world.pump();
+      expect(world.outbox.get(sent.messageId)?.state).toBe("actuated");
+      expect(world.outbox.get(sent.messageId)?.heldAt).toBeUndefined();
+      expect(world.pasted).toHaveLength(1);
+    });
+
+    test("the same dialog-shaped frame holds the paste once the working line is gone", async () => {
+      const world = await daemons.boot();
+      world.terminal("builder-a").showWorking();
+      world.terminal("builder-a").showModal();
+      const first = accepted(world.messaging, { recipient: "builder-a", text: "first" });
+      await world.pump();
+      expect(world.outbox.get(first.messageId)?.state).toBe("actuated");
+
+      world.clock.advance(1);
+      const second = accepted(world.messaging, { recipient: "builder-a", text: "second" });
+      world.terminal("builder-a").clearWorking();
+      await world.pump();
+      expect(world.outbox.get(second.messageId)?.state).toBe("actuating");
+      expect(world.outbox.get(second.messageId)?.heldAt).toBeDefined();
+      expect(world.pasted).toHaveLength(1);
+
+      world.terminal("builder-a").clearModal();
+      await world.pump();
+      expect(world.outbox.get(second.messageId)?.state).toBe("actuated");
+      expect(world.pasted).toHaveLength(2);
+    });
+  });
+}
+
 /** What the modal hold must show over any outbox. */
 export function defineModalContract(daemons: DurabilityDaemons): void {
   describeMessagingModalHold(daemons);
+  describeMessagingModalWorkingLine(daemons);
   describeMessagingModalHoldRestart(daemons);
   describeMessagingModalHoldOrder(daemons);
   describeMessagingModalProbes(daemons);

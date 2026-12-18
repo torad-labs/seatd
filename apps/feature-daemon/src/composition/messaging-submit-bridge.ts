@@ -1,6 +1,6 @@
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { inputKindOf } from "#features/harnesses/input-composer.policy.ts";
-import { isDialogShowing } from "#features/harnesses/pane-dialog.policy.ts";
+import { isDialogHolding } from "#features/harnesses/pane-dialog.policy.ts";
 import type { SubmitPort } from "#features/messaging/submit.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
@@ -58,8 +58,12 @@ export function createMessagingSubmitBridge(deps: MessagingSubmitBridgeDeps): Su
     isPipeSeat: (seat: SeatName): boolean => seats.isPipeSeat(seat),
     takesPipeTurns: (seat: SeatName): boolean => takesPipeTurns(deps, seat),
     isModalHeld: (seat: SeatName): boolean => {
+      const profile = deps.harnessOf(seat);
+      if (profile === undefined) {
+        return false;
+      }
       const frame = screens.readFrame(seat);
-      return frame.ok && isDialogShowing(frame.value.frame, deps.harnessOf(seat)?.heldPasteDialogs ?? []);
+      return frame.ok && isDialogHolding(frame.value.frame, profile);
     },
     isInputShown: (seat: SeatName): boolean => {
       const box = deps.harnessOf(seat)?.inputBox;

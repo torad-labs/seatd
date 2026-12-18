@@ -1,5 +1,5 @@
 import { builtInProfileOf } from "./configured-profile.policy.ts";
-import type { PaneDialog } from "./harness.types.ts";
+import type { HarnessProfile, PaneDialog } from "./harness.types.ts";
 
 /** How many of the frame's last content lines a dialog is looked for in (Fleet `PaneGate.kt`). */
 const PANE_DIALOG_LINES = 8;
@@ -27,4 +27,28 @@ export function isDialogShowing(frame: string, dialogs: readonly PaneDialog[]): 
   }
   const tail = contentRows(frame).slice(-PANE_DIALOG_LINES).join("\n");
   return dialogs.some((dialog) => dialog.length > 0 && dialog.every((pattern) => pattern.test(tail)));
+}
+
+/** Whether the profile's working line shows on the frame now; each pattern starts from the beginning of the frame. */
+export function isWorkingShown(frame: string, profile: Pick<HarnessProfile, "status">): boolean {
+  const patterns = profile.status?.working ?? [];
+  return patterns.some((pattern) => {
+    pattern.lastIndex = 0;
+    return pattern.test(frame);
+  });
+}
+
+/**
+ * Whether a dialog holds a paste on this frame: a held-paste dialog shows and the working line does not. A program
+ * does not draw its working line while it asks a question, so with that line showing, a dialog's words near the
+ * bottom are printed text.
+ */
+export function isDialogHolding(
+  frame: string,
+  profile: Pick<HarnessProfile, "heldPasteDialogs" | "status">,
+): boolean {
+  if (isWorkingShown(frame, profile)) {
+    return false;
+  }
+  return isDialogShowing(frame, profile.heldPasteDialogs);
 }
