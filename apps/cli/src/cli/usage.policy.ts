@@ -4,6 +4,7 @@ import { canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-line.policy.ts";
 import { DONE_USAGE } from "./done-help.policy.ts";
 import { INBOX_USAGE_LINE } from "./inbox-usage.policy.ts";
+import { SIGNAL_USAGE } from "./signal-help.policy.ts";
 import { WAIT_USAGE } from "./wait-help.policy.ts";
 import { WORKSPACE_USAGE_LINE } from "./workspace-usage.policy.ts";
 
@@ -141,6 +142,7 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "type the text into the seat now, as it is, with no queue and no verdict; --paste wraps it in a bracketed paste; --enter presses Enter after it; text comes from stdin when none is given",
   ],
   interrupt: ["interrupt <seat>", "type C-c into the seat, with no Enter, as a keyboard's Ctrl-C would"],
+  signal: SIGNAL_USAGE,
   submitDraft: [
     "submit-draft <seat> [--draft <id>]",
     "with no --draft, print the text in the seat's input box and its id, pressing nothing; with --draft <id>, press Enter once on that same text and report whether the box cleared; nothing is typed, edited or cleared, and no key is sent when the frame it looked at showed a dialog, an empty box, no box, or other text",
@@ -237,7 +239,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
     ],
   ],
   ["Messaging", ["inbox", "resolve", "sendMessage", "deliveryStatus", "waitFor", "signalChannel"]],
-  ["Keyboard", ["sendKey", "sendKeys", "type", "interrupt", "submitDraft"]],
+  ["Keyboard", ["sendKey", "sendKeys", "type", "interrupt", "submitDraft", "signal"]],
   ["Groups and workspaces", ["groupSet", "groupStatus", "workspace"]],
   ["Setup", ["whoami", "doctor", "version", "upgrade", "legacy"]],
 ];

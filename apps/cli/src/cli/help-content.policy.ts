@@ -2,6 +2,7 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { CommandName } from "./command-spec.policy.ts";
 import { DONE_SUMMARIES } from "./done-help.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
+import { SIGNAL_NOTE, SIGNAL_SUMMARY } from "./signal-help.policy.ts";
 import { HELP_GROUPS, type HelpTopic } from "./usage.policy.ts";
 import { WAIT_NOTE, WAIT_TIMEOUT_LABEL } from "./wait-help.policy.ts";
 
@@ -81,6 +82,7 @@ const SHORT_SUMMARIES: Readonly<Record<HelpTopic, string>> = {
   sendKeys: "type keys in order",
   type: "type raw text into a seat",
   interrupt: "send Ctrl-C to a seat",
+  signal: SIGNAL_SUMMARY,
   submitDraft: "find, then submit, a seat's draft",
   groupSet: "cap a group's resource slice",
   groupStatus: "a group's usage and caps",
@@ -113,6 +115,7 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
     "start runs the seat's declaration, storing any declaration fields you pass first. " +
     "A seat not declared yet needs both --provider and --work-dir; a declared one keeps its own. " +
     "A plain shell seat is --provider bash.",
+  signal: SIGNAL_NOTE,
   resume: "resume continues the session the seat's declaration records. start begins fresh.",
   attach:
     `Detach with Ctrl-A then d; ${SEATD_VARIABLE.attachPrefix.current} changes the prefix. ` +
@@ -219,6 +222,7 @@ const UNKNOWN_EXIT_COMMANDS: ReadonlySet<CommandName> = new Set([
   "sendKeys",
   "type",
   "interrupt",
+  "signal",
   "submitDraft",
   "seatUsage",
   "activityHistory",

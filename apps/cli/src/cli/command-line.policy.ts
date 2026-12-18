@@ -16,13 +16,15 @@ import { buildKeyboardCommand, type KeyboardCommand } from "./keyboard-command.p
 import { buildPipeControlCommand, type PipeControlCommand } from "./pipe-control-command.policy.ts";
 import { buildReading, isReadingName, type ReadingCommand } from "./reading-commands.policy.ts";
 import { buildResize, type ResizeCommand } from "./resize-command.policy.ts";
-import { buildScreenState, type ScreenStateCommand } from "./screen-state-command.policy.ts";
-import { buildSeatProcessCheck, type SeatProcessCheckCommand } from "./seat-process-check-command.policy.ts";
+import type { ScreenStateCommand } from "./screen-state-command.policy.ts";
+import type { SeatProcessCheckCommand } from "./seat-process-check-command.policy.ts";
+import { buildSeatQuery } from "./seat-query-command.policy.ts";
 import { buildSendMessageCommand, type SendMessageCommand } from "./send-message-command.policy.ts";
 import {
   buildSessionIdentityCommand,
   type SessionIdentityCommand,
 } from "./session-identity-command.policy.ts";
+import type { SignalCommand } from "./signal-command.policy.ts";
 import { type AttachChoice, attachChoiceOf, buildStart, type StartCommand } from "./start-command.policy.ts";
 import { buildStop, type StopCommand } from "./stop-command.policy.ts";
 import { buildTaskSignals, type TaskSignalsCommand } from "./task-signals-command.policy.ts";
@@ -117,10 +119,10 @@ function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Resu
       return buildStart(tokens, cwd);
     case "stop":
       return ok(buildStop(tokens));
+    case "signal":
     case "screenState":
-      return buildScreenState(tokens);
     case "seatProcessCheck":
-      return buildSeatProcessCheck(tokens);
+      return buildSeatQuery(name, tokens);
     case "sessionInspect":
     case "sessionBind":
     case "sessionClear":
@@ -236,6 +238,7 @@ type ParsedCommand =
   | WaitCommand
   | KeyboardCommand
   | { readonly name: "interrupt"; readonly seat: string }
+  | SignalCommand
   /** Without `draft`, a look that presses nothing; with it, a press on the text whose id a look returned. */
   | { readonly name: "submitDraft"; readonly seat: string; readonly draft: string | undefined }
   | { readonly name: "groupSet"; readonly group: string; readonly caps: Readonly<Record<string, string>> }

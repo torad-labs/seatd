@@ -137,6 +137,7 @@ const SPEC_TABLE = {
   sendKeys: spec({ operands: ["seat"], isVariadic: true }),
   type: spec({ operands: ["seat"], isVariadic: true, switchFlags: ["--paste", "--enter"], tail: "words" }),
   interrupt: spec({ operands: ["seat"] }),
+  signal: spec({ operands: ["seat", "signal"] }),
   submitDraft: spec({ operands: ["seat"], valueFlags: ["--draft"] }),
   groupSet: spec({ operands: ["group"], valueFlags: Object.keys(GROUP_CAP_TABLE) }),
   groupStatus: spec({ operands: ["group"] }),

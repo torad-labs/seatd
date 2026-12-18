@@ -29,7 +29,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [sessionInspect, sessionBind, sessionClear](#sessioninspect-sessionbind-sessionclear)
   - [resolve](#resolve) · [whoami](#whoami) · [result](#result)
 - [Input and messaging](#input-and-messaging)
-  - [Direct keystrokes: type, sendKey, sendKeys, interrupt](#direct-keystrokes)
+  - [Direct keystrokes: type, sendKey, sendKeys, interrupt, signal](#direct-keystrokes)
   - [submit-draft](#submit-draft)
   - [seatd-send](#seatd-send)
   - [sendMessage and deliveryStatus (outbox)](#sendmessage-and-deliverystatus)
@@ -479,7 +479,7 @@ exits 2; fields the daemon refuses as malformed exit 4.
 | `cols`, `rows` | Initial grid size; supply both or neither. |
 | `remainOnExit` | Keep the ended seat and its final screen. |
 | `outputLog`, `outputLogMaxBytes` | Absolute append-only log file, outside the daemon's root folder; optional byte bound (non-negative, requires `outputLog`). |
-| `detached` | Accepted for compatibility; it changes nothing. A seat never depends on the connection that spawned it: it ends when its program ends or someone stops it. After that connection closes the seat stays listed and its episode open, and the next daemon takes it over where a terminal holder keeps the seats; without one a daemon restart ends them, as it ends every seat. The CLI sends `true` unless you set it. |
+| `detached` | Accepted for compatibility; it changes nothing. A seat never depends on the connection that spawned it: it ends when its program ends or someone stops it. After that connection closes the seat stays listed and its episode open, and the next daemon takes it over where a terminal holder keeps the seats; without one a daemon restart ends them, as it ends every terminal seat. The CLI sends `true` unless you set it. |
 
 **respawn** takes `seat` and optionally a replacement `argv`, `workDir`, `env` (replaces, not merges) and the shared
 options (`cols`, `rows`, `unsetEnv`, `remainOnExit`, `outputLog`, `outputLogMaxBytes`, `detached`). When the prior
@@ -1158,7 +1158,7 @@ There are four different ways to send text to a seat. They are not interchangeab
 
 | Path | Commands | Use when |
 |---|---|---|
-| Direct keystrokes | `type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` | You want bytes typed right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
+| Direct keystrokes | `type`, `sendKey`, `sendKeys`, `interrupt`, `seatd-send` (and `signal`, which sends a process signal, not bytes) | You want bytes typed right now, wherever the cursor is. Acknowledges the write, not that the program accepted a turn. |
 | Draft submit | `submit-draft` | Text is already in the seat's input box: a look shows it with its id and presses nothing; once you decide that exact text should go, `--draft ID` presses Enter once, only on that text and only on a frame that showed no dialog, and says whether the box cleared. |
 | Fleet outbox | `sendMessage`, `deliveryStatus` | One agent messages another: queued, normally stamped with the sender, delivery tracked. |
 | Turn inbox | `seatd inbox ...`, `seatd-send --inbox` | You want a whole prompt entered only when the seat can take it (for a PTY, without clobbering a draft or dialog). |
@@ -1170,6 +1170,7 @@ seatd type SEAT [--paste] [--enter] [TEXT... | -]
 seatd sendKey SEAT KEY
 seatd sendKeys SEAT KEY...
 seatd interrupt SEAT
+seatd signal SEAT SIGNAL
 ```
 
 - **`type`** writes text as typed. Words are joined with spaces. A lone `-` reads stdin to EOF, even on a TTY; with
@@ -1180,6 +1181,17 @@ seatd interrupt SEAT
 - **`sendKey`** sends one key and then Enter, unless the key already encodes a carriage return (`Enter`, `Return`,
   `C-m`). **`sendKeys`** sends the listed keys in order, without an added Enter. JSON result: `{"seat":"...","key":"..."}`.
 - **`interrupt`** writes one Ctrl-C byte (the program's own cancel key); it does not send a process signal directly.
+- **`signal`** sends one signal, by name, to the seat's leader process: `TERM`, `INT`, `HUP`, `USR1`, `USR2` or
+  `KILL`, with or without `SIG`, in any case. It does what `kill -TERM <pid>` does, without reading the pid first:
+  seatd signals the process it recorded as the seat's leader, by its start time as well as its number, so a number
+  another program has taken since is never signalled. It reaches the leader only, not its children or its process
+  group (`stop` ends the whole seat, and sends `HUP` to every process of a scoped seat before it kills what is
+  left). A numbered signal, and `STOP`, `TSTP`, `CONT` (they freeze a seat in a state seatd does not track), `QUIT`
+  (it writes a core file) and `WINCH` (`resize` sends it with the size) are refused. Exit 0 means the signal was
+  delivered. Exit 4, `NOT_SENT`, means nothing was sent: the JSON `result.delivery` is `gone` (the leader had
+  already ended), `refused` (the system would not deliver it) or `unknown` (seatd cannot confirm which process is
+  the leader). A seat that is not running is exit 3. JSON result: `{"seat":"...","signal":"SIGTERM","delivery":"sent"}`.
+  Requires the `signal-leader` capability; the attach token may not call it.
 
 Key names (case-insensitive): `Enter`/`Return`, `Escape`/`Esc`, `Tab`, `BTab`, `Space`, `BSpace`/`Backspace`,
 `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`/`PPage`, `PageDown`/`NPage`, `Delete`/`DC`; any single printable
@@ -1191,6 +1203,7 @@ seatd type worker-1 --paste --enter - < brief.md
 seatd sendKeys worker-1 Down Down Enter
 seatd sendKey worker-1 y
 seatd interrupt worker-1
+seatd signal worker-1 TERM
 ```
 
 ### submit-draft
