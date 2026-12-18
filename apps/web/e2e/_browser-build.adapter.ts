@@ -1,4 +1,4 @@
-import { ownedBrowserFolder } from "./_browser-folders.adapter.ts";
+import { ownedProgramsFolder } from "./_browser-folders.adapter.ts";
 
 const REPOSITORY = Bun.fileURLToPath(new URL("../../../", import.meta.url));
 const BUILD_SCRIPT = `${REPOSITORY}/scripts/build.ts`;
@@ -34,7 +34,10 @@ const programs: { built: Promise<string> | undefined } = { built: undefined };
  * Removes `folder` once this process has ended. No hook of the process's own can: Bun runs no exit handler in a test
  * process, and a preload's `afterAll` runs after every file, since a worker never knows which file is its last. A
  * watcher in a session of its own outlives the process and removes the folder within a second of its end, however it
- * ended.
+ * ended, a kill included. It waits on this process alone and removes only this process's folder, whose name carries
+ * the process's PID and start, so no other test process's folder is ever its business. Should it be killed itself, or
+ * its `rm` fail, the folder stays until the next browser world's sweep of ended owners' folders removes it, and that
+ * sweep fails by name if it cannot (_browser-folders.adapter.ts).
  */
 function removeWhenEnded(folder: string): void {
   const watch = 'while kill -0 "$1" 2>/dev/null; do sleep 1; done; exec /bin/rm -rf -- "$2"';
@@ -45,8 +48,11 @@ function removeWhenEnded(folder: string): void {
 }
 
 async function buildOnce(run: RunCommand): Promise<string> {
-  const folder = await ownedBrowserFolder(() => []);
-  removeWhenEnded(folder);
+  const { folder, isNew } = await ownedProgramsFolder();
+  // A rerun under --watch builds into the folder of the run before it, whose watcher still waits on this process.
+  if (isNew) {
+    removeWhenEnded(folder);
+  }
   await run({
     command: [process.execPath, BUILD_SCRIPT, "--out", folder, ...WORLD_PROGRAMS],
     cwd: REPOSITORY,
