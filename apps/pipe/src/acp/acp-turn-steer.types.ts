@@ -109,6 +109,11 @@ interface TurnSteerState {
   steerCount: number;
   /** Resolved once `agy` has given the turn's reply and only its background work holds `session/prompt` open. */
   replied: PromiseWithResolvers<void> | undefined;
+  /**
+   * Whether `agy` turned the running turn's opening message away at the door: no message joins that turn then, as it
+   * ends as the error that refusal is, and each message waiting runs in a turn of its own (`steerableHead`).
+   */
+  isOpenerRefused: boolean;
   /** The prompt `agy` still holds open after a turn ended at its reply; `agy` streams its own work under it. */
   heldPrompt: ActivePrompt | undefined;
   /** A held prompt whose `session/cancel` is in flight; the next turn waits for it so `agy` does not refuse it. */
