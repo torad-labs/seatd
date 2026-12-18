@@ -1,4 +1,4 @@
-import { isJsonRecord } from "./acp-json.policy.ts";
+import { isJsonRecord, recordField } from "./acp-json.policy.ts";
 
 /*
  * What a refused settings write says about itself. Desktop writes the refusal into its own log, so the text names
@@ -14,8 +14,10 @@ const NOT_NAME_CHARACTER = /[^A-Za-z0-9_.:$-]/gu;
 const CUT_MARK = "...";
 const NO_NAME = "(unnamed)";
 const EFFORT_KEY = "effortLevel";
+const PERMISSIONS_KEY = "permissions";
 
 const SETTINGS_REFUSAL = "Unsupported settings; no settings changed.";
+const PERMISSIONS_REFUSAL = "Unsupported permissions; no settings changed.";
 const NOTHING_APPLIED = "Nothing in the write was applied";
 
 function plainNameOf(raw: string): string {
@@ -68,7 +70,7 @@ function settingsRefusalOf(settings: unknown): string {
     parts.push(`${EFFORT_KEY} needs a non-empty text value.`);
   } else if (keys.includes(EFFORT_KEY)) {
     parts.push(
-      `${NOTHING_APPLIED}, ${EFFORT_KEY} included; this translator passes ${EFFORT_KEY} to agy only when it is the write's sole key.`,
+      `${NOTHING_APPLIED}, ${EFFORT_KEY} included; ${EFFORT_KEY} is passed only when it is the write's sole key.`,
     );
   } else {
     parts.push(`${NOTHING_APPLIED}.`);
@@ -76,4 +78,37 @@ function settingsRefusalOf(settings: unknown): string {
   return parts.join(" ");
 }
 
-export { NOTHING_APPLIED, namesListOf, settingsRefusalOf };
+/**
+ * The refusal of a permissions write a session applies none of, naming its permission kinds and any other keys,
+ * never a rule or a folder. `agent` names the program the sentence about Claude Code's rules speaks of.
+ */
+function unappliedPermissionsRefusalOf(settings: unknown, agent: string): string {
+  const parts = [
+    PERMISSIONS_REFUSAL,
+    `${NOTHING_APPLIED}.`,
+    `${agent} applies none of Claude Code's permission rules.`,
+  ];
+  if (!isJsonRecord(settings)) {
+    parts.push("The write's settings were not an object.");
+    return parts.join(" ");
+  }
+  const otherKeys = Object.keys(settings).filter((key) => key !== PERMISSIONS_KEY);
+  const rules = recordField(settings, PERMISSIONS_KEY);
+  if (rules === undefined) {
+    parts.push(`${PERMISSIONS_KEY} was not an object.`);
+  } else if (Object.keys(rules).length > 0) {
+    parts.push(`Permission kinds refused: ${namesListOf(Object.keys(rules))}.`);
+  }
+  if (otherKeys.length > 0) {
+    parts.push(`Other settings keys in the write, none applied: ${namesListOf(otherKeys)}.`);
+  }
+  return parts.join(" ");
+}
+
+export {
+  NOTHING_APPLIED,
+  namesListOf,
+  PERMISSIONS_REFUSAL,
+  settingsRefusalOf,
+  unappliedPermissionsRefusalOf,
+};

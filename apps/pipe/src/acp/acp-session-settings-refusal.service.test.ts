@@ -38,9 +38,7 @@ test("a mixed write says nothing was applied, effort included", async () => {
   expect(answer.text).toContain("autoMode");
   expect(answer.text).toContain("effortLevel");
   expect(answer.text).toContain("effortLevel included");
-  expect(answer.text).toContain(
-    "this translator passes effortLevel to agy only when it is the write's sole key",
-  );
+  expect(answer.text).toContain("effortLevel is passed only when it is the write's sole key");
   expect(answer.text).not.toContain("agy takes");
   expect(answer.text).not.toContain("high");
   expect(leaksIn(answer.text)).toEqual([]);

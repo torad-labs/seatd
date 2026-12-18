@@ -1,6 +1,7 @@
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
+import { settingsRefusalOf, unappliedPermissionsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
 import { withdrawSentNow } from "./codex-stop.service.ts";
@@ -19,6 +20,9 @@ import { withdrawSentNow } from "./codex-stop.service.ts";
  */
 const CODEX_STOP_REFUSAL =
   "stop_task is not offered on Codex: its app-server stops a turn's work only as a whole; interrupt the turn instead";
+
+/** The translator's name in a refusal that says what Codex does not apply. */
+const CODEX_NAME = "Codex";
 
 function cancelQueuedCodexMessage(state: CodexState, { requestId, request }: CodexAsked): void {
   const messageUuid = stringField(request, "message_uuid");
@@ -102,11 +106,23 @@ function setCodexModel(state: CodexState, { requestId, request }: CodexAsked): v
   state.deps.writeLine(controlOk(requestId));
 }
 
+/**
+ * A settings write is answered as the agy translator answers one: `{ effortLevel }` alone is applied, and every
+ * other write is refused whole by the names of its keys and permission kinds, never their values. Codex applies none
+ * of Claude Code's permission rules, so even the start-session launch rule the agy translator takes is refused here.
+ */
 function applyCodexFlags(state: CodexState, { requestId, request }: CodexAsked): void {
-  const effort = stringField(recordField(request, "settings"), "effortLevel");
-  if (effort !== undefined && effort.length > 0) {
-    state.effort = effort;
+  const settings = recordField(request, "settings");
+  if (settings?.permissions !== undefined) {
+    state.deps.writeLine(unsupportedReplyOf(requestId, unappliedPermissionsRefusalOf(settings, CODEX_NAME)));
+    return;
   }
+  const effort = stringField(settings, "effortLevel");
+  if (effort === undefined || effort.trim().length === 0 || Object.keys(settings ?? {}).length !== 1) {
+    state.deps.writeLine(unsupportedReplyOf(requestId, settingsRefusalOf(request.settings)));
+    return;
+  }
+  state.effort = effort;
   state.deps.writeLine(controlOk(requestId));
 }
 
