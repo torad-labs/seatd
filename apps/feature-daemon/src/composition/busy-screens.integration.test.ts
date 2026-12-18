@@ -51,6 +51,33 @@ function stateOf(frame: string, program: "working" | "idle"): StatusActivityStat
   return activityOf(false, observation).state;
 }
 
+/**
+ * The seat with no live record and quiet processes, so only the shipped profile's screen patterns decide; an
+ * `terminalInputCount` above zero makes the kernel's terminal input read confirmation the state rests on.
+ */
+function quietObservation(frame: string, terminalInputCount: number): StatusActivityObservation {
+  return {
+    observedAt: 10_000,
+    openedAt: 1000,
+    startedAt: 1000,
+    lastOutputAt: undefined,
+    frame,
+    patterns: claude().status,
+    processes: {
+      sampledAt: 10_000,
+      coverage: "scope",
+      processCount: 3,
+      cpuDeltaTicks: 0,
+      hasRunnable: false,
+      hasIoWait: false,
+      hasUnresolvedWaits: false,
+      terminalInputCount,
+      isComplete: true,
+      uncertainties: [],
+    },
+  };
+}
+
 function turnOf(frame: string): TurnFrame {
   const profile = claude();
   if (profile.inputBox === undefined) {
@@ -110,5 +137,23 @@ describe("a question Claude Code really asks", () => {
     }
     expect(stateOf(trust, "working")).toBe("waiting");
     expect(viewOf(turnOf(trust))).toBe("dialog");
+  });
+});
+
+describe("the shipped Claude profile's own screen patterns", () => {
+  test("the footer's esc to interrupt alone, with no spinner line, still reads as working", async () => {
+    const rows = (await screen("code-on-screen.txt")).split("\n");
+    const spinner = rows.findIndex((row) => SPINNER.test(row));
+    const finished = [...rows.slice(0, spinner), ...rows.slice(spinner + 2)].join("\n");
+    expect(finished).toContain("esc to interrupt");
+    expect(activityOf(false, quietObservation(finished, 0))).toMatchObject({
+      state: "working",
+      source: "profile",
+    });
+  });
+
+  test("a question's words beside the empty prompt read as idle, not waiting", () => {
+    const frame = "Quick safety check: proceed with this folder?\n❯ ";
+    expect(activityOf(false, quietObservation(frame, 1))).toMatchObject({ state: "idle", source: "profile" });
   });
 });
