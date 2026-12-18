@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parsedRecord, updateEnvelope } from "./_acp-fake.ts";
+import { controlLine, parsedRecord, updateEnvelope } from "./_acp-fake.ts";
 import {
   END_TURN,
   isEchoOf,
@@ -34,6 +34,10 @@ function agyOf(scene: ReadScene): SeenAgy {
     throw new Error("the scene has no agy");
   }
   return seen;
+}
+
+function stopsOf(seen: SeenAgy): number {
+  return seen.agy.calls.filter((call) => call.method === "session/cancel").length;
 }
 
 function resultCount(scene: ReadScene): number {
@@ -201,6 +205,48 @@ test("a message agy was stopped holding unread, waiting behind an inbox message'
   await scene.end();
 
   expect(promptTextOf(seen.agy, THIRD_PROMPT)).not.toContain("Also check linux");
+  expect(given).toBe(THIRD_PROMPT);
+  expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
+});
+
+test("Send now on a message agy was stopped holding unread, waiting with a mode change queued behind it, answers too_late and stops nothing", async () => {
+  const scene = await steeredScene();
+  const seen = agyOf(scene);
+  // The inbox message stops the turn with `u-2` unread, so `u-2` waits in the queue, held by `agy`, while that
+  // message's turn runs; the person then changes the mode and presses Send now on `u-2`.
+  scene.sendLine({
+    uuid: "i-1",
+    priority: "now",
+    seatdInbox: true,
+    message: { role: "user", content: "Ship it" },
+  });
+  await waitUntil(() => promptsOf(seen.agy).length === THIRD_PROMPT, "the inbox message given to agy");
+  scene.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "plan" }));
+  await scene.quiet();
+  const stopsBefore = stopsOf(seen);
+  const reply = await scene.control(
+    "now-1",
+    wireObject([
+      ["subtype", "update_queued_message"],
+      ["message_uuid", "u-2"],
+      ["priority", "now"],
+    ]),
+  );
+  await scene.quiet();
+  const stopsAfter = stopsOf(seen);
+  scene.read(0, THIRD_PROMPT);
+  seen.finish(THIRD_PROMPT, END_TURN);
+  await waitUntil(() => resultCount(scene) === 2, "the inbox message's result");
+  await scene.quiet();
+  const given = promptsOf(seen.agy).length;
+  for (let nth = THIRD_PROMPT + 1; nth <= given; nth += 1) {
+    seen.finish(nth, END_TURN);
+  }
+  await scene.quiet();
+  await scene.end();
+
+  expect(answerOf(reply)).toEqual({ outcome: "too_late" });
+  expect(stopsAfter).toBe(stopsBefore);
   expect(given).toBe(THIRD_PROMPT);
   expect(scene.harness.emitted.filter(isEchoOf("u-2"))).toHaveLength(1);
 });
