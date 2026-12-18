@@ -32,7 +32,8 @@ async function listed(): Promise<readonly Entry[]> {
   const entries: Entry[] = [];
   for (const isMarked of [false, true]) {
     await onStage(async (stage) => {
-      entries.push(...entriesOf(await sceneOn(stage, { host: process, isMarked }), isMarked));
+      const scene = await sceneOn(stage, { host: process, isMarked });
+      entries.push(...(await entriesOf(scene, isMarked)));
     });
   }
   return entries;

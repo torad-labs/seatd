@@ -78,13 +78,13 @@ function kindOf(within: string): EvidenceKind {
 }
 
 /**
- * Whether `dir` is a folder, asked of the system by this process itself: a spawned `test -d` stops every run the
- * worker plays side by side for as long as it takes, and a run asks for each folder after each operation.
+ * Whether `path` is a folder, as the system says of the path itself, a link followed: `test -d`'s own question, put
+ * to the system by this process. A spawned `test` stops every run the worker plays side by side for as long as it
+ * takes, and a run asks after each operation.
  */
-function isFolder(dir: string): boolean {
+async function isFolder(path: string): Promise<boolean> {
   try {
-    new Bun.Glob("*").scanSync({ cwd: dir, onlyFiles: false, dot: true }).next();
-    return true;
+    return (await Bun.file(path).stat()).isDirectory();
   } catch (error: unknown) {
     if (isExpectedFsError(error)) {
       return false;
@@ -94,16 +94,16 @@ function isFolder(dir: string): boolean {
 }
 
 /** The entries of a folder, by name; none when there is no such folder. */
-function namesIn(dir: string): readonly string[] {
-  if (!isFolder(dir)) {
+async function namesIn(dir: string): Promise<readonly string[]> {
+  if (!(await isFolder(dir))) {
     return [];
   }
   return [...new Bun.Glob("*").scanSync({ cwd: dir, onlyFiles: false, dot: true })].toSorted();
 }
 
 /** The evidence files of one connection's folder, as the folder lists them now. */
-function evidenceIn(dir: string): readonly EvidenceFile[] {
-  if (!isFolder(dir)) {
+async function evidenceIn(dir: string): Promise<readonly EvidenceFile[]> {
+  if (!(await isFolder(dir))) {
     return [];
   }
   const found: string[] = [...new Bun.Glob("**/*").scanSync({ cwd: dir, onlyFiles: true, dot: true })];

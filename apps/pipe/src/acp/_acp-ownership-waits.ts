@@ -1,7 +1,6 @@
 import { hostProcesses } from "../composition/platform.ts";
 import { isRunning } from "./_acp-launch-witness-scene.ts";
 import { runningFile } from "./_acp-owned-processes.ts";
-import { evidenceIn } from "./_acp-ownership-evidence.ts";
 import type { DeskState, Run, Shell } from "./_acp-ownership-run.ts";
 import { errorCode } from "./acp-error.policy.ts";
 
@@ -10,8 +9,7 @@ import { errorCode } from "./acp-error.policy.ts";
  * count of milliseconds: what a scene needs of the session, for as long as it can still come, and the work of a
  * signal that may have been sent, by the system's own word. A command the system says is gone is waited for until
  * the test has its exit; one the system still holds a signal for, until the signal has done its work. A command
- * nothing was sent to is not waited for: it runs on. What the session may still be writing when an operation's own
- * wait has ended is waited for by `quiet`.
+ * nothing was sent to is not waited for: it runs on.
  */
 
 /** How long between two looks at what is waited for. No wait counts them. */
@@ -232,41 +230,4 @@ async function settled(run: Run): Promise<void> {
   }
 }
 
-/**
- * What the oracle judges of a run as it lies now: what Desktop was told, which commands run, and each folder's
- * evidence files with the size and the time of their last change.
- */
-function looked(run: Run): string {
-  return JSON.stringify({
-    told: run.desks.map((desk) => desk.desk.emitted.length),
-    commands: run.shells.map((shell) => [isRunning(shell.child), shell.child.signalCode]),
-    folders: run.connections.map((connection) =>
-      evidenceIn(connection.witness.dir).map((file) => {
-        const record = Bun.file(file.path);
-        return [file.path, record.size, record.lastModified];
-      }),
-    ),
-  });
-}
-
-/**
- * Waits until what the oracle judges has stopped changing: a look after a turn of the loop and a read through the
- * disk finds what the look before it did. What the session or a translator wrote meanwhile, as work that follows
- * from the operation without anything left to wait for, is then in the folders and in what Desktop was told. It
- * counts no time: a loaded machine only makes it take more looks.
- */
-async function quiet(run: Run): Promise<void> {
-  const disk = Bun.file(`${run.stage.root}/prompts`);
-  let before = looked(run);
-  for (;;) {
-    await Bun.sleep(0);
-    await disk.exists();
-    const now = looked(run);
-    if (now === before || run.stage.isOver()) {
-      return;
-    }
-    before = now;
-  }
-}
-
-export { awaited, hasEnded, isGone, quiet, sayWaits, settled, turnsOver };
+export { awaited, hasEnded, isGone, sayWaits, settled, turnsOver };

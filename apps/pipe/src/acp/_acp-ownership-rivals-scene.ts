@@ -22,7 +22,7 @@ import {
   stopped,
 } from "./_acp-ownership-sequences.ts";
 import { onStage } from "./_acp-ownership-stage.ts";
-import { quiet, settled } from "./_acp-ownership-waits.ts";
+import { settled } from "./_acp-ownership-waits.ts";
 
 /*
  * The scenes of the sweep of evidence faults among competitors (`acp-ownership-rivals.service.integration.test.ts`),
@@ -75,6 +75,8 @@ const RIVALRIES: Readonly<Record<Rivalry, readonly ModelOp[]>> = {
 };
 const DAMAGES: readonly Exclude<Damage, "intact">[] = ["refused", "truncated"];
 const ASKERS: readonly Asker[] = ["held", "resumed"];
+/** How long a run listens at its end for what the session still says on its own timers. Nothing waits on it. */
+const END_LISTEN_MS = 300;
 
 /** The file's name with the ids of this making of the scene replaced by what they are of. */
 function nameIn(run: Run, file: EvidenceFile): string {
@@ -92,14 +94,14 @@ function nameIn(run: Run, file: EvidenceFile): string {
 }
 
 /** The files of every folder of the run, as the folders list them now, each with its folder and its lasting name. */
-function filesOf(run: Run): readonly Pick<Entry, "folder" | "file" | "kind">[] {
-  return run.connections.flatMap((connection) =>
-    evidenceIn(connection.witness.dir).map((file) => ({
-      folder: connection.n,
-      file: nameIn(run, file),
-      kind: file.kind,
-    })),
-  );
+async function filesOf(run: Run): Promise<readonly Pick<Entry, "folder" | "file" | "kind">[]> {
+  const files: Pick<Entry, "folder" | "file" | "kind">[] = [];
+  for (const connection of run.connections) {
+    for (const file of await evidenceIn(connection.witness.dir)) {
+      files.push({ folder: connection.n, file: nameIn(run, file), kind: file.kind });
+    }
+  }
+  return files;
 }
 
 /** Every entry of a scene, read from one making of it: each file its folders list, each damage, each row, each asker. */
@@ -108,7 +110,7 @@ async function entriesOf(rivalry: Rivalry, host: Killer): Promise<readonly Entry
   await onStage(async (stage) => {
     const run = await startRun(stage, host);
     await applyEach(run, RIVALRIES[rivalry]);
-    const files = filesOf(run);
+    const files = await filesOf(run);
     for (const asker of ASKERS) {
       for (const row of run.rows) {
         const asked = { rivalry, row: row.n, rowIs: `${row.face} ${row.toolUseId}`, asker };
@@ -126,7 +128,7 @@ async function damaged(run: Run, entry: Entry): Promise<void> {
     return;
   }
   const dir = run.connections[entry.folder]?.witness.dir ?? "";
-  const file = evidenceIn(dir).find((listed) => nameIn(run, listed) === entry.file);
+  const file = (await evidenceIn(dir)).find((listed) => nameIn(run, listed) === entry.file);
   if (file === undefined) {
     throw new Error(`this making of the scene has no ${entry.file} in folder ${entry.folder}`);
   }
@@ -153,12 +155,14 @@ async function sweptOver(entry: Entry, host: Killer): Promise<Swept> {
   let said = "";
   await onStage(async (stage) => {
     const run = await startRun(stage, host);
+    let before = await foldersOf(run);
     const done = async (during: string, act: () => Promise<void>): Promise<void> => {
-      const before = await foldersOf(run);
       await act();
-      for (const found of await checked(run, before)) {
+      const looked = await checked(run, before);
+      for (const found of looked.found) {
         violations.push(`${found.invariant}: ${found.subject} (after the ${during})`);
       }
+      before = looked.seen;
       run.step += 1;
     };
     for (const op of RIVALRIES[entry.rivalry]) {
@@ -176,7 +180,7 @@ async function sweptOver(entry: Entry, host: Killer): Promise<Swept> {
     await done("end", async () => {
       run.pressing = undefined;
       await settled(run);
-      await quiet(run);
+      await Bun.sleep(END_LISTEN_MS);
       await settled(run);
     });
   });

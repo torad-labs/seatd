@@ -8,7 +8,7 @@ import { checked, type Found, foldersOf } from "./_acp-ownership-model-checks.ts
 import type { ModelOp } from "./_acp-ownership-model-ops.ts";
 import type { Answer, Run } from "./_acp-ownership-run.ts";
 import { onStage } from "./_acp-ownership-stage.ts";
-import { quiet, settled } from "./_acp-ownership-waits.ts";
+import { settled } from "./_acp-ownership-waits.ts";
 import type { FolderOrigin } from "./acp-carried-records.policy.ts";
 
 /*
@@ -34,6 +34,9 @@ interface Played {
   readonly trace: readonly string[];
 }
 
+/** How long a run listens at its end for what the session still says on its own timers. Nothing waits on it. */
+const END_LISTEN_MS = 300;
+
 function traceOf(run: Run, ops: readonly ModelOp[], took: readonly number[]): readonly string[] {
   return [
     ...ops.map((op, step) => `op ${step}: ${JSON.stringify(op)}, ${took[step] ?? 0} ms`),
@@ -55,13 +58,19 @@ function traceOf(run: Run, ops: readonly ModelOp[], took: readonly number[]): re
   ];
 }
 
+/** How many of the run's connection folders are still there. */
+async function foldersLeft(run: Run): Promise<number> {
+  const are = await Promise.all(run.connections.map((connection) => isFolder(connection.witness.dir)));
+  return are.filter((isThere) => isThere).length;
+}
+
 /** What a run came to at its end, but for its violations. */
-function cameOf(run: Run, trace: readonly string[]): Omit<Played, "violations"> {
+function cameOf(run: Run, trace: readonly string[], folders: number): Omit<Played, "violations"> {
   return {
     stops: run.presses.map((press) => ({ answer: press.answer, ended: press.ended.length })),
     running: run.shells.filter((shell) => isRunning(shell.child)).length,
     signals: run.shells.filter((shell) => shell.counted !== undefined).map((shell) => shell.terms),
-    folders: run.connections.filter((connection) => isFolder(connection.witness.dir)).length,
+    folders,
     closed: run.desks.filter((desk) => desk.desk.isOver()).length,
     trace,
   };
@@ -106,8 +115,8 @@ async function playedOver(ops: readonly ModelOp[], playing: Playing): Promise<Pl
           }
         }
       };
+      let before = await foldersOf(run);
       for (const op of ops) {
-        const before = await foldersOf(run);
         const from = Date.now();
         await applyOp(run, op);
         took.push(Date.now() - from);
@@ -116,17 +125,18 @@ async function playedOver(ops: readonly ModelOp[], playing: Playing): Promise<Pl
           playing.host.kill(-first.child.pid, "SIGTERM");
           await first.child.exited;
         }
-        note(await checked(run, before), op.kind);
+        const looked = await checked(run, before);
+        note(looked.found, op.kind);
+        before = looked.seen;
         run.step += 1;
       }
-      const before = await foldersOf(run);
       run.pressing = undefined;
       run.attributing = undefined;
       await settled(run);
-      await quiet(run);
+      await Bun.sleep(END_LISTEN_MS);
       await settled(run);
-      note(await checked(run, before), "the end");
-      played = cameOf(run, traceOf(run, ops, took));
+      note((await checked(run, before)).found, "the end");
+      played = cameOf(run, traceOf(run, ops, took), await foldersLeft(run));
     },
     playing.origin,
     ops.some((op) => op.kind === "launcher"),

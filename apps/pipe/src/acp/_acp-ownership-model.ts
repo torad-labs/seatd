@@ -14,7 +14,7 @@ import { revertRecord } from "./_acp-ownership-reverts.ts";
 import { collect, type Run } from "./_acp-ownership-run.ts";
 import { crashTranslator, exitCommand, pressStop } from "./_acp-ownership-stops.ts";
 import { endTurn } from "./_acp-ownership-turns.ts";
-import { quiet, settled } from "./_acp-ownership-waits.ts";
+import { settled } from "./_acp-ownership-waits.ts";
 
 /*
  * The world of the generated ownership model (`acp-ownership-model.service.integration.test.ts`): one run of
@@ -25,7 +25,10 @@ import { quiet, settled } from "./_acp-ownership-waits.ts";
  * still running was sent none. The invariants are checked over this in `_acp-ownership-model-checks.ts`.
  */
 
-/** Does one operation, waits for the work of any signal it sent, and for the session and the folders to be at rest. */
+/** How long a run listens after an operation for what the session says of it on its own. Nothing waits on it. */
+const LISTEN_MS = 30;
+
+/** Does one operation, waits for the work of any signal it sent, and listens a moment for what the session says. */
 async function applyOp(run: Run, op: ModelOp): Promise<void> {
   run.attributing = undefined;
   run.pressing = undefined;
@@ -52,7 +55,7 @@ async function applyOp(run: Run, op: ModelOp): Promise<void> {
     await applyTransition(run, op);
   }
   await settled(run);
-  await quiet(run);
+  await Bun.sleep(LISTEN_MS);
 }
 
 /** What `agy` answers of a call: its newest use left running, done or failed, or an earlier use answered late. */

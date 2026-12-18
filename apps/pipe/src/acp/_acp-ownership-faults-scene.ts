@@ -113,12 +113,12 @@ function nameIn(scene: Scene, file: EvidenceFile): string {
 }
 
 /** Every entry of the scene: each file its folder lists, each damage, each row asked; and each row with none. */
-function entriesOf(scene: Scene, isMarked: boolean): readonly Entry[] {
+async function entriesOf(scene: Scene, isMarked: boolean): Promise<readonly Entry[]> {
   const entries: Entry[] = [];
   const rows: readonly Asked[] = ["bound", "waiting"];
   for (const asked of rows) {
     entries.push({ file: "", kind: "other", damage: "intact", asked, isMarked });
-    for (const file of evidenceIn(scene.dir)) {
+    for (const file of await evidenceIn(scene.dir)) {
       // In the marked scene only the mark is new: every other file is swept in the plain one.
       if (!isMarked || file.kind === "mark") {
         const named = { file: nameIn(scene, file), kind: file.kind, asked, isMarked };
@@ -152,7 +152,7 @@ function verdictOf(scene: Scene, entry: Entry, answer: string): Swept["verdict"]
 async function sweptOn(scene: Scene, entry: Entry): Promise<Swept> {
   const { run } = scene;
   await applyEach(run, [ended("b"), restarted("resume")]);
-  const file = evidenceIn(scene.dir).find((listed) => nameIn(scene, listed) === entry.file);
+  const file = (await evidenceIn(scene.dir)).find((listed) => nameIn(scene, listed) === entry.file);
   let fault: Awaited<ReturnType<typeof faulted>>;
   if (entry.damage !== "intact") {
     if (file === undefined) {
