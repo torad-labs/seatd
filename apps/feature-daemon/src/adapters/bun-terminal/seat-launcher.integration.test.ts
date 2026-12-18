@@ -88,7 +88,8 @@ describe("bun terminal launcher: input", () => {
   test("a control character is read as one by the terminal", async () => {
     // The terminal turns ^C into SIGINT as the byte arrives, whatever the program is doing. The shell waits in short
     // sleeps rather than in `read`: bash 3.2, macOS `/bin/sh`, can leave a signal that lands just before a blocking
-    // builtin pending for as long as that builtin blocks, and `read` has no end.
+    // builtin pending for as long as that builtin blocks, and `read` has no end. `read -t` is no way out: the script
+    // runs as `sh -c`, which on Linux is dash, and dash has no `read -t`.
     using seatProcess = await start(
       scriptSpec(`trap 'echo got-int; exit 3' INT; echo ready; ${LOOP_FOREVER}`),
     );

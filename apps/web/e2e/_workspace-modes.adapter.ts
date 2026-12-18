@@ -18,7 +18,9 @@ const PASTE_START = "$'\\E[200~";
 const PASTE_END = "\\E[201~'";
 const MOUSE_PREFIX = "$'\\E[<0;";
 // Written for bash 3.2, the bash macOS ships: `-n 1 -d ''` reads one byte whatever it is (bash 4's `-N 1`), and a
-// timeout is whole seconds (bash 4's `-t .1`).
+// timeout is whole seconds (bash 4's `-t .1`). Its first `read` blocks with no end, and bash 3.2 can hold a WINCH
+// that lands just before it until it returns. The tripwire still trips: the read returns on the next byte, and the
+// test types one ("r", then the click) after the resize, before the program ends.
 const MODE_PROGRAM = `stty raw -echo
 trap 'printf "UNEXPECTED_CANONICAL_RESIZE\\r\\n"' WINCH
 receive() {
