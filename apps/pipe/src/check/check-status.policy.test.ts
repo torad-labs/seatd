@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import type { BuildMark, CheckRecord, FileMark } from "./check-record.types.ts";
-import { agentCheckLine, checkDataLines, type ErrorsLog, pipeBuildsLine } from "./check-status.policy.ts";
+import {
+  agentCheckLine,
+  checkDataLines,
+  type ErrorsLog,
+  isPipeCandidate,
+  isPipeCommand,
+  pipeBuildsLine,
+} from "./check-status.policy.ts";
 
 /*
  * What `seatd doctor` tells a person about an agent check. This protects that a pass is claimed only for the agent
@@ -173,4 +180,33 @@ test("check data that does not read is a warning saying what is wrong and where 
         "correct pipeHarnessMap.harnesses.<id>.check in /root/harness-profiles.json, or remove it to use the built-in check",
     },
   ]);
+});
+
+test("proc-launched seatd-pipe processes are recognized by their exe target without matching unrelated binaries", () => {
+  const procMulticall = ["/proc/4100/exe", "pipe", "--check", "antigravity", ""].join("\0");
+  const procStandalone = ["/proc/4100/exe", "--acp", ""].join("\0");
+  const procDaemon = ["/proc/4100/exe", "daemon", ""].join("\0");
+  const directPipe = ["/opt/seatd/seatd-pipe", "--acp", ""].join("\0");
+  const directMulticall = ["/opt/seatd/seatd", "pipe", "--acp", ""].join("\0");
+  const unrelated = ["/usr/bin/python3", "script.py", ""].join("\0");
+
+  expect(isPipeCandidate(procMulticall)).toBe(true);
+  expect(isPipeCandidate(procStandalone)).toBe(true);
+  expect(isPipeCandidate(directPipe)).toBe(true);
+  expect(isPipeCandidate(directMulticall)).toBe(true);
+  expect(isPipeCandidate(unrelated)).toBe(false);
+
+  expect(isPipeCommand(directPipe, undefined)).toBe(true);
+  expect(isPipeCommand(directMulticall, undefined)).toBe(true);
+  expect(isPipeCommand("/opt/seatd/seatd\0daemon\0", "/opt/seatd/seatd")).toBe(false);
+
+  expect(isPipeCommand(procMulticall, "/opt/seatd/seatd")).toBe(true);
+  expect(isPipeCommand(procMulticall, "/opt/seatd/seatd (deleted)")).toBe(true);
+  expect(isPipeCommand(procStandalone, "/opt/seatd/seatd-pipe")).toBe(true);
+  expect(isPipeCommand(procStandalone, "/opt/seatd/seatd-pipe (deleted)")).toBe(true);
+  expect(isPipeCommand(procDaemon, "/opt/seatd/seatd")).toBe(false);
+  expect(isPipeCommand(procMulticall, "/usr/bin/python3")).toBe(false);
+  expect(isPipeCommand(procStandalone, "/usr/bin/python3")).toBe(false);
+  expect(isPipeCommand(procMulticall, undefined)).toBe(false);
+  expect(isPipeCommand(procStandalone, undefined)).toBe(false);
 });

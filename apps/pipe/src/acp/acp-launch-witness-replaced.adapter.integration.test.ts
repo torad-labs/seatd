@@ -21,7 +21,9 @@ const HOST_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
 const GEMINI_MODEL = "claude-antigravity--gem-4-neon";
 const SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 const REQUEST_ID = "request_id";
-const HOOK_COMMAND_PATTERN = /^'\/proc\/\d+\/exe' 'pipe' '--acp-launch-hook' /u;
+const HOOK_COMMAND_PATTERN = /^'[^']+\/\.agents\/self' '--acp-launch-hook' /u;
+const SELF_RUNNER_LIVE_PATTERN = /'\/proc\/\d+\/exe' 'pipe' "\$@"/u;
+const SELF_RUNNER_STAT_PATTERN = /'\/proc\/\d+\/stat'/u;
 const ARRIVAL_TICKS_PATTERN = /^v1 \d+ ticks \d+\n$/u;
 
 const FAKE_AGY_SCRIPT = `
@@ -58,6 +60,7 @@ if (typeof command !== "string") {
   process.exit(1);
 }
 await Bun.write(outDir + "/hook-command.txt", command);
+await Bun.write(outDir + "/self-runner.txt", await Bun.file(witnessDir + "/.agents/self").text());
 const call = {
   conversationId: "conv-replaced",
   stepIdx: 1,
@@ -203,6 +206,7 @@ interface ReplacedOutcome {
   readonly expectedDeletedExe: string;
   readonly agyDone: string;
   readonly hookCommand: string;
+  readonly selfRunner: string;
   readonly hookExit: number;
   readonly hookDecision: string | undefined;
   readonly hookOverwrite: string | undefined;
@@ -228,6 +232,7 @@ async function readReplacedOutcome(
     expectedDeletedExe: `${paths.installedTarget} (deleted)`,
     agyDone: await Bun.file(`${paths.root}/out/agy-done`).text(),
     hookCommand: await Bun.file(`${paths.root}/out/hook-command.txt`).text(),
+    selfRunner: await Bun.file(`${paths.root}/out/self-runner.txt`).text(),
     hookExit: hookResult.hookExit,
     hookDecision: stringField(reply, "decision"),
     hookOverwrite: stringField(recordField(reply, "overwrite"), "CommandLine"),
@@ -293,13 +298,16 @@ function registerLinuxTests(): void {
   });
 
   test.each(INSTALL_FORMS)(
-    "after rename-over replaces the $form binary, a running launcher's model switch writes a working /proc/<pid>/exe hook and helper",
+    "after rename-over replaces the $form binary, a running launcher's model switch writes a start-guarded /proc/<pid>/exe hook and helper",
     async (form) => {
       const outcome = await runReplacedCase(builtSeatd, form);
       expect(outcome.launcherExeAfterReplace).toBe(outcome.expectedDeletedExe);
       expect(outcome.agyDone).toBe("ok");
       expect(outcome.hookCommand).not.toContain("(deleted)");
       expect(outcome.hookCommand).toMatch(HOOK_COMMAND_PATTERN);
+      expect(outcome.selfRunner).toMatch(SELF_RUNNER_STAT_PATTERN);
+      expect(outcome.selfRunner).toMatch(SELF_RUNNER_LIVE_PATTERN);
+      expect(outcome.selfRunner).not.toContain("(deleted)");
       expect(outcome.hookExit).toBe(0);
       expect(outcome.hookDecision).toBe("allow");
       expect(outcome.hookOverwrite).toContain("printf ok");

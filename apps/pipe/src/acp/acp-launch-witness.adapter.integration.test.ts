@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
-import { hostProcesses, hostStartForm } from "../composition/platform.ts";
+import { testsOn } from "@seatd/host/_platform-tests";
+import { hostProcesses, hostStartForm, ownIdentity } from "../composition/platform.ts";
 import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
 import {
   announcedCommand,
@@ -14,8 +15,9 @@ import {
   STEP,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
-import { endOwned } from "./_acp-owned-processes.ts";
+import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
 import { recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
+import { launchSelfRunnerOf } from "./acp-launch-witness.policy.ts";
 import type { CommandStop } from "./acp-session-deps.types.ts";
 
 /*
@@ -158,4 +160,43 @@ test("the witness's folder goes when the scene closes it", async () => {
   });
   expect(hookFiles).toHaveLength(1);
   expect(await Bun.file(hookFiles[0] ?? "").exists()).toBe(false);
+});
+
+testsOn("linux", () => {
+  test("the Linux self runner uses the live command only when pid and kernel start match, falling back on pid reuse", async () => {
+    const me = ownIdentity();
+    if (me === undefined) {
+      throw new Error("could not read own Linux process identity");
+    }
+    const dir = `/tmp/seatd-self-runner-${crypto.randomUUID()}`;
+    const endDir = ownFolder(dir);
+    try {
+      await Bun.write(
+        `${dir}/matching`,
+        launchSelfRunnerOf({
+          ownerPid: me.pid,
+          ownerStart: me.start,
+          live: ["/bin/sh", "-c", 'printf "live:%s" "$1"', "_"],
+          fallback: ["/bin/sh", "-c", 'printf "fallback:%s" "$1"', "_"],
+        }),
+      );
+      await Bun.write(
+        `${dir}/reused`,
+        launchSelfRunnerOf({
+          ownerPid: me.pid,
+          ownerStart: `${me.start}999`,
+          live: ["/bin/sh", "-c", 'printf "live:%s" "$1"', "_"],
+          fallback: ["/bin/sh", "-c", 'printf "fallback:%s" "$1"', "_"],
+        }),
+      );
+      const matching = Bun.spawnSync(["/bin/sh", `${dir}/matching`, "arg1"], { stdout: "pipe" });
+      const reused = Bun.spawnSync(["/bin/sh", `${dir}/reused`, "arg2"], { stdout: "pipe" });
+      expect(matching.exitCode).toBe(0);
+      expect(matching.stdout.toString()).toBe("live:arg1");
+      expect(reused.exitCode).toBe(0);
+      expect(reused.stdout.toString()).toBe("fallback:arg2");
+    } finally {
+      endDir();
+    }
+  });
 });

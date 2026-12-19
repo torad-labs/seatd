@@ -7,8 +7,8 @@ import {
   announceLegacyLaunchSync,
   createLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-folder.adapter.ts";
-import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
-import { hostBootId, hostLinuxPid, hostPidDomain } from "../composition/platform.ts";
+import { ownSelfCommand, ownSurvivingSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
+import { hostBootId, hostLinuxPid, hostPidDomain, ownIdentity } from "../composition/platform.ts";
 import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { type FolderOrigin, generationOf } from "./acp-carried-records.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -19,6 +19,7 @@ import {
   launchHooksFileOf,
   launchHookVerdictOf,
   launchNameOfTask,
+  launchSelfRunnerOf,
   launchShimOf,
   WITNESSED_SHELLS,
 } from "./acp-launch-witness.policy.ts";
@@ -139,9 +140,28 @@ function makeLaunchWitness(
   options: LaunchWitnessOptions & { readonly generation: string },
 ): { readonly witness: LaunchWitness } | { readonly failure: string } {
   const { env } = options;
-  const self = ownSelfCommand(hostLinuxPid());
   const dir = `${place.root}/${place.name}`;
-  const hookArgv = [self.path, ...self.leadingArgs, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG];
+  const fallback = ownSurvivingSelfCommand();
+  const linuxPid = hostLinuxPid();
+  let owner: ReturnType<typeof ownIdentity>;
+  if (linuxPid !== undefined) {
+    owner = ownIdentity();
+  }
+  let selfRunner: string | undefined;
+  let commandPrefix: readonly string[];
+  if (linuxPid !== undefined && owner !== undefined && owner.pid === linuxPid) {
+    const live = ownSelfCommand(linuxPid);
+    selfRunner = launchSelfRunnerOf({
+      ownerPid: owner.pid,
+      ownerStart: owner.start,
+      live: [live.path, ...live.leadingArgs],
+      fallback: [fallback.path, ...fallback.leadingArgs],
+    });
+    commandPrefix = [`${dir}/.agents/self`];
+  } else {
+    commandPrefix = [fallback.path, ...fallback.leadingArgs];
+  }
+  const hookArgv = [...commandPrefix, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG];
   if (options.isScheduleDenied) {
     hookArgv.push(DENY_SCHEDULE_FLAG);
   }
@@ -153,13 +173,14 @@ function makeLaunchWitness(
     if (realShell === null) {
       return [];
     }
-    const helper = [self.path, ...self.leadingArgs, ACP_LAUNCH_START_FLAG];
+    const helper = [...commandPrefix, ACP_LAUNCH_START_FLAG];
     return [{ name: shell, script: launchShimOf({ dir, realShell, scope: scopeOf(dir), helper }) }];
   });
   try {
     createLaunchWitnessDirSync(place.root, place.name, {
       hooksJson: JSON.stringify(launchHooksFileOf(hookArgv)),
       shims,
+      selfRunner,
       ownerJson: options.ownerJson,
     });
   } catch (error: unknown) {

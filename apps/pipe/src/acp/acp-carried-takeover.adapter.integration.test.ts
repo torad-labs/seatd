@@ -10,10 +10,19 @@ import {
   servingIn,
   taken,
 } from "./_acp-carried-scene.ts";
-import { isProcessRunning } from "./_acp-launch-witness-scene.ts";
-import { endOwned } from "./_acp-owned-processes.ts";
+import {
+  announcedCommand,
+  CONVERSATION,
+  commandCall,
+  isProcessRunning,
+  recorded,
+  waitReady,
+} from "./_acp-launch-witness-scene.ts";
+import { startShell } from "./_acp-owned-groups.ts";
+import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
+import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import type { LaunchWitness } from "./acp-launch-witness.adapter.ts";
 
 /*
@@ -128,6 +137,58 @@ test("a translator killed outright leaves its folder to the one that resumes its
     expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
     expect(await Bun.file(`${witness.dir}/.agents/hooks.json`).exists()).toBe(false);
     expect(isProcessRunning(shell.pid)).toBe(true);
+  });
+});
+
+test("when a translator is killed between hook announcement and shell shim arrival, the shim still records a v1 arrival and a resumed translator can Stop the command", async () => {
+  await inCarriedWorld(async (world) => {
+    const dead = await world.process(SESSION);
+    const witness = await dead.connect();
+    const callId = "call-after-death";
+    const command = "echo ready; exec sleep 600";
+    const announced = await announcedCommand(witness, commandCall(callId, command));
+    const token = launchBindingsOf(witness, (): void => undefined).tokenOf?.(callId);
+    if (token === undefined || token === "ambiguous") {
+      throw new Error("expected a single launch binding before translator death");
+    }
+    witness.noteRow?.({
+      rowId: ROW,
+      toolUseId: callId,
+      launchName: callId,
+      launch: token,
+      taskType: "local_bash",
+      isBackgrounded: true,
+      description: command,
+    });
+    await dead.kill();
+    expect(await Bun.file(`${witness.dir}/rows/${ROW}.json`).exists()).toBe(true);
+    // A deferred hook firing after translator death still succeeds via the on-disk fallback.
+    const deferred = await announcedCommand(witness, commandCall("call-deferred-hook", "printf deferred"));
+    expect(deferred).toContain("printf deferred");
+    // The shell shim invokes --acp-launch-start after translator death and records a v1 arrival, not unversioned.
+    const pathVar = "PATH";
+    const convVar = "ANTIGRAVITY_CONVERSATION_ID";
+    const ends: End[] = [];
+    try {
+      const shell = startShell(ends, ["bash", "-c", announced], {
+        env: {
+          ...Bun.env,
+          [pathVar]: `${witness.binDir}:${Bun.env.PATH ?? ""}`,
+          [convVar]: CONVERSATION,
+        },
+      });
+      await waitReady(shell);
+      await recorded(witness, callId);
+      const next = world.translator({ session: { id: SESSION.id, launcher: undefined } });
+      await taken(next, RESUMES, ROW);
+      expect(await next.witnesses.carried.stateOf(ROW)).toEqual({ kind: "restored" });
+      expect(isProcessRunning(shell.pid)).toBe(true);
+      const stopped = await next.witnesses.carried.stop(ROW);
+      expect(stopped?.outcome).toBe("stopped");
+      expect(isProcessRunning(shell.pid)).toBe(false);
+    } finally {
+      endEach(ends);
+    }
   });
 });
 

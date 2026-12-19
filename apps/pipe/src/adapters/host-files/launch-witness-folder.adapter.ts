@@ -24,6 +24,11 @@ interface LaunchWitnessFiles {
   readonly hooksJson: string;
   readonly shims: readonly { readonly name: string; readonly script: string }[];
   /**
+   * Executable wrapper placed at `<dir>/.agents/self` when the live translator's `/proc/<pid>/exe` needs a start-time
+   * guard and an on-disk fallback for deferred hooks and shims that outlive the translator.
+   */
+  readonly selfRunner?: string | undefined;
+  /**
    * What the folder is of (`acp-carried-launches.policy.ts`), in place before the hook can run; none for a folder
    * that is removed whole with its connection.
    */
@@ -48,6 +53,14 @@ function createLaunchWitnessDirSync(root: string, name: string, files: LaunchWit
     if (files.ownerJson !== undefined) {
       // Whole or absent: a folder whose maker died here has no owner record, and is nobody's to take.
       replacePrivateFileSync(`${dir}/owner.json`, files.ownerJson);
+    }
+    if (files.selfRunner !== undefined) {
+      const runner = `${dir}/.agents/self`;
+      const script = encoder.encode(files.selfRunner);
+      mustStand(
+        runner,
+        writePrivateFile(runner, script, { mode: PRIVATE_FOLDER, unique: crypto.randomUUID() }),
+      );
     }
     const hooks = `${dir}/.agents/hooks.json`;
     const hooksJson = encoder.encode(files.hooksJson);
