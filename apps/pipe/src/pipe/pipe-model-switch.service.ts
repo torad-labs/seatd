@@ -29,7 +29,7 @@ import {
   decideTypedClear,
   payOnInitialize,
 } from "./pipe-model-switch-clear.service.ts";
-import { settleFailedSwap } from "./pipe-model-switch-span.service.ts";
+import { settleFailedSwap, whileNotSwitching } from "./pipe-model-switch-span.service.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
 import { afterQueuedTurns, behindSwap, stopHeldMessages } from "./pipe-model-switch-wait.service.ts";
@@ -286,8 +286,8 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     relayOptions: relayOptionsOf(state),
     exited: state.finished.promise,
     pid: () => state.current.pid,
-    childId: (): string => state.childId,
-    cancelScope: (): string | undefined => state.cancelScope,
+    childId: (): string | undefined => whileNotSwitching(state, state.childId),
+    cancelScope: (): string | undefined => whileNotSwitching(state, state.cancelScope),
     signal: (signal: string): void => {
       state.pendingSignal = signal;
       state.spawningChild?.signal(signal);

@@ -35,8 +35,9 @@ interface AskWaiters {
   /** Whether the launcher holds an ask under `token` now, or had one answered within `slackMs`, connection open. */
   isPresent(seat: SeatName, options: PresenceAsk): boolean;
   tokenOf(seat: SeatName): string | undefined;
-  recordAsk(seat: SeatName, ask: PipeAsk): void;
+  recordAsk(seat: SeatName, ask: PipeAsk, options: { readonly canPin: boolean }): void;
   targetOf(seat: SeatName, token: string | undefined): PipeTarget | undefined;
+  forgetTarget(seat: SeatName, token: string): void;
   hasAsked(seat: SeatName, token: string): boolean;
   isReady(seat: SeatName, options: { readonly token: string; readonly goneAfterMs: number }): boolean;
   livenessRefusal(
@@ -134,6 +135,30 @@ function isPresentIn(ctx: WaitContext, seat: SeatName, options: PresenceAsk): bo
   return answered?.token === token && ctx.clock.monotonicMs() - answered.at < slackMs;
 }
 
+function recordAskIn(
+  ctx: Pick<WaitContext, "askedAt" | "clock">,
+  seat: SeatName,
+  ask: PipeAsk,
+  canPin: boolean,
+): void {
+  let target: PipeTarget | undefined;
+  if (canPin) {
+    target = targetFromAsk(ask);
+  }
+  ctx.askedAt.set(seat, { at: ctx.clock.monotonicMs(), token: ask.token, target });
+}
+
+function forgetTargetIn(
+  ctx: Pick<WaitContext, "askedAt">,
+  seat: SeatName,
+  token: string,
+): void {
+  const asked = ctx.askedAt.get(seat);
+  if (asked?.token === token) {
+    ctx.askedAt.set(seat, { ...asked, target: undefined });
+  }
+}
+
 function createAskWaiters(clock: Pick<Clock, "monotonicMs" | "setTimer" | "clearTimer">): AskWaiters {
   const asking = new Map<SeatName, Asking>();
   const askedAt = new Map<SeatName, Asked>();
@@ -150,9 +175,9 @@ function createAskWaiters(clock: Pick<Clock, "monotonicMs" | "setTimer" | "clear
     has: (seat: SeatName): boolean => asking.has(seat),
     isPresent: (seat: SeatName, options: PresenceAsk): boolean => isPresentIn(ctx, seat, options),
     tokenOf: (seat: SeatName): string | undefined => asking.get(seat)?.token,
-    recordAsk: (seat: SeatName, ask: PipeAsk): void => {
-      askedAt.set(seat, { at: clock.monotonicMs(), token: ask.token, target: targetFromAsk(ask) });
-    },
+    recordAsk: (seat: SeatName, ask: PipeAsk, { canPin }: { readonly canPin: boolean }): void =>
+      recordAskIn(ctx, seat, ask, canPin),
+    forgetTarget: (seat: SeatName, token: string): void => forgetTargetIn(ctx, seat, token),
     targetOf: (seat: SeatName, token: string | undefined): PipeTarget | undefined => {
       const asked = askedAt.get(seat);
       if (token !== undefined && asked?.token === token) {

@@ -34,7 +34,7 @@ export interface ModelSwitchController {
   readonly relayOptions: RelayOptions | undefined;
   readonly exited: Promise<ChildExit>;
   pid(): number;
-  childId(): string;
+  childId(): string | undefined;
   cancelScope(): string | undefined;
   signal(signal: string): void;
   allowSwaps(): void;

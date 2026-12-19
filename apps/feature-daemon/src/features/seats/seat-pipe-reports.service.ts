@@ -34,6 +34,8 @@ interface Running {
   readonly started: RunningPipe;
   /** The authenticated socket that last reported this leader live, closed when the launcher exits or disconnects. */
   reportConnection: AbortSignal | undefined;
+  /** A replacement of the program is under way, until its new pid is reported. */
+  isReplacing: boolean;
   finish(exit: SeatExit): void;
 }
 
@@ -51,6 +53,7 @@ interface ReportDeps {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly onProcessReplaced?: ((seat: SeatName, pid: number) => void) | undefined;
+  readonly forgetInputTarget?: ((seat: SeatName, token: string) => void) | undefined;
   startRunning(leader: RunningLeader): SeatProcess;
 }
 
@@ -94,7 +97,7 @@ function reportStart(
 /** Handles `replacing` and `replaced` for a running pipe seat (32-pipe-seats.md s2.1). */
 function reportReplaced(
   state: PipeState,
-  deps: Pick<ReportDeps, "onProcessReplaced">,
+  deps: Pick<ReportDeps, "onProcessReplaced" | "forgetInputTarget">,
   sent: {
     readonly seat: SeatName;
     readonly token: string;
@@ -108,9 +111,13 @@ function reportReplaced(
     return err(`no process of pipe seat ${seat} runs under that token`);
   }
   if (event.kind === "replacing") {
+    running.isReplacing = true;
     running.started.beginReplace();
+    deps.forgetInputTarget?.(seat, token);
     return ok();
   }
+  running.isReplacing = false;
+  deps.forgetInputTarget?.(seat, token);
   deps.onProcessReplaced?.(seat, event.pid);
   running.pid = event.pid;
   if (sent.connectionLost !== undefined) {

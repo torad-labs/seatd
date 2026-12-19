@@ -78,6 +78,8 @@ interface PipeTakeResult {
 interface PipeRunning {
   readonly token: string;
   readonly session: EpisodeId;
+  /** A replacement of the program is under way, so no ask names a target that can still be pinned to. */
+  readonly isReplacing?: boolean | undefined;
 }
 
 interface PipeInputsDeps {
@@ -108,6 +110,8 @@ interface PipeInputs {
   /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `answerQuestion`) to `seat`'s launcher. */
   offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
   target(seat: SeatName): PipeTarget | undefined;
+  /** The program is being replaced: no line already sent for it can still be pinned to it. */
+  forgetTarget(seat: SeatName, token: string): void;
   /** Acknowledge the last line and ask for the next line (kept for line-only callers). */
   take(seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>>;
   /** Acknowledge the last line or control outcome and ask for the next line or control command. */

@@ -210,7 +210,7 @@ function takeInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): Promise<Result<P
   if (ask.isControlReport === true) {
     return Promise.resolve(ok(EMPTY_INPUT));
   }
-  lanes.waiters.recordAsk(seat, ask);
+  lanes.waiters.recordAsk(seat, ask, { canPin: lanes.deps.runningOf(seat)?.isReplacing !== true });
   if (handleAck(lanes, seat, ask) || ask.connectionLost?.aborted === true) {
     return Promise.resolve(ok(EMPTY_INPUT));
   }
@@ -269,6 +269,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       offerControl(lanes, seat, command),
     target: (seat: SeatName): PipeTarget | undefined =>
       lanes.waiters.targetOf(seat, lanes.deps.runningOf(seat)?.token),
+    forgetTarget: (seat: SeatName, token: string): void => lanes.waiters.forgetTarget(seat, token),
     sessionOf: (seat: SeatName): SentLineOptions["session"] => lanes.deps.runningOf(seat)?.session,
     takeInput: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> =>
       takeInput(lanes, seat, ask),

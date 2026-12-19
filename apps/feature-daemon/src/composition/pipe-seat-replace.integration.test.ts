@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import {
   CALLER_PID,
   episodeStartOf,
@@ -73,6 +74,55 @@ test("a replacement pauses the liveness look, then moves the seat's pid and epis
   world.scopes.loseLeader(seat.scope);
   await lookOnce(world);
   expect(world.seats.isAlive(SEAT)).toBe(false);
+});
+
+test("a replacement unpins lines from the old program and ignores asks that name it meanwhile", async () => {
+  const OldTarget = { childId: "child-old", cancelScope: "scope-old" };
+  const NewTarget = { childId: "child-new", cancelScope: "scope-new" };
+  const Line = '{"type":"user","message":{"role":"user","content":"after the switch"}}';
+  const world = createSeatWorld({ isCapping: true });
+  const seat = await started(world);
+  const { inputs } = world.seats.pipes;
+  const { token } = seat.plan;
+  const oldAsk = inputs.takeInput(SEAT, { token, written: undefined, ...OldTarget });
+  expect(inputs.target(SEAT)).toEqual(OldTarget);
+  expect(world.seats.pipes.report(SEAT, { token, event: { kind: "replacing" } })).toEqual({
+    ok: true,
+    value: undefined,
+  });
+  expect(inputs.target(SEAT)).toBeUndefined();
+
+  const offered = inputs.offer(SEAT, Line, {
+    session: inputs.sessionOf(SEAT),
+    target: inputs.target(SEAT),
+  });
+  const taken = await oldAsk;
+  if (!taken.ok || taken.value.next === undefined) {
+    throw new Error("the launcher was handed no line");
+  }
+  const line = taken.value.next;
+  expect(line).toMatchObject({ line: Line });
+  expect(line).not.toHaveProperty("isPinned");
+  // An ask that still names the old child while replacing pins nothing.
+  const acking = inputs.takeInput(SEAT, { token, written: line.id, ...OldTarget });
+  expect(await offered).toEqual({ kind: "written" });
+  expect(inputs.target(SEAT)).toBeUndefined();
+  world.clock.advance(PIPE_HOLD_MS);
+  expect(await acking).toEqual({ ok: true, value: { next: undefined } });
+
+  world.pids.run(REPLACED_PID);
+  world.scopes.takeLeader(seat.scope);
+  expect(
+    world.seats.pipes.report(SEAT, {
+      token,
+      event: { kind: "replaced", pid: REPLACED_PID },
+    }),
+  ).toEqual({ ok: true, value: undefined });
+  expect(inputs.target(SEAT)).toBeUndefined();
+  const newAsk = inputs.takeInput(SEAT, { token, written: undefined, ...NewTarget });
+  expect(inputs.target(SEAT)).toEqual(NewTarget);
+  world.clock.advance(PIPE_HOLD_MS);
+  expect(await newAsk).toEqual({ ok: true, value: { next: undefined } });
 });
 
 test("a token that is not the seat's cannot replace its program", async () => {

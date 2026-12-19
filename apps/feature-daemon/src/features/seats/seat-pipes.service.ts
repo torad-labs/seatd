@@ -67,6 +67,7 @@ interface Pipes extends PipeState {
   readonly deps: PipeLaunchesDeps;
   onEnded?(seat: SeatName, token: string): void;
   isLauncherPresent?(seat: SeatName): boolean;
+  forgetInputTarget?(seat: SeatName, token: string): void;
 }
 
 /** Holds the leader as the seat's process, and registers it under its seat and token so the reports reach it. */
@@ -100,6 +101,7 @@ function run(
     pid: leader.pid,
     key,
     started,
+    isReplacing: false,
     reportConnection: leader.reportConnection,
     finish: started.finish,
   });
@@ -209,12 +211,19 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       pipes.deps.onAdoptRefused({ requester, kind: "adoptNoScope" });
       return err(`process ${pid} does not run in ${adoption.scope ?? "this host"}`);
     }
-    reportReplaced(pipes, pipes.deps, {
-      seat,
-      token,
-      event: { kind: "replaced", pid },
-      connectionLost: adoption.connectionLost,
-    });
+    reportReplaced(
+      pipes,
+      {
+        ...pipes.deps,
+        ...(pipes.forgetInputTarget !== undefined && { forgetInputTarget: pipes.forgetInputTarget }),
+      },
+      {
+        seat,
+        token,
+        event: { kind: "replaced", pid },
+        connectionLost: adoption.connectionLost,
+      },
+    );
   }
   return ok(running.plan);
 }
@@ -224,6 +233,7 @@ function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): R
     pipes,
     {
       ...pipes.deps,
+      ...(pipes.forgetInputTarget !== undefined && { forgetInputTarget: pipes.forgetInputTarget }),
       startRunning: (leader: RunningLeader): SeatProcess => run(pipes, leader),
     },
     sent,
@@ -238,12 +248,13 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
       const running = pipes.running.get(seat);
       const session = deps.sessionOf(seat);
       if (running !== undefined && session !== undefined) {
-        return { token: running.token, session };
+        return { token: running.token, session, isReplacing: running.isReplacing };
       }
     },
   });
   pipes.onEnded = inputs.onSeatEnded;
   pipes.isLauncherPresent = inputs.isLauncherPresent;
+  pipes.forgetInputTarget = inputs.forgetTarget;
   return {
     launch: () => launchNew(pipes),
     adopt: (registration: PipeRegistration) => adopt(pipes, registration),
