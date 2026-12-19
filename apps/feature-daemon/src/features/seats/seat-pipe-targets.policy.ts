@@ -231,6 +231,9 @@ function clearedIn(state: TargetState): void {
 }
 function lookupIn(state: TargetState | undefined, generation: number): PipeTargetLookup {
   if (state === undefined) {
+    if (generation === 0) {
+      return { kind: "target", target: undefined };
+    }
     return { kind: "waiting" };
   }
   const fresh = state.freshTargets.get(generation);
@@ -280,9 +283,7 @@ function endedReplaceIn(state: TargetState, replacement: number | undefined): vo
   }
   endGenerated(state, replacement);
 }
-function clearedReplaceIn(state: TargetState): void {
-  clearedIn(state);
-}
+const clearedReplaceIn = (state: TargetState): void => clearedIn(state);
 
 export type { TargetAsk, TargetState };
 export {
