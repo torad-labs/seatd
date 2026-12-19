@@ -13,6 +13,8 @@ interface Waiting {
   readonly bytes: Uint8Array;
   readonly isCurrent: (() => boolean) | undefined;
   readonly isControl?: true | undefined;
+  /** Held back by `deferUntil`, so a Stop can still reach it after release while it sits in `waiting` (#173). */
+  readonly isHeld?: true | undefined;
   settle(insertion: Insertion): void;
 }
 
@@ -80,6 +82,7 @@ function deferUntil(
     bytes: line,
     isCurrent: undefined,
     isControl: true,
+    isHeld: true,
     settle: (result: Insertion): void => {
       if (result === "unwritten") {
         queue.options?.onHeldUnwritten?.(lineTextOf(line), queue.isTerminal);
@@ -98,8 +101,20 @@ function deferUntil(
   });
 }
 
-/** Takes out of the hold, in the order they came, each held line `answers` says it answered; none is written. */
+/**
+ * Takes out of the hold, in the order they came, each held line `answers` says it answered — including lines released
+ * from an earlier wait and still in `waiting` before they are decided again (#173); none is written.
+ */
 function withdrawHeld(queue: WaitingQueue, answers: (line: string) => boolean): void {
+  const kept: Waiting[] = [];
+  for (const held of queue.waiting) {
+    if (!(held.isHeld === true && answers(lineTextOf(held.bytes)))) {
+      kept.push(held);
+    }
+  }
+  if (kept.length !== queue.waiting.length) {
+    queue.waiting.splice(0, queue.waiting.length, ...kept);
+  }
   for (const held of [...queue.deferred]) {
     if (answers(lineTextOf(held.bytes))) {
       queue.deferred.delete(held);
