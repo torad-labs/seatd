@@ -1,6 +1,6 @@
 import type { PromptEnding, TraceEvent } from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
-import { createAgyActivity } from "./_acp-session-stop-checks.ts";
+import type { createAgyActivity } from "./_acp-session-stop-checks.ts";
 
 const INVARIANT: Invariant = "a Send now answered applied takes effect in the turn it was pressed in";
 
@@ -111,12 +111,7 @@ function isLostGiveBackReopening(
   }
   const earlier = (walk.gives.get(opener) ?? []).some((prompt) => prompt < last);
   const launch = walk.promptLaunch.get(last) ?? -1;
-  return (
-    earlier &&
-    walk.endings.get(last) === "ended" &&
-    walk.gone.has(launch) &&
-    event.launch !== launch
-  );
+  return earlier && walk.endings.get(last) === "ended" && walk.gone.has(launch) && event.launch !== launch;
 }
 
 export {
@@ -124,9 +119,9 @@ export {
   isLostGiveBackReopening,
   isNothingTaken,
   isWaiting,
+  type OpenTurn,
   onApplied,
   onTooLate,
-  type OpenTurn,
   type Pressed,
   report,
   type SendNowWalk,

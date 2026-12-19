@@ -59,7 +59,12 @@ test("work a turn shows while an earlier utterance streams is its own, so its re
     result("user-1"),
     USER_2,
     STEERED,
-    frame({ type: "system", subtype: "informational", level: "notice", content: "[in_progress] Check tests" }),
+    frame({
+      type: "system",
+      subtype: "informational",
+      level: "notice",
+      content: "[in_progress] Check tests",
+    }),
     frame({ type: "assistant", message: { role: "assistant", content: [] } }),
     { kind: "exited", launch: 0 },
     { kind: "prompt_end", prompt: 2, ending: "ended" },

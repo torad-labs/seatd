@@ -1,6 +1,12 @@
-import { answeredIdOf, echoedOf, lastPromptsOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import {
+  answeredIdOf,
+  echoedOf,
+  lastPromptsOf,
+  resultOf,
+  type Trace,
+  type TraceEvent,
+} from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
-import { createAgyActivity } from "./_acp-session-stop-checks.ts";
 import {
   isLostGiveBackReopening,
   isNothingTaken,
@@ -11,6 +17,7 @@ import {
   report,
   type SendNowWalk,
 } from "./_acp-session-send-now-state.ts";
+import { createAgyActivity } from "./_acp-session-stop-checks.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
