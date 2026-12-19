@@ -10,10 +10,16 @@ import { type OrUnknown, stringOrUndefined } from "./result-field-readers.ts";
 const SEAT_CLASSIFICATION_CAPABILITY = "seat-classification";
 const SEAT_KINDS = ["interactive", "worker"] as const;
 const DEFAULT_SEAT_KIND: SeatKind = "interactive";
-const MAX_SEAT_TAGS = 32;
+const MAX_SEAT_TAGS = 16;
 const MAX_SEAT_TAG_KEY_LENGTH = 64;
-const MAX_SEAT_TAG_VALUE_LENGTH = 256;
+const MAX_SEAT_TAG_VALUE_LENGTH = 128;
+/**
+ * Maximum UTF-8 byte length of `JSON.stringify(tags)` per seat. Keeps a full `list` roster
+ * (up to 256 live seats plus 64 retained exits) well inside `MAX_FRAME_BYTES` (256 KiB).
+ */
+const MAX_SEAT_TAGS_BYTES = 256;
 
+const UTF8_ENCODER = new TextEncoder();
 const TAG_KEY_PATTERN = /^[A-Za-z0-9._:/-]{1,64}$/u;
 const CONTROL_CHARACTER_PATTERN = /\p{Cc}/u;
 const LONE_SURROGATE_PATTERN = /\p{Cs}/u;
@@ -106,6 +112,21 @@ function parseSeatTagEntry(entry: string): ParseResult<readonly [string, string]
   return ok([key.value, value.value]);
 }
 
+/** UTF-8 byte length of a normalized tag map as emitted on the wire in JSON. */
+function seatTagsByteLength(tags: Readonly<Record<string, string>>): number {
+  const { byteLength } = UTF8_ENCODER.encode(JSON.stringify(tags));
+  return byteLength;
+}
+
+function finalizeSeatTags(tags: Map<string, string>): ParseResult<Readonly<Record<string, string>>> {
+  const normalized = Object.fromEntries(tags);
+  const byteLength = seatTagsByteLength(normalized);
+  if (byteLength > MAX_SEAT_TAGS_BYTES) {
+    return malformed(`tags serialize to ${byteLength} UTF-8 bytes, more than ${MAX_SEAT_TAGS_BYTES}`);
+  }
+  return ok(normalized);
+}
+
 /** Parses repeated `--tag key=value` CLI arguments; later entries for the same key override earlier ones. */
 function parseSeatTagEntries(entries: readonly string[]): ParseResult<Readonly<Record<string, string>>> {
   const tags = new Map<string, string>();
@@ -119,7 +140,7 @@ function parseSeatTagEntries(entries: readonly string[]): ParseResult<Readonly<R
       return malformed(`tags holds more than ${MAX_SEAT_TAGS} entries`);
     }
   }
-  return ok(Object.fromEntries(tags));
+  return finalizeSeatTags(tags);
 }
 
 function parseSeatTags(
@@ -147,7 +168,29 @@ function parseSeatTags(
     }
     tags.set(key.value, checked.value);
   }
-  return ok(Object.fromEntries(tags));
+  return finalizeSeatTags(tags);
+}
+
+function classificationResultOf<Kind extends OrUnknown<SeatKind>>(fields: {
+  readonly kind: Kind | undefined;
+  readonly isEphemeral: boolean | undefined;
+  readonly tags: Readonly<Record<string, string>> | undefined;
+}): {
+  readonly kind?: Kind;
+  readonly isEphemeral?: boolean;
+  readonly tags?: Readonly<Record<string, string>>;
+} {
+  const result: { kind?: Kind; isEphemeral?: boolean; tags?: Readonly<Record<string, string>> } = {};
+  if (fields.kind !== undefined) {
+    result.kind = fields.kind;
+  }
+  if (fields.isEphemeral !== undefined) {
+    result.isEphemeral = fields.isEphemeral;
+  }
+  if (fields.tags !== undefined) {
+    result.tags = fields.tags;
+  }
+  return result;
 }
 
 /** Parses optional `kind`, `ephemeral`, and `tags` from a launch frame, omitting unset fields. */
@@ -164,17 +207,7 @@ function parseSeatClassification(args: JsonObject): ParseResult<SeatClassificati
   if (!tags.ok) {
     return tags;
   }
-  const result: { kind?: SeatKind; isEphemeral?: boolean; tags?: Readonly<Record<string, string>> } = {};
-  if (kind.value !== undefined) {
-    result.kind = kind.value;
-  }
-  if (isEphemeral.value !== undefined) {
-    result.isEphemeral = isEphemeral.value;
-  }
-  if (tags.value !== undefined) {
-    result.tags = tags.value;
-  }
-  return ok(result);
+  return ok(classificationResultOf({ kind: kind.value, isEphemeral: isEphemeral.value, tags: tags.value }));
 }
 
 function readWireKind(result: JsonObject): ParseResult<OrUnknown<SeatKind> | undefined> {
@@ -209,21 +242,7 @@ function readSeatClassificationFields(result: JsonObject): ParseResult<SeatClass
   if (!tags.ok) {
     return tags;
   }
-  const parsed: {
-    kind?: OrUnknown<SeatKind>;
-    isEphemeral?: boolean;
-    tags?: Readonly<Record<string, string>>;
-  } = {};
-  if (kind.value !== undefined) {
-    parsed.kind = kind.value;
-  }
-  if (isEphemeral.value !== undefined) {
-    parsed.isEphemeral = isEphemeral.value;
-  }
-  if (tags.value !== undefined) {
-    parsed.tags = tags.value;
-  }
-  return ok(parsed);
+  return ok(classificationResultOf({ kind: kind.value, isEphemeral: isEphemeral.value, tags: tags.value }));
 }
 
 /** Serializes normalized classification fields for `list`, `status`, and `seatInfo` wire replies. */
@@ -235,34 +254,28 @@ function writeSeatClassificationFields(input: SeatClassificationInput): JsonObje
   };
 }
 
-/** Serializes only explicitly set classification fields for outbound launch requests. */
-function seatClassificationArgumentsOf(input: SeatClassificationInput): JsonObject {
+function presentClassificationFields(fields: SeatClassificationResult): JsonObject {
   let json: JsonObject = {};
-  if (input.kind !== undefined) {
-    json = { ...json, kind: input.kind };
+  if (fields.kind !== undefined) {
+    json = { ...json, kind: fields.kind };
   }
-  if (input.isEphemeral !== undefined) {
-    json = { ...json, ephemeral: input.isEphemeral };
+  if (fields.isEphemeral !== undefined) {
+    json = { ...json, ephemeral: fields.isEphemeral };
   }
-  if (input.tags !== undefined) {
-    json = { ...json, tags: Object.fromEntries(Object.entries(input.tags)) };
+  if (fields.tags !== undefined) {
+    json = { ...json, tags: Object.fromEntries(Object.entries(fields.tags)) };
   }
   return json;
 }
 
+/** Serializes only explicitly set classification fields for outbound launch requests. */
+function seatClassificationArgumentsOf(input: SeatClassificationInput): JsonObject {
+  return presentClassificationFields(input);
+}
+
 /** Serializes present classification result fields for CLI `--json` passthrough without inventing missing ones. */
 function classificationWireOf(result: SeatClassificationResult): JsonObject {
-  let json: JsonObject = {};
-  if (result.kind !== undefined) {
-    json = { ...json, kind: result.kind };
-  }
-  if (result.isEphemeral !== undefined) {
-    json = { ...json, ephemeral: result.isEphemeral };
-  }
-  if (result.tags !== undefined) {
-    json = { ...json, tags: Object.fromEntries(Object.entries(result.tags)) };
-  }
-  return json;
+  return presentClassificationFields(result);
 }
 
 export type { SeatClassification, SeatClassificationInput, SeatClassificationResult, SeatKind };
@@ -273,6 +286,7 @@ export {
   MAX_SEAT_TAG_KEY_LENGTH,
   MAX_SEAT_TAG_VALUE_LENGTH,
   MAX_SEAT_TAGS,
+  MAX_SEAT_TAGS_BYTES,
   parseSeatClassification,
   parseSeatEphemeral,
   parseSeatKind,
@@ -284,5 +298,6 @@ export {
   SEAT_CLASSIFICATION_CAPABILITY,
   SEAT_KINDS,
   seatClassificationArgumentsOf,
+  seatTagsByteLength,
   writeSeatClassificationFields,
 };

@@ -6,6 +6,11 @@ import { pipeOptionsOf } from "./pipe-options.policy.ts";
  * managed setting, then the Claude Code binary and its arguments, which belong to the program however they look.
  */
 
+const TOO_MANY_TAGS = 17;
+const OVER_EMOJI_OVERRIDE = 70;
+const OVER_EMOJI_BYTES = 65;
+const OVER_ESCAPE_BYTES = 125;
+
 const CLAUDE = "/home/user/.config/Claude/claude-code/2.1.400/claude";
 const CLAUDE_ARGS = [
   "--output-format",
@@ -115,6 +120,17 @@ describe("seatd-pipe classification options", () => {
     });
     expect(typeof parsed === "object" && "kind" in parsed).toBe(false);
   });
+
+  test("allow a later --tag override to bring the final tag map within the byte cap", () => {
+    const parsed = pipeOptionsOf([
+      "--tag",
+      `k=${"😀".repeat(OVER_EMOJI_OVERRIDE)}`,
+      "--tag",
+      "k=short",
+      CLAUDE,
+    ]);
+    expect(parsed).toMatchObject({ tags: { k: "short" }, command: CLAUDE });
+  });
 });
 
 describe("invalid seatd-pipe invocations", () => {
@@ -137,8 +153,10 @@ describe("invalid seatd-pipe invocations", () => {
     ["--tag invalid key", ["--tag", "bad key=1", CLAUDE]],
     [
       "too many --tag entries",
-      [...Array.from({ length: 33 }, (_, i) => ["--tag", `k${i}=v`]).flat(), CLAUDE],
+      [...Array.from({ length: TOO_MANY_TAGS }, (_, i) => ["--tag", `k${i}=v`]).flat(), CLAUDE],
     ],
+    ["--tag exceeding serialized UTF-8 byte cap", ["--tag", `k=${"😀".repeat(OVER_EMOJI_BYTES)}`, CLAUDE]],
+    ["--tag exceeding JSON-escaped byte cap", ["--tag", `k=${'"'.repeat(OVER_ESCAPE_BYTES)}`, CLAUDE]],
     ["an empty --record value", ["--record", "", CLAUDE]],
     ["an empty value", ["--group", "", CLAUDE]],
   ])("refuse %s", (_case, argv) => {

@@ -1,8 +1,10 @@
 import {
   MAX_SEAT_TAGS,
+  MAX_SEAT_TAGS_BYTES,
   parseSeatKind,
   parseSeatTagEntry,
   type SeatKind,
+  seatTagsByteLength,
 } from "@seatd/protocol/seat-classification";
 
 /**
@@ -142,6 +144,19 @@ function takeOption(
   return OPTION_AND_VALUE;
 }
 
+function finalTagsOf(
+  tags: Map<string, string> | undefined,
+): { readonly ok: true; readonly tags?: Readonly<Record<string, string>> } | { readonly ok: false } {
+  if (tags === undefined) {
+    return { ok: true };
+  }
+  const normalized = Object.fromEntries(tags);
+  if (seatTagsByteLength(normalized) > MAX_SEAT_TAGS_BYTES) {
+    return { ok: false };
+  }
+  return { ok: true, tags: normalized };
+}
+
 function pipeOptionsOf(argv: readonly string[]): PipeOptions | "help" | "usage" | "version" {
   const taken: LauncherOptions = { ...DEFAULT_OPTIONS, extraSettings: [] };
   let index = 0;
@@ -169,9 +184,13 @@ function pipeOptionsOf(argv: readonly string[]): PipeOptions | "help" | "usage" 
     return "usage";
   }
   const { tags, ...rest } = taken;
+  const finalTags = finalTagsOf(tags);
+  if (!finalTags.ok) {
+    return "usage";
+  }
   return {
     ...rest,
-    ...(tags !== undefined && { tags: Object.fromEntries(tags) }),
+    ...(finalTags.tags !== undefined && { tags: finalTags.tags }),
     command,
     args: argv.slice(index + 1),
   };

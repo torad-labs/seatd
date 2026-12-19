@@ -163,6 +163,29 @@ async function runTerminal(
   });
 }
 
+function mergeTagMaps(
+  existing: JsonObject[string] | undefined,
+  overrides: Readonly<Record<string, string>>,
+): Result<JsonObject, string> {
+  const combined = new Map<string, JsonObject[string]>();
+  if (existing !== undefined && existing !== null) {
+    if (!isJsonObjectValue(existing)) {
+      return err("tags in request JSON must be an object");
+    }
+    for (const [key, value] of Object.entries(existing)) {
+      combined.set(key, value);
+    }
+  }
+  for (const [key, value] of Object.entries(overrides)) {
+    combined.set(key, value);
+  }
+  const validated = parseSeatTags(Object.fromEntries(combined));
+  if (!validated.ok) {
+    return err(validated.error.reason);
+  }
+  return ok(Object.fromEntries(Object.entries(validated.value ?? {})));
+}
+
 function mergeSpawnClassification(
   base: JsonObject,
   overrides: SeatClassificationInput | undefined,
@@ -178,19 +201,11 @@ function mergeSpawnClassification(
     merged = { ...merged, ephemeral: true };
   }
   if (overrides.tags !== undefined) {
-    const existing = base.tags;
-    let combined: JsonObject = Object.fromEntries(Object.entries(overrides.tags));
-    if (existing !== undefined && existing !== null) {
-      if (!isJsonObjectValue(existing)) {
-        return err("tags in request JSON must be an object");
-      }
-      combined = { ...existing, ...combined };
+    const tags = mergeTagMaps(base.tags, overrides.tags);
+    if (!tags.ok) {
+      return tags;
     }
-    const validated = parseSeatTags(combined);
-    if (!validated.ok) {
-      return err(validated.error.reason);
-    }
-    merged = { ...merged, tags: Object.fromEntries(Object.entries(validated.value ?? {})) };
+    merged = { ...merged, tags: tags.value };
   }
   return ok(merged);
 }

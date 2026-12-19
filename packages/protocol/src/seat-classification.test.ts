@@ -1,15 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { helloCapabilities } from "./capabilities.ts";
+import { encodeFrame } from "./frame-codec.ts";
+import { MAX_FRAME_BYTES } from "./limits.ts";
 import {
   MAX_SEAT_TAG_KEY_LENGTH,
   MAX_SEAT_TAG_VALUE_LENGTH,
   MAX_SEAT_TAGS,
+  MAX_SEAT_TAGS_BYTES,
   parseSeatClassification,
   parseSeatTagEntries,
   parseSeatTagEntry,
   parseSeatTags,
   readSeatClassificationFields,
   SEAT_CLASSIFICATION_CAPABILITY,
+  seatTagsByteLength,
   writeSeatClassificationFields,
 } from "./seat-classification.ts";
 import { parsePipeSpawn, pipeSpawnArgumentsOf } from "./verb-pipe-seat.ts";
@@ -44,6 +48,14 @@ const FULL_SEAT_INFO = {
   outputLog: null,
 };
 
+/** 64 live default seats + 64 exited = 128; at ceiling `SEATD_MAX_SEATS=256` + 64 exited = 320. */
+const CEILING_SEATS_WITH_EXITS = 320;
+const EMOJI_FIT_COUNT = 35;
+const EMOJI_AT_CAP_COUNT = 62;
+const ESCAPE_FIT_COUNT = 120;
+const ESCAPE_OVER_COUNT = 125;
+const SAMPLE_PID = 10_000;
+
 describe("seat-classification capability", () => {
   test("is advertised in VERB_CAPABILITIES and helloCapabilities", () => {
     expect(VERB_CAPABILITIES).toContain(SEAT_CLASSIFICATION_CAPABILITY);
@@ -57,19 +69,20 @@ describe("tag validation", () => {
       ok: true,
       value: ["url", "https://example.test?a=1"],
     });
-    const maxEmoji = "😀".repeat(MAX_SEAT_TAG_VALUE_LENGTH);
     const maxKey = "k".repeat(MAX_SEAT_TAG_KEY_LENGTH);
-    const parsed = parseSeatTagEntries([`${maxKey}=${maxEmoji}`, "run=1", "run=2", "__proto__=safe"]);
+    const emojiValue = "😀".repeat(EMOJI_FIT_COUNT);
+    const parsed = parseSeatTagEntries([`${maxKey}=${emojiValue}`, "run=1", "run=2", "__proto__=safe"]);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) {
       return;
     }
     expect(Object.getPrototypeOf(parsed.value)).toBe(Object.prototype);
     expect(Object.entries(parsed.value)).toEqual([
-      [maxKey, maxEmoji],
+      [maxKey, emojiValue],
       ["run", "2"],
       ["__proto__", "safe"],
     ]);
+    expect(seatTagsByteLength(parsed.value)).toBeLessThanOrEqual(MAX_SEAT_TAGS_BYTES);
   });
 
   test("enforces count limit while allowing duplicate key overrides at the cap", () => {
@@ -96,6 +109,43 @@ describe("tag validation", () => {
     ["lone surrogate in value", "k=\ud800"],
   ])("refuses %s", (_label, entry) => {
     expect(parseSeatTagEntry(entry).ok).toBe(false);
+  });
+});
+
+describe("tag serialized byte cap", () => {
+  test("enforces serialized UTF-8 byte cap including 4-byte UTF-8 and JSON escaping", () => {
+    const fittingEscapes = `${"\\".repeat(ESCAPE_FIT_COUNT)}`;
+    expect(parseSeatTagEntries([`k=${fittingEscapes}`]).ok).toBe(true);
+    const overflowingEscapes = `${"\\".repeat(ESCAPE_OVER_COUNT)}`;
+    expect(parseSeatTagEntries([`k=${overflowingEscapes}`]).ok).toBe(false);
+    expect(parseSeatTags({ k: overflowingEscapes }).ok).toBe(false);
+
+    const fourByteOverflow = "😀".repeat(MAX_SEAT_TAG_VALUE_LENGTH);
+    expect(parseSeatTagEntries([`k=${fourByteOverflow}`]).ok).toBe(false);
+    expect(parseSeatTagEntries([`k=${fourByteOverflow}`, "k=ok"]).ok).toBe(true);
+    expect(parseSeatTags({ k: fourByteOverflow }).ok).toBe(false);
+
+    const maxTags = { k: "😀".repeat(EMOJI_AT_CAP_COUNT) };
+    expect(parseSeatTags(maxTags).ok).toBe(true);
+    expect(seatTagsByteLength(maxTags)).toBeLessThanOrEqual(MAX_SEAT_TAGS_BYTES);
+    const seats = Array.from({ length: CEILING_SEATS_WITH_EXITS }, (_, index) => ({
+      seat: `worker-${index}`,
+      pid: SAMPLE_PID + index,
+      exited: false,
+      workDir: "/srv/seatd/projects/example",
+      group: "campaign-nightly",
+      activity: "working",
+      requester: "seat:lead",
+      id: `seat_${index + 1}`,
+      kind: "worker",
+      ephemeral: true,
+      tags: maxTags,
+    }));
+    const encoded = encodeFrame({ ok: true, result: { seats } });
+    if (!encoded.ok) {
+      throw new Error(`expected 320-row roster to fit in frame, got ${encoded.error.byteLength} bytes`);
+    }
+    expect(encoded.value.byteLength).toBeLessThanOrEqual(MAX_FRAME_BYTES);
   });
 });
 

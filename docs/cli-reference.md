@@ -465,12 +465,14 @@ with lowercase `x`: 2–1000 columns, 1–500 rows, and at most 200,000 cells. E
 ### spawn and respawn (JSON)
 
 ```
-seatd spawn   < request.json
+seatd spawn [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... < request.json
 seatd respawn < request.json
 ```
 
-Both read exactly one JSON object from standard input and take no other arguments. Invalid JSON or a non-object
-exits 2; fields the daemon refuses as malformed exit 4.
+Both read exactly one JSON object from standard input. `respawn` takes no other arguments; `spawn` accepts optional
+classification flags that overlay the JSON object (`--kind` overrides `kind`, `--ephemeral` sets `ephemeral: true`,
+and repeated `--tag` entries merge over `tags`, with later values winning). Invalid JSON, a non-object, or invalid
+classification flags exit 2; fields the daemon refuses as malformed exit 4.
 
 **spawn** fields:
 
@@ -482,6 +484,7 @@ exits 2; fields the daemon refuses as malformed exit 4.
 | `workDir` | Working directory (default `.` on the daemon side; pass an absolute path). |
 | `env`, `unsetEnv` | Environment to set; up to 64 names to remove. |
 | `model`, `episodeLabel`, `labels` | Metadata. |
+| `kind`, `ephemeral`, `tags` | Classification metadata (requires `seat-classification`): `kind` is `"interactive"` (default) or `"worker"`; `ephemeral` is a boolean (default `false`); `tags` is up to 16 string entries with keys matching `[A-Za-z0-9._:/-]{1,64}`, values of 1–128 Unicode code points with no control characters or lone surrogates, and at most 256 UTF-8 bytes after `JSON.stringify(tags)` (including escaping) so a full `list` roster stays within the 256 KiB wire frame limit. |
 | `group`, `limits`, `work` | Group placement, per-seat caps (for example `{"memoryMax":"2G"}`), work label. |
 | `cols`, `rows` | Initial grid size; supply both or neither. |
 | `remainOnExit` | Keep the ended seat and its final screen. |
@@ -619,22 +622,26 @@ the installed CLI's diagnostics; ambiguous responses deliberately fail closed.
 ### list
 
 ```
-seatd list [--by LEVELS]
+seatd list [--by LEVELS] [--kind interactive|worker] [--exclude-ephemeral]
 ```
 
 The roster: live seats, plus exited seats the daemon still tracks. Human output groups seats by `--by` (default
 `repo,work`): one or two of `repo`, `work`, `group`, outer first, comma-separated, or `none` for a flat list. "work"
 is the seat's work label, otherwise the git branch or short detached commit when known.
 
-`--json` prints the daemon's list reply unchanged:
+`--kind interactive|worker` and `--exclude-ephemeral` filter the roster on the client side so `list` stays Wire
+Protocol 1 compatible (rows from older daemons that omit classification fields default to `"interactive"` and `false`,
+and unknown fields from newer daemons pass through untouched in `--json`).
+
+`--json` prints the daemon's list reply (filtered when `--kind` or `--exclude-ephemeral` is given):
 
 ```json
-{"ok":true,"command":"list","result":{"seats":[{"seat":"api-server","pid":40211,"exited":false,"workDir":"/path/to/project","activity":"working","assessedActivity":"working","work":"checkout"}]}}
+{"ok":true,"command":"list","result":{"seats":[{"seat":"api-server","pid":40211,"exited":false,"workDir":"/path/to/project","activity":"working","assessedActivity":"working","work":"checkout","kind":"interactive","ephemeral":false,"tags":{}}]}}
 ```
 
 Row fields include `seat`, `pid`, `episodeLabel`, `exited`, `exitCode`, `signal`, `workDir`, `group`, `activity`,
-`assessedActivity`, `work`, `io` (`"pipe"` for pipe seats), `launchedAs`, `inbox`, `hostSession` and `requester`; absent fields were
-not reported by the daemon.
+`assessedActivity`, `work`, `io` (`"pipe"` for pipe seats), `launchedAs`, `inbox`, `hostSession`, `requester`, `id`,
+`kind`, `ephemeral` and `tags`; absent fields were not reported by the daemon.
 
 ### top
 
@@ -718,7 +725,9 @@ Each member is left out when it is zero or empty. The counts start from zero wit
 kept in the daemon's memory, so a daemon that takes over a running seat after a restart starts them from zero
 too, except `outputGaps`, which starts at 1 when that takeover finds the replay cut.
 `seatd status` shows the section as a `pressure` row, as a warning, only when the daemon sent it; `--json` prints it
-as sent.
+as sent. Classification fields (`kind`, `ephemeral`, `tags`) follow `launch` (and precede `pressure` when `pressure`
+is set) in `--json`; human output displays them only when non-default (`kind` other than `interactive`, `ephemeral:
+true`, or non-empty `tags`).
 
 ### seatInfo
 
@@ -726,7 +735,8 @@ as sent.
 seatd seatInfo SEAT
 ```
 
-The process, the foreground program, current viewers and whether the final screen is retained.
+The process, the foreground program, current viewers, whether the final screen is retained, and the seat's
+classification (`kind`, `ephemeral`, `tags` in `--json`; shown in human output only when non-default).
 
 ### readScreen and readStyledScreen
 
@@ -1613,7 +1623,7 @@ Exit 0 on success or help, 1 on any error (including bad usage). No JSON output.
 ## Pipe seats: seatd-pipe
 
 ```
-seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--events NEW_DIR] [--] PROGRAM [ARGS...]
+seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--events NEW_DIR] [--] PROGRAM [ARGS...]
 seatd-pipe --subscribe DIR
 ```
 
@@ -1626,13 +1636,18 @@ stdout for supported Desktop sessions.
 | `--name NAME` | generated | Full seat name. |
 | `--program WORD` | program name | The program part of a generated name (does not change what runs). |
 | `--group GROUP` | ungrouped | Resource group. |
+| `--kind interactive\|worker` | `interactive` | Classification kind stored with the seat and surfaced in `list`, `status`, and `seatInfo`. |
+| `--ephemeral` | off | Marks the seat as short-lived (`ephemeral: true`) so `seatd list --exclude-ephemeral` hides it. |
+| `--tag KEY=VALUE` | none | Repeatable metadata tag (later values override earlier keys). Bounded to 16 entries, key `[A-Za-z0-9._:/-]{1,64}`, value 1–128 Unicode code points with no control characters or lone surrogates, and 256 UTF-8 bytes after `JSON.stringify(tags)`. |
 | `--root PATH` | discovered | Daemon root. |
 | `--events NEW_DIR` | off | Publish [Pipe Events v1](pipe-events.md) in a new private directory. Raw I/O can contain secrets. |
 | `--subscribe DIR` | separate command | Stream that launcher's events as NDJSON. No input or control access. |
 
 Options take a separate value (no `=`) and go before the program. Absolute paths are used as given, relative paths
 containing `/` resolve from the working directory, and bare names use `PATH`. No shell is used; the daemon's launch
-plan can wrap the command or add arguments.
+plan can wrap the command or add arguments. If `--kind`, `--ephemeral`, or `--tag` is passed to an older daemon that
+does not advertise `seat-classification`, `seatd-pipe` logs a warning to stderr and omits those fields so the program
+still runs.
 
 - If admission fails or no plan arrives within 5 seconds, a warning goes to stderr and the program starts
   **unseated**. If the start report is refused, the already-started child runs on unseated.

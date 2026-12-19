@@ -3,9 +3,12 @@ import { err, ok, type Result } from "./result.ts";
 
 const SEAT_KINDS = ["interactive", "worker"] as const;
 const DEFAULT_SEAT_KIND: SeatKind = "interactive";
-const MAX_SEAT_TAGS = 32;
-const MAX_SEAT_TAG_VALUE_LENGTH = 256;
+const MAX_SEAT_TAGS = 16;
+const MAX_SEAT_TAG_VALUE_LENGTH = 128;
+/** Matches `@seatd/protocol`'s serialized UTF-8 byte cap per seat so `list` stays within `MAX_FRAME_BYTES`. */
+const MAX_SEAT_TAGS_BYTES = 256;
 
+const UTF8_ENCODER = new TextEncoder();
 const TAG_KEY_PATTERN = /^[A-Za-z0-9._:/-]{1,64}$/u;
 const CONTROL_CHARACTER_PATTERN = /\p{Cc}/u;
 const LONE_SURROGATE_PATTERN = /\p{Cs}/u;
@@ -54,7 +57,12 @@ function parseSeatTags(value: unknown): Result<Readonly<Record<string, string>>,
     }
     tags.set(key, entry);
   }
-  return ok(Object.fromEntries(tags));
+  const normalized = Object.fromEntries(tags);
+  const { byteLength } = UTF8_ENCODER.encode(JSON.stringify(normalized));
+  if (byteLength > MAX_SEAT_TAGS_BYTES) {
+    return err(`tags serialize to ${byteLength} UTF-8 bytes, more than ${MAX_SEAT_TAGS_BYTES}`);
+  }
+  return ok(normalized);
 }
 
 function parseSeatKind(value: unknown): Result<SeatKind, string> {
@@ -84,6 +92,7 @@ export {
   isSeatKind,
   MAX_SEAT_TAG_VALUE_LENGTH,
   MAX_SEAT_TAGS,
+  MAX_SEAT_TAGS_BYTES,
   parseSeatKind,
   parseSeatTags,
   SEAT_KINDS,
