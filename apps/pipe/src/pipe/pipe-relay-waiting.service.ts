@@ -123,16 +123,28 @@ function withdrawHeld(queue: WaitingQueue, answers: (line: string) => boolean): 
   }
 }
 
-/** Resolves true once the caller's first whole line reaches the program, or false if the relay closes first. */
-function awaitFirstLine(queue: WaitingQueue & { readonly hasFirstLine: boolean }): Promise<boolean> {
+/** Resolves true once the caller's first whole line reaches the program, or false if closed or aborted first. */
+function awaitFirstLine(
+  queue: WaitingQueue & { readonly hasFirstLine: boolean },
+  signal?: AbortSignal,
+): Promise<boolean> {
   if (queue.hasFirstLine) {
     return Promise.resolve(true);
   }
-  if (queue.isClosed) {
+  if (queue.isClosed || signal?.aborted === true) {
     return Promise.resolve(false);
   }
   return new Promise((resolve) => {
-    queue.firstLineWaiters.add(resolve);
+    const onAbort = (): void => {
+      queue.firstLineWaiters.delete(onDone);
+      resolve(false);
+    };
+    const onDone = (hasFirstLine: boolean): void => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(hasFirstLine);
+    };
+    queue.firstLineWaiters.add(onDone);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 

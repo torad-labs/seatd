@@ -70,20 +70,24 @@ async function waitForFirstLine(
   state: RunnerState,
   relay: Pick<Relay, "hasFirstLine" | "waitForFirstLine">,
   command: PipeDesktopSetModelCommand,
+  budgetMs: number,
 ): Promise<FirstLineWait> {
   if (relay.hasFirstLine()) {
     return { ready: true };
   }
+  const abort = new AbortController();
   const stopped = Promise.withResolvers<"stopped">();
   const wake = (): void => stopped.resolve("stopped");
   state.stopWaiters.add(wake);
   let bounded: Awaited<ReturnType<typeof within<boolean | "stopped">>>;
   try {
-    bounded = await within(state.timer, Promise.race([relay.waitForFirstLine(), stopped.promise]), {
-      milliseconds: state.desktopTimeoutMs,
-      cancels: state.activeTimers,
-    });
+    bounded = await within(
+      state.timer,
+      Promise.race([relay.waitForFirstLine({ signal: abort.signal }), stopped.promise]),
+      { milliseconds: budgetMs, cancels: state.activeTimers },
+    );
   } finally {
+    abort.abort();
     state.stopWaiters.delete(wake);
   }
   if (state.isStopped || (bounded.kind === "value" && bounded.value === "stopped")) {
@@ -103,8 +107,8 @@ async function waitForFirstLine(
       outcome: {
         id: command.id,
         ok: false,
-        reason: `Desktop did not send its first line within ${state.desktopTimeoutMs} ms; the model was not switched`,
-        errorKind: "refused",
+        reason: `Desktop did not send its first line within ${budgetMs} ms; the model was not switched`,
+        errorKind: "transport",
       },
     };
   }
@@ -115,7 +119,7 @@ async function waitForFirstLine(
         id: command.id,
         ok: false,
         reason: "Desktop closed input before sending its first line; the model was not switched",
-        errorKind: "refused",
+        errorKind: "transport",
       },
     };
   }
@@ -148,10 +152,20 @@ async function runDesktopSetModel(
   const startedAt = state.timer.now();
   const { relay } = state.options;
   if (relay !== undefined && !relay.hasFirstLine()) {
-    const first = await waitForFirstLine(state, relay, command);
+    // Reserve half the budget for `set_session_model` so a late first line never triggers a 1 ms uncertain call.
+    const firstLineBudgetMs = Math.floor(state.desktopTimeoutMs / 2);
+    const first = await waitForFirstLine(state, relay, command, firstLineBudgetMs);
     if (!first.ready) {
       return first.outcome;
     }
+  }
+  if (state.isStopped) {
+    return {
+      id: command.id,
+      ok: false,
+      reason: "Desktop MCP channel is unavailable",
+      errorKind: "transport",
+    };
   }
   const remainingMs = Math.max(1, state.desktopTimeoutMs - Math.max(0, state.timer.now() - startedAt));
   const rpcId = `seatd-set-model-${state.uuid()}`;
@@ -176,7 +190,7 @@ async function runDesktopSetModel(
     return {
       id: command.id,
       ok: false,
-      reason: `Desktop did not answer ccd_session_mgmt.set_session_model within ${state.desktopTimeoutMs} ms; it may still switch the model`,
+      reason: `Desktop did not answer ccd_session_mgmt.set_session_model within ${remainingMs} ms; it may still switch the model`,
       errorKind: "uncertain",
     };
   }

@@ -117,10 +117,14 @@ async function sendCaller(state: RelayState, bytes: Uint8Array, marker?: Uint8Ar
   }
   keepFirstLine(state, bytes);
   state.isAtBoundary = false;
+  let outcome: "written" | "failed";
   if (marker === undefined) {
-    await send(state, bytes);
+    outcome = await send(state, bytes);
   } else {
-    await send(state, joined([marker, bytes]));
+    outcome = await send(state, joined([marker, bytes]));
+  }
+  if (outcome === "failed") {
+    return;
   }
   if (bytes.at(-1) === NEWLINE) {
     state.isAtBoundary = true;
@@ -280,7 +284,8 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
     },
     isOpen: (): boolean => !state.isClosed,
     hasFirstLine: (): boolean => state.hasFirstLine,
-    waitForFirstLine: (): Promise<boolean> => awaitFirstLine(state),
+    waitForFirstLine: (waitOptions?: { readonly signal?: AbortSignal | undefined }): Promise<boolean> =>
+      awaitFirstLine(state, waitOptions?.signal),
   };
 }
 
