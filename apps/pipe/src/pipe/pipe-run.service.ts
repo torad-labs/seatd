@@ -128,6 +128,7 @@ async function runStarted(client: SeatdClient, started: RelayedProgram): Promise
   registration.isDone = true;
   pipeControl?.stop();
   childSeats?.stop();
+  seat.stopTurns();
   await drainOutput();
   if (seat.answer() === "refused") {
     client.close();
@@ -135,7 +136,6 @@ async function runStarted(client: SeatdClient, started: RelayedProgram): Promise
     registration.onDrained?.();
     await reportExit(deps, registration, exit);
   }
-  seat.stopTurns();
   await recorder?.finish();
   return exitCodeOf(deps, exit);
 }

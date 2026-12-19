@@ -12,6 +12,7 @@ import {
   type PipeReportEvent,
   parsePipeReport,
 } from "@seatd/protocol/verb-pipe-seat";
+import { PIPE_SEAT_RENAME_CAPABILITY } from "@seatd/protocol/verb-seat-rename";
 
 /*
  * A stand-in seatd for `seatd-pipe`'s tests: a few lines that speak protocol 1 on a real unix socket and answer
@@ -38,6 +39,9 @@ function helloOf(script: Script): JsonValue {
   }
   if (script.hasPipeControl === true) {
     capabilities.push(PIPE_CONTROL_CAPABILITY);
+  }
+  if (script.hasPipeSeatRename === true) {
+    capabilities.push(PIPE_SEAT_RENAME_CAPABILITY);
   }
   return {
     ok: true,
@@ -76,6 +80,8 @@ interface Script {
   readonly hasPeerSocket?: boolean;
   /** True for a daemon that hands control commands over on `pipeInput`. */
   readonly hasPipeControl?: boolean;
+  /** True for a daemon that handles held-seat `pipeSpawn` adopt (`pipes.again`) without launching. */
+  readonly hasPipeSeatRename?: boolean;
   /**
    * The answers to `pipeInput`, one per ask, oldest first; once they run out an ask is held unanswered, as a daemon
    * with no line holds it. Absent, the daemon sends no lines.
@@ -94,6 +100,8 @@ interface StandIn {
   reports(): readonly PipeReportEvent[];
   /** Answer the oldest held request (a `pipeSpawn` it left unanswered too), or queue a line for the next pipeInput. */
   offer(answer: JsonValue): void;
+  /** True while at least one held request (such as `pipeInput`) remains open on the socket. */
+  hasHeldAsk(): boolean;
   /** The daemon goes away, closing every connection, and a new one with `script` answers in its place. */
   restart(script: Script): void;
   end(): void;
@@ -186,6 +194,12 @@ function listen(root: string, state: StandInState): Bun.UnixSocketListener<Frame
           }
         }
       },
+      close(socket: Bun.Socket<FrameDecoder>): void {
+        const index = state.heldAsks.indexOf(socket);
+        if (index !== -1) {
+          state.heldAsks.splice(index, 1);
+        }
+      },
     },
   });
 }
@@ -233,6 +247,7 @@ async function standIn(script: Script): Promise<StandIn> {
       }
       reply(held, answer);
     },
+    hasHeldAsk: (): boolean => state.heldAsks.length > 0,
     restart: (next: Script): void => {
       server.stop(true);
       state.heldAsks.splice(0);

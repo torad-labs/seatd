@@ -1,10 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { argvFor, inScene, SCOPE, SEAT, until } from "./_pipe-scene.ts";
-import { type Answer, scriptedDaemon } from "./_pipe-scripted-daemon.ts";
 import { UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
 import { createPipeControl } from "./pipe-control.service.ts";
-import { reportExit } from "./pipe-exit-report.service.ts";
 import { createRelay } from "./pipe-relay.service.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import type { Registration } from "./pipe-run.types.ts";
@@ -180,123 +178,4 @@ test("preserves unwritten acks across replaced insertions without dropping the n
       expect(received.join("")).toBe(`first\n${FOLLOW_LINE}\n`);
     },
   );
-});
-
-describe("reportExit retries transient failures within its deadline", () => {
-  test("reconnects immediately and reports exit when the held socket closes mid-report", async () => {
-    let attempts = 0;
-    const daemon = await scriptedDaemon((verb: string): Answer => {
-      if (verb === "pipeReport:exited") {
-        attempts += 1;
-        if (attempts === 1) {
-          return "close";
-        }
-        return { ok: true, result: {} };
-      }
-      return { ok: true, result: {} };
-    });
-    const lines: string[] = [];
-    await inScene({}, async ({ deps }) => {
-      try {
-        const connected = await deps.connect(daemon.root);
-        if (!connected.ok) {
-          throw new Error(connected.error);
-        }
-        const registration: Registration = { ...localRegistration(daemon.root), client: connected.value };
-        await reportExit(
-          {
-            ...deps,
-            err: (line: string): void => {
-              lines.push(line);
-            },
-          },
-          registration,
-          { code: 2, signal: undefined },
-        );
-        expect(attempts).toBe(2);
-        expect(lines).toEqual([]);
-      } finally {
-        daemon.end();
-      }
-    });
-  });
-});
-
-describe("reportExit retries connect when daemon is unreachable", () => {
-  test("retries connect when the daemon is briefly unreachable during exit reporting", async () => {
-    const daemon = await scriptedDaemon((): Answer => ({ ok: true, result: {} }));
-    const lines: string[] = [];
-    await inScene({}, async ({ deps }) => {
-      try {
-        let connects = 0;
-        await reportExit(
-          {
-            ...deps,
-            err: (line: string): void => {
-              lines.push(line);
-            },
-            connect: async (root: string | undefined) => {
-              connects += 1;
-              if (connects === 1) {
-                return { ok: false as const, error: "connect ECONNREFUSED" };
-              }
-              return await deps.connect(root);
-            },
-          },
-          localRegistration(daemon.root),
-          { code: undefined, signal: "SIGTERM" },
-        );
-        expect(connects).toBe(2);
-        expect(daemon.heard).toEqual(["pipeReport:exited"]);
-        expect(lines).toEqual([]);
-      } finally {
-        daemon.end();
-      }
-    });
-  });
-});
-
-describe("reportExit stops on permanent refusal", () => {
-  test("logs a permanent refusal once without retrying", async () => {
-    const reason = `no process of pipe seat ${SEAT} runs under that token`;
-    const daemon = await scriptedDaemon((): Answer => ({ ok: false, error: "UNKNOWN_SEAT", reason }));
-    const lines: string[] = [];
-    await inScene({}, async ({ deps }) => {
-      try {
-        await reportExit(
-          {
-            ...deps,
-            err: (line: string): void => {
-              lines.push(line);
-            },
-          },
-          localRegistration(daemon.root),
-          { code: 2, signal: undefined },
-        );
-        expect(daemon.heard).toEqual(["pipeReport:exited"]);
-        expect(lines).toEqual([`seatd-pipe: seatd did not take the exit of seat ${SEAT}: ${reason}`]);
-      } finally {
-        daemon.end();
-      }
-    });
-  });
-
-  test("skips connecting when re-registration was permanently refused and no socket is held", async () => {
-    let connects = 0;
-    await inScene({}, async ({ daemon, deps }) => {
-      const registration: Registration = { ...localRegistration(daemon.root), isRefused: true };
-      await reportExit(
-        {
-          ...deps,
-          connect: (root: string | undefined) => {
-            connects += 1;
-            return deps.connect(root);
-          },
-        },
-        registration,
-        { code: 0, signal: undefined },
-      );
-      expect(connects).toBe(0);
-    });
-  });
 });

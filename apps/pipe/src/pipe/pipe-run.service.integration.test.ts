@@ -97,6 +97,29 @@ describe("a seatd that restarts while the program runs", () => {
   });
 });
 
+describe("a seatd that still holds the seat and supports pipe-seat-rename", () => {
+  test("refreshes the held registration via pipeSpawn adopt without logging a restart", async () => {
+    await inScene({}, async ({ daemon, host, deps, lines }) => {
+      host.onStart((process) => {
+        process.moveTo(SCOPE);
+      });
+      const running = runPipe(argvFor(daemon.root), deps);
+      await until(() => daemon.reports().length === 1, "the start report");
+      daemon.restart({ pipeSpawn: PLAN, identify: STILL_HELD, hasPipeSeatRename: true });
+      await until(() => daemon.sent("pipeSpawn").length === 2, "the held-seat refresh");
+      const [seated] = host.started;
+      expect(daemon.sent("pipeSpawn")[1]).toMatchObject({
+        seat: SEAT,
+        adopt: { pid: seated?.pid ?? 0, scope: SCOPE, token: SEAT_TOKEN },
+      });
+      expect(lines.some((line) => line.includes("registered again"))).toBe(false);
+      seated?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+      expect(daemon.reports().at(-1)).toMatchObject({ kind: "exited", code: 0 });
+    });
+  });
+});
+
 describe("a restarting seatd that transiently refuses registration", () => {
   test("keeps retrying across quiesced, stopping and startup capacity refusals until registered again", async () => {
     const quiescing: JsonValue = {

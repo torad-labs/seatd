@@ -7,6 +7,7 @@ import {
   readPipeReportResult,
   readPipeSpawnResult,
 } from "@seatd/protocol/verb-pipe-seat-results";
+import { PIPE_SEAT_RENAME_CAPABILITY } from "@seatd/protocol/verb-seat-rename";
 import { isTransientDisconnect, reportFailure } from "./pipe-exit-report.service.ts";
 import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
@@ -54,7 +55,13 @@ async function endOf(client: SeatdClient): Promise<void> {
   }
 }
 
-type AdoptOutcome = "adopted" | "retry" | "refused";
+type AdoptOutcome = "adopted" | "retry" | "refused" | "stopped";
+
+type ReconnectResult =
+  | { readonly kind: "connected"; readonly client: SeatdClient }
+  | { readonly kind: "retry" }
+  | { readonly kind: "refused" }
+  | { readonly kind: "stopped" };
 
 /**
  * Whether `pipeSpawn` failed transiently while seatd is restarting, stopping, writing host.token, or scanning scopes.
@@ -82,33 +89,13 @@ function isTransientAdoptFailure(failure: ClientFailure): boolean {
   );
 }
 
-/**
- * Registers the running program again with a seatd that no longer holds its seat, in the group it was first asked
- * for, so its scope's slice and its caps are counted where they were. Retries transient daemon states; stops on permanent refusals.
- */
-async function adoptAgain(
+async function sendAdopt(
   deps: PipeRunDeps,
   registration: Registration,
   client: SeatdClient,
+  isHeld: boolean,
 ): Promise<AdoptOutcome> {
-  if (registration.swapInFlight !== undefined) {
-    await registration.swapInFlight;
-  }
-  if (registration.isDone) {
-    return "refused";
-  }
   const { plan } = registration;
-  const known = await client.identify(plan.token);
-  if (known.ok && known.value.seat === plan.seat) {
-    // A switch while the connection was down left the daemon with the old pid.
-    if (registration.hasReplaced) {
-      await reportFailure(client, plan, { kind: "replaced", pid: registration.pid });
-    }
-    return "adopted";
-  }
-  if (!known.ok && isTransientDisconnect(known.error)) {
-    return "retry";
-  }
   let placement = {};
   if (registration.group !== undefined) {
     placement = { group: registration.group };
@@ -125,8 +112,13 @@ async function adoptAgain(
     }),
     read: readPipeSpawnResult,
   });
+  if (registration.isDone) {
+    return "stopped";
+  }
   if (adopted.ok) {
-    deps.err(`seatd-pipe: seat ${plan.seat} registered again with seatd`);
+    if (!isHeld) {
+      deps.err(`seatd-pipe: seat ${plan.seat} registered again with seatd`);
+    }
     return "adopted";
   }
   if (isTransientAdoptFailure(adopted.error)) {
@@ -142,13 +134,55 @@ async function adoptAgain(
   return "refused";
 }
 
-/** One reconnect: a new connection that holds the seat, or undefined to try again, or false to stop trying. */
-async function reconnect(
+/**
+ * Registers the running program again with a seatd that no longer holds its seat, or refreshes the authenticated
+ * report connection on a daemon that still holds it, in the group it was first asked for. Retries transient daemon
+ * states; stops on permanent refusals or shutdown.
+ */
+async function adoptAgain(
   deps: PipeRunDeps,
   registration: Registration,
-): Promise<SeatdClient | undefined | false> {
+  client: SeatdClient,
+): Promise<AdoptOutcome> {
+  if (registration.swapInFlight !== undefined) {
+    await registration.swapInFlight;
+  }
+  if (registration.isDone) {
+    return "stopped";
+  }
+  const { plan } = registration;
+  const known = await client.identify(plan.token);
+  if (registration.isDone) {
+    return "stopped";
+  }
+  const isHeld = known.ok && known.value.seat === plan.seat;
+  // Refresh held-seat reportConnection via authenticated pipeSpawn adopt on daemons supporting `pipes.again`.
+  if (isHeld && !client.hasCapability(PIPE_SEAT_RENAME_CAPABILITY)) {
+    // A switch while the connection was down left the daemon with the old pid.
+    if (registration.hasReplaced) {
+      await reportFailure(client, plan, { kind: "replaced", pid: registration.pid });
+    }
+    return "adopted";
+  }
+  if (!known.ok && isTransientDisconnect(known.error)) {
+    return "retry";
+  }
+  return await sendAdopt(deps, registration, client, isHeld);
+}
+
+/** One reconnect: a new connection that holds the seat, or retry, refused, or stopped on shutdown. */
+async function reconnect(deps: PipeRunDeps, registration: Registration): Promise<ReconnectResult> {
   await deps.sleep(RECONNECT_MS);
+  if (registration.isDone) {
+    return { kind: "stopped" };
+  }
   const connected = await deps.connect(registration.root);
+  if (registration.isDone) {
+    if (connected.ok) {
+      connected.value.close();
+    }
+    return { kind: "stopped" };
+  }
   if (!connected.ok) {
     if (!registration.isOutageSaid) {
       registration.isOutageSaid = true;
@@ -156,24 +190,20 @@ async function reconnect(
         `seatd-pipe: seatd went away (${connected.error}); seat ${registration.plan.seat} is registered again once it answers`,
       );
     }
-    return undefined;
+    return { kind: "retry" };
   }
   const client = connected.value;
-  if (registration.isDone || !client.hasCapability(PIPE_SWAP_REPORTS_CAPABILITY)) {
+  if (!client.hasCapability(PIPE_SWAP_REPORTS_CAPABILITY)) {
     client.close();
-    return false;
+    return { kind: "refused" };
   }
   const outcome = await adoptAgain(deps, registration, client);
-  if (outcome === "retry") {
+  if (outcome !== "adopted") {
     client.close();
-    return undefined;
-  }
-  if (outcome === "refused") {
-    client.close();
-    return false;
+    return { kind: outcome };
   }
   registration.isOutageSaid = false;
-  return client;
+  return { kind: "connected", client };
 }
 
 /**
@@ -190,17 +220,19 @@ async function keepRegistered(deps: PipeRunDeps, registration: Registration): Pr
     if (registration.isDone) {
       return { kind: "done" };
     }
-    const client = await reconnect(deps, registration);
-    if (client === false) {
+    const result = await reconnect(deps, registration);
+    if (result.kind === "stopped" || registration.isDone) {
+      if (result.kind === "connected") {
+        result.client.close();
+      }
+      return { kind: "done" };
+    }
+    if (result.kind === "refused") {
       registration.isRefused = true;
       return { kind: "done" };
     }
-    if (registration.isDone) {
-      client?.close();
-      return { kind: "done" };
-    }
-    registration.client = client;
-    if (client !== undefined) {
+    if (result.kind === "connected") {
+      registration.client = result.client;
       registration.onRegistered?.();
     }
     return { kind: "continue", next: undefined };
