@@ -115,25 +115,43 @@ function makeRunDeps(cwd: string): {
   return { host, seenPids, runDeps: desktop.deps };
 }
 
+async function stopAndClean(
+  fixture: SwitchFixture,
+  state: {
+    readonly subscriber: Bun.Subprocess<"ignore", "pipe", "ignore"> | undefined;
+    readonly running: Promise<number>;
+    readonly seenPids: readonly number[];
+  },
+): Promise<void> {
+  await Bun.write(fixture.stopFile, "");
+  for (const pid of state.seenPids) {
+    Bun.spawnSync(["/bin/sh", "-c", 'kill -TERM "$1" 2>/dev/null || :', "--", String(pid)]);
+  }
+  state.subscriber?.kill();
+  await Promise.allSettled([state.running, state.subscriber?.exited ?? Promise.resolve(0)]);
+  fixture.daemon.end();
+  runShell('rm -rf "$1"', fixture.folder);
+}
+
 test("a replacement rejected before entering its scope marks its unread stdout incomplete and rolls back", async () => {
   const fixture = await createSwitchFixture();
+  const { host, seenPids, runDeps } = makeRunDeps(fixture.folder);
+  const argv = [
+    "--events",
+    fixture.eventsDir,
+    "--root",
+    fixture.daemon.root,
+    "--name",
+    SEAT,
+    "--group",
+    GROUP,
+    "--",
+    fixture.plain,
+    ...PLAIN_ARGS,
+  ];
   let subscriber: Bun.Subprocess<"ignore", "pipe", "ignore"> | undefined;
+  const running = runPipe(argv, runDeps);
   try {
-    const { host, seenPids, runDeps } = makeRunDeps(fixture.folder);
-    const argv = [
-      "--events",
-      fixture.eventsDir,
-      "--root",
-      fixture.daemon.root,
-      "--name",
-      SEAT,
-      "--group",
-      GROUP,
-      "--",
-      fixture.plain,
-      ...PLAIN_ARGS,
-    ];
-    const running = runPipe(argv, runDeps);
     await until(() => fixture.daemon.reports().length === 1 && seenPids.length === 1, "first child started");
     const subEnv: Record<string, string> = Object.fromEntries([["PATH", "/usr/bin:/bin"]]);
     subscriber = Bun.spawn([process.execPath, ENTRY, "--subscribe", fixture.eventsDir], {
@@ -157,8 +175,6 @@ test("a replacement rejected before entering its scope marks its unread stdout i
     ]);
     expect(events.at(-1)).toMatchObject({ kind: "closed", code: 0 });
   } finally {
-    subscriber?.kill();
-    fixture.daemon.end();
-    runShell('rm -rf "$1"', fixture.folder);
+    await stopAndClean(fixture, { subscriber, running, seenPids });
   }
 });

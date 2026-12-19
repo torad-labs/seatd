@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { createDrainTrigger, readStreamWithDrain, readWithTicks } from "./pipe-stream-drain.service.ts";
 
-const DRAIN_GRACE_MS = 200;
-const LOOP_HOLD_MS = 500;
+const DRAIN_GRACE_MS = 100;
+const LOOP_HOLD_MS = 350;
 const SILENT_TICKS = 12;
 const TICK_MS = 100;
 
@@ -36,12 +36,12 @@ test("a consumer that fails closes the source, so a child still writing ends ins
 });
 
 test("after drain is triggered, input that arrived while the loop was held is still delivered", async () => {
-  const holder = Bun.spawn(["/bin/sh", "-c", "printf go; sleep 5"], {
+  const holder = Bun.spawn(["/bin/sh", "-c", "printf go; exec sleep 5"], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
   });
-  const child = Bun.spawn(["/bin/sh", "-c", "sleep 0.2; printf waiting; sleep 5"], {
+  const child = Bun.spawn(["/bin/sh", "-c", "sleep 0.1; printf waiting; exec sleep 5"], {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "ignore",
@@ -97,6 +97,7 @@ test("a silent read waits across many ticks and still delivers its value or reje
   }
   deferred.resolve("late-value");
   expect(await reading).toEqual({ kind: "value", value: "late-value" });
+  expect(timers).toHaveLength(0);
 
   const failing = Promise.withResolvers<string>();
   const failedRead = readWithTicks(
@@ -114,4 +115,5 @@ test("a silent read waits across many ticks and still delivers its value or reje
   );
   expect(outcome).toBeInstanceOf(Error);
   expect(outcome).toMatchObject({ message: "read failed" });
+  expect(timers).toHaveLength(0);
 });

@@ -135,7 +135,10 @@ function isClosedStderr(error: unknown): boolean {
   }
   if (
     "code" in error &&
-    (error.code === "EPIPE" || error.code === "EBADF" || error.code === "ERR_STREAM_DESTROYED")
+    (error.code === "EPIPE" ||
+      error.code === "EBADF" ||
+      error.code === "ECONNRESET" ||
+      error.code === "ERR_STREAM_DESTROYED")
   ) {
     return true;
   }

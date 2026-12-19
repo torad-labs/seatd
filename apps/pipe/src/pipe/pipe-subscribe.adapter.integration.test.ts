@@ -12,6 +12,10 @@ const INCOMPLETE_EXIT = 2;
 const SLOW_PAUSE_MS = 3000;
 const LAST_LINE = `${LINES}\n`;
 
+function removeDir(path: string): void {
+  Bun.spawnSync(["/bin/sh", "-c", 'rm -rf "$1"', "--", path]);
+}
+
 async function firstChunk(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const reader = stream.getReader();
   const first = await reader.read();
@@ -102,6 +106,7 @@ test("a subscriber whose reader is slow prints every event once, in order", asyn
     }
   } finally {
     launcher.kill();
+    removeDir(path);
   }
 });
 
@@ -125,7 +130,7 @@ test("a subscriber whose stderr is closed keeps its verdict exit code when it ha
     { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" },
   );
   try {
-    // Wait until the child has printed so a subscriber joining now starts late and has a note to print.
+    // Wait until the child has printed so the subscriber has connected before we kill the launcher.
     await firstChunk(launcher.stdout);
     const observer = Bun.spawn(
       ["/bin/sh", "-c", 'exec "$0" "$@" 2>&-', process.execPath, ENTRY, "--subscribe", path],
@@ -144,5 +149,6 @@ test("a subscriber whose stderr is closed keeps its verdict exit code when it ha
     }
   } finally {
     launcher.kill();
+    removeDir(path);
   }
 });
