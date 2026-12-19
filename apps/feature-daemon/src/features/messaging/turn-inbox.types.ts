@@ -80,6 +80,8 @@ export interface PipeFacts {
   /** The uuid its line goes in under. */
   readonly uuid: string;
   readonly target?: PipeTarget | undefined;
+  /** The replacement generation whose fresh target this message waits for, if it was admitted while one was pending. */
+  readonly targetGeneration?: number | undefined;
   readonly phase: "waiting" | "sending" | "inSession" | "cancelling" | "done";
   readonly isNow: boolean;
   readonly mark?: TranscriptMark | undefined;

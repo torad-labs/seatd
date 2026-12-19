@@ -194,7 +194,12 @@ function targetWaitersOf(
       seat: SeatName,
       token: string,
       options: { readonly replacement?: number | undefined },
-    ): void => targets.endedReplace(seat, token, options),
+    ): void => {
+      targets.endedReplace(seat, token, options);
+      if (targets.isPending(seat, token)) {
+        retireAskingIn(ctx, seat, token);
+      }
+    },
     clearedReplacing: (seat: SeatName, token: string): void => targets.clearedReplace(seat, token),
   };
 }

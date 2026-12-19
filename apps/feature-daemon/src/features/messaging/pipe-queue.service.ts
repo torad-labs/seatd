@@ -240,6 +240,7 @@ function seedWaiting(state: PipeState, rows: readonly StoredTurnMessage[]): void
     if (restoreAnswers(message, { row, logger: state.logger })) {
       message.uuid = row.seam.uuid;
       message.target = row.seam.target;
+      message.targetGeneration = row.seam.targetGeneration;
       message.isNow = row.seam.isNow;
       state.messages.push(message);
       state.byId.set(message.id, message);

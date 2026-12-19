@@ -116,6 +116,7 @@ export function pipeFactsOf(message: PipeMessage): PipeFacts {
     kind: "pipe",
     uuid: message.uuid,
     target: message.target,
+    ...(message.targetGeneration !== undefined && { targetGeneration: message.targetGeneration }),
     phase: message.phase,
     isNow: message.isNow,
     mark: message.handedAt,

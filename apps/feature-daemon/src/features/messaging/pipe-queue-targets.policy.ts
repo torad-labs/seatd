@@ -28,7 +28,7 @@ function admissionTargetOf(state: AdmissionSource): AdmissionTarget {
     if (snapshot.isPending) {
       return { target: undefined, targetGeneration: snapshot.generation };
     }
-    return { target: snapshot.target, targetGeneration: undefined };
+    return { target: snapshot.target, targetGeneration: snapshot.generation };
   }
   if (state.session.isTargetPending?.(state.seat) === true) {
     return { target: undefined, targetGeneration: undefined };

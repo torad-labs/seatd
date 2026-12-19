@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
+import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { pipeInboxOf, type Rig, WORDS, withRig } from "./_pipe-inbox-rig.ts";
@@ -102,6 +103,32 @@ test("a message whose generation named B is refused rather than reaching a later
       reason: "entry-failed",
       detail: expect.stringContaining("original pipe program was replaced"),
     });
+    rig.again.next.clock.advance(PIPE_HOLD_MS);
+    expect(await askC).toEqual({ ok: true, value: undefined });
+  });
+});
+
+test("a recovered message keeps the generation it waited for and is refused when that generation is replaced", async () => {
+  await withRig(async (rig) => {
+    const repo = createTurnInboxRepositoryMemory();
+    reportReplacing(rig, 1);
+    reportReplaced(rig, FIRST_REPLACED_PID, 1);
+    const first = pipeInboxOf(rig, () => "uuid-first", { inbox: repo });
+    const caller = listenerOf();
+    first.queue.receive(message("m1", WORDS), caller);
+    await first.settle();
+    expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
+    const rows = repo.openOf(SEAT);
+    expect(rows[0]?.seam).toMatchObject({ kind: "pipe", targetGeneration: 1 });
+
+    const second = pipeInboxOf(rig, () => "uuid-second", { inbox: repo, waiting: rows });
+    reportReplacing(rig, 2);
+    reportReplaced(rig, SECOND_REPLACED_PID, 2);
+    const askC = askLauncher(rig, TARGET_C, { replacement: 2 });
+    await second.tick();
+    const settled = repo.find(SEAT, "m1");
+    expect(settled?.stage).toBe("final");
+    expect(settled?.answers.join("\n")).toContain("original pipe program was replaced");
     rig.again.next.clock.advance(PIPE_HOLD_MS);
     expect(await askC).toEqual({ ok: true, value: undefined });
   });

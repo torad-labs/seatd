@@ -13,6 +13,8 @@ import type { ProcessRecordsLayout } from "#adapters/transcripts/transcript-loca
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import { createPipeQueue } from "#features/messaging/pipe-queue.service.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
+import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
+import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts";
 import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
@@ -187,9 +189,15 @@ function withRig(run: (rig: Rig) => Promise<void>): Promise<void> {
 }
 
 /** The seat's pipe inbox as the daemon wires it, the uuid it gives the message fixed, and its once-a-second look. */
+interface PipeInboxOptions {
+  readonly inbox?: TurnInboxRepository | undefined;
+  readonly waiting?: readonly StoredTurnMessage[] | undefined;
+}
+
 function pipeInboxOf(
   rig: Rig,
   newId = (): string => MESSAGE_UUID,
+  options: PipeInboxOptions = {},
 ): {
   readonly queue: ReturnType<typeof createPipeQueue>;
   settle(): Promise<void>;
@@ -206,7 +214,8 @@ function pipeInboxOf(
     }),
     clock: next.clock,
     logger: createMemoryLogger(),
-    inbox: createTurnInboxRepositoryMemory(),
+    inbox: options.inbox ?? createTurnInboxRepositoryMemory(),
+    ...(options.waiting !== undefined && { waiting: options.waiting }),
     run: next.clock.now(),
     sha256: (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex"),
     isReady: (): boolean => true,
@@ -260,7 +269,7 @@ function sessionWrites(rig: Rig, record: Record<string, unknown>): void {
   appendLine(rig.livePath, { ...record, timestamp });
 }
 
-export type { Rig };
+export type { PipeInboxOptions, Rig };
 export {
   CLAUDE,
   launcherAsks,
