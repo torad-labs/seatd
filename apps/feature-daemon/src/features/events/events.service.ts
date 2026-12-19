@@ -9,6 +9,7 @@ import type {
   ScopedObserverCapReached,
   SeatEvent,
   SeatExitNotice,
+  SeatReplacedNotice,
   SeatSpawnedNotice,
 } from "./event.types.ts";
 import {
@@ -118,6 +119,9 @@ function publishHashChange(state: EventState, seat: SeatName, hash: number): voi
 }
 
 function beginEpisode(state: EventState, seat: SeatName): void {
+  // The name begins a new generation: the scoped hub resets what it kept of the predecessor, so an
+  // event of the new generation never carries the previous generation's group or activity.
+  state.scoped.started(seat);
   const channel = state.channels.get(seat);
   if (channel === undefined) {
     removeRetention(state, seat);
@@ -286,6 +290,8 @@ export interface EventService {
   started(seat: SeatName): void;
   /** `SeatNotices.spawned`: a seat's process has launched and entered running state. */
   spawned(seat: SeatName, notice: SeatSpawnedNotice): void;
+  /** `SeatNotices.replaced`: a pipe seat's child was replaced under the same generation; its meta follows. */
+  replaced(seat: SeatName, notice: SeatReplacedNotice): void;
   /** Activity state transitioned for a seat. */
   activityChanged(seat: SeatName, activity: ScopedEventActivity): void;
   /** `SeatNotices.exited`: the seat's terminal event. Delivered even to an observer that is behind. */
@@ -327,6 +333,7 @@ export function createEventService(deps: EventServiceDeps): EventService {
     hashChanged: (seat: SeatName, hash: number): void => publishHashChange(state, seat, hash),
     started: (seat: SeatName): void => beginEpisode(state, seat),
     spawned: state.scoped.spawned,
+    replaced: state.scoped.replaced,
     activityChanged: state.scoped.activityChanged,
     exited: (seat: SeatName, exit: SeatExitNotice): void => publishExit(state, seat, exit),
     subscribe: (seat: SeatName, request: SubscribeRequest): Result<EventSubscription, ObserverCapReached> =>

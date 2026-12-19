@@ -159,37 +159,53 @@ function drainStream(ctx: ConnectionContext, stream: ActiveStream): void {
   ctx.features.events.observerDrained(stream.seat, stream);
 }
 
-function scopedMetaOf(
-  ctx: ConnectionContext,
-  event: ScopedSeatEvent,
-): {
+interface ScopedMeta {
   readonly seat: string;
   readonly group: string | null;
   readonly pid: number | null;
   readonly io: "pty" | "pipe";
-} {
-  const displaySeat = ctx.features.seats.nameOf(event.seat);
-  const summary = ctx.features.seats.list().find((row) => row.seat === event.seat);
-  let eventGroup: string | undefined;
-  let eventPid: number | undefined;
-  let eventIsPipe: boolean | undefined;
-  if (event.kind === "spawned") {
-    eventGroup = event.group;
-    eventPid = event.pid;
-    eventIsPipe = event.isPipe;
-  } else if (event.kind === "exit") {
-    eventGroup = event.group;
-    eventPid = event.exit.pid;
-    eventIsPipe = event.isPipe;
-  }
-  const group = eventGroup ?? summary?.group ?? null;
-  const pid = eventPid ?? summary?.pid ?? null;
-  const isPipe = eventIsPipe ?? summary?.isPipe ?? ctx.features.seats.isPipeSeat(event.seat);
-  let io: "pty" | "pipe" = "pty";
+}
+
+function ioOf(isPipe: boolean): "pty" | "pipe" {
   if (isPipe) {
-    io = "pipe";
+    return "pipe";
   }
-  return { seat: displaySeat, group, pid, io };
+  return "pty";
+}
+
+/**
+ * The seat's display name and scoped metadata. Every scoped event is stamped at fan-out with its launch facts,
+ * so this costs one name lookup and no registry read; an event without its stamp (the seat predates this
+ * daemon) reads one seat's summary, never the fleet's list. A pipe's child can be replaced in the same
+ * generation without a new spawn, so a pipe event's pid is read from the summary, the one-seat row the report
+ * replaces updates; PTY generations keep their spawn-time pid.
+ */
+function scopedMetaOf(ctx: ConnectionContext, event: ScopedSeatEvent): ScopedMeta {
+  const displaySeat = ctx.features.seats.nameOf(event.seat);
+  if (event.isPipe !== undefined) {
+    if (event.isPipe === true && event.kind !== "spawned" && event.kind !== "exit") {
+      // The pipe's child may have been replaced since the spawn notice: the summary holds the live pid.
+      const summary = ctx.features.seats.summary(event.seat);
+      return {
+        seat: displaySeat,
+        group: event.group ?? null,
+        pid: summary?.pid ?? event.pid ?? null,
+        io: "pipe",
+      };
+    }
+    return { seat: displaySeat, group: event.group ?? null, pid: event.pid ?? null, io: ioOf(event.isPipe) };
+  }
+  let exitPid: number | undefined;
+  let eventGroup: string | null | undefined;
+  if (event.kind === "exit") {
+    exitPid = event.exit.pid;
+    eventGroup = event.group;
+  }
+  const summary = ctx.features.seats.summary(event.seat);
+  const group = eventGroup ?? summary?.group ?? null;
+  const isPipe = summary?.isPipe ?? ctx.features.seats.isPipeSeat(event.seat);
+  const pid = event.pid ?? exitPid ?? summary?.pid ?? null;
+  return { seat: displaySeat, group, pid, io: ioOf(isPipe) };
 }
 
 /** An event for one stream, as the events service or the stream's own held replay hands it over. */

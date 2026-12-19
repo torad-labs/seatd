@@ -26,9 +26,13 @@ type FlushResult = "threw" | "wrote" | "idle";
 function enqueueBytes(
   ctx: ConnectionContext,
   bytes: Uint8Array,
-  carried: { readonly owner: ActiveStream | undefined; readonly handover?: ReplyHandover | undefined },
+  carried: {
+    readonly owner: ActiveStream | undefined;
+    readonly handover?: ReplyHandover | undefined;
+    readonly uncounted?: true | undefined;
+  },
 ): void {
-  const { owner, handover } = carried;
+  const { owner, handover, uncounted } = carried;
   // A released connection already returned what its queue held, so a handover queued now would never settle.
   if ((ctx.isEnded || handover !== undefined) && ctx.hasReleased) {
     handover?.returned();
@@ -39,7 +43,7 @@ function enqueueBytes(
     destroyForLimit(ctx, "outboundBuffer");
     return;
   }
-  ctx.outbound.push({ bytes, offset: 0, owner, handover });
+  ctx.outbound.push({ bytes, offset: 0, owner, handover, uncounted });
   ctx.outboundBytes += bytes.byteLength;
   if (owner !== undefined) {
     owner.queuedBytes += bytes.byteLength;
@@ -53,11 +57,13 @@ function enqueueBytes(
  * keeps its prefix on the wire (`socket-listener.port.ts:13-18`), so dropping its remainder
  * would corrupt framing for everything after it (`09-wire-protocol.md:29`): a started frame
  * stays queued and finishes first, and only fully unsent bytes and frames leave the counters.
+ * Scoped exit and diverged notices stay: a subscriber that is behind still hears that the seat
+ * ended or that its view diverged before the fresh output resumes.
  */
 function dropOwnQueued(ctx: ConnectionContext, stream: ActiveStream): void {
   let kept = 0;
   for (const entry of ctx.outbound) {
-    if (entry.owner === stream && entry.offset === 0) {
+    if (entry.owner === stream && entry.offset === 0 && entry.uncounted !== true) {
       ctx.outboundBytes -= entry.bytes.byteLength;
       stream.queuedBytes -= entry.bytes.byteLength;
       stream.queuedFrames -= 1;
@@ -249,7 +255,7 @@ export function enqueueUncounted(ctx: ConnectionContext, frame: StreamFrame): vo
     destroyForLimit(ctx, "frameSize");
     return;
   }
-  enqueueBytes(ctx, encoded.value, { owner: frame.stream });
+  enqueueBytes(ctx, encoded.value, { owner: frame.stream, uncounted: true });
 }
 
 /**

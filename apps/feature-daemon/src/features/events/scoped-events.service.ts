@@ -6,6 +6,7 @@ import type {
   ScopedEventActivity,
   ScopedObserverCapReached,
   SeatExitNotice,
+  SeatReplacedNotice,
   SeatSpawnedNotice,
 } from "./event.types.ts";
 import { type EventRegistration, fanOutScopedEvent } from "./event-delivery.service.ts";
@@ -13,6 +14,7 @@ import type { ScopedSeatObserver } from "./seat-observer.port.ts";
 
 interface ScopedSeatMeta {
   readonly group: string | undefined;
+  readonly pid: number | undefined;
   readonly isPipe: boolean;
 }
 
@@ -25,14 +27,42 @@ interface ScopedEventState {
   nextSeq: number;
 }
 
+function generationStarted(state: ScopedEventState, seat: SeatName): void {
+  state.lastActivity.delete(seat);
+  state.seatMeta.delete(seat);
+}
+
+/** A pipe seat's child replaced under the same generation: the meta keeps the new pid for every later event. */
+function processReplaced(state: ScopedEventState, seat: SeatName, notice: SeatReplacedNotice): void {
+  const meta = state.seatMeta.get(seat);
+  if (meta !== undefined) {
+    state.seatMeta.set(seat, { ...meta, pid: notice.pid });
+    return;
+  }
+  state.seatMeta.set(seat, { group: undefined, pid: notice.pid, isPipe: true });
+}
+
 function nextSequence(state: ScopedEventState): number {
   state.nextSeq += 1;
   return state.nextSeq;
 }
 
+/** What every scoped event stamps from the spawn cache, so delivery makes no registry read for a live seat. */
+function metaOf(
+  state: ScopedEventState,
+  seat: SeatName,
+): {
+  readonly group: string | undefined;
+  readonly pid: number | undefined;
+  readonly isPipe: boolean | undefined;
+} {
+  const meta = state.seatMeta.get(seat);
+  return { group: meta?.group, pid: meta?.pid, isPipe: meta?.isPipe };
+}
+
 function publishSpawned(state: ScopedEventState, seat: SeatName, notice: SeatSpawnedNotice): void {
   state.lastActivity.set(seat, "working");
-  state.seatMeta.set(seat, { group: notice.group, isPipe: notice.isPipe });
+  state.seatMeta.set(seat, { group: notice.group, pid: notice.pid, isPipe: notice.isPipe });
   if (state.registrations.size === 0) {
     return;
   }
@@ -61,7 +91,7 @@ function publishActivity(state: ScopedEventState, seat: SeatName, activity: Scop
   }
   fanOutScopedEvent(
     state.registrations,
-    { kind: "activity", seat, seq: nextSequence(state), activity },
+    { kind: "activity", seat, seq: nextSequence(state), activity, ...metaOf(state, seat) },
     { nextSeq: () => nextSequence(state), logger: state.logger },
   );
 }
@@ -72,7 +102,13 @@ function publishOutput(state: ScopedEventState, seat: SeatName): void {
   }
   fanOutScopedEvent(
     state.registrations,
-    { kind: "output", seat, seq: nextSequence(state), activity: state.lastActivity.get(seat) ?? "working" },
+    {
+      kind: "output",
+      seat,
+      seq: nextSequence(state),
+      activity: state.lastActivity.get(seat) ?? "working",
+      ...metaOf(state, seat),
+    },
     { nextSeq: () => nextSequence(state), logger: state.logger },
   );
 }
@@ -91,6 +127,7 @@ function publishExited(state: ScopedEventState, seat: SeatName, exit: SeatExitNo
       seq: nextSequence(state),
       exit,
       group: meta?.group,
+      pid: exit.pid ?? meta?.pid,
       isPipe: meta?.isPipe,
       activity: "dead",
     },
@@ -114,6 +151,9 @@ function registerObserver(
 }
 
 export interface ScopedEventHub {
+  /** A spawn under this name launched its process, or an adoption kept one: the name begins a new generation. */
+  started(seat: SeatName): void;
+  replaced(seat: SeatName, notice: SeatReplacedNotice): void;
   spawned(seat: SeatName, notice: SeatSpawnedNotice): void;
   activityChanged(seat: SeatName, activity: ScopedEventActivity): void;
   output(seat: SeatName): void;
@@ -137,6 +177,8 @@ export function createScopedEventHub(deps: {
     nextSeq: 0,
   };
   return {
+    started: (seat: SeatName): void => generationStarted(state, seat),
+    replaced: (seat: SeatName, notice: SeatReplacedNotice): void => processReplaced(state, seat, notice),
     spawned: (seat: SeatName, notice: SeatSpawnedNotice): void => publishSpawned(state, seat, notice),
     activityChanged: (seat: SeatName, activity: ScopedEventActivity): void =>
       publishActivity(state, seat, activity),

@@ -91,6 +91,13 @@ const rows: readonly Row[] = [
     effects: [suspend, { kind: "startStream", verb: "subscribe" }],
   },
   {
+    name: "an authorized subscribeEvents runs its handler, holds the idle lease while it runs and stays authenticated until an observer exists",
+    from: authenticated,
+    event: verb("subscribeEvents"),
+    to: answering,
+    effects: [suspend, { kind: "startStream", verb: "subscribeEvents" }],
+  },
+  {
     name: "a registered observer makes the connection stream and keeps the idle lease suspended",
     from: answering,
     event: observerRegistered,

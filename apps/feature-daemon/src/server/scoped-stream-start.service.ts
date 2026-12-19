@@ -80,7 +80,15 @@ export function startScopedStreamFlow(ctx: ConnectionContext, outcome: ScopedStr
     if (deliverScopedToStream(ctx, { stream, event }) === "overflow") {
       deliverScopedToStream(ctx, {
         stream,
-        event: { kind: "diverged", seat: event.seat, seq: event.seq, activity: event.activity },
+        event: {
+          kind: "diverged",
+          seat: event.seat,
+          seq: event.seq,
+          activity: event.activity,
+          group: event.group,
+          pid: event.pid,
+          isPipe: event.isPipe,
+        },
       });
     }
   }

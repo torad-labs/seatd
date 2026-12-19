@@ -106,6 +106,8 @@ function pipeLaunchesOf(core: SeatCore): PipeLaunches {
       const runtime = core.runtimes.get(seat);
       if (runtime !== undefined) {
         recordLeader({ core, runtime }, pid);
+        // The replacement is confirmed only now; events stamps pipe output with the live pid, as for a spawn.
+        core.deps.notices.replaced?.(seat, { pid });
         dispatch({ core, seat, runtime }, { kind: "leaderReplaced", pid });
       }
     },

@@ -33,6 +33,11 @@ export interface SeatSpawnedNotice {
 
 export type ScopedEventActivity = "working" | "idle" | "waiting" | "dead";
 
+/** What a pipe seat's child is replaced with, under the same generation: the new leader's pid. */
+export interface SeatReplacedNotice {
+  readonly pid: number;
+}
+
 /**
  * What a group-scoped or daemon-wide subscriber receives (`subscribe-events`).
  * Carries no PTY output bytes so secrets cannot leak over the push stream.
@@ -52,12 +57,18 @@ export type ScopedSeatEvent =
       readonly seat: SeatName;
       readonly seq: number;
       readonly activity: ScopedEventActivity;
+      readonly group: string | undefined;
+      readonly pid: number | undefined;
+      readonly isPipe: boolean | undefined;
     }
   | {
       readonly kind: "output";
       readonly seat: SeatName;
       readonly seq: number;
       readonly activity: ScopedEventActivity;
+      readonly group: string | undefined;
+      readonly pid: number | undefined;
+      readonly isPipe: boolean | undefined;
     }
   | {
       readonly kind: "exit";
@@ -65,6 +76,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly exit: SeatExitNotice;
       readonly group: string | undefined;
+      readonly pid: number | undefined;
       readonly isPipe: boolean | undefined;
       readonly activity: "dead";
     }
@@ -73,6 +85,9 @@ export type ScopedSeatEvent =
       readonly seat: SeatName;
       readonly seq: number;
       readonly activity: ScopedEventActivity;
+      readonly group: string | undefined;
+      readonly pid: number | undefined;
+      readonly isPipe: boolean | undefined;
     };
 
 /**

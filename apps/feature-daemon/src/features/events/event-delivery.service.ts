@@ -51,6 +51,9 @@ function deliverToScopedObserver(
         seat: event.seat,
         seq: nextSeq(),
         activity: event.activity,
+        group: event.group,
+        pid: event.pid,
+        isPipe: event.isPipe,
       });
     } catch (error) {
       logger?.error("a scoped event observer threw on diverged notice", {

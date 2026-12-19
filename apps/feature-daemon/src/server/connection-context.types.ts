@@ -131,6 +131,12 @@ export interface OutboundEntry {
    * written whole, returned when the connection is released with the frame still queued. Taken when settled.
    */
   handover?: ReplyHandover | undefined;
+  /**
+   * Set on the scoped exit and diverged notices a stream receives past its caps. They still count toward the
+   * connection's outbound total, but a stalled stream never drops them wholly unsent when later overflow drops
+   * its own output: the subscriber keeps hearing that the seat ended or that its view diverged.
+   */
+  readonly uncounted?: true | undefined;
 }
 
 export type PendingEntry =

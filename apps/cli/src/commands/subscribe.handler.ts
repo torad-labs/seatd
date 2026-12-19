@@ -54,18 +54,18 @@ function scopedPidOf(event: ClientEvent): number | null {
   return null;
 }
 
-function scopedIoOf(event: ClientEvent): string {
+function scopedIoOf(event: ClientEvent): string | null {
   if ("io" in event && event.io !== undefined) {
     return event.io;
   }
-  return "pty";
+  return null;
 }
 
-function scopedActivityOf(event: ClientEvent): string {
+function scopedActivityOf(event: ClientEvent): string | null {
   if ("activity" in event && event.activity !== undefined) {
     return event.activity;
   }
-  return "working";
+  return null;
 }
 
 function scopedEventJson(event: ClientEvent, name: string): string {

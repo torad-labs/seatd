@@ -19,6 +19,8 @@ import { DEFAULT_MAX_CLAIM_KEYS } from "#features/messaging/delivery.policy.ts";
 import { createMessagingService, type MessagingService } from "#features/messaging/messaging.service.ts";
 import type { TranscriptPort } from "#features/messaging/transcript.port.ts";
 import { createStatusService, type StatusService } from "#features/status/status.service.ts";
+import { createStatusActivityMemory } from "#features/status/status-activity.memory.ts";
+import type { StatusActivityPort } from "#features/status/status-activity.port.ts";
 import type { MemoryCore } from "./memory-core.memory.ts";
 import type { MemoryDoubles } from "./memory-doubles.memory.ts";
 
@@ -28,6 +30,11 @@ interface MemoryFleetOptions {
   readonly maxClaimKeys: number | undefined;
   /** The longest name a new seat may have under the world's root; absent, 64 bytes. */
   readonly nameMaxBytes: number | undefined;
+  /**
+   * The memory activity double to read the seats with, as the root's status does; absent, the world's
+   * status reports no activity evidence, as this double always has none.
+   */
+  readonly statusActivity?: boolean | undefined;
 }
 
 /**
@@ -89,7 +96,12 @@ function createMemoryStatus(
   doubles: MemoryDoubles,
   core: MemoryCore,
   activityRecorder: ActivityRecorder,
+  statusActivity: boolean | undefined,
 ): StatusService {
+  let activity: StatusActivityPort | undefined;
+  if (statusActivity === true) {
+    activity = createStatusActivityMemory(doubles.clock);
+  }
   return createStatusService({
     process: createStatusProcessBridge(core.seats),
     screen: createStatusScreenBridge(core.screens),
@@ -98,16 +110,22 @@ function createMemoryStatus(
       createDeclarationReader(doubles.declarationRows, doubles.logger),
     ),
     transcript: doubles.transcripts,
+    activity,
     readings: {
       noted(
         seat: Parameters<ActivityRecorder["noted"]>[0],
         reading: Parameters<ActivityRecorder["noted"]>[1],
       ): void {
         activityRecorder.noted(seat, reading);
-        if (reading.state === "unknown") {
-          core.events.activityChanged(seat, "working");
-        } else {
-          core.events.activityChanged(seat, reading.state);
+        // Activity reaches scoped subscribers only for an established generation: a record without a
+        // live pid (a pending pipe launch, a failed or settled generation) is no evidence of work.
+        const summary = core.seats.summary(seat);
+        if (summary !== undefined && summary.pid !== undefined && !summary.hasExited) {
+          if (reading.state === "unknown") {
+            core.events.activityChanged(seat, "working");
+          } else {
+            core.events.activityChanged(seat, reading.state);
+          }
         }
       },
     },
@@ -135,6 +153,6 @@ export function createMemoryFleet(
   const declarations = createMemoryDeclarations(doubles, core, options.nameMaxBytes);
   const messaging = createMemoryMessaging(doubles, core, options);
   const activityRecorder = activityRecorderOf({ activityHistoryEntries: undefined });
-  const status = createMemoryStatus(doubles, core, activityRecorder);
+  const status = createMemoryStatus(doubles, core, activityRecorder, options.statusActivity);
   return { declarations, messaging, status, activityRecorder, transcripts: doubles.messageTranscripts };
 }

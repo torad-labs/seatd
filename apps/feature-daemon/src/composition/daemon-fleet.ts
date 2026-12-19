@@ -269,10 +269,15 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
     readings: {
       noted(seat: SeatName, reading: Parameters<StatusReadingsPort["noted"]>[1]): void {
         activityRecorder.noted(seat, reading);
-        if (reading.state === "unknown") {
-          seatsGraph.events.activityChanged(seat, "working");
-        } else {
-          seatsGraph.events.activityChanged(seat, reading.state);
+        // Activity reaches scoped subscribers only for an established generation: a record without a
+        // live pid (a pending pipe launch, a failed or settled generation) is no evidence of work.
+        const summary = seatsGraph.seats.summary(seat);
+        if (summary !== undefined && summary.pid !== undefined && !summary.hasExited) {
+          if (reading.state === "unknown") {
+            seatsGraph.events.activityChanged(seat, "working");
+          } else {
+            seatsGraph.events.activityChanged(seat, reading.state);
+          }
         }
         deps.observer?.noted(seat, reading);
         deps.onActivityReading?.(seat, reading);

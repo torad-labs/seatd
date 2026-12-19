@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { DEFAULT_EVENT_LIMITS, type DeliveryOutcome, type ScopedSeatEvent } from "./event.types.ts";
 import { createEventService } from "./events.service.ts";
+import type { ScopedSeatObserver } from "./seat-observer.port.ts";
 
 const FIRST_PID = 1001;
 const SECOND_PID = 2002;
@@ -86,7 +87,6 @@ describe("scoped event backpressure and caps", () => {
     const seat = seatNamed("worker-b");
     events.output(seat, UTF8.encode("chunk-1"));
     events.output(seat, UTF8.encode("chunk-2"));
-    events.activityChanged(seat, "idle");
     events.exited(seat, { code: 1, signal: undefined, end: "natural", pid: SECOND_PID, labels: {} });
     expect(received.map((event) => event.kind)).toEqual(["output", "diverged", "exit"]);
 
@@ -108,5 +108,71 @@ describe("scoped event backpressure and caps", () => {
       first.value.unsubscribe();
     }
     expect(events.subscribeScoped({ deliver: () => "queued" }).ok).toBe(true);
+  });
+});
+function collectingObserver(): {
+  readonly observer: ScopedSeatObserver;
+  readonly received: ScopedSeatEvent[];
+} {
+  const received: ScopedSeatEvent[] = [];
+  return {
+    received,
+    observer: {
+      deliver(event: ScopedSeatEvent): "queued" {
+        received.push(event);
+        return "queued";
+      },
+    },
+  };
+}
+
+describe("scoped event generation metadata", () => {
+  test("a same-name replacement never inherits the predecessor's metadata or activity", () => {
+    const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
+    const { received, observer } = collectingObserver();
+    events.subscribeScoped(observer);
+
+    const seat = seatNamed("worker-c");
+    events.spawned(seat, { pid: FIRST_PID, group: "workers", isPipe: false });
+    events.output(seat, UTF8.encode("predecessor-chunk"));
+    // A same-name replacement whose screen failed to open: started fires, spawned never does.
+    events.started(seat);
+    events.output(seat, UTF8.encode("replacement-output"));
+    events.activityChanged(seat, "idle");
+    events.exited(seat, {
+      code: 1,
+      signal: undefined,
+      end: "natural",
+      pid: SECOND_PID,
+      labels: {},
+    });
+
+    const output = received.filter((event) => event.kind === "output");
+    expect(output.map((event) => event.group)).toEqual(["workers", undefined]);
+    expect(output.map((event) => event.pid)).toEqual([FIRST_PID, undefined]);
+    const exit = received.find((event) => event.kind === "exit");
+    expect(exit?.group).toBeUndefined();
+    expect(exit?.pid).toBe(SECOND_PID);
+  });
+
+  test("an adopted seat, started without spawned, emits no metadata and no stale activity", () => {
+    const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
+    const { received, observer } = collectingObserver();
+    events.subscribeScoped(observer);
+
+    const seat = seatNamed("worker-d");
+    // The adoption path: started fires for a generation that exists, spawned never does.
+    events.started(seat);
+    events.output(seat, UTF8.encode("adopted-output"));
+    events.activityChanged(seat, "working");
+    events.activityChanged(seat, "idle");
+    events.exited(seat, { code: 0, signal: undefined, end: "natural", pid: FIRST_PID, labels: {} });
+
+    expect(received.map((event) => event.kind)).toEqual(["output", "activity", "activity", "exit"]);
+    expect(received.every((event) => event.group === undefined)).toBe(true);
+    expect(received.every((event) => event.isPipe === undefined)).toBe(true);
+    expect(received.find((event) => event.kind === "activity")?.pid).toBeUndefined();
+    const exit = received.find((event) => event.kind === "exit");
+    expect(exit?.pid).toBe(FIRST_PID);
   });
 });
