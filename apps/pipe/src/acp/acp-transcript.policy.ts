@@ -23,6 +23,7 @@ interface TranscriptLineInput {
   readonly message: JsonRecord;
   readonly timestamp: string;
   readonly origin?: JsonRecord | undefined;
+  readonly isMeta?: boolean | undefined;
 }
 
 function transcriptLineOf(input: TranscriptLineInput): string {
@@ -36,6 +37,7 @@ function transcriptLineOf(input: TranscriptLineInput): string {
     entrypoint: input.owner.entrypoint,
     type: input.type,
     message: input.message,
+    ...(input.isMeta === true && { isMeta: true }),
     ...(input.origin !== undefined && { origin: input.origin }),
     uuid: input.uuid,
     timestamp: input.timestamp,
@@ -182,7 +184,7 @@ function parseAgyTranscriptHead(jsonlHead: string): AgyTranscriptHead | undefine
   return undefined;
 }
 
-export type { QueueOperationInput, TranscriptOwner };
+export type { QueueOperationInput, TranscriptLineInput, TranscriptOwner };
 export {
   lastUuidOfTranscript,
   messageTextOf,

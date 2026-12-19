@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "./acp-json.policy.ts";
-import { decodePeerFrame, peerAuthLine, peerEnvelope } from "./acp-peer-wire.policy.ts";
+import { decodePeerFrame, peerAuthLine, peerEnvelope, peerUserLine } from "./acp-peer-wire.policy.ts";
 
 const DETAIL_LIMIT = 200;
+const ORIGIN_BODY_LIMIT = 8000;
+const IDLE_LEAD_PREFIX = /^Another Claude session sent a message:\n</u;
+const WORKING_LEAD_PREFIX = /^Another Claude session sent a message while you were working:\n</u;
 const GENERATED_CASES = 512;
 const UINT32_RANGE = 4_294_967_296;
 const UTF16_RANGE = 65_536;
@@ -77,4 +80,57 @@ test("arbitrary input never escapes the parser and arbitrary text cannot break o
     expect(roundTrip?.kind).toBe("message");
     expect(envelope.match(/<\s*(?:\/\s*)?cross-session-message/giu)).toHaveLength(2);
   }
+});
+
+test("frames peer user lines with Claude Code metadata, lead-in phrase, safe sender name, and bounded body", () => {
+  const idleMessage = {
+    kind: "message",
+    id: "m-1",
+    address: "uds:/a.sock",
+    name: "sender",
+    text: "hello",
+  } as const;
+  const idle = peerUserLine(idleMessage, "u-1");
+  expect(idle).toMatchObject({
+    type: "user",
+    uuid: "u-1",
+    isMeta: true,
+    origin: wireObject([
+      ["kind", "peer"],
+      ["msg_id", "m-1"],
+      ["from", "uds:/a.sock"],
+      ["name", "sender"],
+      ["body", "hello"],
+    ]),
+    message: {
+      role: "user",
+      content: `Another Claude session sent a message:\n${peerEnvelope(idleMessage)}`,
+    },
+  });
+  expect(idle.message).toMatchObject({ content: expect.stringMatching(IDLE_LEAD_PREFIX) });
+
+  const working = peerUserLine(
+    { kind: "message", id: "m-2", name: "", text: "x".repeat(ORIGIN_BODY_LIMIT) },
+    "u-2",
+    { isWorking: true },
+  );
+  expect(working.message).toMatchObject({ content: expect.stringMatching(WORKING_LEAD_PREFIX) });
+  expect(working.origin).toEqual(
+    wireObject([
+      ["kind", "peer"],
+      ["msg_id", "m-2"],
+      ["body", "x".repeat(ORIGIN_BODY_LIMIT)],
+    ]),
+  );
+
+  const oversized = peerUserLine(
+    { kind: "message", id: "m-3", name: "<bad>", text: "x".repeat(ORIGIN_BODY_LIMIT + 1) },
+    "u-3",
+  );
+  expect(oversized.origin).toEqual(
+    wireObject([
+      ["kind", "peer"],
+      ["msg_id", "m-3"],
+    ]),
+  );
 });

@@ -12,14 +12,15 @@ import { queueRawTranscriptLine, queueTranscript } from "./acp-turn-stream.servi
  * peer's message be written down before `agy` is given it, so a sender told `delivered` has it after a crash.
  */
 
+interface UserRecordOptions {
+  readonly origin?: JsonRecord | undefined;
+  readonly isMeta?: boolean | undefined;
+}
+
 interface DrawerRecordMethods {
-  recordUser(uuid: string, message: JsonRecord, options?: { readonly origin?: JsonRecord | undefined }): void;
+  recordUser(uuid: string, message: JsonRecord, options?: UserRecordOptions): void;
   /** `recordUser`, settled once the line is written; a peer's line rejects when it could not be written. */
-  persistUser(
-    uuid: string,
-    message: JsonRecord,
-    options?: { readonly origin?: JsonRecord | undefined },
-  ): Promise<void>;
+  persistUser(uuid: string, message: JsonRecord, options?: UserRecordOptions): Promise<void>;
   recordQueueOperation(record: QueueOperationRecord): void;
   /** `recordQueueOperation`, settled once the line is written; it rejects when it could not be written. */
   persistQueueOperation(record: QueueOperationRecord): Promise<void>;
@@ -34,17 +35,10 @@ function queueOperationLine(state: DrawerState, record: QueueOperationRecord): s
 }
 
 function recordMethodsOf(state: DrawerState): DrawerRecordMethods {
-  const user = (
-    uuid: string,
-    message: JsonRecord,
-    options?: { readonly origin?: JsonRecord | undefined },
-  ): Promise<void> => queueTranscript(state, { kind: "user", uuid, message, origin: options?.origin });
+  const user = (uuid: string, message: JsonRecord, options?: UserRecordOptions): Promise<void> =>
+    queueTranscript(state, { kind: "user", uuid, message, origin: options?.origin, isMeta: options?.isMeta });
   return {
-    recordUser: (
-      uuid: string,
-      message: JsonRecord,
-      options?: { readonly origin?: JsonRecord | undefined },
-    ): void => {
+    recordUser: (uuid: string, message: JsonRecord, options?: UserRecordOptions): void => {
       void user(uuid, message, options).catch((error: unknown): void => {
         state.deps.log?.(`seatd-pipe: user transcript write failed: ${describeError(error)}`);
       });

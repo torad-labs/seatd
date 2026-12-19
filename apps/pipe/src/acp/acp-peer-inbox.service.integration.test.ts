@@ -6,6 +6,11 @@ import { type SceneOptions, startPeerSession, TURN_END } from "./_acp-peer-sessi
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer } from "./acp.types.ts";
 import { isJsonRecord, wireObject } from "./acp-json.policy.ts";
+import { peerEnvelope } from "./acp-peer-wire.policy.ts";
+
+const WORKING_LEAD_PREFIX = /^Another Claude session sent a message while you were working:\n</u;
+const NAMED_IDLE_ENVELOPE =
+  /^Another Claude session sent a message:\n<cross-session-message\b.*from-name="coordinator">\ncheck status\n<\/cross-session-message>$/u;
 
 const roots: string[] = [];
 afterAll(async () => {
@@ -226,9 +231,56 @@ test("an idle step on a running turn can steer an authenticated peer message, sh
     firstPrompt.resolve(TURN_END);
     await waitUntil(() => world.harness.emitted.some((line) => line.type === "result"));
     expect(world.harness.emitted.filter((line) => line.type === "user")).toHaveLength(2);
+    const steeredReplay = world.harness.emitted.find((line) => line.type === "user" && line.isMeta === true);
+    expect(steeredReplay).toMatchObject({
+      isReplay: true,
+      isMeta: true,
+      origin: wireObject([
+        ["kind", "peer"],
+        ["msg_id", "steered"],
+        ["body", "follow-up"],
+      ]),
+      message: { content: expect.stringMatching(WORKING_LEAD_PREFIX) },
+    });
   } finally {
     sender.close();
     firstPrompt.resolve(TURN_END);
+    world.stdin.end();
+    await world.running;
+  }
+});
+
+test("replays and persists peer sender name, body, isMeta, and idle lead-in on cc-socks delivery", async () => {
+  const world = await startSession();
+  const sender = await receivePeerReceipt(world.root);
+  const content = peerEnvelope({ kind: "message", name: "coordinator", text: "check status" });
+  try {
+    await sendPeerLines(world.socketPath, [world.auth, peerMessage(world.root, "named", content), ""]);
+    expect(await sender.receipt).toMatchObject({
+      status: "delivered",
+      ...wireObject([["orig_msg_id", "named"]]),
+    });
+    const expected = {
+      type: "user",
+      isMeta: true,
+      origin: wireObject([
+        ["kind", "peer"],
+        ["msg_id", "named"],
+        ["name", "coordinator"],
+        ["body", "check status"],
+      ]),
+      message: { role: "user", content: expect.stringMatching(NAMED_IDLE_ENVELOPE) },
+    };
+    expect(world.harness.emitted.find((line) => line.type === "user")).toMatchObject({
+      ...expected,
+      isReplay: true,
+    });
+    const persisted = world.harness.transcriptLines
+      .map((line): unknown => JSON.parse(line))
+      .find((row) => isJsonRecord(row) && row.type === "user");
+    expect(persisted).toMatchObject(expected);
+  } finally {
+    sender.close();
     world.stdin.end();
     await world.running;
   }
