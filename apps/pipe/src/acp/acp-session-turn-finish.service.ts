@@ -7,6 +7,7 @@ import { persistInboxDrop, recordInboxOutcome } from "./acp-inbox-cancel.service
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
+import { answerOfRefusedOpener } from "./acp-refused-opener.service.ts";
 import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession, dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -205,7 +206,7 @@ async function reviveAndResendPrompt(
   }
   const answered = sendUserPrompt(state, revived, options.entry, options.joined);
   options.beginTurn(revived, { answered, uuid: options.entry.uuid, isResent: true });
-  const answer = await turnAnswer(state);
+  const answer = await answerOfRefusedOpener(await turnAnswer(state), answered);
   return { live: revived, answered, answer };
 }
 

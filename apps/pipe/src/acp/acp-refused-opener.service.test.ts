@@ -157,3 +157,51 @@ test("an opening prompt refused at the door after a steer was sent ends the turn
   expect(results[0]?.user_message_uuid).toBe("u-1");
   expect(results[0]?.is_error).toBe(true);
 });
+
+const REVIVED_OPENER_PROMPT = 2;
+const REVIVED_STEER_PROMPT = 3;
+
+test("after a mid-turn exit revives the opener, a refusal on the revived opener before a steer finishes ends the turn as an error", async () => {
+  const revivedOpener = Promise.withResolvers<AcpAnswer>();
+  const steer = Promise.withResolvers<AcpAnswer>();
+  let promptCount = 0;
+  const agy = createFakeAgy((method) => {
+    if (method === "session/new" || method === "session/resume") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "session/prompt") {
+      promptCount += 1;
+      if (promptCount === 1) {
+        return { kind: "ended" };
+      }
+      if (promptCount === REVIVED_OPENER_PROMPT) {
+        return revivedOpener.promise;
+      }
+      return steer.promise;
+    }
+    return { kind: "result", result: {} };
+  });
+  const harness = createSessionHarness({
+    argv: [`--model=${OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL}`],
+    agy,
+  });
+  const stdin = createLineStream();
+  const running = runAcpSession({ ...harness.deps, canSteerTurns: true }, stdin.iterable);
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Open" } });
+  await waitUntil(() => promptCount === REVIVED_OPENER_PROMPT, "revived opener sent");
+  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "Steer" } });
+  await waitUntil(() => promptCount === REVIVED_STEER_PROMPT, "steer sent into revived turn");
+  revivedOpener.resolve({ kind: "refused", code: INTERNAL_ERROR, message: "Internal error" });
+  await Bun.sleep(0);
+  steer.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  await waitUntil(() => harness.emitted.some((line) => line.type === "result"), "turn result");
+  stdin.end();
+  await running;
+
+  const results = harness.emitted.filter((line) => line.type === "result");
+  const replays = harness.emitted.filter((line) => line.type === "user" && line.uuid === "u-2");
+  expect(replays).toHaveLength(1);
+  expect(results).toHaveLength(1);
+  expect(results[0]?.user_message_uuid).toBe("u-1");
+  expect(results[0]?.is_error).toBe(true);
+});
