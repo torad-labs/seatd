@@ -98,6 +98,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
     promptCount: 0,
     canStart: true,
     isOpenSlow: false,
+    agentVariant: flags.agentVariant ?? "steer_done",
     reads: createModelReads(flags.isLostCopyRead === true),
   };
   const logs: string[] = [];

@@ -26,6 +26,8 @@ const SITUATIONS = [
   "an agy request while a Desktop control request is unanswered",
   "a message sent while a turn runs",
   "a message steered into a running turn",
+  "an earlier prompt answered cancelled when a steer is taken",
+  "an opening prompt refused after a steer was taken",
   "a steered message agy refused, given to it again",
   "an opening message agy refused",
   "a turn agy stopped after Desktop's interrupt",
@@ -69,6 +71,7 @@ interface Walk {
   readonly failuresAtSend: Map<string, number>;
   startFailures: number;
   hasTurnShownWork: boolean;
+  hasSteerInOpenTurn: boolean;
   openTurn: string | undefined;
   /** Messages sent "later" while a turn ran, which wait for its end, until `agy` is given them. */
   readonly unsteered: Set<string>;
@@ -135,6 +138,7 @@ function onFrame(walk: Walk, line: JsonRecord): void {
     walk.reached.add("a turn agy began itself");
   } else if (result !== undefined && result.uuid === walk.openTurn) {
     walk.openTurn = undefined;
+    walk.hasSteerInOpenTurn = false;
   } else if (result?.isError === true && isUnstarted(walk, result.uuid)) {
     walk.reached.add("a message Desktop was told could not run, agy failing to start");
   }
@@ -166,8 +170,10 @@ function onPrompt(walk: Walk, event: Extract<TraceEvent, { readonly kind: "promp
   if (walk.openTurn === undefined) {
     walk.openTurn = message;
     walk.hasTurnShownWork = false;
+    walk.hasSteerInOpenTurn = false;
   } else if (walk.openTurn !== message) {
     walk.reached.add("a message steered into a running turn");
+    walk.hasSteerInOpenTurn = true;
     walk.steeredPrompts.add(event.prompt);
   }
 }
@@ -182,8 +188,13 @@ function onPromptEnd(walk: Walk, event: Extract<TraceEvent, { readonly kind: "pr
     walk.refusedSteers.add(walk.promptOf.get(event.prompt) ?? "");
   } else if (event.ending === "refused") {
     walk.reached.add("an opening message agy refused");
+    if (walk.hasSteerInOpenTurn) {
+      walk.reached.add("an opening prompt refused after a steer was taken");
+    }
   } else if (event.ending === "cancelled" && walk.interruptedPrompts.has(event.prompt)) {
     walk.reached.add("a turn agy stopped after Desktop's interrupt");
+  } else if (event.ending === "cancelled" && walk.hasSteerInOpenTurn && walk.openPrompts.length > 0) {
+    walk.reached.add("an earlier prompt answered cancelled when a steer is taken");
   } else if (event.ending === "ended" && walk.openTurn !== undefined && walk.hasTurnShownWork) {
     walk.reached.add("agy lost holding a turn whose work Desktop was shown");
   }
@@ -256,6 +267,7 @@ function situationsOf(trace: Trace): ReadonlySet<Situation> {
     failuresAtSend: new Map(),
     startFailures: 0,
     hasTurnShownWork: false,
+    hasSteerInOpenTurn: false,
     openTurn: undefined,
     unsteered: new Set(),
   };

@@ -1,6 +1,7 @@
 import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
 import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { UNREAD_NOTICE } from "./acp-wakeup.service.ts";
 
 /*
  * What happened in one session-model run, in the order it happened: what Desktop sent, every line the translator
@@ -202,21 +203,47 @@ function resultOf(
   };
 }
 
-/** Frames of the translator's own bookkeeping about a turn, as opposed to `agy`'s work in it. */
-const WORK_TYPES: ReadonlySet<string> = new Set(["assistant", "stream_event", "control_request"]);
+/** Frame types that are always `agy`'s own work in a turn. */
+const WORK_TYPES: ReadonlySet<string> = new Set([
+  "assistant",
+  "stream_event",
+  "tool_progress",
+  "tool_use_summary",
+]);
+
+/** Outbound `control_request` subtypes that carry `agy`'s own work (questions, dialogs, MCP tool calls). */
+const AGENT_WORK_CONTROLS: ReadonlySet<string> = new Set([
+  "can_use_tool",
+  "elicitation",
+  "request_user_dialog",
+  "mcp_message",
+]);
 
 /**
- * Whether Desktop shows this frame as `agy`'s work: what `agy` wrote or drew, a tool's card or result, a question for
- * the person, or a task it started. The translator's own frames (the turn's state, the echo of a message, answers to
- * Desktop's requests, notices, the result) are not.
+ * Whether Desktop shows this frame as `agy`'s work: what `agy` wrote or drew, a tool's card, progress, summary or
+ * result, a question or MCP call for the person, an agent-originated plan or notice (`system/informational` at level
+ * `notice`, excluding the translator's own `UNREAD_NOTICE`), or a task it started. The translator's own frames (the
+ * turn's state, the echo of a message, answers to Desktop's requests, translator warnings or control requests such as
+ * token refreshes, the result) are not.
  */
 function isAgentWorkFrame(line: JsonRecord): boolean {
   const type = typeOf(line) ?? "";
   if (WORK_TYPES.has(type)) {
     return true;
   }
+  if (type === "control_request") {
+    return AGENT_WORK_CONTROLS.has(stringField(recordField(line, "request"), "subtype") ?? "");
+  }
   if (type === "system") {
-    return stringField(line, "subtype")?.startsWith("task_") === true;
+    const subtype = stringField(line, "subtype");
+    if (subtype?.startsWith("task_") === true) {
+      return true;
+    }
+    return (
+      subtype === "informational" &&
+      stringField(line, "level") === "notice" &&
+      stringField(line, "content") !== UNREAD_NOTICE
+    );
   }
   const content = arrayField(recordField(line, "message"), "content").filter(isJsonRecord);
   return type === "user" && content.some((block) => block.type === "tool_result");

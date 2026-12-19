@@ -23,6 +23,9 @@ function isDrawnTurnUpdate(update: JsonRecord): boolean {
 
 function report(state: AcpSessionState, event: JsonRecord | undefined): void {
   if (event !== undefined && state.live !== undefined && !state.isClosed) {
+    if (state.isTurnRunning && event.subtype === "informational") {
+      state.hasTurnDrawnOutput = true;
+    }
     state.deps.writeLine(notificationFrame(state.live.sessionId, state.deps.uuid(), event));
   }
 }

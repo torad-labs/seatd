@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import { checkLimitsOf, type Orderings, orderingsOf, passOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
 import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
 import { JOINED_REGRESSIONS } from "./_acp-session-joined-regressions.ts";
@@ -190,3 +191,39 @@ test(
   },
   COVERAGE_TIMEOUT_MS,
 );
+
+test("queue variant keeps the earlier prompt open across deliver and handles a refused opener after a steer", async () => {
+  const found = await runModel(
+    [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "deliver" },
+      { kind: "finish", end: "failed" },
+      { kind: "finish", end: "end_turn" },
+    ],
+    { ...DEFAULT_FLAGS, agentVariant: "queue" },
+  );
+  expect(unexcused(found)).toEqual([]);
+  expect(situationsOf(found.trace).has("an opening prompt refused after a steer was taken")).toBe(true);
+});
+
+test("steer_cancelled variant answers the earlier prompt cancelled when a steer is taken", async () => {
+  const found = await runModel(
+    [{ kind: "user" }, { kind: "user" }, { kind: "deliver" }, { kind: "finish", end: "end_turn" }],
+    { ...DEFAULT_FLAGS, agentVariant: "steer_cancelled" },
+  );
+  expect(unexcused(found)).toEqual([]);
+  expect(situationsOf(found.trace).has("an earlier prompt answered cancelled when a steer is taken")).toBe(
+    true,
+  );
+});
+
+test("a turn whose only visible output is a plan update is not resent after agy exits", async () => {
+  const found = await runModel(
+    [{ kind: "user" }, { kind: "update", update: "plan" }, { kind: "exit", isPromptFirst: false }],
+    DEFAULT_FLAGS,
+  );
+  expect(unexcused(found)).toEqual([]);
+  const prompts = found.trace.filter((event) => event.kind === "prompt");
+  expect(prompts).toHaveLength(1);
+});

@@ -293,4 +293,4 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
   };
 }
 
-export { createWakeupCoordinator };
+export { createWakeupCoordinator, UNREAD_NOTICE };
