@@ -1,3 +1,22 @@
+const RESOLVED_UNTAGGED_EPISODE_SQL = `COALESCE(
+  (SELECT adopted.id FROM episodes AS adopted WHERE adopted.pipe_origin = o.recipient_session ORDER BY adopted.id DESC LIMIT 1),
+  o.recipient_session,
+  (
+    SELECT COALESCE(
+      (SELECT adopted.id FROM episodes AS adopted WHERE adopted.pipe_origin = e.id ORDER BY adopted.id DESC LIMIT 1),
+      e.id
+    )
+    FROM episodes AS e
+    WHERE (e.seat = o.recipient OR EXISTS (
+      SELECT 1 FROM journal AS j
+      WHERE j.kind = 'seat_renamed' AND j.episode_id = e.id AND j.seat = o.recipient
+    ))
+      AND e.started_at <= o.enqueued_at
+      AND (e.ended_at IS NULL OR e.ended_at >= o.enqueued_at)
+    ORDER BY e.id DESC LIMIT 1
+  )
+)`;
+
 /**
  * A seat's own Done (docs/architecture.md, "A seat's own Done"): each run's final result, at most one and never
  * replaced, and each run's current work, both keyed by episode so nothing moves to a later run under the same
@@ -69,52 +88,16 @@ INSERT OR IGNORE INTO message_keys (accepted_order, episode_id, recipient, idemp
 INSERT OR IGNORE INTO message_keys (accepted_order, episode_id, recipient, idempotency_key, message_id)
   SELECT o.rowid, ep.id, o.recipient, o.idempotency_key, o.message_id
   FROM message_outbox AS o
-  JOIN episodes AS ep ON ep.id = COALESCE(
-    o.recipient_session,
-    (
-      SELECT e.id FROM episodes AS e
-      WHERE (e.seat = o.recipient OR EXISTS (
-        SELECT 1 FROM journal AS j
-        WHERE j.kind = 'seat_renamed' AND j.episode_id = e.id AND j.seat = o.recipient
-      ))
-        AND e.started_at <= o.enqueued_at
-        AND (e.ended_at IS NULL OR e.ended_at >= o.enqueued_at)
-      ORDER BY e.id DESC LIMIT 1
-    )
-  )
+  JOIN episodes AS ep ON ep.id = ${RESOLVED_UNTAGGED_EPISODE_SQL}
   WHERE o.recipient_episode IS NULL AND o.idempotency_key IS NOT NULL;
 INSERT OR IGNORE INTO message_keys (accepted_order, episode_id, recipient, idempotency_key, message_id)
   SELECT o.rowid, ep.id, ep.seat, o.idempotency_key, o.message_id
   FROM message_outbox AS o
-  JOIN episodes AS ep ON ep.id = COALESCE(
-    o.recipient_session,
-    (
-      SELECT e.id FROM episodes AS e
-      WHERE (e.seat = o.recipient OR EXISTS (
-        SELECT 1 FROM journal AS j
-        WHERE j.kind = 'seat_renamed' AND j.episode_id = e.id AND j.seat = o.recipient
-      ))
-        AND e.started_at <= o.enqueued_at
-        AND (e.ended_at IS NULL OR e.ended_at >= o.enqueued_at)
-      ORDER BY e.id DESC LIMIT 1
-    )
-  )
+  JOIN episodes AS ep ON ep.id = ${RESOLVED_UNTAGGED_EPISODE_SQL}
   WHERE o.recipient_episode IS NULL AND o.idempotency_key IS NOT NULL;
 INSERT OR IGNORE INTO message_keys (accepted_order, episode_id, recipient, idempotency_key, message_id)
   SELECT o.rowid, ep.id, sn.name, o.idempotency_key, o.message_id
   FROM message_outbox AS o
-  JOIN episodes AS ep ON ep.id = COALESCE(
-    o.recipient_session,
-    (
-      SELECT e.id FROM episodes AS e
-      WHERE (e.seat = o.recipient OR EXISTS (
-        SELECT 1 FROM journal AS j
-        WHERE j.kind = 'seat_renamed' AND j.episode_id = e.id AND j.seat = o.recipient
-      ))
-        AND e.started_at <= o.enqueued_at
-        AND (e.ended_at IS NULL OR e.ended_at >= o.enqueued_at)
-      ORDER BY e.id DESC LIMIT 1
-    )
-  )
+  JOIN episodes AS ep ON ep.id = ${RESOLVED_UNTAGGED_EPISODE_SQL}
   JOIN seat_names AS sn ON sn.episode_id = ep.id
   WHERE o.recipient_episode IS NULL AND o.idempotency_key IS NOT NULL;`;
