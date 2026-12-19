@@ -126,6 +126,7 @@ async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwritten
         unwritten: unwrittenId,
         childId: program.childId(),
         cancelScope: program.cancelScope(),
+        ...(program.replacement !== undefined && { replacement: program.replacement() }),
       }),
       read: readPipeInputResult,
     });
@@ -193,7 +194,7 @@ async function pollOneTurn(
       unwrittenReason: pendingAck.unwrittenReason,
       childId,
       cancelScope,
-      ...(replacement !== undefined && replacement > 0 && { replacement }),
+      ...(replacement !== undefined && { replacement }),
       ...toldOfControl,
     }),
     read: readPipeInputResult,
