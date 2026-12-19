@@ -3,7 +3,7 @@ import { signalNumbersOf } from "@seatd/host/signal-numbers";
 import { inputOf, outputOf } from "./_pipe-desktop.ts";
 import { connectToStandIn } from "./_pipe-stand-in.ts";
 import { ADMIT_DEADLINE_MS } from "./pipe-admit.service.ts";
-import { EXIT_REPORT_MS } from "./pipe-registration.service.ts";
+import { EXIT_REPORT_MS } from "./pipe-exit-report.service.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { SCOPE_POLL_MS } from "./pipe-scope.service.ts";
 import { SYSTEM_TIMER } from "./pipe-timer.service.ts";

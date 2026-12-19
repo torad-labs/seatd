@@ -43,6 +43,8 @@ interface PipeAdoption {
 /** A process its caller registers again, with who asked, for the log line that tells a refusal. */
 interface PipeRegistration extends PipeAdoption {
   readonly requester: Principal;
+  /** Aborts when the authenticated socket carrying this registration closes. */
+  readonly connectionLost?: AbortSignal | undefined;
 }
 
 /** A registration again that was refused, and why, told to the log. */
@@ -64,6 +66,8 @@ type PipeEvent =
 interface PipeReport {
   readonly token: string;
   readonly event: PipeEvent;
+  /** Aborts when the authenticated socket carrying this report closes. */
+  readonly connectionLost?: AbortSignal | undefined;
 }
 
 export type { PipeAdoption, PipeAdoptRefusal, PipeEvent, PipeLaunch, PipePlan, PipeRegistration, PipeReport };

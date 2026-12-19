@@ -137,7 +137,11 @@ async function runPipeSpawn(context: PipeContext, args: PipeSpawnArguments): Pro
   if (!request.ok) {
     return { kind: "refused", failure: request.error };
   }
-  const launch = await launchOf(seats.pipes, args, { seat: seat.value, requester: context.principal });
+  const launch = await launchOf(seats.pipes, args, {
+    seat: seat.value,
+    requester: context.principal,
+    connectionLost: context.connectionLost,
+  });
   if (!launch.ok) {
     return { kind: "refused", failure: launch.error };
   }
@@ -180,7 +184,11 @@ async function runPipeReport(context: PipeContext, args: PipeReportArguments): P
     return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
   }
   const event = eventOf(args);
-  const reported = seats.pipes.report(seat.value, { token: args.token, event });
+  const reported = seats.pipes.report(seat.value, {
+    token: args.token,
+    event,
+    connectionLost: context.connectionLost,
+  });
   if (!reported.ok) {
     return { kind: "refused", failure: { code: "UNKNOWN_SEAT", reason: reported.error } };
   }

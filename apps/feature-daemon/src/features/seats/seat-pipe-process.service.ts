@@ -29,6 +29,8 @@ interface PipeProcessDeps extends LeaderObservationDeps {
   readonly livenessPollMs: number;
   /** Whether the seat's launcher is there for the seat's process, asking for its input (`PipeInputs`). */
   isLauncherPresent(seat: SeatName): boolean;
+  /** Whether the authenticated connection that reported this leader is still open for its exit report. */
+  hasReportConnection?(seat: SeatName): boolean;
 }
 
 /** A started pipe process, and the latch that ends it with the exit its caller reports. */
@@ -75,6 +77,7 @@ function watchLeader(
   const { clock, logger } = deps;
   const { leader } = watch;
   let timer: TimerId | undefined;
+  let isExitGraceUsed = false;
   const lookAgain = (): void => {
     if (isActive() && !latch.isDone()) {
       timer = clock.setTimer(deps.livenessPollMs, look);
@@ -82,6 +85,13 @@ function watchLeader(
   };
   const answered = (isThere: boolean): void => {
     if (isThere) {
+      isExitGraceUsed = false;
+      lookAgain();
+      return;
+    }
+    // Give an open report connection one poll to deliver `pipeReport:exited` before stamping the leader vanished.
+    if (!isExitGraceUsed && deps.hasReportConnection?.(leader.seat) === true) {
+      isExitGraceUsed = true;
       lookAgain();
       return;
     }

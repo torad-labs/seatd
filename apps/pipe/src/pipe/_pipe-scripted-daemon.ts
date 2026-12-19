@@ -72,7 +72,7 @@ function reply(socket: Bun.Socket<FrameDecoder>, answer: Answer): void {
 
 /** A daemon on its root's socket that answers each request by `answerOf`, the verbs it heard so far before it. */
 async function scriptedDaemon(
-  answerOf: (verb: string, heard: readonly string[]) => Answer,
+  answerOf: (verb: string, heard: readonly string[], payload: JsonValue) => Answer,
   options: { readonly hasSwapReports?: boolean } = {},
 ): Promise<ScriptedDaemon> {
   const root = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-pipe-scripted.XXXXXX"]).stdout.toString().trim();
@@ -85,7 +85,7 @@ async function scriptedDaemon(
     }
     const before = [...heard];
     heard.push(verb);
-    return answerOf(verb, before);
+    return answerOf(verb, before, payload);
   };
   const server = Bun.listen<FrameDecoder>({
     unix: `${root}/seatd.sock`,
