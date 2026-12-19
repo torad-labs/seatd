@@ -175,7 +175,7 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       slot.resolve(plan);
       // It was found in its scope just now, so it is gone once it leaves it.
       const leader = { pid: adoption.pid, scope: adoption.scope, plan };
-      const process = run(pipes, {
+      const startedProcess = run(pipes, {
         ...leader,
         seat: spec.owner.seat,
         isSeenInScope: true,
@@ -185,7 +185,7 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       if (adoption.replacement !== undefined && adoption.replacement > 0) {
         pipes.replacements?.adopted(spec.owner.seat, adoption.token, { replacement: adoption.replacement });
       }
-      return Promise.resolve(ok(process));
+      return Promise.resolve(ok(startedProcess));
     },
   };
   if (adoption.scope === undefined) {

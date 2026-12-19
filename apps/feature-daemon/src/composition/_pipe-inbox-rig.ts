@@ -133,7 +133,7 @@ function writeTranscripts(homeDir: string, launchedAt: number): string {
   return livePath;
 }
 
-type RigPrepare = (world: SeatWorld, seat: Planned) => void | Promise<void>;
+type RigPrepare = (world: SeatWorld, seat: Planned) => Promise<void>;
 
 /** A busy Desktop session's pipe seat, launched resuming `RESUMED`, its daemon restarted, registered again. */
 async function rigged(homeDir: string, prepare?: RigPrepare): Promise<Rig> {
