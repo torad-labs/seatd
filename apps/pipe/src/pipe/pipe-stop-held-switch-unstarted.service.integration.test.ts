@@ -11,7 +11,7 @@ import {
   typed,
 } from "./_pipe-clear-scene.ts";
 import { until } from "./_pipe-scene.ts";
-import { resultsFor } from "./_pipe-switch-answer-scene.ts";
+import { answersTo, resultsFor } from "./_pipe-switch-answer-scene.ts";
 
 /*
  * A Stop while a model switch is in progress and the translator before it holds a message `agy` has not been given
@@ -31,6 +31,9 @@ const FIRST = typed(FIRST_WORDS, "", "first-1");
 const FIRST_STOPPED = `{"type":"result","subtype":"success","is_error":false,"session_id":"${OLD_ID}","user_message_uuid":"first-1","result":"stopped","stop_reason":"cancelled"}`;
 const NEXT_WORDS = "What next?";
 const NEXT = typed(NEXT_WORDS, "", "next-1");
+const FIRST_RUNNING = `{"type":"system","subtype":"session_state_changed","state":"running","session_id":"${OLD_ID}"}`;
+const FIRST_IDLE = `{"type":"system","subtype":"session_state_changed","state":"idle","session_id":"${OLD_ID}"}`;
+const FIRST_RESULT = `{"type":"result","subtype":"success","is_error":false,"session_id":"${OLD_ID}","user_message_uuid":"first-1","result":"stopped"}`;
 const LATER_WORDS = "Then this.";
 const LATER = typed(LATER_WORDS, "", "later-1");
 
@@ -56,6 +59,36 @@ test("a Stop while the switch waits for the translator before it, holding a mess
     expect(inputOf(claude)).not.toContain(NEXT_WORDS);
     expect(resultsFor(seen(), "next-1")).toEqual([expect.stringContaining(STOPPED)]);
     expect(resultsFor(seen(), "first-1")).toEqual([expect.stringContaining(STOPPED)]);
+    expect(resultsFor(seen(), "later-1").join()).not.toContain(STOPPED);
+    expect(answersTo(seen(), "stop-1")).toEqual(["success"]);
+    claude?.end({ code: 0, signal: undefined });
+    expect(await session.running).toBe(0);
+  });
+});
+
+test("a Stop while the translator reported running without echoing the message (as on an isHeldByAgy retry) keeps the held message to run after the switch", async () => {
+  await onSession(launchArgsOn(GEMINI), async (session) => {
+    const { first, host, seen } = session;
+    first?.say(initOf(OLD_ID, GEMINI));
+    host.send(`${FIRST}\n`);
+    await until(() => inputOf(first).includes("first-1"), "the translator read the first message");
+    first?.say(FIRST_RUNNING);
+    await until(() => seen().includes(FIRST_RUNNING), "Desktop heard the translator began running");
+    host.send(`${SET_FABLE}\n${NEXT}\n${STOP}\n`);
+    await until(() => inputOf(first).includes('"stop-1"'), "the Stop reached the running translator");
+    first?.say(STOP_TAKEN);
+    first?.say(FIRST_RESULT);
+    first?.say(FIRST_IDLE);
+    await answerDrain(first);
+    await until(() => inputOf(host.started[1]).includes('"r-fable"'), "plain Claude read the switch");
+    const [, claude] = host.started;
+    claude?.say(FABLE_TAKEN);
+    await until(() => seen().includes(FABLE_TAKEN), "Desktop heard the switch was taken");
+    host.send(`${LATER}\n`);
+    await until(() => inputOf(claude).includes(LATER_WORDS), "a later message reached plain Claude");
+    expect(inputOf(claude)).toContain(NEXT_WORDS);
+    expect(resultsFor(seen(), "next-1").join()).not.toContain(STOPPED);
+    expect(answersTo(seen(), "stop-1")).toEqual(["success"]);
     claude?.end({ code: 0, signal: undefined });
     expect(await session.running).toBe(0);
   });

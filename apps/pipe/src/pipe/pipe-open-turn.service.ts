@@ -8,6 +8,7 @@ import {
   endTurn,
   hasQueuedInput,
   isLedgerOpen,
+  isLedgerStarted,
   type Ledger,
   newLedger,
   payOwedOf,
@@ -271,7 +272,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
       notifyWatchIdle(state);
     },
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
-    hasTurnStarted: (): boolean => state.running.isTurnStarted || state.reading.isTurnStarted,
+    hasTurnStarted: (): boolean => isLedgerStarted(state.running) || isLedgerStarted(state.reading),
     hasQueuedMessages: (): boolean => hasQueuedInput(state.running),
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(state, waitOptions?.signal),

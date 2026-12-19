@@ -24,7 +24,6 @@ const NEXT =
   '{"type":"user","uuid":"next-1","session_id":"s-1","parent_tool_use_id":null,"message":{"role":"user","content":"Then this."}}';
 const STOP = '{"type":"control_request","request_id":"stop-1","request":{"subtype":"interrupt"}}';
 const STOPPED = '"stop_reason":"cancelled"';
-const PING = '{"type":"control_request","request_id":"ping-1","request":{"subtype":"get_binary_version"}}';
 const RELEASE = '{"type":"control_request","request_id":"rel-1","request":{"subtype":"release_switch"}}';
 const HOLD_NEXT = '{"type":"control_request","request_id":"hold-next","request":{"subtype":"hold_next"}}';
 
@@ -218,9 +217,11 @@ test("a Stop arriving while the second switch holds `waitingSwap` stops a messag
   const held = scene.waitFor(NEXT);
   controller.enqueue(encoder.encode(`${INITIALIZE}\n${SET_GEMINI}\n${NEXT}\n`));
   await held;
-  const holding = scene.relay.insertControl(HOLD_NEXT);
-  controller.enqueue(encoder.encode(`${STOP}\n`));
-  await holding;
+  // In one chunk, `HOLD_NEXT` finishes `sw-1` and sets `waitingSwap = SET_FABLE`; its `await host.putWaiting()`
+  // yields to `d1.then(putBack)` (putting `NEXT` into `waiting`), and `carryFrom` runs `STOP` before `putWaiting`.
+  const stopSeen = scene.waitFor(STOP);
+  controller.enqueue(encoder.encode(`${HOLD_NEXT}\n${STOP}\n`));
+  await stopSeen;
   controller.close();
   await pumping;
   scene.state.waitingSwap?.done.resolve();
@@ -248,12 +249,25 @@ test("a Stop arriving after a lone switch finishes and releases its held message
   expect(resultsForNext(scene.emitted)).toEqual([expect.stringContaining(STOPPED)]);
 });
 
-test("non-held lines from insertControl are untouched when Stop runs", async () => {
-  const { scene, controller, pumping } = await startScene();
-  controller.enqueue(encoder.encode(`${INITIALIZE}\n${PING}\n${STOP}\n`));
+test("a typed user line inserted via relay.insert without `isHeld` is untouched when Stop runs", async () => {
+  let holder: Scene | undefined;
+  let inserted: Promise<string> | undefined;
+  const { scene, controller, pumping } = await startScene({
+    onHoldNext: (): void => {
+      // Queue `NEXT` without `isHeld` during `HOLD_NEXT`'s yield so `STOP` sees it in `waiting`.
+      queueMicrotask((): void => {
+        inserted = holder?.relay.insert(NEXT).then((result) => String(result));
+      });
+    },
+  });
+  holder = scene;
+  const stopSeen = scene.waitFor(STOP);
+  controller.enqueue(encoder.encode(`${INITIALIZE}\n${HOLD_NEXT}\n${STOP}\n`));
+  await stopSeen;
+  expect(await inserted).toBe("written");
   controller.close();
   await pumping;
-  expect(scene.written.join("")).toContain(PING);
   expect(scene.written.join("")).toContain(STOP);
-  expect(scene.emitted.join("")).toBe("");
+  expect(scene.written.join("")).toContain("next-1");
+  expect(resultsForNext(scene.emitted)).toEqual([]);
 });

@@ -22,6 +22,7 @@ const TURN_LINE_TYPES: ReadonlySet<string> = new Set(["user", "stream_event", "a
 const RESULT_LINE_PREFIX = '{"type":"result"';
 const TYPE_MARKER = '"type"';
 const CONTROL_MARKER = '"control_';
+const SESSION_STATE_MARKER = '"session_state_changed"';
 const PARENT_MARKER = '"parent_tool_use_id"';
 const SIDECHAIN_MARKER = '"isSidechain"';
 
@@ -54,6 +55,7 @@ type SeatLine =
       readonly withdrawn?: string | undefined;
     }
   | { readonly kind: "cancel"; readonly requestId: string }
+  | { readonly kind: "sessionState"; readonly state: "running" | "idle" }
   | { readonly kind: "other" };
 
 const OTHER: SeatLine = { kind: "other" };
@@ -156,6 +158,17 @@ function turnLineOf(line: string, type: string, record?: Readonly<Record<string,
   return { kind: "turn" };
 }
 
+function sessionStateOf(record: Readonly<Record<string, unknown>>): SeatLine {
+  const value = stringOf(record, "state");
+  if (value === "running" || value === "requires_action") {
+    return { kind: "sessionState", state: "running" };
+  }
+  if (value === "idle") {
+    return { kind: "sessionState", state: "idle" };
+  }
+  return OTHER;
+}
+
 /** Reads one line, in either direction; handles any JSON key order while keeping a fast path for common lines. */
 function seatLineOf(line: string): SeatLine {
   if (line.startsWith(RESULT_LINE_PREFIX)) {
@@ -175,6 +188,13 @@ function seatLineOf(line: string): SeatLine {
   const type = stringOf(record, "type");
   if (type !== undefined && (type === "result" || TURN_LINE_TYPES.has(type))) {
     return turnLineOf(line, type, record);
+  }
+  if (
+    type === "system" &&
+    line.includes(SESSION_STATE_MARKER) &&
+    stringOf(record, "subtype") === "session_state_changed"
+  ) {
+    return sessionStateOf(record);
   }
   return controlLineOf(record);
 }

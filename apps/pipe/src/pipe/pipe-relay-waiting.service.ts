@@ -106,14 +106,14 @@ function deferUntil(
  * from an earlier wait and still in `waiting` before they are decided again (#173); none is written.
  */
 function withdrawHeld(queue: WaitingQueue, answers: (line: string) => boolean): void {
-  const kept: Waiting[] = [];
-  for (const held of queue.waiting) {
-    if (!(held.isHeld === true && answers(lineTextOf(held.bytes)))) {
-      kept.push(held);
+  let index = 0;
+  while (index < queue.waiting.length) {
+    const held = queue.waiting[index];
+    if (held !== undefined && held.isHeld === true && answers(lineTextOf(held.bytes))) {
+      queue.waiting.splice(index, 1);
+    } else {
+      index += 1;
     }
-  }
-  if (kept.length !== queue.waiting.length) {
-    queue.waiting.splice(0, queue.waiting.length, ...kept);
   }
   for (const held of [...queue.deferred]) {
     if (answers(lineTextOf(held.bytes))) {
