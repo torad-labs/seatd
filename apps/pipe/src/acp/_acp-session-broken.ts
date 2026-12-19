@@ -110,9 +110,9 @@ const LET_GO: Trace = [
   ...LET_GO_BASE,
   { kind: "user", uuid: "user-3" },
   { kind: "prompt", launch: 0, prompt: 3, message: "user-3" },
+  { kind: "prompt_end", prompt: 3, ending: "refused" },
   { kind: "read", launch: 0, prompt: 2, isCut: false },
-  { kind: "prompt_end", prompt: 3, ending: "done" },
-  result("user-3"),
+  result("user-3", true),
   { kind: "settled", failure: undefined },
 ];
 

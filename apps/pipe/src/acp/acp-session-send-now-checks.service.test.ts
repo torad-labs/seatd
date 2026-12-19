@@ -259,7 +259,7 @@ test("a joined opener does not stand for a stop, unless the lost launch is reope
     result("user-1"),
     SETTLED,
   ];
-  const lostGiveBack: Trace = [
+  const lostGiveBack = (firstEnding: "cancelled" | "refused", isAtDoor?: true): Trace => [
     OPENED,
     USER_1,
     PROMPT_1,
@@ -267,7 +267,7 @@ test("a joined opener does not stand for a stop, unless the lost launch is reope
     { kind: "user", uuid: "user-2" },
     { kind: "prompt", launch: 0, prompt: 2, message: "user-2" },
     { kind: "prompt_end", prompt: 1, ending: "done" },
-    { kind: "prompt_end", prompt: 2, ending: "cancelled" },
+    { kind: "prompt_end", prompt: 2, ending: firstEnding, ...(isAtDoor && { isAtDoor }) },
     result("user-1"),
     { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
     { kind: "exited", launch: 0 },
@@ -280,8 +280,13 @@ test("a joined opener does not stand for a stop, unless the lost launch is reope
     result("user-3"),
     SETTLED,
   ];
-  expect([subjectsOf(live), subjectsOf(lostGiveBack)]).toEqual([
+  expect([
+    subjectsOf(live),
+    subjectsOf(lostGiveBack("cancelled")),
+    subjectsOf(lostGiveBack("refused", true)),
+  ]).toEqual([
     ["the work it was pressed in was not stopped"],
     [],
+    ["the work it was pressed in was not stopped"],
   ]);
 });

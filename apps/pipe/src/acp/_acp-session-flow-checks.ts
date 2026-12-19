@@ -294,6 +294,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     withdrawn: new Set(),
     prompts: new Map(),
     endings: new Map(),
+    atDoor: new Set(),
     reported: new Set(),
     failuresAtSend: new Map(),
     startFailures: 0,

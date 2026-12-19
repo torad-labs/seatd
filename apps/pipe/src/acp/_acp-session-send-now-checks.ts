@@ -216,6 +216,9 @@ function onAgyEvent(walk: SendNowWalk, event: TraceEvent): void {
     walk.open.isStopped = true;
   } else if (event.kind === "prompt_end") {
     walk.endings.set(event.prompt, event.ending);
+    if (event.isAtDoor === true) {
+      walk.atDoor.add(event.prompt);
+    }
     if (event.ending === "refused") {
       onRefused(walk, event.prompt);
     }
@@ -258,6 +261,7 @@ function sendNowViolations(trace: Trace): readonly Violation[] {
     promptLaunch: new Map(),
     promptMessages: new Map(),
     endings: new Map(),
+    atDoor: new Set(),
     gone: new Set(),
     gives: new Map(),
     read: new Set(),

@@ -17,6 +17,8 @@ interface FlowState {
   /** Each message's prompts, in order. */
   readonly prompts: Map<string, number[]>;
   readonly endings: Map<number, PromptEnding>;
+  /** Prompts `agy` turned away at the door, saying it never took them. */
+  readonly atDoor: Set<number>;
   /** Messages Desktop was told by an error result of their own could not run, `agy` not holding them. */
   readonly reported: Set<string>;
   /** How many times `agy` had failed to start when each message was sent. */
@@ -227,16 +229,19 @@ function checkResend(state: FlowState, message: string, earlier: number): void {
 }
 
 /**
- * Whether `prompt` is the latest prompt `launch` took: a prompt it refused at the door is no later prompt, while one
- * it took makes a read of an older prompt's text a read of the copy it kept.
+ * Whether a read of `prompt` is `launch`'s own: a prompt it finished or one it still holds is; one it let go unread is
+ * its own only while no prompt it took came after, a prompt turned away at the door excluded.
  */
 function isLatestOnLaunch(state: FlowState, prompt: number, launch: number): boolean {
   if (state.launchOf.get(prompt) !== launch) {
     return false;
   }
+  const ending = state.endings.get(prompt);
+  if (ending !== "cancelled" && ending !== "ended") {
+    return true;
+  }
   return ![...state.launchOf].some(
-    ([later, laterLaunch]) =>
-      laterLaunch === launch && later > prompt && state.endings.get(later) !== "refused",
+    ([later, laterLaunch]) => laterLaunch === launch && later > prompt && !state.atDoor.has(later),
   );
 }
 
@@ -252,6 +257,9 @@ function isResendable(state: FlowState, message: string): boolean {
  */
 function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
   state.endings.set(event.prompt, event.ending);
+  if (event.isAtDoor === true) {
+    state.atDoor.add(event.prompt);
+  }
   const turn = state.turnOfPrompt.get(event.prompt);
   if (event.ending === "ended" && turn?.hasShownWork === true) {
     state.lostAfterWork.add(event.prompt);

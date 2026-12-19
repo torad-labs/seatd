@@ -37,6 +37,8 @@ interface SendNowWalk {
   readonly promptLaunch: Map<number, number>;
   readonly promptMessages: Map<number, readonly string[]>;
   readonly endings: Map<number, PromptEnding>;
+  /** Prompts `agy` turned away at the door, saying it never took them. */
+  readonly atDoor: Set<number>;
   readonly gone: Set<number>;
   /** Every message's prompts in order, and the messages a read showed. */
   readonly gives: Map<string, number[]>;
@@ -92,8 +94,8 @@ function onTooLate(walk: SendNowWalk, uuid: string): void {
 
 /**
  * Whether `event` is the lost launch's reopening to give `turn`'s unread give-back: its opener was given before in
- * another turn, never read, its prompt in this turn ended `ended` with that launch gone, and this prompt gives it
- * again on another launch joined behind the message Send now moved.
+ * another turn, where that delivery was accepted, never read, its prompt in this turn ended `ended` with that launch
+ * gone, and this prompt gives it again on another launch joined behind the message Send now moved.
  */
 function isLostGiveBackReopening(
   walk: SendNowWalk,
@@ -109,7 +111,9 @@ function isLostGiveBackReopening(
   if (last === undefined) {
     return false;
   }
-  const earlier = (walk.gives.get(opener) ?? []).some((prompt) => prompt < last);
+  const earlier = (walk.gives.get(opener) ?? []).some(
+    (prompt) => prompt < last && !turn.prompts.has(prompt) && !walk.atDoor.has(prompt),
+  );
   const launch = walk.promptLaunch.get(last) ?? -1;
   return earlier && walk.endings.get(last) === "ended" && walk.gone.has(launch) && event.launch !== launch;
 }
