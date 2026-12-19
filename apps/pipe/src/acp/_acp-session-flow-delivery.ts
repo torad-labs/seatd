@@ -155,6 +155,7 @@ function closeGivenBack(state: FlowState): void {
     (given) => state.turnOfPrompt.get(given) !== open && state.endings.get(given) !== "refused",
   );
   const isUnread = open !== undefined && !state.read.has(open.opener) && !state.presented.has(open.opener);
+  if (open !== undefined && isGivenAgain) console.error("CGB", JSON.stringify({ opener: open.opener, last, lastEnding: state.endings.get(last ?? -1), isGivenAgain, isUnread, dropped: last !== undefined && isDropped(state, last), isStoppedHere, prompts, gone: [...state.gone], exited: [...state.exited], lost: [...state.lost], letGo: [...state.letGo], stoppedUpTo: [...state.stoppedUpTo], launch: state.launchOf.get(last ?? -1) }));
   if (
     open !== undefined &&
     last !== undefined &&
