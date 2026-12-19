@@ -56,6 +56,8 @@ interface PipeInputArguments extends PipeTarget {
   readonly controlResult?: PipeControlOutcome | undefined;
   /** True when this call only reports `controlResult` out-of-band without polling for a line or command. */
   readonly isControlReport?: true | undefined;
+  /** The replacement generation the launcher's ask belongs to; absent from older launchers. */
+  readonly replacement?: number | undefined;
 }
 
 /** A line for the program, without its newline, and the id the launcher reports once it wrote it. */
@@ -107,6 +109,17 @@ function parseControlFields(
   });
 }
 
+function parseReplacement(fields: JsonObject): ParseResult<number | undefined> {
+  const value = fields.replacement;
+  if (value === undefined || value === null) {
+    return ok(undefined);
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    return malformed("pipeInput replacement must be a non-negative safe integer");
+  }
+  return ok(value);
+}
+
 function parsePipeInput(args: JsonObject | undefined): ParseResult<PipeInputArguments> {
   const fields = argumentsOf(args);
   const seat = requireStringField(fields, "seat");
@@ -135,6 +148,10 @@ function parsePipeInput(args: JsonObject | undefined): ParseResult<PipeInputArgu
   if (!control.ok) {
     return control;
   }
+  const replacement = parseReplacement(fields);
+  if (!replacement.ok) {
+    return replacement;
+  }
   return ok({
     seat: seat.value,
     token: token.value,
@@ -143,6 +160,7 @@ function parsePipeInput(args: JsonObject | undefined): ParseResult<PipeInputArgu
     ...(typeof unwrittenReason === "string" && { unwrittenReason }),
     ...target.value,
     ...control.value,
+    ...(replacement.value !== undefined && { replacement: replacement.value }),
   });
 }
 
@@ -172,6 +190,9 @@ function pipeInputArgumentsOf(args: PipeInputArguments): JsonObject {
   }
   if (args.isControlReport === true) {
     json = { ...json, isControlReport: true };
+  }
+  if (args.replacement !== undefined) {
+    json = { ...json, replacement: args.replacement };
   }
   return json;
 }

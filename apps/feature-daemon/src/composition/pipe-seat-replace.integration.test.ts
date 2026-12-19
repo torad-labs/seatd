@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
+import { PIPE_REPLACE_GRACE_MS } from "#features/seats/seat-pipe-process.service.ts";
 import {
   CALLER_PID,
   episodeStartOf,
@@ -24,6 +25,35 @@ import { sessionResolveSeatsOf } from "./session-resolve-bridge.ts";
 
 const REPLACED_PID = 7200;
 const TOKEN_HEX_LENGTH = 64;
+
+function reportReplacing(
+  world: ReturnType<typeof createSeatWorld>,
+  token: string,
+  replacement?: number,
+): void {
+  const reported = world.seats.pipes.report(SEAT, {
+    token,
+    event: { kind: "replacing" },
+    replacement,
+  });
+  if (!reported.ok) {
+    throw new Error(reported.error);
+  }
+}
+
+function takeInput(
+  world: ReturnType<typeof createSeatWorld>,
+  token: string,
+  target: { readonly childId: string; readonly cancelScope: string },
+  extra: { readonly written?: string; readonly replacement?: number } = {},
+): ReturnType<ReturnType<typeof createSeatWorld>["seats"]["pipes"]["inputs"]["takeInput"]> {
+  return world.seats.pipes.inputs.takeInput(SEAT, {
+    token,
+    written: extra.written,
+    ...target,
+    replacement: extra.replacement,
+  });
+}
 
 test("a replacement pauses the liveness look, then moves the seat's pid and episode pid to the new program", async () => {
   const world = createSeatWorld({ isCapping: true });
@@ -76,7 +106,7 @@ test("a replacement pauses the liveness look, then moves the seat's pid and epis
   expect(world.seats.isAlive(SEAT)).toBe(false);
 });
 
-test("a replacement unpins lines from the old program and ignores asks that name it meanwhile", async () => {
+test("a replacement retires the old ask and waits for a fresh target before pinning lines", async () => {
   const OldTarget = { childId: "child-old", cancelScope: "scope-old" };
   const NewTarget = { childId: "child-new", cancelScope: "scope-new" };
   const Line = '{"type":"user","message":{"role":"user","content":"after the switch"}}';
@@ -84,31 +114,16 @@ test("a replacement unpins lines from the old program and ignores asks that name
   const seat = await started(world);
   const { inputs } = world.seats.pipes;
   const { token } = seat.plan;
-  const oldAsk = inputs.takeInput(SEAT, { token, written: undefined, ...OldTarget });
+  const oldAsk = takeInput(world, token, OldTarget);
   expect(inputs.target(SEAT)).toEqual(OldTarget);
-  expect(world.seats.pipes.report(SEAT, { token, event: { kind: "replacing" } })).toEqual({
-    ok: true,
-    value: undefined,
-  });
+  expect(inputs.isTargetPending(SEAT)).toBe(false);
+  reportReplacing(world, token, 1);
+  expect(await oldAsk).toEqual({ ok: true, value: { next: undefined } });
   expect(inputs.target(SEAT)).toBeUndefined();
-
-  const offered = inputs.offer(SEAT, Line, {
-    session: inputs.sessionOf(SEAT),
-    target: inputs.target(SEAT),
-  });
-  const taken = await oldAsk;
-  if (!taken.ok || taken.value.next === undefined) {
-    throw new Error("the launcher was handed no line");
-  }
-  const line = taken.value.next;
-  expect(line).toMatchObject({ line: Line });
-  expect(line).not.toHaveProperty("isPinned");
-  // An ask that still names the old child while replacing pins nothing.
-  const acking = inputs.takeInput(SEAT, { token, written: line.id, ...OldTarget });
-  expect(await offered).toEqual({ kind: "written" });
-  expect(inputs.target(SEAT)).toBeUndefined();
-  world.clock.advance(PIPE_HOLD_MS);
-  expect(await acking).toEqual({ ok: true, value: { next: undefined } });
+  expect(inputs.isTargetPending(SEAT)).toBe(true);
+  expect(
+    await inputs.offer(SEAT, Line, { session: inputs.sessionOf(SEAT), target: OldTarget }),
+  ).toMatchObject({ kind: "notTaken", reason: "the seat's program is being replaced" });
 
   world.pids.run(REPLACED_PID);
   world.scopes.takeLeader(seat.scope);
@@ -116,13 +131,106 @@ test("a replacement unpins lines from the old program and ignores asks that name
     world.seats.pipes.report(SEAT, {
       token,
       event: { kind: "replaced", pid: REPLACED_PID },
-    }),
-  ).toEqual({ ok: true, value: undefined });
+      replacement: 1,
+    }).ok,
+  ).toBe(true);
+  expect(inputs.target(SEAT)).toBeUndefined();
+  expect(inputs.isTargetPending(SEAT)).toBe(true);
+  // An older generation's ask arriving after the replacement report pins nothing.
+  expect(await takeInput(world, token, OldTarget, { replacement: 0 })).toEqual({
+    ok: true,
+    value: { next: undefined },
+  });
+  expect(inputs.target(SEAT)).toBeUndefined();
+  const newAsk = takeInput(world, token, NewTarget, { replacement: 1 });
+  expect(inputs.target(SEAT)).toEqual(NewTarget);
+  expect(inputs.isTargetPending(SEAT)).toBe(false);
+  const offered = inputs.offer(SEAT, Line, { session: inputs.sessionOf(SEAT), target: inputs.target(SEAT) });
+  const taken = await newAsk;
+  if (!taken.ok || taken.value.next === undefined) {
+    throw new Error("the launcher was handed no line");
+  }
+  expect(taken.value.next).toMatchObject({ line: Line, isPinned: true });
+  const acking = takeInput(world, token, NewTarget, { written: taken.value.next.id, replacement: 1 });
+  expect(await offered).toEqual({ kind: "written" });
+  world.clock.advance(PIPE_HOLD_MS);
+  expect(await acking).toEqual({ ok: true, value: { next: undefined } });
+  expect(inputs.target(SEAT)).toEqual(NewTarget);
+});
+
+test("a delayed ask from before a legacy replacement cannot restore its old target", async () => {
+  const OldTarget = { childId: "legacy-old", cancelScope: "legacy-old-scope" };
+  const NewTarget = { childId: "legacy-new", cancelScope: "legacy-new-scope" };
+  const world = createSeatWorld({ isCapping: true });
+  const seat = await started(world);
+  const { inputs } = world.seats.pipes;
+  const { token } = seat.plan;
+  const oldAsk = inputs.takeInput(SEAT, { token, written: undefined, ...OldTarget });
+  expect(inputs.target(SEAT)).toEqual(OldTarget);
+  expect(world.seats.pipes.report(SEAT, { token, event: { kind: "replacing" } }).ok).toBe(true);
+  expect(await oldAsk).toEqual({ ok: true, value: { next: undefined } });
+  expect(inputs.isTargetPending(SEAT)).toBe(true);
+  world.pids.run(REPLACED_PID);
+  world.scopes.takeLeader(seat.scope);
+  expect(world.seats.pipes.report(SEAT, { token, event: { kind: "replaced", pid: REPLACED_PID } }).ok).toBe(
+    true,
+  );
+  expect(inputs.isTargetPending(SEAT)).toBe(true);
+  expect(await inputs.takeInput(SEAT, { token, written: undefined, ...OldTarget })).toEqual({
+    ok: true,
+    value: { next: undefined },
+  });
   expect(inputs.target(SEAT)).toBeUndefined();
   const newAsk = inputs.takeInput(SEAT, { token, written: undefined, ...NewTarget });
   expect(inputs.target(SEAT)).toEqual(NewTarget);
+  expect(inputs.isTargetPending(SEAT)).toBe(false);
   world.clock.advance(PIPE_HOLD_MS);
   expect(await newAsk).toEqual({ ok: true, value: { next: undefined } });
+});
+
+test("a replacement grace expiry makes the surviving program pinnable again", async () => {
+  const OldTarget = { childId: "survivor", cancelScope: "survivor-scope" };
+  const world = createSeatWorld({ isCapping: true });
+  const seat = await started(world);
+  const { inputs } = world.seats.pipes;
+  const { token } = seat.plan;
+  const firstAsk = inputs.takeInput(SEAT, { token, written: undefined, ...OldTarget });
+  expect(world.seats.pipes.report(SEAT, { token, event: { kind: "replacing" }, replacement: 1 }).ok).toBe(
+    true,
+  );
+  expect(await firstAsk).toEqual({ ok: true, value: { next: undefined } });
+  expect(inputs.isTargetPending(SEAT)).toBe(true);
+  world.clock.advance(PIPE_REPLACE_GRACE_MS);
+  expect(inputs.isTargetPending(SEAT)).toBe(false);
+  expect(inputs.target(SEAT)).toEqual(OldTarget);
+  const askAgain = inputs.takeInput(SEAT, { token, written: undefined, ...OldTarget, replacement: 1 });
+  world.clock.advance(PIPE_HOLD_MS);
+  expect(await askAgain).toEqual({ ok: true, value: { next: undefined } });
+});
+
+test("registering the same pid again clears an unfinished replacement", async () => {
+  const OldTarget = { childId: "same-pid", cancelScope: "same-pid-scope" };
+  const world = createSeatWorld({ isCapping: true });
+  const seat = await started(world);
+  const { inputs } = world.seats.pipes;
+  const { token } = seat.plan;
+  const firstAsk = inputs.takeInput(SEAT, { token, written: undefined, ...OldTarget });
+  expect(world.seats.pipes.report(SEAT, { token, event: { kind: "replacing" }, replacement: 1 }).ok).toBe(
+    true,
+  );
+  expect(await firstAsk).toEqual({ ok: true, value: { next: undefined } });
+  expect(inputs.isTargetPending(SEAT)).toBe(true);
+  const again = await world.seats.pipes.again({
+    requester: { kind: "host" },
+    seat: SEAT,
+    pid: CALLER_PID,
+    scope: seat.scope,
+    token,
+  });
+  expect(again.ok).toBe(true);
+  expect(inputs.isTargetPending(SEAT)).toBe(false);
+  expect(inputs.target(SEAT)).toEqual(OldTarget);
+  world.clock.advance(PIPE_HOLD_MS);
 });
 
 test("a token that is not the seat's cannot replace its program", async () => {

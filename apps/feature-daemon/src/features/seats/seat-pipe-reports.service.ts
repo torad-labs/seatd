@@ -5,6 +5,7 @@ import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatExit } from "./seat.types.ts";
 import type { ProcessSpawnFailure, SeatProcess } from "./seat-launcher.port.ts";
+import type { PipeReplacements } from "./seat-pipe-input.types.ts";
 import type { PipeEvent, PipePlan, PipeReport } from "./seat-pipe-launch.port.ts";
 import type { PipeLeader } from "./seat-pipe-leader.service.ts";
 import type { RunningPipe } from "./seat-pipe-process.service.ts";
@@ -34,6 +35,8 @@ interface Running {
   readonly started: RunningPipe;
   /** The authenticated socket that last reported this leader live, closed when the launcher exits or disconnects. */
   reportConnection: AbortSignal | undefined;
+  /** The replacement generation the launcher last reported. */
+  replacement: number;
   /** A replacement of the program is under way, until its new pid is reported. */
   isReplacing: boolean;
   finish(exit: SeatExit): void;
@@ -53,7 +56,7 @@ interface ReportDeps {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly onProcessReplaced?: ((seat: SeatName, pid: number) => void) | undefined;
-  readonly forgetInputTarget?: ((seat: SeatName, token: string) => void) | undefined;
+  readonly replacements?: PipeReplacements | undefined;
   startRunning(leader: RunningLeader): SeatProcess;
 }
 
@@ -95,29 +98,52 @@ function reportStart(
 }
 
 /** Handles `replacing` and `replaced` for a running pipe seat (32-pipe-seats.md s2.1). */
+function reportReplacing(
+  running: Running,
+  deps: Pick<ReportDeps, "replacements">,
+  sent: { readonly seat: SeatName; readonly token: string; readonly replacement?: number | undefined },
+): Result<void, string> {
+  const { seat, token, replacement } = sent;
+  if (replacement !== undefined && replacement < running.replacement) {
+    return ok();
+  }
+  running.replacement = replacement ?? running.replacement + 1;
+  running.isReplacing = true;
+  running.started.beginReplace((): void => {
+    running.isReplacing = false;
+    deps.replacements?.cleared(seat, token);
+  });
+  deps.replacements?.began(seat, token, { replacement });
+  return ok();
+}
+
 function reportReplaced(
   state: PipeState,
-  deps: Pick<ReportDeps, "onProcessReplaced" | "forgetInputTarget">,
+  deps: Pick<ReportDeps, "onProcessReplaced" | "replacements">,
   sent: {
     readonly seat: SeatName;
     readonly token: string;
     readonly event: Extract<PipeEvent, { kind: "replacing" | "replaced" }>;
+    readonly replacement?: number | undefined;
     readonly connectionLost?: AbortSignal | undefined;
   },
 ): Result<void, string> {
-  const { seat, token, event } = sent;
+  const { seat, token, event, replacement } = sent;
   const running = state.running.get(seat);
   if (running === undefined || running.token !== token) {
     return err(`no process of pipe seat ${seat} runs under that token`);
   }
   if (event.kind === "replacing") {
-    running.isReplacing = true;
-    running.started.beginReplace();
-    deps.forgetInputTarget?.(seat, token);
+    return reportReplacing(running, deps, { seat, token, replacement });
+  }
+  if (replacement !== undefined && replacement < running.replacement) {
     return ok();
   }
+  if (replacement !== undefined && replacement > running.replacement) {
+    running.replacement = replacement;
+  }
   running.isReplacing = false;
-  deps.forgetInputTarget?.(seat, token);
+  deps.replacements?.ended(seat, token, { replacement });
   deps.onProcessReplaced?.(seat, event.pid);
   running.pid = event.pid;
   if (sent.connectionLost !== undefined) {
@@ -134,7 +160,13 @@ function reportPipeEvent(
 ): Result<void, string> {
   const { seat, token, event, connectionLost } = sent;
   if (event.kind === "replacing" || event.kind === "replaced") {
-    return reportReplaced(state, deps, { seat, token, event, connectionLost });
+    return reportReplaced(state, deps, {
+      seat,
+      token,
+      event,
+      ...(sent.replacement !== undefined && { replacement: sent.replacement }),
+      connectionLost,
+    });
   }
   if (event.kind !== "exited") {
     return reportStart(state, deps, { seat, token, event, connectionLost });

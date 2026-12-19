@@ -55,6 +55,7 @@ function fixedChildController(
     pid: () => firstChild.pid,
     childId: (): string => target.childId,
     cancelScope: (): string | undefined => target.cancelScope,
+    replacement: (): number => 0,
     signal: (signal: string): void => firstChild.signal(signal),
     allowSwaps: (): void => undefined,
   };

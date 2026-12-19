@@ -66,6 +66,8 @@ type PipeEvent =
 interface PipeReport {
   readonly token: string;
   readonly event: PipeEvent;
+  /** The replacement generation the launcher reports, absent from older launchers. */
+  readonly replacement?: number | undefined;
   /** Aborts when the authenticated socket carrying this report closes. */
   readonly connectionLost?: AbortSignal | undefined;
 }

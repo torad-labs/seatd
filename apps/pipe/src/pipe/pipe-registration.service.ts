@@ -183,7 +183,12 @@ async function adoptAgain(
   if (isHeld && !client.hasCapability(PIPE_SEAT_RENAME_CAPABILITY)) {
     // A switch while the connection was down left the daemon with the old pid.
     if (registration.hasReplaced) {
-      await reportFailure(client, plan, { kind: "replaced", pid: registration.pid });
+      await reportFailure(
+        client,
+        plan,
+        { kind: "replaced", pid: registration.pid },
+        registration.replacement,
+      );
     }
     return "adopted";
   }

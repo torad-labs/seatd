@@ -239,7 +239,6 @@ function clearHooksOf(state: SwitchState): ClearHooks {
     },
   };
 }
-
 function createModelSwitchController(input: ControllerInput): ModelSwitchController {
   const { deps, plan, executable, args, firstChild } = input;
   const wrapper = wrapperOf(plan, executable, args);
@@ -288,6 +287,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     pid: () => state.current.pid,
     childId: (): string | undefined => whileNotSwitching(state, state.childId),
     cancelScope: (): string | undefined => whileNotSwitching(state, state.cancelScope),
+    replacement: (): number => state.registration.replacement ?? 0,
     signal: (signal: string): void => {
       state.pendingSignal = signal;
       state.spawningChild?.signal(signal);

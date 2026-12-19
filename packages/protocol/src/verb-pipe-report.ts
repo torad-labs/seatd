@@ -17,6 +17,8 @@ interface PipeReportArguments {
   readonly seat: string;
   readonly token: string;
   readonly event: PipeReportEvent;
+  /** The replacement generation the launcher reports, absent from older launchers. */
+  readonly replacement?: number | undefined;
 }
 
 function isPid(value: JsonValue | undefined): value is number {

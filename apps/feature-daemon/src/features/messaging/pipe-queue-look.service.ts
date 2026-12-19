@@ -39,7 +39,8 @@ function look(state: PipeState): void {
     return;
   }
   const target = state.session.target?.(state.seat);
-  const lost = open.filter((message) => !samePipeTarget(target, message.target));
+  const isPending = state.session.isTargetPending?.(state.seat) === true;
+  const lost = open.filter((message) => !(isPending || samePipeTarget(target, message.target)));
   const read = state.session.read(state.seat, {
     from: state.mark ?? state.session.mark(state.seat),
     uuids: open.map((message) => message.uuid),

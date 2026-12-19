@@ -1,3 +1,4 @@
+import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
   PipeMark,
@@ -182,6 +183,8 @@ function portOf(state: SessionState): PipeSession {
       await held;
       return written;
     },
+    target: (): PipeTarget | undefined => state.target,
+    isTargetPending: (): boolean => state.isTargetPending,
     interrupt: (): Promise<PipeWrite> => Promise.resolve(interrupt(state)),
     running: (): readonly string[] => [...state.tools],
     detach: (_seat: SeatName, toolUse: string): Promise<PipeWrite> => Promise.resolve(detach(state, toolUse)),
@@ -197,6 +200,8 @@ function setupOf(
   PipeSessionMemory,
   | "setLauncher"
   | "setHasLines"
+  | "setTarget"
+  | "setTargetPending"
   | "setShowsDequeue"
   | "setShowsQueuedWords"
   | "setShowsCancelRemoval"
@@ -208,6 +213,12 @@ function setupOf(
     },
     setHasLines: (hasLines: boolean): void => {
       state.hasLines = hasLines;
+    },
+    setTarget: (target: PipeTarget | undefined): void => {
+      state.target = target;
+    },
+    setTargetPending: (isPending: boolean): void => {
+      state.isTargetPending = isPending;
     },
     setShowsDequeue: (isShown: boolean): void => {
       state.isDequeueShown = isShown;
@@ -237,6 +248,8 @@ function createPipeSessionMemory(): PipeSessionMemory {
     isQueuedWordsShown: false,
     isCancelRemovalShown: false,
     cancelAnswerHeld: undefined,
+    target: undefined,
+    isTargetPending: false,
     tools: [],
     queue: [],
     facts: [],

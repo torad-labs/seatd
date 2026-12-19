@@ -130,8 +130,35 @@ function markHanded(state: PipeState, message: PipeMessage, mark: PipeMark): boo
   }
 }
 
+/** Resolves the target a message belongs to, waiting for its replacement generation to name one. */
+function resolveTarget(state: PipeState, message: PipeMessage): "ready" | "waiting" | "gone" {
+  if (message.target !== undefined) {
+    return "ready";
+  }
+  if (message.targetGeneration !== undefined) {
+    const resolved = state.session.targetForGeneration?.(state.seat, message.targetGeneration);
+    if (resolved === undefined || resolved.kind === "waiting") {
+      return "waiting";
+    }
+    if (resolved.kind === "gone") {
+      return "gone";
+    }
+    message.target = resolved.target;
+    message.targetGeneration = undefined;
+    return "ready";
+  }
+  message.target = state.session.target?.(state.seat);
+  return "ready";
+}
+
 async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean> {
-  message.target ??= state.session.target?.(state.seat);
+  const resolved = resolveTarget(state, message);
+  if (resolved === "waiting") {
+    return false;
+  }
+  if (resolved === "gone") {
+    return settleSend(state, message, { kind: "notTaken", reason: "the original pipe program was replaced" });
+  }
   const { target } = message;
   let { mark } = state;
   if (mark === undefined || target !== undefined) {

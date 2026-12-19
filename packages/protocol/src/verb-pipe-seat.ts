@@ -160,7 +160,20 @@ function parsePipeReport(args: JsonObject | undefined): ParseResult<PipeReportAr
   if (!event.ok) {
     return event;
   }
-  return ok({ seat: seat.value, token: token.value, event: event.value });
+  const { replacement } = fields;
+  if (
+    replacement !== undefined &&
+    replacement !== null &&
+    (typeof replacement !== "number" || !Number.isSafeInteger(replacement) || replacement < 0)
+  ) {
+    return malformed("pipeReport replacement must be a non-negative safe integer");
+  }
+  return ok({
+    seat: seat.value,
+    token: token.value,
+    event: event.value,
+    ...(typeof replacement === "number" && { replacement }),
+  });
 }
 
 function adoptionArgumentsOf(adopt: PipeAdoption): JsonObject {
@@ -194,7 +207,10 @@ function pipeSpawnArgumentsOf(args: PipeSpawnArguments): JsonObject {
 
 function pipeReportArgumentsOf(args: PipeReportArguments): JsonObject {
   const { event } = args;
-  const head: JsonObject = { seat: args.seat, token: args.token, event: event.kind };
+  let head: JsonObject = { seat: args.seat, token: args.token, event: event.kind };
+  if (args.replacement !== undefined) {
+    head = { ...head, replacement: args.replacement };
+  }
   if (event.kind === "started" || event.kind === "replaced") {
     return { ...head, pid: event.pid };
   }

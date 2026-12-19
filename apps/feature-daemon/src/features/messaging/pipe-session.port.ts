@@ -7,10 +7,27 @@ import type { SeatName } from "#kernel/seat-name.ts";
  * read for what became of each message. seatd never reads the program's output, which goes to the caller whole, so
  * the program's answer to a line seatd writes is not seatd's to read: only the transcript says.
  */
+/** What a pipe message takes from the current child: its target, replacement generation, and whether one is awaited. */
+export interface PipeTargetSnapshot {
+  readonly target: PipeTarget | undefined;
+  readonly generation: number;
+  readonly isPending: boolean;
+}
+
+/** What a replacement generation's target is now: ready, still awaited, or gone before a child named it. */
+export type PipeTargetLookup =
+  | { readonly kind: "waiting" }
+  | { readonly kind: "gone" }
+  | { readonly kind: "target"; readonly target: PipeTarget | undefined };
+
 export interface PipeSession {
   /** The current launcher has asked for relayed input. */
   isReady?(seat: SeatName): boolean;
   target?(seat: SeatName): PipeTarget | undefined;
+  /** Whether the program is being replaced and awaits a fresh target, so inbox messages are not offered yet. */
+  isTargetPending?(seat: SeatName): boolean;
+  targetSnapshot?(seat: SeatName): PipeTargetSnapshot;
+  targetForGeneration?(seat: SeatName, generation: number): PipeTargetLookup;
   /** Writes one message as a person's own turn under `uuid`; `isNow` sends it ahead of the running turn. */
   send(seat: SeatName, message: PipeMessageLine): Promise<PipeWrite>;
   /** Writes the program's request to take back the queued message of that uuid. */

@@ -8,6 +8,7 @@ import type { SeatCredentials } from "./seat-credentials.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { PidControl } from "./seat-pipe.port.ts";
 import { createPipeInputs, type PipeInputs } from "./seat-pipe-input.service.ts";
+import type { PipeReplacements } from "./seat-pipe-input.types.ts";
 import type {
   PipeAdoption,
   PipeAdoptRefusal,
@@ -67,7 +68,7 @@ interface Pipes extends PipeState {
   readonly deps: PipeLaunchesDeps;
   onEnded?(seat: SeatName, token: string): void;
   isLauncherPresent?(seat: SeatName): boolean;
-  forgetInputTarget?(seat: SeatName, token: string): void;
+  replacements?: PipeReplacements;
 }
 
 /** Holds the leader as the seat's process, and registers it under its seat and token so the reports reach it. */
@@ -101,6 +102,7 @@ function run(
     pid: leader.pid,
     key,
     started,
+    replacement: 0,
     isReplacing: false,
     reportConnection: leader.reportConnection,
     finish: started.finish,
@@ -213,10 +215,7 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
     }
     reportReplaced(
       pipes,
-      {
-        ...pipes.deps,
-        ...(pipes.forgetInputTarget !== undefined && { forgetInputTarget: pipes.forgetInputTarget }),
-      },
+      { ...pipes.deps, ...(pipes.replacements !== undefined && { replacements: pipes.replacements }) },
       {
         seat,
         token,
@@ -224,6 +223,10 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
         connectionLost: adoption.connectionLost,
       },
     );
+  } else if (running.isReplacing) {
+    running.isReplacing = false;
+    running.started.cancelReplace();
+    pipes.replacements?.cleared(seat, token);
   }
   return ok(running.plan);
 }
@@ -233,7 +236,7 @@ function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): R
     pipes,
     {
       ...pipes.deps,
-      ...(pipes.forgetInputTarget !== undefined && { forgetInputTarget: pipes.forgetInputTarget }),
+      ...(pipes.replacements !== undefined && { replacements: pipes.replacements }),
       startRunning: (leader: RunningLeader): SeatProcess => run(pipes, leader),
     },
     sent,
@@ -248,13 +251,17 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
       const running = pipes.running.get(seat);
       const session = deps.sessionOf(seat);
       if (running !== undefined && session !== undefined) {
-        return { token: running.token, session, isReplacing: running.isReplacing };
+        return { token: running.token, session };
       }
     },
   });
   pipes.onEnded = inputs.onSeatEnded;
   pipes.isLauncherPresent = inputs.isLauncherPresent;
-  pipes.forgetInputTarget = inputs.forgetTarget;
+  pipes.replacements = {
+    began: inputs.beganReplacing,
+    ended: inputs.endedReplacing,
+    cleared: inputs.clearedReplacing,
+  };
   return {
     launch: () => launchNew(pipes),
     adopt: (registration: PipeRegistration) => adopt(pipes, registration),

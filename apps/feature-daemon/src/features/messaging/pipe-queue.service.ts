@@ -1,4 +1,5 @@
 import type { InboxRequest } from "@seatd/protocol/inbox";
+import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
 import { cancelOf, nowOf, stopOf } from "./pipe-queue-actions.service.ts";
 import { look } from "./pipe-queue-look.service.ts";
@@ -9,6 +10,7 @@ import {
   type PipeState,
   pipeFactsOf,
 } from "./pipe-queue-state.service.ts";
+import { admissionTargetOf } from "./pipe-queue-targets.policy.ts";
 import { sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
 import type { PipeFacts, StoredTurnMessage } from "./turn-inbox.types.ts";
 import { pending, status } from "./turn-queue-actions.service.ts";
@@ -28,6 +30,7 @@ async function sendAll(state: PipeState): Promise<void> {
     next === undefined ||
     state.isEnded ||
     state.isCurrent?.() === false ||
+    state.session.isTargetPending?.(state.seat) === true ||
     (state.clock.monotonicMs() < state.launcherWaitUntil && state.session.isReady?.(state.seat) === false)
   ) {
     return;
@@ -93,6 +96,8 @@ function lookSoon(state: PipeState): void {
 function newMessage(
   request: Extract<InboxRequest, { kind: "message" }>,
   stored: StoredIdentity,
+  target?: PipeTarget,
+  targetGeneration?: number,
 ): PipeMessage {
   const message: PipeMessage = {
     id: request.id,
@@ -101,7 +106,8 @@ function newMessage(
     stored,
     finalAt: undefined,
     uuid: stored.messageId,
-    target: undefined,
+    target,
+    targetGeneration,
     phase: "waiting",
     status: "waiting",
     isNow: false,
@@ -129,12 +135,13 @@ function admit(
   request: Extract<InboxRequest, { kind: "message" }>,
   follower: InboxFollower,
 ): void {
+  const { target, targetGeneration } = admissionTargetOf(state);
   const message = admitLine(
     state,
     { request, follower },
     {
       ahead: waitingOrder(state).length,
-      create: (stored: StoredIdentity): PipeMessage => newMessage(request, stored),
+      create: (stored: StoredIdentity): PipeMessage => newMessage(request, stored, target, targetGeneration),
     },
   );
   if (message === undefined) {

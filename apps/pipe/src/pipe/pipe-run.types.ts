@@ -36,6 +36,7 @@ export interface ModelSwitchController {
   pid(): number;
   childId(): string | undefined;
   cancelScope(): string | undefined;
+  replacement?(): number;
   signal(signal: string): void;
   allowSwaps(): void;
 }
@@ -161,6 +162,8 @@ export interface Registration {
   hasReplaced: boolean;
   /** Set while a model switch is stopping the outgoing child and starting its replacement, so reconnect waits for the new pid. */
   swapInFlight?: Promise<void> | undefined;
+  /** The replacement generation this launcher has reached; absent before its first replacement. */
+  replacement?: number | undefined;
   /** Set once seatd permanently refused re-registration, so turn polling stops retrying on a dead seat. */
   isRefused?: boolean;
 }

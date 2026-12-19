@@ -23,9 +23,12 @@ function whileNotSwitching<Value>(state: SwitchState, value: Value): Value | und
 }
 
 async function tellDaemon(state: SwitchState, event: PipeReportEvent): Promise<void> {
-  const { client } = state.registration;
+  if (event.kind === "replacing") {
+    state.registration.replacement = (state.registration.replacement ?? 0) + 1;
+  }
+  const { client, plan, replacement } = state.registration;
   if (client !== undefined && client.failure === undefined) {
-    await Promise.race([report(client, state.registration.plan, event), state.deps.sleep(EXIT_REPORT_MS)]);
+    await Promise.race([report(client, plan, event, replacement), state.deps.sleep(EXIT_REPORT_MS)]);
   }
 }
 

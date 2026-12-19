@@ -16,6 +16,7 @@ import type {
   PipeTakeResult,
   SentLineOptions,
 } from "./seat-pipe-input.types.ts";
+import { createInputTargets } from "./seat-pipe-input-targets.service.ts";
 
 // See 32-pipe-seats.md: a line remains offered until the launcher acknowledges it, but only in its original scope.
 const PIPE_TAKE_WINDOW_MS = 3000;
@@ -24,7 +25,6 @@ const PIPE_HOLD_MS = 4000;
 const PIPE_RECONNECT_SLACK_MS = 2000;
 const PIPE_GONE_AFTER_MS: number = PIPE_HOLD_MS + PIPE_RECONNECT_SLACK_MS;
 const ID_RADIX = 36;
-
 interface Pending extends PipeLineOut {
   readonly token: string;
   readonly target: PipeTarget | undefined;
@@ -41,7 +41,6 @@ interface Lanes {
   readonly generation: string;
   lastId: number;
 }
-
 function settlePending(lanes: Lanes, seat: SeatName, outcome: PipeOffer): void {
   const pending = lanes.pending.get(seat);
   if (pending === undefined) {
@@ -51,7 +50,6 @@ function settlePending(lanes: Lanes, seat: SeatName, outcome: PipeOffer): void {
   lanes.deps.clock.clearTimer(pending.timer);
   pending.settle(outcome);
 }
-
 function handOver(lanes: Lanes, seat: SeatName, pending: Pending): PipeLineOut {
   const { clock } = lanes.deps;
   if (!pending.isHanded) {
@@ -63,11 +61,9 @@ function handOver(lanes: Lanes, seat: SeatName, pending: Pending): PipeLineOut {
   }
   return { id: pending.id, line: pending.line, ...(pending.isPinned === true && { isPinned: true }) };
 }
-
 function notTaken(reason: string, failureKind?: "launcher-not-asking"): Promise<PipeOffer> {
   return Promise.resolve({ kind: "notTaken", reason, ...(failureKind !== undefined && { failureKind }) });
 }
-
 function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> {
   const running = lanes.deps.runningOf(seat);
   if (running === undefined) {
@@ -88,6 +84,9 @@ function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions
   });
   if (refusal !== undefined) {
     return notTaken(refusal.reason, refusal.failureKind);
+  }
+  if (lanes.waiters.isTargetPending(seat, running.token)) {
+    return notTaken("the seat's program is being replaced");
   }
   const isPinned = sent.target !== undefined;
   if (isPinned && !samePipeTarget(lanes.waiters.targetOf(seat, running.token), sent.target)) {
@@ -118,7 +117,6 @@ function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions
     }
   });
 }
-
 function offerControl(
   lanes: Lanes,
   seat: SeatName,
@@ -148,7 +146,6 @@ function offerControl(
     },
   });
 }
-
 function discardPending(lanes: Lanes, seat: SeatName, pending: Pending, reason: string): void {
   if (pending.isHanded) {
     settlePending(lanes, seat, { kind: "takenUnconfirmed" });
@@ -164,7 +161,6 @@ function unwrittenOf(reason: string | undefined): PipeOffer {
   }
   return { kind: "notTaken", reason, isHandedBack: true };
 }
-
 function handleAck(lanes: Lanes, seat: SeatName, ask: PipeAsk): boolean {
   const pending = lanes.pending.get(seat);
   if (pending !== undefined && pending.token !== ask.token) {
@@ -182,7 +178,6 @@ function handleAck(lanes: Lanes, seat: SeatName, ask: PipeAsk): boolean {
   }
   return false;
 }
-
 function nextImmediateInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): PipeTakeResult | undefined {
   const control = lanes.controls.takeNext(seat, ask.token);
   if (control !== undefined) {
@@ -198,7 +193,6 @@ function nextImmediateInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): PipeTak
   discardPending(lanes, seat, waitingLine, "the original pipe program was replaced");
   return undefined;
 }
-
 function takeInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> {
   if (lanes.deps.runningOf(seat)?.token !== ask.token) {
     return Promise.resolve(err(`no process of pipe seat ${seat} runs under that token`));
@@ -210,7 +204,10 @@ function takeInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): Promise<Result<P
   if (ask.isControlReport === true) {
     return Promise.resolve(ok(EMPTY_INPUT));
   }
-  lanes.waiters.recordAsk(seat, ask, { canPin: lanes.deps.runningOf(seat)?.isReplacing !== true });
+  if (lanes.waiters.recordAsk(seat, ask) === "stale") {
+    handleAck(lanes, seat, ask);
+    return Promise.resolve(ok(EMPTY_INPUT));
+  }
   if (handleAck(lanes, seat, ask) || ask.connectionLost?.aborted === true) {
     return Promise.resolve(ok(EMPTY_INPUT));
   }
@@ -220,7 +217,6 @@ function takeInput(lanes: Lanes, seat: SeatName, ask: PipeAsk): Promise<Result<P
   }
   return lanes.waiters.wait(seat, { token: ask.token, holdMs: PIPE_HOLD_MS, lost: ask.connectionLost });
 }
-
 function isReady(lanes: Lanes, seat: SeatName): boolean {
   const running = lanes.deps.runningOf(seat);
   if (running === undefined) {
@@ -228,7 +224,6 @@ function isReady(lanes: Lanes, seat: SeatName): boolean {
   }
   return lanes.waiters.isReady(seat, { token: running.token, goneAfterMs: PIPE_GONE_AFTER_MS });
 }
-
 function endSeat(lanes: Lanes, seat: SeatName, token: string): void {
   lanes.controls.clearSeat(seat, token);
   const pending = lanes.pending.get(seat);
@@ -239,7 +234,6 @@ function endSeat(lanes: Lanes, seat: SeatName, token: string): void {
     lanes.waiters.wake(seat, EMPTY_INPUT);
   }
 }
-
 async function takeLineOnly(
   lanes: Lanes,
   seat: SeatName,
@@ -251,7 +245,6 @@ async function takeLineOnly(
   }
   return taken;
 }
-
 function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
   const generation = deps.clock.now().toString(ID_RADIX);
   const lanes: Lanes = {
@@ -267,9 +260,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       offer(lanes, seat, line, sent),
     offerControl: (seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn> =>
       offerControl(lanes, seat, command),
-    target: (seat: SeatName): PipeTarget | undefined =>
-      lanes.waiters.targetOf(seat, lanes.deps.runningOf(seat)?.token),
-    forgetTarget: (seat: SeatName, token: string): void => lanes.waiters.forgetTarget(seat, token),
+    ...createInputTargets(lanes.deps.runningOf, lanes.waiters),
     sessionOf: (seat: SeatName): SentLineOptions["session"] => lanes.deps.runningOf(seat)?.session,
     takeInput: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> =>
       takeInput(lanes, seat, ask),
