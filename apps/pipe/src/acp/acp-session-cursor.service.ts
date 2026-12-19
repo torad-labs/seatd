@@ -17,8 +17,15 @@ function advanceSessionCursor(state: AcpSessionState, live: LiveSession): Promis
     lastSyncedUuid: live.drawer.parentUuid,
   };
   const stage = state.sessionMapStage;
-  if (stage !== undefined && stage.live === live) {
-    stage.latest = entry;
+  if (stage !== undefined) {
+    // Another generation is adopting: a late write from a discarded generation must not touch the durable map.
+    if (stage.live === live) {
+      stage.latest = entry;
+    }
+    return undefined;
+  }
+  // Only the generation holding `live` may advance the durable map; a discarded generation's late write is dropped.
+  if (state.isClosed || state.live !== live) {
     return undefined;
   }
   return state.deps.sessionMap?.write(live.sessionId, entry);
