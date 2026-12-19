@@ -1,5 +1,7 @@
 /* The memory Claude Code session's shapes (`pipe-session.memory.ts`): what a test drives, the lines it is written and what it keeps. */
 
+import type { PipeTarget } from "#kernel/pipe-target.ts";
+
 /** How the launcher takes a line: it writes it, hands it on unconfirmed (and it arrives or not), or takes none. */
 type LauncherMode = "written" | "unconfirmed" | "unconfirmedLost" | "notTaken";
 
@@ -11,7 +13,13 @@ type Fact =
 
 /** One line written to the program's input, as seatd wrote it. */
 type WrittenLine =
-  | { readonly kind: "message"; readonly text: string; readonly uuid: string; readonly isNow: boolean }
+  | {
+      readonly kind: "message";
+      readonly text: string;
+      readonly uuid: string;
+      readonly isNow: boolean;
+      readonly target?: PipeTarget | undefined;
+    }
   | { readonly kind: "cancel"; readonly uuid: string }
   | { readonly kind: "detach"; readonly toolUse: string }
   | { readonly kind: "interrupt" };
@@ -32,6 +40,8 @@ interface SessionState {
   isQueuedWordsShown: boolean;
   isCancelRemovalShown: boolean;
   cancelAnswerHeld: Promise<void> | undefined;
+  target: PipeTarget | undefined;
+  isTargetPending: boolean;
   readonly tools: string[];
   readonly queue: Queued[];
   readonly facts: Fact[];
@@ -80,6 +90,10 @@ interface PipeSessionMemoryControls {
   endTool(toolUse: string): void;
   /** Whether the program's profile names the lines; without it nothing is written. */
   setHasLines(hasLines: boolean): void;
+  /** The child new lines target, as the daemon's pipe target book would report. */
+  setTarget(target: PipeTarget | undefined): void;
+  /** Whether the daemon is between replacements and awaits a fresh target. */
+  setTargetPending(isPending: boolean): void;
   /** The lines written to the program's input, in order. */
   written(): readonly WrittenLine[];
   /** The words of every message that started a turn or was taken into one, in order. */

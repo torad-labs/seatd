@@ -35,7 +35,20 @@ describe("pipeSpawn", () => {
     expect(parsePipeSpawn(pipeSpawnArgumentsOf(LAUNCH))).toEqual({ ok: true, value: LAUNCH });
   });
 
-  test("reads back an adoption of a running process, its scope and its token", () => {
+  test("reads back an adoption of a running process, its scope, its token and its replacement generation", () => {
+    const adoption: PipeSpawnArguments = {
+      ...LAUNCH,
+      adopt: {
+        pid: 4242,
+        scope: "seatd-spawn-seatd-dev-desktop-0001.scope",
+        token: KEPT_TOKEN,
+        replacement: 2,
+      },
+    };
+    expect(parsePipeSpawn(pipeSpawnArgumentsOf(adoption))).toEqual({ ok: true, value: adoption });
+  });
+
+  test("reads back an adoption without a replacement generation, as an older launcher sends", () => {
     const adoption: PipeSpawnArguments = {
       ...LAUNCH,
       adopt: { pid: 4242, scope: "seatd-spawn-seatd-dev-desktop-0001.scope", token: KEPT_TOKEN },
@@ -56,6 +69,14 @@ describe("pipeSpawn", () => {
       { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { pid: 4242, token: SHORT_TOKEN } },
     ],
     ["an adoption with no token", { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { pid: 4242 } }],
+    [
+      "an adoption with a negative replacement generation",
+      { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { pid: 4242, token: KEPT_TOKEN, replacement: -1 } },
+    ],
+    [
+      "an adoption with a fractional replacement generation",
+      { ...pipeSpawnArgumentsOf(LAUNCH), adopt: { pid: 4242, token: KEPT_TOKEN, replacement: 1.5 } },
+    ],
   ])("refuses %s", (_case, args) => {
     expect(parsePipeSpawn(args)).toMatchObject({ ok: false, error: { code: "MALFORMED" } });
   });
@@ -143,8 +164,8 @@ describe("pipeReport", () => {
     { seat: "desk", token: "minted", event: { kind: "failed", reason: "systemd-run is missing" } },
     { seat: "desk", token: "minted", event: { kind: "exited", code: 0, signal: undefined } },
     { seat: "desk", token: "minted", event: { kind: "exited", code: undefined, signal: "SIGTERM" } },
-    { seat: "desk", token: "minted", event: { kind: "replacing" } },
-    { seat: "desk", token: "minted", event: { kind: "replaced", pid: 4343 } },
+    { seat: "desk", token: "minted", event: { kind: "replacing" }, replacement: 2 },
+    { seat: "desk", token: "minted", event: { kind: "replaced", pid: 4343 }, replacement: 2 },
   ];
 
   test.each(reports.map((report) => [report.event.kind, report] as const))(
@@ -158,6 +179,10 @@ describe("pipeReport", () => {
     ["a start with no pid", { seat: "desk", token: "t", event: "started" }],
     ["an exit code out of range", { seat: "desk", token: "t", event: "exited", code: 300 }],
     ["a replacement with no pid", { seat: "desk", token: "t", event: "replaced" }],
+    [
+      "a replacement generation below zero",
+      { seat: "desk", token: "t", event: "replacing", replacement: -1 },
+    ],
     ["an event it does not know", { seat: "desk", token: "t", event: "paused" }],
   ])("refuses %s", (_case, args) => {
     expect(parsePipeReport(args)).toMatchObject({ ok: false, error: { code: "MALFORMED" } });

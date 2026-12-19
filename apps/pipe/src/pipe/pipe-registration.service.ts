@@ -130,7 +130,12 @@ async function sendAdopt(
       provider: registration.executable,
       workDir: deps.cwd,
       extraArgs: registration.args,
-      adopt: { pid: registration.pid, scope: plan.scope, token: plan.token },
+      adopt: {
+        pid: registration.pid,
+        scope: plan.scope,
+        token: plan.token,
+        replacement: registration.replacement ?? 0,
+      },
       hostSession: registration.hostSession,
     }),
     read: readPipeSpawnResult,
@@ -183,7 +188,12 @@ async function adoptAgain(
   if (isHeld && !client.hasCapability(PIPE_SEAT_RENAME_CAPABILITY)) {
     // A switch while the connection was down left the daemon with the old pid.
     if (registration.hasReplaced) {
-      await reportFailure(client, plan, { kind: "replaced", pid: registration.pid });
+      await reportFailure(
+        client,
+        plan,
+        { kind: "replaced", pid: registration.pid },
+        registration.replacement,
+      );
     }
     return "adopted";
   }

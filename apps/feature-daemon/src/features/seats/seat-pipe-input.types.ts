@@ -4,6 +4,29 @@ import type { PipeTarget } from "#kernel/pipe-target.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
+/** What a pipe message takes from the current child: its target, replacement generation, and whether one is awaited. */
+interface PipeTargetSnapshot {
+  readonly target: PipeTarget | undefined;
+  readonly generation: number;
+  readonly isPending: boolean;
+}
+
+/** The replacement generation an ask came from, absent from older launchers. */
+interface ReplacementOptions {
+  readonly replacement?: number | undefined;
+}
+
+/** The replacement generation whose fresh target is looked up. */
+interface TargetLookupOptions {
+  readonly generation: number;
+}
+
+/** What a replacement generation's target is now: ready, still awaited, or gone before a child named it. */
+type PipeTargetLookup =
+  | { readonly kind: "waiting" }
+  | { readonly kind: "gone" }
+  | { readonly kind: "target"; readonly target: PipeTarget | undefined };
+
 /** What became of a line handed to a pipe seat's launcher. */
 type PipeOffer =
   | { readonly kind: "written" }
@@ -80,6 +103,15 @@ interface PipeRunning {
   readonly session: EpisodeId;
 }
 
+/** What the daemon tells the target book of a running pipe seat when its program is replaced. */
+interface PipeReplacements {
+  /** The caller adopted a new process under the seat; its previous target is retired and a fresh one awaited. */
+  adopted(seat: SeatName, token: string, options: ReplacementOptions): void;
+  began(seat: SeatName, token: string, options: ReplacementOptions): void;
+  ended(seat: SeatName, token: string, options: ReplacementOptions): void;
+  cleared(seat: SeatName, token: string): void;
+}
+
 interface PipeInputsDeps {
   readonly clock: Pick<Clock, "now" | "monotonicMs" | "setTimer" | "clearTimer">;
   /** The seat's running pipe process. */
@@ -97,6 +129,8 @@ interface PipeAsk extends PipeTarget {
   readonly capabilities?: readonly PipeControlCapabilityName[] | undefined;
   readonly controlResult?: PipeControlOutcomeIn | undefined;
   readonly isControlReport?: true | undefined;
+  /** The replacement generation the launcher's ask was created in; absent from older launchers. */
+  readonly replacement?: number | undefined;
   readonly connectionLost?: AbortSignal | undefined;
 }
 
@@ -108,10 +142,28 @@ interface PipeInputs {
   /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `answerQuestion`) to `seat`'s launcher. */
   offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
   target(seat: SeatName): PipeTarget | undefined;
+  /** The current target, replacement generation, and whether a fresh target is still awaited. */
+  targetSnapshot(seat: SeatName): PipeTargetSnapshot;
+  /** What a replacement generation's target is now: ready, waiting, or gone before it named one. */
+  targetForGeneration(seat: SeatName, generation: number): PipeTargetLookup;
+  /** Whether the seat's current program awaits a fresh target after a replacement, so no line may be offered. */
+  isTargetPending(seat: SeatName): boolean;
+  /** Note that a process was adopted under the seat and no target may be pinned until a fresh one asks. */
+  adoptedReplacing(seat: SeatName, token: string, options: ReplacementOptions): void;
+  /** Note that the program is being replaced and no target may be pinned until a fresh one asks. */
+  beganReplacing(seat: SeatName, token: string, options: ReplacementOptions): void;
+  /** Note the replacement's new pid report, with the replacement generation it carries. */
+  endedReplacing(seat: SeatName, token: string, options: ReplacementOptions): void;
+  /** Note that an unfinished replacement ended without a new program, restoring the last fresh target. */
+  clearedReplacing(seat: SeatName, token: string): void;
   /** Acknowledge the last line and ask for the next line (kept for line-only callers). */
   take(seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>>;
   /** Acknowledge the last line or control outcome and ask for the next line or control command. */
   takeInput(seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>>;
+  /** Why the seat's launcher is demonstrably not asking for input, if it is not. */
+  launcherRefusal(
+    seat: SeatName,
+  ): { readonly reason: string; readonly failureKind: "launcher-not-asking" } | undefined;
   /** Whether a live launcher for `seat`'s current process is actively asking for relayed input lines. */
   isReady(seat: SeatName): boolean;
   /** True until the first input poll by this process, never after a previously active launcher goes stale. */
@@ -144,6 +196,11 @@ export type {
   PipeInputsDeps,
   PipeLineOut,
   PipeOffer,
+  PipeReplacements,
   PipeTakeResult,
+  PipeTargetLookup,
+  PipeTargetSnapshot,
+  ReplacementOptions,
   SentLineOptions,
+  TargetLookupOptions,
 };

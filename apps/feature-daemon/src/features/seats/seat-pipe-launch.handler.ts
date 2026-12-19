@@ -30,7 +30,13 @@ function adoptionOf(args: PipeSpawnArguments, seat: SeatName): Result<PipeAdopti
     }
     scope = parsed.value;
   }
-  return ok({ seat, pid: adopt.pid, scope, token: adopt.token });
+  return ok({
+    seat,
+    pid: adopt.pid,
+    scope,
+    token: adopt.token,
+    ...(adopt.replacement !== undefined && { replacement: adopt.replacement }),
+  });
 }
 
 /**

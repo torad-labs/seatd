@@ -13,6 +13,8 @@ import type { ProcessRecordsLayout } from "#adapters/transcripts/transcript-loca
 import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import { createPipeQueue } from "#features/messaging/pipe-queue.service.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
+import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
+import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts";
 import type { PipeInputs } from "#features/seats/seat-pipe-input.service.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
@@ -20,13 +22,14 @@ import {
   CALLER_PID,
   episodeStartOf,
   HOLDING,
+  type Planned,
   RESTART,
   type RegisteredAgain,
   registerAgain,
   SEAT,
   started,
 } from "./_pipe-seat-world.ts";
-import { createSeatWorld } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 import { createSeatProcessReader } from "./fleet-bridges.ts";
 import { createPipeSessionBridge } from "./pipe-session-bridge.ts";
 
@@ -64,6 +67,7 @@ const MESSAGE_UUID = "5eed0000-0000-4000-8000-000000000001";
 
 interface Rig {
   readonly again: RegisteredAgain;
+  readonly scope: Planned["scope"];
   readonly token: string;
   readonly reading: ReturnType<typeof createSeatReadingWork>;
   readonly transcripts: ReturnType<typeof createTranscriptAdapter>;
@@ -129,13 +133,18 @@ function writeTranscripts(homeDir: string, launchedAt: number): string {
   return livePath;
 }
 
+type RigPrepare = (world: SeatWorld, seat: Planned) => Promise<void>;
+
 /** A busy Desktop session's pipe seat, launched resuming `RESUMED`, its daemon restarted, registered again. */
-async function rigged(homeDir: string): Promise<Rig> {
+async function rigged(homeDir: string, prepare?: RigPrepare): Promise<Rig> {
   const first = createSeatWorld({ isCapping: true, holding: HOLDING });
   const seat = await started(first);
   const launchedAt = episodeStartOf(first, seat.spawned);
   writeRecord(homeDir, launchedAt);
   const livePath = writeTranscripts(homeDir, launchedAt);
+  if (prepare !== undefined) {
+    await Promise.resolve(prepare(first, seat));
+  }
   const again = await registerAgain(first, seat, RESTART);
   const processOf = createSeatProcessReader({ seats: again.next.seats, episodes: again.next.episodes });
   const declaration = { provider: "claude", workDir: WORK_DIR, harnessSessionId: RESUMED };
@@ -171,6 +180,7 @@ async function rigged(homeDir: string): Promise<Rig> {
   });
   return {
     again,
+    scope: seat.scope,
     token: seat.plan.token,
     reading,
     transcripts,
@@ -180,16 +190,22 @@ async function rigged(homeDir: string): Promise<Rig> {
   };
 }
 
-function withRig(run: (rig: Rig) => Promise<void>): Promise<void> {
+function withRig(run: (rig: Rig) => Promise<void>, prepare?: RigPrepare): Promise<void> {
   return withAsyncHome(async (homeDir: string): Promise<void> => {
-    await run(await rigged(homeDir));
+    await run(await rigged(homeDir, prepare));
   });
 }
 
 /** The seat's pipe inbox as the daemon wires it, the uuid it gives the message fixed, and its once-a-second look. */
+interface PipeInboxOptions {
+  readonly inbox?: TurnInboxRepository | undefined;
+  readonly waiting?: readonly StoredTurnMessage[] | undefined;
+}
+
 function pipeInboxOf(
   rig: Rig,
   newId = (): string => MESSAGE_UUID,
+  options: PipeInboxOptions = {},
 ): {
   readonly queue: ReturnType<typeof createPipeQueue>;
   settle(): Promise<void>;
@@ -206,7 +222,8 @@ function pipeInboxOf(
     }),
     clock: next.clock,
     logger: createMemoryLogger(),
-    inbox: createTurnInboxRepositoryMemory(),
+    inbox: options.inbox ?? createTurnInboxRepositoryMemory(),
+    ...(options.waiting !== undefined && { waiting: options.waiting }),
     run: next.clock.now(),
     sha256: (text: string): string => new Bun.CryptoHasher("sha256").update(text).digest("hex"),
     isReady: (): boolean => true,
@@ -260,7 +277,7 @@ function sessionWrites(rig: Rig, record: Record<string, unknown>): void {
   appendLine(rig.livePath, { ...record, timestamp });
 }
 
-export type { Rig };
+export type { PipeInboxOptions, Rig };
 export {
   CLAUDE,
   launcherAsks,

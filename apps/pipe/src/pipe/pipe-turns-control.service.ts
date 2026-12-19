@@ -19,7 +19,7 @@ import type { ModelSwitchController, PipeRunDeps, Registration } from "./pipe-ru
 interface ControlAsking {
   readonly registration: Registration;
   readonly asker: { readonly isStopped: boolean; readonly completedControls: PipeControlOutcome[] };
-  readonly program: Pick<ModelSwitchController, "childId" | "cancelScope">;
+  readonly program: Pick<ModelSwitchController, "childId" | "cancelScope" | "replacement">;
   readonly pipeControl?: PipeControlRunner | undefined;
 }
 
@@ -38,6 +38,7 @@ async function reportControlOutcome(asking: ControlAsking, outcome: PipeControlO
         written: undefined,
         childId: program.childId(),
         cancelScope: program.cancelScope(),
+        ...(program.replacement !== undefined && { replacement: program.replacement() }),
         controlResult: outcome,
         isControlReport: true,
       }),

@@ -187,6 +187,7 @@ async function runPipeReport(context: PipeContext, args: PipeReportArguments): P
   const reported = seats.pipes.report(seat.value, {
     token: args.token,
     event,
+    ...(args.replacement !== undefined && { replacement: args.replacement }),
     connectionLost: context.connectionLost,
   });
   if (!reported.ok) {
@@ -225,6 +226,7 @@ async function runPipeInput(context: PipeContext, args: PipeInputArguments): Pro
     capabilities: args.capabilities,
     controlResult: args.controlResult,
     isControlReport: args.isControlReport,
+    ...(args.replacement !== undefined && { replacement: args.replacement }),
     connectionLost: context.connectionLost,
   });
   if (!taken.ok) {

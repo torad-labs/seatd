@@ -37,7 +37,8 @@ interface PipeProcessDeps extends LeaderObservationDeps {
 interface RunningPipe {
   readonly process: SeatProcess;
   finish(exit: SeatExit): void;
-  beginReplace(): void;
+  beginReplace(onExpired?: () => void): void;
+  cancelReplace(): void;
   replace(leader: PipeLeader): void;
 }
 
@@ -158,7 +159,12 @@ function watchSlot(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch, next
   slot.stopWatching = watchLeader(deps, next, latch, () => slot.watch === next);
 }
 
-function pauseForReplace(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch): void {
+function pauseForReplace(
+  deps: PipeProcessDeps,
+  slot: PipeSlot,
+  latch: ExitLatch,
+  onExpired: (() => void) | undefined,
+): void {
   const oldLeader = slot.watch.leader;
   slot.stopWatching();
   clearReplaceTimer(deps.clock, slot);
@@ -168,8 +174,19 @@ function pauseForReplace(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch
     slot.replaceTimer = undefined;
     if (!latch.isDone() && slot.watch === paused) {
       watchSlot(deps, slot, latch, watchOf(deps, oldLeader));
+      onExpired?.();
     }
   });
+}
+
+function cancelReplace(deps: PipeProcessDeps, slot: PipeSlot, latch: ExitLatch): void {
+  if (slot.replaceTimer === undefined) {
+    return;
+  }
+  clearReplaceTimer(deps.clock, slot);
+  if (!latch.isDone()) {
+    watchSlot(deps, slot, latch, watchOf(deps, slot.watch.leader));
+  }
 }
 
 /** Starts holding the leader as a seat process. `onDisposed` hears the machine let it go. */
@@ -192,7 +209,8 @@ function startPipeProcess(
   watchSlot(deps, slot, latch, slot.watch);
   return {
     finish: latch.finish,
-    beginReplace: (): void => pauseForReplace(deps, slot, latch),
+    beginReplace: (onExpired?: () => void): void => pauseForReplace(deps, slot, latch, onExpired),
+    cancelReplace: (): void => cancelReplace(deps, slot, latch),
     replace: (nextLeader: PipeLeader): void => {
       stopAll();
       slot.currentPid = nextLeader.pid;

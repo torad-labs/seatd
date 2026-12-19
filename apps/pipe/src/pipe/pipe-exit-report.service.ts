@@ -21,9 +21,15 @@ async function reportFailure(
   client: SeatdClient,
   plan: PipeSpawnResult,
   event: PipeReportEvent,
+  replacement?: number | undefined,
 ): Promise<ClientFailure | undefined> {
   const reported = await client.call("pipeReport", {
-    args: pipeReportArgumentsOf({ seat: plan.seat, token: plan.token, event }),
+    args: pipeReportArgumentsOf({
+      seat: plan.seat,
+      token: plan.token,
+      event,
+      ...(replacement !== undefined && { replacement }),
+    }),
     read: readPipeReportResult,
   });
   if (reported.ok) {
@@ -37,8 +43,9 @@ async function report(
   client: SeatdClient,
   plan: PipeSpawnResult,
   event: PipeReportEvent,
+  replacement?: number | undefined,
 ): Promise<string | undefined> {
-  return (await reportFailure(client, plan, event))?.reason;
+  return (await reportFailure(client, plan, event, replacement))?.reason;
 }
 
 /** Whether a failure happened because seatd disconnected or is mid-quiesce/shutdown rather than answering for real. */

@@ -8,6 +8,7 @@ import type { SeatCredentials } from "./seat-credentials.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { PidControl } from "./seat-pipe.port.ts";
 import { createPipeInputs, type PipeInputs } from "./seat-pipe-input.service.ts";
+import type { PipeReplacements } from "./seat-pipe-input.types.ts";
 import type {
   PipeAdoption,
   PipeAdoptRefusal,
@@ -67,12 +68,17 @@ interface Pipes extends PipeState {
   readonly deps: PipeLaunchesDeps;
   onEnded?(seat: SeatName, token: string): void;
   isLauncherPresent?(seat: SeatName): boolean;
+  replacements?: PipeReplacements;
 }
 
 /** Holds the leader as the seat's process, and registers it under its seat and token so the reports reach it. */
 function run(
   pipes: Pipes,
-  leader: PipeLeader & { readonly plan: PipePlan; readonly reportConnection?: AbortSignal | undefined },
+  leader: PipeLeader & {
+    readonly plan: PipePlan;
+    readonly reportConnection?: AbortSignal | undefined;
+    readonly replacement?: number | undefined;
+  },
 ): SeatProcess {
   const key = {};
   const { token } = leader.plan;
@@ -100,6 +106,8 @@ function run(
     pid: leader.pid,
     key,
     started,
+    replacement: leader.replacement ?? 0,
+    isReplacing: false,
     reportConnection: leader.reportConnection,
     finish: started.finish,
   });
@@ -167,6 +175,9 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       slot.resolve(plan);
       // It was found in its scope just now, so it is gone once it leaves it.
       const leader = { pid: adoption.pid, scope: adoption.scope, plan };
+      if (adoption.replacement !== undefined && adoption.replacement > 0) {
+        pipes.replacements?.adopted(spec.owner.seat, adoption.token, { replacement: adoption.replacement });
+      }
       return Promise.resolve(
         ok(
           run(pipes, {
@@ -174,6 +185,7 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
             seat: spec.owner.seat,
             isSeenInScope: true,
             reportConnection: adoption.connectionLost,
+            replacement: adoption.replacement,
           }),
         ),
       );
@@ -209,12 +221,22 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       pipes.deps.onAdoptRefused({ requester, kind: "adoptNoScope" });
       return err(`process ${pid} does not run in ${adoption.scope ?? "this host"}`);
     }
-    reportReplaced(pipes, pipes.deps, {
-      seat,
-      token,
-      event: { kind: "replaced", pid },
-      connectionLost: adoption.connectionLost,
-    });
+    reportReplaced(
+      pipes,
+      { ...pipes.deps, ...(pipes.replacements !== undefined && { replacements: pipes.replacements }) },
+      {
+        seat,
+        token,
+        event: { kind: "replaced", pid },
+        connectionLost: adoption.connectionLost,
+        ...(adoption.replacement !== undefined && { replacement: adoption.replacement }),
+        isAdoption: true,
+      },
+    );
+  } else if (running.isReplacing) {
+    running.isReplacing = false;
+    running.started.cancelReplace();
+    pipes.replacements?.cleared(seat, token);
   }
   return ok(running.plan);
 }
@@ -224,6 +246,7 @@ function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): R
     pipes,
     {
       ...pipes.deps,
+      ...(pipes.replacements !== undefined && { replacements: pipes.replacements }),
       startRunning: (leader: RunningLeader): SeatProcess => run(pipes, leader),
     },
     sent,
@@ -244,6 +267,12 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
   });
   pipes.onEnded = inputs.onSeatEnded;
   pipes.isLauncherPresent = inputs.isLauncherPresent;
+  pipes.replacements = {
+    adopted: inputs.adoptedReplacing,
+    began: inputs.beganReplacing,
+    ended: inputs.endedReplacing,
+    cleared: inputs.clearedReplacing,
+  };
   return {
     launch: () => launchNew(pipes),
     adopt: (registration: PipeRegistration) => adopt(pipes, registration),

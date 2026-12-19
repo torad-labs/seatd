@@ -14,10 +14,21 @@ import type { PipeChild } from "./pipe-run.types.ts";
  * of it; a stop signal that arrives meanwhile, which ends it; and how the seat ends when a swap leaves it no program.
  */
 
+/** What the running program offers as a pin target, while no swap is under way; none while one is. */
+function whileNotSwitching<Value>(state: SwitchState, value: Value): Value | undefined {
+  if (state.isSwitching) {
+    return undefined;
+  }
+  return value;
+}
+
 async function tellDaemon(state: SwitchState, event: PipeReportEvent): Promise<void> {
-  const { client } = state.registration;
+  if (event.kind === "replacing") {
+    state.registration.replacement = (state.registration.replacement ?? 0) + 1;
+  }
+  const { client, plan, replacement } = state.registration;
   if (client !== undefined && client.failure === undefined) {
-    await Promise.race([report(client, state.registration.plan, event), state.deps.sleep(EXIT_REPORT_MS)]);
+    await Promise.race([report(client, plan, event, replacement), state.deps.sleep(EXIT_REPORT_MS)]);
   }
 }
 
@@ -85,4 +96,4 @@ async function settleFailedSwap(state: SwitchState, line: string, ending: Unstar
   state.finished.resolve(exit);
 }
 
-export { abortIfSignalled, inSwap, isFreshSessionFor, settleFailedSwap, tellDaemon };
+export { abortIfSignalled, inSwap, isFreshSessionFor, settleFailedSwap, tellDaemon, whileNotSwitching };

@@ -38,6 +38,8 @@ interface PipeAdoption {
   readonly pid: number;
   readonly scope: ScopeName | undefined;
   readonly token: string;
+  /** The replacement generation the launcher carries into the adoption; absent from older launchers. */
+  readonly replacement?: number | undefined;
 }
 
 /** A process its caller registers again, with who asked, for the log line that tells a refusal. */
@@ -66,6 +68,8 @@ type PipeEvent =
 interface PipeReport {
   readonly token: string;
   readonly event: PipeEvent;
+  /** The replacement generation the launcher reports, absent from older launchers. */
+  readonly replacement?: number | undefined;
   /** Aborts when the authenticated socket carrying this report closes. */
   readonly connectionLost?: AbortSignal | undefined;
 }

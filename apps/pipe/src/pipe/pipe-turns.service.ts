@@ -103,7 +103,7 @@ interface Asking {
   readonly registration: Registration;
   readonly relay: Relay;
   readonly asker: Asker;
-  readonly program: Pick<ModelSwitchController, "childId" | "cancelScope">;
+  readonly program: Pick<ModelSwitchController, "childId" | "cancelScope" | "replacement">;
   readonly pipeControl?: PipeControlRunner | undefined;
 }
 
@@ -126,6 +126,7 @@ async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwritten
         unwritten: unwrittenId,
         childId: program.childId(),
         cancelScope: program.cancelScope(),
+        ...(program.replacement !== undefined && { replacement: program.replacement() }),
       }),
       read: readPipeInputResult,
     });
@@ -182,6 +183,7 @@ async function pollOneTurn(
   }
   const childId = program.childId();
   const cancelScope = program.cancelScope();
+  const replacement = program.replacement?.();
   const toldOfControl = controlFieldsFor(client, asking, pendingAck);
   const asked = await client.call("pipeInput", {
     args: pipeInputArgumentsOf({
@@ -192,6 +194,7 @@ async function pollOneTurn(
       unwrittenReason: pendingAck.unwrittenReason,
       childId,
       cancelScope,
+      ...(replacement !== undefined && { replacement }),
       ...toldOfControl,
     }),
     read: readPipeInputResult,

@@ -165,8 +165,6 @@ test("a line seatd puts in before the replacement answers the switch is handed b
         () => host.started.length === 1 && daemon.sent("pipeInput").length === 1,
         "asking for lines",
       );
-      const [first] = host.started;
-
       host.holdLooks();
       host.send(`${SET_TRANSLATOR}\n`);
       await until(() => host.started.length === 2, "the translator started, not yet in its scope");
@@ -180,20 +178,21 @@ test("a line seatd puts in before the replacement answers the switch is handed b
         () => daemon.sent("pipeInput").some((args) => args.unwritten === SEATD_LINE_ID),
         "seatd heard the line waits for the switch's answer",
       );
+      const duringSwap = daemon.sent("pipeInput").find((args) => args.unwritten === SEATD_LINE_ID);
+      expect(duringSwap?.childId).toBeDefined();
+      expect(duringSwap?.childId).not.toBe(daemon.sent("pipeInput")[0]?.childId);
       await acceptSwitch(translator, "r1");
       daemon.offer({ ok: true, result: { id: SEATD_LINE_ID, line: SEATD_LINE } });
       await until(
-        () => replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, SEATD_LINE]),
-        "seatd's line reached the translator",
-      );
-      await until(
-        () => daemon.sent("pipeInput").some((args) => args.written === SEATD_LINE_ID),
-        "the ask that says the line was written",
+        () =>
+          replayedLinesMatch(desktopInputOf(translator), INITIALIZE, [SET_TRANSLATOR, SEATD_LINE]) &&
+          daemon.sent("pipeInput").some((args) => args.written === SEATD_LINE_ID),
+        "seatd's line reached the translator and was said written",
       );
       expect(daemon.sent("pipeInput").find((args) => args.unwritten === SEATD_LINE_ID)).toMatchObject({
         unwrittenReason: expect.stringContaining("has not answered the switch"),
       });
-      expect(first?.read?.join("")).not.toContain(SEATD_LINE);
+      expect(host.started[0]?.read?.join("")).not.toContain(SEATD_LINE);
 
       translator?.end({ code: 0, signal: undefined });
       expect(await running).toBe(0);

@@ -130,65 +130,97 @@ function running(deps: PipeSessionBridgeDeps, seat: SeatName): readonly string[]
   return runningToolUses((lines?.lines ?? []).map(recordOf), inbox.records);
 }
 
+function sendLine(deps: PipeSessionBridgeDeps, seat: SeatName, message: PipeMessageLine): Promise<PipeWrite> {
+  const inbox = inboxOf(deps, seat);
+  if (inbox === undefined) {
+    return Promise.resolve({ kind: "noLine" });
+  }
+  const { target } = message;
+  const values = { text: message.text, uuid: message.uuid };
+  const text = pipeInboxLine(messageTemplate(inbox, message), values, target?.cancelScope !== undefined);
+  return write(deps, seat, { text, inbox, target });
+}
+
+function cancelLine(
+  deps: PipeSessionBridgeDeps,
+  seat: SeatName,
+  uuid: string,
+  options: { readonly target: PipeTarget | undefined },
+): Promise<PipeWrite> {
+  const inbox = inboxOf(deps, seat);
+  if (inbox === undefined) {
+    return Promise.resolve({ kind: "noLine" });
+  }
+  const text = pipeInboxLine(inbox.cancel, { uuid, request: `${REQUEST_PREFIX}${deps.newId()}` });
+  return write(deps, seat, { text, inbox, target: options.target });
+}
+
+function interruptLine(deps: PipeSessionBridgeDeps, seat: SeatName): Promise<PipeWrite> {
+  const inbox = inboxOf(deps, seat);
+  if (inbox?.interrupt === undefined) {
+    return Promise.resolve({ kind: "noLine" });
+  }
+  const text = pipeInboxLine(inbox.interrupt, { request: `${REQUEST_PREFIX}${deps.newId()}` });
+  return write(deps, seat, { text, inbox, target: deps.seats.pipes.inputs.target(seat) });
+}
+
+function detachLine(
+  deps: PipeSessionBridgeDeps,
+  seat: SeatName,
+  toolUse: string,
+  options: { readonly target: PipeTarget | undefined },
+): Promise<PipeWrite> {
+  const inbox = inboxOf(deps, seat);
+  if (inbox?.detach === undefined) {
+    return Promise.resolve({ kind: "noLine" });
+  }
+  const text = pipeInboxLine(inbox.detach, { toolUse, request: `${REQUEST_PREFIX}${deps.newId()}` });
+  return write(deps, seat, { text, inbox, target: options.target });
+}
+
+function runningFor(
+  deps: PipeSessionBridgeDeps,
+  seat: SeatName,
+  options: { readonly target: PipeTarget | undefined },
+): readonly string[] {
+  if (!samePipeTarget(deps.seats.pipes.inputs.target(seat), options.target)) {
+    return [];
+  }
+  return running(deps, seat);
+}
+
+function markFor(deps: PipeSessionBridgeDeps, seat: SeatName): PipeMark {
+  const path = deps.transcripts.locate(seat)?.path;
+  if (path === undefined) {
+    return { path, offset: 0 };
+  }
+  return { path, offset: transcriptEnd(path) };
+}
+
 function createPipeSessionBridge(deps: PipeSessionBridgeDeps): PipeSession {
+  const { inputs } = deps.seats.pipes;
   return {
-    isReady: (seat: SeatName): boolean => !deps.seats.pipes.inputs.isStarting(seat),
-    target: (seat: SeatName): PipeTarget | undefined => deps.seats.pipes.inputs.target(seat),
-    send: async (seat: SeatName, message: PipeMessageLine): Promise<PipeWrite> => {
-      const inbox = inboxOf(deps, seat);
-      if (inbox === undefined) {
-        return { kind: "noLine" };
-      }
-      const { target } = message;
-      const values = { text: message.text, uuid: message.uuid };
-      const text = pipeInboxLine(messageTemplate(inbox, message), values, target?.cancelScope !== undefined);
-      return await write(deps, seat, { text, inbox, target });
-    },
-    cancel: async (
+    isReady: (seat: SeatName): boolean => !inputs.isStarting(seat),
+    target: (seat: SeatName): PipeTarget | undefined => inputs.target(seat),
+    isTargetPending: (seat: SeatName): boolean => inputs.isTargetPending(seat),
+    launcherRefusal: (seat: SeatName) => inputs.launcherRefusal(seat),
+    targetSnapshot: (seat: SeatName) => inputs.targetSnapshot(seat),
+    targetForGeneration: (seat: SeatName, generation: number) => inputs.targetForGeneration(seat, generation),
+    send: (seat: SeatName, message: PipeMessageLine): Promise<PipeWrite> => sendLine(deps, seat, message),
+    cancel: (
       seat: SeatName,
       uuid: string,
       options: { readonly target: PipeTarget | undefined },
-    ): Promise<PipeWrite> => {
-      const inbox = inboxOf(deps, seat);
-      if (inbox === undefined) {
-        return { kind: "noLine" };
-      }
-      const text = pipeInboxLine(inbox.cancel, { uuid, request: `${REQUEST_PREFIX}${deps.newId()}` });
-      return await write(deps, seat, { text, inbox, target: options.target });
-    },
-    interrupt: async (seat: SeatName): Promise<PipeWrite> => {
-      const inbox = inboxOf(deps, seat);
-      if (inbox?.interrupt === undefined) {
-        return { kind: "noLine" };
-      }
-      const text = pipeInboxLine(inbox.interrupt, { request: `${REQUEST_PREFIX}${deps.newId()}` });
-      return await write(deps, seat, { text, inbox, target: deps.seats.pipes.inputs.target(seat) });
-    },
-    running: (seat: SeatName, options: { readonly target: PipeTarget | undefined }): readonly string[] => {
-      if (!samePipeTarget(deps.seats.pipes.inputs.target(seat), options.target)) {
-        return [];
-      }
-      return running(deps, seat);
-    },
-    detach: async (
+    ): Promise<PipeWrite> => cancelLine(deps, seat, uuid, options),
+    interrupt: (seat: SeatName): Promise<PipeWrite> => interruptLine(deps, seat),
+    running: (seat: SeatName, options: { readonly target: PipeTarget | undefined }): readonly string[] =>
+      runningFor(deps, seat, options),
+    detach: (
       seat: SeatName,
       toolUse: string,
       options: { readonly target: PipeTarget | undefined },
-    ): Promise<PipeWrite> => {
-      const inbox = inboxOf(deps, seat);
-      if (inbox?.detach === undefined) {
-        return { kind: "noLine" };
-      }
-      const text = pipeInboxLine(inbox.detach, { toolUse, request: `${REQUEST_PREFIX}${deps.newId()}` });
-      return await write(deps, seat, { text, inbox, target: options.target });
-    },
-    mark: (seat: SeatName): PipeMark => {
-      const path = deps.transcripts.locate(seat)?.path;
-      if (path === undefined) {
-        return { path, offset: 0 };
-      }
-      return { path, offset: transcriptEnd(path) };
-    },
+    ): Promise<PipeWrite> => detachLine(deps, seat, toolUse, options),
+    mark: (seat: SeatName): PipeMark => markFor(deps, seat),
     read: (seat: SeatName, watch: PipeWatch): PipeRead => read(deps, seat, watch),
   };
 }

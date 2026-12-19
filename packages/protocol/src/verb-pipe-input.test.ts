@@ -74,6 +74,15 @@ describe("pipeInput argument extensions", () => {
   });
 });
 
+test("round-trips a replacement generation and refuses one that is not a non-negative integer", () => {
+  const args: PipeInputArguments = { seat: "eli", token: "tok", written: undefined, replacement: 0 };
+  expect(parsePipeInput(pipeInputArgumentsOf(args))).toEqual({ ok: true, value: args });
+  const later: PipeInputArguments = { ...args, replacement: 3 };
+  expect(parsePipeInput(pipeInputArgumentsOf(later))).toEqual({ ok: true, value: later });
+  expect(parsePipeInput({ seat: "eli", token: "tok", replacement: -1 }).ok).toBe(false);
+  expect(parsePipeInput({ seat: "eli", token: "tok", replacement: "1" }).ok).toBe(false);
+});
+
 describe("pipeInput control results", () => {
   test("round-trips control commands in pipeInput results alongside empty replies", () => {
     const commands: readonly PipeControlCommand[] = [
