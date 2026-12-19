@@ -59,3 +59,15 @@ test("routes a multi-call seatd binary via leading pipe subcommand unless derefe
     leadingArgs: [],
   });
 });
+
+test("names /proc/<pid>/exe on Linux even when execPath carries the deleted suffix", () => {
+  const deleted = "/opt/seatd/seatd-pipe (deleted)";
+  expect(selfCommandOf({ execPath: deleted, linuxLauncherPid: 4200 })).toEqual({
+    path: "/proc/4200/exe",
+    leadingArgs: [],
+  });
+  expect(selfCommandOf({ execPath: deleted, linuxLauncherPid: 4200, isMulticall: true })).toEqual({
+    path: "/proc/4200/exe",
+    leadingArgs: ["pipe"],
+  });
+});

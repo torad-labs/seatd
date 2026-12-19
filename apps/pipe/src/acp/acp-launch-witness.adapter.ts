@@ -8,7 +8,7 @@ import {
   createLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-folder.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
-import { hostBootId, hostPidDomain } from "../composition/platform.ts";
+import { hostBootId, hostLinuxPid, hostPidDomain } from "../composition/platform.ts";
 import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { type FolderOrigin, generationOf } from "./acp-carried-records.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -139,7 +139,7 @@ function makeLaunchWitness(
   options: LaunchWitnessOptions & { readonly generation: string },
 ): { readonly witness: LaunchWitness } | { readonly failure: string } {
   const { env } = options;
-  const self = ownSelfCommand(undefined);
+  const self = ownSelfCommand(hostLinuxPid());
   const dir = `${place.root}/${place.name}`;
   const hookArgv = [self.path, ...self.leadingArgs, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG];
   if (options.isScheduleDenied) {
