@@ -171,7 +171,7 @@ function deliveryRowOf(row: StoredDelivery, seats: MessagingVerbPorts["seats"]):
     // Why the last confirmation poll left the row actuated (§4.4); null when it recorded none.
     lastCheck: row.lastCheck ?? null,
     route: routeOf(row, seats),
-    failureKind: failureKindOf(row.failureReason),
+    failureKind: row.failureKind ?? failureKindOf(row.failureReason),
   };
 }
 

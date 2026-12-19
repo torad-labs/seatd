@@ -64,15 +64,8 @@ function handOver(lanes: Lanes, seat: SeatName, pending: Pending): PipeLineOut {
   return { id: pending.id, line: pending.line, ...(pending.isPinned === true && { isPinned: true }) };
 }
 
-function notTaken(reason: string): Promise<PipeOffer> {
-  return Promise.resolve({ kind: "notTaken", reason });
-}
-
-function refusalOf(lanes: Lanes, seat: SeatName, token: string): string | undefined {
-  if (lanes.pending.has(seat)) {
-    return "another line for the seat waits for its launcher";
-  }
-  return lanes.waiters.livenessRefusal(seat, { token, goneAfterMs: PIPE_GONE_AFTER_MS });
+function notTaken(reason: string, failureKind?: "launcher-not-asking"): Promise<PipeOffer> {
+  return Promise.resolve({ kind: "notTaken", reason, ...(failureKind !== undefined && { failureKind }) });
 }
 
 function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> {
@@ -86,9 +79,15 @@ function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions
       "the turn was sent to another session of the seat, or while none ran, so it is not this session's",
     );
   }
-  const refusal = refusalOf(lanes, seat, running.token);
+  if (lanes.pending.has(seat)) {
+    return notTaken("another line for the seat waits for its launcher");
+  }
+  const refusal = lanes.waiters.livenessRefusal(seat, {
+    token: running.token,
+    goneAfterMs: PIPE_GONE_AFTER_MS,
+  });
   if (refusal !== undefined) {
-    return notTaken(refusal);
+    return notTaken(refusal.reason, refusal.failureKind);
   }
   const isPinned = sent.target !== undefined;
   if (isPinned && !samePipeTarget(lanes.waiters.targetOf(seat, running.token), sent.target)) {
@@ -99,6 +98,7 @@ function offer(lanes: Lanes, seat: SeatName, line: string, sent: SentLineOptions
       settlePending(lanes, seat, {
         kind: "notTaken",
         reason: `the seat's launcher did not ask for input within ${PIPE_TAKE_WINDOW_MS} ms, so it carries none`,
+        failureKind: "launcher-not-asking",
       });
     });
     lanes.lastId += 1;

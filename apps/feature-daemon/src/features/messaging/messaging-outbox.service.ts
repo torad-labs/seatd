@@ -1,5 +1,5 @@
 import { transitionDelivery } from "./delivery.machine.ts";
-import type { DeliveryState, StoredDelivery } from "./delivery.types.ts";
+import type { DeliveryState, StoredDelivery, StoredFailureKind } from "./delivery.types.ts";
 import type { MessagingState } from "./messaging-state.service.ts";
 import { isTooShortToMatch, keepsTranscript } from "./messaging-transcript.service.ts";
 
@@ -62,15 +62,16 @@ export function actuating(delivery: StoredDelivery): DeliveryState {
 export function refuse(
   state: MessagingState,
   delivery: StoredDelivery,
-  options: { readonly reason: string },
+  options: { readonly reason: string; readonly failureKind?: StoredFailureKind | undefined },
 ): void {
-  const { reason } = options;
+  const { reason, failureKind } = options;
   // A row that fails waits for nothing more, so nothing kept in memory for its waits stays.
   state.inputWaitSince.delete(delivery.messageId);
   state.draftWaitSince.delete(delivery.messageId);
   state.clearSinceHold.delete(delivery.messageId);
   advance(state, delivery, {
     to: transitionDelivery(actuating(delivery), { kind: "actuationRefused", reason }).state,
+    ...(failureKind !== undefined && { changes: { failureKind } }),
   });
 }
 

@@ -42,7 +42,11 @@ async function submitPipeTurn(
   }
   const offered = await deps.inputs.offer(seat, pipeTurnLine(turn, text), { session });
   if (offered.kind === "notTaken") {
-    return err({ kind: "inputNotTaken", reason: `pipe seat: ${offered.reason}` });
+    return err({
+      kind: "inputNotTaken",
+      reason: `pipe seat: ${offered.reason}`,
+      ...(offered.failureKind !== undefined && { failureKind: offered.failureKind }),
+    });
   }
   // Written to the program's input is not read by it, so it is never `submitted`: only the transcript says it was read.
   return ok({ outcome: { kind: offered.kind, attempts: ONE_ATTEMPT }, screenHash: NO_SCREEN_HASH });

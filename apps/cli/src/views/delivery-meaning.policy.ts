@@ -50,6 +50,10 @@ function failedMeaning(row: DeliveryFacts): DeliveryMeaning {
     case "input-hidden":
     case "input-not-shown":
       return only("nothing was typed into the seat, so sending it again is safe");
+    case "launcher-not-asking":
+      return only(
+        "the seat's launcher was not asking for input, so nothing was written and sending again is safe",
+      );
     default:
       // Any other failure may have left text in the seat, and only the daemon's reason says what happened.
       return NO_MEANING;

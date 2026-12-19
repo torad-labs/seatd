@@ -10,18 +10,10 @@ import { type BootedDaemon, unwrap } from "./_harness.ts";
  * sent again, until a real-time deadline; anything else that fails the turn ends the test with the delivery row's own
  * reason.
  *
- * The refusals are told apart by the words of their reasons, which goes against the product's own rule that a caller
- * reads the name of a failure and never its words (delivery.policy.ts, `failureKindOf`). A failure kind for the
- * refusals of a launcher that was not asking would let this match on a name; until the product has one, the words are
- * the only handle.
+ * The refusals are told apart by `failureKind` (`launcher-not-asking`), never by the words of their reasons
+ * (delivery.policy.ts, `failureKindOf`).
  */
 
-/** What the daemon says when a launcher has not asked it for input: never, not for its window, or not in time to take the line. */
-const UNASKED_REFUSALS: readonly string[] = [
-  "has never asked for input",
-  "has not asked for input in",
-  "did not ask for input within",
-];
 const TAKEN_STATES: readonly string[] = ["actuated", "confirmed"];
 const ENDED_STATES: readonly string[] = [...TAKEN_STATES, "unverifiable", "failed"];
 /** How long, in real time, a turn is sent again before the test ends with the last refusal; far under a test's own limit. */
@@ -32,9 +24,9 @@ interface Turn {
   readonly words: string;
 }
 
-/** Whether a failed turn's reason is a launcher that was not asking, a refusal that wrote nothing. */
-function isUnaskedRefusal(reason: string | undefined): boolean {
-  return reason !== undefined && UNASKED_REFUSALS.some((refusal) => reason.includes(refusal));
+/** Whether a failed turn was refused because its launcher was not asking, a refusal that wrote nothing. */
+function isUnaskedRefusal(failureKind: string | null | undefined): boolean {
+  return failureKind === "launcher-not-asking";
 }
 
 /**
@@ -66,7 +58,7 @@ function turnTo(daemon: Pick<BootedDaemon, "root" | "host">, turn: Turn): Promis
       if (TAKEN_STATES.includes(row.state)) {
         return row.state;
       }
-      if (row.state === "failed" && isUnaskedRefusal(row.failureReason)) {
+      if (row.state === "failed" && isUnaskedRefusal(row.failureKind)) {
         lastRefusal = row.failureReason ?? lastRefusal;
         return;
       }

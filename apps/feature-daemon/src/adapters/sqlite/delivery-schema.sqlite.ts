@@ -49,3 +49,9 @@ export const DELIVERY_SESSION_MIGRATION_SQL = `
   ) WHERE (state = 'queued' OR (state = 'actuating' AND held_at IS NOT NULL))
     AND recipient_episode IS NULL;
 `;
+
+/** Failure kind set where a refusal is made (e.g. `launcher-not-asking`), so callers never parse reason text. */
+export const DELIVERY_FAILURE_KIND_MIGRATION_SQL = `
+  ALTER TABLE message_outbox ADD COLUMN failure_kind TEXT CHECK (failure_kind IN
+    ('draft-in-input','draft-in-composer','screen-holds-text','input-hidden','input-not-shown','launcher-not-asking'));
+`;

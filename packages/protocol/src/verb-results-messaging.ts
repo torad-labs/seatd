@@ -178,11 +178,12 @@ export const DELIVERY_ROUTES = ["terminal", "channel", "pipe"] as const;
 export type DeliveryRoute = OrUnknown<(typeof DELIVERY_ROUTES)[number]>;
 
 /**
- * The failures after which the daemon knows it sent the seat no key. What it reads as the seat's input held text when
+ * The failures after which the daemon knows it sent the seat nothing. What it reads as the seat's input held text when
  * the wait for it began and still held text when it ended, and that text was left as it was: the input box its
  * profile names (`draft-in-input`), the composer of a program that draws no box (`draft-in-composer`), or the whole
  * screen of a program with neither (`screen-holds-text`). Or the input was not drawn at the message's turn, or was
- * not drawn on any look the daemon had of it.
+ * not drawn on any look the daemon had of it. Or a pipe seat's launcher was not asking for input when the turn was
+ * offered (`launcher-not-asking`), so nothing of the line was handed over.
  */
 export const DELIVERY_FAILURE_KINDS = [
   "draft-in-input",
@@ -190,6 +191,7 @@ export const DELIVERY_FAILURE_KINDS = [
   "screen-holds-text",
   "input-hidden",
   "input-not-shown",
+  "launcher-not-asking",
 ] as const;
 
 /**

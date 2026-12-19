@@ -22,6 +22,7 @@ const FIELDS = [
   ["state", "state"],
   ["attempts", "attempts"],
   ["failure_reason", "failureReason"],
+  ["failure_kind", "failureKind"],
   ["baseline_bytes", "baselineBytes"],
   ["prior_matches", "priorMatches"],
   ["enqueued_at", "enqueuedAt"],
@@ -48,6 +49,10 @@ const UPDATE_SQL = `UPDATE message_outbox SET ${FIELDS.slice(1)
   .map(([column]) => `${column} = ?`)
   .join(", ")} WHERE message_id = ?`;
 
+function failureOf(delivery: StoredDelivery): readonly [string | null, string | null] {
+  return [delivery.failureReason ?? null, delivery.failureKind ?? null];
+}
+
 function toValues(delivery: StoredDelivery): SQLQueryBindings[] {
   let nameKey = delivery.idempotencyKey ?? null;
   let episodeKey: string | null = null;
@@ -70,7 +75,7 @@ function toValues(delivery: StoredDelivery): SQLQueryBindings[] {
     delivery.nativeSessionId ?? null,
     delivery.state,
     delivery.attempts,
-    delivery.failureReason ?? null,
+    ...failureOf(delivery),
     delivery.baselineBytes ?? null,
     delivery.priorMatches,
     delivery.enqueuedAt,

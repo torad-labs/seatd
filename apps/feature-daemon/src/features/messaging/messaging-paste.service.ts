@@ -35,7 +35,10 @@ function writeSubmitFailure(state: MessagingState, ready: StoredDelivery, failur
   } else if (failure.kind === "seatGone") {
     advance(state, ready, { to: transitionDelivery({ kind: "actuating" }, { kind: "seatGone" }).state });
   } else if (failure.kind === "inputNotTaken") {
-    refuse(state, ready, { reason: failure.reason });
+    refuse(state, ready, {
+      reason: failure.reason,
+      ...(failure.failureKind !== undefined && { failureKind: failure.failureKind }),
+    });
   } else {
     refuse(state, ready, { reason: "paste marker in text" });
   }
