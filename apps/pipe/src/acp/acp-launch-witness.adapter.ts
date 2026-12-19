@@ -7,7 +7,7 @@ import {
   announceLegacyLaunchSync,
   createLaunchWitnessDirSync,
 } from "../adapters/host-files/launch-witness-folder.adapter.ts";
-import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
+import { ownSurvivingSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { hostBootId, hostPidDomain } from "../composition/platform.ts";
 import { ACP_LAUNCH_HOOK_FLAG, ACP_LAUNCH_START_FLAG } from "../pipe/pipe-model-launch.policy.ts";
 import { type FolderOrigin, generationOf } from "./acp-carried-records.policy.ts";
@@ -139,9 +139,12 @@ function makeLaunchWitness(
   options: LaunchWitnessOptions & { readonly generation: string },
 ): { readonly witness: LaunchWitness } | { readonly failure: string } {
   const { env } = options;
-  const self = ownSelfCommand(undefined);
   const dir = `${place.root}/${place.name}`;
-  const hookArgv = [self.path, ...self.leadingArgs, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG];
+  // Hooks and shims can outlive this translator and its `.agents/` folder, and the runtime mount may be `noexec`.
+  // Name the surviving on-disk binary directly (with Linux's `" (deleted)"` stripped) rather than `/proc/<pid>/exe`.
+  const self = ownSurvivingSelfCommand();
+  const commandPrefix = [self.path, ...self.leadingArgs];
+  const hookArgv = [...commandPrefix, ACP_LAUNCH_HOOK_FLAG, dir, BOUND_LAUNCH_FLAG];
   if (options.isScheduleDenied) {
     hookArgv.push(DENY_SCHEDULE_FLAG);
   }
@@ -153,7 +156,7 @@ function makeLaunchWitness(
     if (realShell === null) {
       return [];
     }
-    const helper = [self.path, ...self.leadingArgs, ACP_LAUNCH_START_FLAG];
+    const helper = [...commandPrefix, ACP_LAUNCH_START_FLAG];
     return [{ name: shell, script: launchShimOf({ dir, realShell, scope: scopeOf(dir), helper }) }];
   });
   try {

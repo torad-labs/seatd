@@ -12,7 +12,7 @@ import {
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import { fileMarkJson, fileMarkOf, readRecordLine, recordLineOf } from "./check-record.policy.ts";
 import type { BuildMark, CheckRecord, FileMark } from "./check-record.types.ts";
-import type { ErrorsLog, RunningPipe } from "./check-status.policy.ts";
+import { type ErrorsLog, isPipeCandidate, isPipeCommand, type RunningPipe } from "./check-status.policy.ts";
 
 /*
  * What a check reads of the host it runs on: this build, the agent's file on PATH, the records kept under the seatd
@@ -22,9 +22,6 @@ import type { ErrorsLog, RunningPipe } from "./check-status.policy.ts";
 const COMPILED_MODULE_ROOT = "/$bunfs/";
 const RECORDS_FOLDER = "agent-checks";
 const PROC = "/proc";
-const PIPE_NAME = "seatd-pipe";
-const MULTICALL_NAME = "seatd";
-const MULTICALL_APPLET = "pipe";
 
 /** The commit scripts/build.ts compiled this program from, as its build identity names it; absent from source. */
 function commitOf(): string | undefined {
@@ -110,12 +107,6 @@ function writeAttempt(root: string, input: { readonly harness: string; readonly 
   );
 }
 
-function isPipeCommand(cmdline: string): boolean {
-  const [program, applet] = cmdline.split("\0");
-  const name = program?.slice(program.lastIndexOf("/") + 1);
-  return name === PIPE_NAME || (name === MULTICALL_NAME && applet === MULTICALL_APPLET);
-}
-
 /** The real path of the file this build runs from, compiled; undefined from source. */
 function installedPath(build: BuildMark): string | undefined {
   if (build.file === undefined) {
@@ -133,8 +124,16 @@ function runningPipes(): readonly RunningPipe[] | undefined {
   for (const name of folderNamesSync(PROC) ?? []) {
     const pid = Number(name);
     const cmdline = readTextSync(`${PROC}/${name}/cmdline`);
-    if (Number.isSafeInteger(pid) && pid !== process.pid && cmdline !== undefined && isPipeCommand(cmdline)) {
-      pipes.push({ pid, exe: linkTargetSync(`${PROC}/${name}/exe`) });
+    if (
+      Number.isSafeInteger(pid) &&
+      pid !== process.pid &&
+      cmdline !== undefined &&
+      isPipeCandidate(cmdline)
+    ) {
+      const exe = linkTargetSync(`${PROC}/${name}/exe`);
+      if (isPipeCommand(cmdline, exe)) {
+        pipes.push({ pid, exe });
+      }
     }
   }
   return pipes;

@@ -28,6 +28,8 @@ afterAll(endOwned);
 
 const PLAIN: SceneOptions = { isScheduleDenied: false };
 const DENYING: SceneOptions = { isScheduleDenied: true };
+const FIRST_SHELL_WORD = /^'(?<exe>[^']+)'/u;
+const PROC_EXE_PATH = /^\/proc\/\d+\/exe$/u;
 
 async function stop(witnessDir: string, taskId: string): Promise<CommandStop> {
   const stopped = await stopNamed(stopsUnder({ witnessDir, facts: hostProcesses }), taskId);
@@ -158,4 +160,19 @@ test("the witness's folder goes when the scene closes it", async () => {
   });
   expect(hookFiles).toHaveLength(1);
   expect(await Bun.file(hookFiles[0] ?? "").exists()).toBe(false);
+});
+
+test("the hook invokes an executable outside the witness folder and never /proc/<pid>/exe, so noexec runtime mounts work", async () => {
+  await inScene(PLAIN, async ({ witness }) => {
+    const hooks = await Bun.file(`${witness.dir}/.agents/hooks.json`).json();
+    const command: unknown = hooks["seatd-pipe"]?.PreToolUse?.[0]?.hooks?.[0]?.command;
+    if (typeof command !== "string") {
+      throw new Error("missing hook command in hooks.json");
+    }
+    const firstWord = FIRST_SHELL_WORD.exec(command)?.groups?.exe;
+    expect(firstWord).toBeDefined();
+    expect(firstWord?.startsWith(`${witness.dir}/`)).toBe(false);
+    expect(firstWord).not.toMatch(PROC_EXE_PATH);
+    expect(await Bun.file(`${witness.dir}/.agents/self`).exists()).toBe(false);
+  });
 });
