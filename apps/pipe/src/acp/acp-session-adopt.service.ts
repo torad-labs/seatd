@@ -3,6 +3,7 @@ import { showCarriedRows } from "./acp-carried-launches.service.ts";
 import { unusableReasonOf } from "./acp-control.policy.ts";
 import { sessionBriefTextOf } from "./acp-delivery.service.ts";
 import { sessionCardServerNamesOf } from "./acp-mcp.policy.ts";
+import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
 import type { LiveSession, OpenedAcpResult } from "./acp-open.service.ts";
 import { showOwnedSchedules } from "./acp-owned-schedule-mcp.service.ts";
@@ -74,9 +75,7 @@ async function resyncMcp(
         live.drawer.setMcpServerNames(sessionCardServerNamesOf(state.lastParsedMcp, state.ownMcpServers));
       }
     };
-    const next = state.mcpRefreshChain.then(step, step);
-    state.mcpRefreshChain = next;
-    await next;
+    await enqueueMcpMutation(state, step);
   }
   return !state.isClosed && state.live === live;
 }
@@ -130,7 +129,6 @@ function rollbackFailedAdoption(
     state.currentEffort = snapshot.openedEffort;
   }
   state.effortRefusal = undefined;
-  state.pendingHandoff = undefined;
 }
 
 /** Adopts an opened `agy` into session state, rolling it back cleanly if any adoption step throws. */

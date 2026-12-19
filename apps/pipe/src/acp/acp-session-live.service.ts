@@ -140,7 +140,9 @@ async function openAndAdoptLiveSession(
     state.currentEffort = undefined;
     state.effortRefusal = opened.effortRefusal;
   }
-  state.pendingHandoff = opened.pendingHandoff;
+  if (opened.pendingHandoff !== undefined) {
+    state.pendingHandoff = opened.pendingHandoff;
+  }
   state.unusableReason = opened.unusableReason;
   state.live = opened.live;
   if (opened.live !== undefined) {

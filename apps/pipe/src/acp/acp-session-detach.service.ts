@@ -107,30 +107,36 @@ function interruptAcpTurn(state: AcpSessionState): void {
   state.wakeup?.onInterrupt();
 }
 
+function runDetachStep(log: (line: string) => void, label: string, step: () => void): void {
+  try {
+    step();
+  } catch (error: unknown) {
+    log(`seatd-pipe: detach step (${label}) failed: ${describeError(error)}`);
+  }
+}
+
 /** Clears every live-session cache, closes the drawer and connection, and forgets `live`. */
 function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
-  try {
-    dropCards(state);
-    resetAcpMcp(state);
-    state.wakeup?.detachLive?.();
-    state.steer.heldPrompt = undefined;
-    state.steer.cancellingPrompt = undefined;
-    state.commands = [];
-    state.isRosterSettled = false;
-    state.rosterSettled.resolve();
-    state.rosterSettled = Promise.withResolvers<void>();
-    live.drawer.close();
+  const { log } = state.deps;
+  runDetachStep(log, "drop cards", (): void => dropCards(state));
+  state.live = undefined;
+  state.steer.heldPrompt = undefined;
+  state.steer.cancellingPrompt = undefined;
+  state.commands = [];
+  state.isRosterSettled = false;
+  state.rosterSettled.resolve();
+  state.rosterSettled = Promise.withResolvers<void>();
+  runDetachStep(log, "reset MCP", (): void => resetAcpMcp(state));
+  runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());
+  runDetachStep(log, "drawer close", (): void => live.drawer.close());
+  runDetachStep(log, "flush transcript", (): void => {
     const flushed = live.drawer.flushTranscript().catch((error: unknown): void => {
-      state.deps.log(
-        `seatd-pipe: could not flush transcript while detaching dead agy: ${describeError(error)}`,
-      );
+      log(`seatd-pipe: could not flush transcript while detaching dead agy: ${describeError(error)}`);
     });
     state.pendingTranscriptFlush = state.pendingTranscriptFlush.then(() => flushed);
     trackImmediate(state, flushed);
-  } finally {
-    live.connection.close();
-    state.live = undefined;
-  }
+  });
+  runDetachStep(log, "close live agy", (): void => live.connection.close());
 }
 
 /**
@@ -142,7 +148,7 @@ function abandonOpenedAcpSession(state: AcpSessionState, live: NonNullable<AcpSe
     detachLiveSession(state, live);
     return;
   }
-  live.connection.close();
+  runDetachStep(state.deps.log, "close live agy", (): void => live.connection.close());
 }
 
 /** Lets go of a dead `agy`: refuses its open permission questions and MCP calls, resets live state and forgets it. */

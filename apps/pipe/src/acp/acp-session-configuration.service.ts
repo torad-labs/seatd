@@ -119,7 +119,7 @@ async function makeChange(state: AcpSessionState, requestId: string, change: Cha
   if (state.isClosed) {
     return;
   }
-  if (state.live === undefined && opening !== undefined) {
+  if (opening !== undefined) {
     await opening.catch((error: unknown): void => {
       // The open's own callers answer its failure; this change is then made of whatever the open left.
       state.deps.log(`seatd-pipe: a change waited for an open of agy that failed: ${describeError(error)}`);
