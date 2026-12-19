@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
+import { MODEL_WAIT_MS } from "./_acp-model-config.ts";
+import { resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { answer, frame, result } from "./_acp-model-trace-lines.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
+import { runModel } from "./_acp-session-model-exceptions.ts";
 
 const USER_1: TraceEvent = { kind: "user", uuid: "user-1" };
 const USER_2: TraceEvent = { kind: "user", uuid: "user-2" };
@@ -97,4 +99,27 @@ test("a retained read after a later turn gives C alone again does not clear the 
     SETTLED,
   ];
   expect(brokenBy(delayed)).toEqual(["a message agy let go of unread is given to agy again"]);
+});
+
+function resultBeforeOpsEnd(trace: Trace): boolean {
+  const endAt = trace.findIndex((event) => event.kind === "ops_end");
+  const resultAt = trace.findIndex((event) => event.kind === "frame" && resultOf(event.line)?.uuid === null);
+  return resultAt >= 0 && resultAt < endAt;
+}
+
+test("time passing for the idle wait ends a turn agy began itself over ACP", async () => {
+  const withAdvance = await runModel([
+    { kind: "initialize" },
+    { kind: "update", update: "agent_message_chunk" },
+    { kind: "advance", milliseconds: MODEL_WAIT_MS },
+  ]);
+  expect(withAdvance.violations).toEqual([]);
+  expect(resultBeforeOpsEnd(withAdvance.trace)).toBe(true);
+
+  const withoutAdvance = await runModel([
+    { kind: "initialize" },
+    { kind: "update", update: "agent_message_chunk" },
+  ]);
+  expect(withoutAdvance.violations).toEqual([]);
+  expect(resultBeforeOpsEnd(withoutAdvance.trace)).toBe(false);
 });

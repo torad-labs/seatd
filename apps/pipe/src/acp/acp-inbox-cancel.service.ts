@@ -5,6 +5,7 @@ import { wireObject } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { type PromptRead, withPromptSent, withRead } from "./acp-prompt-reads.policy.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -193,7 +194,7 @@ function observePromptRead(
  */
 async function readSettled(state: AcpSessionState, answer: AcpAnswer): Promise<void> {
   if (answer.kind !== "ended" && !state.isClosed) {
-    await Bun.sleep(state.deps.readSettleMs ?? DEFAULT_READ_SETTLE_MS);
+    await sleepOnTimer(timerOf(state.deps), state.deps.readSettleMs ?? DEFAULT_READ_SETTLE_MS);
   }
   await state.wakeup?.reconcileNow();
 }

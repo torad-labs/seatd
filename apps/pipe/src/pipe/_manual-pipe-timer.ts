@@ -22,12 +22,13 @@ function firstDueBy(due: readonly Due[], until: number): Due | undefined {
   return first;
 }
 
-function manualPipeTimer(): ManualPipeTimer {
-  let now = 0;
+function manualPipeTimer(startAt = 0): ManualPipeTimer {
+  let now = startAt;
   let order = 0;
   let due: Due[] = [];
   return {
     now: (): number => now,
+    monotonicNow: (): number => now,
     after: (milliseconds: number, fire: () => void): (() => void) => {
       order += 1;
       const entry: Due = { at: now + milliseconds, order, fire };

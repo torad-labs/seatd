@@ -2,10 +2,10 @@ import { expect, test } from "bun:test";
 import type { Disposition, SurfaceRow } from "./_acp-agent-surface-rows.ts";
 import { ROW_ID, SETUP_ID, SURFACE } from "./_acp-agent-surface-table.ts";
 import type { AgentReply } from "./_acp-fake.ts";
+import { closeAndSettle } from "./_acp-model-close.ts";
 import { frameKeyOf } from "./_acp-model-trace.ts";
 import {
   agentReplies,
-  closeAndSettle,
   initialize,
   liveAgent,
   type ModelWorld,

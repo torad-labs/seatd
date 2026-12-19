@@ -5,6 +5,8 @@
 
 interface PipeTimer {
   now(): number;
+  /** A monotonic reading in milliseconds for elapsed deadlines, unaffected by wall-clock changes. */
+  monotonicNow(): number;
   /** Calls `fire` once after `milliseconds`; the function it returns cancels that. */
   after(milliseconds: number, fire: () => void): () => void;
 }
@@ -13,6 +15,7 @@ type Bounded<Value> = { readonly kind: "value"; readonly value: Value } | { read
 
 const SYSTEM_TIMER: PipeTimer = {
   now: (): number => Date.now(),
+  monotonicNow: (): number => performance.now(),
   after: (milliseconds: number, fire: () => void): (() => void) => {
     const timer = setTimeout(fire, milliseconds);
     return (): void => clearTimeout(timer);

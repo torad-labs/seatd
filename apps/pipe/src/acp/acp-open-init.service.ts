@@ -78,6 +78,7 @@ function drawerOf(
     watchLaunch: (target: CommandStopTarget): Promise<boolean> | undefined =>
       connection.launches?.watchCommand?.(target),
     stopSettleMs: deps.stopSettleMs,
+    turnTimer: deps.turnTimer,
     parentSessionId: options.parentSessionId,
     subagentWatch: deps.subagentWatch,
     isResumedConversation: options.isResumedConversation,

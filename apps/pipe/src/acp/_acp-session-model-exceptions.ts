@@ -1,6 +1,7 @@
+import { closeAndSettle } from "./_acp-model-close.ts";
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
-import { closeAndSettle, settle } from "./_acp-model-world.ts";
+import { settle } from "./_acp-model-world.ts";
 import { CONFIG_EXCEPTIONS, type Exception } from "./_acp-session-config-exceptions.ts";
 import { GIVEN_BACK_EXCEPTIONS } from "./_acp-session-given-back-exceptions.ts";
 import type { Violation } from "./_acp-session-invariants.ts";

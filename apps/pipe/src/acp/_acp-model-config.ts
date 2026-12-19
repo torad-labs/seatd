@@ -44,6 +44,15 @@ const UNOFFERED_MODEL = `${PREFIX}gem-4-xenon`;
 const LEVELS = ["low", "medium", "high", "max"] as const;
 type Level = (typeof LEVELS)[number];
 const STARTING_EFFORT = "medium";
+/**
+ * How long the model's translator waits when it waits on time, and the two spans a time operation advances: a tick
+ * too short for any wait to be due, and a model wait enough for the model's own waits. Longer waits, such as the
+ * translator's own card and forwarded MCP call timeouts (`OWN_CARD_WAIT_MS`), are not reached by `advance`.
+ */
+const MODEL_WAIT_MS = 1000;
+const MODEL_TICK_MS = 1;
+/** The manual clock starts past the thinking heartbeat, as wall-clock time does, so a thought beats when it arrives. */
+const MODEL_START_MS = 1000;
 
 /**
  * How the run's `agy` handles a prompt steered into one it is already running:
@@ -168,6 +177,9 @@ export {
   isOfferedDesktopModel,
   LEVELS,
   MODEL_ROSTER,
+  MODEL_START_MS,
+  MODEL_TICK_MS,
+  MODEL_WAIT_MS,
   OFFERED_MODELS,
   startingHeld,
   UNOFFERED_MODEL,

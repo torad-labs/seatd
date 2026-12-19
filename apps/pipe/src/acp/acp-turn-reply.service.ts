@@ -3,6 +3,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
+import { timerOf } from "./acp-timer.service.ts";
 import { discardUserTurnAttempt } from "./acp-turn-discard.service.ts";
 import {
   endTurnAtReply,
@@ -20,7 +21,6 @@ import {
   clearReplySettleTimer,
   closeSelfTurn,
   continuedTurnText,
-  turnTimerOf,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 
@@ -80,7 +80,7 @@ function settlePendingReply(state: WakeupState): void {
 function scheduleReplySettle(state: WakeupState, _live: LiveSession): void {
   state.replySettleTimer?.();
   const delayMs = state.session.deps.replySettleMs ?? DEFAULT_REPLY_SETTLE_MS;
-  state.replySettleTimer = turnTimerOf(state.session).after(delayMs, (): void => {
+  state.replySettleTimer = timerOf(state.session.deps).after(delayMs, (): void => {
     state.replySettleTimer = undefined;
     settlePendingReply(state);
   });

@@ -1,6 +1,8 @@
+import { type PipeTimer, SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { resolveTrackedTaskId } from "./acp-subagent-bindings.service.ts";
 import { whenTaskEnds } from "./acp-subagent-stop.service.ts";
+import { waitOnTimer } from "./acp-timer.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { completeTrackedTask, type ExternalTaskCompletion } from "./acp-turn-tasks.service.ts";
 
@@ -53,6 +55,8 @@ interface SubagentCancelEdges {
   noteUnconfirmed(): void;
   /** How long (ms) the cancel's delivery and `agy`'s confirmation may take together. */
   readonly withinMs: number;
+  /** The clock the deadline runs on (`AcpSessionDeps.turnTimer`). */
+  readonly turnTimer?: PipeTimer | undefined;
   log(line: string): void;
 }
 
@@ -74,12 +78,12 @@ type Delivery =
 const EXPIRED = Symbol("expired");
 
 /** One timer for the whole stop: what is left of it after the cancel's delivery is what its confirmation gets. */
-function deadlineOf(ms: number): { readonly expired: Promise<typeof EXPIRED>; clear(): void } {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<typeof EXPIRED>((resolve: (value: typeof EXPIRED) => void): void => {
-    timer = setTimeout(resolve, ms, EXPIRED);
-  });
-  return { expired, clear: (): void => clearTimeout(timer) };
+function deadlineOf(
+  timer: PipeTimer,
+  ms: number,
+): { readonly expired: Promise<typeof EXPIRED>; clear(): void } {
+  const wait = waitOnTimer(timer, ms);
+  return { expired: wait.done.then((): typeof EXPIRED => EXPIRED), clear: wait.cancel };
 }
 
 /** The write as something that only ever settles, so a failure after the stop was answered is never unhandled. */
@@ -131,7 +135,7 @@ async function cancelSubagentWithin(edges: SubagentCancelEdges): Promise<Subagen
   if (ended === undefined) {
     return { outcome: "gone" };
   }
-  const deadline = deadlineOf(edges.withinMs);
+  const deadline = deadlineOf(edges.turnTimer ?? SYSTEM_TIMER, edges.withinMs);
   try {
     const sending = deliveryOf(edges);
     const first = await Promise.race([sending, ended, deadline.expired]);
@@ -246,6 +250,7 @@ async function cancelSubagent(
       },
       noteUnconfirmed: (): void => stop.noteUnconfirmed(),
       withinMs: stop.withinMs,
+      turnTimer: state.deps.turnTimer,
       log: (line: string): void => state.deps.log?.(line),
     });
   } finally {

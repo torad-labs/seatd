@@ -1,5 +1,6 @@
 import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import { resultsOf, type TranscriptLines, transcriptLines } from "./_acp-background-turn-scene.ts";
+import { MODEL_START_MS } from "./_acp-model-config.ts";
 import {
   createSteerableAgy,
   promptCalls,
@@ -37,7 +38,7 @@ interface Turn {
 async function openTurn(replySettleMs: number = SHORT_SETTLE_MS): Promise<Turn> {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
   const agy = createSteerableAgy(firstPrompt, () => ({ kind: "result", result: { stopReason: "end_turn" } }));
-  const turnTimer = manualPipeTimer();
+  const turnTimer = manualPipeTimer(MODEL_START_MS);
   const world = await startTurn(agy, { firstPrompt, canSteerTurns: true, replySettleMs, turnTimer });
   return { world, lines: transcriptLines() };
 }

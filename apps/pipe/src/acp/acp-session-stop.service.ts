@@ -13,6 +13,7 @@ import {
   stopReplyOf,
 } from "./acp-session-stop.policy.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
+import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 import type { StopTarget } from "./acp-turn-stop.service.ts";
 
 /*
@@ -159,7 +160,7 @@ async function endOnceSeen(
     return;
   }
   if (late.how === "stopped") {
-    await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
+    await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
   }
   applyCommandStop(state, stop, late.how);
 }

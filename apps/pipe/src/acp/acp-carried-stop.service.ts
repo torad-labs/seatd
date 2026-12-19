@@ -8,6 +8,7 @@ import {
   stopDiagnosticOf,
   stopReplyOf,
 } from "./acp-session-stop.policy.ts";
+import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 
 /*
  * Desktop's `stop_task` of a row whose command outlived the `agy` connection it was started on
@@ -81,7 +82,7 @@ async function endOnceSeen(
     }),
   );
   if (hasEnded) {
-    await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
+    await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
     endRow(state, port, { row, how: pending.how });
   }
 }

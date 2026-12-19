@@ -1,3 +1,4 @@
+import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { JsonRecord, SubagentWatcher, SubagentWatchPort, TranscriptStore } from "./acp.types.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
@@ -40,6 +41,8 @@ interface TurnDrawerDeps {
   watchLaunch?(target: CommandStopTarget): Promise<boolean> | undefined;
   /** How long (ms) a command seen gone is left for `agy` to report its own outcome before its row ends. */
   readonly stopSettleMs?: number | undefined;
+  /** The clock the drawer's waits run on (`AcpSessionDeps.turnTimer`). */
+  readonly turnTimer?: PipeTimer | undefined;
   writeLine(line: JsonRecord): void;
   readonly log?: ((line: string) => void) | undefined;
 }

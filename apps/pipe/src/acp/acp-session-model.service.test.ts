@@ -34,22 +34,18 @@ import {
  * property's name, which the runner prints whether the test passes, fails or times out: a unit test may not write
  * output of its own (noConsole, and no `process` or Bun stdio in a unit test).
  *
- * Not generated here, because what follows them needs time to pass and this model steps no clock:
- * - an unsolicited reply ended by quiet (`armAcpIdleTimer`, `unsolicitedIdleMs`);
- * - a reply step settled by quiet (`scheduleReplySettle`, `replySettleMs`);
- * - a discarded attempt `agy` never retries (acp-turn-discard.service.ts, `retryWaitMs`);
- * - a typed skill held for `agy`'s roster (`waitForRosterSettle`, `rosterSettleMs`);
- * - a cancelled background prompt `agy` never answers (`waitForCancellingPrompt`, `cancelTimeoutMs`);
- * - an MCP call or approval card Desktop never answers (`mcpCallTimeoutMs`);
- * - an immediate reply that never lands holding shutdown (`finishImmediateControls`, a fixed second);
- * - a peer inbox message's read (acp-inbox-cancel.service.ts, `readSettleMs`; the model has no peer inbox).
- * The tunable durations are set far past a run, so none fires inside one; the fixed grace is reached only at the end,
- * when a reply has not landed. `agy`'s transcript holds only its reads of the prompts it took (`_acp-model-reads.ts`):
- * not the attempts `agy` throws away, nor a turn ended at `agy`'s reply while background work holds its prompt
- * (`endTurnAtReply`), the one turn whose result may come while `agy` still holds a prompt of it. That turn has a
- * generated model of its own, with a transcript, in `acp-turn-background-model.service.test.ts`; and the end of any
- * turn at a reply that only ACP follows, with a transcript and a manual clock, in
- * `acp-session-model-quiet.service.test.ts`.
+ * Time passes on the translator's timer port: the run's clock is a manual one (`turnTimer`), and the `advance`
+ * operation moves it by a tick or by the model's wait, so an unsolicited reply can end by quiet (`armAcpIdleTimer`,
+ * `unsolicitedIdleMs`) and any wait that comes due fires in its place. The other waits the translator sets on that
+ * port are exercised where their surfaces are generated: a reply step's settle wait, a turn's quiet end and a
+ * card's timeout in the quiet model (`acp-session-model-quiet.service.test.ts`), which has a transcript and a manual
+ * clock, and the background turn's end at its reply in `acp-turn-background-model.service.test.ts`. Waits whose
+ * surface this model does not generate — a typed skill's roster settle, a held prompt's cancel timeout, a forwarded
+ * MCP call's timeout, a peer inbox read, a command or subagent stop's settle, the hook shutdown budget, and the open
+ * gate — still run on the same port, so their tests can move it and production keeps the system clock. The hook
+ * adapter's per-command timeout and drain grace are process-edge timers, not this port. `agy`'s transcript here holds
+ * only its reads of the prompts it took (`_acp-model-reads.ts`), not the attempts `agy` throws away nor a reply it
+ * records.
  */
 
 const MAX_OPS = 40;

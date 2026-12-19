@@ -2,6 +2,7 @@ import type { AcpAnswer, AcpConnection, AcpMcpServer, AcpSessionDeps } from "./a
 import { type McpEvidence, readMcpStatus } from "./acp-mcp-readback.service.ts";
 import type { AppliedMcpServer, McpWatch } from "./acp-mcp-status.types.ts";
 import { resumeWithBrief } from "./acp-open-handshake.service.ts";
+import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 
 /*
  * Has `agy` connect the MCP servers of its MCP folder before the session is handed to Desktop. `agy` connects
@@ -88,12 +89,6 @@ async function sightsOf(deps: AcpSessionDeps, options: McpGateOptions): Promise<
   return options.serverNames.map((name) => sightOf(name, desktopRows.get(name), { ...options, hasCatalog }));
 }
 
-function pause(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
-}
-
 /**
  * What the session sees of the registered servers once none is still awaited, `agy` has ended, or the wait is over.
  * A server nothing shows is given until `agy` ends the notice's turn itself: by then its prompt has started, which is
@@ -104,13 +99,14 @@ async function settledSightsOf(
   options: McpGateOptions,
   wait: { answered(): AcpAnswer | undefined; readonly until: number },
 ): Promise<readonly Sight[]> {
+  const timer = timerOf(deps);
   const sights = await sightsOf(deps, options);
   const answer = wait.answered();
   const isAwaited = sights.includes("pending") || (sights.includes("unseen") && answer === undefined);
-  if (!isAwaited || answer?.kind === "ended" || performance.now() >= wait.until) {
+  if (!isAwaited || answer?.kind === "ended" || timer.monotonicNow() >= wait.until) {
     return sights;
   }
-  await pause(POLL_MS);
+  await sleepOnTimer(timer, POLL_MS);
   return await settledSightsOf(deps, options, wait);
 }
 
@@ -124,9 +120,10 @@ async function connectMcpFolderServers(deps: AcpSessionDeps, options: McpGateOpt
       answer = answered;
       return answered;
     });
+  const timer = timerOf(deps);
   const sights = await settledSightsOf(deps, options, {
     answered: () => answer,
-    until: performance.now() + (deps.mcpGateMs ?? DEFAULT_GATE_MS),
+    until: timer.monotonicNow() + (deps.mcpGateMs ?? DEFAULT_GATE_MS),
   });
   const isConnected = !sights.includes("pending");
   if (answer === undefined) {

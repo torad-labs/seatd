@@ -1,5 +1,6 @@
+import { closeAndSettle } from "./_acp-model-close.ts";
 import type { Trace } from "./_acp-model-trace.ts";
-import { closeAndSettle, isHolding, liveLaunch, settle } from "./_acp-model-world.ts";
+import { isHolding, liveLaunch, settle } from "./_acp-model-world.ts";
 import { applyOp, openCards } from "./_acp-session-model.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import { hangUpStartSessions } from "./_acp-session-quiet-bridge.ts";
