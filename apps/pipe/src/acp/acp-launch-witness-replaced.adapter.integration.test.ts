@@ -7,9 +7,10 @@ import { parseJsonRecordLine, recordField, stringField } from "./acp-json.policy
 /*
  * End-to-end Linux regression test for a running `seatd-pipe` launcher whose installed binary is replaced by
  * rename-over before a model switch starts the ACP translator. Even though `/proc/<pid>/exe` reads `<path> (deleted)`
- * inside both launcher and translator, the translator's launch hook (`hooks.json`) and arrival helper
- * (`--acp-launch-start`) must name `/proc/<translatorPid>/exe` so both run the live original build instead of failing
- * on the deleted path or falling into the replacement binary.
+ * inside both launcher and translator, the launcher spawns the translator via `/proc/<launcherPid>/exe`, and the
+ * translator writes `hooks.json` and shell shims naming the surviving on-disk install path (stripped of `" (deleted)"`,
+ * outside the witness folder and with no `/proc/<pid>/exe` dependency) so both live and post-death invocations record
+ * `v1` arrivals cleanly.
  */
 
 const TEST_TIMEOUT_MS = 60_000;
@@ -21,9 +22,6 @@ const HOST_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
 const GEMINI_MODEL = "claude-antigravity--gem-4-neon";
 const SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
 const REQUEST_ID = "request_id";
-const HOOK_COMMAND_PATTERN = /^'[^']+\/\.agents\/self' '--acp-launch-hook' /u;
-const SELF_RUNNER_LIVE_PATTERN = /'\/proc\/\d+\/exe' 'pipe' "\$@"/u;
-const SELF_RUNNER_STAT_PATTERN = /'\/proc\/\d+\/stat'/u;
 const ARRIVAL_TICKS_PATTERN = /^v1 \d+ ticks \d+\n$/u;
 
 const FAKE_AGY_SCRIPT = `
@@ -59,8 +57,8 @@ if (typeof command !== "string") {
   await Bun.write(outDir + "/agy-done", "error");
   process.exit(1);
 }
+await Bun.write(outDir + "/witness-dir.txt", witnessDir);
 await Bun.write(outDir + "/hook-command.txt", command);
-await Bun.write(outDir + "/self-runner.txt", await Bun.file(witnessDir + "/.agents/self").text());
 const call = {
   conversationId: "conv-replaced",
   stepIdx: 1,
@@ -106,9 +104,8 @@ interface InstallForm {
 interface ScenePaths {
   readonly root: string;
   readonly installedTarget: string;
-  readonly stubPath: string;
+  readonly replacementStaging: string;
   readonly claudeStarted: string;
-  readonly replacementRan: string;
 }
 
 const INSTALL_FORMS: readonly InstallForm[] = [
@@ -164,17 +161,20 @@ async function prepareScene(root: string, builtSeatd: string, form: InstallForm)
     );
   }
   const claudeStarted = `${root}/out/claude-started`;
-  const replacementRan = `${root}/out/replacement-ran`;
   const agyScript = `${root}/out/fake-agy.ts`;
   await Bun.write(`${root}/bin/claude`, `#!/bin/sh\necho started > '${claudeStarted}'\ncat >/dev/null\n`);
   chmodExecutable(`${root}/bin/claude`);
   await Bun.write(agyScript, FAKE_AGY_SCRIPT);
   await Bun.write(`${root}/bin/agy`, `#!/bin/sh\nexec '${process.execPath}' '${agyScript}' "$@"\n`);
   chmodExecutable(`${root}/bin/agy`);
-  const stubPath = `${root}/install/.${form.replacedName}.new`;
-  await Bun.write(stubPath, `#!/bin/sh\necho ran >> '${replacementRan}'\nexit 99\n`);
-  chmodExecutable(stubPath);
-  return { root, installedTarget, stubPath, claudeStarted, replacementRan };
+  // Stage a fresh copy (new inode) of the compiled binary to simulate a real atomic rename-over upgrade.
+  const replacementStaging = `${root}/install/.${form.replacedName}.new`;
+  requireOk(
+    Bun.spawnSync(["cp", builtSeatd, replacementStaging]).exitCode,
+    `could not stage replacement ${replacementStaging}`,
+  );
+  chmodExecutable(replacementStaging);
+  return { root, installedTarget, replacementStaging, claudeStarted };
 }
 
 function spawnLauncher(root: string): Bun.Subprocess<"pipe", "pipe", "pipe"> {
@@ -204,19 +204,20 @@ function spawnLauncher(root: string): Bun.Subprocess<"pipe", "pipe", "pipe"> {
 interface ReplacedOutcome {
   readonly launcherExeAfterReplace: string;
   readonly expectedDeletedExe: string;
+  readonly expectedHookPrefix: string;
+  readonly witnessDir: string;
   readonly agyDone: string;
   readonly hookCommand: string;
-  readonly selfRunner: string;
   readonly hookExit: number;
   readonly hookDecision: string | undefined;
   readonly hookOverwrite: string | undefined;
   readonly arrivals: readonly string[];
-  readonly hasReplacementRun: boolean;
   readonly stderr: string;
 }
 
 async function readReplacedOutcome(
   paths: ScenePaths,
+  form: InstallForm,
   launcherExeAfterReplace: string,
   stderr: string,
 ): Promise<ReplacedOutcome> {
@@ -227,17 +228,21 @@ async function readReplacedOutcome(
   if (await arrivalsFile.exists()) {
     arrivals = await arrivalsFile.json();
   }
+  let expectedHookPrefix = `'${paths.installedTarget}' '--acp-launch-hook' `;
+  if (form.isSymlink) {
+    expectedHookPrefix = `'${paths.installedTarget}' 'pipe' '--acp-launch-hook' `;
+  }
   return {
     launcherExeAfterReplace,
     expectedDeletedExe: `${paths.installedTarget} (deleted)`,
+    expectedHookPrefix,
+    witnessDir: await Bun.file(`${paths.root}/out/witness-dir.txt`).text(),
     agyDone: await Bun.file(`${paths.root}/out/agy-done`).text(),
     hookCommand: await Bun.file(`${paths.root}/out/hook-command.txt`).text(),
-    selfRunner: await Bun.file(`${paths.root}/out/self-runner.txt`).text(),
     hookExit: hookResult.hookExit,
     hookDecision: stringField(reply, "decision"),
     hookOverwrite: stringField(recordField(reply, "overwrite"), "CommandLine"),
     arrivals,
-    hasReplacementRun: await Bun.file(paths.replacementRan).exists(),
     stderr,
   };
 }
@@ -257,7 +262,7 @@ async function runReplacedCase(builtSeatd: string, form: InstallForm): Promise<R
       () => launcher.exitCode !== null,
     );
     requireOk(
-      Bun.spawnSync(["mv", "-f", paths.stubPath, paths.installedTarget]).exitCode,
+      Bun.spawnSync(["mv", "-f", paths.replacementStaging, paths.installedTarget]).exitCode,
       `could not replace ${paths.installedTarget}`,
     );
     const launcherExeAfterReplace = readlinkOf(`/proc/${launcher.pid}/exe`);
@@ -277,7 +282,7 @@ async function runReplacedCase(builtSeatd: string, form: InstallForm): Promise<R
     await launcher.stdin.end();
     await launcher.exited;
     await stdoutText;
-    return await readReplacedOutcome(paths, launcherExeAfterReplace, await stderrText);
+    return await readReplacedOutcome(paths, form, launcherExeAfterReplace, await stderrText);
   } finally {
     endEach(ends);
   }
@@ -298,22 +303,20 @@ function registerLinuxTests(): void {
   });
 
   test.each(INSTALL_FORMS)(
-    "after rename-over replaces the $form binary, a running launcher's model switch writes a start-guarded /proc/<pid>/exe hook and helper",
+    "after rename-over replaces the $form binary, a running launcher's model switch writes a surviving on-disk hook and helper outside the witness dir",
     async (form) => {
       const outcome = await runReplacedCase(builtSeatd, form);
       expect(outcome.launcherExeAfterReplace).toBe(outcome.expectedDeletedExe);
       expect(outcome.agyDone).toBe("ok");
       expect(outcome.hookCommand).not.toContain("(deleted)");
-      expect(outcome.hookCommand).toMatch(HOOK_COMMAND_PATTERN);
-      expect(outcome.selfRunner).toMatch(SELF_RUNNER_STAT_PATTERN);
-      expect(outcome.selfRunner).toMatch(SELF_RUNNER_LIVE_PATTERN);
-      expect(outcome.selfRunner).not.toContain("(deleted)");
+      expect(outcome.hookCommand).not.toContain("/proc/");
+      expect(outcome.hookCommand.startsWith(outcome.expectedHookPrefix)).toBe(true);
+      expect(outcome.hookCommand.startsWith(`'${outcome.witnessDir}/`)).toBe(false);
       expect(outcome.hookExit).toBe(0);
       expect(outcome.hookDecision).toBe("allow");
       expect(outcome.hookOverwrite).toContain("printf ok");
       expect(outcome.arrivals).toHaveLength(1);
       expect(outcome.arrivals[0]).toMatch(ARRIVAL_TICKS_PATTERN);
-      expect(outcome.hasReplacementRun).toBe(false);
       expect(outcome.stderr).not.toContain("(deleted)");
     },
   );

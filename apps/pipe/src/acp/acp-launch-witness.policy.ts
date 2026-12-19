@@ -112,52 +112,6 @@ function shellWord(text: string): string {
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-/**
- * A Linux translator's live executable (`/proc/<pid>/exe`) guarded by its kernel start time (`ownerStart`, field 22
- * of `/proc/<pid>/stat`), paired with the surviving on-disk command to exec once that translator has exited or its
- * pid has been reused.
- */
-interface LaunchSelfRunner {
-  readonly ownerPid: number;
-  readonly ownerStart: string;
-  readonly live: readonly string[];
-  readonly fallback: readonly string[];
-}
-
-/**
- * `<dir>/.agents/self`: runs the live translator's `/proc/<ownerPid>/exe` while that very process life (verified by
- * `/proc/<ownerPid>/stat` field 22 and non-zombie state) is still running, so a live rename-over upgrade keeps using
- * the translator's own build. Once the translator exits—or if its pid is reused by an unrelated process—execs the
- * surviving on-disk command so deferred hooks and shell shims that outlive the translator still record `v1` arrivals
- * and never execute a stranger.
- */
-function launchSelfRunnerOf(runner: LaunchSelfRunner): string {
-  const stat = shellWord(`/proc/${runner.ownerPid}/stat`);
-  const live = runner.live.map(shellWord).join(" ");
-  const fallback = runner.fallback.map(shellWord).join(" ");
-  return `#!/bin/sh
-if [ -r ${stat} ] && IFS= read -r __seatd_st 2>/dev/null < ${stat}; then
-  __seatd_r=\${__seatd_st##*') '}
-  if [ "$__seatd_r" != "$__seatd_st" ]; then
-    __seatd_is_owner() {
-      IFS=' '
-      set -f
-      set -- $1
-      [ "\${1-}" != Z ] && [ "\${1-}" != X ] && shift 19 2>/dev/null && [ "\${1-}" = ${shellWord(runner.ownerStart)} ]
-    }
-    if __seatd_is_owner "$__seatd_r"; then
-      ${live} "$@"
-      __seatd_rc=$?
-      if [ "$__seatd_rc" -ne 126 ] && [ "$__seatd_rc" -ne 127 ]; then
-        exit "$__seatd_rc"
-      fi
-    fi
-  fi
-fi
-exec ${fallback} "$@"
-`;
-}
-
 /** `<dir>/.agents/hooks.json`: `agy` runs `hookArgv` before each schedule and command of a session given `<dir>`. */
 function launchHooksFileOf(hookArgv: readonly string[]): JsonRecord {
   const hook = { type: "command", command: hookArgv.map(shellWord).join(" "), timeout: HOOK_TIMEOUT_SECONDS };
@@ -237,13 +191,12 @@ exec ${shellWord(options.realShell)} "$@"
 `;
 }
 
-export type { LaunchAnnouncement, LaunchHookVerdict, LaunchSelfRunner };
+export type { LaunchAnnouncement, LaunchHookVerdict };
 export {
   launchHookReplyOf,
   launchHooksFileOf,
   launchHookVerdictOf,
   launchNameOfTask,
-  launchSelfRunnerOf,
   launchShimOf,
   WITNESSED_SHELLS,
 };

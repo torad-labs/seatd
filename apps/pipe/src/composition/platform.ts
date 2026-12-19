@@ -226,7 +226,6 @@ export {
   hostProcesses,
   hostSignals,
   hostStartForm,
-  ownIdentity,
   pipeEscape,
   pipeHost,
   readProcStart,

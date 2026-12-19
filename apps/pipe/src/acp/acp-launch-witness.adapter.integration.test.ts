@@ -1,6 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { testsOn } from "@seatd/host/_platform-tests";
-import { hostProcesses, hostStartForm, ownIdentity } from "../composition/platform.ts";
+import { hostProcesses, hostStartForm } from "../composition/platform.ts";
 import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
 import {
   announcedCommand,
@@ -15,9 +14,8 @@ import {
   STEP,
   waitReady,
 } from "./_acp-launch-witness-scene.ts";
-import { endOwned, ownFolder } from "./_acp-owned-processes.ts";
+import { endOwned } from "./_acp-owned-processes.ts";
 import { recordedLaunchOf } from "./acp-launch-witness.adapter.ts";
-import { launchSelfRunnerOf } from "./acp-launch-witness.policy.ts";
 import type { CommandStop } from "./acp-session-deps.types.ts";
 
 /*
@@ -30,6 +28,8 @@ afterAll(endOwned);
 
 const PLAIN: SceneOptions = { isScheduleDenied: false };
 const DENYING: SceneOptions = { isScheduleDenied: true };
+const FIRST_SHELL_WORD = /^'(?<exe>[^']+)'/u;
+const PROC_EXE_PATH = /^\/proc\/\d+\/exe$/u;
 
 async function stop(witnessDir: string, taskId: string): Promise<CommandStop> {
   const stopped = await stopNamed(stopsUnder({ witnessDir, facts: hostProcesses }), taskId);
@@ -162,41 +162,17 @@ test("the witness's folder goes when the scene closes it", async () => {
   expect(await Bun.file(hookFiles[0] ?? "").exists()).toBe(false);
 });
 
-testsOn("linux", () => {
-  test("the Linux self runner uses the live command only when pid and kernel start match, falling back on pid reuse", async () => {
-    const me = ownIdentity();
-    if (me === undefined) {
-      throw new Error("could not read own Linux process identity");
+test("the hook invokes an executable outside the witness folder and never /proc/<pid>/exe, so noexec runtime mounts work", async () => {
+  await inScene(PLAIN, async ({ witness }) => {
+    const hooks = await Bun.file(`${witness.dir}/.agents/hooks.json`).json();
+    const command: unknown = hooks["seatd-pipe"]?.PreToolUse?.[0]?.hooks?.[0]?.command;
+    if (typeof command !== "string") {
+      throw new Error("missing hook command in hooks.json");
     }
-    const dir = `/tmp/seatd-self-runner-${crypto.randomUUID()}`;
-    const endDir = ownFolder(dir);
-    try {
-      await Bun.write(
-        `${dir}/matching`,
-        launchSelfRunnerOf({
-          ownerPid: me.pid,
-          ownerStart: me.start,
-          live: ["/bin/sh", "-c", 'printf "live:%s" "$1"', "_"],
-          fallback: ["/bin/sh", "-c", 'printf "fallback:%s" "$1"', "_"],
-        }),
-      );
-      await Bun.write(
-        `${dir}/reused`,
-        launchSelfRunnerOf({
-          ownerPid: me.pid,
-          ownerStart: `${me.start}999`,
-          live: ["/bin/sh", "-c", 'printf "live:%s" "$1"', "_"],
-          fallback: ["/bin/sh", "-c", 'printf "fallback:%s" "$1"', "_"],
-        }),
-      );
-      const matching = Bun.spawnSync(["/bin/sh", `${dir}/matching`, "arg1"], { stdout: "pipe" });
-      const reused = Bun.spawnSync(["/bin/sh", `${dir}/reused`, "arg2"], { stdout: "pipe" });
-      expect(matching.exitCode).toBe(0);
-      expect(matching.stdout.toString()).toBe("live:arg1");
-      expect(reused.exitCode).toBe(0);
-      expect(reused.stdout.toString()).toBe("fallback:arg2");
-    } finally {
-      endDir();
-    }
+    const firstWord = FIRST_SHELL_WORD.exec(command)?.groups?.exe;
+    expect(firstWord).toBeDefined();
+    expect(firstWord?.startsWith(`${witness.dir}/`)).toBe(false);
+    expect(firstWord).not.toMatch(PROC_EXE_PATH);
+    expect(await Bun.file(`${witness.dir}/.agents/self`).exists()).toBe(false);
   });
 });
