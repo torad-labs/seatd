@@ -18,7 +18,7 @@ declare module "./verb-set.types.ts" {
 
 /** Offered behind this capability: the `subscribeEvents` verb and its scoped event stream. */
 const SUBSCRIBE_EVENTS_CAPABILITY = "subscribe-events";
-const CAPABILITY_PLACE = 53;
+const CAPABILITY_PLACE = 54;
 
 type SubscribeEventsArguments =
   | { readonly scope: "all" }

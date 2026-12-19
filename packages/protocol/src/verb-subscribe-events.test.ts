@@ -9,12 +9,12 @@ import {
 } from "./verb-subscribe-events.ts";
 import { VERB_ADDED_CAPABILITIES, VERB_TABLE } from "./verbs.ts";
 
-const EXPECTED_PLACE = 53;
+const EXPECTED_PLACE = 54;
 const WORKER_PID = 4201;
 const PIPE_PID = 5100;
 
 describe("subscribeEvents verb spec and parsers", () => {
-  test("is registered in the verb table with attach denied and capability at place 52", () => {
+  test("is registered in the verb table with attach denied and capability at place 54", () => {
     expect(VERB_TABLE.subscribeEvents).toBe(SUBSCRIBE_EVENTS_VERB);
     expect(SUBSCRIBE_EVENTS_VERB.access).toEqual({ callers: "everyone", attach: "never", web: "watch" });
     expect(SUBSCRIBE_EVENTS_VERB.targetArgument).toBeUndefined();

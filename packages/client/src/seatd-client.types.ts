@@ -22,7 +22,6 @@ import type {
 import type { AttachTokenMintResult, IdentifyResult } from "@seatd/protocol/verb-results-session";
 import type { SpawnResult } from "@seatd/protocol/verb-results-spawn";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
-import type { SubscribeEventsAck, SubscribeEventsArguments } from "@seatd/protocol/verb-subscribe-events";
 import type { WhoamiResult } from "@seatd/protocol/verb-whoami";
 import type {
   WorkspaceCreateArguments,
@@ -42,6 +41,7 @@ import type { SeatDoneClientVerbs } from "./seat-done-verbs.types.ts";
 import type { SessionIdentityClientVerbs } from "./session-identity.types.ts";
 import type { SignalLeaderClientVerbs } from "./signal-leader-verbs.types.ts";
 import type { SubmitDraftClientVerbs } from "./submit-draft-verbs.types.ts";
+import type { SubscribeEventsClientVerbs } from "./subscribe-events-verbs.types.ts";
 
 /** Client-local accepted grid; never serialized onto the daemon's wire. */
 export interface LocalViewport {
@@ -242,7 +242,8 @@ export interface SeatdClient
     PipeControlClientVerbs,
     SubmitDraftClientVerbs,
     SeatDoneClientVerbs,
-    SignalLeaderClientVerbs {
+    SignalLeaderClientVerbs,
+    SubscribeEventsClientVerbs {
   /** Durable shared structure, behind `workspaces`; selection and focus stay local to this viewer. */
   workspaceList(): Promise<Result<WorkspaceListResult, ClientFailure>>;
   workspaceGet(workspaceId: string): Promise<Result<WorkspaceResult, ClientFailure>>;
@@ -278,11 +279,6 @@ export interface SeatdClient
    * episode's end, the pid and the labels, and a retained exit arrives right after the ack.
    */
   subscribe(seat: string, options?: SubscribeOptions): Promise<Result<SubscribeAck, ClientFailure>>;
-  /**
-   * Opens a group-scoped or daemon-wide push event stream behind `subscribe-events`. Refused locally
-   * with `BACKEND_DENIED` against an older daemon that does not advertise `subscribe-events`.
-   */
-  subscribeEvents(request: SubscribeEventsArguments): Promise<Result<SubscribeEventsAck, ClientFailure>>;
   list(): Promise<Result<ListResult, ClientFailure>>;
   alive(seat: string): Promise<Result<AliveResult, ClientFailure>>;
   whoami(): Promise<Result<WhoamiResult, ClientFailure>>;
