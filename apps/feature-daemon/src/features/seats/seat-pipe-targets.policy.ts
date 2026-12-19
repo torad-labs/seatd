@@ -20,6 +20,7 @@ interface TargetState {
   isReplacing: boolean;
   isAwaitingFresh: boolean;
   isAwaitingBefore: boolean;
+  pendingSince: number | undefined;
   lastTarget: PipeTarget | undefined;
   hasRestorable: boolean;
   restorableTarget: PipeTarget | undefined;
@@ -52,6 +53,7 @@ function acceptFresh(state: TargetState, target: PipeTarget | undefined): void {
   state.lastTarget = target;
   state.isAwaitingFresh = false;
   state.isAwaitingBefore = false;
+  state.pendingSince = undefined;
   state.freshGeneration = state.generation;
   clearRestorable(state);
   if (target === undefined) {
@@ -60,7 +62,7 @@ function acceptFresh(state: TargetState, target: PipeTarget | undefined): void {
     state.freshTargets.set(state.generation, target);
   }
 }
-function markReplacing(state: TargetState, hasFresh: boolean): void {
+function markReplacing(state: TargetState, hasFresh: boolean, now: number): void {
   state.hasRestorable = hasFresh;
   state.restorableTarget = undefined;
   if (hasFresh) {
@@ -73,6 +75,7 @@ function markReplacing(state: TargetState, hasFresh: boolean): void {
   state.hasReplaced = true;
   state.isReplacing = true;
   state.isAwaitingFresh = true;
+  state.pendingSince = now;
 }
 function recordTarget(state: TargetState, ask: TargetAsk, key: string | undefined): "fresh" | "stale" {
   if (key !== undefined) {
@@ -112,7 +115,12 @@ function recordLegacy(state: TargetState, ask: TargetAsk, key: string | undefine
   acceptFresh(state, undefined);
   return "fresh";
 }
-function recordGenerated(state: TargetState, ask: TargetAsk, key: string | undefined): "fresh" | "stale" {
+function recordGenerated(
+  state: TargetState,
+  ask: TargetAsk,
+  key: string | undefined,
+  now: number,
+): "fresh" | "stale" {
   const { replacement } = ask;
   if (replacement === undefined) {
     return recordLegacy(state, ask, key);
@@ -123,34 +131,18 @@ function recordGenerated(state: TargetState, ask: TargetAsk, key: string | undef
   if (replacement > state.generation) {
     const hasFresh = state.freshGeneration === state.generation;
     state.generation = replacement;
-    markReplacing(state, hasFresh);
+    markReplacing(state, hasFresh, now);
   }
   return recordTarget(state, ask, key);
 }
-function newTargetState(token: string): TargetState {
-  return {
-    token,
-    generation: 0,
-    freshGeneration: undefined,
-    hasReplaced: false,
-    isReplacing: false,
-    isAwaitingFresh: false,
-    isAwaitingBefore: false,
-    lastTarget: undefined,
-    hasRestorable: false,
-    restorableTarget: undefined,
-    retired: new Set(),
-    freshTargets: new Map(),
-  };
-}
-function endGenerated(state: TargetState, replacement: number): void {
+function endGenerated(state: TargetState, replacement: number, now: number): void {
   if (replacement < state.generation) {
     return;
   }
   const hasFresh = state.freshGeneration === state.generation;
   if (replacement > state.generation) {
     state.generation = replacement;
-    markReplacing(state, hasFresh);
+    markReplacing(state, hasFresh, now);
     state.isReplacing = false;
     clearRestorable(state);
     state.isAwaitingBefore = true;
@@ -160,6 +152,7 @@ function endGenerated(state: TargetState, replacement: number): void {
   if (state.freshGeneration === state.generation && state.freshGeneration !== undefined) {
     clearRestorable(state);
     state.isAwaitingBefore = false;
+    state.pendingSince = undefined;
     return;
   }
   clearRestorable(state);
@@ -169,8 +162,9 @@ function endGenerated(state: TargetState, replacement: number): void {
   state.hasReplaced = true;
   state.isAwaitingFresh = true;
   state.isAwaitingBefore = true;
+  state.pendingSince = now;
 }
-function endLegacy(state: TargetState): void {
+function endLegacy(state: TargetState, now: number): void {
   if (state.isReplacing) {
     state.isReplacing = false;
     if (state.freshGeneration === state.generation && state.freshGeneration !== undefined) {
@@ -187,12 +181,13 @@ function endLegacy(state: TargetState): void {
   state.isReplacing = false;
   state.isAwaitingFresh = true;
   state.isAwaitingBefore = true;
+  state.pendingSince = now;
 }
-function beganIn(state: TargetState, replacement: number | undefined): void {
+function beganIn(state: TargetState, replacement: number | undefined, now: number): void {
   const hasFresh = state.freshGeneration === state.generation;
   if (replacement === undefined) {
     state.generation += 1;
-    markReplacing(state, hasFresh);
+    markReplacing(state, hasFresh, now);
     return;
   }
   if (replacement < state.generation) {
@@ -202,13 +197,14 @@ function beganIn(state: TargetState, replacement: number | undefined): void {
     return;
   }
   state.generation = replacement;
-  markReplacing(state, hasFresh);
+  markReplacing(state, hasFresh, now);
 }
 function clearedIn(state: TargetState): void {
   state.isReplacing = false;
   if (state.freshGeneration === state.generation && state.freshGeneration !== undefined) {
     clearRestorable(state);
     state.isAwaitingBefore = false;
+    state.pendingSince = undefined;
     return;
   }
   if (state.hasRestorable) {
@@ -225,16 +221,20 @@ function clearedIn(state: TargetState): void {
     } else {
       state.freshTargets.set(state.generation, target);
     }
+    state.pendingSince = undefined;
   } else {
     state.isAwaitingFresh = state.isAwaitingBefore;
+    if (!state.isAwaitingFresh) {
+      state.pendingSince = undefined;
+    }
   }
   clearRestorable(state);
   state.isAwaitingBefore = false;
 }
-function recordAskIn(state: TargetState, ask: TargetAsk): "fresh" | "stale" {
-  return recordGenerated(state, ask, keyOf(targetOfAsk(ask)));
+function recordAskIn(state: TargetState, ask: TargetAsk, now: number): "fresh" | "stale" {
+  return recordGenerated(state, ask, keyOf(targetOfAsk(ask)), now);
 }
-function adoptIn(state: TargetState, replacement: number | undefined): void {
+function adoptIn(state: TargetState, replacement: number | undefined, now: number): void {
   if (replacement !== undefined && replacement < state.generation) {
     return;
   }
@@ -246,6 +246,8 @@ function adoptIn(state: TargetState, replacement: number | undefined): void {
     state.isReplacing = false;
     state.hasReplaced = true;
     state.isAwaitingBefore = false;
+    state.isAwaitingFresh = false;
+    state.pendingSince = undefined;
     clearRestorable(state);
     return;
   }
@@ -260,14 +262,15 @@ function adoptIn(state: TargetState, replacement: number | undefined): void {
   state.isReplacing = false;
   state.isAwaitingFresh = true;
   state.isAwaitingBefore = true;
+  state.pendingSince = now;
   clearRestorable(state);
 }
-function endedReplaceIn(state: TargetState, replacement: number | undefined): void {
+function endedReplaceIn(state: TargetState, replacement: number | undefined, now: number): void {
   if (replacement === undefined) {
-    endLegacy(state);
+    endLegacy(state, now);
     return;
   }
-  endGenerated(state, replacement);
+  endGenerated(state, replacement, now);
 }
 
 export type { TargetAsk, TargetState };
@@ -276,6 +279,5 @@ export {
   beganIn as beganReplaceIn,
   clearedIn as clearedReplaceIn,
   endedReplaceIn,
-  newTargetState,
   recordAskIn,
 };

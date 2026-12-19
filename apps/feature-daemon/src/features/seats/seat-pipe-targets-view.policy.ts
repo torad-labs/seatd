@@ -3,10 +3,27 @@ import type { PipeTargetLookup, PipeTargetSnapshot } from "./seat-pipe-input.typ
 import type { TargetState } from "./seat-pipe-targets.policy.ts";
 
 /*
- * What the target book tells callers about the current target and what an earlier replacement generation resolves to:
- * a fresh target, a pending one still awaited, or a generation that was replaced before naming a child.
+ * The target book's view functions and initial state: what callers see of the current target, what an earlier
+ * replacement generation resolves to, and a fresh book for a new token.
  */
 
+function newTargetState(token: string): TargetState {
+  return {
+    token,
+    generation: 0,
+    freshGeneration: undefined,
+    hasReplaced: false,
+    isReplacing: false,
+    isAwaitingFresh: false,
+    isAwaitingBefore: false,
+    pendingSince: undefined,
+    lastTarget: undefined,
+    hasRestorable: false,
+    restorableTarget: undefined,
+    retired: new Set(),
+    freshTargets: new Map(),
+  };
+}
 function lookupIn(state: TargetState | undefined, generation: number): PipeTargetLookup {
   if (state === undefined) {
     if (generation === 0) {
@@ -49,4 +66,11 @@ function isPendingIn(state: TargetState | undefined): boolean {
   return state?.isAwaitingFresh === true;
 }
 
-export { isPendingIn, lookupIn, snapshotIn, targetOfIn };
+function pendingSinceIn(state: TargetState | undefined): number | undefined {
+  if (state === undefined || !state.isAwaitingFresh) {
+    return undefined;
+  }
+  return state.pendingSince;
+}
+
+export { isPendingIn, lookupIn, newTargetState, pendingSinceIn, snapshotIn, targetOfIn };

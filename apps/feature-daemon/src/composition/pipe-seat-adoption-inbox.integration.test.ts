@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
-import { PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
+import { PIPE_GONE_AFTER_MS, PIPE_HOLD_MS } from "#features/seats/seat-pipe-input.service.ts";
+import { PIPE_FIRST_TARGET_WAIT_MS } from "#features/seats/seat-pipe-input-targets.service.ts";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { pipeInboxOf, type Rig, WORDS, withRig } from "./_pipe-inbox-rig.ts";
 import { SEAT } from "./_pipe-seat-world.ts";
@@ -16,6 +17,7 @@ const TARGET_C = { childId: "child-c", cancelScope: "scope-c" };
 const FIRST_REPLACED_PID = 7200;
 const SECOND_REPLACED_PID = 7201;
 const LAUNCHER_GONE_WAIT_MS = 30_000;
+const REPLACING_ELAPSED_MS = 9000;
 
 function reportReplacing(rig: Rig, replacement: number): void {
   const reported = rig.again.next.seats.pipes.report(SEAT, {
@@ -214,4 +216,76 @@ test("a message waiting for a fresh target is refused once its launcher is gone"
       expect(caller.heard.at(-1)).toMatchObject({ id: "m1", receipt: "refused" });
     });
   }
+});
+
+test("a previous child's stale poll does not shorten the new adoption's first-target wait", async () => {
+  for (const elapsed of [PIPE_GONE_AFTER_MS - 1, PIPE_GONE_AFTER_MS + 1, LAUNCHER_GONE_WAIT_MS]) {
+    await withRig(async (rig) => {
+      const { inputs } = rig.again.next.seats.pipes;
+      const lost = new AbortController();
+      const askA = inputs.take(SEAT, {
+        token: rig.token,
+        written: undefined,
+        ...TARGET_A,
+        replacement: 0,
+        connectionLost: lost.signal,
+      });
+      lost.abort();
+      expect(await askA).toEqual({ ok: true, value: undefined });
+      rig.again.next.clock.advance(elapsed);
+      rig.again.next.pids.run(FIRST_REPLACED_PID);
+      rig.again.next.scopes.takeLeader(rig.scope);
+      const adopted = await rig.again.next.seats.pipes.again({
+        requester: { kind: "host" },
+        seat: SEAT,
+        pid: FIRST_REPLACED_PID,
+        scope: rig.scope,
+        token: rig.token,
+        replacement: 1,
+        connectionLost: new AbortController().signal,
+      });
+      expect(adopted.ok).toBe(true);
+      expect(inputs.launcherRefusal(SEAT)).toBeUndefined();
+
+      const inbox = pipeInboxOf(rig);
+      const caller = listenerOf();
+      inbox.queue.receive(message("m1", WORDS), caller);
+      await inbox.settle();
+      expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
+      rig.again.next.clock.advance(1);
+      const asking = askLauncher(rig, TARGET_B, { replacement: 1 });
+      const sending = inbox.tick();
+      const taken = await asking;
+      if (!taken.ok || taken.value === undefined) {
+        throw new Error("the launcher was handed no line");
+      }
+      expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+      const acking = askLauncher(rig, TARGET_B, { written: taken.value.id, replacement: 1 });
+      await sending;
+      rig.again.next.clock.advance(PIPE_HOLD_MS);
+      expect(await acking).toEqual({ ok: true, value: undefined });
+    });
+  }
+});
+
+test("the first-target wait is bounded from the completed replacement", async () => {
+  await withRig(async (rig) => {
+    const { inputs } = rig.again.next.seats.pipes;
+    const inbox = pipeInboxOf(rig);
+    const caller = listenerOf();
+    reportReplacing(rig, 1);
+    rig.again.next.clock.advance(REPLACING_ELAPSED_MS);
+    reportReplaced(rig, FIRST_REPLACED_PID, 1);
+    inbox.queue.receive(message("m1", WORDS), caller);
+    await inbox.settle();
+    expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
+
+    rig.again.next.clock.advance(PIPE_FIRST_TARGET_WAIT_MS - 1);
+    expect(inputs.launcherRefusal(SEAT)).toBeUndefined();
+    rig.again.next.clock.advance(1);
+    expect(inputs.launcherRefusal(SEAT)?.failureKind).toBe("launcher-not-asking");
+    inbox.queue.tick();
+    await inbox.settle();
+    expect(caller.heard.at(-1)).toMatchObject({ id: "m1", receipt: "refused" });
+  });
 });

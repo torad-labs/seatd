@@ -49,6 +49,7 @@ interface AskWaiters {
     options: { readonly generation: number },
   ): PipeTargetLookup;
   isTargetPending(seat: SeatName, token: string | undefined): boolean;
+  pendingSince(seat: SeatName, token: string | undefined): number | undefined;
   adoptedReplacing(
     seat: SeatName,
     token: string,
@@ -165,6 +166,7 @@ function targetWaitersOf(
   | "snapshot"
   | "lookup"
   | "isTargetPending"
+  | "pendingSince"
   | "adoptedReplacing"
   | "beganReplacing"
   | "endedReplacing"
@@ -188,6 +190,8 @@ function targetWaitersOf(
       options: { readonly generation: number },
     ): PipeTargetLookup => targets.lookup(seat, token, options),
     isTargetPending: (seat: SeatName, token: string | undefined): boolean => targets.isPending(seat, token),
+    pendingSince: (seat: SeatName, token: string | undefined): number | undefined =>
+      targets.pendingSince(seat, token),
     adoptedReplacing: (
       seat: SeatName,
       token: string,
@@ -224,7 +228,7 @@ function createAskWaiters(clock: Pick<Clock, "monotonicMs" | "setTimer" | "clear
   const asking = new Map<SeatName, Asking>();
   const askedAt = new Map<SeatName, Asked>();
   const answeredAt = new Map<SeatName, Answered>();
-  const targets = createTargetBook();
+  const targets = createTargetBook(() => clock.monotonicMs());
   const ctx: WaitContext = {
     clock,
     asking,

@@ -12,10 +12,16 @@ import {
   beganReplaceIn,
   clearedReplaceIn,
   endedReplaceIn,
-  newTargetState,
   recordAskIn,
 } from "./seat-pipe-targets.policy.ts";
-import { isPendingIn, lookupIn, snapshotIn, targetOfIn } from "./seat-pipe-targets-view.policy.ts";
+import {
+  isPendingIn,
+  lookupIn,
+  newTargetState,
+  pendingSinceIn,
+  snapshotIn,
+  targetOfIn,
+} from "./seat-pipe-targets-view.policy.ts";
 
 interface TargetBook {
   recordAsk(seat: SeatName, ask: TargetAsk): "fresh" | "stale";
@@ -23,13 +29,14 @@ interface TargetBook {
   snapshot(seat: SeatName, token: string | undefined): PipeTargetSnapshot;
   lookup(seat: SeatName, token: string | undefined, options: TargetLookupOptions): PipeTargetLookup;
   isPending(seat: SeatName, token: string | undefined): boolean;
+  pendingSince(seat: SeatName, token: string | undefined): number | undefined;
   adoptedReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
   beganReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
   endedReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
   clearedReplace(seat: SeatName, token: string): void;
 }
 
-function createTargetBook(): TargetBook {
+function createTargetBook(now: () => number): TargetBook {
   const states = new Map<SeatName, TargetState>();
   const stateFor = (seat: SeatName, token: string): TargetState => {
     let state = states.get(seat);
@@ -48,7 +55,7 @@ function createTargetBook(): TargetBook {
   };
   return {
     recordAsk: (seat: SeatName, ask: TargetAsk): "fresh" | "stale" =>
-      recordAskIn(stateFor(seat, ask.token), ask),
+      recordAskIn(stateFor(seat, ask.token), ask, now()),
     targetOf: (seat: SeatName, token: string | undefined): PipeTarget | undefined =>
       targetOfIn(stateOf(seat, token)),
     snapshot: (seat: SeatName, token: string | undefined): PipeTargetSnapshot =>
@@ -56,12 +63,14 @@ function createTargetBook(): TargetBook {
     lookup: (seat: SeatName, token: string | undefined, options: TargetLookupOptions): PipeTargetLookup =>
       lookupIn(stateOf(seat, token), options.generation),
     isPending: (seat: SeatName, token: string | undefined): boolean => isPendingIn(stateOf(seat, token)),
+    pendingSince: (seat: SeatName, token: string | undefined): number | undefined =>
+      pendingSinceIn(stateOf(seat, token)),
     adoptedReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
-      adoptedReplaceIn(stateFor(seat, token), options.replacement),
+      adoptedReplaceIn(stateFor(seat, token), options.replacement, now()),
     beganReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
-      beganReplaceIn(stateFor(seat, token), options.replacement),
+      beganReplaceIn(stateFor(seat, token), options.replacement, now()),
     endedReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
-      endedReplaceIn(stateFor(seat, token), options.replacement),
+      endedReplaceIn(stateFor(seat, token), options.replacement, now()),
     clearedReplace: (seat: SeatName, token: string): void => {
       const state = stateOf(seat, token);
       if (state !== undefined) {
