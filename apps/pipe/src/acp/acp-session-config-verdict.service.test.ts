@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
-import { letSessionRun, scriptedAgy, startingInTurn } from "./_acp-config-scene.ts";
-import { controlLine, createLineStream, createSessionHarness, findControlReply } from "./_acp-fake.ts";
+import { letSessionRun, scriptedAgy, startingInTurn, turnResults, userLine } from "./_acp-config-scene.ts";
+import {
+  controlLine,
+  createFakeAgy,
+  createLineStream,
+  createSessionHarness,
+  findControlReply,
+  ROSTER_RESULT,
+} from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -13,7 +20,10 @@ import { runAcpSession } from "./acp-session.service.ts";
  *   when that open fails, the change starts the next `agy` with it, and is answered by that one;
  * - a model `agy` refuses is answered with `agy`'s own words, whether `agy` was running or was started for the change;
  * - a change sent after an `initialize` whose open failed with an error is not kept as a launch flag: `agy` is started
- *   for it, and the answer is what `agy` said.
+ *   for it, and the answer is what `agy` said;
+ * - a change whose open throws after adopting `agy` closes that `agy`, restores the prior value, and agrees with
+ *   session state;
+ * - a permission mode refused during post-open resync carries `agy`'s own refusal words.
  */
 
 const NEON = "claude-antigravity--gem-4-neon";
@@ -23,6 +33,8 @@ const NO_MAX = 'Thinking level "max" is not offered for model "Gemini 4 Neon"';
 const TO_ARGON: JsonRecord = { subtype: "set_model", model: ARGON };
 const TO_MAX: JsonRecord = { subtype: "apply_flag_settings", settings: { effortLevel: "max" } };
 const STORE_LOCKED = "the session store is locked";
+const NO_PLAN = "Plan mode is disabled for this workspace";
+const RESYNC_BOOM = "mode resync transport failed";
 
 /** Refuses the Argon model and the `max` level, in `agy`'s words. */
 function refusingArgonAndMax(
@@ -179,4 +191,116 @@ test("a change sent while an open that then fails is in flight starts the next a
       .filter((call) => call.method === "session/set_config_option" && call.params.configId === "model")
       .map((call) => call.params.value),
   ).toEqual(["gemini-4-argon"]);
+});
+
+/** An `agy` that holds its open, throws when mode resync asks for `plan`, and records whether it was closed. */
+function throwingOnPlanResyncAgy(openHeld: Promise<void>): {
+  readonly agy: ReturnType<typeof createFakeAgy>;
+  isClosed(): boolean;
+} {
+  let closed = false;
+  const raw = createFakeAgy(async (method, params): Promise<AcpAnswer> => {
+    if (method === "session/new" || method === "session/resume") {
+      await openHeld;
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "session/set_mode" && params.modeId === "plan") {
+      throw new Error(RESYNC_BOOM);
+    }
+    return { kind: "result", result: {} };
+  });
+  return {
+    agy: {
+      ...raw,
+      connection: {
+        ...raw.connection,
+        close: (): void => {
+          closed = true;
+          raw.connection.close();
+        },
+      },
+    },
+    isClosed: (): boolean => closed,
+  };
+}
+
+test("a change whose open throws after adopting agy closes that agy, restores the prior model, and agrees with session state", async () => {
+  const opened = Promise.withResolvers<void>();
+  const first = scriptedAgy();
+  const second = throwingOnPlanResyncAgy(opened.promise);
+  const third = scriptedAgy();
+  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
+  const stdin = createLineStream();
+  const running = runAcpSession(startingInTurn(harness, [first, second.agy, third]), stdin.iterable);
+
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  first.closeIncoming();
+  await waitUntil(
+    () =>
+      harness.emitted.some((line) => stringField(line, "content")?.includes("closed unexpectedly") === true),
+    "the session telling Desktop it lost agy",
+  );
+  stdin.push(controlLine("model-1", TO_ARGON));
+  await waitUntil(
+    () => second.agy.calls.some((call) => call.method === "session/resume"),
+    "the replacement agy's open",
+  );
+  stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "plan" }));
+  await waitUntil(() => findControlReply(harness.emitted, "mode-1") !== undefined, "the mode change");
+  opened.resolve();
+  await waitUntil(() => findControlReply(harness.emitted, "model-1") !== undefined, "the model failure");
+  const wasClosedAtFailure = second.isClosed();
+  stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
+  await waitUntil(() => findControlReply(harness.emitted, "settings-1") !== undefined, "the settings read");
+  stdin.push(userLine("u-1"));
+  await waitUntil(() => turnResults(harness.emitted).length === 1, "the next turn on a fresh agy");
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "model-1")).toMatchObject(refusedWith(RESYNC_BOOM));
+  expect(wasClosedAtFailure).toBe(true);
+  expect(findControlReply(harness.emitted, "settings-1")).toMatchObject(refusedWith(RESYNC_BOOM));
+  expect(
+    third.calls
+      .filter((call) => call.method === "session/set_config_option" && call.params.configId === "model")
+      .map((call) => call.params.value),
+  ).toEqual(["gemini-4-neon"]);
+});
+
+test("a permission mode refused during post-open resync carries agy's own refusal words", async () => {
+  const opened = Promise.withResolvers<void>();
+  const first = scriptedAgy();
+  const second = scriptedAgy({
+    refuse: (method: string, params: JsonRecord): typeof NO_PLAN | undefined => {
+      if (method === "session/set_mode" && params.modeId === "plan") {
+        return NO_PLAN;
+      }
+      return undefined;
+    },
+    openHeld: opened.promise,
+  });
+  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: first });
+  const stdin = createLineStream();
+  const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
+
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  first.endAt("session/resume");
+  stdin.push(controlLine("reconnect-1", { subtype: "mcp_reconnect" }));
+  await waitUntil(() => second.calls.some((call) => call.method === "session/resume"), "the next agy's open");
+  stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "plan" }));
+  await waitUntil(() => findControlReply(harness.emitted, "mode-1") !== undefined, "the mode change");
+  opened.resolve();
+  await waitUntil(
+    () => findControlReply(harness.emitted, "reconnect-1") !== undefined,
+    "the reconnect answer",
+  );
+  stdin.push(controlLine("settings-1", { subtype: "get_settings" }));
+  await waitUntil(() => findControlReply(harness.emitted, "settings-1") !== undefined, "the settings read");
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "reconnect-1")).toMatchObject(refusedWith(NO_PLAN));
+  expect(findControlReply(harness.emitted, "settings-1")).toMatchObject(refusedWith(NO_PLAN));
 });

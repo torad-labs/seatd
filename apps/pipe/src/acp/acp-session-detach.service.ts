@@ -107,6 +107,44 @@ function interruptAcpTurn(state: AcpSessionState): void {
   state.wakeup?.onInterrupt();
 }
 
+/** Clears every live-session cache, closes the drawer and connection, and forgets `live`. */
+function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
+  try {
+    dropCards(state);
+    resetAcpMcp(state);
+    state.wakeup?.detachLive?.();
+    state.steer.heldPrompt = undefined;
+    state.steer.cancellingPrompt = undefined;
+    state.commands = [];
+    state.isRosterSettled = false;
+    state.rosterSettled.resolve();
+    state.rosterSettled = Promise.withResolvers<void>();
+    live.drawer.close();
+    const flushed = live.drawer.flushTranscript().catch((error: unknown): void => {
+      state.deps.log(
+        `seatd-pipe: could not flush transcript while detaching dead agy: ${describeError(error)}`,
+      );
+    });
+    state.pendingTranscriptFlush = state.pendingTranscriptFlush.then(() => flushed);
+    trackImmediate(state, flushed);
+  } finally {
+    live.connection.close();
+    state.live = undefined;
+  }
+}
+
+/**
+ * Drops an `agy` that was adopted by an open which then threw: closes its connection and drawer and clears every
+ * live-session cache without claiming it closed unexpectedly, so the caller's error and the session's state agree.
+ */
+function abandonOpenedAcpSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
+  if (state.live === live) {
+    detachLiveSession(state, live);
+    return;
+  }
+  live.connection.close();
+}
+
 /** Lets go of a dead `agy`: refuses its open permission questions and MCP calls, resets live state and forgets it. */
 function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection): void {
   const { live } = state;
@@ -120,32 +158,21 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
       content: "The connection to the agent closed unexpectedly.",
     }),
   );
-  dropCards(state);
-  resetAcpMcp(state);
-  state.wakeup?.detachLive?.();
-  state.steer.heldPrompt = undefined;
-  state.steer.cancellingPrompt = undefined;
-  state.commands = [];
-  state.isRosterSettled = false;
-  state.rosterSettled.resolve();
-  state.rosterSettled = Promise.withResolvers<void>();
   const lastWords = connection.lastWords().trim();
   if (lastWords.length > 0) {
     state.unusableReason = lastWords;
   }
-  live.drawer.close();
-  const flushed = live.drawer.flushTranscript().catch((error: unknown): void => {
-    state.deps.log(
-      `seatd-pipe: could not flush transcript while detaching dead agy: ${describeError(error)}`,
-    );
-  });
-  state.pendingTranscriptFlush = state.pendingTranscriptFlush.then(() => flushed);
-  trackImmediate(state, flushed);
-  connection.close();
-  state.live = undefined;
+  detachLiveSession(state, live);
   // The turn `agy` began itself ended with it, and that turn held the launcher's drain: the action runner runs again,
   // so a drain with nothing left before it is answered now, not when the session closes.
   state.kickActions();
 }
 
-export { detachDeadAcpSession, dropCards, dropPendingPermissions, interruptAcpTurn, withdrawAgentRequest };
+export {
+  abandonOpenedAcpSession,
+  detachDeadAcpSession,
+  dropCards,
+  dropPendingPermissions,
+  interruptAcpTurn,
+  withdrawAgentRequest,
+};

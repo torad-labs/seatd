@@ -1,5 +1,4 @@
 import type { AcpConnection, AcpMcpServer, AgyCommand, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
-import { showCarriedRows } from "./acp-carried-launches.service.ts";
 import {
   ensureModelIds,
   mcpFolderNamesOf,
@@ -8,16 +7,13 @@ import {
 } from "./acp-delivery.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { runSessionStart } from "./acp-hooks.service.ts";
-import { sessionCardServerNamesOf, withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
-import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
+import { withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
-import { showOwnedSchedules } from "./acp-owned-schedule-mcp.service.ts";
-import { agyModeOf } from "./acp-permission-mode.policy.ts";
+import { adoptOrRollback, type OpenedSnapshot } from "./acp-session-adopt.service.ts";
 import { resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
-import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
-import { drainIncomingAcp, handleIncomingAcp } from "./acp-session-incoming.service.ts";
+import { drainIncomingAcp } from "./acp-session-incoming.service.ts";
 import { type AcpSessionState, mcpViewOf } from "./acp-session-mcp.service.ts";
 import { takeOpeningCommands } from "./acp-session-notices.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
@@ -25,17 +21,10 @@ import { mergeSlashCommands } from "./acp-skills.policy.ts";
 
 /*
  * The live `agy acp` connection of one Desktop session: opens or reopens it single-flight on demand (a failed open
- * is reported for that turn and retried on the next), re-syncs a permission mode or MCP servers changed during the
- * open, and offers Desktop agy's commands plus the skills on disk. A model or effort change waits for an open in
- * flight rather than changing what it opens (`acp-session-configuration.service.ts`).
+ * is reported for that turn and retried on the next), hands adoption and post-open resync to
+ * `acp-session-adopt.service.ts`, and offers Desktop agy's commands plus the skills on disk. A model or effort change
+ * waits for an open in flight rather than changing what it opens (`acp-session-configuration.service.ts`).
  */
-
-interface OpenedSnapshot {
-  readonly effectiveMcp: ParsedMcpServers;
-  readonly openedModel: string;
-  readonly openedEffort: string | undefined;
-  readonly openedPermissionMode: string;
-}
 
 /** agy's own commands first, then the skills and commands discovered on disk. */
 function slashCommandsOf(state: AcpSessionState): readonly AgyCommand[] {
@@ -51,93 +40,6 @@ async function loadDiscoveredSkills(state: AcpSessionState): Promise<void> {
   } catch (error: unknown) {
     state.deps.log(`seatd-pipe: could not discover skills: ${describeError(error)}`);
   }
-}
-
-/** Puts the opened `agy` in a permission mode Desktop chose while it opened; false when `agy` did not take it. */
-async function resyncMode(
-  state: AcpSessionState,
-  live: LiveSession,
-  opened: OpenedSnapshot,
-): Promise<boolean> {
-  if (state.permissionMode === opened.openedPermissionMode) {
-    return true;
-  }
-  const agyMode = agyModeOf(state.permissionMode);
-  if (agyMode === undefined) {
-    return true;
-  }
-  const answer = await live.connection.request("session/set_mode", {
-    sessionId: live.acpSessionId,
-    modeId: agyMode,
-  });
-  if (answer.kind !== "result") {
-    detachDeadAcpSession(state, live.connection);
-    state.unusableReason = `agy did not take permission mode ${agyMode}`;
-    return false;
-  }
-  return true;
-}
-
-/** Hands the opened `agy` the MCP servers Desktop changed while it opened; false when it is no longer the live one. */
-async function resyncMcp(
-  state: AcpSessionState,
-  live: LiveSession,
-  opened: OpenedSnapshot,
-): Promise<boolean> {
-  if (state.lastParsedMcp !== opened.effectiveMcp) {
-    const step = async (): Promise<void> => {
-      if (state.isClosed || state.live !== live) {
-        return;
-      }
-      const outcome = await refreshMcpOnResume(state, live, state.lastParsedMcp);
-      if (outcome === "ended") {
-        detachDeadAcpSession(state, live.connection);
-        return;
-      }
-      if (outcome === "result") {
-        live.drawer.setMcpServerNames(sessionCardServerNamesOf(state.lastParsedMcp, state.ownMcpServers));
-      }
-    };
-    const next = state.mcpRefreshChain.then(step, step);
-    state.mcpRefreshChain = next;
-    await next;
-  }
-  return !state.isClosed && state.live === live;
-}
-
-async function adoptOpenedSession(
-  state: AcpSessionState,
-  wakeup: WakeupCoordinator,
-  options: OpenedSnapshot & { readonly live: LiveSession },
-): Promise<void> {
-  const { live } = options;
-  if (live.hasNativeSystemPromptAppend) {
-    state.pendingBridgeGuidance = undefined;
-  } else if (live.isFreshAgySession) {
-    // A brand-new session (first open, or a crash whose resume fell back to session/new) of an agent that takes no
-    // appended system prompt has never seen the brief, so the next prompt carries it, as this open's servers give it.
-    state.pendingBridgeGuidance = sessionBriefTextOf(state, options.effectiveMcp);
-  }
-  if (live.isFreshAgySession && live.noticeChars !== undefined) {
-    // The notice that connected the MCP folder's servers is what opened this conversation.
-    state.context.firstPrompt = { agySessionId: live.acpSessionId, chars: live.noticeChars };
-  }
-  state.resumeSessionId = live.sessionId;
-  state.hasEmittedSystemInit = true;
-  live.drawer.setMcpServerNames(sessionCardServerNamesOf(options.effectiveMcp, state.ownMcpServers));
-  if (!(await resyncMode(state, live, options))) {
-    return;
-  }
-  if (!(await resyncMcp(state, live, options))) {
-    return;
-  }
-  showOwnedSchedules(state, live.drawer);
-  await showCarriedRows(state);
-  if (state.isClosed || state.live !== live) {
-    return;
-  }
-  wakeup.attachLive(live);
-  await wakeup.afterUserTurn();
 }
 
 async function spawnLiveAcp(
@@ -242,10 +144,11 @@ async function openAndAdoptLiveSession(
   state.unusableReason = opened.unusableReason;
   state.live = opened.live;
   if (opened.live !== undefined) {
-    for (const message of opening.splice(0)) {
-      handleIncomingAcp(state, wakeup, { connection: opened.live.connection, message });
-    }
-    await adoptOpenedSession(state, wakeup, { live: opened.live, ...snapshot });
+    await adoptOrRollback(state, wakeup, {
+      opened: { ...opened, live: opened.live },
+      snapshot,
+      opening,
+    });
   }
   return state.live;
 }
@@ -270,10 +173,9 @@ async function ensureLiveSession(
   try {
     return await opening;
   } catch (error: unknown) {
-    if (state.live === undefined) {
-      // An open that threw failed as one that returned none did: the session is past its launch flags, and says why.
-      state.unusableReason = describeError(error);
-    }
+    // An open that threw failed as one that returned none did: no agent was adopted, the session is past its
+    // launch flags, and it says why.
+    state.unusableReason = describeError(error);
     throw error;
   } finally {
     state.liveOpening = undefined;
