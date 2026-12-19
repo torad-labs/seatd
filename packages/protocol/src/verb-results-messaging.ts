@@ -195,8 +195,8 @@ export const DELIVERY_FAILURE_KINDS = [
 ] as const;
 
 /**
- * One of these, or `"unknown"`: a row that did not fail, a failure of another kind, which may have typed
- * something, or a daemon built before the field. Only a named kind is ground for saying nothing was typed.
+ * One of these, or `"unknown"`: a row that did not fail, a failure of another kind, which may have sent
+ * something, or a daemon built before the field. Only a named kind is ground for saying nothing was sent.
  */
 export type DeliveryFailureKind = OrUnknown<(typeof DELIVERY_FAILURE_KINDS)[number]>;
 

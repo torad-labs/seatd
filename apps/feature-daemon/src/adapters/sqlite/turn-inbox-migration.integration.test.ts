@@ -194,6 +194,7 @@ describe("migration 21, the turn inbox", () => {
         ["recipient_episode", null],
         ["episode_key", null],
         ["managed", 0],
+        ["failure_kind", null],
       ]);
       // Migration 22 marks each caller key schema 21 wrote as old, since it may be a pinned send's (out-1, out-3).
       // Migration 27 gives a row still queued the session its seat ran when it was sent: episode 1 (out-2).

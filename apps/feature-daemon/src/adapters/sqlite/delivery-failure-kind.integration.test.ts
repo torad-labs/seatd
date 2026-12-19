@@ -4,6 +4,8 @@ import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { createDeliveryRepositorySqlite } from "./delivery.sqlite.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 
+const CHECK_FAILED = /CHECK constraint failed/u;
+
 function seatName(raw: string): SeatName {
   const parsed = parseSeatName(raw);
   if (!parsed.ok) {
@@ -32,10 +34,11 @@ function deliveryWith(messageId: string, key: string): StoredDelivery {
   };
 }
 
-test("failure_kind round-trips on a failed delivery and stays absent otherwise", () => {
+test("failure_kind round-trips on insert and update, stays absent otherwise, and rejects unknown values", () => {
   using seatd = openSeatdDatabase({ path: ":memory:" });
   const repository = createDeliveryRepositorySqlite({ database: seatd.database });
-  repository.insert(deliveryWith("msg-ok", "key-ok"));
+  const ok = deliveryWith("msg-ok", "key-ok");
+  repository.insert(ok);
   repository.insert({
     ...deliveryWith("msg-unasked", "key-unasked"),
     state: "failed",
@@ -44,4 +47,20 @@ test("failure_kind round-trips on a failed delivery and stays absent otherwise",
   });
   expect(repository.get("msg-ok")?.failureKind).toBeUndefined();
   expect(repository.get("msg-unasked")?.failureKind).toBe("launcher-not-asking");
+
+  const updated = deliveryWith("msg-updated", "key-updated");
+  repository.insert(updated);
+  repository.update({
+    ...updated,
+    state: "failed",
+    failureReason: "pipe seat: the seat's launcher did not ask for input within 5000 ms, so it carries none",
+    failureKind: "launcher-not-asking",
+  });
+  expect(repository.get("msg-updated")?.failureKind).toBe("launcher-not-asking");
+
+  expect(() => {
+    seatd.database
+      .query("UPDATE message_outbox SET failure_kind = 'not-a-kind' WHERE message_id = 'msg-ok'")
+      .run();
+  }).toThrow(CHECK_FAILED);
 });

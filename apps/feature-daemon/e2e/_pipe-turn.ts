@@ -10,8 +10,7 @@ import { type BootedDaemon, unwrap } from "./_harness.ts";
  * sent again, until a real-time deadline; anything else that fails the turn ends the test with the delivery row's own
  * reason.
  *
- * The refusals are told apart by `failureKind` (`launcher-not-asking`), never by the words of their reasons
- * (delivery.policy.ts, `failureKindOf`).
+ * The refusals are told apart by `failureKind` (`launcher-not-asking`), never by the words of their reasons.
  */
 
 const TAKEN_STATES: readonly string[] = ["actuated", "confirmed"];
