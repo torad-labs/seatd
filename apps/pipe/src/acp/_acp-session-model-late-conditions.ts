@@ -152,6 +152,7 @@ function lateSteerOf(facts: PromptFacts, own: PromptGiven): LateSteer | undefine
 interface LateSteerGroup {
   readonly opener: string;
   readonly lateMessage: string;
+  readonly donePrompt: number;
   readonly joined: readonly string[];
 }
 
@@ -179,7 +180,7 @@ function lateSteerGroupOf(input: LateOwn, opener: string): LateSteerGroup | unde
   if (resultCountIn(trace, messages) !== 1 || hasSuccessResultFor(trace, late.message)) {
     return undefined;
   }
-  return { opener, lateMessage: late.message, joined };
+  return { opener, lateMessage: late.message, donePrompt: late.done.prompt, joined };
 }
 
 /**
@@ -190,6 +191,40 @@ function lateSteerGroupOf(input: LateOwn, opener: string): LateSteerGroup | unde
  * own prompt as a turn that never ended; a message joined with the opener's prompt is seen let go. The translator let
  * the steer join while the turn unwound, and finishing it read everything `agy` held (`watchFinish`, `settleSteersAtTurnEnd`).
  */
+/** The validated late-steer group whose success result is the line at `at`, if that frame is one. */
+function lateSteerGroupAt(trace: Trace, at: number): LateSteerGroup | undefined {
+  const event = trace[at];
+  if (event?.kind !== "frame") {
+    return undefined;
+  }
+  const opener = successResultOf(event.line);
+  if (opener === undefined) {
+    return undefined;
+  }
+  const facts = promptFactsOf(trace);
+  for (const own of facts.prompts) {
+    const group = lateSteerGroupOf({ trace, facts, own, opener, at }, opener);
+    if (group !== undefined) {
+      return group;
+    }
+  }
+  return undefined;
+}
+
+function isLateSteerFinishOf(
+  trace: Trace,
+  at: number,
+  open: { readonly opener: string; readonly prompts: readonly { readonly prompt: number }[] } | undefined,
+): boolean {
+  const group = lateSteerGroupAt(trace, at);
+  return (
+    open !== undefined &&
+    group !== undefined &&
+    group.lateMessage === open.opener &&
+    open.prompts.every(({ prompt }) => prompt === group.donePrompt)
+  );
+}
+
 function lateSteerGroupMatches(
   trace: Trace,
   uuid: string | undefined,
@@ -198,37 +233,18 @@ function lateSteerGroupMatches(
   if (uuid === undefined) {
     return false;
   }
-  const facts = promptFactsOf(trace);
   return trace.some((event, at) => {
     if (event.kind !== "frame") {
       return false;
     }
-    const opener = successResultOf(event.line);
-    if (opener === undefined) {
-      return false;
-    }
-    return facts.prompts.some((own) => {
-      const group = lateSteerGroupOf({ trace, facts, own, opener, at }, opener);
-      return group !== undefined && isRole(group, uuid);
-    });
+    const group = lateSteerGroupAt(trace, at);
+    return group !== undefined && isRole(group, uuid);
   });
-}
-
-function isLateSteerNamingOpener(trace: Trace, uuid: string | undefined): boolean {
-  return lateSteerGroupMatches(trace, uuid, (group, id) => group.opener === id);
-}
-
-function isLateSteerNeverEnded(trace: Trace, uuid: string | undefined): boolean {
-  return lateSteerGroupMatches(trace, uuid, (group, id) => group.lateMessage === id);
 }
 
 function isLateSteerJoinedUnread(trace: Trace, uuid: string | undefined): boolean {
   return lateSteerGroupMatches(trace, uuid, (group, id) => group.joined.includes(id));
 }
 
-export {
-  isLateSteerJoinedUnread,
-  isLateSteerNamingOpener,
-  isLateSteerNeverEnded,
-  isLetGoBySteerDoneThenOwnCancel,
-};
+export type { LateSteerGroup };
+export { isLateSteerFinishOf, isLateSteerJoinedUnread, isLetGoBySteerDoneThenOwnCancel, lateSteerGroupAt };

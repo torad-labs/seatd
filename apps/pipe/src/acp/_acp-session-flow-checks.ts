@@ -18,11 +18,11 @@ import {
   onRead,
 } from "./_acp-session-flow-delivery.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
+import { isLateSteerFinishOf } from "./_acp-session-model-late-conditions.ts";
 import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
 import { createStopLedger } from "./_acp-session-stop-checks.ts";
-import { textViolations } from "./_acp-session-text-checks.ts";
+import { textViolations, utteranceOf } from "./_acp-session-text-checks.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The data-flow invariants of the session model: what Desktop sends reaches `agy`, and what `agy` says reaches
@@ -146,13 +146,14 @@ function onReported(state: FlowState, uuid: string): void {
 function onResult(
   state: FlowState,
   result: { readonly uuid: string | null; readonly isError: boolean; readonly isStopped: boolean },
+  isLateFinish: boolean,
 ): void {
   const { uuid, isError, isStopped } = result;
   if (uuid === null) {
     return;
   }
   const { open } = state;
-  if (open?.opener === uuid) {
+  if (open !== undefined && (open.opener === uuid || isLateFinish)) {
     checkAnswered(state, open);
     const endings = new Map(open.prompts.map(({ prompt }) => [prompt, state.endings.get(prompt)]));
     open.closed = { isError, endings };
@@ -178,18 +179,7 @@ function onResult(
   });
 }
 
-/** The utterance a `message_start` stream event opens; `false` marks the `assistant` completion that ends it. */
-function utteranceOf(line: JsonRecord): boolean | undefined {
-  if (line.type === "assistant") {
-    return false;
-  }
-  if (line.type === "stream_event" && stringField(recordField(line, "event"), "type") === "message_start") {
-    return true;
-  }
-  return undefined;
-}
-
-function onFrame(state: FlowState, line: JsonRecord): void {
+function onFrame(state: FlowState, line: JsonRecord, trace: Trace, at: number): void {
   const utterance = utteranceOf(line);
   if (utterance === true) {
     state.utteranceTurn = state.open;
@@ -215,11 +205,11 @@ function onFrame(state: FlowState, line: JsonRecord): void {
   }
   const result = resultOf(line);
   if (result !== undefined) {
-    onResult(state, result);
+    onResult(state, result, isLateSteerFinishOf(trace, at, state.open));
   }
 }
 
-function onEvent(state: FlowState, event: TraceEvent): void {
+function onEvent(state: FlowState, event: TraceEvent, trace: Trace, at: number): void {
   state.startFailures = state.countStartFailures(event);
   state.stops.note(event, {
     opener: state.open?.opener,
@@ -250,7 +240,7 @@ function onEvent(state: FlowState, event: TraceEvent): void {
   } else if (event.kind === "prompt_end") {
     onPromptEnd(state, event);
   } else if (event.kind === "frame") {
-    onFrame(state, event.line);
+    onFrame(state, event.line, trace, at);
   }
   noteLetGo(state);
 }
@@ -324,8 +314,8 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     stops: createStopLedger(),
     found: [],
   };
-  for (const event of trace) {
-    onEvent(state, event);
+  for (const [at, event] of trace.entries()) {
+    onEvent(state, event, trace, at);
   }
   const found = [...state.found, ...state.stops.found, ...textViolations(trace)];
   if (options.isEnd) {

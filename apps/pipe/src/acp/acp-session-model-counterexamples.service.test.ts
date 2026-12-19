@@ -252,3 +252,30 @@ test("a result for a joined message beside the opener's result is not excused", 
     expect(unexcused({ violations, trace: extra }).length).toBeGreaterThan(0);
   }
 });
+
+test("a turn after the late-refused-steer turn closes normally and a missing result names that turn", async () => {
+  const joined = GIVEN_BACK_EXCEPTIONS.find(
+    (candidate) => candidate.holdsFor.name === "isLateSteerJoinedUnread",
+  );
+  if (joined === undefined) {
+    throw new Error("the joined late-steer exception is missing");
+  }
+  const finish: ModelOp = { kind: "finish", end: "end_turn" };
+  for (const minimal of [LATE_STEER_OPS, joined.minimal]) {
+    const run = await runModel([...minimal, finish, { kind: "user" }, finish], joined.flags);
+    expect(unexcused(run)).toEqual([]);
+    const last = run.trace.findLast(
+      (event): event is Extract<TraceEvent, { readonly kind: "user" }> => event.kind === "user",
+    )?.uuid;
+    if (last === undefined) {
+      throw new Error("the run sent no following message");
+    }
+    const withoutResult = run.trace.filter(
+      (event) => event.kind !== "frame" || resultOf(event.line)?.uuid !== last,
+    );
+    const violations = violationsOf(withoutResult, { isEnd: true });
+    expect(unexcused({ trace: withoutResult, violations }).some((name) => name.includes(`(${last})`))).toBe(
+      true,
+    );
+  }
+});
