@@ -162,3 +162,44 @@ test("bounds the fallback status read after UNKNOWN_SEAT by the wait deadline", 
     rig.stop();
   }
 });
+
+test("exits 3 on interruption-only ended stamps without exit code or signal during daemon handover", async () => {
+  for (const end of ["faultTruncated", "daemonShutdown"] as const) {
+    const rig = startWaitDaemon();
+    const interruption = {
+      error: "UNKNOWN_SEAT",
+      reason: `unknown seat: worker (${end})`,
+      ended: { end, endedAt: ENDED_AT_MS },
+    };
+    rig.setSubscribeRefusal(interruption);
+    rig.setStatusRefusal(interruption);
+    try {
+      const result = await runWaitAgainst(rig, { until: ["dead"], timeoutMs: HANG_GUARD_MS });
+      expect(result.code).toBe(EXIT_CODE.unknown);
+      expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
+    } finally {
+      rig.stop();
+    }
+  }
+});
+
+test("exits 3 mid-wait when a subscribed seat's status reports an interruption-only ended stamp", async () => {
+  const rig = startWaitDaemon();
+  try {
+    const waiting = runWaitAgainst(rig, { until: ["dead"], timeoutMs: undefined });
+    while (rig.statusReads() < 1) {
+      await Bun.sleep(1);
+    }
+    rig.setStatusRefusal({
+      error: "UNKNOWN_SEAT",
+      reason: "unknown seat: worker (faultTruncated)",
+      ended: { end: "faultTruncated", endedAt: ENDED_AT_MS },
+    });
+    rig.pushEvent("exit");
+    const result = await settledWithin(waiting);
+    expect(result.code).toBe(EXIT_CODE.unknown);
+    expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({ ok: false, error: "UNKNOWN_SEAT" });
+  } finally {
+    rig.stop();
+  }
+});

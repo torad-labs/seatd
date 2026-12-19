@@ -16,9 +16,21 @@ function isUnknownSeat(failure: ClientFailure): boolean {
   return failure.kind === "refused" && failure.error === "UNKNOWN_SEAT";
 }
 
+function isInterruptionOnly(ended: SeatEnd): boolean {
+  return (
+    (ended.end === "faultTruncated" || ended.end === "daemonShutdown") &&
+    ended.exitCode === undefined &&
+    ended.signal === undefined
+  );
+}
+
 function endedOf(failure: ClientFailure): SeatEnd | undefined {
   if (failure.kind === "refused" && failure.error === "UNKNOWN_SEAT") {
-    return failure.ended;
+    const { ended } = failure;
+    if (ended === undefined || isInterruptionOnly(ended)) {
+      return undefined;
+    }
+    return ended;
   }
   return undefined;
 }
