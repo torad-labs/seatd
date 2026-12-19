@@ -158,7 +158,10 @@ describe("pipeReport", () => {
     ["a start with no pid", { seat: "desk", token: "t", event: "started" }],
     ["an exit code out of range", { seat: "desk", token: "t", event: "exited", code: 300 }],
     ["a replacement with no pid", { seat: "desk", token: "t", event: "replaced" }],
-    ["a replacement generation below zero", { seat: "desk", token: "t", event: "replacing", replacement: -1 }],
+    [
+      "a replacement generation below zero",
+      { seat: "desk", token: "t", event: "replacing", replacement: -1 },
+    ],
     ["an event it does not know", { seat: "desk", token: "t", event: "paused" }],
   ])("refuses %s", (_case, args) => {
     expect(parsePipeReport(args)).toMatchObject({ ok: false, error: { code: "MALFORMED" } });
