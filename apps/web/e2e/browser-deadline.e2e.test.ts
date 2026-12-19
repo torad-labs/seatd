@@ -16,7 +16,7 @@ const TEST_TIMEOUT_MS = 30_000;
  * `.resolves` can lose a child's exit (bun#45365).
  */
 async function inProcess(body: string): Promise<{ stdout: string; stderr: string; isExited: boolean }> {
-  const script = `const { withinDeadline, reportStillWaiting } = await import(${JSON.stringify(ADAPTER)});\n${body}`;
+  const script = `const { Observed, withinDeadline, reportStillWaiting } = await import(${JSON.stringify(ADAPTER)});\n${body}`;
   const child = Bun.spawn([process.execPath, "-e", script], {
     stdin: "ignore",
     stdout: "pipe",
@@ -69,6 +69,35 @@ test(
 
     expect(JSON.parse(run.stdout)).toEqual({ result: "in time" });
     expect(run.isExited).toBe(true);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+test(
+  "a wait with a bound fails at its limit naming what it saw then, and names it while open",
+  async () => {
+    const run = await inProcess(`
+    const observed = new Observed();
+    const started = performance.now();
+    const open = observed.when(() => false, "a paint that never comes", {
+      limitMs: ${LIMIT_MS},
+      details: () => "held requests [resize], screen READY",
+    });
+    await new Promise((resume) => setTimeout(resume, 50));
+    await reportStillWaiting();
+    const failure = await open.then(() => "it ended", (error) => String(error));
+    const elapsedMs = performance.now() - started;
+    console.log(JSON.stringify({ failure, isOnTime: elapsedMs < ${LIMIT_MS + LATENESS_MS}, elapsedMs }));
+    `);
+
+    expect(run.stderr).toContain(
+      "still waiting for: a paint that never comes; saw held requests [resize], screen READY",
+    );
+    expect(JSON.parse(run.stdout)).toEqual({
+      failure: `Error: Still waiting after ${LIMIT_MS} ms for a paint that never comes; saw held requests [resize], screen READY`,
+      isOnTime: true,
+      elapsedMs: expect.any(Number),
+    });
   },
   TEST_TIMEOUT_MS,
 );

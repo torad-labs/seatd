@@ -42,6 +42,17 @@ export async function visibleText(page: Page): Promise<string> {
   return text;
 }
 
+/** The terminal's visible rows as text, at most `limit` characters: what a failed wait quotes back. */
+export async function terminalText(page: Page, limit: number): Promise<string> {
+  return await page.evaluate((max: number) => {
+    const rows = document.querySelector("#terminal .xterm-rows");
+    if (rows === null) {
+      return "(no terminal rows)";
+    }
+    return (rows.textContent ?? "").slice(0, max);
+  }, limit);
+}
+
 export async function typeMarker(page: Page): Promise<string> {
   await page.bringToFront();
   await page.getByRole("button", { name: "Keyboard", exact: true }).click();

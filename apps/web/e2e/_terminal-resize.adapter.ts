@@ -2,7 +2,12 @@ import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { Page, WebSocketRoute } from "playwright";
 import { Observed } from "./_browser-observed.adapter.ts";
-import { runCommand, waitForTerminal, waitForVisibleCellPosition } from "./_terminal-journey.adapter.ts";
+import {
+  runCommand,
+  terminalText,
+  waitForTerminal,
+  waitForVisibleCellPosition,
+} from "./_terminal-journey.adapter.ts";
 
 type WireMessage = Parameters<WebSocketRoute["send"]>[0];
 const TARGET_X = 2;
@@ -83,9 +88,116 @@ function readFrames(message: WireMessage, decoder: FrameDecoder): JsonValue[] {
   });
 }
 
+/** How long a delayed resize or old paint may take before the wait fails saying what the page showed. */
+const RESIZE_WAIT_LIMIT_MS = 60_000;
+/** How much of the terminal's text its failed waits quote back. */
+const SCREEN_QUOTE_CHARS = 300;
+
 interface DelayedMessage {
   readonly receiver: WebSocketRoute;
   readonly message: WireMessage;
+  readonly label: string;
+}
+
+interface DelayState {
+  readonly requests: DelayedMessage[];
+  readonly output: DelayedMessage[];
+  readonly observed: Observed;
+  lastResizeGrid: string | undefined;
+  shouldHoldResize: boolean;
+  shouldHoldPaint: boolean;
+  isRequestHeld: boolean;
+  isOutputHeld: boolean;
+}
+
+function verbsOf(values: readonly JsonValue[]): string {
+  return values
+    .map((value) => {
+      if (isRecord(value) && typeof value.verb === "string") {
+        return value.verb;
+      }
+      return "other";
+    })
+    .join(",");
+}
+
+/**
+ * The grid a browser `resize` request asks for, or undefined when the message carries no resize. The browser sends a
+ * resize of the grid it already has a moment after its first paint; only one asking for another grid carries the
+ * viewport change the test delays, so a resize to the same grid must not start the delay and hold the keys behind it.
+ */
+function resizeGridOf(values: readonly JsonValue[]): string | undefined {
+  const frame = values.find((value) => isRecord(value) && value.verb === "resize");
+  if (frame === undefined || !isRecord(frame)) {
+    return undefined;
+  }
+  const { args } = frame;
+  if (
+    args !== undefined &&
+    isRecord(args) &&
+    typeof args.cols === "number" &&
+    typeof args.rows === "number"
+  ) {
+    return `${String(args.cols)}x${String(args.rows)}`;
+  }
+  return "resize";
+}
+
+/** Holds a request once a resize to a new grid arrives, and every request after it to keep the connection's order. */
+function onBrowserMessage(
+  state: DelayState,
+  upstream: WebSocketRoute,
+  values: readonly JsonValue[],
+  message: WireMessage,
+): void {
+  const grid = resizeGridOf(values);
+  if (!state.isRequestHeld && grid !== undefined) {
+    if (state.shouldHoldResize && grid !== state.lastResizeGrid) {
+      state.isRequestHeld = true;
+    }
+    state.lastResizeGrid = grid;
+  }
+  if (state.isRequestHeld) {
+    state.requests.push({ receiver: upstream, message, label: verbsOf(values) });
+    state.observed.changed();
+  } else {
+    upstream.send(message);
+  }
+}
+
+/** Holds the paint that carries the old grid's status, and every output message after it to keep their order. */
+function onUpstreamMessage(
+  state: DelayState,
+  browser: WebSocketRoute,
+  values: readonly JsonValue[],
+  message: WireMessage,
+): void {
+  if (
+    state.shouldHoldPaint &&
+    values.some(
+      (value) => isRecord(value) && typeof value.data === "string" && value.data.includes("OLD_SNAPSHOT"),
+    )
+  ) {
+    state.isOutputHeld = true;
+  }
+  if (state.isOutputHeld) {
+    state.output.push({ receiver: browser, message, label: "output" });
+    state.observed.changed();
+  } else {
+    browser.send(message);
+  }
+}
+
+/** What the page shows when a delayed resize or old paint has not come: the held requests and the terminal's text. */
+async function delayDetailsOf(page: Page, state: DelayState): Promise<string> {
+  const queued = state.requests.map((request) => request.label).join(" | ");
+  const held = `held requests [${queued}], held output ${String(state.output.length)}`;
+  try {
+    const screen = await terminalText(page, SCREEN_QUOTE_CHARS);
+    return `${held}, screen ${JSON.stringify(screen)}`;
+  } catch (error: unknown) {
+    return `${held}, screen unreadable: ${String(error)}`;
+  }
 }
 
 /** Delay genuine messages while preserving all request and output ordering within each connection. */
@@ -96,65 +208,52 @@ async function delayResizeAndPaint(page: Page): Promise<{
   releasePaint(): void;
   releaseResize(): void;
 }> {
-  const requests: DelayedMessage[] = [];
-  const output: DelayedMessage[] = [];
-  const observed = new Observed();
-  let shouldHoldResize = false;
-  let shouldHoldPaint = false;
-  let isRequestHeld = false;
-  let isOutputHeld = false;
+  const state: DelayState = {
+    requests: [],
+    output: [],
+    observed: new Observed(),
+    lastResizeGrid: undefined,
+    shouldHoldResize: false,
+    shouldHoldPaint: false,
+    isRequestHeld: false,
+    isOutputHeld: false,
+  };
   await page.routeWebSocket("**/api/terminal", (browser) => {
     const upstream = browser.connectToServer();
     const sent = new FrameDecoder();
     const received = new FrameDecoder();
-    browser.onMessage((message) => {
-      const values = readFrames(message, sent);
-      if (shouldHoldResize && values.some((value) => isRecord(value) && value.verb === "resize")) {
-        isRequestHeld = true;
-      }
-      if (isRequestHeld) {
-        requests.push({ receiver: upstream, message });
-        observed.changed();
-      } else {
-        upstream.send(message);
-      }
-    });
-    upstream.onMessage((message) => {
-      const values = readFrames(message, received);
-      if (
-        shouldHoldPaint &&
-        values.some(
-          (value) => isRecord(value) && typeof value.data === "string" && value.data.includes("OLD_SNAPSHOT"),
-        )
-      ) {
-        isOutputHeld = true;
-      }
-      if (isOutputHeld) {
-        output.push({ receiver: browser, message });
-        observed.changed();
-      } else {
-        browser.send(message);
-      }
-    });
+    browser.onMessage((message) => onBrowserMessage(state, upstream, readFrames(message, sent), message));
+    upstream.onMessage((message) =>
+      onUpstreamMessage(state, browser, readFrames(message, received), message),
+    );
   });
+  const details = (): Promise<string> => delayDetailsOf(page, state);
   return {
     arm(): void {
-      shouldHoldResize = true;
-      shouldHoldPaint = true;
+      state.shouldHoldResize = true;
+      state.shouldHoldPaint = true;
     },
-    waitForOldPaint: () => observed.when(() => output.length > 0, "queued old-grid paint"),
-    waitForResize: () => observed.when(() => requests.length > 0, "delayed resize request"),
+    waitForOldPaint: () =>
+      state.observed.when(() => state.output.length > 0, "queued old-grid paint", {
+        limitMs: RESIZE_WAIT_LIMIT_MS,
+        details,
+      }),
+    waitForResize: () =>
+      state.observed.when(() => state.requests.length > 0, "delayed resize request", {
+        limitMs: RESIZE_WAIT_LIMIT_MS,
+        details,
+      }),
     releasePaint(): void {
-      shouldHoldPaint = false;
-      isOutputHeld = false;
-      for (const queued of output.splice(0)) {
+      state.shouldHoldPaint = false;
+      state.isOutputHeld = false;
+      for (const queued of state.output.splice(0)) {
         queued.receiver.send(queued.message);
       }
     },
     releaseResize(): void {
-      shouldHoldResize = false;
-      isRequestHeld = false;
-      for (const queued of requests.splice(0)) {
+      state.shouldHoldResize = false;
+      state.isRequestHeld = false;
+      for (const queued of state.requests.splice(0)) {
         queued.receiver.send(queued.message);
       }
     },
