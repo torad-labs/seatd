@@ -44,7 +44,9 @@ const END_TURN: ModelOp = { kind: "finish", end: "end_turn" };
  * sixteenth is the eighth with an effort chosen at launch, kept so each answer stays true to what happened. The
  * seventeenth: a steer `agy` refused while it waited on a question the translator had not read yet waits in the turn
  * until the question is answered; Send now on it is `applied` and stops the turn, where `too_late` would leave the
- * person's next message stuck behind a question they never saw.
+ * person's next message stuck behind a question they never saw. The eighteenth (seed -170403989): a Stop while a
+ * turn `agy` began itself ran cancelled that turn and left the waiting messages to run; the checker took a waiting
+ * message for settled by the Stop and called the `too_late` on a later message, rightly behind it, wrong.
  */
 const SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -289,6 +291,22 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "exit", isPromptFirst: false },
     ],
     flags: { model: NEON_NAME, effort: undefined },
+  },
+  {
+    name: "Send now on a message behind another, after a Stop cancelled a turn agy began itself, is too late and the other runs first",
+    // Seed -170403989: a Stop during a turn `agy` began itself left the messages waiting to run.
+    ops: [
+      { kind: "initialize" },
+      { kind: "update", update: "tool_call" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      LATER,
+      LATER,
+      STOP,
+      { kind: "mode", mode: "default" },
+      USER,
+      { kind: "send_now", pick: 0 },
+    ],
+    flags: { model: NEON_NAME, effort: "low" },
   },
 ];
 

@@ -274,6 +274,17 @@ function isOwnRead(
   );
 }
 
+/** The last prompt that carried each Desktop message, over the whole run. */
+function lastPromptsOf(trace: Trace): ReadonlyMap<string, number> {
+  const last = new Map<string, number>();
+  for (const event of trace) {
+    if (event.kind === "prompt" && event.message !== undefined) {
+      last.set(event.message, event.prompt);
+    }
+  }
+  return last;
+}
+
 export type { PromptEnding, Trace, TraceEvent };
 export {
   answeredIdOf,
@@ -286,6 +297,7 @@ export {
   framesOf,
   isAgentWorkFrame,
   isOwnRead,
+  lastPromptsOf,
   messageText,
   promptMessagesOf,
   resultOf,

@@ -1,5 +1,13 @@
-import { answeredIdOf, echoedOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import {
+  answeredIdOf,
+  echoedOf,
+  lastPromptsOf,
+  resultOf,
+  type Trace,
+  type TraceEvent,
+} from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
+import { createAgyActivity } from "./_acp-session-stop-checks.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -73,6 +81,7 @@ interface SendNowWalk {
   readonly deciding: Set<string>;
   /** Send now requests by id, with the message each names. */
   readonly asked: Map<string, string>;
+  readonly agy: ReturnType<typeof createAgyActivity>;
   pressed: Pressed | undefined;
   readonly found: Violation[];
 }
@@ -99,13 +108,11 @@ function isWaiting(walk: SendNowWalk, message: string): boolean {
   return !(walk.given.has(message) || walk.settled.has(message));
 }
 
-/** A `too_late` on the next message to run, which nothing can have taken (see the header). */
 function onTooLate(walk: SendNowWalk, uuid: string): void {
   const isAhead = (message: string): boolean =>
     !(walk.shown.has(message) || walk.settled.has(message) || message === walk.open?.opener);
-  const isNext = isWaiting(walk, uuid) && walk.sent.find(isAhead) === uuid;
   const canBeTaken = walk.open === undefined && (!walk.isAgyOpen || walk.unanswered.size > 0);
-  if (isNext && !canBeTaken && !walk.hooked.has(uuid)) {
+  if (isWaiting(walk, uuid) && walk.sent.find(isAhead) === uuid && !canBeTaken && !walk.hooked.has(uuid)) {
     report(walk, "it was answered too late while it was the next message to run", uuid);
   }
 }
@@ -226,25 +233,15 @@ function returnRefused(walk: SendNowWalk, message: string | undefined, refused: 
   }
 }
 
-function lastPromptsOf(trace: Trace): ReadonlyMap<string, number> {
-  const last = new Map<string, number>();
-  for (const event of trace) {
-    if (event.kind === "prompt" && event.message !== undefined) {
-      last.set(event.message, event.prompt);
-    }
-  }
-  return last;
-}
-
-/** A Stop ends the open turn; with none open it reaches every message waiting. */
+/** A Stop ends the open turn; with `agy` running a turn it began itself, that turn is what it stops, not the queue. */
 function onStop(walk: SendNowWalk): void {
   walk.pressed = undefined;
   if (walk.open !== undefined) {
     walk.open.isStopped = true;
-    return;
-  }
-  for (const message of walk.sent.filter((sent) => isWaiting(walk, sent))) {
-    walk.settled.add(message);
+  } else if (walk.agy.isIdle()) {
+    for (const message of walk.sent.filter((sent) => isWaiting(walk, sent))) {
+      walk.settled.add(message);
+    }
   }
 }
 
@@ -276,6 +273,7 @@ function onHooks(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
 }
 
 function onEvent(walk: SendNowWalk, event: TraceEvent): void {
+  walk.agy.note(event, walk.open !== undefined);
   if (event.kind === "user") {
     walk.sent.push(event.uuid);
   } else if (event.kind === "control") {
@@ -315,6 +313,7 @@ function sendNowViolations(trace: Trace): readonly Violation[] {
     open: undefined,
     deciding: new Set(),
     asked: new Map(),
+    agy: createAgyActivity(),
     pressed: undefined,
     found: [],
   };
