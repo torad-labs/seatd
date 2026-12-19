@@ -129,11 +129,33 @@ function verdictOf(problem: string | undefined, end: PipeEventEnd): Verdict {
   return { code: EXIT_WHOLE, notes };
 }
 
+function isClosedStderr(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if (
+    "code" in error &&
+    (error.code === "EPIPE" || error.code === "EBADF" || error.code === "ERR_STREAM_DESTROYED")
+  ) {
+    return true;
+  }
+  return error.message === "stderr stream closed" || error.message === "stderr closed before drain";
+}
+
 async function say(notes: readonly string[]): Promise<void> {
-  if (notes.length > 0) {
+  if (notes.length === 0) {
+    return;
+  }
+  try {
     await writeStderrWithBackpressure(
       new TextEncoder().encode(notes.map((note) => `seatd-pipe: ${note}\n`).join("")),
     );
+  } catch (error: unknown) {
+    // When stderr is closed (e.g. `2>&-`), there is nowhere else to print notes; keep the verdict exit code.
+    if (isClosedStderr(error)) {
+      return;
+    }
+    throw error;
   }
 }
 

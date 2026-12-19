@@ -1,4 +1,5 @@
 import { describeError } from "./pipe-relay-framing.policy.ts";
+import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /*
  * Bounded stream draining and iterative async loop helpers for `seatd-pipe`:
@@ -79,23 +80,108 @@ function toReadOutcome(result: IteratorResult<Uint8Array>): ReadOutcome {
   return { kind: "chunk", value: result.value };
 }
 
+const GRACE_TICK_MS = 100;
+
+type PendingState<Value> =
+  | { readonly kind: "value"; readonly value: Value }
+  | { readonly kind: "error"; readonly error: unknown };
+
+function watchPending<Value>(pending: Promise<Value>): {
+  tick(after: (ms: number, fire: () => void) => () => void, ms: number): Promise<TimeoutOutcome<Value>>;
+} {
+  let settled: PendingState<Value> | undefined;
+  let notify: (() => void) | undefined;
+  pending.then(
+    (value) => {
+      settled = { kind: "value", value };
+      notify?.();
+    },
+    (error: unknown) => {
+      settled = { kind: "error", error };
+      notify?.();
+    },
+  );
+  return {
+    tick(
+      after: (delayMs: number, fire: () => void) => () => void,
+      ms: number,
+    ): Promise<TimeoutOutcome<Value>> {
+      if (settled !== undefined) {
+        if (settled.kind === "error") {
+          return Promise.reject(settled.error);
+        }
+        return Promise.resolve({ kind: "value", value: settled.value });
+      }
+      const wait = Promise.withResolvers<TimeoutOutcome<Value>>();
+      const cancel = after(Math.max(0, ms), () => {
+        notify = undefined;
+        wait.resolve({ kind: "timeout" });
+      });
+      notify = (): void => {
+        cancel();
+        notify = undefined;
+        if (settled?.kind === "error") {
+          wait.reject(settled.error);
+          return;
+        }
+        if (settled?.kind === "value") {
+          wait.resolve({ kind: "value", value: settled.value });
+        }
+      };
+      return wait.promise;
+    },
+  };
+}
+
+/**
+ * Waits for `pending` in `wait.tickMs` steps, attaching one reaction to `pending` so long silent waits do not
+ * accumulate listeners. Once `patience.waitedMs` reaches `wait.graceMs`, one more silent tick confirms the
+ * timeout so input that arrived during an event-loop stall is not dropped on the first expired timer.
+ */
+async function readWithTicks<Value>(
+  pending: Promise<Value>,
+  patience: { waitedMs: number },
+  wait: {
+    readonly graceMs: number;
+    readonly tickMs: number;
+    after(milliseconds: number, fire: () => void): () => void;
+  },
+): Promise<TimeoutOutcome<Value>> {
+  const watched = watchPending(pending);
+  let result: TimeoutOutcome<Value> = { kind: "timeout" };
+  await runUntilDone(undefined, async () => {
+    const outcome = await watched.tick(wait.after, wait.tickMs);
+    if (outcome.kind === "value") {
+      result = outcome;
+      return { kind: "done" };
+    }
+    patience.waitedMs += wait.tickMs;
+    if (patience.waitedMs < wait.graceMs) {
+      return { kind: "continue", next: undefined };
+    }
+    result = await watched.tick(wait.after, wait.tickMs);
+    return { kind: "done" };
+  });
+  return result;
+}
+
 async function readWithGrace(
   pending: Promise<IteratorResult<Uint8Array>>,
   graceMs: number,
 ): Promise<ReadOutcome> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<ReadOutcome>((resolve) => {
-    timer = setTimeout(() => {
-      resolve({ kind: "timedOut" });
-    }, graceMs);
-  });
-  try {
-    return await Promise.race([pending.then(toReadOutcome), timeout]);
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
+  const outcome = await readWithTicks(
+    pending,
+    { waitedMs: 0 },
+    {
+      graceMs,
+      tickMs: Math.min(GRACE_TICK_MS, Math.max(0, graceMs)),
+      after: SYSTEM_TIMER.after,
+    },
+  );
+  if (outcome.kind === "timeout") {
+    return { kind: "timedOut" };
   }
+  return toReadOutcome(outcome.value);
 }
 
 async function nextReadOutcome(
@@ -197,4 +283,4 @@ async function raceWithTimeout<Value>(
 }
 
 export type { DrainTrigger, LoopStep, TimeoutOutcome };
-export { createDrainTrigger, raceWithTimeout, readStreamWithDrain, runUntilDone };
+export { createDrainTrigger, raceWithTimeout, readStreamWithDrain, readWithTicks, runUntilDone };

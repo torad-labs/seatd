@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
+import { createDrainTrigger, readStreamWithDrain, readWithTicks } from "./pipe-stream-drain.service.ts";
+
+const DRAIN_GRACE_MS = 200;
+const LOOP_HOLD_MS = 500;
+const SILENT_TICKS = 12;
+const TICK_MS = 100;
 
 test("a consumer that fails closes the source, so a child still writing ends instead of blocking", async () => {
   // An endless writer: with the read end left open it blocks on a full pipe for good, so it can only end because the
@@ -28,4 +33,85 @@ test("a consumer that fails closes the source, so a child still writing ends ins
   } finally {
     child.kill();
   }
+});
+
+test("after drain is triggered, input that arrived while the loop was held is still delivered", async () => {
+  const holder = Bun.spawn(["/bin/sh", "-c", "printf go; sleep 5"], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const child = Bun.spawn(["/bin/sh", "-c", "sleep 0.2; printf waiting; sleep 5"], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  try {
+    const drain = createDrainTrigger();
+    drain.trigger(DRAIN_GRACE_MS);
+    const received: string[] = [];
+    const decoder = new TextDecoder();
+    const held = holder.stdout
+      .getReader()
+      .read()
+      .then(() => {
+        Bun.sleepSync(LOOP_HOLD_MS);
+      });
+    await readStreamWithDrain(child.stdout, {
+      drain,
+      onChunk: (chunk: Uint8Array): Promise<void> => {
+        received.push(decoder.decode(chunk));
+        child.kill();
+        return Promise.resolve();
+      },
+    });
+    await held;
+    expect(received.join("")).toBe("waiting");
+  } finally {
+    holder.kill();
+    child.kill();
+  }
+});
+
+test("a silent read waits across many ticks and still delivers its value or rejection", async () => {
+  const timers: Array<() => void> = [];
+  const after = (_ms: number, fire: () => void): (() => void) => {
+    timers.push(fire);
+    return (): void => {
+      const index = timers.indexOf(fire);
+      if (index !== -1) {
+        timers.splice(index, 1);
+      }
+    };
+  };
+  const deferred = Promise.withResolvers<string>();
+  const reading = readWithTicks(
+    deferred.promise,
+    { waitedMs: 0 },
+    { graceMs: SILENT_TICKS * TICK_MS * 2, tickMs: TICK_MS, after },
+  );
+  for (let tick = 0; tick < SILENT_TICKS; tick += 1) {
+    const fire = timers.shift();
+    fire?.();
+    await Bun.sleep(0);
+  }
+  deferred.resolve("late-value");
+  expect(await reading).toEqual({ kind: "value", value: "late-value" });
+
+  const failing = Promise.withResolvers<string>();
+  const failedRead = readWithTicks(
+    failing.promise,
+    { waitedMs: 0 },
+    { graceMs: SILENT_TICKS * TICK_MS, tickMs: TICK_MS, after },
+  );
+  timers.shift()?.();
+  await Bun.sleep(0);
+  failing.reject(new Error("read failed"));
+  // Not through `.rejects`, which can hang the run silently (oven-sh/bun#45365); remove when Bun > 1.4.5.
+  const outcome = await failedRead.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(outcome).toBeInstanceOf(Error);
+  expect(outcome).toMatchObject({ message: "read failed" });
 });
