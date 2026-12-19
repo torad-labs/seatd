@@ -2,6 +2,7 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import type { Result } from "@seatd/protocol/protocol-result";
+import type { SeatKind } from "@seatd/protocol/seat-classification";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
@@ -138,6 +139,12 @@ export interface Registration {
   readonly root: string | undefined;
   /** The Claude Desktop session that started the launcher, which a registration again names too. */
   readonly hostSession: string | undefined;
+  /** Optional classification (`"interactive"` default or `"worker"`), re-sent on adoption. */
+  readonly kind?: SeatKind | undefined;
+  /** Whether the seat is marked ephemeral, re-sent on adoption. */
+  readonly isEphemeral?: boolean | undefined;
+  /** Bounded key/value metadata tags, re-sent on adoption. */
+  readonly tags?: Readonly<Record<string, string>> | undefined;
   client: SeatdClient | undefined;
   /** A live child was accepted on this connection, initially or after adoption. */
   onRegistered?(): void;

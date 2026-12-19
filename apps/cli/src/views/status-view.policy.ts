@@ -165,6 +165,16 @@ function statusFields(result: StatusResult, now: number | undefined): Field[] {
   if (result.work !== undefined) {
     fields.push({ label: "work", value: [result.work] });
   }
+  if (result.kind !== undefined && result.kind !== "interactive") {
+    fields.push({ label: "kind", value: [result.kind] });
+  }
+  if (result.isEphemeral === true) {
+    fields.push({ label: "ephemeral", value: ["yes"] });
+  }
+  const tagEntries = Object.entries(result.tags ?? {});
+  if (tagEntries.length > 0) {
+    fields.push({ label: "tags", value: [tagEntries.map(([key, value]) => `${key}=${value}`).join(", ")] });
+  }
   if (result.launch !== undefined) {
     fields.push(...launchFields(result.launch, now));
   }

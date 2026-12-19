@@ -1,3 +1,4 @@
+import type { SeatKind } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { StatusLaunchSnapshot, StatusPressureSnapshot } from "./status.types.ts";
 
@@ -15,6 +16,9 @@ export interface StatusProcessPort {
         readonly id?: string | undefined;
         readonly work: string | undefined;
         readonly launch?: StatusLaunchSnapshot | undefined;
+        readonly kind?: SeatKind | undefined;
+        readonly isEphemeral?: boolean | undefined;
+        readonly tags?: Readonly<Record<string, string>> | undefined;
       }
     | undefined;
   /**

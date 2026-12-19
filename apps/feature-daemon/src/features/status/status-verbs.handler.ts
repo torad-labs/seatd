@@ -1,6 +1,7 @@
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
+import { writeSeatClassificationFields } from "@seatd/protocol/seat-classification";
 import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
 import { type StatusPressure, statusPressureFields } from "@seatd/protocol/status-pressure";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
@@ -79,6 +80,26 @@ function pressureOf(pressure: StatusPressureSnapshot | undefined): StatusPressur
  * `LAST_ASSISTANT_CUT_MARKER` when anything was cut. The run's pressure follows `launch`, last, and only when
  * something in it is set, so a quiet seat's reply is what it was before the section existed.
  */
+function activitySectionOf(activity: NonNullable<StatusResult["activity"]>): JsonObject {
+  return {
+    // Protocol 1 clients know only the original four states; evidence carries an unknown assessment.
+    state: reportedStateOf(activity.state),
+    source: activity.source,
+    observedAt: activity.observedAt,
+    lastOutputAt: activity.lastOutputAt ?? null,
+    evidence: {
+      state: activity.evidence.state,
+      reason: activity.evidence.reason,
+      coverage: activity.evidence.coverage,
+      sampledAt: activity.evidence.sampledAt,
+      processCount: activity.evidence.processCount,
+      cpuDeltaTicks: activity.evidence.cpuDeltaTicks ?? null,
+      terminalInputCount: activity.evidence.terminalInputCount,
+      uncertainties: [...activity.evidence.uncertainties],
+    },
+  };
+}
+
 function statusObjectOf(status: StatusResult): JsonObject {
   const { process, screen, episode, declaration } = status;
   const result: JsonObject = {
@@ -105,40 +126,16 @@ function statusObjectOf(status: StatusResult): JsonObject {
       source: status.lastAssistant.source,
     },
   };
-  const pressure = statusPressureFields(pressureOf(status.pressure));
-  if (status.activity === undefined) {
-    return {
-      ...result,
-      work: status.work ?? null,
-      launch: writeSeatLaunchSection(status.launch),
-      ...pressure,
-    };
-  }
-  return {
-    ...result,
-    activity: {
-      // Protocol 1 clients know only the original four states; evidence carries an unknown assessment.
-      state: reportedStateOf(status.activity.state),
-      source: status.activity.source,
-      observedAt: status.activity.observedAt,
-      lastOutputAt: status.activity.lastOutputAt ?? null,
-      evidence: {
-        state: status.activity.evidence.state,
-        reason: status.activity.evidence.reason,
-        coverage: status.activity.evidence.coverage,
-        sampledAt: status.activity.evidence.sampledAt,
-        processCount: status.activity.evidence.processCount,
-        cpuDeltaTicks: status.activity.evidence.cpuDeltaTicks ?? null,
-        terminalInputCount: status.activity.evidence.terminalInputCount,
-        uncertainties: [...status.activity.evidence.uncertainties],
-      },
-    },
-    // Behind `work-label`, after every field a client built before it reads.
+  const tail = {
     work: status.work ?? null,
-    // What the seat runs and who started it, after `work` (15-fleet-commands.md §5).
     launch: writeSeatLaunchSection(status.launch),
-    ...pressure,
+    ...writeSeatClassificationFields(status),
+    ...statusPressureFields(pressureOf(status.pressure)),
   };
+  if (status.activity === undefined) {
+    return { ...result, ...tail };
+  }
+  return { ...result, activity: activitySectionOf(status.activity), ...tail };
 }
 
 async function runStatus(context: StatusContext, args: SeatArguments): Promise<VerbReply> {

@@ -1,9 +1,18 @@
+import {
+  MAX_SEAT_TAGS,
+  MAX_SEAT_TAGS_BYTES,
+  parseSeatKind,
+  parseSeatTagEntry,
+  type SeatKind,
+  seatTagsByteLength,
+} from "@seatd/protocol/seat-classification";
+
 /**
  * The launcher's options end at the command or `--`; the command's arguments pass through verbatim.
  */
 
 const PIPE_USAGE =
-  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
+  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
 
 interface LauncherOptions {
   name: string | undefined;
@@ -15,10 +24,14 @@ interface LauncherOptions {
   harnessMap: string | undefined;
   extraSettings: string[];
   agyReads: "session" | "off" | undefined;
+  kind?: SeatKind;
+  isEphemeral?: boolean;
+  tags?: Map<string, string>;
 }
 
-interface PipeOptions extends Omit<Readonly<LauncherOptions>, "extraSettings"> {
+interface PipeOptions extends Omit<Readonly<LauncherOptions>, "extraSettings" | "tags"> {
   readonly extraSettings: readonly string[];
+  readonly tags?: Readonly<Record<string, string>>;
   readonly command: string;
   readonly args: readonly string[];
 }
@@ -55,10 +68,53 @@ const TERMINAL_OPTIONS = new Map<string, "help" | "version">([
 
 const OPTION_AND_VALUE = 2;
 
+function takeTagOption(taken: LauncherOptions, value: string | undefined): "usage" | typeof OPTION_AND_VALUE {
+  if (value === undefined || value.length === 0) {
+    return "usage";
+  }
+  const entry = parseSeatTagEntry(value);
+  if (!entry.ok) {
+    return "usage";
+  }
+  const tags = taken.tags ?? new Map<string, string>();
+  tags.set(entry.value[0], entry.value[1]);
+  if (tags.size > MAX_SEAT_TAGS) {
+    return "usage";
+  }
+  taken.tags = tags;
+  return OPTION_AND_VALUE;
+}
+
+function takeClassificationOption(
+  taken: LauncherOptions,
+  { word, value }: { readonly word: string; readonly value: string | undefined },
+): "usage" | 1 | typeof OPTION_AND_VALUE | undefined {
+  if (word === "--ephemeral") {
+    taken.isEphemeral = true;
+    return 1;
+  }
+  if (word === "--kind") {
+    const kind = parseSeatKind(value);
+    if (value === undefined || value.length === 0 || !kind.ok || kind.value === undefined) {
+      return "usage";
+    }
+    taken.kind = kind.value;
+    return OPTION_AND_VALUE;
+  }
+  if (word === "--tag") {
+    return takeTagOption(taken, value);
+  }
+  return undefined;
+}
+
 function takeOption(
   taken: LauncherOptions,
   { word, value }: { readonly word: string; readonly value: string | undefined },
 ): "command" | "usage" | 1 | typeof OPTION_AND_VALUE {
+  const classification = takeClassificationOption(taken, { word, value });
+  if (classification !== undefined) {
+    return classification;
+  }
   const isJoinedAgyReads = word.startsWith("--agy-reads=");
   if (word === "--agy-reads" || isJoinedAgyReads) {
     let mode = value;
@@ -88,6 +144,19 @@ function takeOption(
   return OPTION_AND_VALUE;
 }
 
+function finalTagsOf(
+  tags: Map<string, string> | undefined,
+): { readonly ok: true; readonly tags?: Readonly<Record<string, string>> } | { readonly ok: false } {
+  if (tags === undefined) {
+    return { ok: true };
+  }
+  const normalized = Object.fromEntries(tags);
+  if (seatTagsByteLength(normalized) > MAX_SEAT_TAGS_BYTES) {
+    return { ok: false };
+  }
+  return { ok: true, tags: normalized };
+}
+
 function pipeOptionsOf(argv: readonly string[]): PipeOptions | "help" | "usage" | "version" {
   const taken: LauncherOptions = { ...DEFAULT_OPTIONS, extraSettings: [] };
   let index = 0;
@@ -114,7 +183,17 @@ function pipeOptionsOf(argv: readonly string[]): PipeOptions | "help" | "usage" 
   if (command === undefined || command.length === 0) {
     return "usage";
   }
-  return { ...taken, command, args: argv.slice(index + 1) };
+  const { tags, ...rest } = taken;
+  const finalTags = finalTagsOf(tags);
+  if (!finalTags.ok) {
+    return "usage";
+  }
+  return {
+    ...rest,
+    ...(finalTags.tags !== undefined && { tags: finalTags.tags }),
+    command,
+    args: argv.slice(index + 1),
+  };
 }
 
 export type { PipeOptions };

@@ -63,6 +63,9 @@ describe("verbs over the socket: who and what is listed", () => {
         activity: "unknown",
         requester: "host",
         id: `seat_${spawned.episode}`,
+        kind: "interactive",
+        ephemeral: false,
+        tags: {},
       },
     ]);
     await world.server.close();

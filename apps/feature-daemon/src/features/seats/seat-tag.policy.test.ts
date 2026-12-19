@@ -223,9 +223,31 @@ describe("a seat's launch in its tag", () => {
       ["limits", "512M"],
       ["work", "Feature/x"],
       ["work", NOT_A_STRING],
+      ["kind", "daemon"],
+      ["ephemeral", "yes"],
+      ["tags", { bad: "" }],
     ] as const) {
       const read = readSeatTag({ ...launch, launch: { ...fields, [name]: bad } });
       expect(read.ok).toBe(false);
     }
+  });
+});
+
+describe("a seat's classification in its launch tag", () => {
+  test("round-trips kind, ephemeral, and tags in the launch tag, including __proto__", () => {
+    const tags = Object.fromEntries([
+      ["run", "nightly-9"],
+      ["__proto__", "safe"],
+    ]);
+    const classified: SeatLaunch = { ...BASE_LAUNCH, kind: "worker", isEphemeral: true, tags };
+    const read = readSeatTag(writeSeatTag({ ...TAG, launch: classified }));
+    expect(read.ok).toBe(true);
+    if (!read.ok || read.value.launch === undefined) {
+      throw new Error("expected classified launch");
+    }
+    expect(read.value.launch.kind).toBe("worker");
+    expect(read.value.launch.isEphemeral).toBe(true);
+    expect(Object.entries(read.value.launch.tags ?? {})).toEqual(Object.entries(tags));
+    expect(Object.getPrototypeOf(read.value.launch.tags)).toBe(Object.prototype);
   });
 });

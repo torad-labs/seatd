@@ -95,6 +95,9 @@ function requestOf(
     model: undefined,
     labels: NO_LABELS,
     requester: context.principal,
+    kind: args.kind,
+    isEphemeral: args.isEphemeral,
+    tags: args.tags,
     ...placement.value,
   });
 }

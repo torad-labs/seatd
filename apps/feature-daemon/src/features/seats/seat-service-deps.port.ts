@@ -11,6 +11,7 @@ import type { JournalRepository } from "#kernel/journal.repository.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { CapCeilings } from "#kernel/seat-caps.ts";
+import type { SeatKind } from "#kernel/seat-classification.ts";
 import type { SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { NewSeatNameRefusal, SeatName } from "#kernel/seat-name.ts";
@@ -240,6 +241,12 @@ export interface SeatSummary {
   readonly launch: SeatLaunchFacts | undefined;
   /** Stable episode-scoped identifier (`seat_<episode>`) while an episode is open or retained. */
   readonly id?: string | undefined;
+  /** Optional classification (`"interactive"` default or `"worker"`). */
+  readonly kind?: SeatKind | undefined;
+  /** Whether the seat is marked ephemeral (`false` default). */
+  readonly isEphemeral?: boolean | undefined;
+  /** Bounded key/value metadata tags (`{}` default). */
+  readonly tags?: Readonly<Record<string, string>> | undefined;
 }
 
 /** Exit facts recorded for a seat name or `seat_<episode>` id that is no longer running. */

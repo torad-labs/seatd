@@ -84,6 +84,9 @@ function expectedExitedSummary(seat: {
     // What it ran and who asked stay readable after it exited, as where it worked does.
     launch: GYM_LAUNCH,
     id: `seat_${seat.episode}`,
+    kind: "interactive",
+    isEphemeral: false,
+    tags: {},
   };
 }
 

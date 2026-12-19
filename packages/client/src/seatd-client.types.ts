@@ -2,6 +2,7 @@ import type { WriteEncoding } from "@seatd/protocol/capabilities";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { AttachAck, HelloMessage, SeatEventMessage, SubscribeAck } from "@seatd/protocol/messages.types";
 import type { ParseResult, Result } from "@seatd/protocol/protocol-result";
+import type { SeatKind } from "@seatd/protocol/seat-classification";
 import type { BypassFirstLaunchResult } from "@seatd/protocol/verb-bypass-first-launch";
 import type {
   DeclareResult,
@@ -86,6 +87,12 @@ export interface SpawnRequest {
    * both name must agree (17-evaluation-layer.md section 1).
    */
   readonly labels?: Readonly<Record<string, string>>;
+  /** Optional classification (`"interactive"` default or `"worker"`), behind `seat-classification`. */
+  readonly kind?: SeatKind;
+  /** Marks a short-lived automated seat (`false` default), behind `seat-classification`. */
+  readonly isEphemeral?: boolean;
+  /** Bounded key/value metadata tags, behind `seat-classification`. */
+  readonly tags?: Readonly<Record<string, string>>;
 }
 
 export interface WriteRequest {

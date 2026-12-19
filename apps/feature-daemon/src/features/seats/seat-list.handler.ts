@@ -1,4 +1,7 @@
+import { buildOkFrame } from "@seatd/protocol/frame-builders";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
+import { DEFAULT_SEAT_KIND, writeSeatClassificationFields } from "@seatd/protocol/seat-classification";
 import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { ActivityState } from "#kernel/activity-record.ts";
@@ -11,7 +14,24 @@ import { signalNumberOf } from "./seat-signal.policy.ts";
  * A `list` row: the legacy's fields first, as they always were, then what this port added after them, so a
  * client built before reads the row as it did (19-contracts.md section 3.1).
  */
-function listRowOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: string | undefined): JsonObject {
+const UTF8_ENCODER = new TextEncoder();
+
+function nonDefaultClassificationFields(row: SeatSummary): JsonObject {
+  let json: JsonObject = {};
+  if (row.kind !== undefined && row.kind !== DEFAULT_SEAT_KIND) {
+    json = { ...json, kind: row.kind };
+  }
+  if (row.isEphemeral === true) {
+    json = { ...json, ephemeral: true };
+  }
+  const tagEntries = Object.entries(row.tags ?? {});
+  if (tagEntries.length > 0) {
+    json = { ...json, tags: Object.fromEntries(tagEntries) };
+  }
+  return json;
+}
+
+function listRowBaseOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: string | undefined): JsonObject {
   // A seat renamed while its process runs is listed by the name it is called by (33-session-names.md section 5).
   let json: JsonObject = { seat: row.name, pid: row.pid ?? 0, exited: row.hasExited };
   if (row.episodeLabel !== undefined) {
@@ -61,7 +81,7 @@ function listRowOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: string 
     json = { ...json, id: row.id };
   }
   if (row.launch?.isolation !== undefined) {
-    return { ...json, isolation: { ...row.launch.isolation }, launch: writeSeatLaunchSection(row.launch) };
+    json = { ...json, isolation: { ...row.launch.isolation }, launch: writeSeatLaunchSection(row.launch) };
   }
   return json;
 }
@@ -98,8 +118,31 @@ export async function runList(context: VerbContext<SeatListPorts>): Promise<Verb
   const { seats, status, inboxOf } = context.features;
   const summaries = seats.list();
   const activities = await status.listedActivitiesOf(summaries.map((row) => row.seat));
-  const rows = summaries.map((row, index) =>
-    listRowOf(row, activities[index] ?? { reported: "unknown", assessed: undefined }, inboxOf?.(row.name)),
+  const baseRows = summaries.map((row, index) =>
+    listRowBaseOf(
+      row,
+      activities[index] ?? { reported: "unknown", assessed: undefined },
+      inboxOf?.(row.name),
+    ),
   );
-  return { kind: "reply", result: { seats: rows } };
+  const fullRows = baseRows.map((base, index) => {
+    const row = summaries[index];
+    if (row === undefined) {
+      return base;
+    }
+    return { ...base, ...writeSeatClassificationFields(row) };
+  });
+  const { byteLength } = UTF8_ENCODER.encode(JSON.stringify(buildOkFrame({ seats: fullRows })));
+  if (byteLength <= MAX_FRAME_BYTES) {
+    return { kind: "reply", result: { seats: fullRows } };
+  }
+  // Keep previously fitting large rosters inside MAX_FRAME_BYTES by omitting default classification fields.
+  const compactRows = baseRows.map((base, index) => {
+    const row = summaries[index];
+    if (row === undefined) {
+      return base;
+    }
+    return { ...base, ...nonDefaultClassificationFields(row) };
+  });
+  return { kind: "reply", result: { seats: compactRows } };
 }
