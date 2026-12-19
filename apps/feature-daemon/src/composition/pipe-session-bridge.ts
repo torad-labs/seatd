@@ -203,6 +203,7 @@ function createPipeSessionBridge(deps: PipeSessionBridgeDeps): PipeSession {
     isReady: (seat: SeatName): boolean => !inputs.isStarting(seat),
     target: (seat: SeatName): PipeTarget | undefined => inputs.target(seat),
     isTargetPending: (seat: SeatName): boolean => inputs.isTargetPending(seat),
+    launcherRefusal: (seat: SeatName) => inputs.launcherRefusal(seat),
     targetSnapshot: (seat: SeatName) => inputs.targetSnapshot(seat),
     targetForGeneration: (seat: SeatName, generation: number) => inputs.targetForGeneration(seat, generation),
     send: (seat: SeatName, message: PipeMessageLine): Promise<PipeWrite> => sendLine(deps, seat, message),

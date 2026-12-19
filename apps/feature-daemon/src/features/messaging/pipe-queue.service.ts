@@ -10,7 +10,7 @@ import {
   type PipeState,
   pipeFactsOf,
 } from "./pipe-queue-state.service.ts";
-import { admissionTargetOf } from "./pipe-queue-targets.policy.ts";
+import { admissionTargetOf, waitsForFreshTarget } from "./pipe-queue-targets.policy.ts";
 import { sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
 import type { PipeFacts, StoredTurnMessage } from "./turn-inbox.types.ts";
 import { pending, status } from "./turn-queue-actions.service.ts";
@@ -30,7 +30,7 @@ async function sendAll(state: PipeState): Promise<void> {
     next === undefined ||
     state.isEnded ||
     state.isCurrent?.() === false ||
-    state.session.isTargetPending?.(state.seat) === true ||
+    waitsForFreshTarget(state) ||
     (state.clock.monotonicMs() < state.launcherWaitUntil && state.session.isReady?.(state.seat) === false)
   ) {
     return;

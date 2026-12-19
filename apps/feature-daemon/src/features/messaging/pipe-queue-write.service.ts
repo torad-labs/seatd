@@ -151,10 +151,18 @@ function resolveTarget(state: PipeState, message: PipeMessage): "ready" | "waiti
   return "ready";
 }
 
+function refuseWaitingTarget(state: PipeState, message: PipeMessage): boolean {
+  const refusal = state.session.launcherRefusal?.(state.seat);
+  if (refusal === undefined) {
+    return false;
+  }
+  return settleSend(state, message, { kind: "notTaken", reason: refusal.reason });
+}
+
 async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean> {
   const resolved = resolveTarget(state, message);
   if (resolved === "waiting") {
-    return false;
+    return refuseWaitingTarget(state, message);
   }
   if (resolved === "gone") {
     return settleSend(state, message, { kind: "notTaken", reason: "the original pipe program was replaced" });

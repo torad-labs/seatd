@@ -260,7 +260,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       offer(lanes, seat, line, sent),
     offerControl: (seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn> =>
       offerControl(lanes, seat, command),
-    ...createInputTargets(lanes.deps.runningOf, lanes.waiters),
+    ...createInputTargets(lanes.deps.runningOf, lanes.waiters, PIPE_GONE_AFTER_MS),
     sessionOf: (seat: SeatName): SentLineOptions["session"] => lanes.deps.runningOf(seat)?.session,
     takeInput: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> =>
       takeInput(lanes, seat, ask),

@@ -9,13 +9,18 @@ type InputTargets = Pick<
   | "targetSnapshot"
   | "targetForGeneration"
   | "isTargetPending"
+  | "launcherRefusal"
   | "adoptedReplacing"
   | "beganReplacing"
   | "endedReplacing"
   | "clearedReplacing"
 >;
 
-function createInputTargets(runningOf: PipeInputsDeps["runningOf"], waiters: AskWaiters): InputTargets {
+function createInputTargets(
+  runningOf: PipeInputsDeps["runningOf"],
+  waiters: AskWaiters,
+  goneAfterMs: number,
+): InputTargets {
   return {
     target: (seat: SeatName): PipeTarget | undefined => waiters.targetOf(seat, runningOf(seat)?.token),
     targetSnapshot: (seat: SeatName) => waiters.snapshot(seat, runningOf(seat)?.token),
@@ -24,6 +29,15 @@ function createInputTargets(runningOf: PipeInputsDeps["runningOf"], waiters: Ask
     isTargetPending: (seat: SeatName): boolean => {
       const running = runningOf(seat);
       return running !== undefined && waiters.isTargetPending(seat, running.token);
+    },
+    launcherRefusal: (
+      seat: SeatName,
+    ): { readonly reason: string; readonly failureKind: "launcher-not-asking" } | undefined => {
+      const running = runningOf(seat);
+      if (running === undefined) {
+        return undefined;
+      }
+      return waiters.livenessRefusal(seat, { token: running.token, goneAfterMs });
     },
     adoptedReplacing: (
       seat: SeatName,

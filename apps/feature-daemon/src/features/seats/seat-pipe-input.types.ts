@@ -160,6 +160,10 @@ interface PipeInputs {
   take(seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>>;
   /** Acknowledge the last line or control outcome and ask for the next line or control command. */
   takeInput(seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>>;
+  /** Why the seat's launcher is demonstrably not asking for input, if it is not. */
+  launcherRefusal(
+    seat: SeatName,
+  ): { readonly reason: string; readonly failureKind: "launcher-not-asking" } | undefined;
   /** Whether a live launcher for `seat`'s current process is actively asking for relayed input lines. */
   isReady(seat: SeatName): boolean;
   /** True until the first input poll by this process, never after a previously active launcher goes stale. */

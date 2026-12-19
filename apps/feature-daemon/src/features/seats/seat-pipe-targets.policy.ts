@@ -83,7 +83,10 @@ function recordTarget(state: TargetState, ask: TargetAsk, key: string | undefine
     return "fresh";
   }
   if (state.isAwaitingFresh) {
-    return "fresh";
+    if (state.isReplacing) {
+      return "fresh";
+    }
+    return "stale";
   }
   acceptFresh(state, undefined);
   return "fresh";
@@ -233,6 +236,17 @@ function recordAskIn(state: TargetState, ask: TargetAsk): "fresh" | "stale" {
 }
 function adoptIn(state: TargetState, replacement: number | undefined): void {
   if (replacement !== undefined && replacement < state.generation) {
+    return;
+  }
+  if (
+    replacement !== undefined &&
+    replacement === state.generation &&
+    state.freshGeneration === state.generation
+  ) {
+    state.isReplacing = false;
+    state.hasReplaced = true;
+    state.isAwaitingBefore = false;
+    clearRestorable(state);
     return;
   }
   if (replacement !== undefined) {

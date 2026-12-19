@@ -26,6 +26,10 @@ export interface PipeSession {
   target?(seat: SeatName): PipeTarget | undefined;
   /** Whether the program is being replaced and awaits a fresh target, so inbox messages are not offered yet. */
   isTargetPending?(seat: SeatName): boolean;
+  /** Why the seat's launcher is demonstrably not asking for input, if it is not. */
+  launcherRefusal?(
+    seat: SeatName,
+  ): { readonly reason: string; readonly failureKind: "launcher-not-asking" } | undefined;
   targetSnapshot?(seat: SeatName): PipeTargetSnapshot;
   targetForGeneration?(seat: SeatName, generation: number): PipeTargetLookup;
   /** Writes one message as a person's own turn under `uuid`; `isNow` sends it ahead of the running turn. */
