@@ -36,7 +36,7 @@ interface Running {
   pass(ms: number): Promise<void>;
 }
 
-function running(): Running {
+function running(options: { hasReportConnection?(): boolean } = {}): Running {
   const seat = parseSeatName("leader");
   if (!seat.ok) {
     throw new Error("test seat name is not canonical");
@@ -52,6 +52,9 @@ function running(): Running {
     scopeGraceMs: POLL_MS,
     livenessPollMs: POLL_MS,
     isLauncherPresent: (): boolean => false,
+    ...(options.hasReportConnection !== undefined && {
+      hasReportConnection: options.hasReportConnection,
+    }),
   };
   const disposals: number[] = [];
   const pipe = startPipeProcess(
@@ -136,6 +139,39 @@ describe("a pipe seat's process", () => {
     world.pids.end(LEADER_PID);
     await world.pass(NOTICE_MS);
 
+    expect(world.exit()).toEqual({ code: undefined, signal: undefined });
+  });
+});
+
+describe("exit report grace for an open report connection", () => {
+  test("waits one poll for an open report connection before marking a gone leader vanished", async () => {
+    const world = running({ hasReportConnection: (): boolean => true });
+
+    world.pids.end(LEADER_PID);
+    await world.pass(POLL_MS);
+    expect(world.exit()).toBeUndefined();
+
+    world.pipe.finish({ code: 2, signal: undefined });
+    await world.pass(POLL_MS * 2);
+    expect(world.exit()).toEqual({ code: 2, signal: undefined });
+  });
+
+  test("still marks a gone leader vanished on the second poll if no exit report arrives", async () => {
+    const world = running({ hasReportConnection: (): boolean => true });
+
+    world.pids.end(LEADER_PID);
+    await world.pass(POLL_MS);
+    expect(world.exit()).toBeUndefined();
+
+    await world.pass(POLL_MS);
+    expect(world.exit()).toEqual({ code: undefined, signal: undefined });
+  });
+
+  test("ends on the first missing poll when the report connection is already closed", async () => {
+    const world = running({ hasReportConnection: (): boolean => false });
+
+    world.pids.end(LEADER_PID);
+    await world.pass(POLL_MS);
     expect(world.exit()).toEqual({ code: undefined, signal: undefined });
   });
 });

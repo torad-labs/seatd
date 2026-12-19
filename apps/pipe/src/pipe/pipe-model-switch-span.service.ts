@@ -1,9 +1,9 @@
 import type { PipeReportEvent } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
+import { EXIT_REPORT_MS, report } from "./pipe-exit-report.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 import type { UnstartedEnding } from "./pipe-open-turn-words.policy.ts";
-import { EXIT_REPORT_MS, report } from "./pipe-registration.service.ts";
 import type { SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { PipeChild } from "./pipe-run.types.ts";

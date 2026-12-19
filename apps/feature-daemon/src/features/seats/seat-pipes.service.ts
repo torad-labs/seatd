@@ -1,11 +1,9 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
-import type { Clock, TimerId } from "#kernel/clock.port.ts";
+import type { Clock } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatExit } from "./seat.types.ts";
 import type { SeatCredentials } from "./seat-credentials.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { PidControl } from "./seat-pipe.port.ts";
@@ -13,7 +11,6 @@ import { createPipeInputs, type PipeInputs } from "./seat-pipe-input.service.ts"
 import type {
   PipeAdoption,
   PipeAdoptRefusal,
-  PipeEvent,
   PipeLaunch,
   PipePlan,
   PipeRegistration,
@@ -21,7 +18,14 @@ import type {
 } from "./seat-pipe-launch.port.ts";
 import { isLeaderThere, type PipeLeader } from "./seat-pipe-leader.service.ts";
 import { type PipeProfileLookups, planOf } from "./seat-pipe-plan.service.ts";
-import { type RunningPipe, startPipeProcess } from "./seat-pipe-process.service.ts";
+import { startPipeProcess } from "./seat-pipe-process.service.ts";
+import {
+  type PipeState,
+  type Running,
+  type RunningLeader,
+  reportPipeEvent,
+  reportReplaced,
+} from "./seat-pipe-reports.service.ts";
 
 /*
  * Pipe seats (32-pipe-seats.md): seats whose caller starts and holds their process, while the daemon admits the
@@ -59,44 +63,27 @@ interface PipeLaunches {
   readonly inputs: PipeInputs;
 }
 
-/** A launch whose plan is out, waiting for its caller to report the process. */
-interface Waiting {
-  readonly plan: PipePlan;
-  readonly timer: TimerId;
-  settle(result: Result<SeatProcess, ProcessSpawnFailure>): void;
-}
-
-/** A process the machine runs, under the token its caller reports with. `key` tells this generation from a later one. */
-interface Running {
-  readonly token: string;
-  /** The containment the seat's program runs in, which a replacement keeps. */
-  readonly scope: ScopeName | undefined;
-  /** The plan its caller was answered with, which a registration again is answered with too. */
-  readonly plan: PipePlan;
-  /** The program's pid now, which a replacement moves. */
-  pid: number;
-  readonly key: object;
-  /** The watcher a replacement moves from the old leader to the new one. */
-  readonly started: RunningPipe;
-  finish(exit: SeatExit): void;
-}
-
-interface Pipes {
+interface Pipes extends PipeState {
   readonly deps: PipeLaunchesDeps;
-  readonly waiting: Map<SeatName, Waiting>;
-  readonly running: Map<SeatName, Running>;
   onEnded?(seat: SeatName, token: string): void;
   isLauncherPresent?(seat: SeatName): boolean;
 }
 
 /** Holds the leader as the seat's process, and registers it under its seat and token so the reports reach it. */
-function run(pipes: Pipes, leader: PipeLeader & { readonly plan: PipePlan }): SeatProcess {
+function run(
+  pipes: Pipes,
+  leader: PipeLeader & { readonly plan: PipePlan; readonly reportConnection?: AbortSignal | undefined },
+): SeatProcess {
   const key = {};
   const { token } = leader.plan;
   const timing = {
     livenessPollMs: PIPE_LIVENESS_POLL_MS,
     scopeGraceMs: PIPE_SCOPE_GRACE_MS,
     isLauncherPresent: (seat: SeatName): boolean => pipes.isLauncherPresent?.(seat) === true,
+    hasReportConnection: (seat: SeatName): boolean => {
+      const active = pipes.running.get(seat)?.reportConnection;
+      return active !== undefined && !active.aborted;
+    },
   };
   const started = startPipeProcess({ ...pipes.deps, ...timing }, leader, {
     onDisposed: (): void => {
@@ -113,6 +100,7 @@ function run(pipes: Pipes, leader: PipeLeader & { readonly plan: PipePlan }): Se
     pid: leader.pid,
     key,
     started,
+    reportConnection: leader.reportConnection,
     finish: started.finish,
   });
   return started.process;
@@ -179,7 +167,16 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       slot.resolve(plan);
       // It was found in its scope just now, so it is gone once it leaves it.
       const leader = { pid: adoption.pid, scope: adoption.scope, plan };
-      return Promise.resolve(ok(run(pipes, { ...leader, seat: spec.owner.seat, isSeenInScope: true })));
+      return Promise.resolve(
+        ok(
+          run(pipes, {
+            ...leader,
+            seat: spec.owner.seat,
+            isSeenInScope: true,
+            reportConnection: adoption.connectionLost,
+          }),
+        ),
+      );
     },
   };
   if (adoption.scope === undefined) {
@@ -188,46 +185,6 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
   // It runs already, so nothing wraps it and its scope's variables are the ones it started with.
   const scope = { scope: adoption.scope, argvPrefix: [], env: {} };
   return ok({ external: { launcher, scope, token: adoption.token }, planned: slot.promise });
-}
-
-function reportStart(
-  pipes: Pipes,
-  sent: { seat: SeatName; token: string; event: PipeEvent },
-): Result<void, string> {
-  const { seat, token, event } = sent;
-  const waiting = pipes.waiting.get(seat);
-  if (waiting === undefined || waiting.plan.token !== token) {
-    return err(`no launch of pipe seat ${seat} waits for its process`);
-  }
-  pipes.waiting.delete(seat);
-  pipes.deps.clock.clearTimer(waiting.timer);
-  if (event.kind === "failed") {
-    waiting.settle(err({ kind: "launchFailed", reason: event.reason }));
-  } else if (event.kind === "started") {
-    const { plan } = waiting;
-    waiting.settle(ok(run(pipes, { seat, pid: event.pid, scope: plan.scope, plan, isSeenInScope: false })));
-  }
-  return ok();
-}
-
-/** Handles `replacing` and `replaced` for a running pipe seat (32-pipe-seats.md s2.1). */
-function reportReplaced(
-  pipes: Pipes,
-  sent: { seat: SeatName; token: string; event: Extract<PipeEvent, { kind: "replacing" | "replaced" }> },
-): Result<void, string> {
-  const { seat, token, event } = sent;
-  const running = pipes.running.get(seat);
-  if (running === undefined || running.token !== token) {
-    return err(`no process of pipe seat ${seat} runs under that token`);
-  }
-  if (event.kind === "replacing") {
-    running.started.beginReplace();
-    return ok();
-  }
-  pipes.deps.onProcessReplaced?.(seat, event.pid);
-  running.pid = event.pid;
-  running.started.replace({ seat, pid: event.pid, scope: running.scope, isSeenInScope: false });
-  return ok();
 }
 
 function heldFor(pipes: Pipes, adoption: PipeAdoption): Running | undefined {
@@ -244,30 +201,33 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
   if (running === undefined) {
     return err(`no process of pipe seat ${seat} runs under that token in that scope`);
   }
+  if (adoption.connectionLost !== undefined) {
+    running.reportConnection = adoption.connectionLost;
+  }
   if (running.pid !== pid) {
     if (!(await isLeaderThere(pipes.deps, adoption))) {
       pipes.deps.onAdoptRefused({ requester, kind: "adoptNoScope" });
       return err(`process ${pid} does not run in ${adoption.scope ?? "this host"}`);
     }
-    reportReplaced(pipes, { seat, token, event: { kind: "replaced", pid } });
+    reportReplaced(pipes, pipes.deps, {
+      seat,
+      token,
+      event: { kind: "replaced", pid },
+      connectionLost: adoption.connectionLost,
+    });
   }
   return ok(running.plan);
 }
 
 function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): Result<void, string> {
-  const { seat, token, event } = sent;
-  if (event.kind === "replacing" || event.kind === "replaced") {
-    return reportReplaced(pipes, { seat, token, event });
-  }
-  if (event.kind !== "exited") {
-    return reportStart(pipes, { seat, token, event });
-  }
-  const running = pipes.running.get(seat);
-  if (running === undefined || running.token !== token) {
-    return err(`no process of pipe seat ${seat} runs under that token`);
-  }
-  running.finish(event.exit);
-  return ok();
+  return reportPipeEvent(
+    pipes,
+    {
+      ...pipes.deps,
+      startRunning: (leader: RunningLeader): SeatProcess => run(pipes, leader),
+    },
+    sent,
+  );
 }
 
 function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
