@@ -56,10 +56,11 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   messages were steered into and consumed by it. Installed Desktop treats each `result` as its turn boundary (it
  *   clears pending steer state there) and reads `user_message_uuid` as the message the result answers; its result
  *   reader also recognizes an optional `user_message_uuids` list, which this translator never emits and no repository
- *   fixture exercises. The recorded session never sends a message mid-turn. A steered message refused or stopped
- *   before `agy` consumed it gets its own stopped/error result outside the turn (`stopRefusedSteer`), which
- *   `isStoppedAnswer` allows; a steered message consumed by the turn is shown inside it (`showSteered`) and has no
- *   result of its own. Results naming no message (a turn `agy` began itself) return from `onResult` unchecked.
+ *   fixture exercises. The recorded session never sends a message mid-turn. A refused steer can be requeued and run
+ *   after the turn; one covered by a Stop before `agy` consumed it gets its own stopped/error result outside the turn
+ *   (`stopRefusedSteer`), which `isStoppedAnswer` allows; a steered message consumed by the turn is shown inside it
+ *   (`showSteered`) and has no result of its own. Results naming no message (a turn `agy` began itself) return from
+ *   `onResult` unchecked.
  */
 
 function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: "prompt" }>): void {
