@@ -1,5 +1,5 @@
-import { runUntilDone, type TimeoutOutcome } from "./pipe-stream-drain.service.ts";
-import { type PipeTimer, within } from "./pipe-timer.service.ts";
+import { readWithTicks, type TimeoutOutcome } from "./pipe-stream-drain.service.ts";
+import type { PipeTimer } from "./pipe-timer.service.ts";
 
 /*
  * How long the launcher keeps following one output stream of a child that has exited. The stream is given up
@@ -32,11 +32,6 @@ function hasForwardedEnough(patience: ExitPatience): boolean {
   return patience.bytes > POST_EXIT_BYTES;
 }
 
-/** One tick of waiting for the read. */
-function tick<Value>(pending: Promise<Value>, timer: PipeTimer): Promise<TimeoutOutcome<Value>> {
-  return within(timer, pending, { milliseconds: TICK_MS });
-}
-
 /**
  * The read's result, or a timeout once waiting for it is no longer justified. Once the grace is spent, one
  * more tick confirms the silence, so input that is already there is not given up on, however much of the
@@ -47,21 +42,11 @@ async function readPatiently<Value>(
   patience: ExitPatience,
   wait: { readonly graceMs: number; readonly timer: PipeTimer },
 ): Promise<TimeoutOutcome<Value>> {
-  let result: TimeoutOutcome<Value> = { kind: "timeout" };
-  await runUntilDone(undefined, async () => {
-    const outcome = await tick(pending, wait.timer);
-    if (outcome.kind === "value") {
-      result = outcome;
-      return { kind: "done" };
-    }
-    patience.waitedMs += TICK_MS;
-    if (patience.waitedMs < wait.graceMs) {
-      return { kind: "continue", next: undefined };
-    }
-    result = await tick(pending, wait.timer);
-    return { kind: "done" };
+  return await readWithTicks(pending, patience, {
+    graceMs: wait.graceMs,
+    tickMs: TICK_MS,
+    after: (ms: number, fire: () => void) => wait.timer.after(ms, fire),
   });
-  return result;
 }
 
 export type { ExitPatience };
