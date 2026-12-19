@@ -1,11 +1,12 @@
 import { createSeatdClient } from "@seatd/client/seatd-client";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
+import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { Output } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import { PLAIN_LOOKS } from "../style/look.policy.ts";
 import type { ManualClock } from "./_wait-clock.ts";
+import { type RefusalReply, refusalFrame, sendFrame } from "./_wait-wire.ts";
 import { waitCommand } from "./wait.handler.ts";
 import type { WaitClock } from "./wait-wake.service.ts";
 
@@ -30,13 +31,6 @@ const HELLO_REPLY: JsonValue = {
 };
 
 type SeatState = "working" | "waiting" | "idle" | "dead";
-
-function sendFrame(socket: Bun.Socket<undefined>, payload: JsonValue): void {
-  const encoded = encodeFrame(payload);
-  if (encoded.ok) {
-    socket.write(encoded.value);
-  }
-}
 
 /** What a daemon that assesses activity adds: its own state, `unknown` included, beside the legacy word. */
 type SeatEvidence = SeatState | "unknown";
@@ -93,6 +87,10 @@ interface WaitRig {
   holdStatuses(): void;
   /** Sends the parked status replies, each as the state of this moment. */
   releaseStatuses(): void;
+  /** Answers `subscribe` with a refusal frame instead of opening a stream. */
+  setSubscribeRefusal(refusal: RefusalReply | undefined): void;
+  /** Answers `status` with a refusal frame instead of the seat's status. */
+  setStatusRefusal(refusal: RefusalReply | undefined): void;
   pushEvent(event: string): void;
   setState(next: SeatState, reply?: string): void;
   /** The assessed state beside the legacy one, as a daemon with activity evidence sends it; undefined as an older one sends none. */
@@ -108,11 +106,17 @@ interface Scene {
   statusCount: number;
   subscriber: Bun.Socket<undefined> | undefined;
   readonly delays: { hello: number; status: number; subscribe: number };
+  subscribeRefusal: RefusalReply | undefined;
+  statusRefusal: RefusalReply | undefined;
   isHoldingStatuses: boolean;
   readonly parkedStatuses: Bun.Socket<undefined>[];
 }
 
 function sendStatus(scene: Scene, socket: Bun.Socket<undefined>): void {
+  if (scene.statusRefusal !== undefined) {
+    sendFrame(socket, refusalFrame(scene.statusRefusal));
+    return;
+  }
   const { state, evidence, reply } = scene;
   sendFrame(socket, { ok: true, result: statusFrame({ state, evidence, replyText: reply }) });
 }
@@ -130,8 +134,12 @@ function answerRequest(scene: Scene, socket: Bun.Socket<undefined>, request: Jso
   if (typeof request.token === "string") {
     replyAfter(scene.delays.hello, () => sendFrame(socket, HELLO_REPLY));
   } else if (request.verb === "subscribe") {
-    scene.subscriber = socket;
     replyAfter(scene.delays.subscribe, () => {
+      if (scene.subscribeRefusal !== undefined) {
+        sendFrame(socket, refusalFrame(scene.subscribeRefusal));
+        return;
+      }
+      scene.subscriber = socket;
       sendFrame(socket, { ok: true, result: { subscribed: true, seat: "worker" } });
     });
   } else if (request.verb === "status") {
@@ -155,6 +163,8 @@ function startWaitDaemon(
     statusCount: 0,
     subscriber: undefined,
     delays: { hello: 0, status: 0, subscribe: 0 },
+    subscribeRefusal: undefined,
+    statusRefusal: undefined,
     isHoldingStatuses: false,
     parkedStatuses: [],
   };
@@ -186,6 +196,12 @@ function startWaitDaemon(
         sendStatus(scene, socket);
       }
     },
+    setSubscribeRefusal: (refusal: RefusalReply | undefined): void => {
+      scene.subscribeRefusal = refusal;
+    },
+    setStatusRefusal: (refusal: RefusalReply | undefined): void => {
+      scene.statusRefusal = refusal;
+    },
     pushEvent: (event: string): void => {
       if (scene.subscriber !== undefined) {
         sendFrame(scene.subscriber, { type: "event", event, seat: "worker" });
@@ -210,6 +226,7 @@ async function runWaitAgainst(
     readonly until: readonly ("idle" | "waiting" | "working" | "dead")[];
     readonly timeoutMs: number | undefined;
     readonly clock?: WaitClock;
+    readonly isJson?: boolean;
   },
 ): Promise<{ readonly code: number; readonly out: string[]; readonly isClientOpen: boolean }> {
   const connected = await createSeatdClient({ socketPath: rig.socketPath, token: TOKEN });
@@ -226,7 +243,13 @@ async function runWaitAgainst(
   };
   const context: CommandContext = {
     client,
-    report: { command: "wait", isJson: true, output, looks: PLAIN_LOOKS, subject: "worker" },
+    report: {
+      command: "wait",
+      isJson: options.isJson ?? true,
+      output,
+      looks: PLAIN_LOOKS,
+      subject: "worker",
+    },
     environment: { env: {}, cwd: "/work", isStdinTty: false, output, readStdin: () => Promise.resolve("") },
   };
   try {
