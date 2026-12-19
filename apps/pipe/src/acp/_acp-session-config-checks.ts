@@ -1,4 +1,5 @@
 import { desktopOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
+import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { START_FAILURE } from "./_acp-model-launch.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import {
@@ -133,7 +134,7 @@ function refusalFor(reply: PickerReply): Refusal | undefined {
 /** What a refused change's error leaves out of `agy`'s reason, if anything. */
 function hiddenReasonOf(reply: PickerReply): string | undefined {
   const refusal = refusalFor(reply);
-  if (reply.hasDiedOpening || reply.hasClosedBeforeAnswer) {
+  if (reply.hasDiedOpening || (reply.hasClosedBeforeAnswer && reply.error === CLOSED_BEFORE_ANSWER)) {
     return undefined;
   }
   if (reply.hasStartFailed) {

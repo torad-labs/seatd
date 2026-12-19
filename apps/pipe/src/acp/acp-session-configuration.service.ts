@@ -1,6 +1,6 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { upstreamModelOf } from "./acp-args.policy.ts";
-import { unusableReasonOf } from "./acp-control.policy.ts";
+import { CLOSED_BEFORE_ANSWER, unusableReasonOf } from "./acp-control.policy.ts";
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -14,7 +14,6 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 const AGENT_NOT_RUNNING =
   "agy is not running, so its settings cannot be read; it starts with the next message";
-const CLOSED_BEFORE_ANSWER = "session closed before agy answered";
 
 /** A model or effort the session now holds, for an `agy` that has yet to be started with it. */
 interface StagedChange {
