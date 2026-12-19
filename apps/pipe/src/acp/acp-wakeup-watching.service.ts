@@ -6,6 +6,7 @@ import { chatQuestionReadOf } from "./acp-wakeup.policy.ts";
 import { releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
 import {
   clearAcpIdleTimer,
+  clearRecentTurnDedup,
   clearReplySettleTimer,
   closeSelfTurn,
   type WakeupState,
@@ -76,7 +77,7 @@ async function resumeWatcher(state: WakeupState): Promise<void> {
 function detachLiveWakeup(state: WakeupState): void {
   clearReplySettleTimer(state);
   clearAcpIdleTimer(state);
-  state.recentTurnDedup = undefined;
+  clearRecentTurnDedup(state);
   // What was withheld as the start of a reply ACP owed is the last `agy` said: it is shown, in a turn that ends here.
   releaseOwedReply(state);
   closeSelfTurn(state, "end_turn", { shouldKick: false });
