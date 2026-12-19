@@ -28,8 +28,8 @@ const COUNTING = "trap 'echo term' TERM; echo ready; while :; do sleep 0.05; don
 const SETTLE_MS = 300;
 const TERM_HEARD = /term/gu;
 const UNCERTAIN =
-  "stop_task: an earlier stop of this command was begun and it is not known whether SIGTERM was sent, " +
-  "so it was not sent again; the command stays listed until it ends, and seatd-pipe does not force it";
+  "stop_task: it is not known whether SIGTERM was sent to this command before, so nothing was sent now; " +
+  "the command stays listed until it ends, and seatd-pipe does not force it";
 const NOT_RUNNING = "stop_task: the command is no longer running";
 const GONE = "No longer running; its outcome was not reported.";
 

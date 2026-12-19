@@ -23,6 +23,12 @@ const PENDING = {
     "stop_task: the command was sent SIGTERM and has not exited yet, so it stays listed until it ends; " +
     "seatd-pipe does not force it",
 };
+const PENDING_FOREGROUND = {
+  subtype: "error",
+  error:
+    "stop_task: the command was sent SIGTERM and has not exited yet; " +
+    "its end comes with the call's result, and seatd-pipe does not force it",
+};
 
 interface Pending {
   readonly scene: ReconnectScene;
@@ -66,7 +72,7 @@ test(
   "a failed foreground call after a pending Stop stays listed and stoppable until its real group exits, then reads stopped",
   async () => {
     await reportedAfterStop("failed", async ({ scene, row, shell, started, reply }) => {
-      expect(reply).toEqual(PENDING);
+      expect(reply).toEqual(PENDING_FOREGROUND);
       await turnEnded(scene, "end_turn");
       expect(isProcessRunning(shell.pid)).toBe(true);
       expect(endsOf(scene, row)).toEqual([]);
@@ -89,7 +95,7 @@ test(
   "an explicit cancellation from agy confirms a pending Stop without waiting for the exit watch",
   async () => {
     await reportedAfterStop("cancelled", async ({ scene, row, shell, reply }) => {
-      expect(reply).toEqual(PENDING);
+      expect(reply).toEqual(PENDING_FOREGROUND);
       await waitUntil(() => endsOf(scene, row).length > 0, "the reported cancellation");
       expect(endsOf(scene, row).map((end) => end.status)).toEqual(["stopped"]);
       expect(await recordedRows(witnessOf(scene))).not.toContain(row);

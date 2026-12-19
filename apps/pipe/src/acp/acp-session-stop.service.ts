@@ -29,9 +29,8 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  *   doing: it waits for the watch to confirm the whole group is gone. A cancellation reads stopped at once. A success
  *   reads completed at once: the command finished on its own before the signal took effect. A row the watch has
  *   already ended as stopped keeps that end, whatever `agy` reports after.
- * - `uncertain`, a stop begun before (by a connection or translator since gone) of which nothing says whether its
- *   signal was sent: nothing is sent again, the request fails saying so, and the task is not marked as stopped by
- *   anyone. Its end is what `agy` reports of it.
+ * - `uncertain`, when the stop records cannot tell whether SIGTERM was sent before: nothing is sent now, the request
+ *   fails saying so, and the task is not marked as stopped by anyone. Its end is what `agy` reports of it.
  * - anything else: nothing was signalled, the request fails saying why, and the task is left to what `agy` reports.
  *   One verified to have ended by itself (`none`) is never called stopped: its row ends with what `agy` says it did.
  *   The one exception is a command whose turn was interrupted from under it: nobody is left to report its end, so the
@@ -209,8 +208,10 @@ async function stopCommandTask(
   if (result.outcome === "pending") {
     how = "stopped";
   }
-  const isRetired = stop.live.drawer.trackedCommandOf(record, token) === undefined;
-  answer(state, stop, { owner: "command", outcome: result.outcome, isRetired });
+  const trackedId = stop.live.drawer.trackedCommandOf(record, token);
+  const isRetired = trackedId === undefined;
+  const isListed = stop.live.drawer.isCommandListed(record, token);
+  answer(state, stop, { owner: "command", outcome: result.outcome, isRetired, isListed });
   // Not an immediate reply still under way: the request is answered, and a command may outlive the session.
   void endOnceSeen(state, command, { ended: result.ended, how }).catch((error: unknown): void => {
     state.deps.log(
