@@ -16,16 +16,21 @@ interface EventChannel extends ReplayRing {
   hasExited: boolean;
 }
 
+interface PendingDiverged {
+  readonly observer: ScopedSeatObserver;
+  readonly event: ScopedSeatEvent;
+}
+
 function deliverToScopedObserver(
   observer: ScopedSeatObserver,
   target: EventRegistration,
   options: {
     readonly event: ScopedSeatEvent;
-    nextSeq(): number;
     readonly logger: Logger | undefined;
   },
+  pending: PendingDiverged[],
 ): void {
-  const { event, nextSeq, logger } = options;
+  const { event, logger } = options;
   if ((event.kind === "output" || event.kind === "activity") && target.isDiverged) {
     return;
   }
@@ -40,23 +45,30 @@ function deliverToScopedObserver(
     });
     return;
   }
-  if (outcome === "overflow") {
-    if (target.isDiverged) {
-      return;
-    }
+  if (outcome === "overflow" && !target.isDiverged) {
     target.isDiverged = true;
+    pending.push({ observer, event });
+  }
+}
+
+/** The diverged notices of one fan-out, once the original event has been offered to every observer. */
+function deliverDivergedNotices(
+  pending: readonly PendingDiverged[],
+  options: { nextSeq(): number; readonly logger: Logger | undefined },
+): void {
+  for (const { observer, event } of pending) {
     try {
       observer.deliver({
         kind: "diverged",
         seat: event.seat,
-        seq: nextSeq(),
+        seq: options.nextSeq(),
         activity: event.activity,
         group: event.group,
         pid: event.pid,
         isPipe: event.isPipe,
       });
     } catch (error) {
-      logger?.error("a scoped event observer threw on diverged notice", {
+      options.logger?.error("a scoped event observer threw on diverged notice", {
         seat: event.seat,
         error,
       });
@@ -117,7 +129,12 @@ export function fanOutScopedEvent(
   event: ScopedSeatEvent,
   options: { nextSeq(): number; readonly logger: Logger | undefined },
 ): void {
+  // The original event is offered to every observer first; a new divergence notice is allocated and
+  // sent only after that, so the shared connection never carries a diverged frame ahead of the
+  // event that caused it.
+  const pending: PendingDiverged[] = [];
   for (const [observer, target] of [...registrations]) {
-    deliverToScopedObserver(observer, target, { event, nextSeq: options.nextSeq, logger: options.logger });
+    deliverToScopedObserver(observer, target, { event, logger: options.logger }, pending);
   }
+  deliverDivergedNotices(pending, options);
 }
