@@ -1,6 +1,7 @@
 import { CAPABILITY, isCapabilityAdvertised } from "@seatd/protocol/capabilities";
 import type { AttachAck, SubscribeAck } from "@seatd/protocol/messages.types";
 import { err, type Result } from "@seatd/protocol/protocol-result";
+import { SEAT_CLASSIFICATION_CAPABILITY } from "@seatd/protocol/seat-classification";
 import type { BypassFirstLaunchResult } from "@seatd/protocol/verb-bypass-first-launch";
 import type {
   DeclareResult,
@@ -149,6 +150,21 @@ function inputVerbsOf(connection: SeatdConnection): InputVerbs {
 function sessionVerbsOf(connection: SeatdConnection): SessionVerbs {
   return {
     spawn(request: SpawnRequest): Reply<SpawnResult> {
+      const hasClassification =
+        request.kind !== undefined || request.isEphemeral !== undefined || request.tags !== undefined;
+      if (
+        hasClassification &&
+        !isCapabilityAdvertised(connection.hello.capabilities, SEAT_CLASSIFICATION_CAPABILITY)
+      ) {
+        return Promise.resolve(
+          err(
+            refusedFailure(
+              "MALFORMED",
+              `the daemon does not list ${SEAT_CLASSIFICATION_CAPABILITY}, so it would ignore kind, ephemeral and tags`,
+            ),
+          ),
+        );
+      }
       return connection.sendVerb(
         "spawn",
         argsOf({
@@ -162,6 +178,9 @@ function sessionVerbsOf(connection: SeatdConnection): SessionVerbs {
           model: request.model,
           policyLineage: request.policyLineage,
           labels: request.labels,
+          kind: request.kind,
+          ephemeral: request.isEphemeral,
+          tags: request.tags,
         }),
       );
     },

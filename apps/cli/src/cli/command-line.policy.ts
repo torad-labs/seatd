@@ -30,15 +30,14 @@ import { buildStop, type StopCommand } from "./stop-command.policy.ts";
 import { buildSubscribe, type SubscribeCommand } from "./subscribe-command.policy.ts";
 import { buildTaskSignals, type TaskSignalsCommand } from "./task-signals-command.policy.ts";
 import {
-  buildLogOutput,
-  buildSignalChannel,
-  buildWaitFor,
+  buildTerminalTool,
+  isTerminalToolName,
   type TerminalToolInvocation,
 } from "./terminal-tools-command.policy.ts";
 import { buildUpgrade, type UpgradeCommand } from "./upgrade-command.policy.ts";
 import { buildWaitCommand, type WaitCommand } from "./wait-command.policy.ts";
 
-const BARE_COMMANDS = ["recover", "spawn", "respawn", "legacy", "whoami", "doctor", "version"] as const;
+const BARE_COMMANDS = ["recover", "respawn", "legacy", "whoami", "doctor", "version"] as const;
 type BareName = (typeof BARE_COMMANDS)[number];
 function isBareCommand(name: CommandName): name is BareName {
   const names: readonly string[] = BARE_COMMANDS;
@@ -52,20 +51,14 @@ function messageSpecOf(word: string): CommandSpec | undefined {
   return undefined;
 }
 function buildToolOrWait(
-  name: "logOutput" | "waitFor" | "signalChannel" | "wait",
+  name: "spawn" | "logOutput" | "waitFor" | "signalChannel" | "wait",
   tokens: CommandTokens,
   cwd: string,
 ): Result<ParsedCommand, string> {
-  switch (name) {
-    case "logOutput":
-      return buildLogOutput(tokens, cwd);
-    case "waitFor":
-      return buildWaitFor(tokens);
-    case "signalChannel":
-      return buildSignalChannel(tokens);
-    default:
-      return buildWaitCommand(tokens);
+  if (name === "wait") {
+    return buildWaitCommand(tokens);
   }
+  return buildTerminalTool(name, tokens, cwd);
 }
 type SeatTargetedName =
   | "undeclare"
@@ -99,7 +92,7 @@ type BuiltName = Exclude<
   BareName | ReadingCommand["name"] | "rename" | "resize" | "fleet" | "subscribe"
 >;
 function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Result<ParsedCommand, string> {
-  if (name === "logOutput" || name === "waitFor" || name === "signalChannel" || name === "wait") {
+  if (isTerminalToolName(name) || name === "wait") {
     return buildToolOrWait(name, tokens, cwd);
   }
   const first = operandAt(tokens, 0);

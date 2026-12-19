@@ -2,6 +2,7 @@ import { withExtensionFields } from "@seatd/protocol/extension-fields";
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
+import { writeSeatClassificationFields } from "@seatd/protocol/seat-classification";
 import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
 import type { LogOutputArguments } from "@seatd/protocol/verb-output-log";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
@@ -74,6 +75,7 @@ async function runSeatInfo(context: Context, args: SeatArguments): Promise<VerbR
     // The Claude Desktop session that started a pipe seat (32-pipe-seats.md), the last field added.
     result = { ...result, hostSession: seatFacts.hostSession };
   }
+  result = { ...result, ...writeSeatClassificationFields(seatFacts) };
   return { kind: "reply", result };
 }
 

@@ -1,6 +1,7 @@
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
+import type { SeatKind } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { EpisodeEnd, SeatExit } from "./seat.types.ts";
 
@@ -19,6 +20,12 @@ export interface NewEpisode {
   readonly startedAt: number;
   /** The opaque labels the spawn stamped it with, `{}` when it gave none (17-evaluation-layer.md section 1.4). */
   readonly labels: LabelMap;
+  /** Optional classification (`"interactive"` default or `"worker"`). */
+  readonly kind?: SeatKind | undefined;
+  /** Marks a short-lived automated seat (`false` default). */
+  readonly isEphemeral?: boolean | undefined;
+  /** Bounded key/value metadata tags (`{}` default). */
+  readonly tags?: Readonly<Record<string, string>> | undefined;
 }
 
 /** How an episode ended. */

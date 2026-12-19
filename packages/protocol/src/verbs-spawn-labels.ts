@@ -10,8 +10,10 @@ import {
 } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
-import { parseSeatPlacement, type SeatPlacement } from "./seat-placement.ts";
-import { parseSpawnOptions, type SpawnOptions } from "./spawn-options.ts";
+import type { SeatClassificationInput } from "./seat-classification.ts";
+import type { SeatPlacement } from "./seat-placement.ts";
+import type { SpawnOptions } from "./spawn-options.ts";
+import { parseOptionsAndPlacement } from "./spawn-options-parse.ts";
 
 /** A label key: 1 to 64 letters, digits, `.`, `_`, `-`, `:` and `/`. */
 const LABEL_KEY_PATTERN = /^[A-Za-z0-9._:/-]{1,64}$/u;
@@ -172,19 +174,6 @@ function spawnModel(model: string | undefined, lineageModelId: string | undefine
   return model;
 }
 
-/** The options a spawn may ask, behind `spawn-options`, and its group and caps, behind `seat-groups`. */
-function parseOptionsAndPlacement(present: JsonObject): ParseResult<SpawnOptions & SeatPlacement> {
-  const options = parseSpawnOptions(present);
-  if (!options.ok) {
-    return options;
-  }
-  const placement = parseSeatPlacement(present);
-  if (!placement.ok) {
-    return placement;
-  }
-  return ok({ ...options.value, ...placement.value });
-}
-
 /** The closed set of policy lineage fields (`server/Dispatch.kt:391`). */
 export const POLICY_LINEAGE_KEYS: readonly string[] = Object.freeze([
   "modelId",
@@ -208,7 +197,7 @@ export const EPISODE_LABEL_KEY = "episodeLabel";
  * Protocol 1's fields, and, behind `spawn-options`, the options a spawn may also ask (`spawn-options.ts`), and behind
  * `seat-groups`, the group the seat runs in and its own caps (`seat-placement.ts`).
  */
-export interface SpawnArguments extends SpawnOptions, SeatPlacement {
+export interface SpawnArguments extends SpawnOptions, SeatPlacement, SeatClassificationInput {
   readonly seat: string;
   readonly provider: string;
   /** Defaults to `.`, as the legacy's `?: "."` does (`server/Dispatch.kt:624`). */
@@ -261,10 +250,10 @@ export function parseSpawn(args: JsonObject | undefined): ParseResult<SpawnArgum
     return provider;
   }
   const sentEpisodeLabel = parseSentEpisodeLabel(present);
+  const labels = parseLabels(present);
   if (!sentEpisodeLabel.ok) {
     return sentEpisodeLabel;
   }
-  const labels = parseLabels(present);
   if (!labels.ok) {
     return labels;
   }
@@ -282,14 +271,14 @@ export function parseSpawn(args: JsonObject | undefined): ParseResult<SpawnArgum
     return mappedLineage;
   }
   const extraArgs = stringArrayField(present, "extraArgs");
+  const env = stringRecordField(present, "env");
+  const options = parseOptionsAndPlacement(present);
   if (!extraArgs.ok) {
     return extraArgs;
   }
-  const env = stringRecordField(present, "env");
   if (!env.ok) {
     return env;
   }
-  const options = parseOptionsAndPlacement(present);
   if (!options.ok) {
     return options;
   }

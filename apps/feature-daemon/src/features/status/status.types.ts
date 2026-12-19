@@ -1,6 +1,7 @@
 import type { ActivityRecord, ActivityState } from "#kernel/activity-record.ts";
 import type { InputRefusal } from "#kernel/input-refusal.ts";
 import type { IsolationSummary } from "#kernel/isolation.ts";
+import type { SeatKind } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 export type ScreenHash = number;
@@ -50,6 +51,12 @@ export interface StatusProcessSnapshot {
   readonly work?: string | undefined;
   /** The seat's launch, read with its process and answered after `work`. */
   readonly launch?: StatusLaunchSnapshot | undefined;
+  /** Optional classification (`"interactive"` default or `"worker"`). */
+  readonly kind?: SeatKind | undefined;
+  /** Whether the seat is marked ephemeral (`false` default). */
+  readonly isEphemeral?: boolean | undefined;
+  /** Bounded key/value metadata tags (`{}` default). */
+  readonly tags?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface StatusScreenSnapshot {
@@ -165,6 +172,12 @@ export interface StatusResult {
   readonly launch?: StatusLaunchSnapshot | undefined;
   /** The pressure on the seat's run; undefined for a seat with no generation of its own. */
   readonly pressure?: StatusPressureSnapshot | undefined;
+  /** Optional classification (`"interactive"` default or `"worker"`). */
+  readonly kind?: SeatKind | undefined;
+  /** Whether the seat is marked ephemeral (`false` default). */
+  readonly isEphemeral?: boolean | undefined;
+  /** Bounded key/value metadata tags (`{}` default). */
+  readonly tags?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface StatusFailure {

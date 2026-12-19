@@ -1,5 +1,6 @@
 import { parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
+import { classificationOf, type SeatClassification } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { StoredEpisode } from "./episode.repository.ts";
 import { NO_REPLY_FIELDS } from "./episode-extensions.port.ts";
@@ -56,11 +57,26 @@ function releaseUnowned(
  * The spawn the seat's launch stands for, so a respawn starts it again; undefined for a tag an earlier release
  * wrote, which kept no launch.
  */
+function adoptedClassificationOf(tag: SeatTag, episode: StoredEpisode): SeatClassification {
+  return classificationOf({
+    kind: tag.launch?.kind ?? episode.kind,
+    isEphemeral: tag.launch?.isEphemeral ?? episode.isEphemeral,
+    tags: tag.launch?.tags ?? episode.tags,
+  });
+}
+
 function requestOf(tag: SeatTag, episode: StoredEpisode): SpawnRequest | undefined {
   if (tag.launch === undefined) {
     return undefined;
   }
-  return { ...tag.launch, seat: tag.seat, labels: episode.labels, episodeLabel: episode.label };
+  const classification = adoptedClassificationOf(tag, episode);
+  return {
+    ...tag.launch,
+    ...classification,
+    seat: tag.seat,
+    labels: episode.labels,
+    episodeLabel: episode.label,
+  };
 }
 
 /**
@@ -103,6 +119,7 @@ function runtimeOf(
     stopTimer: undefined,
     pendingStop: undefined,
     labels: episode.labels,
+    classification: adoptedClassificationOf(tag, episode),
     replay: taken.terminal.replay,
     checkpointedRevision: undefined,
     request: requestOf(tag, episode),

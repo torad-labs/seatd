@@ -15,6 +15,7 @@ import {
   requireString,
   stringOrUndefined,
 } from "./result-field-readers.ts";
+import { readSeatClassificationFields, type SeatClassificationResult } from "./seat-classification.ts";
 import { readSeatLaunchSection, type SeatLaunchSection } from "./seat-launch.ts";
 import { readStatusActivity, type StatusActivity } from "./status-activity.ts";
 import {
@@ -132,7 +133,12 @@ function requireStatusAssistant(result: JsonObject): ParseResult<StatusAssistant
  */
 function appendedFieldsOf(
   result: JsonObject,
-): ParseResult<Pick<StatusResult, "activity" | "work" | "launch" | "isolation" | "pressure">> {
+): ParseResult<
+  Pick<
+    StatusResult,
+    "activity" | "work" | "launch" | "isolation" | "pressure" | "kind" | "isEphemeral" | "tags"
+  >
+> {
   const activity = readStatusActivity(result, STATUS_ACTIVITY_MEMBERS);
   if (!activity.ok) {
     return activity;
@@ -141,11 +147,16 @@ function appendedFieldsOf(
   if (!pressure.ok) {
     return pressure;
   }
+  const classification = readSeatClassificationFields(result);
+  if (!classification.ok) {
+    return classification;
+  }
   return ok({
     ...activity.value,
     isolation: readIsolation(result.isolation),
     work: stringOrUndefined(result, "work"),
     launch: readSeatLaunchSection(result),
+    ...classification.value,
     ...pressure.value,
   });
 }
@@ -255,7 +266,7 @@ export interface StatusAssistant {
  * describes owned processes, terminal output, profile hints and uncertainty. Every source is one this
  * build knows or `"unknown"`, which a newer daemon's source reads as.
  */
-export interface StatusResult {
+export interface StatusResult extends SeatClassificationResult {
   readonly isolation?: IsolationSummary | undefined;
   readonly seat: string;
   readonly process: StatusProcess;

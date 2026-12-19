@@ -3,6 +3,7 @@ import type { GridSize } from "#kernel/grid-size.ts";
 import { type LabelMap, NO_LABELS } from "#kernel/label-map.ts";
 import type { Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
+import type { SeatKind } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatExit, SeatGone, SeatState, SpawnRequest } from "./seat.types.ts";
 import type { SeatCore, SeatGeneration } from "./seat-core.service.ts";
@@ -142,6 +143,12 @@ export interface SeatInfo {
   readonly launch: SeatLaunchFacts | undefined;
   /** The Claude Desktop session that started a pipe seat (32-pipe-seats.md section 3). */
   readonly hostSession: string | undefined;
+  /** Optional classification (`"interactive"` default or `"worker"`). */
+  readonly kind?: SeatKind | undefined;
+  /** Whether the seat is marked ephemeral (`false` default). */
+  readonly isEphemeral?: boolean | undefined;
+  /** Bounded key/value metadata tags (`{}` default). */
+  readonly tags?: Readonly<Record<string, string>> | undefined;
 }
 
 /** What a respawn changes from the seat's last spawn. Each field left undefined keeps the last spawn's. */
@@ -198,6 +205,9 @@ export async function seatInfoOf(core: SeatCore, seat: SeatName): Promise<SeatIn
     outputLog: runtime.outputLog?.path,
     launch: launchFactsOf(core, seat),
     hostSession: runtime.external?.hostSession,
+    kind: runtime.classification.kind,
+    isEphemeral: runtime.classification.isEphemeral,
+    tags: runtime.classification.tags,
   };
 }
 

@@ -54,6 +54,9 @@ export function openEpisode(generation: SeatGeneration, record: SeatRecord): Sea
       scope,
       ...start,
       labels,
+      kind: runtime.classification.kind,
+      isEphemeral: runtime.classification.isEphemeral,
+      tags: runtime.classification.tags,
     });
     if (!isLabelMapEmpty(labels)) {
       appendJournal(core, "episode_labels_stamped", { seat, episode: opened, body: { labels } });

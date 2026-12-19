@@ -1,5 +1,6 @@
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { classificationWireOf } from "@seatd/protocol/seat-classification";
 import type { ReadScreenResult } from "@seatd/protocol/verb-results-seat-input";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { readSeatInfoResult, type SeatInfoResult } from "@seatd/protocol/verb-seat-info";
@@ -101,6 +102,7 @@ export async function seatInfoCommand(
         // The Claude Desktop session that started a pipe seat, as the daemon appends it (32-pipe-seats.md).
         wire = { ...wire, hostSession: result.hostSession };
       }
+      wire = { ...wire, ...classificationWireOf(result) };
       return viewOf({ wire, out: seatInfoBlock(result, Date.now()) });
     },
   });

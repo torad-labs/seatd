@@ -160,7 +160,9 @@ export interface World {
 
 /** The real daemon, booted to ready over the server: it takes the socket and publishes the host token. */
 /** A started daemon over memory features; `builds` answers `options.builds`, else a source daemon with no holder. */
-export async function startedWorld(options: { readonly builds?: DaemonBuilds } = {}): Promise<World> {
+export async function startedWorld(
+  options: { readonly builds?: DaemonBuilds; readonly maxSeats?: number } = {},
+): Promise<World> {
   const clock = createManualClock();
   const features = createMemoryFeatures({ clock, socketPath: SOCKET_PATH, ...options });
   const listener = createMemoryListener();

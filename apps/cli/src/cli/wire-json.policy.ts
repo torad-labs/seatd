@@ -1,5 +1,6 @@
 import { isolationFields } from "@seatd/protocol/isolation-summary";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { classificationWireOf } from "@seatd/protocol/seat-classification";
 import type { SeatLaunchSection } from "@seatd/protocol/seat-launch";
 import { statusPressureFields } from "@seatd/protocol/status-pressure";
 import type {
@@ -192,14 +193,22 @@ export function statusWire(result: StatusResult): JsonObject {
   };
   // The run's pressure follows `launch`, as the daemon sent it, and is left out where the daemon left it out.
   const pressure = statusPressureFields(result.pressure);
+  const classification = classificationWireOf(result);
   if (result.activity === undefined) {
-    return { ...wire, work: orNull(result.work), launch: launchWire(result.launch), ...pressure };
+    return {
+      ...wire,
+      work: orNull(result.work),
+      launch: launchWire(result.launch),
+      ...classification,
+      ...pressure,
+    };
   }
   return {
     ...wire,
     activity: statusActivityWire(result.activity),
     work: orNull(result.work),
     launch: launchWire(result.launch),
+    ...classification,
     ...pressure,
   };
 }

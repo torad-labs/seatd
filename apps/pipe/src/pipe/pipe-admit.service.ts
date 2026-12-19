@@ -1,4 +1,5 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
+import { SEAT_CLASSIFICATION_CAPABILITY } from "@seatd/protocol/seat-classification";
 import {
   PIPE_SEATS_CAPABILITY,
   PIPE_SWAP_REPORTS_CAPABILITY,
@@ -61,6 +62,20 @@ async function planOn(
   let placement = {};
   if (options.group !== undefined) {
     placement = { group: options.group };
+  }
+  const hasClassification =
+    options.kind !== undefined || options.isEphemeral === true || options.tags !== undefined;
+  if (hasClassification && !client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {
+    deps.err(
+      `seatd-pipe: this seatd does not advertise ${SEAT_CLASSIFICATION_CAPABILITY}; omitting --kind/--ephemeral/--tag for seat ${seat}`,
+    );
+  } else if (hasClassification) {
+    placement = {
+      ...placement,
+      ...(options.kind !== undefined && { kind: options.kind }),
+      ...(options.isEphemeral === true && { isEphemeral: true }),
+      ...(options.tags !== undefined && { tags: options.tags }),
+    };
   }
   const planned = await client.call("pipeSpawn", {
     args: pipeSpawnArgumentsOf({

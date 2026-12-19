@@ -6,6 +6,11 @@ import { pipeOptionsOf } from "./pipe-options.policy.ts";
  * managed setting, then the Claude Code binary and its arguments, which belong to the program however they look.
  */
 
+const TOO_MANY_TAGS = 17;
+const OVER_EMOJI_OVERRIDE = 70;
+const OVER_EMOJI_BYTES = 65;
+const OVER_ESCAPE_BYTES = 125;
+
 const CLAUDE = "/home/user/.config/Claude/claude-code/2.1.400/claude";
 const CLAUDE_ARGS = [
   "--output-format",
@@ -77,6 +82,57 @@ describe("seatd-pipe's launcher options and program arguments", () => {
   });
 });
 
+describe("seatd-pipe classification options", () => {
+  test("parse --kind, --ephemeral, and repeatable --tag before the command", () => {
+    const parsed = pipeOptionsOf([
+      "--name",
+      "worker-1",
+      "--kind",
+      "worker",
+      "--ephemeral",
+      "--tag",
+      "run=r-1",
+      "--tag",
+      "note=a=b",
+      "--tag",
+      "run=r-2",
+      "--",
+      CLAUDE,
+      "--kind",
+      "interactive",
+    ]);
+    expect(parsed).toMatchObject({
+      name: "worker-1",
+      kind: "worker",
+      isEphemeral: true,
+      tags: { run: "r-2", note: "a=b" },
+      command: CLAUDE,
+      args: ["--kind", "interactive"],
+    });
+  });
+
+  test("leave classification flags after the command untouched", () => {
+    const parsed = pipeOptionsOf(["--name", "desk", CLAUDE, "--kind", "bogus", "--ephemeral"]);
+    expect(parsed).toMatchObject({
+      name: "desk",
+      command: CLAUDE,
+      args: ["--kind", "bogus", "--ephemeral"],
+    });
+    expect(typeof parsed === "object" && "kind" in parsed).toBe(false);
+  });
+
+  test("allow a later --tag override to bring the final tag map within the byte cap", () => {
+    const parsed = pipeOptionsOf([
+      "--tag",
+      `k=${"😀".repeat(OVER_EMOJI_OVERRIDE)}`,
+      "--tag",
+      "k=short",
+      CLAUDE,
+    ]);
+    expect(parsed).toMatchObject({ tags: { k: "short" }, command: CLAUDE });
+  });
+});
+
 describe("invalid seatd-pipe invocations", () => {
   test.each([
     ["no program", ["--program", "desktop"]],
@@ -89,6 +145,18 @@ describe("invalid seatd-pipe invocations", () => {
     ["unknown joined AGY read mode", ["--agy-reads=unknown", CLAUDE]],
     ["unknown separate AGY read mode", ["--agy-reads", "unknown", CLAUDE]],
     ["--agy-reads with no value", ["--agy-reads"]],
+    ["--kind with no value", ["--kind"]],
+    ["invalid --kind", ["--kind", "batch", CLAUDE]],
+    ["--tag with no value", ["--tag"]],
+    ["--tag missing equals", ["--tag", "run", CLAUDE]],
+    ["--tag empty value", ["--tag", "run=", CLAUDE]],
+    ["--tag invalid key", ["--tag", "bad key=1", CLAUDE]],
+    [
+      "too many --tag entries",
+      [...Array.from({ length: TOO_MANY_TAGS }, (_, i) => ["--tag", `k${i}=v`]).flat(), CLAUDE],
+    ],
+    ["--tag exceeding serialized UTF-8 byte cap", ["--tag", `k=${"😀".repeat(OVER_EMOJI_BYTES)}`, CLAUDE]],
+    ["--tag exceeding JSON-escaped byte cap", ["--tag", `k=${'"'.repeat(OVER_ESCAPE_BYTES)}`, CLAUDE]],
     ["an empty --record value", ["--record", "", CLAUDE]],
     ["an empty value", ["--group", "", CLAUDE]],
   ])("refuse %s", (_case, argv) => {

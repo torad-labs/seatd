@@ -110,8 +110,19 @@ export function createStatusProcessBridge(
       if (row === undefined) {
         return undefined;
       }
-      const { pid, id, hasExited, exit, work, launch } = row;
-      return { pid, id, hasExited, exitCode: exit?.code, signal: exit?.signal, work, launch };
+      const { pid, id, hasExited, exit, work, launch, kind, isEphemeral, tags } = row;
+      return {
+        pid,
+        id,
+        hasExited,
+        exitCode: exit?.code,
+        signal: exit?.signal,
+        work,
+        launch,
+        kind,
+        isEphemeral,
+        tags,
+      };
     },
   };
 }

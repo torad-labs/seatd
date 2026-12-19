@@ -53,8 +53,8 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "spawn fresh and wake every declared seat that is not live; exit 4 when any of them failed",
   ],
   spawn: [
-    "spawn < request.json",
-    "launch literal provider and extraArgs with JSON spawn options; no token is printed",
+    "spawn [--kind <kind>] [--ephemeral] [--tag KEY=VALUE]... < request.json",
+    "launch literal provider and extraArgs with JSON spawn options and optional classification flags; no token is printed",
   ],
   respawn: [
     "respawn < request.json",
@@ -81,8 +81,8 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "a live view of the seats on the whole terminal, read again every 2 seconds; ? lists its keys",
   ],
   list: [
-    "list [--by <grouping>]",
-    "the live seats as a tree, under the git repository each works in and then its work (its work label, else its branch, else its detached commit); --by groups by repo, work or group, or two of them joined by a comma, outermost first (repo,work is the default), and --by none prints one flat table; --json prints the daemon's reply unchanged",
+    "list [--by <grouping>] [--kind <kind>] [--exclude-ephemeral]",
+    "the live seats as a tree, under the git repository each works in and then its work (its work label, else its branch, else its detached commit); --by groups by repo, work or group, or two of them joined by a comma, outermost first (repo,work is the default), and --by none prints one flat table; --kind filters to interactive or worker; --exclude-ephemeral omits ephemeral seats; --json prints the daemon's reply unchanged",
   ],
   attach: [
     "attach <seat> [--raw|--safe] [--read-only]",

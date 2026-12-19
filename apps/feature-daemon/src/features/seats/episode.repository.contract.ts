@@ -3,6 +3,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import { type LabelMap, NO_LABELS } from "#kernel/label-map.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { EpisodeRepository, NewEpisode, TerminalStamp } from "./episode.repository.ts";
+import { classificationTests, parseLabels } from "./episode-classification.contract.ts";
 import { processStartTests } from "./episode-process-start.contract.ts";
 import { renameTests } from "./episode-rename.contract.ts";
 
@@ -30,22 +31,6 @@ function labelsFor(label: string | undefined): LabelMap {
     return NO_LABELS;
   }
   return { episodeLabel: label };
-}
-
-/** Reads a JSON object of string values; `__proto__` stays an own key, as `JSON.parse` makes it. */
-function parseLabels(json: string): LabelMap {
-  const parsed: unknown = JSON.parse(json);
-  if (typeof parsed !== "object" || parsed === null) {
-    throw new Error("the labels must be a JSON object");
-  }
-  const entries: [string, string][] = [];
-  for (const [key, value] of Object.entries(parsed)) {
-    if (typeof value !== "string") {
-      throw new Error(`the label ${key} is not a string`);
-    }
-    entries.push([key, value]);
-  }
-  return Object.fromEntries(entries);
 }
 
 function episodeFor(raw: string, label: string | undefined): NewEpisode {
@@ -76,7 +61,14 @@ function openingTests(create: () => EpisodeRepository): void {
     const repository = create();
     const id = repository.open(episodeFor("eli-1", "ep-1"));
     expect(repository.listOpen()).toEqual([{ id, seat: seatNamed("eli-1"), label: "ep-1", startedAt: 1000 }]);
-    expect(repository.get(id)).toEqual({ ...episodeFor("eli-1", "ep-1"), id, terminal: undefined });
+    expect(repository.get(id)).toEqual({
+      ...episodeFor("eli-1", "ep-1"),
+      id,
+      kind: "interactive",
+      isEphemeral: false,
+      tags: {},
+      terminal: undefined,
+    });
     expect(repository.openOf(seatNamed("eli-1"))[0]).toEqual(repository.get(id));
   });
 
@@ -289,6 +281,7 @@ function rebootTests(create: () => EpisodeRepository): void {
 export function runEpisodeRepositoryContract(name: string, create: () => EpisodeRepository): void {
   describe(`${name} satisfies the episode repository contract`, () => {
     openingTests(create);
+    classificationTests(create, episodeFor);
     stampTests(create);
     labelTests(create);
     shutDownTests(create);

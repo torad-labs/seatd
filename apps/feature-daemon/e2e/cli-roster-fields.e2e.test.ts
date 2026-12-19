@@ -41,6 +41,9 @@ const ADDED_FIELDS = [
   "hostSession",
   "requester",
   "id",
+  "kind",
+  "ephemeral",
+  "tags",
 ];
 const ACTIVITIES = ["working", "idle", "waiting", "dead", "unknown"];
 const SEAT_ID_PATTERN = /^seat_[1-9]\d*$/u;

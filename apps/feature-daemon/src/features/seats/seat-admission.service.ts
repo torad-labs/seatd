@@ -2,6 +2,7 @@ import type { JournalKind } from "#kernel/journal.repository.ts";
 import { formatPrincipal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
+import { classificationOf } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { NO_REPLY_FIELDS } from "./episode-extensions.port.ts";
 import { judgeProvider, type ProviderVerdict, refusalClassOf } from "./provider-trust.policy.ts";
@@ -187,6 +188,7 @@ function registerAdmitted(
     stopTimer: undefined,
     pendingStop: undefined,
     labels: request.labels,
+    classification: classificationOf(request),
     replay: undefined,
     checkpointedRevision: undefined,
     request,

@@ -1,8 +1,10 @@
 import { type FolderPlace, folderPlacesOf } from "@seatd/client/folder-place";
 import { GIT_FILES } from "@seatd/client/git-files";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { ok, type ParseResult } from "@seatd/protocol/protocol-result";
-import { type ListResult, readListResult } from "@seatd/protocol/verb-results-roster";
+import { DEFAULT_SEAT_KIND } from "@seatd/protocol/seat-classification";
+import { type ListResult, readListResult, type SeatRow } from "@seatd/protocol/verb-results-roster";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
 import { reportOutcome, viewOf } from "../cli/report.service.ts";
@@ -35,23 +37,68 @@ async function recentRecordsOf(
   return await readRecentActivity(context.client);
 }
 
+function matchesFilter(row: SeatRow, command: CommandOf<"list">): boolean {
+  if (command.kind !== undefined && (row.kind ?? DEFAULT_SEAT_KIND) !== command.kind) {
+    return false;
+  }
+  if (command.shouldExcludeEphemeral && row.isEphemeral === true) {
+    return false;
+  }
+  return true;
+}
+
+function filterListReply(listed: ListReply, command: CommandOf<"list">): ListReply {
+  if (command.kind === undefined && !command.shouldExcludeEphemeral) {
+    return listed;
+  }
+  const keptIndices: number[] = [];
+  const seats = listed.list.seats.filter((row, index) => {
+    const keep = matchesFilter(row, command);
+    if (keep) {
+      keptIndices.push(index);
+    }
+    return keep;
+  });
+  let reply: JsonValue = listed.reply;
+  if (isJsonObjectValue(listed.reply) && Array.isArray(listed.reply.seats)) {
+    const rawSeats = listed.reply.seats;
+    const filtered: JsonObject = {
+      ...listed.reply,
+      seats: keptIndices.flatMap((index) => {
+        const entry = rawSeats[index];
+        if (entry === undefined) {
+          return [];
+        }
+        return [entry];
+      }),
+    };
+    reply = filtered;
+  }
+  return { reply, list: { seats } };
+}
+
 /**
- * `list`: the live seats. `--json` prints the daemon's reply as it came. A person reads them grouped as
- * `--by` asks, each seat's repository and work read from its folder's git files on this host, where the
- * command runs and so where its seats run, `--remote` included, and each seat's last half hour of activity.
+ * `list`: the live seats. `--json` prints the daemon's reply as it came (filtered when `--kind` or
+ * `--exclude-ephemeral` is given). A person reads them grouped as `--by` asks, each seat's repository and work read
+ * from its folder's git files on this host, where the command runs and so where its seats run, `--remote` included,
+ * and each seat's last half hour of activity.
  */
 export async function listCommand(command: CommandOf<"list">, context: CommandContext): Promise<number> {
   const [outcome, records] = await Promise.all([
     context.client.call("list", { read: listReplyOf }),
     recentRecordsOf(context),
   ]);
+  let filtered = outcome;
+  if (outcome.ok) {
+    filtered = ok(filterListReply(outcome.value, command));
+  }
   let places: ReadonlyMap<string, FolderPlace> = new Map();
-  if (outcome.ok && !context.report.isJson) {
-    const folders = outcome.value.list.seats.flatMap((row) => row.workDir ?? []);
+  if (filtered.ok && !context.report.isJson) {
+    const folders = filtered.value.list.seats.flatMap((row) => row.workDir ?? []);
     places = await folderPlacesOf({ files: GIT_FILES, folders });
   }
   return reportOutcome(context.report, {
-    outcome,
+    outcome: filtered,
     view: (listed: ListReply) => {
       const seats = placedSeatsOf({ rows: listed.list.seats, places, home: context.environment.env.HOME });
       const recent = records && { records, now: Date.now(), minutes: RECENT_MINUTES };
