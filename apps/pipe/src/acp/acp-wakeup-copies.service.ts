@@ -1,7 +1,7 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
-import { lateReplyOf } from "./acp-turn-reply.policy.ts";
+import { lateReplyOf, replyTailOf } from "./acp-turn-reply.policy.ts";
 import type { WakeupState } from "./acp-wakeup-state.service.ts";
 
 /*
@@ -85,10 +85,18 @@ type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
  */
 function pastRecentTurn(state: WakeupState, step: PlannerStep): PlannerStep | undefined {
   const drawn = state.recentTurnDedup ?? "";
+  const stoppedPrefix = state.stoppedAcpText;
   const said = step.content.trim();
   state.recentTurnDedup = undefined;
+  state.stoppedAcpText = "";
   const at = drawn.indexOf(said);
   if (said.length === 0 || at === -1) {
+    if (said.length > 0 && stoppedPrefix.length > 0) {
+      const tail = replyTailOf(stoppedPrefix, step.content);
+      if (tail.length > 0) {
+        return { ...step, content: tail };
+      }
+    }
     return step;
   }
   const rest = drawn.slice(at + said.length);

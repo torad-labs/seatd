@@ -41,6 +41,8 @@ interface WakeupState {
    * ends the wait, not a clock: the transcript may lag by any time.
    */
   recentTurnDedup: string | undefined;
+  /** The ACP text drawn in a self-turn ended by Stop, before its step arrived: stripped as a prefix of that step. */
+  stoppedAcpText: string;
   /**
    * The text of the person's turn's reply step while the turn's text is still that reply's (nothing said since), so
    * what lies past it is known at the turn's end; empty once ACP says more or the turn's text was cut at a step.
@@ -258,6 +260,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     lastSeenStepIndex: undefined,
     watchedConversation: undefined,
     recentTurnDedup: undefined,
+    stoppedAcpText: "",
     turnStepText: "",
     pendingTranscriptTools: [],
     openAcpTools: new Map(),

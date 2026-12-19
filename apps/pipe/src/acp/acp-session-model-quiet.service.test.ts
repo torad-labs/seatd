@@ -44,6 +44,19 @@ import { type QuietOp, quietSessionArb } from "./_acp-session-quiet-ops.ts";
  * with the command that replays it; the seed is in each property's name, as in `acp-session-model.service.test.ts`.
  */
 
+const A_STOP_MID_SELF_TURN_AFTER_SAME_REPLY: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "say", word: 0 },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "say", word: 0 },
+  { kind: "interrupt" },
+  { kind: "say", word: 1 },
+  { kind: "finish", end: "end_turn" },
+  { kind: "reply" },
+];
+
 const MAX_OPS = 30;
 /**
  * Sessions each property covers on every runner (`_acp-model-runs.ts`). With the settling tail the generator reaches
@@ -113,6 +126,11 @@ test.each([
   [
     "a Stop between words said while a copy is owed (seed -49158804, shrunk)",
     A_STOP_BETWEEN_WORDS_WHILE_A_COPY_IS_OWED,
+    true,
+  ],
+  [
+    "a Stop mid self-turn after the same reply (seed -300977751, shrunk)",
+    A_STOP_MID_SELF_TURN_AFTER_SAME_REPLY,
     true,
   ],
 ] satisfies [string, readonly QuietOp[], boolean][])(
