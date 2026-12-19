@@ -14,6 +14,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
+import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { presentUserEntry } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
@@ -38,12 +39,19 @@ async function waitForMode(pending: Promise<void>): Promise<PromptVerdict | unde
   }
 }
 
-/** Run Send Now's hooks before stopping a turn that must end for its queued mode to start. */
+/**
+ * Run Send Now's hooks before stopping a turn that must end for its queued mode to start. The turn is the runner's
+ * work under way: while it runs, and while `agy` is opened again to be given its prompt (`isTurnInProgress`).
+ */
 function queuedStopMode(
   state: AcpSessionState,
   line: JsonRecord,
 ): { mode: string; barrier: QueuedAction; canInterrupt(): boolean } | undefined {
-  if (!state.isTurnRunning || line.priority !== "now" || queuedOriginOf(line)?.kind === "peer") {
+  const work = state.dispatching;
+  if (work === undefined || !isTurnInProgress(state) || line.priority !== "now") {
+    return undefined;
+  }
+  if (queuedOriginOf(line)?.kind === "peer") {
     return undefined;
   }
   const barrier = state.queuedActions.findLast(
@@ -52,9 +60,9 @@ function queuedStopMode(
   if (barrier?.kind === "control") {
     const mode = stringField(barrier.request, "mode");
     if (mode !== undefined && mode.length > 0) {
-      // The reply belongs to one turn across steers. Interrupting or ending that turn retires it.
-      const target = state.steer.replied;
-      return { mode, barrier, canInterrupt: () => target !== undefined && state.steer.replied === target };
+      // The runner's dispatch belongs to one turn across steers and across a reopen of `agy`: interrupting or ending
+      // that turn retires it, and a later turn's is another.
+      return { mode, barrier, canInterrupt: () => state.dispatching === work };
     }
   }
   return undefined;
@@ -123,7 +131,7 @@ function admitTypedLine(
     if (stopMode === undefined || pendingMode === undefined || verdict.kind === "block") {
       return verdict;
     }
-    const waiting = state.isTurnRunning && state.queuedActions.includes(stopMode.barrier);
+    const waiting = isTurnInProgress(state) && state.queuedActions.includes(stopMode.barrier);
     if (waiting && stopMode.canInterrupt() && isStillQueued(state, line)) {
       interruptAcpTurn(state);
     }

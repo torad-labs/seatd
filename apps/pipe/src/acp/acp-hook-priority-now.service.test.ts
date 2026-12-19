@@ -1,8 +1,15 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
-import { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine } from "./_acp-hooks-scene.ts";
+import {
+  commandHook,
+  type HooksScene,
+  INITIALIZE,
+  settingsOf,
+  startHooksScene,
+  userLine,
+} from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -13,6 +20,7 @@ import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 const LOGIN_HOOK = "/state/splice-login-hook.sh";
 const LOGIN_SETTINGS: JsonRecord = settingsOf([["UserPromptSubmit", [commandHook(LOGIN_HOOK)]]]);
 const NOW_PROMPT = "stop and do this";
+const CANCEL_SETTLE_MS = 20;
 
 function promptTexts(
   calls: readonly { readonly method: string; readonly params: JsonRecord }[],
@@ -20,6 +28,13 @@ function promptTexts(
   return calls
     .filter((call) => call.method === "session/prompt")
     .map((call) => JSON.stringify(call.params.prompt));
+}
+
+/** Each result's message uuid and stop reason, in the order Desktop was told. */
+function resultPairsOf(scene: HooksScene): readonly (readonly (string | undefined)[])[] {
+  return scene.harness.emitted
+    .filter((line) => line.type === "result")
+    .map((line) => [stringField(line, "user_message_uuid"), stringField(line, "stop_reason")]);
 }
 
 /** Splice's login hook: it blocks `/login` and lets every other prompt through. */
@@ -212,5 +227,66 @@ test("Send Now interrupts only the active turn and preserves unsteerable work be
     expect.stringContaining(NOW_PROMPT),
     expect.stringContaining("also waiting"),
     expect.stringContaining("peer note"),
+  ]);
+});
+
+test("hooks that allow during a later turn do not interrupt that turn for the mode", async () => {
+  const first = Promise.withResolvers<AcpAnswer>();
+  const second = Promise.withResolvers<AcpAnswer>();
+  const gate = Promise.withResolvers<void>();
+  const begun = Promise.withResolvers<void>();
+  const scene = startHooksScene({
+    settings: LOGIN_SETTINGS,
+    canSteer: false,
+    answers: {
+      [LOGIN_HOOK]: (payload: JsonRecord): { readonly until?: Promise<void> } => {
+        if (payload.prompt === NOW_PROMPT) {
+          begun.resolve();
+          return { until: gate.promise };
+        }
+        return {};
+      },
+    },
+    prompt: (index: number): Promise<AcpAnswer> => {
+      if (index === 0) {
+        return first.promise;
+      }
+      if (index === 1) {
+        return second.promise;
+      }
+      return Promise.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    },
+  });
+  const cancels = (): number => scene.agy.calls.filter((call) => call.method === "session/cancel").length;
+  try {
+    scene.stdin.push(INITIALIZE);
+    scene.stdin.push(userLine("u-1", "first task"));
+    await waitUntil(() => promptTexts(scene.agy.calls).length === 1, "the first prompt given");
+    scene.stdin.push(userLine("u-2", "second task"));
+    scene.stdin.push(controlLine("rename-1", { subtype: "rename_session", title: "Renamed" }));
+    scene.stdin.push(controlLine("plan", { subtype: "set_permission_mode", mode: "plan" }));
+    scene.stdin.push(userLine("u-now", NOW_PROMPT, { priority: "now" }));
+    await begun.promise;
+    scene.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
+    await waitUntil(() => cancels() === 1, "agy told to cancel the first turn");
+    first.resolve({ kind: "result", result: { stopReason: "cancelled" } });
+    await waitUntil(() => promptTexts(scene.agy.calls).length === 2, "the second prompt given");
+    const before = cancels();
+    gate.resolve();
+    await Bun.sleep(CANCEL_SETTLE_MS);
+    expect(cancels()).toBe(before);
+    second.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    await waitUntil(() => findControlReply(scene.harness.emitted, "plan") !== undefined, "the mode answered");
+  } finally {
+    first.resolve({ kind: "result", result: { stopReason: "cancelled" } });
+    second.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+    gate.resolve();
+    scene.stdin.end();
+    await scene.running;
+  }
+  expect(resultPairsOf(scene)).toEqual([
+    ["u-1", "cancelled"],
+    ["u-2", "end_turn"],
+    ["u-now", "end_turn"],
   ]);
 });

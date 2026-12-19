@@ -9,8 +9,10 @@ import {
   ROSTER_RESULT,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import { fakeHooks, type HookResponder } from "./_acp-hooks-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, AcpSessionDeps, AcpSessionMapping, JsonRecord } from "./acp.types.ts";
+import { hookTableOf } from "./acp-hook-settings.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -112,6 +114,11 @@ function startReopenScene(
     readonly initialMappings?: ReadonlyMap<string, AcpSessionMapping>;
     /** Whether the session steers a message sent during a turn into it (`canSteerTurns`). */
     readonly canSteer?: boolean;
+    /** The settings hooks the session runs, through the fake hook edge. */
+    readonly hooks?: {
+      readonly settings: JsonRecord;
+      readonly answers?: Readonly<Record<string, HookResponder>>;
+    };
   },
 ): ReopenScene {
   const [opener] = starts;
@@ -126,6 +133,13 @@ function startReopenScene(
   const deps: AcpSessionDeps = {
     ...harness.deps,
     canSteerTurns: options.canSteer === true,
+    ...(options.hooks !== undefined && {
+      hooks: fakeHooks(hookTableOf(options.hooks.settings), {
+        runs: [],
+        removed: [],
+        answers: options.hooks.answers,
+      }),
+    }),
     startAgy: async (...args: Parameters<StartAgy>): ReturnType<StartAgy> => {
       const start = starts[count];
       count += 1;

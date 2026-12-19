@@ -209,5 +209,5 @@ function userLine(uuid: string, content: string, extra: JsonRecord = {}): JsonRe
 
 const INITIALIZE = controlLine("init-1", { subtype: "initialize" });
 
-export type { HookAnswer, HookRun, HooksScene };
-export { commandHook, INITIALIZE, settingsOf, startHooksScene, userLine };
+export type { HookAnswer, HookResponder, HookRun, HooksScene };
+export { commandHook, fakeHooks, INITIALIZE, settingsOf, startHooksScene, userLine };
