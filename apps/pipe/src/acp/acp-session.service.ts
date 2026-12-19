@@ -268,8 +268,8 @@ async function runAcpSession(
     state.sessionRecord.removeSync();
   });
   const inbox = await deps.openPeerInbox?.(deps.peerEnv ?? {}, {
-    enqueue: (message: PeerWireMessage, peerDelivery: PeerDelivery): void =>
-      admitUser(state, peerUserLine(message, deps.uuid()), peerDelivery),
+    enqueue: (message: PeerWireMessage, delivery: PeerDelivery): void =>
+      admitUser(state, peerUserLine(message, deps.uuid(), { isWorking: isTurnInProgress(state) }), delivery),
     log: deps.log,
   });
   if (inbox?.closeSync !== undefined) {

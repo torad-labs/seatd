@@ -151,7 +151,11 @@ async function presentUserEntry(
       origin = { ...origin, inboxIntake: "pending" };
     }
   }
-  await live.drawer.persistUser(entry.uuid, message, { origin });
+  let isMeta: boolean | undefined;
+  if (entry.line.isMeta === true) {
+    isMeta = true;
+  }
+  await live.drawer.persistUser(entry.uuid, message, { origin, isMeta });
   replayedUserEntries.add(entry);
 }
 

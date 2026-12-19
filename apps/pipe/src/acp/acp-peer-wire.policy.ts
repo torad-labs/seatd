@@ -5,7 +5,10 @@ import type { PeerOutcome, PeerWireMessage, PeerWireReceipt } from "./acp-peer.t
 const PEER_PROTOCOL = 1;
 const PEER_MAX_LINE_BYTES = 65_536;
 const PEER_MAX_TEXT_BYTES = 32_768;
+const MAX_ORIGIN_BODY_CHARS = 8000;
 const MAX_DETAIL_CHARS = 200;
+const PEER_LEAD_IDLE = "Another Claude session sent a message:\n";
+const PEER_LEAD_WORKING = "Another Claude session sent a message while you were working:\n";
 const RECEIPT_ACTION = "peer_message_status";
 const RECEIPT_STATUSES: readonly PeerWireReceipt["status"][] = [
   "delivered",
@@ -139,19 +142,47 @@ function peerEnvelope(frame: PeerWireMessage): string {
   return `<cross-session-message${address} from-name="${name}">\n${text}\n</cross-session-message>`;
 }
 
-function peerUserLine(message: PeerWireMessage, uuid: string): JsonRecord {
+function safePeerName(value: string | undefined): string | undefined {
+  const safe = safePeerAttribute(value);
+  if (safe !== undefined && safe.trim().length > 0) {
+    return safe;
+  }
+  return undefined;
+}
+
+/**
+ * Builds the Claude stream-json `user` line for a `cc-socks` peer message in Claude Code's shape: `isMeta: true`,
+ * the idle/working lead-in phrase that sets Desktop's `deliveredWhile`, and `origin.name` / `origin.body` (omitted
+ * when blank, unsafe, or above `MAX_ORIGIN_BODY_CHARS`; Desktop falls back to `message.content` when `body` is absent).
+ */
+function peerUserLine(
+  message: PeerWireMessage,
+  uuid: string,
+  options?: { readonly isWorking?: boolean },
+): JsonRecord {
+  let lead = PEER_LEAD_IDLE;
+  if (options?.isWorking === true) {
+    lead = PEER_LEAD_WORKING;
+  }
+  let body: string | undefined;
+  if (message.text.length <= MAX_ORIGIN_BODY_CHARS) {
+    body = message.text;
+  }
   return wireObject([
     ["type", "user"],
     ["uuid", uuid],
+    ["isMeta", true],
     ["parent_tool_use_id", null],
     ["priority", "next"],
-    ["message", { role: "user", content: peerEnvelope(message) }],
+    ["message", { role: "user", content: `${lead}${peerEnvelope(message)}` }],
     [
       "origin",
       wireObject([
         ["kind", "peer"],
         ["msg_id", message.id],
         ["from", safePeerAttribute(message.address)],
+        ["name", safePeerName(message.name)],
+        ["body", body],
       ]),
     ],
   ]);

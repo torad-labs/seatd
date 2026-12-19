@@ -5,7 +5,7 @@ import { assistantFrame, streamEventFrame, thinkingTokensFrame } from "./acp-fra
 import { wireObject } from "./acp-json.policy.ts";
 import type { ActiveTaskSummary } from "./acp-task.types.ts";
 import { createLifecycleLedger } from "./acp-task-lifecycle.service.ts";
-import { transcriptLineOf } from "./acp-transcript.policy.ts";
+import { type TranscriptLineInput, transcriptLineOf } from "./acp-transcript.policy.ts";
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
 
 /*
@@ -55,12 +55,10 @@ function queueRawTranscriptLine(
 
 function queueTranscript(
   state: DrawerState,
-  input: {
-    readonly kind: "user" | "assistant";
-    readonly uuid: string;
-    readonly message: JsonRecord;
-    readonly origin?: JsonRecord | undefined;
-  },
+  input: { readonly kind: "user" | "assistant" } & Pick<
+    TranscriptLineInput,
+    "uuid" | "message" | "origin" | "isMeta"
+  >,
 ): Promise<void> {
   const timestamp = new Date(state.deps.now()).toISOString();
   const options = { isRequired: input.origin?.kind === "peer" };
@@ -82,6 +80,7 @@ function queueTranscript(
       message: input.message,
       timestamp,
       origin: input.origin,
+      isMeta: input.isMeta,
     });
     await state.deps.transcript.appendLine(line, options);
     committedParentByDrawer.set(state, input.uuid);
