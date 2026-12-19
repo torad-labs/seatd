@@ -117,6 +117,12 @@ function trackedCommandOf(state: DrawerState, record: TaskLifecycle, token: stri
   return undefined;
 }
 
+/** Whether the command's tracked row is listed in Desktop's background list (false for a foreground call). */
+function isCommandListed(state: DrawerState, record: TaskLifecycle, token: string): boolean {
+  const id = trackedCommandOf(state, record, token);
+  return id !== undefined && state.trackedTasks.get(id)?.isBackgrounded === true;
+}
+
 /**
  * Ends a task Desktop stopped, once its command was seen to have ended, as a native session does. Every row of the
  * invocation ends as stopped: at once, or, for a row whose tool result is still to come from `agy`, once `agy`
@@ -199,6 +205,7 @@ interface DrawerTaskMethods {
   /** What `stop_task` names; the session stops it, and completes it as stopped once its end was seen. */
   taskToStop(taskId: string): StopTarget;
   trackedCommandOf(record: TaskLifecycle, token: string): string | undefined;
+  isCommandListed(record: TaskLifecycle, token: string): boolean;
   /** The task's command was signalled and not seen to end: it stays running until an end is reported. */
   noteStopPending(taskId: string): void;
   endStoppedTask(taskId: string): void;
@@ -239,6 +246,7 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     taskToStop: (taskId: string): StopTarget => stopTargetOf(state, taskId),
     trackedCommandOf: (record: TaskLifecycle, token: string): string | undefined =>
       trackedCommandOf(state, record, token),
+    isCommandListed: (record: TaskLifecycle, token: string): boolean => isCommandListed(state, record, token),
     noteStopPending: (taskId: string): void => noteStopPending(state, taskId),
     endStoppedTask: (taskId: string): void => endStoppedTask(state, taskId),
     cancelSubagent: (taskId: string, cancel: SubagentCancelRequest): Promise<SubagentCancelled> =>

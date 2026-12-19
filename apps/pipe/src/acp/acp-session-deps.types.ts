@@ -21,7 +21,7 @@ import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
  * What stopping a command did. Only `stopped` and `pending` signalled anything, and only `stopped` saw an exit:
  * - `stopped`: its process group was signalled, and every process of that group was then seen to have ended;
  * - `pending`: its group was signalled and was not seen to end while the stop waited, so it may still run;
- * - `uncertain`: an earlier stop of it was begun and nothing says whether its signal was sent, so none is sent again;
+ * - `uncertain`: the stop records cannot tell whether its signal was sent before, so nothing is sent now;
  *   it was not seen to end while the stop waited, and is watched. Its end, when seen, is nobody's stop to claim;
  * - `none`: its launch was witnessed and its group verified to hold no running process;
  * - `ambiguous`: more than one launch claims the task;

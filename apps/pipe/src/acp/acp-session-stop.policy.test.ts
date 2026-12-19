@@ -91,6 +91,29 @@ test.each(MADE)(
   },
 );
 
+test("a pending Stop of a foreground call does not promise a background listing, and uncertain history claims no earlier stop", () => {
+  const errorOf = (verdict: StopVerdict): string | undefined =>
+    stringField(recordField(stopReplyOf("stop-1", verdict, "task-1").frame, "response"), "error");
+  const foreground = errorOf({ owner: "command", outcome: "pending", isListed: false });
+  expect(foreground).toBe(
+    "stop_task: the command was sent SIGTERM and has not exited yet; " +
+      "its end comes with the call's result, and seatd-pipe does not force it",
+  );
+  expect(foreground).not.toContain("listed");
+  expect(errorOf({ owner: "command", outcome: "pending", isListed: true })).toContain(
+    "stays listed until it ends",
+  );
+  expect(errorOf({ owner: "command", outcome: "pending", isRetired: true })).toContain(
+    "its exit was not seen",
+  );
+  const uncertain = errorOf({ owner: "command", outcome: "uncertain" });
+  expect(uncertain).toContain(
+    "it is not known whether SIGTERM was sent to this command before, so nothing was sent now",
+  );
+  expect(uncertain).not.toContain("earlier stop");
+  expect(uncertain).not.toContain("was begun");
+});
+
 test("a cancel agy had not taken says its delivery failed, never that agy was asked and has not confirmed", () => {
   const said = (outcome: "pending" | "undelivered"): string | undefined =>
     stringField(
