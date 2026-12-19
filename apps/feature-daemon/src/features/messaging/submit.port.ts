@@ -80,6 +80,12 @@ export interface SubmitPort {
    */
   inputKind?(seat: SeatName): InputKind;
   /**
+   * Whether the seat's readable screen carries any cell style at all (non-default SGR attribute or color).
+   * False for a wholly unstyled screen, where a dim suggestion or placeholder cannot be told from typed text.
+   * Undefined when no screen cells could be read. Absent means unknown.
+   */
+  screenHasStyles?(seat: SeatName): boolean | undefined;
+  /**
    * True while no paste may start on any seat, as while the daemon stops (15-fleet-commands.md §4.5). A row's
    * turn then writes nothing and ends, so the row stays queued or held as it was for the next daemon, and no
    * modal hold is stamped or timed for it. Absent means pastes may always start.

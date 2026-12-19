@@ -12,7 +12,7 @@ interface EngineFaults {
   isFrameBroken: boolean;
 }
 
-const BOLD_CELL: CellStyle = { ...DEFAULT_CELL_STYLE, isBold: true };
+const BOLD_CELL: CellStyle = { ...DEFAULT_CELL_STYLE, isBold: true, isDefault: false };
 
 /** Every other column that holds a printed character reads back bold. */
 function styledCell(cell: SnapshotCell, col: number): SnapshotCell {

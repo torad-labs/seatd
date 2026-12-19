@@ -1,4 +1,5 @@
 import { transitionDelivery } from "./delivery.machine.ts";
+import { draftReasonOf, failureKindOf } from "./delivery.policy.ts";
 import type { DeliveryState, StoredDelivery, StoredFailureKind } from "./delivery.types.ts";
 import type { MessagingState } from "./messaging-state.service.ts";
 import { isTooShortToMatch, keepsTranscript } from "./messaging-transcript.service.ts";
@@ -22,6 +23,22 @@ function settledAs(delivery: StoredDelivery, answered: SettleOptions, to: Delive
     actuatedAt: answered.actuatedAt,
     updatedAt: answered.actuatedAt,
   };
+}
+
+function readScreenHasStyles(state: MessagingState, delivery: StoredDelivery): boolean | undefined {
+  try {
+    return state.submit.screenHasStyles?.(delivery.recipient);
+  } catch (error: unknown) {
+    let message = "screen style read threw a non-error";
+    if (error instanceof Error) {
+      message = "screen style read failed";
+    }
+    state.logger?.info(message, {
+      messageId: delivery.messageId,
+      seat: delivery.recipient,
+    });
+    return undefined;
+  }
 }
 
 /** Writes a row, and forgets its baseline file once the row can no longer be confirmed. */
@@ -72,6 +89,24 @@ export function refuse(
   advance(state, delivery, {
     to: transitionDelivery(actuating(delivery), { kind: "actuationRefused", reason }).state,
     ...(failureKind !== undefined && { changes: { failureKind } }),
+  });
+}
+
+/**
+ * Fails a row whose seat's input held text, recording whether the screen carried any styles at all (without screen
+ * text) so an unstyled screen masquerading as a draft can be diagnosed from daemon records.
+ */
+export function refuseForDraft(state: MessagingState, delivery: StoredDelivery): void {
+  const inputKind = state.submit.inputKind?.(delivery.recipient);
+  const hasScreenStyles = readScreenHasStyles(state, delivery);
+  const reason = draftReasonOf(inputKind, { hasScreenStyles });
+  refuse(state, delivery, { reason });
+  state.logger?.warn("delivery refused because the seat's input held text", {
+    messageId: delivery.messageId,
+    seat: delivery.recipient,
+    inputKind: inputKind ?? "box",
+    hasScreenStyles: hasScreenStyles ?? null,
+    failureKind: failureKindOf(reason),
   });
 }
 
