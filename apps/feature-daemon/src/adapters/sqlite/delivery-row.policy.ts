@@ -17,6 +17,7 @@ interface DeliveryRow {
   readonly managed: number;
   readonly recipientSession: number | null;
   readonly episodeKey: string | null;
+  readonly namedKey: string | null;
   readonly text: string;
   readonly normalizedHash: string;
   readonly idempotencyKey: string | null;
@@ -127,10 +128,11 @@ export function toDelivery(row: DeliveryRow): StoredDelivery {
     recipient: readSeatName(row.recipient),
     ...(row.recipientEpisode !== null && { recipientEpisode: mintEpisodeId(row.recipientEpisode) }),
     ...(row.managed === 1 && { isManaged: true }),
+    ...(row.namedKey !== null && { isNamedKey: true }),
     ...(row.recipientSession !== null && { recipientSession: mintEpisodeId(row.recipientSession) }),
     text: row.text,
     normalizedHash: row.normalizedHash,
-    idempotencyKey: row.episodeKey ?? row.idempotencyKey ?? undefined,
+    idempotencyKey: row.episodeKey ?? row.namedKey ?? row.idempotencyKey ?? undefined,
     delivery: readDeliveryChoice(row),
     nativeSessionId: row.nativeSessionId ?? undefined,
     state: readState(row),

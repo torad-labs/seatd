@@ -60,6 +60,8 @@ export interface StoredDelivery {
   readonly recipientEpisode?: EpisodeId | undefined;
   /** Daemon-managed and caller-selected keys cannot claim one another's receipts. */
   readonly isManaged?: boolean | undefined;
+  /** True when a name-addressed send was auto-pinned to a live run, keeping its key in the named namespace. */
+  readonly isNamedKey?: boolean | undefined;
   /**
    * The session the message was sent to when the daemon took it (`SubmitPort.sessionOf`): its pinned episode's, or
    * the one its recipient ran or waited to have registered again. The one session its turn may reach; undefined

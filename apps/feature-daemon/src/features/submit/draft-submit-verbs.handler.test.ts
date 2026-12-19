@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { renderScreenHash } from "@seatd/protocol/wire-refusals";
+import { parseSeatId } from "#kernel/seat-id.ts";
 import {
   type DraftWorld,
   type DraftWorldOptions,
@@ -14,6 +15,12 @@ import {
   settle,
   WAIT_MS,
 } from "./_draft-submit-world.ts";
+import { draftFailureOf } from "./draft-submit-verbs.handler.ts";
+
+const CLOSING_EPISODE = parseSeatId("seat_7");
+if (CLOSING_EPISODE === undefined) {
+  throw new Error("expected valid episode id");
+}
 
 /** The connection every call here comes on, which the test never drops. */
 const KEPT_CONNECTION: AbortSignal = new AbortController().signal;
@@ -129,6 +136,13 @@ describe("refusals, each with nothing sent", () => {
     expect(JSON.stringify(reply)).toContain("cannot read this program's input box");
     expect(JSON.stringify(reply)).toContain("nothing was typed");
     expect(world.received()).toEqual([]);
+  });
+
+  test("a closing seat is BACKEND_DENIED with seat-closing and says nothing was typed", () => {
+    expect(draftFailureOf({ kind: "seatClosing", seat, episode: CLOSING_EPISODE }, seat)).toEqual({
+      code: "BACKEND_DENIED",
+      reason: `seat-closing: seat ${seat} recorded its Done for seat_7 and its run is ending; start or resume it to send more; nothing was typed`,
+    });
   });
 
   test("a name that is no seat name is refused before anything is read", async () => {

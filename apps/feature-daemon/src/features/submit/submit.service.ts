@@ -8,12 +8,13 @@ import type { ScreenObserver } from "./screen-observer.port.ts";
 import type { SeatKeyboard } from "./seat-keyboard.port.ts";
 import { attemptOf, transitionSubmit } from "./submit.machine.ts";
 import type {
-  ScreenHash,
+  SeatClosing,
   SeatGone,
   SubmitEffect,
   SubmitInput,
   SubmitLimits,
   SubmitOutcome,
+  SubmitReceipt,
   SubmitState,
 } from "./submit.types.ts";
 
@@ -33,10 +34,12 @@ interface Waiting {
 }
 
 /** What one step's effects came to: the wait now open, the input they produced at once, or the end of the loop. */
+type LoopFailure = Exclude<SubmitFailure, SeatClosing>;
+
 interface EffectsRun {
   readonly waiting: Waiting | undefined;
   readonly next: SubmitInput | undefined;
-  readonly concluded: Result<SubmitReceipt, SubmitFailure> | undefined;
+  readonly concluded: Result<SubmitReceipt, LoopFailure> | undefined;
 }
 
 const encoder = new TextEncoder();
@@ -90,7 +93,7 @@ function conclude(
   deps: SubmitServiceDeps,
   seat: SeatName,
   outcome: SubmitOutcome,
-): Result<SubmitReceipt, SubmitFailure> {
+): Result<SubmitReceipt, LoopFailure> {
   switch (outcome.kind) {
     case "seatGone":
       return err({ kind: "seatGone", seat });
@@ -180,7 +183,7 @@ async function runLoop(
   seat: SeatName,
   text: string,
   turn?: HeldTurn,
-): Promise<Result<SubmitReceipt, SubmitFailure>> {
+): Promise<Result<SubmitReceipt, LoopFailure>> {
   let state: SubmitState = { kind: "idle" };
   let input: SubmitInput = {
     kind: "submitRequested",
@@ -209,7 +212,7 @@ async function runLoop(
 
 /** A held turn can lose its screen or throw after writing. Neither proves the program missed the input. */
 type HeldTurnFailure =
-  | Exclude<SubmitFailure, SeatInputRefused>
+  | Exclude<SubmitFailure, SeatInputRefused | SeatClosing>
   /** The terminal took no key and the seat lives: nothing was typed, so a resend is safe. */
   | { readonly kind: "inputNotTaken"; readonly reason: string }
   | { readonly kind: "actuationUncertain"; readonly attempts: number; readonly cause?: unknown };
@@ -221,7 +224,7 @@ type HeldTurnResult = Result<SubmitReceipt, HeldTurnFailure>;
  * A refusal before any write, for a reason known before anything was sent, typed nothing. `holderLost` is not known,
  * even on the first paste, and a refusal after a taken write leaves that write typed: both are uncertain.
  */
-function heldFailureOf(failure: SubmitFailure, attempts: number | undefined): HeldTurnFailure {
+function heldFailureOf(failure: LoopFailure, attempts: number | undefined): HeldTurnFailure {
   if (failure.kind === "inputRefused") {
     if (refusalEffect(failure.reason, attempts !== undefined) === "untyped") {
       return {
@@ -249,22 +252,18 @@ export interface SubmitServiceDeps {
   readonly seatInput: SeatInputGate;
 }
 
-/** The outcomes the verb answers with `ok: true` and its `submitted` flag (`server/Dispatch.kt:990-996`). */
-export interface SubmitReceiptOutcome extends SubmitOutcome {
-  readonly kind: Exclude<SubmitOutcome["kind"], "seatGone" | "pasteMarkerInText">;
-}
-
-export interface SubmitReceipt {
-  readonly outcome: SubmitReceiptOutcome;
-  /** The frame's hash once the loop ended, as the legacy reads it last (`submit/ClosedLoop.kt:166-171`). */
-  readonly screenHash: ScreenHash;
-}
+export type { SubmitReceipt } from "./submit.types.ts";
 
 /**
- * The outcomes that are not a submit reply: the seat is gone, its terminal refused a write while the seat lives (keys
- * taken before that stay typed), or the text would break out of paste mode.
+ * The outcomes that are not a submit reply: the seat is gone, its live run recorded its Done and is ending, its
+ * terminal refused a write while the seat lives (keys taken before that stay typed), or the text would break out of
+ * paste mode.
  */
-export type SubmitFailure = SeatGone | SeatInputRefused | { readonly kind: "pasteMarkerInText" };
+export type SubmitFailure =
+  | SeatGone
+  | SeatClosing
+  | SeatInputRefused
+  | { readonly kind: "pasteMarkerInText" };
 
 export interface SubmitService {
   /** The closed loop in the seat's input turn: it starts once every earlier writer is done, and none types into it. */

@@ -12,6 +12,7 @@ const FIELDS = [
   ["recipient", "recipient"],
   ["recipient_episode", "recipientEpisode"],
   ["episode_key", "episodeKey"],
+  ["named_key", "namedKey"],
   ["managed", "managed"],
   ["recipient_session", "recipientSession"],
   ["text", "text"],
@@ -53,19 +54,29 @@ function failureOf(delivery: StoredDelivery): readonly [string | null, string | 
   return [delivery.failureReason ?? null, delivery.failureKind ?? null];
 }
 
-function toValues(delivery: StoredDelivery): SQLQueryBindings[] {
-  let nameKey = delivery.idempotencyKey ?? null;
-  let episodeKey: string | null = null;
-  if (delivery.recipientEpisode !== undefined) {
-    episodeKey = nameKey;
-    nameKey = null;
+function keyColumnsOf(delivery: StoredDelivery): readonly [string | null, string | null, string | null] {
+  const key = delivery.idempotencyKey;
+  if (key === undefined) {
+    return [null, null, null];
   }
+  if (delivery.recipientEpisode === undefined) {
+    return [key, null, null];
+  }
+  if (delivery.isNamedKey === true) {
+    return [null, null, key];
+  }
+  return [null, key, null];
+}
+
+function toValues(delivery: StoredDelivery): SQLQueryBindings[] {
+  const [nameKey, episodeKey, namedKey] = keyColumnsOf(delivery);
   return [
     delivery.messageId,
     delivery.sender,
     delivery.recipient,
     delivery.recipientEpisode ?? null,
     episodeKey,
+    namedKey,
     Number(delivery.isManaged === true),
     delivery.recipientSession ?? null,
     delivery.text,
@@ -95,6 +106,7 @@ interface DeliveryStatements {
   readonly updateStmt: Statement<Record<string, never>, SQLQueryBindings[]>;
   readonly selectById: Statement<DeliveryRow, [string]>;
   readonly selectByIdempotency: Statement<DeliveryRow, [string, string]>;
+  readonly selectByNamedKey: Statement<DeliveryRow, [string, string]>;
   readonly selectByEpisode: Statement<DeliveryRow, [string, number, string]>;
   readonly selectManaged: Statement<DeliveryRow, [number, string]>;
   readonly selectLegacy: Statement<{ messageId: string }, [string, string]>;
@@ -112,6 +124,9 @@ function prepareStatements(database: Database): DeliveryStatements {
     ),
     selectByIdempotency: database.query<DeliveryRow, [string, string]>(
       `SELECT ${SELECT_LIST} FROM message_outbox WHERE recipient = ? AND idempotency_key = ?`,
+    ),
+    selectByNamedKey: database.query<DeliveryRow, [string, string]>(
+      `SELECT ${SELECT_LIST} FROM message_outbox WHERE recipient = ? AND named_key = ?`,
     ),
     selectByEpisode: database.query<DeliveryRow, [string, number, string]>(
       `SELECT ${SELECT_LIST} FROM message_outbox WHERE recipient = ? AND recipient_episode = ? AND managed = 0 AND episode_key = ?`,
@@ -203,8 +218,10 @@ export function createDeliveryRepositorySqlite(options: { readonly database: Dat
       key: string,
       target?: DeliveryTargetOptions,
     ): StoredDelivery | undefined => {
-      if (target?.recipientEpisode === undefined) {
-        return optionalDelivery(sql.selectByIdempotency.get(recipient, key));
+      if (target?.recipientEpisode === undefined || target.isNamedKey === true) {
+        return optionalDelivery(
+          sql.selectByIdempotency.get(recipient, key) ?? sql.selectByNamedKey.get(recipient, key),
+        );
       }
       if (target.isManaged === true) {
         return findManaged(target.recipientEpisode, key);

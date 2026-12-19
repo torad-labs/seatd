@@ -29,6 +29,8 @@ interface AcceptedMessage extends MessageAdmission {
   readonly messageId: string;
   /** The key it was accepted under, which answers its receipt to a retry across the seat's runs. */
   readonly idempotencyKey: string | undefined;
+  /** Every name the seat answered to when this message was accepted; defaults to `[seat]`. */
+  readonly recipients?: readonly SeatName[] | undefined;
 }
 
 /**
@@ -63,18 +65,21 @@ function noteMessage(deps: DoneMessagesDeps, sent: AcceptedMessage): void {
   if (run === undefined || (sent.recipientEpisode !== undefined && sent.recipientEpisode !== run.episode)) {
     return;
   }
+  if (sent.idempotencyKey !== undefined) {
+    deps.results.recordKey({
+      episode: run.episode,
+      recipients: sent.recipients ?? [sent.seat],
+      idempotencyKey: sent.idempotencyKey,
+      messageId: sent.messageId,
+    });
+  }
   if (sent.workId === undefined) {
     deps.results.clearWork(run.episode);
     return;
   }
   if (deps.results.workOfMessage(sent.messageId) === undefined) {
-    const { workId, messageId, idempotencyKey } = sent;
-    const work = { episode: run.episode, workId, messageId, setAt: deps.clock.now() };
-    if (idempotencyKey === undefined) {
-      deps.results.setWork(work);
-    } else {
-      deps.results.setWork(work, { recipient: sent.seat, idempotencyKey });
-    }
+    const { workId, messageId } = sent;
+    deps.results.setWork({ episode: run.episode, workId, messageId, setAt: deps.clock.now() });
   }
 }
 

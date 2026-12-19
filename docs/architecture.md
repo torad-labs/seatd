@@ -481,19 +481,21 @@ inbox through the `DoneRuns` port.
   id replaces it, and a message without one or a new turn-inbox message clears it (the turn queue reports each new
   message through the inbox seats port; a replayed id is not new). A turn a host enters at the terminal clears it
   too: a `submit`, or a `submitDraft` that names the draft to enter, clears the work as the request is taken, before
-  any key is sent, and it stays cleared if the turn was not entered. A `submitDraft` without a draft is a look and
+  any key is sent, and restores it if the outcome shows no key was sent and nothing else changed the run's work since
+  (and no Done was recorded). A `submitDraft` without a draft is a look and
   clears nothing. Raw keystrokes, `answer` and attach input are terminal writes seatd does not read as turns; they
   move no work. The cleared work stays marked in `seat_work`, so
   a `done` that names it is refused `work-superseded` rather than `work-mismatch`. A retry of an accepted message by
   its idempotency key is answered before any gate, moves no work and is answered also while the seat is closing;
-  `message_work` keeps the key a work-id message was accepted under, so the key answers that message across the
-  seat's runs. While a run has a current work id, `done` must name it. The
+  a name-addressed caller key spans the seat's runs whether or not the first send or the retry carried a work id
+  (managed and explicit `seat_N` keys stay scoped to their episode, in separate outbox namespaces). `message_keys`
+  keeps every name-addressed key accepted for a run (tagged or untagged) and adds the seat's new name as an alias
+  when a renamed run folds without erasing the original accepted address. While a run has a current work id, `done` must name it. The
   decision reads the current work, the pending gate and the record in one dispatch step, so a follow-up accepted
   first wins. Reusing a work id for several messages means the same work.
-- **Closing gate.** Once a run has recorded its Done, `sendMessage` and a new turn-inbox message to it are refused
-  `seat-closing` rather than queued for a run that is stopping. Raw keystrokes and attach input are terminal writes
-  and are not gated, nor are `submit` and `submitDraft`, which type at the terminal: the stop that follows the Done
-  ends the seat under them.
+- **Closing gate.** Once a run has recorded its Done, `sendMessage`, a new turn-inbox message, `submit`, and
+  `submitDraft` with a draft are refused `seat-closing` rather than queued or typed into a run that is stopping.
+  A `submitDraft` look, raw keystrokes and attach input are not gated.
 - **Observable.** Each Done is journaled as `seat_done` and each refusal as `seat_done_refused`; the latest refusal
   of a running seat is held in memory and shown by `result`. `result` reads one run without consuming anything:
   `running`, `done` (also while stopping), `exited` with the end seatd recorded, or `unknown` where no record

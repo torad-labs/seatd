@@ -92,6 +92,7 @@ function seatNamingOf(
         {
           declarations: base.storage.declarations,
           episodes: base.storage.episodes,
+          results: base.storage.results,
           logger: base.logger,
           now: (): number => base.clock.now(),
         },
