@@ -20,6 +20,9 @@ const MIXED_EMOJI_COUNT = 45;
 const MIXED_NOTE_LENGTH = 52;
 const OVER_EMOJI_COUNT = 65;
 const OVER_ESCAPE_COUNT = 125;
+const EPISODE_LABEL_LENGTH = 850;
+const DEFAULT_CLASSIFICATION_BYTES_PER_ROW = 49;
+const LABEL_INDEX_PAD = 3;
 
 /** Mixes 4-byte UTF-8 characters and JSON-escaped quotes/backslashes right up to `MAX_SEAT_TAGS_BYTES`. */
 const MAX_MIXED_TAGS = Object.freeze({
@@ -86,5 +89,47 @@ describe("list roster frame limit with maximally tagged seats", () => {
     }
     expect(world.features.launcher.processes).toEqual([]);
     await world.server.close();
+  });
+});
+
+describe("list roster compatibility fallback", () => {
+  test("omits default classification fields when a large unclassified roster would otherwise overflow one frame", async () => {
+    const world = await startedWorld({ maxSeats: CEILING_MAX_SEATS });
+    const peer = await hostPeer(world);
+    peer.messages();
+    for (let index = 0; index < CEILING_MAX_SEATS; index += 1) {
+      const prefix = `ep-${String(index).padStart(LABEL_INDEX_PAD, "0")}-`;
+      const episodeLabel = `${prefix}${"x".repeat(EPISODE_LABEL_LENGTH - prefix.length)}`;
+      const isCanary = index === CEILING_MAX_SEATS - 1;
+      let extra: JsonObject = {};
+      if (isCanary) {
+        extra = { kind: "worker", ephemeral: true, tags: { role: "canary" } };
+      }
+      peer.verb("spawn", { seat: `seat-${index}`, provider: "claude", episodeLabel, ...extra });
+      await untilUnread(peer, 1);
+      okResult(onlyResponse(peer.messages()));
+    }
+
+    const beforeListBytes = peer.connection.transport.writtenBytes().byteLength;
+    peer.verb("list");
+    await untilUnread(peer, 1);
+    const frameBytes =
+      peer.connection.transport.writtenBytes().byteLength - beforeListBytes - FRAME_HEADER_BYTES;
+    const rows = arrayOf(okResult(onlyResponse(peer.messages())).seats ?? []);
+    const firstRow = objectOf(rows[0] ?? null);
+    const lastRow = objectOf(rows.at(-1) ?? null);
+    await world.server.close();
+
+    expect(frameBytes).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    expect(frameBytes + (CEILING_MAX_SEATS - 1) * DEFAULT_CLASSIFICATION_BYTES_PER_ROW).toBeGreaterThan(
+      MAX_FRAME_BYTES,
+    );
+    expect(rows).toHaveLength(CEILING_MAX_SEATS);
+    expect(firstRow).not.toHaveProperty("kind");
+    expect(firstRow).not.toHaveProperty("ephemeral");
+    expect(firstRow).not.toHaveProperty("tags");
+    expect(lastRow.kind).toBe("worker");
+    expect(lastRow.ephemeral).toBe(true);
+    expect(lastRow.tags).toEqual({ role: "canary" });
   });
 });
