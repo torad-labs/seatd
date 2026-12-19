@@ -5,6 +5,8 @@ import {
   type LaunchFlags,
   LEVELS,
   type Level,
+  MODEL_TICK_MS,
+  MODEL_WAIT_MS,
   OFFERED_MODELS,
   UNOFFERED_MODEL,
 } from "./_acp-model-config.ts";
@@ -62,6 +64,8 @@ type ModelOp =
   | { readonly kind: "malformed" }
   | { readonly kind: "interrupt" }
   | { readonly kind: "close_input" }
+  /** Time passes: no more than a tick, or enough for every wait of the translator to be due. */
+  | { readonly kind: "advance"; readonly milliseconds: number }
   | { readonly kind: "update"; readonly update: string }
   /** `agy` asks, under a new id or the one its previous request used. */
   | {
@@ -146,6 +150,13 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
   { weight: 1, arbitrary: plain("malformed") },
   { weight: SOMETIMES, arbitrary: plain("interrupt") },
   { weight: 1, arbitrary: plain("close_input") },
+  {
+    weight: SOMETIMES,
+    arbitrary: fc.record({
+      kind: fc.constant("advance" as const),
+      milliseconds: fc.constantFrom(MODEL_TICK_MS, MODEL_WAIT_MS),
+    }),
+  },
   {
     weight: OFTEN,
     arbitrary: fc.record({

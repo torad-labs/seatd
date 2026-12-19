@@ -16,6 +16,7 @@ import {
 } from "./acp-owned-schedule-mcp.service.ts";
 import { type AcpSessionState, storeManifests } from "./acp-session-mcp.service.ts";
 import { approveStartPlace } from "./acp-start-session-approval.service.ts";
+import { timerOf } from "./acp-timer.service.ts";
 
 /*
  * Loopback SDK MCP bridge lifecycle and request forwarding for `seatd-pipe --acp`: starts the single-flight
@@ -40,7 +41,7 @@ function forwardSdkMessage(
   const requestId = state.deps.uuid();
   const deferred = Promise.withResolvers<JsonRecord | undefined>();
   const timeoutMs = state.deps.mcpCallTimeoutMs ?? DEFAULT_MCP_CALL_TIMEOUT_MS;
-  const timer = setTimeout((): void => {
+  const timer = timerOf(state.deps).after(timeoutMs, (): void => {
     const pending = state.pendingMcpCalls.get(requestId);
     if (pending === undefined) {
       return;
@@ -60,7 +61,7 @@ function forwardSdkMessage(
       return;
     }
     pending.deferred.resolve(undefined);
-  }, timeoutMs);
+  });
   state.pendingMcpCalls.set(requestId, { rpcId: message.id, deferred, timer });
   state.deps.writeLine(mcpMessageRequest(requestId, { serverName, message }));
   return deferred.promise;
@@ -75,9 +76,7 @@ function closeSdkBridge(state: AcpSessionState): void {
 /** Answers every SDK MCP call still waiting on Desktop with nothing, so the bridge never holds one open. */
 function settlePendingMcpCalls(state: AcpSessionState): void {
   for (const pending of state.pendingMcpCalls.values()) {
-    if (pending.timer !== undefined) {
-      clearTimeout(pending.timer);
-    }
+    pending.timer?.();
     pending.deferred.resolve(undefined);
   }
   state.pendingMcpCalls.clear();
@@ -161,9 +160,7 @@ function settleMcpResponse(state: AcpSessionState, requestId: string, response: 
     return;
   }
   state.pendingMcpCalls.delete(requestId);
-  if (mcpCall.timer !== undefined) {
-    clearTimeout(mcpCall.timer);
-  }
+  mcpCall.timer?.();
   let message = stringField(response, "error") ?? "Desktop MCP call failed";
   if (stringField(response, "subtype") === "success") {
     const reply = recordField(recordField(response, "response"), "mcp_response");

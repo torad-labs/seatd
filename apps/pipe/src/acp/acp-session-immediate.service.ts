@@ -22,6 +22,7 @@ import { scheduleMode } from "./acp-session-mode.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
 import { stopRefusedSteers } from "./acp-stop-steers.service.ts";
 import { stopUnsentMessages } from "./acp-stop-unsent.service.ts";
+import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
@@ -196,7 +197,9 @@ function answerMessageWaiting(state: AcpSessionState, requestId: string, request
  */
 async function finishImmediateControls(state: AcpSessionState): Promise<void> {
   const landed = Promise.allSettled([...state.pendingImmediate]);
-  await Promise.race([landed, Bun.sleep(IMMEDIATE_REPLY_GRACE_MS)]);
+  const grace = waitOnTimer(timerOf(state.deps), IMMEDIATE_REPLY_GRACE_MS);
+  await Promise.race([landed, grace.done]);
+  grace.cancel();
 }
 
 interface Asked {

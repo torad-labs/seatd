@@ -284,7 +284,9 @@ const AGENT_OPS: ReadonlySet<ModelOp["kind"]> = new Set([
 
 /** Desktop can do nothing once its input is closed; `agy` can act as long as it is live. */
 function applyOp(run: ModelRun, op: ModelOp): void {
-  if (AGENT_OPS.has(op.kind)) {
+  if (op.kind === "advance") {
+    run.world.timer.advance(op.milliseconds);
+  } else if (AGENT_OPS.has(op.kind)) {
     applyAgent(run, op);
   } else if (!run.world.isInputClosed) {
     applyDesktop(run, op);

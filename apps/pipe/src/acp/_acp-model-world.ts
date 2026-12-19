@@ -1,3 +1,4 @@
+import { asManualPipeTimer, type ManualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import {
   type AgentReply,
   controlLine,
@@ -8,10 +9,15 @@ import {
   type LineStream,
   type SessionHarness,
 } from "./_acp-fake.ts";
-import { argvOf, DEFAULT_FLAGS, type LaunchFlags } from "./_acp-model-config.ts";
+import {
+  argvOf,
+  DEFAULT_FLAGS,
+  type LaunchFlags,
+  MODEL_START_MS,
+  MODEL_WAIT_MS,
+} from "./_acp-model-config.ts";
 import {
   deliver,
-  END_TURN,
   ENDED,
   endOpens,
   endPrompt,
@@ -34,8 +40,6 @@ import { runAcpSession } from "./acp-session.service.ts";
  * `settle` waits for quiescence without a clock: it yields to the event loop until nothing observable changes.
  */
 
-/** No timer of the translator may fire inside a run: a run lasts milliseconds, and an hour is far past it. */
-const NEVER_MS = 3_600_000;
 /** How long a card of the translator's own waits for Desktop's answer before it times out, as in the session itself. */
 const OWN_CARD_WAIT_MS = 120_000;
 /** Turns of the event loop that must pass with nothing new before the session counts as settled. */
@@ -56,6 +60,10 @@ type SessionExtras = Partial<
     | "now"
     | "replySettleMs"
     | "unsolicitedIdleMs"
+    | "rosterSettleMs"
+    | "stopSettleMs"
+    | "stopConfirmMs"
+    | "mcpGateMs"
     | "startSdkBridge"
     | "sendNowRows"
   >
@@ -71,6 +79,7 @@ interface ModelWorld extends LaunchWorld {
   readonly logs: string[];
   readonly end: SessionEnd;
   readonly session: Promise<void>;
+  readonly timer: ManualPipeTimer;
   isInputClosed: boolean;
 }
 
@@ -102,12 +111,13 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
     reads: createModelReads(flags.isLostCopyRead === true),
   };
   const logs: string[] = [];
+  const timer = asManualPipeTimer(extras.turnTimer, MODEL_START_MS);
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
   const harness = createSessionHarness({
     argv: argvOf(flags),
     agy: createFakeAgy((): AcpAnswer => ENDED),
-    unsolicitedIdleMs: NEVER_MS,
-    readSettleMs: 0,
+    unsolicitedIdleMs: MODEL_WAIT_MS,
+    readSettleMs: MODEL_WAIT_MS,
     wakeupWatch: core.reads.port,
   });
   const stdin = createLineStream();
@@ -123,9 +133,15 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       },
       startAgy: startAgyIn(core),
       canSteerTurns: true,
-      replySettleMs: NEVER_MS,
-      retryWaitMs: NEVER_MS,
-      cancelTimeoutMs: NEVER_MS,
+      turnTimer: timer,
+      now: timer.now,
+      replySettleMs: MODEL_WAIT_MS,
+      retryWaitMs: MODEL_WAIT_MS,
+      cancelTimeoutMs: MODEL_WAIT_MS,
+      rosterSettleMs: MODEL_WAIT_MS,
+      stopSettleMs: MODEL_WAIT_MS,
+      stopConfirmMs: MODEL_WAIT_MS,
+      mcpGateMs: MODEL_WAIT_MS,
       mcpCallTimeoutMs: OWN_CARD_WAIT_MS,
       ...extras,
     },
@@ -136,6 +152,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
     harness,
     stdin,
     logs,
+    timer,
     isInputClosed: false,
     ...sessionEndOf(running, core.trace),
   });
@@ -264,19 +281,6 @@ function closeInput(world: ModelWorld): void {
   }
 }
 
-/**
- * Closes Desktop's input and lets the session end: `agy` finishes every prompt still open, as it would once its work
- * is done, until the session promise settles or no open prompt is left to finish.
- */
-async function closeAndSettle(world: ModelWorld): Promise<void> {
-  closeInput(world);
-  await settle(world);
-  while (!world.end.isSettled && isHolding(world)) {
-    finishPrompt(world, END_TURN);
-    await settle(world);
-  }
-}
-
 function initialize(world: ModelWorld, requestId: string): void {
   world.stdin.push(controlLine(requestId, { subtype: "initialize" }));
 }
@@ -284,7 +288,6 @@ function initialize(world: ModelWorld, requestId: string): void {
 export type { ModelWorld, SessionExtras };
 export {
   agentReplies,
-  closeAndSettle,
   closeInput,
   deliverAnswers,
   exitAgent,

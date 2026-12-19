@@ -47,16 +47,18 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   failed, which the outcome rules hold;
  * - each turn's result says whether its messages were done (`_acp-session-outcome-checks.ts`);
  * - each text chunk `agy` streams reaches Desktop once, in the order `agy` said them (`_acp-session-text-checks.ts`).
- * Two restate the translator, because Desktop's contract and recorded session say nothing either way:
+ * One restates the translator because Desktop's contract and the recorded session say nothing either way:
  * - a message reaches `agy` again only after `agy` refused or lost its prompt (`retireSteer`,
  *   `reviveAndResendPrompt`), or was stopped before its transcript showed it read the message, which `agy` then keeps
  *   unread and which is the next turn (`settleSteersAtTurnEnd`), or exited holding it unread: any other resend has
- *   `agy` run it twice;
- * - a Desktop turn ends with one `result` naming the message that opened it (`user_message_uuid`), however many
- *   messages were steered into it, and a turn `agy` began itself with one naming none. The recorded session never
- *   sends a message mid-turn. This pins the translator's behavior, believed right because a steered message is shown
- *   to Desktop inside the running turn (`showSteered`) and Desktop sees the session go from running to idle once per
- *   result, as it does in the recorded session.
+ *   `agy` run it twice.
+ * A Desktop turn ends with one `result` naming the message that opened it (`user_message_uuid`), however many
+ * messages were steered into it, and a turn `agy` began itself with one naming none. Installed Desktop treats each
+ * `result` as its turn boundary (it clears its pending steer state there) and reads `user_message_uuid` as the
+ * message the result answers and optional `user_message_uuids` as other messages it consumed; it has no second
+ * result for a steered message. The recorded session never sends a message mid-turn, so this is settled from the
+ * installed Desktop's result handling: a steered message is shown to Desktop inside the running turn
+ * (`showSteered`) and one result closes it.
  */
 
 function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: "prompt" }>): void {

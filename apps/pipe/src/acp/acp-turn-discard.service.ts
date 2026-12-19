@@ -1,12 +1,8 @@
 import type { WakeupTranscriptStep } from "./acp.types.ts";
+import { timerOf } from "./acp-timer.service.ts";
 import { endTurnAtSettledReply } from "./acp-turn-end.service.ts";
 import { streamedPastAttempt } from "./acp-turn-reply.policy.ts";
-import {
-  clearAcpIdleTimer,
-  closeSelfTurn,
-  turnTimerOf,
-  type WakeupState,
-} from "./acp-wakeup-state.service.ts";
+import { clearAcpIdleTimer, closeSelfTurn, type WakeupState } from "./acp-wakeup-state.service.ts";
 
 /*
  * `agy` sometimes throws an attempt at a reply away: a content filter blocked it, it ran past the output limit, or it
@@ -29,7 +25,7 @@ type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
 function awaitRetry(state: WakeupState): void {
   clearAcpIdleTimer(state);
   const waitMs = state.session.deps.retryWaitMs ?? DEFAULT_RETRY_WAIT_MS;
-  state.acpIdleTimer = turnTimerOf(state.session).after(waitMs, (): void => {
+  state.acpIdleTimer = timerOf(state.session.deps).after(waitMs, (): void => {
     state.acpIdleTimer = undefined;
     closeSelfTurn(state, "end_turn");
     endTurnAtSettledReply(state.session);

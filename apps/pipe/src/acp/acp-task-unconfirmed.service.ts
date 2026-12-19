@@ -7,6 +7,7 @@ import { isOwnRow, lifecycleOfName, logLifecycle, siblingRowOf } from "./acp-tas
 import type { TurnEnding } from "./acp-task-lifecycle.types.ts";
 import { keepUnfinishedCommand } from "./acp-task-release.service.ts";
 import { endCallReportedLate, keepUnreportedEnd, owedUsesOf } from "./acp-task-unreported.service.ts";
+import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 import { isUngrantedCommand } from "./acp-turn-leave.service.ts";
 import { isDrawerClosed } from "./acp-turn-stop.service.ts";
@@ -60,7 +61,7 @@ async function endReleasedUnlessReported(state: DrawerState, taskId: string): Pr
   if (record === undefined || rowId === undefined) {
     return;
   }
-  await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
+  await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
   const isSame =
     lifecycleOfName(state, taskId) === record &&
     state.trackedTasks.get(taskId)?.rowId === rowId &&
@@ -120,7 +121,7 @@ function watchUnfinishedCommand(state: DrawerState, toolCallId: string): void {
     if (!isGone) {
       return;
     }
-    await Bun.sleep(state.deps.stopSettleMs ?? STOP_SETTLE_MS);
+    await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
     if (state.trackedTasks.get(toolCallId)?.rowId === rowId) {
       endUnconfirmedCommand(state, toolCallId, "watch");
     }

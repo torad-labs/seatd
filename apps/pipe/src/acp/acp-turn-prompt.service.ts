@@ -11,6 +11,7 @@ import { noteOwnPrompt, startReadsOf } from "./acp-read-table.service.ts";
 import { noteFirstPrompt } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { expandedContentOf, hasExpandableSkillInvocation } from "./acp-skill-invocation.policy.ts";
+import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { QueuedUserAction, TurnSteerState } from "./acp-turn-steer.types.ts";
@@ -54,16 +55,9 @@ async function waitForRosterSettle(
   }
   const graceMs = state.deps.rosterSettleMs ?? DEFAULT_ROSTER_SETTLE_MS;
   if (graceMs > 0) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      state.rosterSettled.promise,
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, graceMs);
-      }),
-    ]);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
+    const wait = waitOnTimer(timerOf(state.deps), graceMs);
+    await Promise.race([state.rosterSettled.promise, wait.done]);
+    wait.cancel();
   }
   if (!(state.isRosterSettled || state.isClosed || live.isFreshAgySession || state.live !== live)) {
     state.isRosterSettled = true;

@@ -15,6 +15,7 @@ import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { stopRefusedSteer } from "./acp-stop-steers.service.ts";
+import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import { isNativeEndTurn, omitPrompt } from "./acp-turn-end.service.ts";
 import { recordEnqueued, showSteered, takeUnshownSteer } from "./acp-turn-prompt.service.ts";
 import type { ActivePrompt, InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -161,7 +162,7 @@ async function waitForCancellingPrompt(state: AcpSessionState): Promise<void> {
     return;
   }
   const timeoutMs = state.deps.cancelTimeoutMs ?? DEFAULT_CANCEL_TIMEOUT_MS;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = waitOnTimer(timerOf(state.deps), timeoutMs);
   const outcome = await Promise.race([
     cancelling.then(
       (): "settled" => "settled",
@@ -170,13 +171,9 @@ async function waitForCancellingPrompt(state: AcpSessionState): Promise<void> {
         return "settled";
       },
     ),
-    new Promise<"timed_out">((resolve) => {
-      timer = setTimeout((): void => resolve("timed_out"), timeoutMs);
-    }),
+    wait.done.then((): "timed_out" => "timed_out"),
   ]);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-  }
+  wait.cancel();
   if (outcome === "timed_out" && state.steer.cancellingPrompt === cancelling) {
     state.steer.cancellingPrompt = undefined;
     state.deps.log(`seatd-pipe: cancelling prompt timed out after ${timeoutMs}ms; detaching hung agy`);

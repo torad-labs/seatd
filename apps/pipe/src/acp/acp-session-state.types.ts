@@ -41,7 +41,7 @@ type PendingPermission =
 interface PendingMcpCall {
   readonly rpcId: JsonValue | undefined;
   readonly deferred: PromiseWithResolvers<JsonRecord | undefined>;
-  readonly timer?: ReturnType<typeof setTimeout> | undefined;
+  readonly timer?: (() => void) | undefined;
 }
 
 interface WakeupHooks {

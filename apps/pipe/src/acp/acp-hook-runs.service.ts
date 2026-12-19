@@ -3,6 +3,7 @@ import type { HookCommand, HookRunOutcome, SettingsHooks } from "./acp-hook-edge
 import { type HookDecision, hookDecisionOf } from "./acp-hook-output.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 
 /*
  * How the hooks of one event run, as Claude Code runs them: every matching command at once, a repeated command once;
@@ -150,8 +151,7 @@ async function settleWithinBudget(state: AcpSessionState, running: Promise<unkno
   if (found === undefined) {
     return;
   }
-  const spent = Promise.withResolvers<void>();
-  const timer = setTimeout(spent.resolve, sessionEndBudgetMs(found.hooks));
+  const budget = waitOnTimer(timerOf(state.deps), sessionEndBudgetMs(found.hooks));
   await Promise.race([
     running.then(
       () => undefined,
@@ -159,9 +159,9 @@ async function settleWithinBudget(state: AcpSessionState, running: Promise<unkno
         state.deps.log(`seatd-pipe: settings hook failed during shutdown: ${describeError(error)}`);
       },
     ),
-    spent.promise,
+    budget.done,
   ]);
-  clearTimeout(timer);
+  budget.cancel();
   found.session.ending.abort();
 }
 

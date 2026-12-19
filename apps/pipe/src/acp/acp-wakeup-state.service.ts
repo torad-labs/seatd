@@ -1,4 +1,3 @@
-import { type PipeTimer, SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import type { JsonRecord, WakeupTranscriptStep, WakeupWatcher } from "./acp.types.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -6,6 +5,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { timerOf } from "./acp-timer.service.ts";
 import type { OpenTool } from "./acp-turn-steer.types.ts";
 import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
@@ -81,11 +81,6 @@ interface WakeupState {
   hasReadLateReply: boolean;
   /** ACP's chunks that may be the start of the owed tail: withheld, drawn in order if the text goes elsewhere. */
   readonly lateReplyWithheld: JsonRecord[];
-}
-
-/** The clock the turn's waits run on (`AcpSessionDeps.turnTimer`). */
-function turnTimerOf(session: AcpSessionState): PipeTimer {
-  return session.deps.turnTimer ?? SYSTEM_TIMER;
 }
 
 function clearReplySettleTimer(state: WakeupState): void {
@@ -225,7 +220,7 @@ function armAcpIdleTimer(state: WakeupState): void {
     return;
   }
   const idleMs = state.session.deps.unsolicitedIdleMs ?? DEFAULT_UNSOLICITED_IDLE_MS;
-  state.acpIdleTimer = turnTimerOf(state.session).after(idleMs, (): void => {
+  state.acpIdleTimer = timerOf(state.session.deps).after(idleMs, (): void => {
     state.acpIdleTimer = undefined;
     // A transcript step read since the wait began decides the turn's end instead, unless the quiet follows text.
     const isStillAnEnd = state.hasAcpTextOutput || !state.hasReadTranscript;
@@ -301,5 +296,4 @@ export {
   recordRecentTurnDedup,
   registerBackgroundTask,
   settleOpenAcpTool,
-  turnTimerOf,
 };
