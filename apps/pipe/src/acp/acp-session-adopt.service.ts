@@ -1,4 +1,4 @@
-import type { JsonRecord, ParsedMcpServers } from "./acp.types.ts";
+import type { AcpSessionMapping, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { showCarriedRows } from "./acp-carried-launches.service.ts";
 import { unusableReasonOf } from "./acp-control.policy.ts";
 import { sessionBriefTextOf } from "./acp-delivery.service.ts";
@@ -81,6 +81,58 @@ async function resyncMcp(
   return !state.isClosed && state.live === live;
 }
 
+/** The pinned-servers flag for the published entry: the open's first, else the staged cursor's, else absent. */
+function pinnedServersRecord(
+  opening: OpenedAcpResult["sessionMapEntry"],
+  staged: AcpSessionMapping,
+): { hasPinnedServers?: boolean } {
+  const pinned = opening?.hasPinnedServers ?? staged.hasPinnedServers;
+  if (pinned === undefined) {
+    return {};
+  }
+  return { hasPinnedServers: pinned };
+}
+
+/** The complete mapping to publish: the staged cursor when adoption wrote one, else the open's entry. */
+function publishedCursorEntry(
+  opening: OpenedAcpResult["sessionMapEntry"],
+  staged: AcpSessionMapping | undefined,
+): AcpSessionMapping | undefined {
+  if (staged === undefined) {
+    return opening;
+  }
+  return {
+    agySessionId: opening?.agySessionId ?? staged.agySessionId,
+    lastSyncedUuid: staged.lastSyncedUuid,
+    ...pinnedServersRecord(opening, staged),
+  };
+}
+
+/**
+ * Publishes the delivery cursor once adoption succeeded: the newest staged cursor (a completed self-turn or the
+ * rollback's own teardown), else the open's entry; the pinned flags and `agy`'s id come from the open. Only when
+ * this exact generation still holds `live`.
+ */
+async function publishSessionMapEntry(
+  state: AcpSessionState,
+  live: LiveSession,
+  opening: OpenedAcpResult["sessionMapEntry"],
+  staged: AcpSessionMapping | undefined,
+): Promise<void> {
+  if (state.live !== live || state.isClosed) {
+    return;
+  }
+  const entry = publishedCursorEntry(opening, staged);
+  if (entry === undefined) {
+    return;
+  }
+  try {
+    await state.deps.sessionMap?.write(live.sessionId, entry);
+  } catch (error: unknown) {
+    state.deps.log(`seatd-pipe: could not advance the session map: ${describeError(error)}`);
+  }
+}
+
 async function adoptOpenedSession(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
@@ -132,22 +184,6 @@ function rollbackFailedAdoption(
   state.effortRefusal = undefined;
 }
 
-/** Adopts the open: advances the delivery cursor only once adoption succeeded, so a failed adoption retries with the full delta. */
-async function commitSessionMapEntry(
-  state: AcpSessionState,
-  live: LiveSession,
-  entry: OpenedAcpResult["sessionMapEntry"],
-): Promise<void> {
-  if (state.live !== live || state.isClosed || entry === undefined) {
-    return;
-  }
-  try {
-    await state.deps.sessionMap?.write(live.sessionId, entry);
-  } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: could not advance the session map: ${describeError(error)}`);
-  }
-}
-
 /** Adopts an opened `agy` into session state, rolling it back cleanly if any adoption step throws. */
 async function adoptOrRollback(
   state: AcpSessionState,
@@ -158,16 +194,23 @@ async function adoptOrRollback(
     readonly opening: JsonRecord[];
   },
 ): Promise<void> {
+  const { live } = options.opened;
+  state.sessionMapStage = { live, latest: undefined };
   try {
     for (const message of options.opening.splice(0)) {
-      handleIncomingAcp(state, wakeup, { connection: options.opened.live.connection, message });
+      handleIncomingAcp(state, wakeup, { connection: live.connection, message });
     }
-    await adoptOpenedSession(state, wakeup, { live: options.opened.live, ...options.snapshot });
-    await commitSessionMapEntry(state, options.opened.live, options.opened.sessionMapEntry);
+    await adoptOpenedSession(state, wakeup, { live, ...options.snapshot });
   } catch (error: unknown) {
     rollbackFailedAdoption(state, options.opened, options.snapshot);
+    // The stage is discarded only after the teardown, which may itself have staged a cursor.
+    state.sessionMapStage = undefined;
     throw error;
   }
+  // Adoption succeeded: release the stage synchronously, then enqueue the newest staged cursor (or the open's).
+  const stage = state.sessionMapStage;
+  state.sessionMapStage = undefined;
+  await publishSessionMapEntry(state, live, options.opened.sessionMapEntry, stage?.latest);
 }
 
 export type { OpenedSnapshot };
