@@ -7,14 +7,15 @@ import type { ModelOp } from "./_acp-ownership-model-ops.ts";
 import { playedOver } from "./_acp-ownership-played.ts";
 
 /*
- * The lanes of the generated ownership model (`_acp-ownership-model.service.integration.test.ts` and its
+ * The lanes of the generated ownership model (`acp-ownership-model.service.integration.test.ts` and its
  * `-part2`/`-part3` files). Each lane has its own fixed seed and 60 runs, split into parts of 20 in separate files,
  * so the suite can cut the slowest file and play the parts side by side without changing a single run of any lane.
  */
 
 /**
  * `SEATD_OWNERSHIP_SURVEY=1` plays the same runs to the end without failing at the first violation and prints every
- * kind of violation found with the shortest run that showed it: what the model finds, as a list.
+ * kind of violation found with the shortest run that showed it, one line for each lane part (`runs X-Y`): what the
+ * model finds, as a list. Run all three files to see all 60 runs of each lane.
  */
 const FIXED_SEED = 20_261_215;
 /** The seed of the runs: the fixed one, or another a run is asked to play with `SEATD_OWNERSHIP_SEED`. */

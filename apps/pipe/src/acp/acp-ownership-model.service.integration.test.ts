@@ -16,12 +16,13 @@ import { sayWaits } from "./_acp-ownership-waits.ts";
  * beside the system under test, and nothing of the translator's own is replaced. A failure is shrunk to the few
  * operations that make it and printed with the seed that replays it.
  *
- * The seed is fixed and written here, so a run is the same run everywhere. Each lane's 60 runs are three parts of 20,
+ * The seed is fixed and written in `_acp-ownership-model-lanes.ts`, so a run is the same run everywhere. Each lane's 60 runs are three parts of 20,
  * each part a file of its own, so that the slowest file is a third of a lane and the parts can be cut across shards
  * without changing any run.
  *
  * `SEATD_OWNERSHIP_SURVEY=1` plays the same runs to the end without failing at the first violation and prints every
- * kind of violation found with the shortest run that showed it: what the model finds, as a list.
+ * kind of violation found with the shortest run that showed it, one line for each lane part: what the model finds,
+ * as a list. Run all three part files to see all 60 runs of a lane.
  *
  * The deterministic sequences it must find are in `acp-ownership-named.service.integration.test.ts`.
  */
