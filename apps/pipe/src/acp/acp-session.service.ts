@@ -1,6 +1,5 @@
 import type { AcpSessionDeps, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { answerDrains } from "./acp-action-drain.service.ts";
-import { createOpenCards } from "./acp-card-close.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
@@ -12,6 +11,7 @@ import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
 import { closeAcpSession, drainBeforeClose, recoverFailedAction } from "./acp-session-close.service.ts";
+import { createSessionCollections } from "./acp-session-collections.service.ts";
 import {
   dispatchControlRequest,
   handleControlResponse,
@@ -26,6 +26,7 @@ import {
   type QueuedControlAction,
   releaseReadyHead,
 } from "./acp-session-mcp.service.ts";
+import { withPendingControls } from "./acp-session-pending-controls.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
@@ -124,18 +125,14 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
 }
 
 function createAcpSessionState(
-  deps: AcpSessionDeps,
+  rawDeps: AcpSessionDeps,
   actions: Pick<AcpSessionState, "ensureLive" | "kickActions" | "serveReadyControl" | "wakeAfterCards">,
 ): AcpSessionState {
-  const earlySessionId = deps.launch.resume ?? deps.launch.sessionId ?? deps.uuid();
+  const earlySessionId = rawDeps.launch.resume ?? rawDeps.launch.sessionId ?? rawDeps.uuid();
+  const deps = withPendingControls(rawDeps);
   return {
+    ...createSessionCollections(),
     deps,
-    pendingPermissions: createOpenCards(),
-    approvedSessionPlaces: new Set(),
-    pendingMcpCalls: new Map(),
-    sdkManifests: new Map(),
-    relayedListings: new Map(),
-    relayedInitializes: new Map(),
     handedServers: [],
     desktopPrompt: undefined,
     modelIds: undefined,

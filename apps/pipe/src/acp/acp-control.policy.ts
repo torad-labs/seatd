@@ -7,6 +7,8 @@ import { arrayField, isJsonRecord, numberField, recordField, stringField } from 
  */
 
 const AUTH_REQUIRED_CODE = -32_000;
+/** Said of a settings change the session closed before agy answered; the session, not agy, refused it. */
+const CLOSED_BEFORE_ANSWER = "session closed before agy answered";
 const AGY_SIGN_IN_HINT =
   "agy is signed in to no Google account. Run `agy acp --login` in a terminal, then start a new session.";
 
@@ -203,6 +205,7 @@ export type { PromptUsage };
 export {
   AGY_SIGN_IN_HINT,
   AUTH_REQUIRED_CODE,
+  CLOSED_BEFORE_ANSWER,
   commandsOfUpdate,
   EMPTY_USAGE,
   hasNonZeroUsage,

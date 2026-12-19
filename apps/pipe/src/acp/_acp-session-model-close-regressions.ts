@@ -63,6 +63,51 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON, effort: undefined },
   },
   {
+    // Hosted seed 463451707: a settings change `agy` held slow while running is still answered when the session closes.
+    name: "a settings change agy held when Desktop's input closed is answered as the session closes",
+    ops: [
+      USER,
+      { kind: "slow_open", isSlow: true },
+      END_TURN,
+      { kind: "effort", level: "low" },
+      CLOSE,
+      { kind: "advance", milliseconds: 1000 },
+    ],
+    flags: { model: NEON, effort: "low" },
+  },
+  {
+    // Hosted seed 24: a message behind a settings change agy held slow reaches agy after Desktop's input closes.
+    name: "a message waiting behind slow settings changes reaches agy after the input closes",
+    ops: [
+      USER,
+      { kind: "slow_open", isSlow: true },
+      { kind: "effort", level: "low" },
+      { kind: "control", subtype: "apply_flag_settings" },
+      END_TURN,
+      { kind: "effort", level: "low" },
+      USER,
+      CLOSE,
+      { kind: "advance", milliseconds: 1000 },
+    ],
+    flags: { model: NEON, effort: undefined, agentVariant: "steer_done" },
+  },
+  {
+    // Hosted seed 29 (same with two settings changes and two timer advances).
+    name: "a message waiting behind two slow changes reaches agy after the input closes and timers fire",
+    ops: [
+      USER,
+      { kind: "slow_open", isSlow: true },
+      END_TURN,
+      { kind: "effort", level: "low" },
+      { kind: "effort", level: "low" },
+      USER,
+      CLOSE,
+      { kind: "advance", milliseconds: 1000 },
+      { kind: "advance", milliseconds: 1000 },
+    ],
+    flags: { model: NEON, effort: "low", agentVariant: "steer_done" },
+  },
+  {
     // Hosted seed -1841811935: a mode change, not a model change, is what held the message.
     name: "a message held behind a mode change reaches agy past a card asked after the input closed",
     ops: [

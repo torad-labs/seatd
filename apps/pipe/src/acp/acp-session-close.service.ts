@@ -11,6 +11,7 @@ import { closeSdkBridge, settlePendingMcpCalls } from "./acp-session-bridge.serv
 import { dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
+import { answerPendingControls } from "./acp-session-pending-controls.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
@@ -88,10 +89,15 @@ async function drainBeforeClose(
   if (pending !== undefined) {
     await pending;
   }
-  // A change served from its place holds what waits behind it until `agy` is sent it, within the reply grace.
+  // A change served from its place holds what waits behind it until `agy` is sent it, within the reply grace; a
+  // message waiting behind it still reaches `agy`, so while one waits the change is waited for without a limit.
   const served = servedChangeOf(state);
   if (served !== undefined) {
-    await Promise.race([served, finishImmediateControls(state)]);
+    if (state.queuedActions.some((action) => action.kind === "user")) {
+      await served;
+    } else {
+      await Promise.race([served, finishImmediateControls(state)]);
+    }
   }
   if (
     !state.isClosed &&
@@ -189,6 +195,7 @@ async function closeAcpSession(
     "finish immediate controls",
     (): Promise<void> => finishImmediateControls(state),
   );
+  runCloseStep(log, "answer pending controls", (): void => answerPendingControls(state));
   runCloseStep(log, "final close SDK bridge", (): void => closeSdkBridge(state));
   await runAsyncCloseStep(log, "run SessionEnd hooks", (): Promise<void> => runSessionEnd(state));
 }
