@@ -126,8 +126,6 @@ export function publishExit(
     end: takeWinningEnd(core, plan.record),
     pid: plan.record.pid,
     labels: runtime.labels,
-    group: runtime.request?.group,
-    isPipe: runtime.external !== undefined,
   });
   // The process that carried the name it was launched under is gone, so its next episode takes the one it is called by.
   foldSeatName(core, seat);

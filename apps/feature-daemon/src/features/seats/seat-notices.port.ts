@@ -12,8 +12,6 @@ export interface SeatExitReport extends SeatExit {
   /** Undefined when the generation never had a process. */
   readonly pid: number | undefined;
   readonly labels: LabelMap;
-  readonly group?: string | undefined;
-  readonly isPipe?: boolean | undefined;
 }
 
 export interface SeatSpawnedReport {

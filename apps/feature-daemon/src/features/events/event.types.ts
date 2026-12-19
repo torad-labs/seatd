@@ -22,10 +22,6 @@ export interface SeatExitNotice {
   readonly pid: number | undefined;
   /** The labels its spawn stamped, `{}` when it gave none. */
   readonly labels: LabelMap;
-  /** The seat's group, when it ran in one. */
-  readonly group?: string | undefined;
-  /** Whether the seat was a pipe seat. */
-  readonly isPipe?: boolean | undefined;
 }
 
 /** What a scoped subscriber learns when a seat launches its process. */
@@ -68,6 +64,8 @@ export type ScopedSeatEvent =
       readonly seat: SeatName;
       readonly seq: number;
       readonly exit: SeatExitNotice;
+      readonly group: string | undefined;
+      readonly isPipe: boolean | undefined;
       readonly activity: "dead";
     }
   | {

@@ -46,8 +46,6 @@ describe("scoped event delivery on EventService", () => {
       end: "natural",
       pid: FIRST_PID,
       labels: {},
-      group: "workers",
-      isPipe: false,
     });
     events.activityChanged(seat, "dead");
 

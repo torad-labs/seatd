@@ -178,9 +178,9 @@ function scopedMetaOf(
     eventPid = event.pid;
     eventIsPipe = event.isPipe;
   } else if (event.kind === "exit") {
-    eventGroup = event.exit.group;
+    eventGroup = event.group;
     eventPid = event.exit.pid;
-    eventIsPipe = event.exit.isPipe;
+    eventIsPipe = event.isPipe;
   }
   const group = eventGroup ?? summary?.group ?? null;
   const pid = eventPid ?? summary?.pid ?? null;

@@ -11,11 +11,17 @@ import type {
 import { type EventRegistration, fanOutScopedEvent } from "./event-delivery.service.ts";
 import type { ScopedSeatObserver } from "./seat-observer.port.ts";
 
+interface ScopedSeatMeta {
+  readonly group: string | undefined;
+  readonly isPipe: boolean;
+}
+
 interface ScopedEventState {
   readonly maxObservers: number;
   readonly logger: Logger | undefined;
   readonly registrations: Map<ScopedSeatObserver, EventRegistration>;
   readonly lastActivity: Map<SeatName, ScopedEventActivity>;
+  readonly seatMeta: Map<SeatName, ScopedSeatMeta>;
   nextSeq: number;
 }
 
@@ -26,6 +32,7 @@ function nextSequence(state: ScopedEventState): number {
 
 function publishSpawned(state: ScopedEventState, seat: SeatName, notice: SeatSpawnedNotice): void {
   state.lastActivity.set(seat, "working");
+  state.seatMeta.set(seat, { group: notice.group, isPipe: notice.isPipe });
   if (state.registrations.size === 0) {
     return;
   }
@@ -72,12 +79,21 @@ function publishOutput(state: ScopedEventState, seat: SeatName): void {
 
 function publishExited(state: ScopedEventState, seat: SeatName, exit: SeatExitNotice): void {
   state.lastActivity.set(seat, "dead");
+  const meta = state.seatMeta.get(seat);
   if (state.registrations.size === 0) {
     return;
   }
   fanOutScopedEvent(
     state.registrations,
-    { kind: "exit", seat, seq: nextSequence(state), exit, activity: "dead" },
+    {
+      kind: "exit",
+      seat,
+      seq: nextSequence(state),
+      exit,
+      group: meta?.group,
+      isPipe: meta?.isPipe,
+      activity: "dead",
+    },
     { nextSeq: () => nextSequence(state), logger: state.logger },
   );
 }
@@ -117,6 +133,7 @@ export function createScopedEventHub(deps: {
     logger: deps.logger,
     registrations: new Map(),
     lastActivity: new Map(),
+    seatMeta: new Map(),
     nextSeq: 0,
   };
   return {
@@ -127,6 +144,7 @@ export function createScopedEventHub(deps: {
     exited: (seat: SeatName, exit: SeatExitNotice): void => publishExited(state, seat, exit),
     forgetSeat: (seat: SeatName): void => {
       state.lastActivity.delete(seat);
+      state.seatMeta.delete(seat);
     },
     subscribe: (observer: ScopedSeatObserver): Result<EventSubscription, ScopedObserverCapReached> =>
       registerObserver(state, observer),
