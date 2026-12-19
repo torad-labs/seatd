@@ -1,10 +1,5 @@
 import { resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
-import {
-  carriedBy,
-  type PromptFacts,
-  type PromptGiven,
-  promptFactsOf,
-} from "./_acp-session-model-conditions.ts";
+import { type PromptFacts, type PromptGiven, promptFactsOf } from "./_acp-session-model-conditions.ts";
 import type { JsonRecord } from "./acp.types.ts";
 
 /*
@@ -34,15 +29,20 @@ function hasResultBetween(trace: Trace, from: number, to: number): boolean {
   return trace.slice(from, to).some((event) => event.kind === "frame" && resultOf(event.line) !== undefined);
 }
 
-/** Whether `cancelled`'s turn goes on to a `done` prompt, with no result ending its turn between them. */
-function hasDoneInSameTurn(trace: Trace, facts: PromptFacts, cancelled: PromptGiven): boolean {
-  const end = endAtOf(trace, cancelled.prompt);
+/** Whether the turn from `own` through `cancelled` goes on to a `done` prompt with no result in between. */
+function hasDoneInSameTurn(
+  trace: Trace,
+  facts: PromptFacts,
+  own: PromptGiven,
+  cancelled: PromptGiven,
+): boolean {
+  const start = promptAtOf(trace, own.prompt);
   return facts.prompts.some(
     (later) =>
       later.launch === cancelled.launch &&
       later.prompt > cancelled.prompt &&
       facts.endings.get(later.prompt) === "done" &&
-      !hasResultBetween(trace, end, promptAtOf(trace, later.prompt)),
+      !hasResultBetween(trace, start, endAtOf(trace, later.prompt)),
   );
 }
 
@@ -68,7 +68,7 @@ function isLetGoBySteerDoneThenOwnCancel(trace: Trace, uuid: string | undefined)
           facts.endings.get(cancelled.prompt) === "cancelled" &&
           !isReadBeforeEnd(trace, cancelled) &&
           !isCancelledByTranslator(trace, cancelled) &&
-          hasDoneInSameTurn(trace, facts, cancelled),
+          hasDoneInSameTurn(trace, facts, own, cancelled),
       ),
   );
 }
@@ -83,12 +83,6 @@ function successResultOf(line: JsonRecord): string | undefined {
 
 function hasSuccessResultFor(trace: Trace, message: string): boolean {
   return trace.some((event) => event.kind === "frame" && successResultOf(event.line) === message);
-}
-
-function hasOneResultFor(trace: Trace, message: string): boolean {
-  return (
-    trace.filter((event) => event.kind === "frame" && resultOf(event.line)?.uuid === message).length === 1
-  );
 }
 
 function endAtOf(trace: Trace, prompt: number): number {
@@ -155,21 +149,37 @@ function lateSteerOf(facts: PromptFacts, own: PromptGiven): LateSteer | undefine
   return { message, done };
 }
 
-function lateSteerMessages(input: LateOwn): readonly string[] | undefined {
-  const { trace, facts, own, opener } = input;
+interface LateSteerGroup {
+  readonly opener: string;
+  readonly lateMessage: string;
+  readonly joined: readonly string[];
+}
+
+function resultCountIn(trace: Trace, messages: ReadonlySet<string>): number {
+  return trace.filter((event) => {
+    if (event.kind !== "frame") {
+      return false;
+    }
+    const uuid = resultOf(event.line)?.uuid;
+    return uuid !== undefined && uuid !== null && messages.has(uuid);
+  }).length;
+}
+
+function lateSteerGroupOf(input: LateOwn, opener: string): LateSteerGroup | undefined {
+  const { trace, facts, own } = input;
   if (!(isOwnCancelledUnread(input) && wasGivenBack(facts, own, opener))) {
     return undefined;
   }
   const late = lateSteerOf(facts, own);
-  if (
-    late === undefined ||
-    endAtOf(trace, late.done.prompt) >= input.at ||
-    hasSuccessResultFor(trace, late.message)
-  ) {
+  if (late === undefined || endAtOf(trace, late.done.prompt) >= input.at) {
     return undefined;
   }
-  const carried = carriedBy(own).filter((message): message is string => message !== undefined);
-  return [opener, late.message, ...carried];
+  const joined = own.joined ?? [];
+  const messages = new Set([opener, late.message, ...joined]);
+  if (resultCountIn(trace, messages) !== 1 || hasSuccessResultFor(trace, late.message)) {
+    return undefined;
+  }
+  return { opener, lateMessage: late.message, joined };
 }
 
 /**
@@ -180,7 +190,11 @@ function lateSteerMessages(input: LateOwn): readonly string[] | undefined {
  * own prompt as a turn that never ended; a message joined with the opener's prompt is seen let go. The translator let
  * the steer join while the turn unwound, and finishing it read everything `agy` held (`watchFinish`, `settleSteersAtTurnEnd`).
  */
-function isLateRefusedSteerFinishingTurn(trace: Trace, uuid: string | undefined): boolean {
+function lateSteerGroupMatches(
+  trace: Trace,
+  uuid: string | undefined,
+  isRole: (group: LateSteerGroup, uuid: string) => boolean,
+): boolean {
   if (uuid === undefined) {
     return false;
   }
@@ -190,14 +204,31 @@ function isLateRefusedSteerFinishingTurn(trace: Trace, uuid: string | undefined)
       return false;
     }
     const opener = successResultOf(event.line);
-    if (opener === undefined || !hasOneResultFor(trace, opener)) {
+    if (opener === undefined) {
       return false;
     }
     return facts.prompts.some((own) => {
-      const late = lateSteerMessages({ trace, facts, own, opener, at });
-      return late?.includes(uuid) === true;
+      const group = lateSteerGroupOf({ trace, facts, own, opener, at }, opener);
+      return group !== undefined && isRole(group, uuid);
     });
   });
 }
 
-export { isLateRefusedSteerFinishingTurn, isLetGoBySteerDoneThenOwnCancel };
+function isLateSteerNamingOpener(trace: Trace, uuid: string | undefined): boolean {
+  return lateSteerGroupMatches(trace, uuid, (group, id) => group.opener === id);
+}
+
+function isLateSteerNeverEnded(trace: Trace, uuid: string | undefined): boolean {
+  return lateSteerGroupMatches(trace, uuid, (group, id) => group.lateMessage === id);
+}
+
+function isLateSteerJoinedUnread(trace: Trace, uuid: string | undefined): boolean {
+  return lateSteerGroupMatches(trace, uuid, (group, id) => group.joined.includes(id));
+}
+
+export {
+  isLateSteerJoinedUnread,
+  isLateSteerNamingOpener,
+  isLateSteerNeverEnded,
+  isLetGoBySteerDoneThenOwnCancel,
+};

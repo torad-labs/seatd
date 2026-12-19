@@ -1,6 +1,6 @@
 import { desktopOf, type Held, startingHeld } from "./_acp-model-config.ts";
 import { answeredIdOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
-import { openConfigTracker } from "./_acp-session-config-opens.ts";
+import { isTeardownClose, openConfigTracker } from "./_acp-session-config-opens.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -213,7 +213,7 @@ function onGone(walk: Walk, event: Extract<TraceEvent, { readonly kind: "exited"
       request.hasDiedOpening = true;
     }
   }
-  if (event.kind === "closed" && walk.isInputClosed) {
+  if (event.kind === "closed" && isTeardownClose(walk, event.launch)) {
     for (const request of allPending(walk)) {
       request.hasClosedBeforeAnswer = true;
     }

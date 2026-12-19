@@ -2,7 +2,9 @@ import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Exception } from "./_acp-session-config-exceptions.ts";
 import { isGivenBackSpent, isLetGoByOwnCancel } from "./_acp-session-model-conditions.ts";
 import {
-  isLateRefusedSteerFinishingTurn,
+  isLateSteerJoinedUnread,
+  isLateSteerNamingOpener,
+  isLateSteerNeverEnded,
   isLetGoBySteerDoneThenOwnCancel,
 } from "./_acp-session-model-late-conditions.ts";
 
@@ -97,7 +99,7 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
       "so the opener is not given again. The model checker closed the opener's turn at the cancelled prompt and " +
       "opened the steer's turn, seeing that result as another message's.",
     cite: "watchFinish, settleSteersAtTurnEnd, wakeWaitingOnCards",
-    holdsFor: isLateRefusedSteerFinishingTurn,
+    holdsFor: isLateSteerNamingOpener,
     minimal: [
       { kind: "user" },
       { kind: "read", isCut: false },
@@ -121,7 +123,7 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
       "ended it with its opener's result. The model checker, having closed the opener's turn at the cancelled " +
       "prompt, opened the steer's turn and saw no result for it.",
     cite: "watchFinish, settleSteersAtTurnEnd, wakeWaitingOnCards",
-    holdsFor: isLateRefusedSteerFinishingTurn,
+    holdsFor: isLateSteerNeverEnded,
     minimal: [
       { kind: "user" },
       { kind: "read", isCut: false },
@@ -146,7 +148,7 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
       "A turn agy finished has read all it held, so neither the opener nor the message joined with it is given again. " +
       "The model checker closed the opener's turn at the cancelled prompt and saw the joined message let go.",
     cite: "watchFinish, settleSteersAtTurnEnd, wakeWaitingOnCards",
-    holdsFor: isLateRefusedSteerFinishingTurn,
+    holdsFor: isLateSteerJoinedUnread,
     minimal: [
       { kind: "user" },
       { kind: "read", isCut: false },
