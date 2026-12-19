@@ -1,4 +1,5 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import { writeSeatClassificationFields } from "@seatd/protocol/seat-classification";
 import { writeSeatLaunchSection } from "@seatd/protocol/seat-launch";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { ActivityState } from "#kernel/activity-record.ts";
@@ -61,9 +62,9 @@ function listRowOf(row: SeatSummary, listed: ListedActivityOfRow, inbox: string 
     json = { ...json, id: row.id };
   }
   if (row.launch?.isolation !== undefined) {
-    return { ...json, isolation: { ...row.launch.isolation }, launch: writeSeatLaunchSection(row.launch) };
+    json = { ...json, isolation: { ...row.launch.isolation }, launch: writeSeatLaunchSection(row.launch) };
   }
-  return json;
+  return { ...json, ...writeSeatClassificationFields(row) };
 }
 
 /** The two states a row carries for a seat, from one reading: the protocol-1 word and the assessed one. */

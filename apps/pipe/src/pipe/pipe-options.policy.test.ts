@@ -77,6 +77,46 @@ describe("seatd-pipe's launcher options and program arguments", () => {
   });
 });
 
+describe("seatd-pipe classification options", () => {
+  test("parse --kind, --ephemeral, and repeatable --tag before the command", () => {
+    const parsed = pipeOptionsOf([
+      "--name",
+      "worker-1",
+      "--kind",
+      "worker",
+      "--ephemeral",
+      "--tag",
+      "run=r-1",
+      "--tag",
+      "note=a=b",
+      "--tag",
+      "run=r-2",
+      "--",
+      CLAUDE,
+      "--kind",
+      "interactive",
+    ]);
+    expect(parsed).toMatchObject({
+      name: "worker-1",
+      kind: "worker",
+      isEphemeral: true,
+      tags: { run: "r-2", note: "a=b" },
+      command: CLAUDE,
+      args: ["--kind", "interactive"],
+    });
+  });
+
+  test("leave classification flags after the command untouched", () => {
+    const parsed = pipeOptionsOf(["--name", "desk", CLAUDE, "--kind", "bogus", "--ephemeral"]);
+    expect(parsed).toMatchObject({
+      name: "desk",
+      command: CLAUDE,
+      args: ["--kind", "bogus", "--ephemeral"],
+    });
+    expect(typeof parsed === "object" && "kind" in parsed).toBe(false);
+  });
+});
+
 describe("invalid seatd-pipe invocations", () => {
   test.each([
     ["no program", ["--program", "desktop"]],
@@ -89,6 +129,16 @@ describe("invalid seatd-pipe invocations", () => {
     ["unknown joined AGY read mode", ["--agy-reads=unknown", CLAUDE]],
     ["unknown separate AGY read mode", ["--agy-reads", "unknown", CLAUDE]],
     ["--agy-reads with no value", ["--agy-reads"]],
+    ["--kind with no value", ["--kind"]],
+    ["invalid --kind", ["--kind", "batch", CLAUDE]],
+    ["--tag with no value", ["--tag"]],
+    ["--tag missing equals", ["--tag", "run", CLAUDE]],
+    ["--tag empty value", ["--tag", "run=", CLAUDE]],
+    ["--tag invalid key", ["--tag", "bad key=1", CLAUDE]],
+    [
+      "too many --tag entries",
+      [...Array.from({ length: 33 }, (_, i) => ["--tag", `k${i}=v`]).flat(), CLAUDE],
+    ],
     ["an empty --record value", ["--record", "", CLAUDE]],
     ["an empty value", ["--group", "", CLAUDE]],
   ])("refuse %s", (_case, argv) => {

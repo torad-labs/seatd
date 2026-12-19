@@ -1,6 +1,7 @@
 import { type ClientFailure, describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
+import { SEAT_CLASSIFICATION_CAPABILITY } from "@seatd/protocol/seat-classification";
 import {
   PIPE_SWAP_REPORTS_CAPABILITY,
   type PipeReportEvent,
@@ -115,6 +116,32 @@ function isTransientAdoptFailure(failure: ClientFailure): boolean {
   );
 }
 
+interface AdoptPlacement {
+  group?: string;
+  kind?: Registration["kind"];
+  isEphemeral?: boolean;
+  tags?: Registration["tags"];
+}
+
+function adoptPlacementOf(registration: Registration, client: SeatdClient): AdoptPlacement {
+  const base: AdoptPlacement = {};
+  if (registration.group !== undefined) {
+    base.group = registration.group;
+  }
+  if (client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {
+    if (registration.kind !== undefined) {
+      base.kind = registration.kind;
+    }
+    if (registration.isEphemeral === true) {
+      base.isEphemeral = true;
+    }
+    if (registration.tags !== undefined) {
+      base.tags = registration.tags;
+    }
+  }
+  return base;
+}
+
 /**
  * Registers the running program again with a seatd that no longer holds its seat, in the group it was first asked
  * for, so its scope's slice and its caps are counted where they were. Retries transient daemon states; stops on permanent refusals.
@@ -142,13 +169,9 @@ async function adoptAgain(
   if (!known.ok && isTransientIdentifyFailure(known.error)) {
     return "retry";
   }
-  let placement = {};
-  if (registration.group !== undefined) {
-    placement = { group: registration.group };
-  }
   const adopted = await client.call("pipeSpawn", {
     args: pipeSpawnArgumentsOf({
-      ...placement,
+      ...adoptPlacementOf(registration, client),
       seat: plan.seat,
       provider: registration.executable,
       workDir: deps.cwd,

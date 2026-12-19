@@ -6,25 +6,21 @@ import type { KillArguments, SignalArguments, WriteArguments } from "@seatd/prot
 import type { NoArguments, SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
 import type { SpawnArguments } from "@seatd/protocol/verbs-spawn-labels";
 import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
-import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { launchedEpisodeField, parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { SeatService } from "./seat.service.ts";
-import type { SpawnRequest } from "./seat.types.ts";
 import { runList, type SeatListPorts } from "./seat-list.handler.ts";
-import { parsePlacement } from "./seat-placement.policy.ts";
 import {
-  initialGridOf,
   inputRefusedFailure,
   pipeSeatFailure,
   spawnFailureOf,
   unknownSignalFailure,
-  workDirFailure,
   writeEncodingFailure,
 } from "./seat-refusals.handler.ts";
 import { isSeatSignal, signalNumberOf } from "./seat-signal.policy.ts";
+import { spawnRequestOf } from "./seat-spawn-request.handler.ts";
 
 type SeatContext = VerbContext<SeatVerbPorts>;
 
@@ -122,53 +118,11 @@ function runWrite(context: SeatContext, args: WriteArguments): Promise<VerbReply
 }
 
 async function runSpawn(context: SeatContext, args: SpawnArguments): Promise<VerbReply> {
-  const { features, principal } = context;
-  const seat = parseSeatName(args.seat);
-  if (!seat.ok) {
-    return { kind: "refused", failure: invalidSeatNameFailure(args.seat) };
+  const request = spawnRequestOf(context.principal, args);
+  if (!request.ok) {
+    return request.reply;
   }
-  let workDir: AbsolutePath | undefined;
-  if (args.workDir !== ".") {
-    const absolute = parseAbsolutePath(args.workDir);
-    if (!absolute.ok) {
-      return { kind: "refused", failure: workDirFailure() };
-    }
-    workDir = absolute.value;
-  }
-  let outputLog: AbsolutePath | undefined;
-  if (args.outputLog !== undefined) {
-    const absolute = parseAbsolutePath(args.outputLog);
-    if (!absolute.ok) {
-      return { kind: "refused", failure: { code: "MALFORMED", reason: "An output log must be absolute." } };
-    }
-    outputLog = absolute.value;
-  }
-  const size = initialGridOf(args.initialGrid);
-  if (!size.ok) {
-    return { kind: "refused", failure: size.error };
-  }
-  const placement = parsePlacement(args);
-  if (!placement.ok) {
-    return { kind: "refused", failure: { code: "MALFORMED", reason: placement.error } };
-  }
-  const request: SpawnRequest = {
-    seat: seat.value,
-    provider: args.provider,
-    workDir,
-    episodeLabel: args.episodeLabel,
-    extraArgs: args.extraArgs,
-    env: args.env,
-    model: args.model,
-    labels: args.labels,
-    requester: principal,
-    shouldRemainOnExit: args.shouldRemainOnExit,
-    unsetEnv: args.unsetEnv,
-    outputLog,
-    outputLogMaxBytes: args.outputLogMaxBytes,
-    size: size.value,
-    ...placement.value,
-  };
-  const spawned = await features.seats.spawn(request);
+  const spawned = await context.features.seats.spawn(request.value);
   if (!spawned.ok) {
     return { kind: "refused", failure: spawnFailureOf(spawned.error) };
   }

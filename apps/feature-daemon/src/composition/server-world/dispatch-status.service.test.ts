@@ -78,6 +78,9 @@ describe("status answers", () => {
         requester: "host",
         startedAt: STARTED_AT_MS,
       },
+      kind: "interactive",
+      ephemeral: false,
+      tags: {},
     });
     // The wire carries the screen's own hash, in hex.
     const wireHash = stringAt(objectAt(reply, "screen"), "hash");

@@ -5,10 +5,30 @@ const BY_REASON = "--by takes repo, work or group, two of them joined by a comma
 
 describe("list --by", () => {
   test("groups by repository then work when not given, and by what it names, outermost first", () => {
-    expect(commandOf("list")).toEqual({ name: "list", levels: ["repo", "work"] });
-    expect(commandOf("list", "--by", "work")).toEqual({ name: "list", levels: ["work"] });
-    expect(commandOf("list", "--by=group,repo")).toEqual({ name: "list", levels: ["group", "repo"] });
-    expect(commandOf("list", "--by", "none")).toEqual({ name: "list", levels: [] });
+    expect(commandOf("list")).toEqual({
+      name: "list",
+      levels: ["repo", "work"],
+      kind: undefined,
+      shouldExcludeEphemeral: false,
+    });
+    expect(commandOf("list", "--by", "work")).toEqual({
+      name: "list",
+      levels: ["work"],
+      kind: undefined,
+      shouldExcludeEphemeral: false,
+    });
+    expect(commandOf("list", "--by=group,repo")).toEqual({
+      name: "list",
+      levels: ["group", "repo"],
+      kind: undefined,
+      shouldExcludeEphemeral: false,
+    });
+    expect(commandOf("list", "--by", "none")).toEqual({
+      name: "list",
+      levels: [],
+      kind: undefined,
+      shouldExcludeEphemeral: false,
+    });
   });
 
   test("refuses what names no grouping, a level twice, more than two, or none beside a level", () => {

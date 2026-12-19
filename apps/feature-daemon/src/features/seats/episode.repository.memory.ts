@@ -1,4 +1,5 @@
 import type { EpisodeId } from "#kernel/episode-id.ts";
+import { classificationOf } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { EpisodeRepository, NewEpisode, StoredEpisode, TerminalStamp } from "./episode.repository.ts";
 import type { EpisodeEnd } from "./seat.types.ts";
@@ -85,6 +86,24 @@ function updateEpisode(
   }
 }
 
+function openEpisodeIn(
+  episodes: Map<EpisodeId, StoredEpisode>,
+  counter: { lastId: number },
+  episode: NewEpisode,
+): EpisodeId {
+  if (episode.label !== undefined && isLabelOpen(episodes, episode.label)) {
+    throw new Error(`episode label already used: ${episode.label}`);
+  }
+  counter.lastId += 1;
+  const id = counter.lastId;
+  if (!isEpisodeId(id)) {
+    throw new Error(`not an episode id: ${id}`);
+  }
+  const { kind, isEphemeral, tags } = classificationOf(episode);
+  episodes.set(id, { ...episode, kind, isEphemeral, tags, id, terminal: undefined });
+  return id;
+}
+
 /**
  * Episodes in memory, for tests and the test root. The SQLite adapter keeps them across restarts.
  * The memory seat storage's transaction undoes its writes through `checkpoint`.
@@ -93,18 +112,7 @@ export function createEpisodeRepositoryMemory(): EpisodeRepository & MemoryCheck
   const episodes = new Map<EpisodeId, StoredEpisode>();
   const counter = { lastId: 0 };
   return {
-    open: (episode: NewEpisode): EpisodeId => {
-      if (episode.label !== undefined && isLabelOpen(episodes, episode.label)) {
-        throw new Error(`episode label already used: ${episode.label}`);
-      }
-      counter.lastId += 1;
-      const id = counter.lastId;
-      if (!isEpisodeId(id)) {
-        throw new Error(`not an episode id: ${id}`);
-      }
-      episodes.set(id, { ...episode, id, terminal: undefined });
-      return id;
-    },
+    open: (episode: NewEpisode): EpisodeId => openEpisodeIn(episodes, counter, episode),
     stampTerminal: (id: EpisodeId, stamp: TerminalStamp): boolean => {
       const episode = episodes.get(id);
       if (episode === undefined || episode.terminal !== undefined) {

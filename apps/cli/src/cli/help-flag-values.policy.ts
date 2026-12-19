@@ -17,6 +17,8 @@ export const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
   "--effort": "<effort>",
   "--group": "<group>",
   "--work": "<label>",
+  "--kind": "<kind>",
+  "--tag": "<KEY=VALUE>",
   "--env": "<KEY=VALUE>",
   "--harness-session": "<id>",
   "--endpoint": "<url>",

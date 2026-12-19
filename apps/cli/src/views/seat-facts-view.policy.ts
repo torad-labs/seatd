@@ -1,3 +1,4 @@
+import type { SeatClassificationResult } from "@seatd/protocol/seat-classification";
 import type { SeatInfoResult } from "@seatd/protocol/verb-seat-info";
 import type { SeatProcessCheckResult } from "@seatd/protocol/verb-seat-process-check";
 import type { WhoamiResult } from "@seatd/protocol/verb-whoami";
@@ -53,6 +54,21 @@ function seatHead(seat: string): Line {
   return [toned("name", seat)];
 }
 
+function classificationFields(result: SeatClassificationResult): Field[] {
+  const fields: Field[] = [];
+  if (result.kind !== undefined && result.kind !== "interactive") {
+    fields.push({ label: "kind", value: [result.kind] });
+  }
+  if (result.isEphemeral === true) {
+    fields.push({ label: "ephemeral", value: ["yes"] });
+  }
+  const tagEntries = Object.entries(result.tags ?? {});
+  if (tagEntries.length > 0) {
+    fields.push({ label: "tags", value: [tagEntries.map(([key, value]) => `${key}=${value}`).join(", ")] });
+  }
+  return fields;
+}
+
 /**
  * `seatInfo`: the seat's name, then its state, process, terminal and keeping as aligned rows, then what it runs and
  * who started it when the daemon says; `now` turns its start into an age.
@@ -75,6 +91,7 @@ export function seatInfoBlock(result: SeatInfoResult, now?: number): Block {
     // The Claude Desktop session that started a pipe seat, whose id reaches it as its name does (32-pipe-seats.md).
     fields.push({ label: "desktop", value: [result.hostSession] });
   }
+  fields.push(...classificationFields(result));
   if (result.launch !== undefined) {
     fields.push(...launchFields(result.launch, now));
   }

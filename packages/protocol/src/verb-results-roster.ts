@@ -12,6 +12,7 @@ import {
   requireString,
   stringOrUndefined,
 } from "./result-field-readers.ts";
+import { readSeatClassificationFields, type SeatClassificationResult } from "./seat-classification.ts";
 import { readSeatLaunchSection, type SeatLaunchSection } from "./seat-launch.ts";
 import { STATUS_ACTIVITY_STATES } from "./verb-results-status.ts";
 
@@ -36,6 +37,10 @@ function readSeatRow(row: JsonValue): ParseResult<SeatRow> {
   if (!pid.ok) {
     return pid;
   }
+  const classification = readSeatClassificationFields(shape.value);
+  if (!classification.ok) {
+    return classification;
+  }
   return ok({
     isolation: readIsolation(shape.value.isolation),
     launch: readSeatLaunchSection(shape.value),
@@ -56,6 +61,7 @@ function readSeatRow(row: JsonValue): ParseResult<SeatRow> {
     hostSession: stringOrUndefined(shape.value, "hostSession"),
     requester: stringOrUndefined(shape.value, "requester"),
     id: stringOrUndefined(shape.value, "id"),
+    ...classification.value,
   });
 }
 
@@ -67,7 +73,7 @@ export interface AliveResult {
  * One row of `list` (`server/Dispatch.kt:1276-1290`), and the fields the port appended after the legacy's
  * (09-wire-protocol.md): where the seat works, its resource group, what it is doing, and the work it is part of.
  */
-export interface SeatRow {
+export interface SeatRow extends SeatClassificationResult {
   readonly launch?: SeatLaunchSection | undefined;
   readonly isolation?: IsolationSummary | undefined;
   readonly seat: string;

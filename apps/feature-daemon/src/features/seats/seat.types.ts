@@ -5,6 +5,7 @@ import type { LabelMap } from "#kernel/label-map.ts";
 import type { Principal } from "#kernel/principal.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { CapAmounts } from "#kernel/seat-caps.ts";
+import type { SeatKind } from "#kernel/seat-classification.ts";
 import type { SeatGroup } from "#kernel/seat-group.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { WorkLabel } from "#kernel/work-label.ts";
@@ -321,6 +322,12 @@ export interface SpawnRequest {
    * written as `{session}` (15-fleet-commands.md section 5). Undefined for a launch that resumes none.
    */
   readonly session?: string | undefined;
+  /** Optional classification (`"interactive"` default or `"worker"`), persisted on the episode and holder tag. */
+  readonly kind?: SeatKind | undefined;
+  /** Marks a short-lived automated seat (`false` default). */
+  readonly isEphemeral?: boolean | undefined;
+  /** Bounded key/value metadata tags (`{}` default). */
+  readonly tags?: Readonly<Record<string, string>> | undefined;
 }
 
 /** A seat in the live registry, from the spawn's admission until it is reaped. */

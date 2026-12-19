@@ -172,3 +172,33 @@ test("a daemon without seat groups never receives a spawn whose group or caps it
   expect(result.code).toBe(0);
   expect(received[0]?.args).toMatchObject(grouped);
 });
+
+test("a daemon without seat-classification never receives kind, ephemeral, or tags", async () => {
+  for (const classification of [{ kind: "worker" }, { ephemeral: true }, { tags: { run: "r-1" } }]) {
+    const received: JsonObject[] = [];
+    const result = await olderDaemon(
+      "spawn",
+      { seat: "plain", provider: "/bin/sh", ...classification },
+      CURRENT,
+      received,
+    );
+    expect(result.code).toBe(EXIT_CODE.refused);
+    expect(JSON.parse(result.out[0] ?? "{}")).toMatchObject({
+      ok: false,
+      error: "MALFORMED",
+      reason: "the daemon does not advertise seat-classification; the launch was not sent",
+    });
+    expect(received).toEqual([]);
+  }
+  const received: JsonObject[] = [];
+  const classified = {
+    seat: "plain",
+    provider: "/bin/sh",
+    kind: "worker",
+    ephemeral: true,
+    tags: { run: "r-1" },
+  };
+  const result = await olderDaemon("spawn", classified, [...CURRENT, "seat-classification"], received);
+  expect(result.code).toBe(0);
+  expect(received[0]?.args).toMatchObject(classified);
+});

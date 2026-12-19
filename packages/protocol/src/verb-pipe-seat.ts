@@ -6,9 +6,16 @@ import {
   stringArrayField,
 } from "./field-readers.ts";
 import { parseHostSession } from "./host-session.ts";
-import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import type { JsonObject } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import {
+  parseSeatClassification,
+  type SeatClassificationInput,
+  seatClassificationArgumentsOf,
+} from "./seat-classification.ts";
 import { parseSeatPlacement, type SeatPlacement } from "./seat-placement.ts";
+import type { PipeReportArguments } from "./verb-pipe-report.ts";
+import { isPid, optionalString, parsePipeReportEvent } from "./verb-pipe-report.ts";
 import {
   type PipeReportResult,
   type PipeSpawnResult,
@@ -40,8 +47,6 @@ const PIPE_SWAP_REPORTS_CAPABILITY = "pipe-swap-reports";
  * socket it serves, so another program finds the session there (37-splice-bundled-seatd.md section 8).
  */
 const PIPE_PEER_SOCKET_CAPABILITY = "pipe-peer-socket";
-const MAX_REASON_LENGTH = 1024;
-const MAX_EXIT_CODE = 255;
 
 /**
  * A process its caller already runs, registered again after a restart of the daemon took its seat, or after the
@@ -53,7 +58,7 @@ interface PipeAdoption {
   readonly token: string;
 }
 
-interface PipeSpawnArguments extends SeatPlacement {
+interface PipeSpawnArguments extends SeatPlacement, SeatClassificationInput {
   readonly seat: string;
   readonly provider: string;
   readonly workDir: string;
@@ -63,36 +68,8 @@ interface PipeSpawnArguments extends SeatPlacement {
   readonly hostSession: string | undefined;
 }
 
-type PipeReportEvent =
-  | { readonly kind: "started"; readonly pid: number }
-  | { readonly kind: "failed"; readonly reason: string }
-  | { readonly kind: "exited"; readonly code: number | undefined; readonly signal: string | undefined }
-  | { readonly kind: "replacing" }
-  | { readonly kind: "replaced"; readonly pid: number };
-
-interface PipeReportArguments {
-  readonly seat: string;
-  readonly token: string;
-  readonly event: PipeReportEvent;
-}
-
 /** A seat's token as the daemon mints it: 32 random bytes in lowercase hex. */
 const SEAT_TOKEN = /^[0-9a-f]{64}$/u;
-
-function isPid(value: JsonValue | undefined): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
-/** A string field that may be left out or null, and is refused as anything else. */
-function optionalString(value: JsonValue | undefined, refusal: string): ParseResult<string | undefined> {
-  if (value === undefined || value === null) {
-    return ok(undefined);
-  }
-  if (typeof value !== "string") {
-    return malformed(refusal);
-  }
-  return ok(value);
-}
 
 function parseAdoption(args: JsonObject): ParseResult<PipeAdoption | undefined> {
   const raw = rawField(args, "adopt");
@@ -102,8 +79,7 @@ function parseAdoption(args: JsonObject): ParseResult<PipeAdoption | undefined> 
   if (!isJsonObjectValue(raw)) {
     return malformed("adopt must be an object");
   }
-  const { pid } = raw;
-  if (!isPid(pid)) {
+  if (!isPid(raw.pid)) {
     return malformed("adopt.pid must be a positive safe integer");
   }
   const token = requireStringField(raw, "token");
@@ -114,7 +90,7 @@ function parseAdoption(args: JsonObject): ParseResult<PipeAdoption | undefined> 
   if (!scope.ok) {
     return scope;
   }
-  return ok({ pid, scope: scope.value, token: token.value });
+  return ok({ pid: raw.pid, scope: scope.value, token: token.value });
 }
 
 /** An absolute path field, refused as relative with the reason given. */
@@ -136,18 +112,31 @@ function parsePipeSpawn(args: JsonObject | undefined): ParseResult<PipeSpawnArgu
   const workDir = absoluteField(fields, "workDir");
   const extraArgs = stringArrayField(fields, "extraArgs");
   const placement = parseSeatPlacement(fields);
+  const classification = parseSeatClassification(fields);
   const adopt = parseAdoption(fields);
   const hostSession = parseHostSession(fields);
-  for (const check of [seat, provider, workDir, extraArgs, placement, adopt, hostSession]) {
+  for (const check of [seat, provider, workDir, extraArgs, placement, classification, adopt, hostSession]) {
     if (!check.ok) {
       return check;
     }
   }
-  if (!(seat.ok && provider.ok && workDir.ok && extraArgs.ok && placement.ok && adopt.ok && hostSession.ok)) {
+  if (
+    !(
+      seat.ok &&
+      provider.ok &&
+      workDir.ok &&
+      extraArgs.ok &&
+      placement.ok &&
+      classification.ok &&
+      adopt.ok &&
+      hostSession.ok
+    )
+  ) {
     return malformed("invalid pipeSpawn arguments");
   }
   return ok({
     ...placement.value,
+    ...classification.value,
     seat: seat.value,
     provider: provider.value,
     workDir: workDir.value,
@@ -155,56 +144,6 @@ function parsePipeSpawn(args: JsonObject | undefined): ParseResult<PipeSpawnArgu
     adopt: adopt.value,
     hostSession: hostSession.value,
   });
-}
-
-function parseExitCode(value: JsonValue | undefined): ParseResult<number | undefined> {
-  if (value === undefined || value === null) {
-    return ok(undefined);
-  }
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_EXIT_CODE) {
-    return malformed(`pipeReport code must be an integer from 0 to ${MAX_EXIT_CODE}`);
-  }
-  return ok(value);
-}
-
-function parseExited(fields: JsonObject): ParseResult<PipeReportEvent> {
-  const code = parseExitCode(fields.code);
-  if (!code.ok) {
-    return code;
-  }
-  const signal = optionalString(fields.signal, "pipeReport signal must be a signal's name");
-  if (!signal.ok) {
-    return signal;
-  }
-  return ok({ kind: "exited", code: code.value, signal: signal.value });
-}
-
-function parseEvent(fields: JsonObject): ParseResult<PipeReportEvent> {
-  const event = requireStringField(fields, "event");
-  if (!event.ok) {
-    return event;
-  }
-  if (event.value === "started" || event.value === "replaced") {
-    const { pid } = fields;
-    if (!isPid(pid)) {
-      return malformed(`pipeReport ${event.value} needs a positive safe integer pid`);
-    }
-    return ok({ kind: event.value, pid });
-  }
-  if (event.value === "failed") {
-    const reason = requireStringField(fields, "reason");
-    if (!reason.ok) {
-      return reason;
-    }
-    return ok({ kind: "failed", reason: reason.value.slice(0, MAX_REASON_LENGTH) });
-  }
-  if (event.value === "exited") {
-    return parseExited(fields);
-  }
-  if (event.value === "replacing") {
-    return ok({ kind: "replacing" });
-  }
-  return malformed(`unknown pipeReport event: ${event.value}`);
 }
 
 function parsePipeReport(args: JsonObject | undefined): ParseResult<PipeReportArguments> {
@@ -217,7 +156,7 @@ function parsePipeReport(args: JsonObject | undefined): ParseResult<PipeReportAr
   if (!token.ok) {
     return token;
   }
-  const event = parseEvent(fields);
+  const event = parsePipeReportEvent(fields);
   if (!event.ok) {
     return event;
   }
@@ -250,10 +189,9 @@ function pipeSpawnArgumentsOf(args: PipeSpawnArguments): JsonObject {
     // Last, and only when there is one: a daemon built before it reads the rest as it did, and ignores it.
     json = { ...json, hostSession: args.hostSession };
   }
-  return json;
+  return { ...json, ...seatClassificationArgumentsOf(args) };
 }
 
-/** The arguments `pipeReport` is sent with, as `parsePipeReport` reads them. */
 function pipeReportArgumentsOf(args: PipeReportArguments): JsonObject {
   const { event } = args;
   const head: JsonObject = { seat: args.seat, token: args.token, event: event.kind };
@@ -297,7 +235,8 @@ const PIPE_REPORT_VERB: VerbSpec<PipeReportArguments, PipeReportResult> = {
   readResult: readPipeReportResult,
 };
 
-export type { PipeAdoption, PipeReportArguments, PipeReportEvent, PipeSpawnArguments };
+export type { PipeReportArguments, PipeReportEvent } from "./verb-pipe-report.ts";
+export type { PipeAdoption, PipeSpawnArguments };
 export {
   PIPE_PEER_SOCKET_CAPABILITY,
   PIPE_REPORT_VERB,

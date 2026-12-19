@@ -2,6 +2,7 @@ import { type GridSize, parseGridSize } from "#kernel/grid-size.ts";
 import { formatPrincipal, parsePrincipal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { type CapAmounts, parseSeatLimits } from "#kernel/seat-caps.ts";
+import { parseSeatKind, parseSeatTags, type SeatKind } from "#kernel/seat-classification.ts";
 import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 import { parseWorkLabel, type WorkLabel } from "#kernel/work-label.ts";
 import {
@@ -71,6 +72,33 @@ type LaunchProgram = Pick<
 type LaunchKeeping = Pick<SeatLaunch, "shouldRemainOnExit" | "outputLog" | "outputLogMaxBytes" | "size">;
 type LaunchPlacement = Pick<SeatLaunch, "group" | "limits" | "work" | "session">;
 
+type LaunchClassification = Pick<SeatLaunch, "kind" | "isEphemeral" | "tags">;
+
+function classificationFieldOf(fields: LaunchFields): Result<LaunchClassification, string> {
+  const result: { kind?: SeatKind; isEphemeral?: boolean; tags?: Readonly<Record<string, string>> } = {};
+  if (fields.kind !== undefined) {
+    const kind = parseSeatKind(fields.kind);
+    if (!kind.ok) {
+      return err(`its launch ${kind.error}`);
+    }
+    result.kind = kind.value;
+  }
+  const ephemeral = optionalOf(fields, { name: "ephemeral", isKind: isBoolean });
+  if (!ephemeral.ok) {
+    return ephemeral;
+  }
+  if (ephemeral.value !== undefined) {
+    result.isEphemeral = ephemeral.value;
+  }
+  if (fields.tags !== undefined) {
+    const tags = parseSeatTags(fields.tags);
+    if (!tags.ok) {
+      return err(`its launch ${tags.error}`);
+    }
+    result.tags = tags.value;
+  }
+  return ok(result);
+}
 /** The work label the launch carried, so the daemon that takes the seat over shows the work it is part of. */
 function workOf(fields: LaunchFields): Result<WorkLabel | undefined, string> {
   const raw = optionalOf(fields, { name: "work", isKind: isString });
@@ -220,6 +248,9 @@ export function writeSeatLaunch(launch: SeatLaunch): HeldTag {
     written("limits", launch.limits && { ...launch.limits }),
     written("work", launch.work),
     written("session", launch.session),
+    written("kind", launch.kind),
+    written("ephemeral", launch.isEphemeral),
+    written("tags", launch.tags && { ...launch.tags }),
   ];
   return Object.fromEntries(fields.filter((field) => field !== undefined));
 }
@@ -241,5 +272,9 @@ export function readSeatLaunch(value: HeldTag | undefined): Result<SeatLaunch, s
   if (!placement.ok) {
     return placement;
   }
-  return ok({ ...program.value, ...keeping.value, ...placement.value });
+  const classification = classificationFieldOf(value);
+  if (!classification.ok) {
+    return classification;
+  }
+  return ok({ ...program.value, ...keeping.value, ...placement.value, ...classification.value });
 }

@@ -15,6 +15,7 @@ import {
   requireString,
   stringOrUndefined,
 } from "./result-field-readers.ts";
+import { readSeatClassificationFields, type SeatClassificationResult } from "./seat-classification.ts";
 import { readSeatLaunchSection, type SeatLaunchSection } from "./seat-launch.ts";
 import type { VerbShape as SeatInfoVerbShape } from "./verb-set.types.ts";
 import type { VerbSpec } from "./verb-spec.ts";
@@ -124,7 +125,7 @@ export interface SeatForeground {
   readonly command: string;
 }
 
-export interface SeatInfoResult extends SeatInfoProcess, SeatInfoKeeping {
+export interface SeatInfoResult extends SeatInfoProcess, SeatInfoKeeping, SeatClassificationResult {
   readonly isolation?: IsolationSummary | undefined;
   readonly seat: string;
   /**
@@ -162,6 +163,10 @@ export function readSeatInfoResult(result: JsonValue): ParseResult<SeatInfoResul
   if (!keeping.ok) {
     return keeping;
   }
+  const classification = readSeatClassificationFields(shape.value);
+  if (!classification.ok) {
+    return classification;
+  }
   return ok({
     seat: seat.value,
     ...process.value,
@@ -170,6 +175,7 @@ export function readSeatInfoResult(result: JsonValue): ParseResult<SeatInfoResul
     launch: readSeatLaunchSection(shape.value),
     inbox: stringOrUndefined(shape.value, "inbox"),
     hostSession: stringOrUndefined(shape.value, "hostSession"),
+    ...classification.value,
   });
 }
 

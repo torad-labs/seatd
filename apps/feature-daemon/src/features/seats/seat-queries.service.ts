@@ -49,6 +49,9 @@ function summaryOf(core: SeatCore, record: SeatRecord): SeatSummary {
     run: record.run,
     launch: launchFactsOf(core, record.seat),
     id,
+    kind: runtime?.classification.kind,
+    isEphemeral: runtime?.classification.isEphemeral,
+    tags: runtime?.classification.tags,
   };
 }
 

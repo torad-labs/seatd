@@ -1,17 +1,55 @@
 import { resolveWorkDir } from "@seatd/client/working-directory";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import {
+  parseSeatKind,
+  parseSeatTagEntries,
+  type SeatClassificationInput,
+} from "@seatd/protocol/seat-classification";
 import type { CommandTokens } from "./command-tokens.policy.ts";
 import { parseDurationMs } from "./duration.policy.ts";
 
 /*
- * Ergonomic CLI flag builders for `logOutput`, `waitFor`, and `signalChannel`, preserving `< request.json` stdin
- * mode whenever no operands or flags are given on the command line.
+ * Ergonomic CLI flag builders for `spawn`, `logOutput`, `waitFor`, and `signalChannel`, preserving `< request.json`
+ * stdin mode whenever no operands or flags are given on the command line.
  */
 
 interface TerminalToolInvocation {
   readonly name: "spawn" | "respawn" | "logOutput" | "waitFor" | "signalChannel";
   readonly inlineArgs?: JsonObject | undefined;
+  readonly classification?: SeatClassificationInput | undefined;
+}
+
+function buildSpawn(tokens: CommandTokens): Result<TerminalToolInvocation, string> {
+  const rawKind = tokens.values.get("--kind");
+  const isEphemeral = tokens.switches.has("--ephemeral");
+  const rawTags = tokens.repeatedValues.get("--tag");
+  if (rawKind === undefined && !isEphemeral && rawTags === undefined) {
+    return ok({ name: "spawn" });
+  }
+  const classification: {
+    kind?: SeatClassificationInput["kind"];
+    isEphemeral?: boolean;
+    tags?: Readonly<Record<string, string>>;
+  } = {};
+  if (rawKind !== undefined) {
+    const kind = parseSeatKind(rawKind);
+    if (!kind.ok) {
+      return err(`--kind: ${kind.error.reason}`);
+    }
+    classification.kind = kind.value;
+  }
+  if (isEphemeral) {
+    classification.isEphemeral = true;
+  }
+  if (rawTags !== undefined) {
+    const tags = parseSeatTagEntries(rawTags);
+    if (!tags.ok) {
+      return err(`--tag: ${tags.error.reason}`);
+    }
+    classification.tags = tags.value;
+  }
+  return ok({ name: "spawn", classification });
 }
 
 function parseMaxBytes(
@@ -101,5 +139,35 @@ function buildSignalChannel(tokens: CommandTokens): Result<TerminalToolInvocatio
   return ok({ name: "signalChannel", inlineArgs: { channel } });
 }
 
+type TerminalToolName = "spawn" | "logOutput" | "waitFor" | "signalChannel";
+
+function isTerminalToolName(name: string): name is TerminalToolName {
+  return name === "spawn" || name === "logOutput" || name === "waitFor" || name === "signalChannel";
+}
+
+function buildTerminalTool(
+  name: TerminalToolName,
+  tokens: CommandTokens,
+  cwd: string,
+): Result<TerminalToolInvocation, string> {
+  if (name === "spawn") {
+    return buildSpawn(tokens);
+  }
+  if (name === "logOutput") {
+    return buildLogOutput(tokens, cwd);
+  }
+  if (name === "waitFor") {
+    return buildWaitFor(tokens);
+  }
+  return buildSignalChannel(tokens);
+}
+
 export type { TerminalToolInvocation };
-export { buildLogOutput, buildSignalChannel, buildWaitFor };
+export {
+  buildLogOutput,
+  buildSignalChannel,
+  buildSpawn,
+  buildTerminalTool,
+  buildWaitFor,
+  isTerminalToolName,
+};

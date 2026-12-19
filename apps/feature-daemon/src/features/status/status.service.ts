@@ -96,6 +96,52 @@ function lastAssistantOf(
   return { text: `No status available for ${seat}.`, source: "none" };
 }
 
+async function readSeatStatus(
+  deps: StatusServiceDeps,
+  kept: StatusReadings,
+  seat: SeatName,
+): Promise<Result<StatusResult, StatusFailure>> {
+  const current = deps.process.describe(seat);
+  if (current === undefined) {
+    return err({ kind: "unknownSeat", seat });
+  }
+  const [reading, assistant] = await Promise.all([
+    readActivity(deps, { seat, kept, isNow: true, current }),
+    readAssistant(deps, { seat, kept, current }),
+  ]);
+  const proc = deps.process.describe(seat);
+  if (proc === undefined) {
+    return err({ kind: "unknownSeat", seat });
+  }
+  const { activity } = asNow(reading, proc);
+  let transcriptText: string | undefined;
+  if (assistant?.execution === executionOf(proc)) {
+    transcriptText = assistant.text;
+  }
+  const episodeResult = readEpisode(deps.episodes, seat);
+  const declarationResult = readDeclaration(deps.declarations, seat);
+  const screenResult = readScreen(deps.screen, seat);
+  return ok({
+    ...(activity !== undefined && { activity }),
+    seat,
+    work: proc.work,
+    launch: proc.launch,
+    kind: proc.kind,
+    isEphemeral: proc.isEphemeral,
+    tags: proc.tags,
+    process: { pid: proc.pid, hasExited: proc.hasExited, exitCode: proc.exitCode, signal: proc.signal },
+    processSource: "process",
+    screen: screenResult.value,
+    screenSource: screenResult.source,
+    episode: episodeResult.value,
+    episodeSource: episodeResult.source,
+    declaration: declarationResult.value,
+    declarationSource: declarationResult.source,
+    lastAssistant: lastAssistantOf(transcriptText, deps.screen, seat),
+    pressure: deps.process.pressure(seat),
+  });
+}
+
 export interface StatusServiceDeps {
   readonly process: StatusProcessPort;
   readonly screen: StatusScreenPort;
@@ -128,54 +174,13 @@ export interface StatusService {
 }
 
 export function createStatusService(deps: StatusServiceDeps): StatusService {
-  const { screen, episodes, declarations } = deps;
   const kept: StatusReadings = {
     activity: createReadingCache({ clock: deps.clock, logger: deps.logger }),
     assistant: createReadingCache({ clock: deps.clock, logger: deps.logger }),
   };
-
-  async function readStatus(seat: SeatName): Promise<Result<StatusResult, StatusFailure>> {
-    const current = deps.process.describe(seat);
-    if (current === undefined) {
-      return err({ kind: "unknownSeat", seat });
-    }
-    const [reading, assistant] = await Promise.all([
-      readActivity(deps, { seat, kept, isNow: true, current }),
-      readAssistant(deps, { seat, kept, current }),
-    ]);
-    // No await between the final identity check and sampling the rest of the row.
-    const proc = deps.process.describe(seat);
-    if (proc === undefined) {
-      return err({ kind: "unknownSeat", seat });
-    }
-    const { activity } = asNow(reading, proc);
-    let transcriptText: string | undefined;
-    if (assistant?.execution === executionOf(proc)) {
-      transcriptText = assistant.text;
-    }
-    const episodeResult = readEpisode(episodes, seat);
-    const declarationResult = readDeclaration(declarations, seat);
-    const screenResult = readScreen(screen, seat);
-    return ok({
-      ...(activity !== undefined && { activity }),
-      seat,
-      work: proc.work,
-      launch: proc.launch,
-      process: { pid: proc.pid, hasExited: proc.hasExited, exitCode: proc.exitCode, signal: proc.signal },
-      processSource: "process",
-      screen: screenResult.value,
-      screenSource: screenResult.source,
-      episode: episodeResult.value,
-      episodeSource: episodeResult.source,
-      declaration: declarationResult.value,
-      declarationSource: declarationResult.source,
-      lastAssistant: lastAssistantOf(transcriptText, screen, seat),
-      pressure: deps.process.pressure(seat),
-    });
-  }
-
   return {
-    status: readStatus,
+    status: (seat: SeatName): Promise<Result<StatusResult, StatusFailure>> =>
+      readSeatStatus(deps, kept, seat),
     activityStateOf: async (seat: SeatName): Promise<StatusActivityState> =>
       reportedOf(
         await readActivity(deps, { seat, kept, isNow: false, current: deps.process.describe(seat) }),

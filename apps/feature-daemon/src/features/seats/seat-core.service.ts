@@ -6,6 +6,7 @@ import type { JournalBody, JournalKind } from "#kernel/journal.repository.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
 import type { Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
+import type { SeatClassification } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { TerminalStamp } from "./episode.repository.ts";
 import type { ReplyFields } from "./episode-extensions.port.ts";
@@ -54,6 +55,8 @@ export interface SeatRuntime {
   pendingStop: Promise<ScopeStopOutcome> | undefined;
   /** The labels the spawn stamps on this generation's episode (17-evaluation-layer.md section 1.4). */
   readonly labels: LabelMap;
+  /** First-class classification (`kind`, `ephemeral`, `tags`), kept from spawn or adoption across restarts. */
+  readonly classification: SeatClassification;
   /**
    * What rebuilds an adopted seat's screen, held from its adoption until `restoreScreen` opens the
    * screen with it (20-terminal-holder.md section 6.2). Undefined for a seat this daemon spawned.

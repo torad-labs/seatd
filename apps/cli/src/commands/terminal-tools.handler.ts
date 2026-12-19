@@ -1,5 +1,12 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { BOUNDED_OUTPUT_LOG_CAPABILITY } from "@seatd/protocol/output-log-path";
+import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import {
+  parseSeatTags,
+  SEAT_CLASSIFICATION_CAPABILITY,
+  type SeatClassificationInput,
+} from "@seatd/protocol/seat-classification";
 import { SEAT_GROUPS_CAPABILITY } from "@seatd/protocol/seat-placement";
 import {
   SPAWN_DETACHED_CAPABILITY,
@@ -54,6 +61,7 @@ const UNADVERTISED = {
   options: "the daemon does not advertise spawn-options; the launch was not sent",
   groups: "the daemon does not advertise seat-groups; the launch was not sent",
   work: "the daemon does not advertise work-label; the launch was not sent",
+  classification: "the daemon does not advertise seat-classification; the launch was not sent",
 } as const;
 
 function isSent(args: JsonObject, field: string): boolean {
@@ -82,6 +90,11 @@ function unadvertisedCapability(
     [isExtendedLaunch, SPAWN_OPTIONS_CAPABILITY, "options"],
     [isLaunch && (isSent(args, "group") || isSent(args, "limits")), SEAT_GROUPS_CAPABILITY, "groups"],
     [name === "spawn" && isSent(args, "work"), WORK_LABEL_CAPABILITY, "work"],
+    [
+      name === "spawn" && (isSent(args, "kind") || isSent(args, "ephemeral") || isSent(args, "tags")),
+      SEAT_CLASSIFICATION_CAPABILITY,
+      "classification",
+    ],
     [isLaunch, SPAWN_DETACHED_CAPABILITY, "detached"],
   ];
   const missing = needs.find(
@@ -150,6 +163,38 @@ async function runTerminal(
   });
 }
 
+function mergeSpawnClassification(
+  base: JsonObject,
+  overrides: SeatClassificationInput | undefined,
+): Result<JsonObject, string> {
+  if (overrides === undefined) {
+    return ok(base);
+  }
+  let merged: JsonObject = base;
+  if (overrides.kind !== undefined) {
+    merged = { ...merged, kind: overrides.kind };
+  }
+  if (overrides.isEphemeral === true) {
+    merged = { ...merged, ephemeral: true };
+  }
+  if (overrides.tags !== undefined) {
+    const existing = base.tags;
+    let combined: JsonObject = Object.fromEntries(Object.entries(overrides.tags));
+    if (existing !== undefined && existing !== null) {
+      if (!isJsonObjectValue(existing)) {
+        return err("tags in request JSON must be an object");
+      }
+      combined = { ...existing, ...combined };
+    }
+    const validated = parseSeatTags(combined);
+    if (!validated.ok) {
+      return err(validated.error.reason);
+    }
+    merged = { ...merged, tags: Object.fromEntries(Object.entries(validated.value ?? {})) };
+  }
+  return ok(merged);
+}
+
 /** The owner validates all protocol fields; the CLI only requires a JSON object and preserves its values. */
 export async function terminalToolsCommand(
   command: TerminalCommand,
@@ -162,5 +207,9 @@ export async function terminalToolsCommand(
   if (!request.ok) {
     return reportFailure(context.report, { failure: usageFailure(request.error) });
   }
-  return runTerminal(context, { name: command.name, args: request.value });
+  const merged = mergeSpawnClassification(request.value, command.classification);
+  if (!merged.ok) {
+    return reportFailure(context.report, { failure: usageFailure(merged.error) });
+  }
+  return runTerminal(context, { name: command.name, args: merged.value });
 }
