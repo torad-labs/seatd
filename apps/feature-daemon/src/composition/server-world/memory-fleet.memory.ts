@@ -98,7 +98,19 @@ function createMemoryStatus(
       createDeclarationReader(doubles.declarationRows, doubles.logger),
     ),
     transcript: doubles.transcripts,
-    readings: activityRecorder,
+    readings: {
+      noted(
+        seat: Parameters<ActivityRecorder["noted"]>[0],
+        reading: Parameters<ActivityRecorder["noted"]>[1],
+      ): void {
+        activityRecorder.noted(seat, reading);
+        if (reading.state === "unknown") {
+          core.events.activityChanged(seat, "working");
+        } else {
+          core.events.activityChanged(seat, reading.state);
+        }
+      },
+    },
     clock: doubles.clock,
   });
 }

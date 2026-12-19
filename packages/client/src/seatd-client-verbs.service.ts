@@ -19,6 +19,11 @@ import type {
 import { readResizeResult } from "@seatd/protocol/verb-results-seat-input";
 import type { AttachTokenMintResult } from "@seatd/protocol/verb-results-session";
 import type { SpawnResult } from "@seatd/protocol/verb-results-spawn";
+import {
+  SUBSCRIBE_EVENTS_CAPABILITY,
+  type SubscribeEventsAck,
+  type SubscribeEventsArguments,
+} from "@seatd/protocol/verb-subscribe-events";
 import type { WhoamiResult } from "@seatd/protocol/verb-whoami";
 import { DECLARE_IF_ABSENT_CAPABILITY } from "@seatd/protocol/verbs-lifecycle";
 import { type ClientFailure, refusedFailure } from "./client-failure.ts";
@@ -51,7 +56,7 @@ type Reply<Value> = Promise<Result<Value, ClientFailure>>;
 type InputVerbs = Pick<SeatdClient, "write" | "submit" | "readScreen" | "resize" | "signal">;
 
 /** The verbs that start a seat's process, end it, or watch it. */
-type SessionVerbs = Pick<SeatdClient, "spawn" | "kill" | "attach" | "subscribe">;
+type SessionVerbs = Pick<SeatdClient, "spawn" | "kill" | "attach" | "subscribe" | "subscribeEvents">;
 
 /** The verbs about the daemon itself, and the one that sends a verb an extension serves. */
 type DaemonVerbs = Pick<SeatdClient, "list" | "alive" | "whoami" | "mintAttachToken" | "quiesce" | "call">;
@@ -177,6 +182,17 @@ function sessionVerbsOf(connection: SeatdConnection): SessionVerbs {
     },
     subscribe(seat: string, options?: SubscribeOptions): Reply<SubscribeAck> {
       return connection.sendVerb("subscribe", argsOf({ seat, exitDetail: exitDetailArgOf(options) }));
+    },
+    subscribeEvents(request: SubscribeEventsArguments): Reply<SubscribeEventsAck> {
+      if (!isCapabilityAdvertised(connection.hello.capabilities, SUBSCRIBE_EVENTS_CAPABILITY)) {
+        return Promise.resolve(
+          err(refusedFailure("BACKEND_DENIED", `daemon does not offer ${SUBSCRIBE_EVENTS_CAPABILITY}`)),
+        );
+      }
+      if (request.scope === "group") {
+        return connection.sendVerb("subscribeEvents", argsOf({ scope: "group", group: request.group }));
+      }
+      return connection.sendVerb("subscribeEvents", argsOf({ scope: "all" }));
     },
   };
 }

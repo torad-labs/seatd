@@ -1,8 +1,13 @@
 import { type ErrorCode, isErrorCode } from "./error-codes.ts";
-import { EVENT_FRAME_TYPE, SEAT_EVENT_KIND } from "./event-kinds.ts";
+import {
+  EVENT_FRAME_TYPE,
+  type ScopedEventActivity,
+  type ScopedEventIo,
+  SEAT_EVENT_KIND,
+} from "./event-kinds.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
-import type { InboundMessage, ResponseFrame, SeatEventMessage } from "./messages.types.ts";
+import type { InboundMessage, ResponseFrame, ScopedEventFields, SeatEventMessage } from "./messages.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { type OrUnknown, UNKNOWN_MEMBER } from "./result-field-readers.ts";
 import { readSeatEnd } from "./seat-end.ts";
@@ -85,23 +90,52 @@ function readDetailedExit(frame: JsonObject, seat: string): ParseResult<SeatEven
   return ok({ ...exit, omittedLabels });
 }
 
-/** Reads an exit event: the detailed one behind `exit-detail`, or the attach lane's, with its code and signal. */
+function isScopedIo(value: JsonValue | undefined): value is ScopedEventIo {
+  return value === "pty" || value === "pipe";
+}
+
+function isScopedActivity(value: JsonValue | undefined): value is ScopedEventActivity {
+  return value === "working" || value === "idle" || value === "waiting" || value === "dead";
+}
+
+/** Optional metadata appended by `subscribe-events`. Absent fields are omitted so protocol-1 shapes stay exact. */
+function readScopedFields(frame: JsonObject): ScopedEventFields {
+  let fields: ScopedEventFields = {};
+  if (frame.group === null || typeof frame.group === "string") {
+    fields = { ...fields, group: frame.group };
+  }
+  if (frame.pid === null || (typeof frame.pid === "number" && Number.isSafeInteger(frame.pid))) {
+    fields = { ...fields, pid: frame.pid };
+  }
+  if (isScopedIo(frame.io)) {
+    fields = { ...fields, io: frame.io };
+  }
+  if (isScopedActivity(frame.activity)) {
+    fields = { ...fields, activity: frame.activity };
+  }
+  if (typeof frame.seq === "number" && Number.isSafeInteger(frame.seq) && frame.seq >= 1) {
+    fields = { ...fields, seq: frame.seq };
+  }
+  return fields;
+}
+
+/** Reads an exit event: the detailed one behind `exit-detail`, or the attach/scoped lane's, with its code and signal. */
 function readExitEvent(frame: JsonObject, seat: string): ParseResult<SeatEventMessage> {
-  if ("end" in frame || "pid" in frame || "labels" in frame) {
+  const isScopedExit = "io" in frame || "group" in frame || "activity" in frame;
+  if (!isScopedExit && ("end" in frame || "pid" in frame || "labels" in frame)) {
     return readDetailedExit(frame, seat);
   }
   const exitCode = numberOf(frame, "exitCode");
   const signal = numberOf(frame, "signal");
-  if (exitCode !== undefined && signal !== undefined) {
-    return ok({ kind: "exit", seat, exitCode, signal });
-  }
+  const scoped = readScopedFields(frame);
+  let exit: Extract<SeatEventMessage, { readonly kind: "exit" }> = { kind: "exit", seat, ...scoped };
   if (exitCode !== undefined) {
-    return ok({ kind: "exit", seat, exitCode });
+    exit = { ...exit, exitCode };
   }
   if (signal !== undefined) {
-    return ok({ kind: "exit", seat, signal });
+    exit = { ...exit, signal };
   }
-  return ok({ kind: "exit", seat });
+  return ok(exit);
 }
 
 /**
@@ -111,11 +145,12 @@ function readExitEvent(frame: JsonObject, seat: string): ParseResult<SeatEventMe
  * refused, so a newer daemon may add one without breaking this client.
  */
 function readOutputEvent(frame: JsonObject, seat: string): ParseResult<SeatEventMessage> {
+  const scoped = readScopedFields(frame);
   const chunk = stringOf(frame, "data");
   if (chunk === undefined) {
-    return ok({ kind: "output", seat });
+    return ok({ kind: "output", seat, ...scoped });
   }
-  let output: SeatEventMessage = { kind: "output", seat, chunk };
+  let output: SeatEventMessage = { kind: "output", seat, chunk, ...scoped };
   const viewportInput = readViewportInput(frame);
   if (viewportInput !== undefined) {
     output = { ...output, viewportInput };
@@ -147,7 +182,13 @@ export function readEventFrame(frame: JsonObject): ParseResult<SeatEventMessage>
     return ok({ kind: "screen-hash-change", seat });
   }
   if (eventName === SEAT_EVENT_KIND.diverged) {
-    return ok({ kind: "diverged", seat });
+    return ok({ kind: "diverged", seat, ...readScopedFields(frame) });
+  }
+  if (eventName === SEAT_EVENT_KIND.spawned) {
+    return ok({ kind: "spawned", seat, ...readScopedFields(frame) });
+  }
+  if (eventName === SEAT_EVENT_KIND.activity) {
+    return ok({ kind: "activity", seat, ...readScopedFields(frame) });
   }
   return ok({ kind: "unrecognized", eventName, seat });
 }

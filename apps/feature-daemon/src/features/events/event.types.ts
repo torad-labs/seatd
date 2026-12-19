@@ -22,7 +22,60 @@ export interface SeatExitNotice {
   readonly pid: number | undefined;
   /** The labels its spawn stamped, `{}` when it gave none. */
   readonly labels: LabelMap;
+  /** The seat's group, when it ran in one. */
+  readonly group?: string | undefined;
+  /** Whether the seat was a pipe seat. */
+  readonly isPipe?: boolean | undefined;
 }
+
+/** What a scoped subscriber learns when a seat launches its process. */
+export interface SeatSpawnedNotice {
+  readonly pid: number | undefined;
+  readonly group: string | undefined;
+  readonly isPipe: boolean;
+}
+
+export type ScopedEventActivity = "working" | "idle" | "waiting" | "dead";
+
+/**
+ * What a group-scoped or daemon-wide subscriber receives (`subscribe-events`).
+ * Carries no PTY output bytes so secrets cannot leak over the push stream.
+ */
+export type ScopedSeatEvent =
+  | {
+      readonly kind: "spawned";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly pid: number | undefined;
+      readonly group: string | undefined;
+      readonly isPipe: boolean;
+      readonly activity: ScopedEventActivity;
+    }
+  | {
+      readonly kind: "activity";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly activity: ScopedEventActivity;
+    }
+  | {
+      readonly kind: "output";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly activity: ScopedEventActivity;
+    }
+  | {
+      readonly kind: "exit";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly exit: SeatExitNotice;
+      readonly activity: "dead";
+    }
+  | {
+      readonly kind: "diverged";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly activity: ScopedEventActivity;
+    };
 
 /**
  * What an observer receives. These are the daemon's own shapes, not wire frames: the server layer
@@ -86,6 +139,12 @@ export interface ObserverCapReached {
   readonly limit: number;
 }
 
+/** The daemon already has as many scoped event subscribers as it may have. */
+export interface ScopedObserverCapReached {
+  readonly kind: "scopedObserverCapReached";
+  readonly limit: number;
+}
+
 export interface RingEntry {
   readonly event: SeatEvent;
   readonly bytes: number;
@@ -95,4 +154,8 @@ export interface RingEntry {
 export interface ReplayRing {
   ring: RingEntry[];
   ringBytes: number;
+}
+
+export interface EventSubscription {
+  unsubscribe(): void;
 }

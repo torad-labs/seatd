@@ -41,6 +41,7 @@ import { ISOLATED_SPAWN, ISOLATION_RECONCILE, ISOLATION_STATUS } from "./verb-sp
 import type { AddedCapability, VerbSpec } from "./verb-spec.ts";
 import { READ_STYLED_SCREEN_VERB } from "./verb-styled-screen.ts";
 import { SUBMIT_DRAFT_VERB } from "./verb-submit-draft.ts";
+import { SUBSCRIBE_EVENTS_VERB } from "./verb-subscribe-events.ts";
 import { WATCH_VERBS } from "./verb-watch.ts";
 import { WHOAMI_VERB } from "./verb-whoami.ts";
 import {
@@ -255,6 +256,7 @@ export const VERB_TABLE: VerbTable = {
   ...SEAT_DONE_VERBS,
   waitCapacity: CAPACITY_WAIT_VERB,
   builds: BUILDS_VERB,
+  subscribeEvents: SUBSCRIBE_EVENTS_VERB,
 };
 /** Whether `value` is a verb name: the one test of the table's keys. */
 export const isVerbName = (value: string): value is VerbName => Object.hasOwn(VERB_TABLE, value);

@@ -12,11 +12,21 @@ export interface SeatExitReport extends SeatExit {
   /** Undefined when the generation never had a process. */
   readonly pid: number | undefined;
   readonly labels: LabelMap;
+  readonly group?: string | undefined;
+  readonly isPipe?: boolean | undefined;
+}
+
+export interface SeatSpawnedReport {
+  readonly pid: number | undefined;
+  readonly group: string | undefined;
+  readonly isPipe: boolean;
 }
 
 /** What seats tells events. Exit is published exactly once per seat process, after its episode is stamped. */
 export interface SeatNotices {
   /** A spawn under this name launched its process, so the name begins a new episode. A failed launch sends nothing. */
   started(seat: SeatName): void;
+  /** A seat's process has launched and entered running state. */
+  spawned?(seat: SeatName, notice: SeatSpawnedReport): void;
   exited(seat: SeatName, exit: SeatExitReport): void;
 }

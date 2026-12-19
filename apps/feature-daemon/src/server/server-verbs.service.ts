@@ -1,7 +1,14 @@
 import { handlerOf } from "#kernel/verb-handler.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import type { CoreVerbHandlers, FeatureServices } from "./feature-ports.port.ts";
-import { runAttach, runResize, runSubscribe, runWatch, runWatchResize } from "./viewport-verbs.service.ts";
+import {
+  runAttach,
+  runResize,
+  runSubscribe,
+  runSubscribeEvents,
+  runWatch,
+  runWatchResize,
+} from "./viewport-verbs.service.ts";
 import { quiesceGateFailure } from "./wire-errors.policy.ts";
 
 /**
@@ -16,7 +23,7 @@ function refuseQuiesce(): Promise<DispatchOutcome> {
 /** The verbs the server serves itself: the streams and the viewport it opens on a connection, and quiesce. */
 type ServerVerbs = Pick<
   CoreVerbHandlers,
-  "resize" | "attach" | "subscribe" | "quiesce" | "watch" | "watchResize"
+  "resize" | "attach" | "subscribe" | "subscribeEvents" | "quiesce" | "watch" | "watchResize"
 >;
 
 /**
@@ -30,6 +37,7 @@ export function serverVerbs(services: FeatureServices): ServerVerbs {
     watch: handlerOf(services, { run: runWatch }),
     watchResize: handlerOf(services, { run: runWatchResize }),
     subscribe: handlerOf(services, { run: runSubscribe }),
+    subscribeEvents: handlerOf(services, { run: runSubscribeEvents }),
     quiesce: handlerOf(services, { run: refuseQuiesce }),
   };
 }

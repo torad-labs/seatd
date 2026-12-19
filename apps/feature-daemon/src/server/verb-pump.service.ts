@@ -123,6 +123,7 @@ function answerOutcome(ctx: ConnectionContext, outcome: DispatchOutcome, isStrea
       return;
     case "attachStream":
     case "subscribeStream":
+    case "subscribeEventsStream":
       openStream(ctx, outcome);
       return;
     default: {

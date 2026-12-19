@@ -1,5 +1,6 @@
 import type { WriteEncoding } from "./capabilities.ts";
 import type { ErrorCode } from "./error-codes.ts";
+import type { ScopedEventActivity, ScopedEventIo } from "./event-kinds.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { ProtocolVersion } from "./protocol-version.ts";
 import type { OrUnknown } from "./result-field-readers.ts";
@@ -58,22 +59,31 @@ export type ResponseFrame = OkResponseFrame | ErrorResponseFrame;
  *
  * `chunk` carries the wire key `data`. The kinds keep their wire spelling.
  */
+/** Optional metadata carried on group-scoped and daemon-wide push events (`subscribe-events`). */
+export interface ScopedEventFields {
+  readonly group?: string | null;
+  readonly pid?: number | null;
+  readonly io?: ScopedEventIo;
+  readonly activity?: ScopedEventActivity;
+  readonly seq?: number;
+}
+
 export type SeatEventMessage =
-  | {
+  | ({
       readonly kind: "output";
       readonly seat: string;
       readonly chunk?: string;
       readonly viewportInput?: ViewportInput;
       readonly viewportPaint?: ViewportPaintPhase;
-    }
-  | {
+    } & ScopedEventFields)
+  | ({
       readonly kind: "exit";
       readonly seat: string;
       readonly exitCode?: number;
       readonly signal?: number;
       /** A detailed subscriber's (`exit-detail`): the episode's end, null when it had none. */
       readonly end?: string | null;
-      /** A detailed subscriber's: the generation's pid, null when it had no process. */
+      /** A detailed subscriber's or scoped subscriber's: the generation's pid, null when it had no process. */
       readonly pid?: number | null;
       /** A detailed subscriber's: the labels the spawn stamped, less any `omittedLabels` names. */
       readonly labels?: Readonly<Record<string, string>>;
@@ -82,9 +92,11 @@ export type SeatEventMessage =
        * keys, in the map's order. Only protocol 1's unbounded fields can stamp a label that long.
        */
       readonly omittedLabels?: readonly string[];
-    }
+    } & Omit<ScopedEventFields, "pid">)
   | { readonly kind: "screen-hash-change"; readonly seat: string }
-  | { readonly kind: "diverged"; readonly seat: string }
+  | ({ readonly kind: "diverged"; readonly seat: string } & ScopedEventFields)
+  | ({ readonly kind: "spawned"; readonly seat: string } & ScopedEventFields)
+  | ({ readonly kind: "activity"; readonly seat: string } & ScopedEventFields)
   /** A kind this build does not know. A client ignores it rather than failing, so a daemon may
    *  add one without breaking an old peer. `unknown` is the legacy's own fallback for an event
    *  with no type (`server/SocketServer.kt:1230`). */

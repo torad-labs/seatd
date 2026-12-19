@@ -269,6 +269,11 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
     readings: {
       noted(seat: SeatName, reading: Parameters<StatusReadingsPort["noted"]>[1]): void {
         activityRecorder.noted(seat, reading);
+        if (reading.state === "unknown") {
+          seatsGraph.events.activityChanged(seat, "working");
+        } else {
+          seatsGraph.events.activityChanged(seat, reading.state);
+        }
         deps.observer?.noted(seat, reading);
         deps.onActivityReading?.(seat, reading);
       },

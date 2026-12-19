@@ -1,8 +1,10 @@
+import type { SubscribeEventsArguments } from "@seatd/protocol/verb-subscribe-events";
 import type { WatchResizeArguments } from "@seatd/protocol/verb-watch";
 import type { RawGridArguments, ResizeArguments } from "@seatd/protocol/verbs-seat-input";
 import type { AttachArguments, SubscribeArguments } from "@seatd/protocol/verbs-streams";
 import { invalidSeatNameFailure, screenGoneFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
 import { type GridSize, parseGridSize, VIEWPORT_GRID_LIMITS } from "#kernel/grid-size.ts";
+import { parseSeatGroup } from "#kernel/seat-group.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import type { FeatureServices, ServerVerbContext } from "./feature-ports.port.ts";
@@ -140,6 +142,20 @@ export function runSubscribe(context: ServerVerbContext, args: SubscribeArgument
     seat: seat.value,
     isExitDetailed: args.isExitDetailed,
   });
+}
+
+export function runSubscribeEvents(
+  _context: ServerVerbContext,
+  args: SubscribeEventsArguments,
+): Promise<DispatchOutcome> {
+  if (args.scope === "group") {
+    const group = parseSeatGroup(args.group);
+    if (!group.ok) {
+      return Promise.resolve({ kind: "refused", failure: { code: "MALFORMED", reason: group.error } });
+    }
+    return Promise.resolve({ kind: "subscribeEventsStream", scope: "group", group: group.value });
+  }
+  return Promise.resolve({ kind: "subscribeEventsStream", scope: "all" });
 }
 
 /** Read-only stream setup: the requested crop never participates in canonical geometry. */

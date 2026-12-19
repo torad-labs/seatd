@@ -21,6 +21,7 @@ import type {
 import type { AttachTokenMintResult, IdentifyResult } from "@seatd/protocol/verb-results-session";
 import type { SpawnResult } from "@seatd/protocol/verb-results-spawn";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
+import type { SubscribeEventsAck, SubscribeEventsArguments } from "@seatd/protocol/verb-subscribe-events";
 import type { WhoamiResult } from "@seatd/protocol/verb-whoami";
 import type {
   WorkspaceCreateArguments,
@@ -270,6 +271,11 @@ export interface SeatdClient
    * episode's end, the pid and the labels, and a retained exit arrives right after the ack.
    */
   subscribe(seat: string, options?: SubscribeOptions): Promise<Result<SubscribeAck, ClientFailure>>;
+  /**
+   * Opens a group-scoped or daemon-wide push event stream behind `subscribe-events`. Refused locally
+   * with `BACKEND_DENIED` against an older daemon that does not advertise `subscribe-events`.
+   */
+  subscribeEvents(request: SubscribeEventsArguments): Promise<Result<SubscribeEventsAck, ClientFailure>>;
   list(): Promise<Result<ListResult, ClientFailure>>;
   alive(seat: string): Promise<Result<AliveResult, ClientFailure>>;
   whoami(): Promise<Result<WhoamiResult, ClientFailure>>;

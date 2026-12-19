@@ -17,9 +17,7 @@ import type {
 } from "#features/declarations/declarations.service.ts";
 import type { SeatStartOutcome } from "#features/declarations/seat-control.port.ts";
 import type { DoneService } from "#features/done/done.service.ts";
-import type { ObserverCapReached } from "#features/events/event.types.ts";
-import type { EventSubscription, SubscribeRequest } from "#features/events/events.service.ts";
-import type { SeatObserver } from "#features/events/seat-observer.port.ts";
+import type { EventService } from "#features/events/events.service.ts";
 import type { GroupsService } from "#features/groups/groups.service.ts";
 import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
 import type {
@@ -223,19 +221,18 @@ export interface ServerSubmit {
   submit(seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>>;
 }
 
-/**
- * What the server needs from events: one subscription per stream, the drain callback that recovers
- * a diverged observer, and the count the cap is checked against.
- */
-export interface ServerEvents {
-  subscribe(seat: SeatName, request: SubscribeRequest): Result<EventSubscription, ObserverCapReached>;
-  observerDrained(seat: SeatName, observer: SeatObserver): void;
-  observerCount(seat: SeatName): number;
-  /** The streams that show the seat's screen: raw and viewport attaches, not event subscribers. */
-  viewerCount(seat: SeatName): number;
-  /** The seat's latest generation exited and its exit is still retained (17-evaluation-layer.md section 4). */
-  hasRetainedExit(seat: SeatName): boolean;
-}
+/** What the server needs from events: subscriptions, drain recovery, and observer counts. */
+export type ServerEvents = Pick<
+  EventService,
+  | "subscribe"
+  | "subscribeScoped"
+  | "observerDrained"
+  | "scopedObserverDrained"
+  | "observerCount"
+  | "scopedObserverCount"
+  | "viewerCount"
+  | "hasRetainedExit"
+>;
 
 /** What the server needs from the daemon: the quiesce gate it answers from, and the quiesce verb. */
 export interface ServerDaemon {

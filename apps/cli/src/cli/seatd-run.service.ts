@@ -23,6 +23,15 @@ import { reportUsage } from "./usage-report.service.ts";
 
 /** What the command acts on, as its line named it: the seat, the group or the message, when it names one. */
 function subjectOf(command: ParsedCommand): string | undefined {
+  if (command.name === "subscribe") {
+    if (command.target.kind === "seat") {
+      return command.target.seat;
+    }
+    if (command.target.kind === "group") {
+      return command.target.group;
+    }
+    return undefined;
+  }
   if ("seat" in command) {
     return command.seat;
   }

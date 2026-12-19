@@ -1,7 +1,7 @@
 import { MAX_OBSERVER_QUEUE_BYTES, MAX_OBSERVER_QUEUE_FRAMES } from "@seatd/protocol/limits";
 import { sgrFor } from "@seatd/screen-engine/terminal-style";
 import type { SeatEvent } from "#features/events/event.types.ts";
-import type { ActiveStream, ConnectionContext } from "./connection-context.types.ts";
+import type { ConnectionContext, SeatStream } from "./connection-context.types.ts";
 import { enqueueStreamFrames, flush } from "./outbound-queue.service.ts";
 import { encodeOutputFrames } from "./output-frames.policy.ts";
 
@@ -218,13 +218,13 @@ function completeRawPaint(paint: string, isAlternateScreen: boolean): string {
 }
 
 export interface RawInitialPaintRequest {
-  readonly stream: Pick<ActiveStream, "seat" | "label" | "flavor" | "decoder">;
+  readonly stream: Pick<SeatStream, "seat" | "label" | "flavor" | "decoder">;
   readonly retained: readonly SeatEvent[];
   readonly inputModes: string | undefined;
 }
 
 export interface RawPaintDelivery {
-  readonly stream: ActiveStream;
+  readonly stream: SeatStream;
   readonly paint: string;
 }
 

@@ -3,7 +3,7 @@ import { MAX_OBSERVER_QUEUE_BYTES, MAX_OBSERVER_QUEUE_FRAMES } from "@seatd/prot
 import type { DeliveryOutcome } from "#features/events/event.types.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ActiveStream, ConnectionContext } from "./connection-context.types.ts";
+import type { ConnectionContext, SeatStream } from "./connection-context.types.ts";
 import { enqueueStreamFrames, enqueueUncounted, flush } from "./outbound-queue.service.ts";
 import { encodeOutputFrames } from "./output-frames.policy.ts";
 import { teardownStream } from "./stream-registry.service.ts";
@@ -37,7 +37,7 @@ function totalBytes(frames: readonly Uint8Array[]): number {
 /** Logs why, sends the payload-free stream-end frame, and ends the viewport stream. */
 function endViewportStream(
   ctx: ConnectionContext,
-  stream: ActiveStream,
+  stream: SeatStream,
   cause: { readonly message: string; readonly fields: Readonly<Record<string, unknown>> },
 ): void {
   ctx.logger.error(cause.message, cause.fields);
@@ -67,7 +67,7 @@ export type PreparedPaint =
 
 /** A paint to compute: the stream it is for, the seat's screen, the crop to paint, and whether to skip the memo. */
 export interface PaintRequest {
-  readonly stream: ActiveStream;
+  readonly stream: SeatStream;
   readonly seat: SeatName;
   readonly viewport: GridSize;
   readonly isForced: boolean;
@@ -75,13 +75,13 @@ export interface PaintRequest {
 
 /** A prepared paint and the stream to queue it on. */
 export interface Painting {
-  readonly stream: ActiveStream;
+  readonly stream: SeatStream;
   readonly prepared: PreparedPaint;
 }
 
 /** A fresh paint at the stream's own crop. */
 export interface RepaintRequest {
-  readonly stream: ActiveStream;
+  readonly stream: SeatStream;
   readonly seat: SeatName;
   readonly isForced: boolean;
 }

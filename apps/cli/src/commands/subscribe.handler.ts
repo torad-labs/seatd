@@ -1,5 +1,7 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
 import type { ClientEvent } from "@seatd/client/seatd-client";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { SubscribeEventsArguments } from "@seatd/protocol/verb-subscribe-events";
 import type { Output, OutWrite } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
@@ -18,18 +20,15 @@ function eventNameOf(event: ClientEvent): string {
 
 /** The tone each kind of event is drawn in on a terminal. A kind this build does not know is drawn plain. */
 const EVENT_TONES: Readonly<Record<string, Tone>> = {
+  spawned: "good",
+  activity: "name",
   output: "accent",
   "screen-hash-change": "name",
   exit: "bad",
   diverged: "warn",
 };
 
-/**
- * One event as one line. A subscriber's event names what happened to the seat and carries none of its
- * text (09-wire-protocol.md), so the line is the name and the seat and nothing else: under `--json` the
- * wire's object, and otherwise the name in its kind's tone, then the seat.
- */
-function eventLine(event: ClientEvent, isJson: boolean): Printable {
+function seatEventLine(event: ClientEvent, isJson: boolean): Printable {
   const name = eventNameOf(event);
   if (isJson) {
     return JSON.stringify({ event: name, seat: event.seat });
@@ -41,7 +40,88 @@ function eventLine(event: ClientEvent, isJson: boolean): Printable {
   return [toned(tone, name), " ", event.seat];
 }
 
-/** Prints one event's line now and says whether anybody still reads them. A sink that cannot wait just prints it. */
+function scopedGroupOf(event: ClientEvent): string | null {
+  if ("group" in event) {
+    return event.group ?? null;
+  }
+  return null;
+}
+
+function scopedPidOf(event: ClientEvent): number | null {
+  if ("pid" in event) {
+    return event.pid ?? null;
+  }
+  return null;
+}
+
+function scopedIoOf(event: ClientEvent): string {
+  if ("io" in event && event.io !== undefined) {
+    return event.io;
+  }
+  return "pty";
+}
+
+function scopedActivityOf(event: ClientEvent): string {
+  if ("activity" in event && event.activity !== undefined) {
+    return event.activity;
+  }
+  return "working";
+}
+
+function scopedEventJson(event: ClientEvent, name: string): string {
+  const base: Record<string, JsonValue> = {
+    event: name,
+    seat: event.seat,
+    group: scopedGroupOf(event),
+    pid: scopedPidOf(event),
+    io: scopedIoOf(event),
+    activity: scopedActivityOf(event),
+  };
+  if (event.kind === "exit") {
+    base.exitCode = event.exitCode ?? null;
+    base.signal = event.signal ?? null;
+  }
+  if ("seq" in event && event.seq !== undefined) {
+    base.seq = event.seq;
+  }
+  return JSON.stringify(base);
+}
+
+function scopedEventLine(event: ClientEvent, isJson: boolean): Printable {
+  const name = eventNameOf(event);
+  if (isJson) {
+    return scopedEventJson(event, name);
+  }
+  const parts: string[] = [];
+  const group = scopedGroupOf(event);
+  if (group !== null) {
+    parts.push(`group=${group}`);
+  }
+  if ("io" in event && event.io !== undefined) {
+    parts.push(`io=${event.io}`);
+  }
+  if ("activity" in event && event.activity !== undefined) {
+    parts.push(`activity=${event.activity}`);
+  }
+  if (event.kind === "exit") {
+    if (event.exitCode !== undefined) {
+      parts.push(`exit=${event.exitCode}`);
+    }
+    if (event.signal !== undefined) {
+      parts.push(`signal=${event.signal}`);
+    }
+  }
+  let suffix = "";
+  if (parts.length > 0) {
+    suffix = ` ${parts.join(" ")}`;
+  }
+  const tone = EVENT_TONES[name];
+  if (tone === undefined) {
+    return [name, " ", event.seat, suffix];
+  }
+  return [toned(tone, name), " ", event.seat, suffix];
+}
+
 function printEventLine(output: Output, line: Printable): Promise<OutWrite> {
   if (typeof line !== "string" && output.writeOutLine !== undefined) {
     return output.writeOutLine(line);
@@ -54,27 +134,30 @@ function printEventLine(output: Output, line: Printable): Promise<OutWrite> {
   return output.writeOut(text);
 }
 
-/** Why the events stopped: what ended the connection, said so a reader knows the seat may well run on. */
-function streamEndFailure(seat: string, failure: ClientFailure | undefined): CliFailure {
+function streamEndFailure(label: string, failure: ClientFailure | undefined): CliFailure {
   if (failure === undefined) {
     return {
       exitCode: EXIT_CODE.refused,
       error: "UNREACHABLE",
-      reason: `the events of ${seat} stopped: the connection ended`,
+      reason: `the events of ${label} stopped: the connection ended`,
     };
   }
   const ended = failureOf(failure);
-  return { ...ended, reason: `the events of ${seat} stopped: ${ended.reason}` };
+  return { ...ended, reason: `the events of ${label} stopped: ${ended.reason}` };
 }
 
-/** How the printing of a seat's events ended: nobody reads them any more, or the connection ended. */
 type PrintingEnd = "readerGone" | "eventsStopped";
 
-/** Prints one line for each event as it comes, until nobody reads them or the connection ends. */
-async function printEvents(context: CommandContext): Promise<PrintingEnd> {
+async function printEvents(context: CommandContext, isScoped: boolean): Promise<PrintingEnd> {
   const { client, report } = context;
   for await (const event of client.events()) {
-    const written = await printEventLine(report.output, eventLine(event, report.isJson));
+    let line: Printable;
+    if (isScoped) {
+      line = scopedEventLine(event, report.isJson);
+    } else {
+      line = seatEventLine(event, report.isJson);
+    }
+    const written = await printEventLine(report.output, line);
     if (written === "closed") {
       return "readerGone";
     }
@@ -82,46 +165,61 @@ async function printEvents(context: CommandContext): Promise<PrintingEnd> {
   return "eventsStopped";
 }
 
-/**
- * How the command ends. With `--until-stdin-closes` it also ends once standard input has been read to its
- * end, whatever was written there. A caller hands the command a pipe and holds the other end: the pipe ends
- * when the caller closes it or dies, however it dies, and the command goes with it. Without the flag
- * standard input is never read, since a caller whose standard input is `/dev/null` would end at once.
- */
 function endingOf(
   command: CommandOf<"subscribe">,
   context: CommandContext,
+  isScoped: boolean,
 ): Promise<PrintingEnd | "callerGone"> {
-  const printing = printEvents(context);
+  const printing = printEvents(context, isScoped);
   if (!command.isUntilStdinCloses) {
     return printing;
   }
   return Promise.race([printing, context.environment.readStdin().then((): "callerGone" => "callerGone")]);
 }
 
-/**
- * `subscribe`: asks the daemon for the seat's events, prints the acknowledgement, then prints one line for
- * each event as it comes, for as long as the connection lasts. It is the one command that does not end by
- * itself: whoever started it stops it. It ends by itself in three cases. When nobody reads its output any
- * more it returns 0, which it learns from the write of the next event, since a closed pipe says nothing
- * until it is written to. When its caller asked for it with `--until-stdin-closes` and standard input
- * ends, it returns 0 at once, with no event needed. When the connection ends, as a daemon restart ends it,
- * it reports that as any command reports an unreachable daemon, and the caller subscribes again.
- */
+function scopedRequestOf(
+  target: Exclude<CommandOf<"subscribe">["target"], { readonly kind: "seat" }>,
+): SubscribeEventsArguments {
+  if (target.kind === "group") {
+    return { scope: "group", group: target.group };
+  }
+  return { scope: "all" };
+}
+
 export async function subscribeCommand(
   command: CommandOf<"subscribe">,
   context: CommandContext,
 ): Promise<number> {
   const { client, report } = context;
-  const accepted = await client.subscribe(command.seat);
+  if (command.target.kind === "seat") {
+    const accepted = await client.subscribe(command.target.seat);
+    if (!accepted.ok) {
+      return reportFailure(report, { failure: failureOf(accepted.error) });
+    }
+    const { seat } = accepted.value;
+    reportSuccess(report, viewOf({ wire: { seat, subscribed: true }, out: [`subscribed to ${seat}`] }));
+    const ending = await endingOf(command, context, false);
+    if (ending === "eventsStopped") {
+      return reportFailure(report, { failure: streamEndFailure(seat, client.failure) });
+    }
+    return EXIT_CODE.ok;
+  }
+
+  const accepted = await client.subscribeEvents(scopedRequestOf(command.target));
   if (!accepted.ok) {
     return reportFailure(report, { failure: failureOf(accepted.error) });
   }
-  const { seat } = accepted.value;
-  reportSuccess(report, viewOf({ wire: { seat, subscribed: true }, out: [`subscribed to ${seat}`] }));
-  const ending = await endingOf(command, context);
+  const ack = accepted.value;
+  let label = "all seats";
+  let wire: JsonObject = { subscribed: true, scope: "all" };
+  if (ack.scope === "group") {
+    label = `group ${ack.group}`;
+    wire = { subscribed: true, scope: "group", group: ack.group };
+  }
+  reportSuccess(report, viewOf({ wire, out: [`subscribed to ${label}`] }));
+  const ending = await endingOf(command, context, true);
   if (ending === "eventsStopped") {
-    return reportFailure(report, { failure: streamEndFailure(seat, client.failure) });
+    return reportFailure(report, { failure: streamEndFailure(label, client.failure) });
   }
   return EXIT_CODE.ok;
 }

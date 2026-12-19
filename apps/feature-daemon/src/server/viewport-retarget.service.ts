@@ -1,17 +1,17 @@
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ActiveStream, ConnectionContext } from "./connection-context.types.ts";
+import type { ConnectionContext, SeatStream } from "./connection-context.types.ts";
 import { applyPaint, computePaint, type PreparedPaint } from "./viewport-paint.service.ts";
 
 /** One stream's share of a retarget: its repaint at the new crop, computed ahead of the ack. */
 interface PreparedRetargetEntry {
-  readonly stream: ActiveStream;
+  readonly stream: SeatStream;
   readonly repaint: PreparedPaint | undefined;
 }
 
 function repaintOf(
   ctx: ConnectionContext,
-  stream: ActiveStream,
+  stream: SeatStream,
   retarget: { readonly seat: SeatName; readonly viewport: GridSize },
 ): PreparedPaint | undefined {
   if (ctx.isEnded || ctx.hasReleased || stream.isGone) {
@@ -44,7 +44,7 @@ export interface RetargetApplication {
 export function prepareViewportRetarget(ctx: ConnectionContext, request: RetargetRequest): PreparedRetarget {
   const prepared: PreparedRetargetEntry[] = [];
   for (const stream of ctx.streams) {
-    if (stream.seat === request.seat && stream.flavor.kind === "viewport") {
+    if (stream.streamKind === "seat" && stream.flavor.kind === "viewport" && stream.seat === request.seat) {
       prepared.push({ stream, repaint: repaintOf(ctx, stream, request) });
     }
   }

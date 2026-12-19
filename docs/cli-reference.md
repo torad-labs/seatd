@@ -770,9 +770,12 @@ final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on
 
 ```
 seatd subscribe SEAT [--until-stdin-closes]
+seatd subscribe --group GROUP [--until-stdin-closes]
+seatd subscribe --all [--until-stdin-closes]
 ```
 
-Follows a seat's events so a program need not poll. It prints an acknowledgement, then one line per event:
+Follows seat events so a program need not poll. Exactly one of `SEAT`, `--group GROUP` or `--all` is required;
+conflicting combinations exit 2. It prints an acknowledgement, then one line per event:
 
 ```
 $ seatd --json subscribe worker-1
@@ -782,13 +785,32 @@ $ seatd --json subscribe worker-1
 {"event":"exit","seat":"worker-1"}
 ```
 
-- The daemon sends `output`, `screen-hash-change` and `exit`; the CLI passes through any other event name it
-  receives. Lines carry no terminal content — read `readScreen`, `capture` or `status` when one arrives. Each line is
-  flushed immediately.
-- The daemon ends the seat's stream after `exit`, but the CLI does not exit on that event: stop the process, or close
-  its stdin pipe when using `--until-stdin-closes`. It exits **0** when its stdout reader goes away (detected only on
-  a write), and **4** when the connection ends (for example a daemon restart), possibly with a final JSON error
-  envelope — subscribe again. An unknown seat is exit 3.
+Group-scoped (`--group GROUP`) and daemon-wide (`--all`) subscriptions negotiate the `subscribe-events` capability
+(older daemons are refused with `BACKEND_DENIED`, exit 4) and stream newline-delimited JSON events carrying seat
+metadata across both PTY and pipe seats, including seats spawned after subscribing:
+
+```
+$ seatd --json subscribe --group workers --until-stdin-closes
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"group","group":"workers"}}
+{"event":"spawned","seat":"worker-1","group":"workers","pid":12345,"io":"pty","activity":"working","seq":1}
+{"event":"output","seat":"worker-1","group":"workers","pid":12345,"io":"pty","activity":"working","seq":2}
+{"event":"activity","seat":"worker-1","group":"workers","pid":12345,"io":"pty","activity":"idle","seq":3}
+{"event":"exit","seat":"worker-1","group":"workers","pid":12345,"io":"pty","activity":"dead","exitCode":0,"signal":null,"seq":4}
+```
+
+- Single-seat `subscribe SEAT` sends `output`, `screen-hash-change` and `exit`; the CLI passes through any other event
+  name it receives.
+- `--group GROUP` and `--all` send `spawned`, `activity`, `output`, `exit` and `diverged`, each with `seat`, `group`
+  (`string` or `null`), `pid` (`number` or `null`), `io` (`"pty"` or `"pipe"`), `activity` (`"working"`, `"idle"`,
+  `"waiting"` or `"dead"`), `exitCode`/`signal` on `exit`, and a monotonic daemon sequence number (`seq`).
+- Attach tokens remain scoped to their single seat and are refused `--group` and `--all` with `PRINCIPAL_DENIED`.
+- Lines carry no terminal or PTY content — read `readScreen`, `capture` or `status` when one arrives. Each line is
+  flushed immediately. When a slow consumer overflows its outbound queue, queued notifications are dropped and a
+  `diverged` event is emitted until the socket drains.
+- Single-seat streams end after `exit`, while `--group` and `--all` streams remain open across seat exits and new
+  spawns. In all modes, the CLI stays open until stopped, stdout closes (exit **0**), stdin reaches EOF under
+  `--until-stdin-closes` (exit **0**), or the connection ends (exit **4**, e.g. daemon restart — subscribe again). An
+  unknown seat is exit 3.
 - `--until-stdin-closes` also exits 0 as soon as standard input reaches EOF. Hand it a pipe from the parent process so
   the subscription dies with it. (Not the default: an already-closed stdin, as under `nohup` or a service, would end it
   immediately.)

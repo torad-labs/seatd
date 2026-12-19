@@ -1,5 +1,11 @@
 import { buildHelloResult, type HelloResult } from "./capabilities.ts";
-import { EVENT_FRAME_TYPE, type SeatEventKind } from "./event-kinds.ts";
+import {
+  EVENT_FRAME_TYPE,
+  type ScopedEventActivity,
+  type ScopedEventIo,
+  type ScopedEventKind,
+  type SeatEventKind,
+} from "./event-kinds.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { MAX_FRAME_BYTES } from "./limits.ts";
 import type { WireFailure } from "./protocol-result.ts";
@@ -178,4 +184,40 @@ export function buildAttachExitFrame(exit: AttachExitFrameInput): JsonObject {
  */
 export function buildDivergedFrame(seat: string): JsonObject {
   return { type: EVENT_FRAME_TYPE, event: "diverged", seat };
+}
+
+export interface ScopedEventFrameInput {
+  readonly kind: ScopedEventKind;
+  readonly seat: string;
+  readonly group: string | null;
+  readonly pid: number | null;
+  readonly io: ScopedEventIo;
+  readonly activity: ScopedEventActivity;
+  readonly exitCode?: number | null;
+  readonly signal?: number | null;
+  readonly seq?: number;
+}
+
+/**
+ * A group-scoped or daemon-wide push event (`subscribe-events`): starts with the protocol-1 event
+ * header (`type`, `event`, `seat`) and appends scoped metadata at the end.
+ */
+export function buildScopedEventFrame(input: ScopedEventFrameInput): JsonObject {
+  const frame: Record<string, JsonValue> = {
+    type: EVENT_FRAME_TYPE,
+    event: input.kind,
+    seat: input.seat,
+    group: input.group,
+    pid: input.pid,
+    io: input.io,
+    activity: input.activity,
+  };
+  if (input.kind === "exit") {
+    frame.exitCode = input.exitCode ?? null;
+    frame.signal = input.signal ?? null;
+  }
+  if (input.seq !== undefined) {
+    frame.seq = input.seq;
+  }
+  return frame;
 }

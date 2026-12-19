@@ -3,12 +3,24 @@ import {
   buildDetailedExitFrame,
   buildDivergedFrame,
   buildEventFrame,
+  buildScopedEventFrame,
 } from "@seatd/protocol/frame-builders";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import type { DeliveryOutcome, SeatEvent, SeatExitNotice } from "#features/events/event.types.ts";
+import type {
+  DeliveryOutcome,
+  ScopedSeatEvent,
+  SeatEvent,
+  SeatExitNotice,
+} from "#features/events/event.types.ts";
 import { signalNumberOf } from "#features/seats/seat-signal.policy.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ActiveStream, ConnectionContext, StreamFlavor } from "./connection-context.types.ts";
+import type {
+  ActiveStream,
+  ConnectionContext,
+  ScopedStream,
+  SeatStream,
+  SeatStreamFlavor,
+} from "./connection-context.types.ts";
 import { destroyForLimit } from "./connection-limit.service.ts";
 import { enqueueCounted, enqueueCountedBytes, enqueueUncounted } from "./outbound-queue.service.ts";
 import { encodeOutputFrames } from "./output-frames.policy.ts";
@@ -22,7 +34,7 @@ import { paintViewport } from "./viewport-paint.service.ts";
  * number to report, ends with the payload-free frame too, which every client reads as a stream that
  * ended with no exit to claim; a 0 there would say the process exited clean.
  */
-function exitFrameFor(flavor: StreamFlavor, seat: SeatName, exit: SeatExitNotice): JsonObject {
+function exitFrameFor(flavor: SeatStreamFlavor, seat: SeatName, exit: SeatExitNotice): JsonObject {
   if (flavor.kind !== "subscriber") {
     const signal = signalNumberOf(exit.signal);
     if (exit.code === undefined && signal === 0) {
@@ -47,7 +59,7 @@ function exitFrameFor(flavor: StreamFlavor, seat: SeatName, exit: SeatExitNotice
  * that destroys it with every stream it carries. The legacy pauses a backed-up subscriber the same
  * way and keeps the connection (`server/SocketServer.kt:1234-1244`).
  */
-function deliverOutput(ctx: ConnectionContext, stream: ActiveStream, bytes: Uint8Array): DeliveryOutcome {
+function deliverOutput(ctx: ConnectionContext, stream: SeatStream, bytes: Uint8Array): DeliveryOutcome {
   if (stream.flavor.kind === "viewport" || stream.isDroppingOutput) {
     return "queued";
   }
@@ -67,7 +79,7 @@ function deliverOutput(ctx: ConnectionContext, stream: ActiveStream, bytes: Uint
   return "queued";
 }
 
-function deliverHashChange(ctx: ConnectionContext, stream: ActiveStream, seat: SeatName): DeliveryOutcome {
+function deliverHashChange(ctx: ConnectionContext, stream: SeatStream, seat: SeatName): DeliveryOutcome {
   if (stream.flavor.kind === "subscriber") {
     if (stream.isDroppingOutput) {
       return "queued";
@@ -80,13 +92,13 @@ function deliverHashChange(ctx: ConnectionContext, stream: ActiveStream, seat: S
   return paintViewport(ctx, { stream, seat, isForced: false });
 }
 
-function deliverExit(ctx: ConnectionContext, stream: ActiveStream, exit: SeatExitNotice): "queued" {
+function deliverExit(ctx: ConnectionContext, stream: SeatStream, exit: SeatExitNotice): "queued" {
   enqueueUncounted(ctx, { stream, payload: exitFrameFor(stream.flavor, stream.label, exit) });
   teardownStream(ctx, stream);
   return "queued";
 }
 
-function deliverDiverged(ctx: ConnectionContext, stream: ActiveStream, seat: SeatName): "queued" {
+function deliverDiverged(ctx: ConnectionContext, stream: SeatStream, seat: SeatName): "queued" {
   if (stream.flavor.kind === "subscriber") {
     return "queued";
   }
@@ -113,7 +125,7 @@ function isDrainDue(stream: ActiveStream): boolean {
 }
 
 /** The exit-edge resync: one forced repaint, then the drain report unless the repaint is itself still queued. */
-function resyncThenReport(ctx: ConnectionContext, stream: ActiveStream): void {
+function resyncThenReport(ctx: ConnectionContext, stream: SeatStream): void {
   stream.shouldResyncPaint = false;
   stream.shouldReportDrain = false;
   paintViewport(ctx, { stream, seat: stream.seat, isForced: true });
@@ -132,6 +144,12 @@ function drainStream(ctx: ConnectionContext, stream: ActiveStream): void {
   if (!isDrainDue(stream)) {
     return;
   }
+  if (stream.streamKind === "scoped") {
+    stream.shouldReportDrain = false;
+    stream.isDroppingOutput = false;
+    ctx.features.events.scopedObserverDrained(stream);
+    return;
+  }
   if (stream.flavor.kind === "viewport" && stream.shouldResyncPaint) {
     resyncThenReport(ctx, stream);
     return;
@@ -141,10 +159,104 @@ function drainStream(ctx: ConnectionContext, stream: ActiveStream): void {
   ctx.features.events.observerDrained(stream.seat, stream);
 }
 
+function scopedMetaOf(
+  ctx: ConnectionContext,
+  event: ScopedSeatEvent,
+): {
+  readonly seat: string;
+  readonly group: string | null;
+  readonly pid: number | null;
+  readonly io: "pty" | "pipe";
+} {
+  const displaySeat = ctx.features.seats.nameOf(event.seat);
+  const summary = ctx.features.seats.list().find((row) => row.seat === event.seat);
+  let eventGroup: string | undefined;
+  let eventPid: number | undefined;
+  let eventIsPipe: boolean | undefined;
+  if (event.kind === "spawned") {
+    eventGroup = event.group;
+    eventPid = event.pid;
+    eventIsPipe = event.isPipe;
+  } else if (event.kind === "exit") {
+    eventGroup = event.exit.group;
+    eventPid = event.exit.pid;
+    eventIsPipe = event.exit.isPipe;
+  }
+  const group = eventGroup ?? summary?.group ?? null;
+  const pid = eventPid ?? summary?.pid ?? null;
+  const isPipe = eventIsPipe ?? summary?.isPipe ?? ctx.features.seats.isPipeSeat(event.seat);
+  let io: "pty" | "pipe" = "pty";
+  if (isPipe) {
+    io = "pipe";
+  }
+  return { seat: displaySeat, group, pid, io };
+}
+
 /** An event for one stream, as the events service or the stream's own held replay hands it over. */
 export interface StreamDelivery {
-  readonly stream: ActiveStream;
+  readonly stream: SeatStream;
   readonly event: SeatEvent;
+}
+
+export interface ScopedStreamDelivery {
+  readonly stream: ScopedStream;
+  readonly event: ScopedSeatEvent;
+}
+
+export function deliverScopedToStream(
+  ctx: ConnectionContext,
+  delivery: ScopedStreamDelivery,
+): DeliveryOutcome {
+  const { stream, event } = delivery;
+  if (ctx.isEnded || ctx.hasReleased || stream.isGone) {
+    return "queued";
+  }
+  const meta = scopedMetaOf(ctx, event);
+  if (stream.flavor.scope === "group" && meta.group !== stream.flavor.group) {
+    return "queued";
+  }
+  if (event.kind === "diverged") {
+    enqueueUncounted(ctx, {
+      stream,
+      payload: buildScopedEventFrame({
+        kind: "diverged",
+        ...meta,
+        activity: event.activity,
+        seq: event.seq,
+      }),
+    });
+    return "queued";
+  }
+  if (event.kind === "exit") {
+    let signal: number | null = null;
+    if (event.exit.signal !== undefined) {
+      signal = signalNumberOf(event.exit.signal);
+    }
+    enqueueUncounted(ctx, {
+      stream,
+      payload: buildScopedEventFrame({
+        kind: "exit",
+        ...meta,
+        activity: "dead",
+        exitCode: event.exit.code ?? null,
+        signal,
+        seq: event.seq,
+      }),
+    });
+    return "queued";
+  }
+  if ((event.kind === "output" || event.kind === "activity") && stream.isDroppingOutput) {
+    return "queued";
+  }
+  return enqueueCounted(ctx, {
+    stream,
+    payload: buildScopedEventFrame({
+      kind: event.kind,
+      ...meta,
+      activity: event.activity,
+      seq: event.seq,
+    }),
+  });
 }
 
 export function deliverToStream(ctx: ConnectionContext, delivery: StreamDelivery): DeliveryOutcome {

@@ -12,7 +12,7 @@ export interface ConnectionLimits {
 }
 
 /** The verbs that turn a connection into a stream (`SocketServer.kt:1111-1120`). */
-export type StreamingVerb = "attach" | "subscribe" | "watch";
+export type StreamingVerb = "attach" | "subscribe" | "watch" | "subscribeEvents";
 
 /** Why a token frame was refused (`SocketServer.kt:1517-1531`). */
 export type TokenRefusal = "invalidToken" | "alreadyConnected";

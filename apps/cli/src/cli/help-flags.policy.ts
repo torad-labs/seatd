@@ -62,6 +62,7 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--since": "only answer in full when the screen has changed since this hash",
   "--lines": "rows of scrollback and screen to print (default 1000)",
   "--until-stdin-closes": "also end when standard input ends, so the caller takes it along when it dies",
+  "--all": "subscribe to events across all seats in the daemon",
   "--until": "states to wait for, comma-separated: idle, waiting, working, dead",
   "--paste": "wrap the text in a bracketed paste",
   "--enter": "press Enter after the text",

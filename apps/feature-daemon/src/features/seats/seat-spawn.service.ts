@@ -124,6 +124,11 @@ function finishLaunch(
     return err({ kind: "launchFailed", reason });
   }
   // Once the screen is open, as for an adopted seat: the launcher keeps what the process printed before this.
+  core.deps.notices.spawned?.(seat, {
+    pid: seatProcess.pid,
+    group: runtime.request?.group,
+    isPipe: runtime.external !== undefined,
+  });
   listen(generation, seatProcess);
   // A drain that began while the launcher was answering found this seat still spawning, so it neither stamped nor
   // stopped it. It ends now as the others did. A handover waits for spawns in flight, and hands this seat over too.

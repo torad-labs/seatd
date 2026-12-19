@@ -202,7 +202,7 @@ export function createSeatChangeFeed(logger: Logger): SeatChangeFeed {
 
 /** The seat service's notices of a seat starting and exiting, which events hands to the seat's observers. */
 export function seatNoticesOf(events: EventService): SeatNotices {
-  return { started: events.started, exited: events.exited };
+  return { started: events.started, spawned: events.spawned, exited: events.exited };
 }
 
 /** What submit is built from: the seats it types into, the screens it watches, and its turn and limits. */
