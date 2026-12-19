@@ -5,22 +5,30 @@ import type { DeliveryOutcome, SeatEvent } from "#features/events/event.types.ts
 import type { EventReplay } from "#features/events/events.service.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ActiveStream, ConnectionContext, StreamFlavor } from "./connection-context.types.ts";
+import type {
+  ActiveStream,
+  ConnectionContext,
+  SeatStream,
+  SeatStreamFlavor,
+} from "./connection-context.types.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import { enqueueFrame } from "./outbound-queue.service.ts";
 import { rawInitialPaint, sendRawPaint } from "./raw-initial-paint.service.ts";
+import { startScopedStreamFlow } from "./scoped-stream-start.service.ts";
 import { deliverToStream } from "./stream-delivery.service.ts";
 import { removeStream } from "./stream-registry.service.ts";
 import { applyPaint, computePaint, type PreparedPaint, paintViewport } from "./viewport-paint.service.ts";
 import { observerCapFailure } from "./wire-errors.policy.ts";
 
 interface StreamSetup {
-  readonly flavor: StreamFlavor;
+  readonly flavor: SeatStreamFlavor;
   readonly canonical: GridSize | undefined;
 }
 
+type SeatStreamOutcome = Extract<DispatchOutcome, { readonly kind: "attachStream" | "subscribeStream" }>;
+
 /** The stream a streaming verb's outcome opens: a subscriber, a raw attach or a viewport. */
-function setupOf(outcome: StreamOutcome): StreamSetup {
+function setupOf(outcome: SeatStreamOutcome): StreamSetup {
   if (outcome.kind === "subscribeStream") {
     return { flavor: { kind: "subscriber", isExitDetailed: outcome.isExitDetailed }, canonical: undefined };
   }
@@ -47,7 +55,7 @@ function setupOf(outcome: StreamOutcome): StreamSetup {
  * current snapshot instead of severable ring bytes. A detailed subscriber is the one exception:
  * it gets the seat's retained exit, and no output (17-evaluation-layer.md section 4).
  */
-function replayOf(flavor: StreamFlavor): EventReplay {
+function replayOf(flavor: SeatStreamFlavor): EventReplay {
   if (flavor.kind === "raw") {
     return "history";
   }
@@ -87,10 +95,11 @@ function streamAck(seat: SeatName, setup: StreamSetup): JsonObject {
 function newStream(
   ctx: ConnectionContext,
   named: { readonly seat: SeatName; readonly label: SeatName },
-  flavor: StreamFlavor,
-): ActiveStream {
+  flavor: SeatStreamFlavor,
+): SeatStream {
   const { seat, label } = named;
-  const stream: ActiveStream = {
+  const stream: SeatStream = {
+    streamKind: "seat",
     shouldReceiveOutput: flavor.kind !== "subscriber",
     deliver(event: SeatEvent): DeliveryOutcome {
       // Ack-before-replay (09-wire-protocol.md:143-144, SocketServer.kt:1424-1429,1495-1500):
@@ -121,7 +130,7 @@ function newStream(
 }
 
 /** Subscribes the stream to its seat's events, and answers whether it is registered to go on. */
-function subscribeStream(ctx: ConnectionContext, stream: ActiveStream): boolean {
+function subscribeStream(ctx: ConnectionContext, stream: SeatStream): boolean {
   const { seat, flavor } = stream;
   const subscribed = ctx.features.events.subscribe(seat, { observer: stream, replay: replayOf(flavor) });
   if (!subscribed.ok) {
@@ -146,7 +155,7 @@ function subscribeStream(ctx: ConnectionContext, stream: ActiveStream): boolean 
  * in the verb pump unwatches and unsubscribes what was set up. Nothing can fire the watch in
  * between; this stretch runs to completion. Raw and subscriber streams never watch.
  */
-function watchViewport(ctx: ConnectionContext, stream: ActiveStream): PreparedPaint | undefined {
+function watchViewport(ctx: ConnectionContext, stream: SeatStream): PreparedPaint | undefined {
   const { seat, flavor } = stream;
   if (flavor.kind !== "viewport") {
     return undefined;
@@ -176,7 +185,7 @@ function announceStream(ctx: ConnectionContext, stream: ActiveStream, ack: JsonO
  * program's mouse tracking, encoding and alternate scroll as it asked for them, so the person's terminal
  * reports the mouse to it exactly as it would with the program running there directly.
  */
-function prepareInputModes(ctx: ConnectionContext, stream: ActiveStream): string | undefined {
+function prepareInputModes(ctx: ConnectionContext, stream: SeatStream): string | undefined {
   if (stream.flavor.kind !== "raw" || stream.flavor.shouldRestoreInputModes !== true) {
     return undefined;
   }
@@ -184,14 +193,14 @@ function prepareInputModes(ctx: ConnectionContext, stream: ActiveStream): string
 }
 
 /** Bounded state bypasses observer dropping, so an overflowing replay cannot discard it. */
-function sendInputModes(ctx: ConnectionContext, stream: ActiveStream, modes: string): void {
+function sendInputModes(ctx: ConnectionContext, stream: SeatStream, modes: string): void {
   if (!(ctx.isEnded || ctx.hasReleased || stream.isGone)) {
     enqueueFrame(ctx, buildAttachOutputFrame(stream.label, modes));
   }
 }
 
 /** Releases what the stream held behind its ack, in order, and stops when the connection ends under it. */
-function releaseHeld(ctx: ConnectionContext, stream: ActiveStream): void {
+function releaseHeld(ctx: ConnectionContext, stream: SeatStream): void {
   stream.isHolding = false;
   for (const event of stream.held) {
     if (ctx.isEnded || ctx.hasReleased || stream.isGone) {
@@ -206,8 +215,11 @@ function releaseHeld(ctx: ConnectionContext, stream: ActiveStream): void {
   }
 }
 
-/** The outcome of a verb that opens a stream: an attach or a subscribe. */
-export type StreamOutcome = Extract<DispatchOutcome, { readonly kind: "attachStream" | "subscribeStream" }>;
+/** The outcome of a verb that opens a stream: an attach, a subscribe, or a scoped subscribe. */
+export type StreamOutcome = Extract<
+  DispatchOutcome,
+  { readonly kind: "attachStream" | "subscribeStream" | "subscribeEventsStream" }
+>;
 
 /**
  * Opens the stream a streaming verb asked for and feeds the machine exactly one of
@@ -218,6 +230,10 @@ export type StreamOutcome = Extract<DispatchOutcome, { readonly kind: "attachStr
 export function startStreamFlow(ctx: ConnectionContext, outcome: StreamOutcome): void {
   if (ctx.principal === undefined) {
     ctx.steer.feed({ kind: "observerRegistrationFailed" });
+    return;
+  }
+  if (outcome.kind === "subscribeEventsStream") {
+    startScopedStreamFlow(ctx, outcome);
     return;
   }
   const setup = setupOf(outcome);

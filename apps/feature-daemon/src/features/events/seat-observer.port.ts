@@ -1,4 +1,4 @@
-import type { DeliveryOutcome, SeatEvent } from "./event.types.ts";
+import type { DeliveryOutcome, ScopedSeatEvent, SeatEvent } from "./event.types.ts";
 
 /**
  * One consumer of a seat's events. A connection in `server/` implements it, and owns the queue and
@@ -18,4 +18,9 @@ import type { DeliveryOutcome, SeatEvent } from "./event.types.ts";
 export interface SeatObserver {
   readonly shouldReceiveOutput: boolean;
   deliver(event: SeatEvent): DeliveryOutcome;
+}
+
+/** One consumer of group-scoped or daemon-wide push events (`subscribe-events`). */
+export interface ScopedSeatObserver {
+  deliver(event: ScopedSeatEvent): DeliveryOutcome;
 }

@@ -201,13 +201,32 @@ describe("operands", () => {
     });
   });
 
-  test("subscribe ends with its standard input only when the caller asks for it", () => {
-    expect(commandOf("subscribe", "b")).toEqual({ name: "subscribe", seat: "b", isUntilStdinCloses: false });
+  test("subscribe supports single seat, --group, and --all and rejects conflicting targets", () => {
+    expect(commandOf("subscribe", "b")).toEqual({
+      name: "subscribe",
+      target: { kind: "seat", seat: "b" },
+      isUntilStdinCloses: false,
+    });
     expect(commandOf("subscribe", "b", "--until-stdin-closes")).toEqual({
       name: "subscribe",
-      seat: "b",
+      target: { kind: "seat", seat: "b" },
       isUntilStdinCloses: true,
     });
+    expect(commandOf("subscribe", "--group", "workers")).toEqual({
+      name: "subscribe",
+      target: { kind: "group", group: "workers" },
+      isUntilStdinCloses: false,
+    });
+    expect(commandOf("subscribe", "--all", "--until-stdin-closes")).toEqual({
+      name: "subscribe",
+      target: { kind: "all" },
+      isUntilStdinCloses: true,
+    });
+    expect(parse("subscribe")).toMatchObject({ kind: "usage" });
+    expect(parse("subscribe", "a", "b")).toMatchObject({ kind: "usage" });
+    expect(parse("subscribe", "a", "--group", "workers")).toMatchObject({ kind: "usage" });
+    expect(parse("subscribe", "a", "--all")).toMatchObject({ kind: "usage" });
+    expect(parse("subscribe", "--group", "workers", "--all")).toMatchObject({ kind: "usage" });
   });
 });
 

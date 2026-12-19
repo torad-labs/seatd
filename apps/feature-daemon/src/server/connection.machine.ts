@@ -229,7 +229,7 @@ function closed(
 
 /** A streaming verb runs its handler to try to register an observer. Every other verb is dispatched. */
 function handlerOf(verb: string): ConnectionEffect {
-  if (verb === "attach" || verb === "subscribe" || verb === "watch") {
+  if (verb === "attach" || verb === "subscribe" || verb === "watch" || verb === "subscribeEvents") {
     return { kind: "startStream", verb };
   }
   return { kind: "dispatch", verb };

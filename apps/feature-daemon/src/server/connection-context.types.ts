@@ -1,9 +1,9 @@
 import type { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
-import type { SeatEvent } from "#features/events/event.types.ts";
+import type { ScopedSeatEvent, SeatEvent } from "#features/events/event.types.ts";
 import type { EventSubscription } from "#features/events/events.service.ts";
-import type { SeatObserver } from "#features/events/seat-observer.port.ts";
+import type { ScopedSeatObserver, SeatObserver } from "#features/events/seat-observer.port.ts";
 import type { Clock, TimerId } from "#kernel/clock.port.ts";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Logger } from "#kernel/logger.port.ts";
@@ -14,6 +14,29 @@ import type { ConnectionInput, ConnectionState } from "./connection.types.ts";
 import type { Dispatcher } from "./dispatch.service.ts";
 import type { FeaturePorts } from "./feature-ports.port.ts";
 import type { Transport } from "./socket-listener.port.ts";
+
+interface StreamCounters {
+  subscription: EventSubscription | undefined;
+  /** Releases the viewport watch or raw terminal delegation when this observer goes away. */
+  disposeObserver: (() => void) | undefined;
+  queuedBytes: number;
+  queuedFrames: number;
+  shouldReportDrain: boolean;
+  shouldResyncPaint: boolean;
+  /**
+   * The stream overflowed its caps, so it takes no output until its queue drains, the rule the
+   * events service keeps for the live path. The stream keeps it too, because a replay it held
+   * overflows where the events service cannot see it. A subscriber also drops its hash-change
+   * notifications meanwhile, as the legacy's paused subscriber sends nothing at all.
+   */
+  isDroppingOutput: boolean;
+  isGone: boolean;
+  /**
+   * The events service delivers retained history synchronously inside `subscribe`, so until the
+   * ack has entered the outbound FIFO the stream holds what it is given in `held`.
+   */
+  isHolding: boolean;
+}
 
 /**
  * What the daemon server holds across connections: the unauthenticated slots, the live
@@ -56,7 +79,7 @@ export interface ServerConnectionDeps {
   readonly logger: Logger;
 }
 
-export type StreamFlavor =
+export type SeatStreamFlavor =
   | { readonly kind: "raw"; readonly shouldRestoreInputModes?: boolean }
   /** A detailed subscriber hears the exit's end, pid and labels, and a retained exit after its ack. */
   | { readonly kind: "subscriber"; readonly isExitDetailed: boolean }
@@ -71,36 +94,33 @@ export type StreamFlavor =
       isFocusReporting?: boolean;
     };
 
-/** A stream is its own `SeatObserver`: the events service delivers to it and reports its drain through it. */
-export interface ActiveStream extends SeatObserver {
+/** Group-scoped or daemon-wide push subscriber (`subscribe-events`). */
+export interface ScopedStreamFlavor {
+  readonly kind: "scopedSubscriber";
+  readonly scope: "all" | "group";
+  readonly group: string | undefined;
+}
+
+/** A per-seat stream is its own `SeatObserver`: the events service delivers to it and reports its drain through it. */
+export interface SeatStream extends StreamCounters, SeatObserver {
+  readonly streamKind: "seat";
   /** The seat the stream reads, by the name its process was launched under. */
   readonly seat: SeatName;
   /** The name its frames carry: the one the caller opened it by (33-session-names.md section 5). */
   readonly label: SeatName;
-  readonly flavor: StreamFlavor;
+  readonly flavor: SeatStreamFlavor;
   readonly decoder: TextDecoder;
-  subscription: EventSubscription | undefined;
-  /** Releases the viewport watch or raw terminal delegation when this observer goes away. */
-  disposeObserver: (() => void) | undefined;
-  queuedBytes: number;
-  queuedFrames: number;
-  shouldReportDrain: boolean;
-  shouldResyncPaint: boolean;
-  /**
-   * The stream overflowed its caps, so it takes no output until its queue drains, the rule the
-   * events service keeps for the live path. The stream keeps it too, because a replay it held
-   * overflows where the events service cannot see it. A subscriber also drops its hash-change
-   * notifications meanwhile, as the legacy's paused subscriber sends nothing at all.
-   */
-  isDroppingOutput: boolean;
-  isGone: boolean;
-  /**
-   * The events service delivers retained history synchronously inside `subscribe`, so until the
-   * ack has entered the outbound FIFO the stream holds what it is given in `held`.
-   */
-  isHolding: boolean;
   readonly held: SeatEvent[];
 }
+
+/** A group-scoped or daemon-wide push stream is its own `ScopedSeatObserver`. */
+export interface ScopedStream extends StreamCounters, ScopedSeatObserver {
+  readonly streamKind: "scoped";
+  readonly flavor: ScopedStreamFlavor;
+  readonly held: ScopedSeatEvent[];
+}
+
+export type ActiveStream = SeatStream | ScopedStream;
 
 export interface OutboundEntry {
   readonly bytes: Uint8Array;
@@ -111,6 +131,12 @@ export interface OutboundEntry {
    * written whole, returned when the connection is released with the frame still queued. Taken when settled.
    */
   handover?: ReplyHandover | undefined;
+  /**
+   * Set on the scoped exit and diverged notices a stream receives past its caps. They still count toward the
+   * connection's outbound total, but a stalled stream never drops them wholly unsent when later overflow drops
+   * its own output: the subscriber keeps hearing that the seat ended or that its view diverged.
+   */
+  readonly uncounted?: true | undefined;
 }
 
 export type PendingEntry =

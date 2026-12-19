@@ -10,6 +10,14 @@ export const SEAT_EVENT_KIND = {
   exit: "exit",
   screenHashChange: "screen-hash-change",
   diverged: "diverged",
+  spawned: "spawned",
+  activity: "activity",
 } as const;
 
 export type SeatEventKind = (typeof SEAT_EVENT_KIND)[keyof typeof SEAT_EVENT_KIND];
+
+export type ScopedEventKind = "spawned" | "activity" | "output" | "exit" | "diverged";
+
+export type ScopedEventIo = "pty" | "pipe";
+
+export type ScopedEventActivity = "working" | "idle" | "waiting" | "dead";

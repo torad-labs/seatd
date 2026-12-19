@@ -128,8 +128,8 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "plain text from scrollback and screen; latest 1000 rows by default, bounded to 128 KiB",
   ],
   subscribe: [
-    "subscribe <seat> [--until-stdin-closes]",
-    "print one line when the daemon accepts, then one line for each event of the seat as it comes (output, screen-hash-change, exit, diverged), until stopped; the lines name what happened and carry none of the seat's text; ends when its output is closed, and exits 4 when the connection ends; with --until-stdin-closes it also ends when its standard input ends, so a caller that hands it a pipe takes it along when the caller dies",
+    "subscribe (<seat> | --group <group> | --all) [--until-stdin-closes]",
+    "print one line when the daemon accepts, then one line for each event as it comes (output, screen-hash-change, exit, diverged for a seat; spawned, activity, output, exit, diverged with seat, group, pid, io, activity and seq for --group or --all), until stopped; the lines name what happened and carry none of the seat's text; ends when its output is closed, and exits 4 when the connection ends; with --until-stdin-closes it also ends when its standard input ends, so a caller that hands it a pipe takes it along when the caller dies",
   ],
   ...WAIT_USAGE,
   sendKey: ["send-key <seat> <key>", "type one named key, then Enter (Enter, Escape, Up, C-c, y, ...)"],

@@ -1,8 +1,8 @@
 import type { Logger } from "#kernel/logger.port.ts";
-import type { ReplayRing, SeatEvent } from "./event.types.ts";
-import type { SeatObserver } from "./seat-observer.port.ts";
+import type { ReplayRing, ScopedSeatEvent, SeatEvent } from "./event.types.ts";
+import type { ScopedSeatObserver, SeatObserver } from "./seat-observer.port.ts";
 
-export interface EventRegistration {
+interface EventRegistration {
   /**
    * This observer's queued output was dropped and it has been told once. It receives no output
    * until `observerDrained` reports its queue drained; every other event still reaches it.
@@ -10,10 +10,70 @@ export interface EventRegistration {
   isDiverged: boolean;
 }
 
-export interface EventChannel extends ReplayRing {
+interface EventChannel extends ReplayRing {
   /** Insertion-ordered, so every observer sees events in the order the legacy delivers them. */
   readonly registrations: Map<SeatObserver, EventRegistration>;
   hasExited: boolean;
+}
+
+interface PendingDiverged {
+  readonly observer: ScopedSeatObserver;
+  readonly event: ScopedSeatEvent;
+}
+
+function deliverToScopedObserver(
+  observer: ScopedSeatObserver,
+  target: EventRegistration,
+  options: {
+    readonly event: ScopedSeatEvent;
+    readonly logger: Logger | undefined;
+  },
+  pending: PendingDiverged[],
+): void {
+  const { event, logger } = options;
+  if ((event.kind === "output" || event.kind === "activity") && target.isDiverged) {
+    return;
+  }
+  let outcome: ReturnType<ScopedSeatObserver["deliver"]>;
+  try {
+    outcome = observer.deliver(event);
+  } catch (error) {
+    logger?.error("a scoped event observer threw during delivery", {
+      seat: event.seat,
+      eventKind: event.kind,
+      error,
+    });
+    return;
+  }
+  if (outcome === "overflow" && !target.isDiverged) {
+    target.isDiverged = true;
+    pending.push({ observer, event });
+  }
+}
+
+/** The diverged notices of one fan-out, once the original event has been offered to every observer. */
+function deliverDivergedNotices(
+  pending: readonly PendingDiverged[],
+  options: { nextSeq(): number; readonly logger: Logger | undefined },
+): void {
+  for (const { observer, event } of pending) {
+    try {
+      observer.deliver({
+        kind: "diverged",
+        seat: event.seat,
+        seq: options.nextSeq(),
+        activity: event.activity,
+        group: event.group,
+        pid: event.pid,
+        isPipe: event.isPipe,
+      });
+    } catch (error) {
+      options.logger?.error("a scoped event observer threw on diverged notice", {
+        seat: event.seat,
+        error,
+      });
+    }
+  }
 }
 
 /** Delivers one event to one observer, isolating any throw so healthy observers keep receiving events. */
@@ -61,4 +121,20 @@ export function fanOutEvent(
   for (const [observer, target] of [...channel.registrations]) {
     deliverToObserver(observer, target, { event, logger: options.logger });
   }
+}
+
+export type { EventChannel, EventRegistration };
+export function fanOutScopedEvent(
+  registrations: ReadonlyMap<ScopedSeatObserver, EventRegistration>,
+  event: ScopedSeatEvent,
+  options: { nextSeq(): number; readonly logger: Logger | undefined },
+): void {
+  // The original event is offered to every observer first; a new divergence notice is allocated and
+  // sent only after that, so the shared connection never carries a diverged frame ahead of the
+  // event that caused it.
+  const pending: PendingDiverged[] = [];
+  for (const [observer, target] of [...registrations]) {
+    deliverToScopedObserver(observer, target, { event, logger: options.logger }, pending);
+  }
+  deliverDivergedNotices(pending, options);
 }

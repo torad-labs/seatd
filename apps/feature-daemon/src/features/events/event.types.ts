@@ -24,6 +24,72 @@ export interface SeatExitNotice {
   readonly labels: LabelMap;
 }
 
+/** What a scoped subscriber learns when a seat launches its process. */
+export interface SeatSpawnedNotice {
+  readonly pid: number | undefined;
+  readonly group: string | undefined;
+  readonly isPipe: boolean;
+}
+
+export type ScopedEventActivity = "working" | "idle" | "waiting" | "dead";
+
+/** What a pipe seat's child is replaced with, under the same generation: the new leader's pid. */
+export interface SeatReplacedNotice {
+  readonly pid: number;
+}
+
+/**
+ * What a group-scoped or daemon-wide subscriber receives (`subscribe-events`).
+ * Carries no PTY output bytes so secrets cannot leak over the push stream.
+ */
+export type ScopedSeatEvent =
+  | {
+      readonly kind: "spawned";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly pid: number | undefined;
+      readonly group: string | undefined;
+      readonly isPipe: boolean;
+      readonly activity: ScopedEventActivity;
+    }
+  | {
+      readonly kind: "activity";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly activity: ScopedEventActivity;
+      readonly group: string | undefined;
+      readonly pid: number | undefined;
+      readonly isPipe: boolean | undefined;
+    }
+  | {
+      readonly kind: "output";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly activity: ScopedEventActivity;
+      readonly group: string | undefined;
+      readonly pid: number | undefined;
+      readonly isPipe: boolean | undefined;
+    }
+  | {
+      readonly kind: "exit";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly exit: SeatExitNotice;
+      readonly group: string | undefined;
+      readonly pid: number | undefined;
+      readonly isPipe: boolean | undefined;
+      readonly activity: "dead";
+    }
+  | {
+      readonly kind: "diverged";
+      readonly seat: SeatName;
+      readonly seq: number;
+      readonly activity: ScopedEventActivity;
+      readonly group: string | undefined;
+      readonly pid: number | undefined;
+      readonly isPipe: boolean | undefined;
+    };
+
 /**
  * What an observer receives. These are the daemon's own shapes, not wire frames: the server layer
  * encodes them, and only there does a hash become hex or an exit become `exitCode` and `signal`
@@ -86,6 +152,12 @@ export interface ObserverCapReached {
   readonly limit: number;
 }
 
+/** The daemon already has as many scoped event subscribers as it may have. */
+export interface ScopedObserverCapReached {
+  readonly kind: "scopedObserverCapReached";
+  readonly limit: number;
+}
+
 export interface RingEntry {
   readonly event: SeatEvent;
   readonly bytes: number;
@@ -95,4 +167,8 @@ export interface RingEntry {
 export interface ReplayRing {
   ring: RingEntry[];
   ringBytes: number;
+}
+
+export interface EventSubscription {
+  unsubscribe(): void;
 }

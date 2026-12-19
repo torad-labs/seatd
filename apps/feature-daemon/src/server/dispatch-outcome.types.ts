@@ -33,6 +33,11 @@ export type DispatchOutcome =
       /** The name the stream's frames carry, the call's own for a renamed seat; absent, `seat`. */
       readonly label?: SeatName | undefined;
     }
+  | {
+      readonly kind: "subscribeEventsStream";
+      readonly scope: "all" | "group";
+      readonly group?: string | undefined;
+    }
   | { readonly kind: "viewportResize"; readonly seat: SeatName; readonly viewport: GridSize };
 
 /** One verb call as the connection hands it over: who called, the verb as sent, and its raw arguments. */

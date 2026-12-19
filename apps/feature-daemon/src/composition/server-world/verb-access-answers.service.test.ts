@@ -100,6 +100,7 @@ const ANSWERS: Readonly<Record<string, string>> = {
   result: "+++++ammma",
   waitCapacity: "++++oo+++o",
   builds: "++++oo+++o",
+  subscribeEvents: "mmmmoommmo",
   taskSignals: "mhhhoomhho",
   fleet: "mmmmoommmo",
   fleetMeter: "mmmmoommmo",

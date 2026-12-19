@@ -122,7 +122,8 @@ $ seatd stop demo
 `seatd resume worker-1` and `seatd recover` can bring the seat back later. Arguments after `--` are passed to the
 program as argv. Most non-interactive commands take `--json` and print one success or error envelope,
 `{"ok":true,"command":…,"result":…}`, with stable exit codes. `subscribe --json` prints the acknowledgement and then
-one JSON line per event. Interactive attach doesn't accept `--json`.
+one JSON line per event, as do `subscribe --group <group>` and `subscribe --all` for group-scoped and daemon-wide
+streams. Interactive attach doesn't accept `--json`.
 
 With a matching CLI and a daemon advertising `fleet-v1`, use `seatd fleet attention` to find open
 questions, permission requests, blocked work and results awaiting review. Use `seatd version --json`

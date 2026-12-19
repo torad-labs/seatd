@@ -113,7 +113,12 @@ function fleetOptionsOf(
   slot: DaemonSlot,
   options: MemoryFeaturesOptions | undefined,
 ): Parameters<typeof createMemoryFleet>[2] {
-  return { daemon: slot, maxClaimKeys: options?.maxClaimKeys, nameMaxBytes: options?.nameMaxBytes };
+  return {
+    daemon: slot,
+    maxClaimKeys: options?.maxClaimKeys,
+    nameMaxBytes: options?.nameMaxBytes,
+    statusActivity: options?.statusActivity,
+  };
 }
 
 /** The turn inbox's parts a test gave: its store, an empty one by default, and the socket paths when given. */
@@ -139,6 +144,8 @@ export interface MemoryFeaturesOptions {
   readonly builds?: DaemonBuilds;
   /** Seats run in capped scopes, so a kill waits on the scope stop until the test ends the process. */
   readonly isCapping?: boolean;
+  /** The memory activity double to read seats with, as the root status does; absent, this world observes no activity. */
+  readonly statusActivity?: boolean | undefined;
   readonly maxSeats?: number;
   /** The longest name a new seat may have under the world's root, as its inbox socket allows; absent, 64 bytes. */
   readonly nameMaxBytes?: number;

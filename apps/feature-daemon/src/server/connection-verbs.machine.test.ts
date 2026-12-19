@@ -128,6 +128,13 @@ const rows: readonly Row[] = [
     effects: [{ kind: "startStream", verb: "subscribe" }],
   },
   {
+    name: "a subscribeEvents while streaming adds an observer",
+    from: streaming,
+    event: verb("subscribeEvents"),
+    to: streamingAnswering,
+    effects: [{ kind: "startStream", verb: "subscribeEvents" }],
+  },
+  {
     name: "a refused verb while streaming replies the refusal",
     from: streaming,
     event: verb("kill", false),

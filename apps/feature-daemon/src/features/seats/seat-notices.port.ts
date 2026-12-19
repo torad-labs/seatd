@@ -14,9 +14,24 @@ export interface SeatExitReport extends SeatExit {
   readonly labels: LabelMap;
 }
 
+export interface SeatSpawnedReport {
+  readonly pid: number | undefined;
+  readonly group: string | undefined;
+  readonly isPipe: boolean;
+}
+
+/** What seats tells events when a pipe's child is replaced under the same generation: the new leader's pid. */
+export interface SeatReplacedReport {
+  readonly pid: number;
+}
+
 /** What seats tells events. Exit is published exactly once per seat process, after its episode is stamped. */
 export interface SeatNotices {
   /** A spawn under this name launched its process, so the name begins a new episode. A failed launch sends nothing. */
   started(seat: SeatName): void;
+  /** A seat's process has launched and entered running state. */
+  spawned?(seat: SeatName, notice: SeatSpawnedReport): void;
+  /** A pipe seat's child was replaced under the same generation; the generation itself did not change. */
+  replaced?(seat: SeatName, notice: SeatReplacedReport): void;
   exited(seat: SeatName, exit: SeatExitReport): void;
 }

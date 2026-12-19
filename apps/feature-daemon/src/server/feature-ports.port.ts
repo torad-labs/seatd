@@ -17,9 +17,7 @@ import type {
 } from "#features/declarations/declarations.service.ts";
 import type { SeatStartOutcome } from "#features/declarations/seat-control.port.ts";
 import type { DoneService } from "#features/done/done.service.ts";
-import type { ObserverCapReached } from "#features/events/event.types.ts";
-import type { EventSubscription, SubscribeRequest } from "#features/events/events.service.ts";
-import type { SeatObserver } from "#features/events/seat-observer.port.ts";
+import type { EventService } from "#features/events/events.service.ts";
 import type { GroupsService } from "#features/groups/groups.service.ts";
 import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
 import type {
@@ -83,6 +81,10 @@ import type { ServerAttribution } from "./attribution.port.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import type { VerbExtension } from "./verb-extension.port.ts";
 
+type LogOutputResult = Result<AbsolutePath | undefined, OutputLogRefusal>;
+type DeclareResult = Result<{ readonly seat: SeatName; readonly isUpdated: boolean }, DeclarationsFailure>;
+type UndeclareResult = Result<{ readonly seat: SeatName; readonly isRemoved: boolean }, DeclarationsFailure>;
+
 /**
  * What the server needs from access: who a token is, whether a principal may call a verb, one
  * attach mint, and releasing the session a closed connection held. Every method takes at most two
@@ -117,11 +119,7 @@ export interface ServerSeats {
   isIsolated?(seat: SeatName): boolean;
   stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
   delegateTerminalReplies(seat: SeatName): (() => void) | undefined;
-  /**
-   * With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md). The seat never depends on the
-   * calling connection: it ends when its program ends or someone stops it. Its launcher keeps the program while the
-   * daemon is away and registers it again if the next daemon admits it.
-   */
+  /** With `external`, a pipe seat, whose caller starts its process (32-pipe-seats.md); a seat never depends on this connection, and its launcher re-registers it after a restart. */
   spawn(request: SpawnRequest, external?: ExternalLaunch): Promise<Result<SpawnedSeat, SpawnFailure>>;
   /** Pipe seats' launches, and what their callers report of the processes they started. */
   readonly pipes: PipeLaunches;
@@ -146,13 +144,12 @@ export interface ServerSeats {
   /** True while the seat is starting or running, and not being killed: when an attach token may be minted. */
   isAttachable(seat: SeatName): boolean;
   isShellSeat(seat: SeatName): boolean;
-  /**
-   * The seat a name reaches: a seat renamed while it runs answers to its new name as to the one its process was
-   * launched under, which every feature keys it by (33-session-names.md section 5). Any other name is itself.
-   */
+  /** The seat a name reaches: a renamed seat's new name answers as its launch key (33-session-names.md section 5); any other name is itself. */
   seatOf(name: SeatName): SeatName;
   /** What the seat launched under `seat` is called now, which `whoami` and a message's sender read. */
   nameOf(seat: SeatName): SeatName;
+  /** One seat's row of `list`, built from its record alone; undefined for a name with no seat. */
+  summary(seat: SeatName): SeatSummary | undefined;
   /**
    * A live seat's labeled episode, the only kind that can be attributed. Unlabeled or exited
    * seats have no episode to journal against (`server/Dispatch.kt:755-771` skips these).
@@ -168,10 +165,7 @@ export interface ServerSeats {
     readonly procStart: string;
   }): Promise<SeatProcessCheck | undefined>;
   /** Copies a live seat's output to a file from now on, or stops its copy. */
-  logOutput(
-    seat: SeatName,
-    path: AbsolutePath | undefined,
-  ): Result<AbsolutePath | undefined, OutputLogRefusal>;
+  logOutput(seat: SeatName, path: AbsolutePath | undefined): LogOutputResult;
   /** Ends the seat's process and spawns it again from its last spawn, changed only where asked. */
   respawn(seat: SeatName, change: RespawnChange): Promise<Result<SpawnedSeat, RespawnFailure>>;
   /** Recorded exit facts for a seat name or `seat_<episode>` id that is no longer running. */
@@ -223,19 +217,18 @@ export interface ServerSubmit {
   submit(seat: SeatName, text: string): Promise<Result<SubmitReceipt, SubmitFailure>>;
 }
 
-/**
- * What the server needs from events: one subscription per stream, the drain callback that recovers
- * a diverged observer, and the count the cap is checked against.
- */
-export interface ServerEvents {
-  subscribe(seat: SeatName, request: SubscribeRequest): Result<EventSubscription, ObserverCapReached>;
-  observerDrained(seat: SeatName, observer: SeatObserver): void;
-  observerCount(seat: SeatName): number;
-  /** The streams that show the seat's screen: raw and viewport attaches, not event subscribers. */
-  viewerCount(seat: SeatName): number;
-  /** The seat's latest generation exited and its exit is still retained (17-evaluation-layer.md section 4). */
-  hasRetainedExit(seat: SeatName): boolean;
-}
+/** What the server needs from events: subscriptions, drain recovery, and observer counts. */
+export type ServerEvents = Pick<
+  EventService,
+  | "subscribe"
+  | "subscribeScoped"
+  | "observerDrained"
+  | "scopedObserverDrained"
+  | "observerCount"
+  | "scopedObserverCount"
+  | "viewerCount"
+  | "hasRetainedExit"
+>;
 
 /** What the server needs from the daemon: the quiesce gate it answers from, and the quiesce verb. */
 export interface ServerDaemon {
@@ -251,12 +244,8 @@ export interface ServerDaemon {
  * checked against when no live seat carries its name.
  */
 export interface ServerDeclarations {
-  declare(
-    input: DeclareInput,
-  ): Result<{ readonly seat: SeatName; readonly isUpdated: boolean }, DeclarationsFailure>;
-  undeclare(
-    seat: string,
-  ): Result<{ readonly seat: SeatName; readonly isRemoved: boolean }, DeclarationsFailure>;
+  declare(input: DeclareInput): DeclareResult;
+  undeclare(seat: string): UndeclareResult;
   get(seat: string): Result<StoredDeclaration, DeclarationsFailure>;
   start(input: StartInput): Promise<Result<SeatStartOutcome, DeclarationsFailure>>;
   resume(input: ResumeInput): Promise<Result<SeatStartOutcome, DeclarationsFailure>>;

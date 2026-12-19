@@ -1,7 +1,17 @@
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { EventLimits, ObserverCapReached, SeatEvent, SeatExitNotice } from "./event.types.ts";
+import type {
+  EventLimits,
+  EventSubscription,
+  ObserverCapReached,
+  ScopedEventActivity,
+  ScopedObserverCapReached,
+  SeatEvent,
+  SeatExitNotice,
+  SeatReplacedNotice,
+  SeatSpawnedNotice,
+} from "./event.types.ts";
 import {
   deliverToObserver,
   type EventChannel,
@@ -9,12 +19,14 @@ import {
   fanOutEvent,
 } from "./event-delivery.service.ts";
 import { retain } from "./replay-ring.policy.ts";
-import type { SeatObserver } from "./seat-observer.port.ts";
+import { createScopedEventHub, type ScopedEventHub } from "./scoped-events.service.ts";
+import type { ScopedSeatObserver, SeatObserver } from "./seat-observer.port.ts";
 
 interface EventState {
   readonly limits: EventLimits;
   readonly logger: Logger | undefined;
   readonly channels: Map<SeatName, EventChannel>;
+  readonly scoped: ScopedEventHub;
   /**
    * Exited seats, oldest first, whose terminal event is still kept for a late observer: a raw attach
    * admitted while the seat was alive whose subscription lands after the exit. At most one entry per
@@ -48,6 +60,7 @@ function forgetOldestExits(state: EventState): void {
     const channel = state.channels.get(oldest);
     if (channel?.hasExited === true && channel.registrations.size === 0) {
       state.channels.delete(oldest);
+      state.scoped.forgetSeat(oldest);
     }
   }
 }
@@ -92,6 +105,7 @@ function publishOutput(state: EventState, seat: SeatName, chunk: Uint8Array): vo
   const event: SeatEvent = { kind: "output", seat, bytes: chunk };
   retain(state.limits, channel, { entry: { event, bytes: chunk.length } });
   fanOutEvent(channel, event, { logger: state.logger });
+  state.scoped.output(seat);
 }
 
 function publishHashChange(state: EventState, seat: SeatName, hash: number): void {
@@ -105,6 +119,9 @@ function publishHashChange(state: EventState, seat: SeatName, hash: number): voi
 }
 
 function beginEpisode(state: EventState, seat: SeatName): void {
+  // The name begins a new generation: the scoped hub resets what it kept of the predecessor, so an
+  // event of the new generation never carries the previous generation's group or activity.
+  state.scoped.started(seat);
   const channel = state.channels.get(seat);
   if (channel === undefined) {
     removeRetention(state, seat);
@@ -128,6 +145,7 @@ function publishExit(state: EventState, seat: SeatName, exit: SeatExitNotice): v
   }
   channel.hasExited = true;
   fanOutEvent(channel, event, { logger: state.logger });
+  state.scoped.exited(seat, exit);
   forgetOldestExits(state);
 }
 
@@ -242,9 +260,7 @@ export interface EventServiceDeps {
   readonly logger?: Logger | undefined;
 }
 
-export interface EventSubscription {
-  unsubscribe(): void;
-}
+export type { EventSubscription } from "./event.types.ts";
 
 /**
  * What a new observer is handed before any live event: the seat's retained history, which a raw
@@ -272,15 +288,23 @@ export interface EventService {
    * predecessor's terminal (`:248-251`).
    */
   started(seat: SeatName): void;
+  /** `SeatNotices.spawned`: a seat's process has launched and entered running state. */
+  spawned(seat: SeatName, notice: SeatSpawnedNotice): void;
+  /** `SeatNotices.replaced`: a pipe seat's child was replaced under the same generation; its meta follows. */
+  replaced(seat: SeatName, notice: SeatReplacedNotice): void;
+  /** Activity state transitioned for a seat. */
+  activityChanged(seat: SeatName, activity: ScopedEventActivity): void;
   /** `SeatNotices.exited`: the seat's terminal event. Delivered even to an observer that is behind. */
   exited(seat: SeatName, exit: SeatExitNotice): void;
   subscribe(seat: SeatName, request: SubscribeRequest): Result<EventSubscription, ObserverCapReached>;
+  subscribeScoped(observer: ScopedSeatObserver): Result<EventSubscription, ScopedObserverCapReached>;
   /**
    * Whether the seat's latest generation exited and its exit is still retained: no spawn under its
    * name has launched since, and it is among the `maxRetainedExits` most recent exits.
    */
   hasRetainedExit(seat: SeatName): boolean;
   observerCount(seat: SeatName): number;
+  scopedObserverCount(): number;
   /** The observers that take the seat's output: raw and viewport attaches, which show its screen. */
   viewerCount(seat: SeatName): number;
   /**
@@ -289,6 +313,7 @@ export interface EventService {
    * The server layer calls this when its socket drains. It is the only way out of divergence.
    */
   observerDrained(seat: SeatName, observer: SeatObserver): void;
+  scopedObserverDrained(observer: ScopedSeatObserver): void;
 }
 
 export function createEventService(deps: EventServiceDeps): EventService {
@@ -296,32 +321,33 @@ export function createEventService(deps: EventServiceDeps): EventService {
     limits: deps.limits,
     logger: deps.logger,
     channels: new Map(),
+    scoped: createScopedEventHub({
+      maxObservers: deps.limits.maxObserversPerSeat,
+      logger: deps.logger,
+    }),
     retainedExits: [],
   };
 
   return {
-    output: (seat: SeatName, chunk: Uint8Array): void => {
-      publishOutput(state, seat, chunk);
-    },
-    hashChanged: (seat: SeatName, hash: number): void => {
-      publishHashChange(state, seat, hash);
-    },
-    started: (seat: SeatName): void => {
-      beginEpisode(state, seat);
-    },
-    exited: (seat: SeatName, exit: SeatExitNotice): void => {
-      publishExit(state, seat, exit);
-    },
+    output: (seat: SeatName, chunk: Uint8Array): void => publishOutput(state, seat, chunk),
+    hashChanged: (seat: SeatName, hash: number): void => publishHashChange(state, seat, hash),
+    started: (seat: SeatName): void => beginEpisode(state, seat),
+    spawned: state.scoped.spawned,
+    replaced: state.scoped.replaced,
+    activityChanged: state.scoped.activityChanged,
+    exited: (seat: SeatName, exit: SeatExitNotice): void => publishExit(state, seat, exit),
     subscribe: (seat: SeatName, request: SubscribeRequest): Result<EventSubscription, ObserverCapReached> =>
       subscribeObserver(state, seat, request),
+    subscribeScoped: state.scoped.subscribe,
     hasRetainedExit: (seat: SeatName): boolean => hasRetainedExitFor(state, seat),
     observerCount: (seat: SeatName): number => state.channels.get(seat)?.registrations.size ?? 0,
+    scopedObserverCount: state.scoped.observerCount,
     viewerCount: (seat: SeatName): number => {
       const observers = state.channels.get(seat)?.registrations.keys() ?? [];
       return [...observers].filter((observer: SeatObserver): boolean => observer.shouldReceiveOutput).length;
     },
-    observerDrained: (seat: SeatName, observer: SeatObserver): void => {
-      markObserverDrained(state, seat, observer);
-    },
+    observerDrained: (seat: SeatName, observer: SeatObserver): void =>
+      markObserverDrained(state, seat, observer),
+    scopedObserverDrained: state.scoped.observerDrained,
   };
 }

@@ -27,6 +27,7 @@ import {
 import type { SignalCommand } from "./signal-command.policy.ts";
 import { type AttachChoice, attachChoiceOf, buildStart, type StartCommand } from "./start-command.policy.ts";
 import { buildStop, type StopCommand } from "./stop-command.policy.ts";
+import { buildSubscribe, type SubscribeCommand } from "./subscribe-command.policy.ts";
 import { buildTaskSignals, type TaskSignalsCommand } from "./task-signals-command.policy.ts";
 import {
   buildTerminalTool,
@@ -68,14 +69,10 @@ type SeatTargetedName =
   | "seatInfo"
   | "readStyledScreen"
   | "readScreen"
-  | "subscribe"
   | "interrupt"
   | "submitDraft";
 function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): ParsedCommand {
   const seat = operandAt(tokens, 0);
-  if (name === "subscribe") {
-    return { name, seat, isUntilStdinCloses: tokens.switches.has("--until-stdin-closes") };
-  }
   if (name === "resume" || name === "restart") {
     return { name, seat, sessionId: tokens.values.get("--session") };
   }
@@ -90,7 +87,10 @@ function buildSeatTargeted(name: SeatTargetedName, tokens: CommandTokens): Parse
   }
   return { name, seat };
 }
-type BuiltName = Exclude<CommandName, BareName | ReadingCommand["name"] | "rename" | "resize" | "fleet">;
+type BuiltName = Exclude<
+  CommandName,
+  BareName | ReadingCommand["name"] | "rename" | "resize" | "fleet" | "subscribe"
+>;
 function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Result<ParsedCommand, string> {
   if (isTerminalToolName(name) || name === "wait") {
     return buildToolOrWait(name, tokens, cwd);
@@ -171,6 +171,8 @@ function commandLineOf(input: {
     built = ok({ name, seat: operandAt(tokens.value, 0), to: operandAt(tokens.value, 1) });
   } else if (name === "resize") {
     built = buildResize(tokens.value);
+  } else if (name === "subscribe") {
+    built = buildSubscribe(tokens.value);
   } else {
     built = buildCommand(name, tokens.value, input.cwd);
   }
@@ -227,7 +229,7 @@ type ParsedCommand =
   | SessionIdentityCommand
   | { readonly name: "readScreen"; readonly seat: string; readonly sinceHash: string | undefined }
   | CaptureCommand
-  | { readonly name: "subscribe"; readonly seat: string; readonly isUntilStdinCloses: boolean }
+  | SubscribeCommand
   | WaitCommand
   | KeyboardCommand
   | { readonly name: "interrupt"; readonly seat: string }
