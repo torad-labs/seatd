@@ -19,6 +19,12 @@ function awaiting<Result>(describe: () => string | Promise<string>, wait: Promis
   });
 }
 
+/** A bound one wait may carry: how long it may take, and what it saw when that passed. */
+interface WaitBound {
+  readonly limitMs: number;
+  details(): string | Promise<string>;
+}
+
 /** How long a fixture's wait may take, and what it waits for, in words that finish "still waiting for". */
 interface Deadline {
   readonly limitMs: number;
@@ -84,18 +90,41 @@ class Observed {
     }
   }
 
-  /** Resolves at once when `isMet` already holds, else at the first `changed()` after which it does. */
-  when(isMet: () => boolean, description: string): Promise<void> {
+  /**
+   * Resolves at once when `isMet` already holds, else at the first `changed()` after which it does. With `bound`, the
+   * wait fails at its limit naming what it saw then, so a test that waits for an event that never comes says why
+   * rather than waiting for the runner's timeout to end it.
+   */
+  when(isMet: () => boolean, description: string, bound?: WaitBound): Promise<void> {
     if (isMet()) {
       return Promise.resolve();
     }
+    const wait = new Promise<void>((resume) => {
+      this.#waiters.push({ isMet, resume });
+    });
+    if (bound === undefined) {
+      return awaiting(() => description, wait);
+    }
+    const readDetails = (): Promise<string> => Promise.resolve().then(() => bound.details());
+    const expiry = Promise.withResolvers<never>();
+    const timer = setTimeout(() => {
+      void readDetails().then(
+        (text) =>
+          expiry.reject(new Error(`Still waiting after ${bound.limitMs} ms for ${description}; saw ${text}`)),
+        (error: unknown) =>
+          expiry.reject(
+            new Error(
+              `Still waiting after ${bound.limitMs} ms for ${description}; unreadable: ${String(error)}`,
+            ),
+          ),
+      );
+    }, bound.limitMs);
     return awaiting(
-      () => description,
-      new Promise((resume) => {
-        this.#waiters.push({ isMet, resume });
-      }),
+      async () => `${description}; saw ${await readDetails()}`,
+      Promise.race([wait, expiry.promise]).finally(() => clearTimeout(timer)),
     );
   }
 }
 
+export type { WaitBound };
 export { awaiting, Observed, reportStillWaiting, withinDeadline };
