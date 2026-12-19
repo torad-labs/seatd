@@ -1,0 +1,74 @@
+import { expect, test } from "bun:test";
+import type { Trace, TraceEvent } from "./_acp-model-trace.ts";
+import { answer, frame, result } from "./_acp-model-trace-lines.ts";
+import { violationsOf } from "./_acp-session-model-checks.ts";
+
+const USER_1: TraceEvent = { kind: "user", uuid: "user-1" };
+const USER_2: TraceEvent = { kind: "user", uuid: "user-2" };
+const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "user-1" };
+const STEERED: TraceEvent = { kind: "prompt", launch: 0, prompt: 2, message: "user-2" };
+const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
+
+/** The invariants a hand-built trace breaks, for the session model's checker counterexamples. */
+function brokenBy(trace: Trace): readonly string[] {
+  return [...new Set(violationsOf(trace, { isEnd: true }).map((violation) => violation.invariant))];
+}
+
+test("a refused opener whose agy exited with no later steer lost stays open for its error result", () => {
+  const refusedAtExit: Trace = [
+    USER_1,
+    PROMPT_1,
+    { kind: "read", launch: 0, prompt: 1, isCut: false },
+    USER_2,
+    STEERED,
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    { kind: "prompt_end", prompt: 2, ending: "cancelled" },
+    result("user-1", true),
+    { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
+    { kind: "exited", launch: 0 },
+    { kind: "prompt_end", prompt: 3, ending: "refused" },
+    result("user-2", true),
+    SETTLED,
+  ];
+  expect(brokenBy(refusedAtExit)).toEqual([]);
+});
+
+test("a mode agy reports from its opening handshake does not give a pending change Desktop asked for", () => {
+  const plan: Trace = [
+    { kind: "control", id: "d-1", request: { subtype: "set_permission_mode", mode: "plan" } },
+    USER_1,
+    { kind: "mode_set", launch: 0, mode: "default" },
+    PROMPT_1,
+    { kind: "mode_set", launch: 0, mode: "plan" },
+    answer("d-1"),
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    result("user-1"),
+    SETTLED,
+  ];
+  expect(brokenBy(plan)).toEqual([
+    "a message sent after a change of model, effort or mode reaches agy only once agy was given that change",
+  ]);
+});
+
+test("work a turn shows while an earlier utterance streams is its own, so its resend after loss is flagged", () => {
+  const attributed: Trace = [
+    USER_1,
+    PROMPT_1,
+    frame({ type: "stream_event", event: { type: "message_start" } }),
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    result("user-1"),
+    USER_2,
+    STEERED,
+    frame({ type: "system", subtype: "informational", level: "notice", content: "[in_progress] Check tests" }),
+    frame({ type: "assistant", message: { role: "assistant", content: [] } }),
+    { kind: "exited", launch: 0 },
+    { kind: "prompt_end", prompt: 2, ending: "ended" },
+    { kind: "prompt", launch: 1, prompt: 3, message: "user-2" },
+    { kind: "prompt_end", prompt: 3, ending: "done" },
+    result("user-2"),
+    SETTLED,
+  ];
+  expect(brokenBy(attributed)).toEqual([
+    "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
+  ]);
+});

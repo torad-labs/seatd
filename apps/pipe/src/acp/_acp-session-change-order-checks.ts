@@ -21,6 +21,15 @@ interface Unsent {
   readonly setting: "model" | "thought_level" | "mode";
   readonly value: string;
   readonly id: string;
+  /** Desktop's order among the changes it asked for, for the evidence a later request of a value gives. */
+  readonly seq?: number;
+}
+
+/** A change Desktop asked for, in the order it asked, whether or not it is still pending. */
+interface Asked {
+  readonly setting: Unsent["setting"];
+  readonly value: string;
+  readonly seq: number;
 }
 
 /** The change a Desktop request asks for, if it is one a message can be written for. */
@@ -54,15 +63,23 @@ function givenOf(event: Extract<TraceEvent, { readonly kind: "config" }>): Pick<
   return { setting: "thought_level", value: event.value };
 }
 
-/** `agy` was asked for `value` of `setting`: that change, and every earlier one of the setting, is given. */
-function onGiven(unsent: Unsent[], setting: Unsent["setting"], value: string): void {
+/**
+ * `agy` was asked for `value` of `setting`: that change, and every earlier one of the setting, is given. A value no
+ * pending change matches is given only when Desktop itself asked for that value after the pending changes: an opening
+ * handshake's own value (`default`) stands for no change of Desktop's.
+ */
+function onGiven(walk: ChangeWalk, setting: Unsent["setting"], value: string): void {
+  const { unsent } = walk;
   const last = unsent.findLastIndex((change) => change.setting === setting && change.value === value);
-  // The asking value can match nothing here: a change answered with a failure holds nothing and was asked of nobody,
-  // and the request sent again under its id is then asked of `agy` — that asking stands for every earlier change of
-  // the setting, which is all of them, all sent before it.
   let from = last;
   if (from === -1) {
-    from = unsent.length - 1;
+    const evidence = walk.asked.findLast((ask) => ask.setting === setting && ask.value === value);
+    if (evidence === undefined) {
+      return;
+    }
+    from = unsent.findLastIndex(
+      (change) => change.setting === setting && (change.seq ?? Number.POSITIVE_INFINITY) <= evidence.seq,
+    );
   }
   for (let at = from; at >= 0; at -= 1) {
     if (unsent[at]?.setting === setting) {
@@ -73,6 +90,9 @@ function onGiven(unsent: Unsent[], setting: Unsent["setting"], value: string): v
 
 interface ChangeWalk {
   readonly unsent: Unsent[];
+  /** Every change Desktop asked for, in the order asked. */
+  readonly asked: Asked[];
+  nextSeq: number;
   /** The changes Desktop was not answered yet, by request id: one sent again under its id is the same request. */
   readonly unanswered: Map<string, string>;
   /** For each message Desktop sent, the changes not given yet as it was sent. */
@@ -87,11 +107,17 @@ function keyOf(change: Unsent): string {
 /** A change Desktop asked for, unless it is one it sent again under the id of the same request not yet answered. */
 function onControl(walk: ChangeWalk, event: Extract<TraceEvent, { readonly kind: "control" }>): void {
   const change = changeOf(event);
-  if (change === undefined || walk.unanswered.get(change.id) === keyOf(change)) {
+  if (change === undefined) {
+    return;
+  }
+  const seq = walk.nextSeq;
+  walk.nextSeq += 1;
+  walk.asked.push({ setting: change.setting, value: change.value, seq });
+  if (walk.unanswered.get(change.id) === keyOf(change)) {
     return;
   }
   walk.unanswered.set(change.id, keyOf(change));
-  walk.unsent.push(change);
+  walk.unsent.push({ ...change, seq });
 }
 
 /**
@@ -122,7 +148,14 @@ function onPrompt(walk: ChangeWalk, message: string): void {
 
 /** Each message given to `agy` while a change Desktop sent before it was not given yet. */
 function changeOrderViolations(trace: Trace): readonly Violation[] {
-  const walk: ChangeWalk = { unsent: [], unanswered: new Map(), writtenFor: new Map(), found: [] };
+  const walk: ChangeWalk = {
+    unsent: [],
+    asked: [],
+    nextSeq: 0,
+    unanswered: new Map(),
+    writtenFor: new Map(),
+    found: [],
+  };
   for (const event of trace) {
     if (event.kind === "control") {
       onControl(walk, event);
@@ -130,9 +163,9 @@ function changeOrderViolations(trace: Trace): readonly Violation[] {
       walk.writtenFor.set(event.uuid, [...walk.unsent]);
     } else if (event.kind === "config") {
       const given = givenOf(event);
-      onGiven(walk.unsent, given.setting, given.value);
+      onGiven(walk, given.setting, given.value);
     } else if (event.kind === "mode_set") {
-      onGiven(walk.unsent, "mode", event.mode);
+      onGiven(walk, "mode", event.mode);
     } else if (event.kind === "frame") {
       onFrame(walk, event.line);
     } else if (event.kind === "prompt" && event.message !== undefined) {

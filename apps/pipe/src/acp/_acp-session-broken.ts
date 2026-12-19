@@ -93,7 +93,8 @@ const ECHOED_UNREAD: Trace = [
 ];
 
 /** `agy` keeps the copy of a message it was stopped holding unread, and reads it later without acting on it. */
-const LET_GO: Trace = [
+/** A steered message `agy` let go of unread, which it reads only from the copy it kept, with another prompt. */
+const LET_GO_BASE: Trace = [
   { kind: "user", uuid: "user-1" },
   { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
   { kind: "read", launch: 0, prompt: 1, isCut: false },
@@ -103,12 +104,21 @@ const LET_GO: Trace = [
   ...stop("d-2"),
   { kind: "prompt_end", prompt: 2, ending: "cancelled" },
   result("user-1", true),
+];
+
+const LET_GO: Trace = [
+  ...LET_GO_BASE,
+  { kind: "user", uuid: "user-3" },
+  { kind: "prompt", launch: 0, prompt: 3, message: "user-3" },
+  { kind: "read", launch: 0, prompt: 2, isCut: false },
+  { kind: "prompt_end", prompt: 3, ending: "done" },
+  result("user-3"),
   { kind: "settled", failure: undefined },
 ];
 
 /** A steered message given back once, let go of unread again by the same `agy` at a Stop, then given it a third time. */
 const GIVEN_PAST_BOUND: Trace = [
-  ...LET_GO.slice(0, -1),
+  ...LET_GO_BASE,
   { kind: "prompt", launch: 0, prompt: 3, message: "user-2" },
   ...stop("d-3"),
   { kind: "prompt_end", prompt: 3, ending: "cancelled" },

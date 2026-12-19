@@ -191,9 +191,10 @@ function onFrame(state: FlowState, line: JsonRecord): void {
     state.utteranceTurn = state.open;
   }
   if (isAgentWorkFrame(line, state.lastUpdateKind)) {
-    const target = state.utteranceTurn ?? state.open;
-    if (target !== undefined) {
-      target.hasShownWork = true;
+    if ((line.type === "assistant" || line.type === "stream_event") && state.utteranceTurn !== undefined) {
+      state.utteranceTurn.hasShownWork = true;
+    } else if (state.open !== undefined) {
+      state.open.hasShownWork = true;
     }
   }
   if (line.type === "assistant") {
