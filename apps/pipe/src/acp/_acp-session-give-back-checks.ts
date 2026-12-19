@@ -33,11 +33,29 @@ function endsOf(trace: Trace): ReadonlyMap<number, { readonly at: number; readon
   return ends;
 }
 
-/** A message spent on one `agy`: where it was first and second let go unread, and which `agy`. */
+/** A message spent on one `agy`: where the second turn letting it go unread settled, and which `agy`. */
 interface Spent {
-  readonly firstAt: number;
   readonly at: number;
   readonly launch: number;
+}
+
+/**
+ * Where `launch`'s turn settled after a prompt ended at `endAt`: the first index `>= endAt` where `launch` holds no
+ * open prompt (the turn's last prompt ended), or `endAt` if none closes after it.
+ */
+function turnSettleAt(trace: Trace, launch: number, endAt: number): number {
+  const open = new Set<number>();
+  for (const [at, event] of trace.entries()) {
+    if (event.kind === "prompt" && event.launch === launch) {
+      open.add(event.prompt);
+    } else if (event.kind === "prompt_end") {
+      open.delete(event.prompt);
+    }
+    if (at >= endAt && open.size === 0) {
+      return at;
+    }
+  }
+  return endAt;
 }
 
 /** Whether `launch` had a read of one of its own prompts in `trace` between `from` and `to`. */
@@ -58,7 +76,7 @@ function hasOwnReadIn(
     );
 }
 
-/** Each `agy` message `uuid` was spent on, at the end of the second prompt that `agy` let it go unread in. */
+/** Each `agy` message `uuid` was spent on, at the settlement of the second turn that `agy` let it go unread in. */
 function spendsOf(trace: Trace, prompts: readonly Given[], uuid: string): readonly Spent[] {
   const ends = endsOf(trace);
   const letGoAt = (given: Given): number | undefined => {
@@ -77,40 +95,34 @@ function spendsOf(trace: Trace, prompts: readonly Given[], uuid: string): readon
     if (laterAt === undefined) {
       return [];
     }
-    const earlier = mine.find((first) => {
-      const firstAt = letGoAt(first);
-      return (
-        first.launch === later.launch &&
-        first.prompt < later.prompt &&
-        firstAt !== undefined &&
-        !hasOwnReadIn(trace, prompts, { launch: later.launch, from: firstAt, to: laterAt })
-      );
+    const laterSettle = turnSettleAt(trace, later.launch, laterAt);
+    const isSecond = mine.some((earlier) => {
+      const earlierAt = letGoAt(earlier);
+      if (earlier.launch !== later.launch || earlier.prompt >= later.prompt || earlierAt === undefined) {
+        return false;
+      }
+      const earlierSettle = turnSettleAt(trace, earlier.launch, earlierAt);
+      return !hasOwnReadIn(trace, prompts, { launch: later.launch, from: earlierSettle, to: laterSettle });
     });
-    if (earlier === undefined) {
+    if (!isSecond) {
       return [];
     }
-    const firstAt = letGoAt(earlier);
-    if (firstAt === undefined) {
-      return [];
-    }
-    return [{ firstAt, at: laterAt, launch: later.launch }];
+    return [{ at: laterSettle, launch: later.launch }];
   });
 }
 
-/** Each message given once more to an `agy` it was spent on, with no own read of that `agy`'s before that give. */
+/** Each message given once more to an `agy` it was spent on, regardless of reads in later unrelated turns. */
 function giveBackViolations(trace: Trace): readonly Violation[] {
   const prompts = trace.filter((event): event is Given => event.kind === "prompt");
   const messages = trace.filter((event) => event.kind === "user").map((event) => event.uuid);
   return messages.flatMap((uuid): Violation[] => {
     const isGivenAfter = spendsOf(trace, prompts, uuid).some((spent) =>
-      trace.some(
-        (event, at) =>
-          at > spent.at &&
-          event.kind === "prompt" &&
-          event.launch === spent.launch &&
-          carriedBy(event).includes(uuid) &&
-          !hasOwnReadIn(trace, prompts, { launch: spent.launch, from: spent.firstAt, to: at }),
-      ),
+      trace
+        .slice(spent.at + 1)
+        .some(
+          (event) =>
+            event.kind === "prompt" && event.launch === spent.launch && carriedBy(event).includes(uuid),
+        ),
     );
     if (!isGivenAfter) {
       return [];

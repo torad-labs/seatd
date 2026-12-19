@@ -52,6 +52,7 @@ interface FlowState {
   readonly gone: Set<number>;
   readonly lost: Set<number>;
   readonly stoppedUpTo: Map<number, number>;
+  lastUpdateKind: string | undefined;
   open: Turn | undefined;
   readonly stops: StopLedger;
   readonly found: Violation[];

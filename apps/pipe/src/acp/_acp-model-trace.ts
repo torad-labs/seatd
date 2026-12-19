@@ -1,6 +1,7 @@
 import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
 import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { isWorkNoticeUpdate } from "./acp-notifications.policy.ts";
 import { UNREAD_NOTICE } from "./acp-wakeup.service.ts";
 
 /*
@@ -226,7 +227,7 @@ const AGENT_WORK_CONTROLS: ReadonlySet<string> = new Set([
  * turn's state, the echo of a message, answers to Desktop's requests, translator warnings or control requests such as
  * token refreshes, the result) are not.
  */
-function isAgentWorkFrame(line: JsonRecord): boolean {
+function isAgentWorkFrame(line: JsonRecord, noticeOrigin?: string): boolean {
   const type = typeOf(line) ?? "";
   if (WORK_TYPES.has(type)) {
     return true;
@@ -239,10 +240,12 @@ function isAgentWorkFrame(line: JsonRecord): boolean {
     if (subtype?.startsWith("task_") === true) {
       return true;
     }
+    const isAgentNotice = noticeOrigin === undefined || isWorkNoticeUpdate(noticeOrigin);
     return (
       subtype === "informational" &&
       stringField(line, "level") === "notice" &&
-      stringField(line, "content") !== UNREAD_NOTICE
+      stringField(line, "content") !== UNREAD_NOTICE &&
+      isAgentNotice
     );
   }
   const content = arrayField(recordField(line, "message"), "content").filter(isJsonRecord);

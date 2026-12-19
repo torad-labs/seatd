@@ -174,9 +174,10 @@ function onResult(
 }
 
 function onFrame(state: FlowState, line: JsonRecord): void {
-  if (state.open !== undefined && isAgentWorkFrame(line)) {
+  if (state.open !== undefined && isAgentWorkFrame(line, state.lastUpdateKind)) {
     state.open.hasShownWork = true;
   }
+  state.lastUpdateKind = undefined;
   const echoed = echoedOf(line);
   if (echoed !== undefined) {
     state.presented.add(echoed);
@@ -199,6 +200,11 @@ function onEvent(state: FlowState, event: TraceEvent): void {
     givenBack: (): readonly string[] =>
       state.sent.filter((sent) => state.prompts.has(sent) && isResendable(state, sent)),
   });
+  if (event.kind === "update") {
+    state.lastUpdateKind = event.update;
+  } else if (event.kind !== "frame") {
+    state.lastUpdateKind = undefined;
+  }
   if (event.kind === "user") {
     state.sent.push(event.uuid);
     state.failuresAtSend.set(event.uuid, state.startFailures);
@@ -283,6 +289,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     gone: new Set(),
     lost: new Set(),
     stoppedUpTo: new Map(),
+    lastUpdateKind: undefined,
     open: undefined,
     stops: createStopLedger(),
     found: [],

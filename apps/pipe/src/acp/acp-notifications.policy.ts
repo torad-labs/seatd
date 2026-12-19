@@ -1,6 +1,14 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
+/** Session updates that mirror settings state rather than agent work on the prompt. */
+const SETTINGS_NOTICE_UPDATES: ReadonlySet<string> = new Set(["current_mode_update", "config_option_update"]);
+
+/** Whether a `session/update` kind that renders as `system/informational` represents agent work (e.g. `plan`). */
+function isWorkNoticeUpdate(kind: string | undefined): boolean {
+  return kind !== undefined && !SETTINGS_NOTICE_UPDATES.has(kind);
+}
+
 /** Session notices are not model output. They never start a turn or complete somebody else's task. */
 function notice(content: string | undefined): JsonRecord | undefined {
   if (content === undefined || content.trim().length === 0) {
@@ -77,4 +85,4 @@ function notificationFrame(sessionId: string, uuid: string, event: JsonRecord): 
   return { type: "system", ...event, uuid, ...wireObject([["session_id", sessionId]]) };
 }
 
-export { notificationFrame, processNoticeOf, sessionNoticeOf };
+export { isWorkNoticeUpdate, notificationFrame, processNoticeOf, sessionNoticeOf };

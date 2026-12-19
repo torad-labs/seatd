@@ -227,3 +227,16 @@ test("a turn whose only visible output is a plan update is not resent after agy 
   const prompts = found.trace.filter((event) => event.kind === "prompt");
   expect(prompts).toHaveLength(1);
 });
+
+test.each(["current_mode_update", "config_option_update"] as const)(
+  "a turn whose only update is %s still revives and resends after agy exits",
+  async (update) => {
+    const found = await runModel(
+      [{ kind: "user" }, { kind: "update", update }, { kind: "exit", isPromptFirst: false }],
+      DEFAULT_FLAGS,
+    );
+    expect(unexcused(found)).toEqual([]);
+    const prompts = found.trace.filter((event) => event.kind === "prompt");
+    expect(prompts).toHaveLength(2);
+  },
+);

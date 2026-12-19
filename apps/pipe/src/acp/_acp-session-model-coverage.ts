@@ -72,6 +72,7 @@ interface Walk {
   startFailures: number;
   hasTurnShownWork: boolean;
   hasSteerInOpenTurn: boolean;
+  lastUpdateKind: string | undefined;
   openTurn: string | undefined;
   /** Messages sent "later" while a turn ran, which wait for its end, until `agy` is given them. */
   readonly unsteered: Set<string>;
@@ -142,9 +143,10 @@ function onFrame(walk: Walk, line: JsonRecord): void {
   } else if (result?.isError === true && isUnstarted(walk, result.uuid)) {
     walk.reached.add("a message Desktop was told could not run, agy failing to start");
   }
-  if (walk.openTurn !== undefined && isAgentWorkFrame(line)) {
+  if (walk.openTurn !== undefined && isAgentWorkFrame(line, walk.lastUpdateKind)) {
     walk.hasTurnShownWork = true;
   }
+  walk.lastUpdateKind = undefined;
 }
 
 /** Message `uuid` never reached `agy`, which failed to start since it was sent. */
@@ -226,6 +228,11 @@ function onUser(walk: Walk, event: Extract<TraceEvent, { readonly kind: "user" }
 }
 
 function onEvent(walk: Walk, event: TraceEvent): void {
+  if (event.kind === "update") {
+    walk.lastUpdateKind = event.update;
+  } else if (event.kind !== "frame") {
+    walk.lastUpdateKind = undefined;
+  }
   if (event.kind === "control") {
     onControl(walk, event);
   } else if (event.kind === "card_answer") {
@@ -268,6 +275,7 @@ function situationsOf(trace: Trace): ReadonlySet<Situation> {
     startFailures: 0,
     hasTurnShownWork: false,
     hasSteerInOpenTurn: false,
+    lastUpdateKind: undefined,
     openTurn: undefined,
     unsteered: new Set(),
   };
