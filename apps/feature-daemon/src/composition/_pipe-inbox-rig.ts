@@ -143,7 +143,7 @@ async function rigged(homeDir: string, prepare?: RigPrepare): Promise<Rig> {
   writeRecord(homeDir, launchedAt);
   const livePath = writeTranscripts(homeDir, launchedAt);
   if (prepare !== undefined) {
-    await prepare(first, seat);
+    await Promise.resolve(prepare(first, seat));
   }
   const again = await registerAgain(first, seat, RESTART);
   const processOf = createSeatProcessReader({ seats: again.next.seats, episodes: again.next.episodes });
