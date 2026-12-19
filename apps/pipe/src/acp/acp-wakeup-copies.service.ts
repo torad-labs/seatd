@@ -145,7 +145,6 @@ function pastRecentTurn(state: WakeupState, step: PlannerStep): PlannerStep | un
   const wasCancelled = state.hasCancelledSelfTurn;
   const said = step.content.trim();
   clearRecentTurnDedup(state);
-  state.hasCancelledSelfTurn = false;
   const at = drawn.indexOf(said);
   if (said.length === 0 || at === -1) {
     // Only strip a cancelled self-turn prefix when no ACP self-turn is open; otherwise `undrawnOf` aligns against it.

@@ -69,7 +69,6 @@ function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: Wak
   const isAtRest = !(state.session.isTurnRunning || state.isResumingTurn);
   if (isAtRest) {
     clearRecentTurnDedup(state);
-    state.hasCancelledSelfTurn = false;
   }
   const isWaking = state.selfTurnSource === "none" || state.selfTurnSource === "wakeup";
   // While `agy` cancels a prompt nothing it says is drawn, so a turn opened then could only wait out its silence.
@@ -180,7 +179,11 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
  */
 function stopSelfTurn(state: WakeupState): void {
   clearReplySettleTimer(state);
-  if (state.selfTurnSource === "acp" && state.session.steer.cancellingPrompt !== undefined) {
+  if (
+    state.selfTurnSource === "acp" &&
+    state.session.steer.cancellingPrompt !== undefined &&
+    state.acpStepText.trim().length > 0
+  ) {
     state.hasCancelledSelfTurn = true;
   }
   closeSelfTurn(state, "cancelled");
@@ -197,7 +200,6 @@ function endSelfTurnForUser(state: WakeupState): void {
   state.userTurnText = "";
   state.hasUserTurnTextOutput = false;
   clearRecentTurnDedup(state);
-  state.hasCancelledSelfTurn = false;
   state.turnStepText = "";
   closeSelfTurn(state, "end_turn", { shouldKick: false });
 }

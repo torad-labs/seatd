@@ -149,3 +149,23 @@ test("the cancelled flag survives an earlier step that leaves trailing unrecorde
     await closeTurn(world);
   }
 });
+
+test("stopping a thought-only self-turn never leaks the cancelled flag into a later quiet turn", async () => {
+  const { world, lines } = await openTurn();
+  try {
+    await endPersonTurn(world, lines);
+    world.agy.emit(
+      updateEnvelope({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hmm." } }),
+    );
+    await settled(world);
+    await stopAndFinishCancelled(world);
+    world.agy.emit(said("The "));
+    await quiet(world);
+    const before = assistantTexts(world).length;
+    written(world, lines.reply("The build failed."));
+    await settled(world);
+    expect(assistantTexts(world).slice(before)).toEqual(["The build failed."]);
+  } finally {
+    await closeTurn(world);
+  }
+});

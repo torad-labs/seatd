@@ -112,6 +112,7 @@ function clearAcpIdleTimer(state: WakeupState): void {
 function clearRecentTurnDedup(state: WakeupState): void {
   state.recentTurnDedup = undefined;
   state.recentTurnBoundaries = [];
+  state.hasCancelledSelfTurn = false;
 }
 
 /** A turn ended having drawn `text`, which the transcript may record after what earlier turns drew. */
