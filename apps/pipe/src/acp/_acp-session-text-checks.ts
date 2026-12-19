@@ -1,5 +1,7 @@
 import { drawnTextOf, framesOf, type Trace } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * What `agy` says reaches Desktop: each text chunk `agy` streams is drawn as one `content_block_delta` carrying
@@ -37,4 +39,15 @@ function textViolations(trace: Trace): readonly Violation[] {
   return [];
 }
 
-export { textViolations };
+/** The utterance a `message_start` stream event opens; `false` marks the `assistant` completion that ends it. */
+function utteranceOf(line: JsonRecord): boolean | undefined {
+  if (line.type === "assistant") {
+    return false;
+  }
+  if (line.type === "stream_event" && stringField(recordField(line, "event"), "type") === "message_start") {
+    return true;
+  }
+  return undefined;
+}
+
+export { textViolations, utteranceOf };

@@ -65,4 +65,23 @@ function startFailureCounter(): (event: TraceEvent) => number {
   };
 }
 
-export { openConfigsOf, openConfigTracker, startFailureCounter };
+interface TeardownState {
+  readonly isInputClosed: boolean;
+  readonly last: number | undefined;
+  readonly refusedOpen: ReadonlySet<number>;
+  readonly exited: ReadonlySet<number>;
+  readonly gone: ReadonlySet<number>;
+}
+
+/** Whether `launch`'s close is the session's teardown cutting off a pending change, not a failed open or a detached exit. */
+function isTeardownClose(walk: TeardownState, launch: number): boolean {
+  return (
+    walk.isInputClosed &&
+    walk.last === launch &&
+    !walk.refusedOpen.has(launch) &&
+    !walk.exited.has(launch) &&
+    !walk.gone.has(launch)
+  );
+}
+
+export { isTeardownClose, openConfigsOf, openConfigTracker, startFailureCounter };

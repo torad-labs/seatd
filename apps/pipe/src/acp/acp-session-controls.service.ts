@@ -45,6 +45,7 @@ import {
   storeManifests,
   trackImmediate,
 } from "./acp-session-mcp.service.ts";
+import { noteControlRequest } from "./acp-session-pending-controls.service.ts";
 import { settleToolPermission } from "./acp-session-settle.service.ts";
 
 function persistParsedMcp(state: AcpSessionState, parsed: ParsedMcpServers): void {
@@ -230,6 +231,7 @@ function dispatchControlRequest(state: AcpSessionState, line: JsonRecord, sealIn
   if (requestId === undefined || request === undefined) {
     return;
   }
+  noteControlRequest(state, requestId);
   const name = requestNameOf(request);
   if (name === undefined) {
     state.deps.writeLine(brokenLineReplyOf(requestId, stringField(request, "subtype")));

@@ -204,11 +204,14 @@ function isSentNowAhead(trace: Trace, uuid: string | undefined): boolean {
   );
 }
 
+export type { PromptFacts, PromptGiven };
 export {
+  carriedBy,
   isCancelledAsSuccess,
   isCreditedWithLostCopy,
   isGivenBackSpent,
   isLetGoByOwnCancel,
   isSentNowAhead,
   isSteerHeldPastFailure,
+  promptFactsOf,
 };

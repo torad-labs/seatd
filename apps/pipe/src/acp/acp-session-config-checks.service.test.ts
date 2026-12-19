@@ -105,7 +105,7 @@ test("a running agy's refusal left out of an error is caught", () => {
     ...OPENED,
     setModel("d-2", UNOFFERED_MODEL),
     { kind: "config", launch: 0, option: "model", value: XENON_ID, refusal: XENON_REFUSED },
-    refusal("d-2", "The agent is not available to confirm the configuration."),
+    refusal("d-2", "session closed before agy answered"),
     SETTLED,
   ];
   expect(verdictsOf(trace)).toEqual([
@@ -127,6 +127,34 @@ test("a model refused at the open a change started, answered without agy's words
   expect(aboutOf(trace, "d-2")).toEqual([
     ["an error leaving out agy's refusal of model at open", "d-2", false],
   ]);
+});
+
+test("a closed connection while Desktop's input is open does not excuse the model checks", () => {
+  const trace: Trace = [
+    ...OPENED,
+    { kind: "exited", launch: 0 },
+    setModel("d-2", ARGON_NAME),
+    { kind: "closed", launch: 0 },
+    { kind: "opened", launch: 1 },
+    {
+      kind: "config",
+      launch: 1,
+      option: "model",
+      value: ARGON_ID,
+      refusal: `Model "${ARGON_ID}" is not offered`,
+    },
+    refusal("d-2", "session closed before agy answered"),
+    SETTLED,
+  ];
+  const verdicts = aboutOf(trace, "d-2");
+  expect(verdicts.some(([subject, , excused]) => subject.startsWith("a model agy offers") && !excused)).toBe(
+    true,
+  );
+  expect(
+    verdicts.some(
+      ([subject, , excused]) => subject.startsWith("an error leaving out agy's refusal") && !excused,
+    ),
+  ).toBe(true);
 });
 
 test("a change sent before initialize but answered once the open had begun is not excused as a launch flag", () => {
@@ -180,7 +208,7 @@ test("a running agy's first refusal of a model, after an open that asked for non
     answer("d-1"),
     setModel("d-2", UNOFFERED_MODEL),
     { kind: "config", launch: 0, option: "model", value: XENON_ID, refusal: XENON_REFUSED },
-    refusal("d-2", "The agent is not available to confirm the configuration."),
+    refusal("d-2", "session closed before agy answered"),
     SETTLED,
   ];
   expect(verdictsOf(trace)).toEqual([
