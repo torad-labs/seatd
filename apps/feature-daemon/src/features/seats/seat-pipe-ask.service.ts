@@ -148,11 +148,7 @@ function recordAskIn(
   ctx.askedAt.set(seat, { at: ctx.clock.monotonicMs(), token: ask.token, target });
 }
 
-function forgetTargetIn(
-  ctx: Pick<WaitContext, "askedAt">,
-  seat: SeatName,
-  token: string,
-): void {
+function forgetTargetIn(ctx: Pick<WaitContext, "askedAt">, seat: SeatName, token: string): void {
   const asked = ctx.askedAt.get(seat);
   if (asked?.token === token) {
     ctx.askedAt.set(seat, { ...asked, target: undefined });
