@@ -9,6 +9,7 @@ import type { PeerDelivery } from "./acp-peer.types.ts";
 import { takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads, withUnnamedRead } from "./acp-prompt-reads.policy.ts";
 import { takeUnreadAtTurnStart } from "./acp-read-table.service.ts";
+import { markOpenerRefused } from "./acp-refused-opener.service.ts";
 import { type AcpSessionState, releaseReadyHead } from "./acp-session-mcp.service.ts";
 import {
   isReadWatchable,
@@ -274,7 +275,7 @@ function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, 
   void answer.then(
     (settled: AcpAnswer): void => {
       if (isPromptNotAdmitted(settled) && isPromptOfTurn(state.steer, opener)) {
-        state.steer.isOpenerRefused = true;
+        markOpenerRefused(state.steer, opener.uuid);
       }
     },
     (error: unknown): void => {

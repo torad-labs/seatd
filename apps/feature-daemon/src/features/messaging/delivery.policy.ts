@@ -43,8 +43,16 @@ export const DRAFT_WAIT_WINDOW_MS = 20_000;
  */
 export const DRAFT_IN_INPUT = "draft in the input box: nothing pasted";
 
+/** The same when the screen carried no styles at all, so a dim next-prompt suggestion cannot be told from a draft. */
+export const UNSTYLED_INPUT_BOX =
+  "text in the input box, but the screen has no styles so a suggestion and a draft look alike: nothing pasted";
+
 /** The same for a program that draws a composer and no box, where `submit-draft` cannot serve. */
 export const DRAFT_IN_COMPOSER = "draft in the composer: nothing pasted";
+
+/** The same when the screen carried no styles at all, so a dim placeholder cannot be told from a draft. */
+export const UNSTYLED_COMPOSER =
+  "text in the composer, but the screen has no styles so a suggestion and a draft look alike: nothing pasted";
 
 /**
  * The same for a program whose profile names neither: its whole screen is read as its input, so any text on it
@@ -52,16 +60,33 @@ export const DRAFT_IN_COMPOSER = "draft in the composer: nothing pasted";
  */
 export const SCREEN_HOLDS_TEXT = "no input box known and the screen holds text: nothing pasted";
 
-/** The reason for text found in what seatd reads as the seat's input; a kind not known is the box, the loop's default. */
+/**
+ * The reason for text found in what seatd reads as the seat's input; a kind not known is the box, the loop's default.
+ * When `hasScreenStyles` is false, the screen carried no styles at all, so a dim suggestion or placeholder cannot be
+ * told from typed text and the reason says so instead of reporting a draft.
+ */
 export function draftReasonOf(
   input: InputKind | undefined,
-): typeof DRAFT_IN_INPUT | typeof DRAFT_IN_COMPOSER | typeof SCREEN_HOLDS_TEXT {
+  options?: { readonly hasScreenStyles?: boolean | undefined },
+):
+  | typeof DRAFT_IN_INPUT
+  | typeof UNSTYLED_INPUT_BOX
+  | typeof DRAFT_IN_COMPOSER
+  | typeof UNSTYLED_COMPOSER
+  | typeof SCREEN_HOLDS_TEXT {
+  const isUnstyled = options?.hasScreenStyles === false;
   switch (input) {
     case "composer":
+      if (isUnstyled) {
+        return UNSTYLED_COMPOSER;
+      }
       return DRAFT_IN_COMPOSER;
     case "screen":
       return SCREEN_HOLDS_TEXT;
     default:
+      if (isUnstyled) {
+        return UNSTYLED_INPUT_BOX;
+      }
       return DRAFT_IN_INPUT;
   }
 }
@@ -78,8 +103,10 @@ export function failureKindOf(
 ): "draft-in-input" | "draft-in-composer" | "screen-holds-text" | "input-hidden" | "input-not-shown" | null {
   switch (reason) {
     case DRAFT_IN_INPUT:
+    case UNSTYLED_INPUT_BOX:
       return "draft-in-input";
     case DRAFT_IN_COMPOSER:
+    case UNSTYLED_COMPOSER:
       return "draft-in-composer";
     case SCREEN_HOLDS_TEXT:
       return "screen-holds-text";

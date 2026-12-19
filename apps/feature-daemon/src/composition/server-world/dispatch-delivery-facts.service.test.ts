@@ -5,6 +5,8 @@ import {
   INPUT_HIDDEN,
   INPUT_NOT_SHOWN,
   SCREEN_HOLDS_TEXT,
+  UNSTYLED_COMPOSER,
+  UNSTYLED_INPUT_BOX,
 } from "#features/messaging/delivery.policy.ts";
 import { harness, queuedRow, replyOf } from "./_dispatch-world.ts";
 
@@ -16,14 +18,16 @@ describe("a delivery row's route and failure kind", () => {
     const world = harness();
     const kinds = [
       [DRAFT_IN_INPUT, "draft-in-input"],
+      [UNSTYLED_INPUT_BOX, "draft-in-input"],
       [DRAFT_IN_COMPOSER, "draft-in-composer"],
+      [UNSTYLED_COMPOSER, "draft-in-composer"],
       [SCREEN_HOLDS_TEXT, "screen-holds-text"],
       [INPUT_HIDDEN, "input-hidden"],
       [INPUT_NOT_SHOWN, "input-not-shown"],
       ["modal-held", null],
     ] as const;
-    for (const [failureReason, failureKind] of kinds) {
-      const messageId = `message-${failureKind}`;
+    for (const [index, [failureReason, failureKind]] of kinds.entries()) {
+      const messageId = `message-${index}-${failureKind}`;
       world.features.deliveries.insert({ ...queuedRow(), messageId, state: "failed", failureReason });
       const row = replyOf(await world.run("deliveryStatus", { messageId }));
       expect(row.failureKind).toBe(failureKind);

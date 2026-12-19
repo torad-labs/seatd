@@ -17,7 +17,7 @@ import {
   typeKeys,
   type Waiting,
 } from "./input-watch.service.ts";
-import type { InputLine, ScreenHash, SeatGone, SubmitLimits } from "./submit.types.ts";
+import type { InputLine, ScreenHash, SeatClosing, SeatGone, SubmitLimits } from "./submit.types.ts";
 
 /** What one step's effects came to: the input they produced at once, the wait now open, or the end. */
 interface EffectsRun {
@@ -171,10 +171,11 @@ export type DraftSubmitReceipt = Exclude<DraftSubmitMachineOutcome, { readonly k
 };
 
 /**
- * The ends that are not a reply: the seat is gone before any key, its terminal refused the key while the seat lives
- * (`holderLost` leaves it unknown whether the Enter arrived), or its profile names no input box.
+ * The ends that are not a reply: the seat is gone before any key, its live run recorded its Done and is ending, its
+ * terminal refused the key while the seat lives (`holderLost` leaves it unknown whether the Enter arrived), or its
+ * profile names no input box.
  */
-export type DraftSubmitFailure = SeatGone | SeatInputRefused | { readonly kind: "noInputBox" };
+export type DraftSubmitFailure = SeatGone | SeatClosing | SeatInputRefused | { readonly kind: "noInputBox" };
 
 export interface DraftSubmitService {
   /**

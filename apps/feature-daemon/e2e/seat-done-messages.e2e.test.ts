@@ -1,6 +1,14 @@
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { awaitAlive, awaitDelivery, awaitSeatGone } from "./_awaits.ts";
-import { ACTUATED_OR_TERMINAL, createFleetWorld, type FleetDaemon, SLOW_TEST_TIMEOUT_MS } from "./_fleet.ts";
+import {
+  ACTUATED_OR_TERMINAL,
+  appendTo,
+  createFleetWorld,
+  type FleetDaemon,
+  SLOW_TEST_TIMEOUT_MS,
+  TERMINAL_STATES,
+  userTurn,
+} from "./_fleet.ts";
 import { drive, refusalOf, unwrap } from "./_harness.ts";
 import { deliverWork, resultOf, SEAT, seatClientOf, startConfirmingSeat, stopSeat } from "./_seat-done.ts";
 
@@ -90,12 +98,12 @@ test(
 );
 
 test(
-  "a follow-up without a work id clears the run's work, so a late Done for the earlier work is refused as superseded",
+  "a follow-up without a work id clears the run's work, so a late Done for the earlier work is refused as superseded, and a plain Done is accepted once it is delivered",
   async () => {
     const { daemon, transcript, token } = await startConfirmingSeat(world);
     const asSeat = await seatClientOf(world, { daemon, token });
     await deliverWork(daemon, { workId: "task-1", transcript });
-    unwrap(await daemon.host.sendMessage({ seat: SEAT, text: "and now something else" }));
+    const followUp = unwrap(await daemon.host.sendMessage({ seat: SEAT, text: "and now something else" }));
 
     const now = await resultOf(daemon, { seat: SEAT });
     expect(now).toMatchObject({ state: "running" });
@@ -103,6 +111,120 @@ test(
     expect(refusalOf(await asSeat.done({ result: "task 1 is done", workId: "task-1" })).reason).toStartWith(
       "work-superseded:",
     );
+    expect(refusalOf(await asSeat.done({ result: "all done" })).reason).toStartWith("undelivered-work:");
+
+    await awaitDelivery(daemon, followUp.messageId, { states: ACTUATED_OR_TERMINAL });
+    await appendTo(transcript, userTurn("host: and now something else"));
+    expect((await awaitDelivery(daemon, followUp.messageId, { states: TERMINAL_STATES })).state).toBe(
+      "confirmed",
+    );
+
+    const receipt = unwrap(await asSeat.done({ result: "all done" }));
+    expect(receipt).toMatchObject({ isRepeated: false, workId: undefined });
+    asSeat.close();
+    await awaitSeatGone(daemon, SEAT, { what: "the seat ended by its plain Done" });
+    expect(await resultOf(daemon, { seat: SEAT, episode: receipt.episode })).toMatchObject({
+      state: "done",
+      result: "all done",
+    });
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
+
+test(
+  "a name-addressed idempotency key answers the first message regardless of whether the first send or the retry carried a work id",
+  async () => {
+    const { daemon, transcript, token } = await startConfirmingSeat(world);
+    const asSeat = await seatClientOf(world, { daemon, token });
+
+    const taggedFirst = await deliverWork(daemon, {
+      workId: "task-1",
+      transcript,
+      idempotencyKey: "tagged-first",
+    });
+    expect(
+      unwrap(
+        await daemon.host.sendMessage({ seat: SEAT, text: "hello builder", idempotencyKey: "tagged-first" }),
+      ).messageId,
+    ).toBe(taggedFirst);
+    expect(await resultOf(daemon, { seat: SEAT })).toMatchObject({ state: "running", workId: "task-1" });
+
+    const untagged = unwrap(
+      await daemon.host.sendMessage({ seat: SEAT, text: "untagged first", idempotencyKey: "untagged-first" }),
+    );
+    await awaitDelivery(daemon, untagged.messageId, { states: ACTUATED_OR_TERMINAL });
+    await appendTo(transcript, userTurn("host: untagged first"));
+    expect((await awaitDelivery(daemon, untagged.messageId, { states: TERMINAL_STATES })).state).toBe(
+      "confirmed",
+    );
+    expect(
+      unwrap(
+        await daemon.host.sendMessage({
+          seat: SEAT,
+          text: "untagged first",
+          workId: "task-2",
+          idempotencyKey: "untagged-first",
+        }),
+      ).messageId,
+    ).toBe(untagged.messageId);
+    const afterRetry = await resultOf(daemon, { seat: SEAT });
+    expect(afterRetry).toMatchObject({ state: "running" });
+    expect("workId" in afterRetry && afterRetry.workId !== undefined).toBe(false);
+
+    unwrap(await asSeat.done({ result: "finished" }));
+    expect(
+      unwrap(
+        await daemon.host.sendMessage({ seat: SEAT, text: "hello builder", idempotencyKey: "tagged-first" }),
+      ).messageId,
+    ).toBe(taggedFirst);
+    expect(
+      unwrap(
+        await daemon.host.sendMessage({
+          seat: SEAT,
+          text: "untagged first",
+          workId: "task-2",
+          idempotencyKey: "untagged-first",
+        }),
+      ).messageId,
+    ).toBe(untagged.messageId);
+  },
+  SLOW_TEST_TIMEOUT_MS,
+);
+
+test(
+  "after a renamed seat's run ends, a retry addressed by its new name answers the first message and sends nothing to a later run",
+  async () => {
+    const renamed = "builder-renamed";
+    const { daemon, transcript, token } = await startConfirmingSeat(world);
+    unwrap(await daemon.host.seatRename(SEAT, renamed));
+    const key = "send-after-rename";
+    const sent = unwrap(
+      await daemon.host.sendMessage({
+        seat: renamed,
+        text: "hello builder",
+        workId: "task-1",
+        idempotencyKey: key,
+      }),
+    );
+    await awaitDelivery(daemon, sent.messageId, { states: ACTUATED_OR_TERMINAL });
+    await appendTo(transcript, userTurn("host: hello builder"));
+    expect((await awaitDelivery(daemon, sent.messageId, { states: TERMINAL_STATES })).state).toBe(
+      "confirmed",
+    );
+
+    const asSeat = await seatClientOf(world, { daemon, token });
+    unwrap(await asSeat.done({ result: "done under new name", workId: "task-1" }));
+    asSeat.close();
+    await awaitSeatGone(daemon, renamed, { what: "the renamed seat ended by its own Done" });
+
+    const message = { seat: renamed, text: "hello builder", workId: "task-1", idempotencyKey: key };
+    expect(unwrap(await daemon.host.sendMessage(message)).messageId).toBe(sent.messageId);
+
+    unwrap(await daemon.host.start({ seat: renamed }));
+    expect(unwrap(await daemon.host.sendMessage(message)).messageId).toBe(sent.messageId);
+    const nextRun = await resultOf(daemon, { seat: renamed });
+    expect(nextRun).toMatchObject({ state: "running", seat: renamed });
+    expect("workId" in nextRun && nextRun.workId !== undefined).toBe(false);
   },
   SLOW_TEST_TIMEOUT_MS,
 );

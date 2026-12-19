@@ -67,6 +67,7 @@ function createMemoryMessaging(
     repository: doubles.deliveries,
     ids: doubles.ids,
     clock: doubles.clock,
+    logger: doubles.logger,
     submit: createMessagingSubmitBridge({
       seats,
       screens,

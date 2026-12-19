@@ -10,6 +10,7 @@ import { markLine } from "../style/blocks.policy.ts";
 import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Block, Line } from "../style/rich-line.types.ts";
+import { endedOf, isUnknownSeat, reportEnded } from "./wait-ended.service.ts";
 import {
   type EventPump,
   pumpOf,
@@ -177,6 +178,37 @@ function abandonExchange(context: CommandContext, command: SeatWaitCommand): num
   return reportTimeout(command, context);
 }
 
+/**
+ * When `subscribe` refuses with `UNKNOWN_SEAT` and the caller accepts `dead`, check `status`: a tombstone seat
+ * answers its full status (`hasExited: true`), and a reaped seat (pipe, killed, evicted) answers `UNKNOWN_SEAT`
+ * carrying recorded exit facts (`ended`).
+ */
+async function settledExitedSeat(
+  command: SeatWaitCommand,
+  context: CommandContext,
+  budget: Budget,
+): Promise<number | undefined> {
+  const answer = await boundedBy(context.client.status(command.seat), budget);
+  if (answer.kind === "timedOut") {
+    return abandonExchange(context, command);
+  }
+  const current = answer.value;
+  if (current.ok) {
+    if (observedStateOf(current.value) === "dead") {
+      return reportMatched(context, { matched: "dead", status: current.value });
+    }
+    return undefined;
+  }
+  const ended = endedOf(current.error);
+  if (ended !== undefined) {
+    return reportEnded(context, { seat: command.seat, ended });
+  }
+  if (isUnknownSeat(current.error)) {
+    return undefined;
+  }
+  return reportFailure(context.report, { failure: failureOf(current.error) });
+}
+
 /** The exit code once the status settles the wait, or undefined while it does not. */
 async function settledByStatus(
   command: SeatWaitCommand,
@@ -189,6 +221,10 @@ async function settledByStatus(
   }
   const current = answer.value;
   if (!current.ok) {
+    const ended = endedOf(current.error);
+    if (ended !== undefined && command.until.includes("dead")) {
+      return reportEnded(context, { seat: command.seat, ended });
+    }
     return reportFailure(context.report, { failure: failureOf(current.error) });
   }
   const observed = observedStateOf(current.value);
@@ -235,12 +271,19 @@ async function waitCommand(
   if (deadlineMs !== undefined && clock.now() >= deadlineMs) {
     return reportTimeout(command, context);
   }
-  const subscription = await boundedBy(context.client.subscribe(command.seat), { clock, deadlineMs });
+  const budget: Budget = { clock, deadlineMs };
+  const subscription = await boundedBy(context.client.subscribe(command.seat), budget);
   if (subscription.kind === "timedOut") {
     return abandonExchange(context, command);
   }
   const subscribed = subscription.value;
   if (!subscribed.ok) {
+    if (isUnknownSeat(subscribed.error) && command.until.includes("dead")) {
+      const exited = await settledExitedSeat(command, context, budget);
+      if (exited !== undefined) {
+        return exited;
+      }
+    }
     return reportFailure(context.report, { failure: failureOf(subscribed.error) });
   }
   const pump = pumpOf(context.client.events()[Symbol.asyncIterator]());

@@ -1,9 +1,9 @@
 import type { SeatName } from "#kernel/seat-name.ts";
-import { draftReasonOf, INPUT_NOT_SHOWN } from "./delivery.policy.ts";
+import { INPUT_NOT_SHOWN } from "./delivery.policy.ts";
 import type { HoldReason, StoredDelivery } from "./delivery.types.ts";
 import type { MessageChannelOutcome } from "./message-channel.port.ts";
 import { deliverOverChannel, holdNative, prepareChannel } from "./messaging-channel.service.ts";
-import { actuating, advance, refuse } from "./messaging-outbox.service.ts";
+import { actuating, advance, refuse, refuseForDraft } from "./messaging-outbox.service.ts";
 import { paste } from "./messaging-paste.service.ts";
 import { isCurrentRecipient, type MessagingState } from "./messaging-state.service.ts";
 import { baselineBeforePaste, baselineChanges } from "./messaging-transcript.service.ts";
@@ -92,7 +92,7 @@ function waitForInput(state: MessagingState, row: StoredDelivery, reason = INPUT
   return waitOrRefuse(state, row, {
     since: state.inputWaitSince,
     windowMs: state.inputWaitWindowMs,
-    reason,
+    onTimeout: (): void => refuse(state, row, { reason }),
   });
 }
 
@@ -109,24 +109,24 @@ function waitForDraft(state: MessagingState, row: StoredDelivery): Waited {
   return waitOrRefuse(state, row, {
     since: state.draftWaitSince,
     windowMs: state.draftWaitWindowMs,
-    reason: draftReasonOf(state.submit.inputKind?.(row.recipient)),
+    onTimeout: (): void => refuseForDraft(state, row),
   });
 }
 
 /** What a wait before the paste came to: the row waits on, or its window ran out and it is settled failed. */
 type Waited = { readonly kind: "settled" } | { readonly kind: "paused" };
 
-/** One look of a wait kept in memory: the row is refused with `reason` once it has waited the window, and waits on until then. */
+/** One look of a wait kept in memory: `onTimeout` runs once the row has waited the window, and it waits on until then. */
 function waitOrRefuse(
   state: MessagingState,
   row: StoredDelivery,
-  wait: { readonly since: Map<string, number>; readonly windowMs: number; readonly reason: string },
+  wait: { readonly since: Map<string, number>; readonly windowMs: number; onTimeout(): void },
 ): Waited {
   const now = state.clock.now();
   const since = wait.since.get(row.messageId) ?? now;
   if (now - since >= wait.windowMs) {
     wait.since.delete(row.messageId);
-    refuse(state, row, { reason: wait.reason });
+    wait.onTimeout();
     return { kind: "settled" };
   }
   wait.since.set(row.messageId, since);

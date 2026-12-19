@@ -75,6 +75,13 @@ export function createMessagingSubmitBridge(deps: MessagingSubmitBridgeDeps): Su
     },
     holdsDraft: (seat: SeatName): boolean => deps.submit.holdsDraft(seat),
     inputKind: (seat: SeatName): InputKind => inputKindOf(deps.harnessOf(seat)),
+    screenHasStyles: (seat: SeatName): boolean | undefined => {
+      const cells = screens.readCells(seat);
+      if (!cells.ok || cells.value.length === 0 || cells.value.every((row) => row.length === 0)) {
+        return undefined;
+      }
+      return cells.value.some((row) => row.some((cell) => !cell.style.isDefault));
+    },
     isPaused: (): boolean => !deps.isDaemonReady(),
   };
 }

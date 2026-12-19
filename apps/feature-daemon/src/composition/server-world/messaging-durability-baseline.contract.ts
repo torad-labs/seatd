@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DRAFT_IN_INPUT,
   DRAFT_WAIT_WINDOW_MS,
   PASTE_CONFIRM_WINDOW_MS,
+  UNSTYLED_INPUT_BOX,
 } from "#features/messaging/delivery.policy.ts";
 import { builderA, type DurabilityDaemons, LOOP_MAX_ATTEMPTS } from "./_durability-world.ts";
 import { accepted } from "./_messaging-world.ts";
@@ -100,7 +100,7 @@ function describeMessagingAnsweredLoops(daemons: DurabilityDaemons): void {
       world.clock.advance(DRAFT_WAIT_WINDOW_MS);
       await world.pumpThrough();
       expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-      expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
+      expect(world.outbox.get(sent.messageId)?.failureReason).toBe(UNSTYLED_INPUT_BOX);
       expect(world.pasted).toEqual([]);
       expect(world.typed("builder-a")).toBe("");
       const shown = world.features.screens.readFrame(builderA);

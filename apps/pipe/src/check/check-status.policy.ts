@@ -36,6 +36,53 @@ interface ErrorsLog {
 
 /** What Linux puts after the path of a running program whose file was removed or replaced since it started. */
 const DELETED_SUFFIX = " (deleted)";
+const PIPE_NAME = "seatd-pipe";
+const MULTICALL_NAME = "seatd";
+const MULTICALL_APPLET = "pipe";
+const PROC_EXE_PATTERN = /^\/proc\/\d+\/exe$/u;
+
+function baseNameOf(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+function isPipeBinaryName(name: string, applet: string | undefined): boolean {
+  return name === PIPE_NAME || (name === MULTICALL_NAME && applet === MULTICALL_APPLET);
+}
+
+/**
+ * Whether a `/proc/<pid>/cmdline` can be a `seatd-pipe` process and merits reading `/proc/<pid>/exe`: either
+ * `argv[0]` names `seatd-pipe` / `seatd pipe` directly, or it was launched through `/proc/<pid>/exe`.
+ */
+function isPipeCandidate(cmdline: string): boolean {
+  const [program, applet] = cmdline.split("\0");
+  return (
+    program !== undefined && (isPipeBinaryName(baseNameOf(program), applet) || PROC_EXE_PATTERN.test(program))
+  );
+}
+
+/**
+ * Whether a Linux process described by `/proc/<pid>/cmdline` and (when readable) `/proc/<pid>/exe` is a running
+ * `seatd-pipe`. Processes started through `/proc/<parentPid>/exe` carry argv[0] basename `"exe"`, so they are
+ * recognized from their resolved `exe` target (with `" (deleted)"` stripped) rather than guessing when `exe` is
+ * unreadable or points to an unrelated binary.
+ */
+function isPipeCommand(cmdline: string, exe?: string | undefined): boolean {
+  const [program, applet] = cmdline.split("\0");
+  if (program === undefined) {
+    return false;
+  }
+  if (isPipeBinaryName(baseNameOf(program), applet)) {
+    return true;
+  }
+  if (exe !== undefined && PROC_EXE_PATTERN.test(program)) {
+    let target = exe;
+    if (target.endsWith(DELETED_SUFFIX)) {
+      target = target.slice(0, -DELETED_SUFFIX.length);
+    }
+    return isPipeBinaryName(baseNameOf(target), applet);
+  }
+  return false;
+}
 
 const DATE_LENGTH = 10;
 
@@ -249,4 +296,4 @@ function checkDataLines(problems: readonly string[], profilesFile: string): read
 }
 
 export type { ErrorsLog, RunningPipe, StatusLine };
-export { agentCheckLine, checkDataLines, pipeBuildsLine };
+export { agentCheckLine, checkDataLines, isPipeCandidate, isPipeCommand, pipeBuildsLine };

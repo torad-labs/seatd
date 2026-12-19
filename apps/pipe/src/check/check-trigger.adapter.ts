@@ -2,6 +2,7 @@ import { placeRoot } from "@seatd/client/root-finder";
 import { openToAppendSync } from "../adapters/host-files/append-file.adapter.ts";
 import { closeFileSync } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
+import { hostLinuxPid } from "../composition/platform.ts";
 import { agentFileOn, readAttempt, readRecords, thisBuild, triggerLogsOf } from "./check-host.adapter.ts";
 import { CHECK_RUN_VARIABLE } from "./check-launch.policy.ts";
 import { loadChecks } from "./check-load.adapter.ts";
@@ -26,7 +27,7 @@ function startDetached(
   env: Readonly<Record<string, string | undefined>>,
   input: { readonly root: string; readonly harness: string },
 ): void {
-  const self = ownSelfCommand(undefined);
+  const self = ownSelfCommand(hostLinuxPid());
   const logs = triggerLogsOf(input.root, input.harness);
   const output = openToAppendSync(logs.output);
   try {

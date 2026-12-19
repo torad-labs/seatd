@@ -59,3 +59,42 @@ test("routes a multi-call seatd binary via leading pipe subcommand unless derefe
     leadingArgs: [],
   });
 });
+
+test("names /proc/<pid>/exe on Linux even when execPath carries the deleted suffix", () => {
+  const deleted = "/opt/seatd/seatd-pipe (deleted)";
+  expect(selfCommandOf({ execPath: deleted, linuxLauncherPid: 4200 })).toEqual({
+    path: "/proc/4200/exe",
+    leadingArgs: [],
+  });
+  expect(selfCommandOf({ execPath: deleted, linuxLauncherPid: 4200, isMulticall: true })).toEqual({
+    path: "/proc/4200/exe",
+    leadingArgs: ["pipe"],
+  });
+});
+
+test("strips the Linux deleted suffix when naming the surviving on-disk command after rename-over", () => {
+  const fullDir = scratchDirOf();
+  const fullSeatd = `${fullDir}/seatd`;
+  writeFileSync(fullSeatd, "new-binary");
+  expect(selfCommandOf({ execPath: `${fullSeatd} (deleted)`, isMulticall: true })).toEqual({
+    path: realpathSync(fullSeatd),
+    leadingArgs: ["pipe"],
+  });
+
+  const slimDir = scratchDirOf();
+  const slimPipe = `${slimDir}/seatd-pipe`;
+  writeFileSync(slimPipe, "new-binary");
+  expect(selfCommandOf({ execPath: `${slimPipe} (deleted)`, isMulticall: true })).toEqual({
+    path: realpathSync(slimPipe),
+    leadingArgs: [],
+  });
+
+  const symlinkDir = scratchDirOf();
+  const targetSeatd = `${symlinkDir}/seatd`;
+  writeFileSync(targetSeatd, "new-binary");
+  symlinkSync("seatd", `${symlinkDir}/seatd-pipe`);
+  expect(selfCommandOf({ execPath: `${symlinkDir}/seatd-pipe (deleted)`, isMulticall: true })).toEqual({
+    path: realpathSync(targetSeatd),
+    leadingArgs: ["pipe"],
+  });
+});

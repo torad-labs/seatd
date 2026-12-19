@@ -46,7 +46,7 @@ export const PIPE_ORIGIN_MIGRATION_SQL = `
   CREATE INDEX episodes_pipe_origin ON episodes(pipe_origin) WHERE pipe_origin IS NOT NULL;
 `;
 
-/** Migration 29: first-class seat classification (`kind`, `ephemeral`, `tags`) persisted on each episode. */
+/** Migration 31: first-class seat classification (`kind`, `ephemeral`, `tags`) persisted on each episode. */
 export const EPISODE_CLASSIFICATION_MIGRATION_SQL = `
   ALTER TABLE episodes ADD COLUMN seat_kind TEXT NOT NULL DEFAULT 'interactive' CHECK (seat_kind IN ('interactive', 'worker'));
   ALTER TABLE episodes ADD COLUMN is_ephemeral INTEGER NOT NULL DEFAULT 0 CHECK (is_ephemeral IN (0, 1));

@@ -33,6 +33,7 @@ function queuedRow(input: EnqueueInput, seed: RowSeed): StoredDelivery {
     recipient: input.recipient,
     recipientEpisode: input.recipientEpisode,
     ...(input.isManaged === true && { isManaged: true }),
+    ...(input.isNamedKey === true && { isNamedKey: true }),
     ...(seed.session !== undefined && { recipientSession: seed.session }),
     text: input.stamped,
     delivery: input.delivery,

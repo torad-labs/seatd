@@ -4,6 +4,7 @@ import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { SubmitArguments } from "@seatd/protocol/verbs-seat-input";
 import { invalidSeatNameFailure, renderScreenHash } from "@seatd/protocol/wire-refusals";
 import type { Result } from "#kernel/result.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { SubmitFailure, SubmitReceipt } from "./submit.service.ts";
@@ -37,6 +38,12 @@ async function runSubmit(context: SubmitContext, args: SubmitArguments): Promise
 function submitFailureOf(failure: SubmitFailure, seat: string): WireFailure {
   if (failure.kind === "seatGone") {
     return { code: "UNKNOWN_SEAT", reason: `no screen for seat: ${seat}` };
+  }
+  if (failure.kind === "seatClosing") {
+    return {
+      code: "BACKEND_DENIED",
+      reason: `seat-closing: seat ${seat} recorded its Done for ${formatSeatId(failure.episode)} and its run is ending; start or resume it to send more; nothing was typed`,
+    };
   }
   if (failure.kind === "inputRefused") {
     // Keys the terminal took before this write stay typed, so the reply never says nothing was sent.

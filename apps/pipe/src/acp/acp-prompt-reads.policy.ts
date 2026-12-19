@@ -263,6 +263,20 @@ function isAwaitingRead(reads: PromptReads, uuid: string): boolean {
   return reads.sent.some((sent) => sent.uuid === uuid || sent.joined.includes(uuid));
 }
 
+/** True while the specific prompt carrying `uuid` followed by `joined` still awaits its read. */
+function isJoinedPromptAwaitingRead(
+  reads: PromptReads,
+  uuid: string,
+  joined: readonly { readonly uuid: string }[],
+): boolean {
+  return reads.sent.some(
+    (sent) =>
+      sent.uuid === uuid &&
+      sent.joined.length === joined.length &&
+      joined.every((given, index) => sent.joined[index] === given.uuid),
+  );
+}
+
 export type { PromptRead, PromptReads, SentPrompt };
 export {
   bodyOfPrompt,
@@ -270,6 +284,7 @@ export {
   createPromptReads,
   cutBodyOfRead,
   isAwaitingRead,
+  isJoinedPromptAwaitingRead,
   withCutRead,
   withJoinedTurnedAway,
   withPromptCopy,

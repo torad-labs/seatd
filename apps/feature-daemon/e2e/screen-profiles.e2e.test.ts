@@ -3,6 +3,7 @@ import {
   DRAFT_IN_INPUT,
   DRAFT_WAIT_WINDOW_MS,
   SCREEN_HOLDS_TEXT,
+  UNSTYLED_INPUT_BOX,
 } from "#features/messaging/delivery.policy.ts";
 import { awaitDelivery, awaitSeatGone } from "./_awaits.ts";
 import { createCleanups } from "./_cleanups.ts";
@@ -205,14 +206,39 @@ describe("messaging holds a paste for the dialogs of the harness a seat runs", (
   );
 });
 
-describe("a message to a claude seat whose input box holds a draft", () => {
+describe("a message to a claude seat whose input box holds text", () => {
   test(
-    "waits on the draft in the box and fails as a draft in the input, with no key sent to the seat",
+    "on an unstyled screen, reports that a suggestion and a draft look alike and sends no key",
     async () => {
       const home = await homeWithAgents();
       const { daemon, recording } = await bootPlaying(home, {
         screens: [],
-        start: boxedScreen("a draft someone left"),
+        start: boxedScreen("Say hello again."),
+      });
+      unwrap(await daemon.host.declare({ seat: "claude-a", provider: "claude", workDir: home.rootDir }));
+      unwrap(await daemon.host.start({ seat: "claude-a" }));
+      const beforeMessage = recording.typedInto("claude-a").slice();
+
+      const queued = unwrap(await daemon.host.sendMessage({ seat: "claude-a", text: "hello" }));
+      const ended = await awaitDelivery(daemon, queued.messageId, { states: TERMINAL_STATES });
+
+      expect(ended.state).toBe("failed");
+      expect(ended.failureReason).toBe(UNSTYLED_INPUT_BOX);
+      expect(ended.failureKind).toBe("draft-in-input");
+      expect(ended.route).toBe("terminal");
+      expect(ended.updatedAt - ended.enqueuedAt).toBeGreaterThanOrEqual(DRAFT_WAIT_WINDOW_MS);
+      expect(recording.typedInto("claude-a")).toEqual(beforeMessage);
+    },
+    DELIVERY_TEST_TIMEOUT_MS,
+  );
+
+  test(
+    "on a styled screen, waits on the draft in the box and fails as a draft in the input, with no key sent to the seat",
+    async () => {
+      const home = await homeWithAgents();
+      const { daemon, recording } = await bootPlaying(home, {
+        screens: [],
+        start: `${CLEAR_SCREEN}\u001b[36mClaude Code v2.1.302\u001b[0m\r\n${RULE}\r\n❯ a draft someone left\r\n${RULE}\r\n  ? for shortcuts`,
       });
       unwrap(await daemon.host.declare({ seat: "claude-a", provider: "claude", workDir: home.rootDir }));
       unwrap(await daemon.host.start({ seat: "claude-a" }));

@@ -1,5 +1,12 @@
 import { DEFAULT_FLAGS, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
+import type { ModelOp } from "./_acp-session-model-ops.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
+
+const USER: ModelOp = { kind: "user" };
+const READ: ModelOp = { kind: "read", isCut: false };
+const EXIT: ModelOp = { kind: "exit", isPromptFirst: false };
+const STOP: ModelOp = { kind: "interrupt" };
+const CANCEL: ModelOp = { kind: "finish", end: "cancelled" };
 
 /*
  * Sequences that showed a person's steered message shown, given again or credited wrongly around `agy`'s reads of it,
@@ -38,6 +45,29 @@ const READ_SEQUENCES: readonly Regression[] = [
     ops: [{ kind: "user" }, { kind: "user" }, { kind: "exit" }],
   },
   {
+    name: "#87: a steered message agy read before exiting ends the turn as an error and neither message is resent",
+    ops: [USER, USER, READ, READ, EXIT],
+  },
+  {
+    name: "#87: an opener agy read before taking a steer and exiting is not resent; the unread steer runs next",
+    ops: [USER, READ, USER, { kind: "exit" }],
+  },
+  {
+    name: "two messages an exiting agy held unread are given again with the turn's message to the agy resuming it",
+    ops: [USER, USER, USER, EXIT, READ, READ, READ, READ, { kind: "finish", end: "end_turn" }],
+  },
+];
+
+/**
+ * Reads of the copies `agy`s lost on the conversation kept, which are the read only of a message the `agy` reading them
+ * was given again, whether they come or not. A turn `agy` ends as cancelled is a success saying so (#90), which a named
+ * exception excuses. So is the copy an `agy` keeps of a prompt it ended cancelled on its own, which it reads after that
+ * end.
+ */
+const LOST_COPY_SEQUENCES: readonly Regression[] = [
+  {
+    // With #87 fixed, launch 0's exit ends turn 1 as an error rather than reviving user-1 onto launch 1, so user-10 is
+    // read before `finish failed` and hits the separate `isSteerHeldPastFailure` defect exception.
     name:
       "a cut read of a message given again to the agy resuming its conversation is that message's, not a later one's " +
       "whose text starts the same",
@@ -59,29 +89,6 @@ const READ_SEQUENCES: readonly Regression[] = [
       { kind: "read", isCut: true },
     ],
   },
-  {
-    name: "two messages an exiting agy held unread are given again with the turn's message to the agy resuming it",
-    ops: [
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "read", isCut: false },
-      { kind: "read", isCut: false },
-      { kind: "read", isCut: false },
-      { kind: "read", isCut: false },
-      { kind: "finish", end: "end_turn" },
-    ],
-  },
-];
-
-/**
- * Reads of the copies `agy`s lost on the conversation kept, which are the read only of a message the `agy` reading them
- * was given again, whether they come or not. A turn `agy` ends as cancelled is a success saying so (#90), and the
- * opening message of a turn `agy` was lost in is given again (#87), which named exceptions excuse. So is the copy an
- * `agy` keeps of a prompt it ended cancelled on its own, which it reads after that end.
- */
-const LOST_COPY_SEQUENCES: readonly Regression[] = [
   {
     name:
       "a cut read of the copy a lost agy kept, which the prompt given again with a later message starts as, is the " +
@@ -182,6 +189,10 @@ const LOST_COPY_SEQUENCES: readonly Regression[] = [
  * invariant no exception excuses.
  */
 const HELD_SEQUENCES: readonly Regression[] = [
+  {
+    name: "#87: a message joined behind an opener in one prompt and read before exit is not dropped in a revived success",
+    ops: [USER, READ, USER, USER, STOP, CANCEL, READ, READ, READ, EXIT],
+  },
   {
     name: "two messages agy was stopped holding unread are given again as one prompt, each acted on and shown once",
     ops: [

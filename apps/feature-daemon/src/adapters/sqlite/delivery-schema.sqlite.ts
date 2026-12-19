@@ -55,3 +55,14 @@ export const DELIVERY_FAILURE_KIND_MIGRATION_SQL = `
   ALTER TABLE message_outbox ADD COLUMN failure_kind TEXT CHECK (failure_kind IN
     ('draft-in-input','draft-in-composer','screen-holds-text','input-hidden','input-not-shown','launcher-not-asking'));
 `;
+
+/**
+ * A name-addressed send pinned to its live run (e.g. for `workId`) keeps its caller key here instead of
+ * `episode_key`, so it stays in the named namespace and never collides with explicit `seat_<episode>` keys.
+ */
+export const DELIVERY_NAMED_KEY_MIGRATION_SQL = `
+  ALTER TABLE message_outbox ADD COLUMN named_key TEXT
+    CHECK (named_key IS NULL OR (recipient_episode IS NOT NULL AND episode_key IS NULL AND managed = 0));
+  CREATE UNIQUE INDEX outbox_named_episode_key ON message_outbox(recipient, named_key)
+    WHERE named_key IS NOT NULL;
+`;

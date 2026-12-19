@@ -4,6 +4,7 @@ import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { SubmitDraftArguments } from "@seatd/protocol/verb-submit-draft";
 import { invalidSeatNameFailure, renderScreenHash } from "@seatd/protocol/wire-refusals";
 import type { Result } from "#kernel/result.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { DraftSubmitFailure, DraftSubmitReceipt, DraftSubmitRequest } from "./draft-submit.service.ts";
@@ -30,6 +31,12 @@ function pipeSeatFailure(seat: SeatName): WireFailure {
 function draftFailureOf(failure: DraftSubmitFailure, seat: string): WireFailure {
   if (failure.kind === "seatGone") {
     return { code: "UNKNOWN_SEAT", reason: `no screen for seat: ${seat}` };
+  }
+  if (failure.kind === "seatClosing") {
+    return {
+      code: "BACKEND_DENIED",
+      reason: `seat-closing: seat ${seat} recorded its Done for ${formatSeatId(failure.episode)} and its run is ending; start or resume it to send more; nothing was typed`,
+    };
   }
   if (failure.kind === "inputRefused") {
     // `holderLost` leaves it unknown whether the Enter arrived, so the reply never says nothing was pressed.
@@ -103,4 +110,4 @@ function draftSubmitVerbs(features: DraftSubmitVerbPorts): DraftSubmitVerbs {
 }
 
 export type { DraftSubmitVerbPorts, DraftSubmitVerbs };
-export { draftSubmitVerbs };
+export { draftFailureOf, draftSubmitVerbs };

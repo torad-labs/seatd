@@ -193,6 +193,7 @@ describe("migration 21, the turn inbox", () => {
       const defaults = Object.fromEntries([
         ["recipient_episode", null],
         ["episode_key", null],
+        ["named_key", null],
         ["managed", 0],
         ["failure_kind", null],
       ]);

@@ -1,7 +1,7 @@
 import { transitionDelivery } from "./delivery.machine.ts";
-import { draftReasonOf, INPUT_HIDDEN } from "./delivery.policy.ts";
+import { INPUT_HIDDEN } from "./delivery.policy.ts";
 import type { StoredDelivery } from "./delivery.types.ts";
-import { advance, commit, refuse, settleActuated } from "./messaging-outbox.service.ts";
+import { advance, commit, refuse, refuseForDraft, settleActuated } from "./messaging-outbox.service.ts";
 import type { MessagingState } from "./messaging-state.service.ts";
 import type { SubmitFailure, SubmitPort } from "./submit.port.ts";
 
@@ -55,7 +55,7 @@ function writeAnswer(state: MessagingState, ready: StoredDelivery, receipt: Subm
   // its input held is untouched: the row fails at once, with the reason that says which it was, and the caller
   // knows a resend is safe (15-fleet-commands.md §4.2).
   if (answered.outcome.kind === INPUT_NOT_EMPTY) {
-    refuse(state, ready, { reason: draftReasonOf(state.submit.inputKind?.(ready.recipient)) });
+    refuseForDraft(state, ready);
     return;
   }
   if (answered.outcome.kind === INPUT_UNAVAILABLE) {

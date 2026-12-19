@@ -1,5 +1,6 @@
 import type { Workspace } from "@seatd/protocol/workspace.types";
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
+import type { DoneRepository } from "#features/done/done.repository.ts";
 import type {
   RenameCause,
   SeatRenameFailure,
@@ -182,16 +183,20 @@ function renameRunning(
 }
 
 /**
- * Once a renamed seat's process ended, its episode is recorded under the name the seat is called by and its
- * declaration moves there, so its next start, a resume after a drain or a reboot among them, runs under that name.
+ * Once a renamed seat's process ended, its episode is recorded under the name the seat is called by, its keyed
+ * messages (tagged and untagged) gain an alias under that name while keeping their original accepted address so
+ * retries under either name still match, and its declaration moves there, so its next start, a resume after a drain
+ * or a reboot among them, runs under that name.
  */
 function foldRenamedSeat(
   parts: Pick<SeatRenamesParts, "declarations" | "logger" | "now"> & {
     readonly episodes: Pick<EpisodeRepository, "renameSeat">;
+    readonly results?: Pick<DoneRepository, "renameRecipient"> | undefined;
   },
   fold: SeatNameFold,
 ): void {
   parts.episodes.renameSeat(fold.episode, fold.name);
+  parts.results?.renameRecipient(fold.episode, fold.name);
   if (parts.declarations.has(fold.seat) && !moveDeclaration(parts, { from: fold.seat, to: fold.name })) {
     parts.logger.warn("a renamed seat's declaration stays under its old name: the new one is declared", {
       seat: fold.seat,

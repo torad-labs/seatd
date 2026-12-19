@@ -48,6 +48,14 @@ function pipeEscape(): PipeEscape {
   );
 }
 
+/** This process's pid on Linux, so it names itself through `/proc/<pid>/exe`; undefined elsewhere. */
+function hostLinuxPid(): number | undefined {
+  if (hostPlatformOf(process.platform) === "linux") {
+    return process.pid;
+  }
+  return undefined;
+}
+
 /**
  * The host `seatd-pipe` runs on, read once at its start and nowhere else (.dev/plans/macos-support, milestones 01 and
  * 07): whether a process is in the containment its plan named, asked of the platform's ContainmentMembership as the
@@ -62,12 +70,13 @@ function pipeHost(): PipeHost {
     return { membershipOf: (): Membership => NOT_SAID, signals: signalNumbersOf("linux") };
   }
   const membership = membershipOn(platform);
+  const linuxLauncherPid = hostLinuxPid();
   return {
     membershipOf: (scope: string, pid: number): Membership =>
       membership.membership({ id: scope, leader: pid }, pid),
     signals: signalNumbersOf(platform),
     launcher: ownIdentity(),
-    ...(platform === "linux" && { linuxLauncherPid: process.pid }),
+    ...(linuxLauncherPid !== undefined && { linuxLauncherPid }),
   };
 }
 
@@ -212,6 +221,7 @@ function readProcStart(pid: number): Promise<string | undefined> {
 export {
   hostBootId,
   hostFolderLease,
+  hostLinuxPid,
   hostPidDomain,
   hostProcesses,
   hostSignals,

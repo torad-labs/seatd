@@ -20,7 +20,7 @@ function seatNamed(raw: string): SeatName {
   return parsed.value;
 }
 
-test("schema 28 episodes upgrade cleanly to interactive, non-ephemeral, empty tags", () => {
+test("schema 30 episodes upgrade cleanly to interactive, non-ephemeral, empty tags", () => {
   const database = new Database(":memory:", { strict: true });
   try {
     database.run("PRAGMA foreign_keys = ON");

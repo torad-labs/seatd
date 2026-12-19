@@ -5,6 +5,7 @@ import {
 } from "../adapters/host-files/check-files.adapter.ts";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { writePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
+import { hostLinuxPid } from "../composition/platform.ts";
 import { SCENARIO_NAMES } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { type Ended, enderOf, type StopSignals } from "./check-end.adapter.ts";
@@ -163,7 +164,7 @@ async function runOne(
     });
   }
   const session = startSession({
-    self: ownSelfCommand(undefined),
+    self: ownSelfCommand(hostLinuxPid()),
     check: run.check,
     folder,
     env: run.env,

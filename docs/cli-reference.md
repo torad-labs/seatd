@@ -641,7 +641,9 @@ and unknown fields from newer daemons pass through untouched in `--json`).
 
 Row fields include `seat`, `pid`, `episodeLabel`, `exited`, `exitCode`, `signal`, `workDir`, `group`, `activity`,
 `assessedActivity`, `work`, `io` (`"pipe"` for pipe seats), `launchedAs`, `inbox`, `hostSession`, `requester`, `id`,
-`kind`, `ephemeral` and `tags`; absent fields were not reported by the daemon.
+`kind`, `ephemeral` and `tags`; absent fields were not reported by the daemon. Oversized `list` rosters may omit
+default classification fields (`kind: "interactive"`, `ephemeral: false`, empty `tags`) on the wire to stay within
+`MAX_FRAME_BYTES` (256 KiB).
 
 ### top
 
@@ -820,6 +822,11 @@ waiting for events and all status reads together. A status arriving after the de
   at the match (human output previews `lastAssistant`). A match reports the activity state only; it does not prove
   that a task is finished, and `lastAssistant` is not correlated to any message you sent. `waiting` can simply mean
   the program is reading terminal input.
+- When `STATES` includes `dead` (or `exited`) and the seat has already exited, `wait` returns exit 0 with
+  `"matched":"dead"`: with its full `status` summary while the daemon still holds the seat, or with `"status":null`
+  and the daemon's recorded exit fields (`exitCode`, `signal`, `end`, `endedAt`, each when recorded) once the seat
+  has been reaped (for example a pipe seat, a killed seat, or a seat evicted from tombstones). A seat that never ran
+  still exits 3 with `UNKNOWN_SEAT`.
 - The CLI matches assessed evidence when supplied. An unknown reading never satisfies `working`, even if
   the compatibility field says `working`. An older daemon without evidence retains its original behavior.
 - Timeout: `WAIT_TIMEOUT`, exit 5. Lost connection: exit 4.
