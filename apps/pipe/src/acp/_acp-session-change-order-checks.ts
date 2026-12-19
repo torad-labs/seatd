@@ -57,7 +57,14 @@ function givenOf(event: Extract<TraceEvent, { readonly kind: "config" }>): Pick<
 /** `agy` was asked for `value` of `setting`: that change, and every earlier one of the setting, is given. */
 function onGiven(unsent: Unsent[], setting: Unsent["setting"], value: string): void {
   const last = unsent.findLastIndex((change) => change.setting === setting && change.value === value);
-  for (let at = last; at >= 0; at -= 1) {
+  // The asking value can match nothing here: a change answered with a failure holds nothing and was asked of nobody,
+  // and the request sent again under its id is then asked of `agy` — that asking stands for every earlier change of
+  // the setting, which is all of them, all sent before it.
+  let from = last;
+  if (from === -1) {
+    from = unsent.length - 1;
+  }
+  for (let at = from; at >= 0; at -= 1) {
     if (unsent[at]?.setting === setting) {
       unsent.splice(at, 1);
     }

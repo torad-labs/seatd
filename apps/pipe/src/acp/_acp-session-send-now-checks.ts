@@ -20,10 +20,9 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   table's `next-stop-when-admitted`: while the moved message's UserPromptSubmit hooks are still deciding, the turn
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
- *   `agy` refused at the door and given again later waits again until then; one never given again is the outcome
- *   rule's (`_acp-session-outcome-checks.ts`: given again, or its turn says it failed), not a message waiting to run.
- *   The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
- *   again itself, as to an `agy` opened in place of a lost one; only once the turn ends without that does it wait.
+ *   `agy` refused at the door and given again later waits again until then; one never given again answers to the
+ *   outcome rule, not to a waiting one. The message that opened the open turn stays taken while that turn is open,
+ *   refused or not: the turn gives it again itself; only once the turn ends without that does it wait.
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
  *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
  * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
@@ -31,9 +30,9 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * A `too_late` answer moves nothing, which the order the messages reach `agy` in already holds; it is the wrong answer
  * on the message that is the next to run, waiting for no message before it, while a turn is open or while `agy` is open
  * with no request unanswered, so nothing can have taken it: there, nothing stood in the way of `applied`. A message
- * given to `agy` that Desktop was not yet shown as taken in (its echo, at `agy`'s read) is still before it: `agy` has
- * not read it, and a Stop for the message sent now makes it the next turn (`settleSteersAtTurnEnd`). A message
- * whose hooks were heard from is left out, since they may hold it behind a change (the generated model runs none).
+ * given to `agy` whose echo Desktop has not been shown yet is still before it: `agy` has not read it, and a Stop for
+ * the message sent now makes it the next turn (`settleSteersAtTurnEnd`). A message whose hooks were heard from is
+ * left out, since they may hold it behind a change.
  */
 
 const INVARIANT: Invariant = "a Send now answered applied takes effect in the turn it was pressed in";
@@ -99,7 +98,6 @@ function onApplied(walk: SendNowWalk, uuid: string): void {
   walk.pressed = { uuid, waiting, owedStop, canOneGoFirst: walk.open === undefined, first: undefined };
 }
 
-/** `agy` took no prompt in `turn`: it refused each at the door, so no work ran that a stop could end. */
 function isNothingTaken(turn: OpenTurn): boolean {
   return turn.prompts.size > 0 && [...turn.prompts].every((prompt) => turn.refused.has(prompt));
 }
@@ -117,7 +115,6 @@ function onTooLate(walk: SendNowWalk, uuid: string): void {
   }
 }
 
-/** The open turn's result: it ends the turn, and settles a stop owed to it. */
 function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resultOf>>): void {
   const { pressed, open } = walk;
   if (pressed !== undefined && result.uuid === pressed.uuid) {
@@ -143,7 +140,6 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
   }
 }
 
-/** The turn of the message that went first ended: stopped, the moved message is still owed the next turn. */
 function onFirstEnded(walk: SendNowWalk, pressed: Pressed, isStopped: boolean): void {
   pressed.first = undefined;
   if (!isStopped) {
@@ -196,6 +192,13 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   if (pressed === undefined || !pressed.waiting.has(message)) {
     return;
   }
+  // The turn the Send now was pressed in rode into this prompt joined behind it: `agy` opened again to be given
+  // its prompt was turned away the moment the stop was marked (`promptStop`), so the message runs only here, once,
+  // and no work it owed ran a second time.
+  const { owedStop } = pressed;
+  if (owedStop !== undefined && !owedStop.isStopped && event.joined?.includes(owedStop.opener) === true) {
+    owedStop.isStopped = true;
+  }
   if (message !== pressed.uuid && pressed.canOneGoFirst && isOpening) {
     // A message on its way to `agy` as Send now was pressed may open its turn first, if that turn is stopped.
     pressed.canOneGoFirst = false;
@@ -211,7 +214,6 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   }
 }
 
-/** `agy` refused a prompt at the door: its message waits again, if a later prompt gives it again (see the header). */
 function onRefused(walk: SendNowWalk, prompt: number): void {
   walk.open?.refused.add(prompt);
   const message = walk.carried.get(prompt);
@@ -222,7 +224,6 @@ function onRefused(walk: SendNowWalk, prompt: number): void {
   returnRefused(walk, message, prompt);
 }
 
-/** A message whose prompt `refused` was turned away waits again, if a later prompt gives it again. */
 function returnRefused(walk: SendNowWalk, message: string | undefined, refused: number | undefined): void {
   if (
     message !== undefined &&
@@ -233,7 +234,6 @@ function returnRefused(walk: SendNowWalk, message: string | undefined, refused: 
   }
 }
 
-/** A Stop ends the open turn; with `agy` running a turn it began itself, that turn is what it stops, not the queue. */
 function onStop(walk: SendNowWalk): void {
   walk.pressed = undefined;
   if (walk.open !== undefined) {
@@ -295,10 +295,7 @@ function onEvent(walk: SendNowWalk, event: TraceEvent): void {
   }
 }
 
-/**
- * Each Send now answered `applied` whose message was not the next given to `agy` or whose turn was not stopped, and
- * each answered `too_late` on the next message to run.
- */
+/** Each `applied` whose message was not the next given to `agy` or whose turn was not stopped; each `too_late` on the next to run. */
 function sendNowViolations(trace: Trace): readonly Violation[] {
   const walk: SendNowWalk = {
     lastPromptOf: lastPromptsOf(trace),

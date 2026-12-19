@@ -22,6 +22,7 @@ import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
 import { createStopLedger } from "./_acp-session-stop-checks.ts";
 import { textViolations } from "./_acp-session-text-checks.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The data-flow invariants of the session model: what Desktop sends reaches `agy`, and what `agy` says reaches
@@ -173,9 +174,30 @@ function onResult(
   });
 }
 
+/** The utterance a `message_start` stream event opens; `false` marks the `assistant` completion that ends it. */
+function utteranceOf(line: JsonRecord): boolean | undefined {
+  if (line.type === "assistant") {
+    return false;
+  }
+  if (line.type === "stream_event" && stringField(recordField(line, "event"), "type") === "message_start") {
+    return true;
+  }
+  return undefined;
+}
+
 function onFrame(state: FlowState, line: JsonRecord): void {
-  if (state.open !== undefined && isAgentWorkFrame(line, state.lastUpdateKind)) {
-    state.open.hasShownWork = true;
+  const utterance = utteranceOf(line);
+  if (utterance === true) {
+    state.utteranceTurn = state.open;
+  }
+  if (isAgentWorkFrame(line, state.lastUpdateKind)) {
+    const target = state.utteranceTurn ?? state.open;
+    if (target !== undefined) {
+      target.hasShownWork = true;
+    }
+  }
+  if (line.type === "assistant") {
+    state.utteranceTurn = undefined;
   }
   state.lastUpdateKind = undefined;
   const echoed = echoedOf(line);
@@ -199,6 +221,7 @@ function onEvent(state: FlowState, event: TraceEvent): void {
     unsent: (): readonly string[] => state.sent.filter((sent) => !isAccounted(state, sent)),
     givenBack: (): readonly string[] =>
       state.sent.filter((sent) => state.prompts.has(sent) && isResendable(state, sent)),
+    presented: (): ReadonlySet<string> => state.presented,
   });
   if (event.kind === "update") {
     state.lastUpdateKind = event.update;
@@ -291,6 +314,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     stoppedUpTo: new Map(),
     lastUpdateKind: undefined,
     open: undefined,
+    utteranceTurn: undefined,
     stops: createStopLedger(),
     found: [],
   };

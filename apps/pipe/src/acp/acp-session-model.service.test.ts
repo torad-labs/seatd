@@ -14,6 +14,7 @@ import { QUESTION_REGRESSIONS } from "./_acp-session-model-question-regressions.
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
+import { SWEEP_EXCUSED_REGRESSIONS, SWEEP_REGRESSIONS } from "./_acp-session-model-sweep-regressions.ts";
 import { TWICE_REGRESSIONS } from "./_acp-session-model-twice-regressions.ts";
 import {
   HELD_REGRESSIONS,
@@ -143,6 +144,7 @@ test("each named exception still happens, so the table never outlives the behavi
 test.each(
   [
     ...REGRESSIONS,
+    ...SWEEP_REGRESSIONS,
     ...RESENT_REGRESSIONS,
     ...CHANGE_REGRESSIONS,
     ...QUESTION_REGRESSIONS,
@@ -159,6 +161,7 @@ test.each(
 test.each(
   [
     ...SEND_NOW_REGRESSIONS,
+    ...SWEEP_EXCUSED_REGRESSIONS,
     ...TWICE_REGRESSIONS,
     ...EXCUSED_RESENT_REGRESSIONS,
     ...OPENER_REGRESSIONS,

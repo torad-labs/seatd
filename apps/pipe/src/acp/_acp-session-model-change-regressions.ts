@@ -43,6 +43,22 @@ const CHANGE_REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON, effort: undefined },
   },
   {
+    name:
+      "a change refused with agy and sent again under the same id, whose asking stands for the earlier change of " +
+      "the setting, keeps no message behind it (seed 882724142, shrunk)",
+    ops: [
+      SLOW_OPEN,
+      TO_UNOFFERED,
+      { kind: "initialize" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "set_model", isOffered: true, pick: 0 },
+      { kind: "control_again", pick: 123_768_251 },
+      { kind: "exit", isPromptFirst: false },
+      USER,
+    ],
+    flags: { model: NEON, effort: "low", agentVariant: "steer_done" },
+  },
+  {
     name: "a message sent after a second effort change, while agy reopens under the first, reaches agy after it",
     ops: [
       USER,

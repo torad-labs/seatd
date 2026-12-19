@@ -1,4 +1,4 @@
-import { OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
+import { DEFAULT_FLAGS, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
@@ -307,6 +307,24 @@ const SEND_NOW_REGRESSIONS: readonly Regression[] = [
       { kind: "send_now", pick: 0 },
     ],
     flags: { model: NEON_NAME, effort: "low" },
+  },
+  {
+    name:
+      "Send now on a message whose turn's agy exited answers `applied` and stops the held reopening with the Stop it " +
+      "marked, so the moved message rides joined behind it",
+    // Seeds 984572872 and -651303375: the shown turn's `agy` was lost and reopened slowly, and the press moved the
+    // pressed message ahead of what it had joined behind.
+    ops: [
+      USER,
+      { kind: "read", isCut: false },
+      SLOW_OPEN,
+      USER,
+      { kind: "finish", end: "cancelled" },
+      { kind: "exit", isPromptFirst: false },
+      USER,
+      { kind: "send_now", pick: 0 },
+    ],
+    flags: { ...DEFAULT_FLAGS, agentVariant: "steer_done" },
   },
 ];
 
