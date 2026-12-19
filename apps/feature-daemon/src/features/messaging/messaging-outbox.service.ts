@@ -25,6 +25,19 @@ function settledAs(delivery: StoredDelivery, answered: SettleOptions, to: Delive
   };
 }
 
+function readScreenHasStyles(state: MessagingState, delivery: StoredDelivery): boolean | undefined {
+  try {
+    return state.submit.screenHasStyles?.(delivery.recipient);
+  } catch (error: unknown) {
+    state.logger?.info("could not read screen styles for draft refusal", {
+      messageId: delivery.messageId,
+      seat: delivery.recipient,
+      error: String(error),
+    });
+    return undefined;
+  }
+}
+
 /** Writes a row, and forgets its baseline file once the row can no longer be confirmed. */
 export function commit(state: MessagingState, next: StoredDelivery): void {
   state.repository.update(next);
@@ -82,7 +95,7 @@ export function refuse(
  */
 export function refuseForDraft(state: MessagingState, delivery: StoredDelivery): void {
   const inputKind = state.submit.inputKind?.(delivery.recipient);
-  const hasScreenStyles = state.submit.screenHasStyles?.(delivery.recipient);
+  const hasScreenStyles = readScreenHasStyles(state, delivery);
   const reason = draftReasonOf(inputKind, { hasScreenStyles });
   refuse(state, delivery, { reason });
   state.logger?.warn("delivery refused because the seat's input held text", {
