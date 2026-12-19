@@ -6,6 +6,7 @@ import { observeStop } from "./acp-hook-tools.service.ts";
 import { persistInboxDrop, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
+import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
 import { detachDeadAcpSession, dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -276,16 +277,28 @@ function stoppedAnswerOf(
   return CANCELLED_ANSWER;
 }
 
+/**
+ * Whether a turn whose `agy` ended before drawing any output may resend `entry` to a fresh `agy`: never when a steer
+ * is still in the turn's prompt chain, or when joined messages were read or sent before `agy`'s reads were seen (#87).
+ */
 function canReviveEndedPrompt(
   state: AcpSessionState,
   answer: AcpAnswer,
-  options: { readonly entry: QueuedUserAction; readonly pending: InboxPrompt | undefined },
+  options: {
+    readonly entry: QueuedUserAction;
+    readonly pending: InboxPrompt | undefined;
+    readonly joined: readonly QueuedUserAction[];
+  },
 ): boolean {
+  const { entry, pending, joined } = options;
   return (
     answer.kind === "ended" &&
-    options.pending === undefined &&
-    options.entry.peerDelivery === undefined &&
-    !(state.hasTurnDrawnOutput || state.isClosed || isPromptStopped(state, options.entry.uuid))
+    pending === undefined &&
+    entry.peerDelivery === undefined &&
+    state.steer.activePrompt?.previous === undefined &&
+    (joined.length === 0 ||
+      (state.steer.isAgyWatched && isJoinedPromptAwaitingRead(state.steer.reads, entry.uuid, joined))) &&
+    !(state.hasTurnDrawnOutput || state.isClosed || isPromptStopped(state, entry.uuid))
   );
 }
 

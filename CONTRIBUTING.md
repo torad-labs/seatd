@@ -568,7 +568,6 @@ updates from the same examples.
 | Where | What happens |
 | --- | --- |
 | Sweep, `auth/status_update` | `agy`'s sign-in state never reaches Desktop. |
-| Model, `agy` exits during a turn with a steered message (#87) | The turn's opening message is sent to the next `agy`, a second time if `agy` had answered it; the steered message is dropped. |
 | Model, a turn `agy` ends as `cancelled` (#90) | The result is a success with `stop_reason: "cancelled"`, where Claude Code writes an `error_during_execution` error (the recorded session's interrupted turn). |
 
 What the model picker's checks do not cover: a permission mode `agy` refuses

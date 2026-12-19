@@ -5,6 +5,7 @@ import {
   bodyOfRead,
   createPromptReads,
   isAwaitingRead,
+  isJoinedPromptAwaitingRead,
   type PromptReads,
   withCutRead,
   withJoinedTurnedAway,
@@ -245,4 +246,19 @@ test("a read of a copy a lost agy kept is the read of the message it carried tha
 
   expect([counted.read, counted.joined, counted.lost]).toEqual([undefined, ["aside"], []]);
   expect(isAwaitingRead(counted.reads, "turn")).toBe(true);
+});
+
+test("reading a joined prompt marks that joined prompt read even when an earlier unjoined copy remains", () => {
+  const withOldCopy = withPromptCopy(createPromptReads(), "one", [text("first")]);
+  const withJoined = withPromptCopy(
+    withOldCopy,
+    "one",
+    [text("first"), text("\n\n"), text("second")],
+    ["two"],
+  );
+
+  expect(isJoinedPromptAwaitingRead(withJoined, "one", [{ uuid: "two" }])).toBe(true);
+  const afterJoinedRead = withRead(withJoined, stepOf("first\n\nsecond"));
+  expect(isAwaitingRead(afterJoinedRead.reads, "one")).toBe(true);
+  expect(isJoinedPromptAwaitingRead(afterJoinedRead.reads, "one", [{ uuid: "two" }])).toBe(false);
 });

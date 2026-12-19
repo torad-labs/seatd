@@ -116,8 +116,9 @@ async function settlePeerHandoff(
     return;
   }
   // A turn whose `agy` was lost tracks no prompt any more (`endSteerableTurn`): nothing says the prompt was read.
+  // An opener refused at the door leaves `unreadPrompts` (`markOpenerRefused`) without `agy` having read it.
   const isTracked = state.steer.activePrompt !== undefined;
-  const hasRead = isTracked && !state.steer.unreadPrompts.includes(sent.uuid);
+  const hasRead = isTracked && !state.steer.isOpenerRefused && !state.steer.unreadPrompts.includes(sent.uuid);
   const hasCompleted = state.steer.activePrompt?.answer === sent.original && isNativeEndTurn(sent.answer);
   if (hasRead || hasCompleted) {
     const isAnswered = hasCompleted || hasReplied(sent.answer);

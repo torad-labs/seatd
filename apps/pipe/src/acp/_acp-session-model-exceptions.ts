@@ -9,8 +9,6 @@ import { violationsOf } from "./_acp-session-model-checks.ts";
 import {
   isCancelledAsSuccess,
   isCreditedWithLostCopy,
-  isOpenerResentAfterRead,
-  isReadSteerLostToRelaunch,
   isSentNowAhead,
   isSteerHeldPastFailure,
 } from "./_acp-session-model-conditions.ts";
@@ -25,42 +23,7 @@ import type { AcpSessionDeps } from "./acp.types.ts";
  * excused here only so the model can keep checking everything else.
  */
 
-const REVIVE_CITE = "executePromptTurn, canReviveEndedPrompt, reviveAndResendPrompt";
-
 const EXCEPTIONS: readonly Exception[] = [
-  {
-    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
-    subject: "a steered message agy lost, in a turn that ended as a success",
-    verdict: "defect",
-    why:
-      "The same revive, when agy had read a message steered into the turn, or given after the turn's own message in " +
-      "one prompt, before it ended, or was given it before any read of that agy's own could be seen: the translator " +
-      "gives the turn's opening message to the next agy (reviveAndResendPrompt) and the turn ends with a success, " +
-      "while the steered message, which may not have been acted on, is neither given again nor reported. #87. A " +
-      "read seen means the message is done on that agy, and where none can be seen the pipe gives no more than main.",
-    cite: REVIVE_CITE,
-    holdsFor: isReadSteerLostToRelaunch,
-    minimal: [
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "read", isCut: false },
-      { kind: "exit", isPromptFirst: false },
-    ],
-  },
-  {
-    invariant:
-      "a message reaches agy again only after agy refused or lost it, or was stopped before reading it",
-    subject: "after agy took its earlier prompt",
-    verdict: "defect",
-    why:
-      "When agy ends before a turn drew anything, the translator gives the turn's opening message to the next agy. " +
-      "When agy had read that message and answered its prompt as a message was steered in, it is given a second " +
-      "time, so agy runs it twice; the steered message it had not read goes to the next agy after it. #87.",
-    cite: REVIVE_CITE,
-    holdsFor: isOpenerResentAfterRead,
-    minimal: [{ kind: "user" }, { kind: "read", isCut: false }, { kind: "user" }, { kind: "exit" }],
-  },
   {
     invariant: "a turn agy stopped ends with an error result, as Claude Code's does",
     subject: "a turn agy ended as cancelled, reported as a success",
@@ -129,11 +92,9 @@ const EXCEPTIONS: readonly Exception[] = [
     holdsFor: isCreditedWithLostCopy,
     minimal: [
       { kind: "user" },
-      { kind: "interrupt" },
-      { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
-      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
       { kind: "exit", isPromptFirst: false },
       { kind: "read", isCut: true },
     ],
@@ -152,10 +113,9 @@ const EXCEPTIONS: readonly Exception[] = [
     holdsFor: isCreditedWithLostCopy,
     minimal: [
       { kind: "user" },
-      { kind: "read", isCut: true },
-      { kind: "user", priority: "later" },
+      { kind: "read", isCut: false },
       { kind: "user" },
-      { kind: "finish", end: "end_turn" },
+      { kind: "user" },
       { kind: "exit", isPromptFirst: false },
       { kind: "read", isCut: true },
       { kind: "finish", end: "cancelled" },
@@ -177,10 +137,10 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "user" },
       { kind: "read", isCut: false },
       { kind: "user" },
-      { kind: "finish", end: "cancelled" },
       { kind: "user" },
       { kind: "exit", isPromptFirst: false },
       { kind: "read", isCut: true },
+      { kind: "exit", isPromptFirst: false },
       { kind: "exit", isPromptFirst: false },
     ],
     flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },

@@ -173,7 +173,7 @@ async function executePromptTurn(
     ({ inboxAnswered } = sent);
     hasStartedTurn = true;
     let answer = await answerOfRefusedOpener(await turnAnswer(state), answered);
-    if (canReviveEndedPrompt(state, answer, { entry, pending })) {
+    if (canReviveEndedPrompt(state, answer, { entry, pending, joined: sent.joined })) {
       const retried = await reviveAndResendPrompt(state, currentLive, {
         entry,
         joined: joinUnreadSteers(state, { entry, joined: sent.joined }),
