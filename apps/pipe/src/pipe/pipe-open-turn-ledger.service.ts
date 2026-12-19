@@ -12,23 +12,19 @@ import {
 import { type ClosingWords, unstartedWords } from "./pipe-open-turn-words.policy.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
-/*
- * What one program under a Desktop pipe seat has open with Desktop (`pipe-open-turn.service.ts`), read from its lines
- * in both directions, and how the launcher closes it when the program is stopped: what the program owes Desktop first,
- * then Desktop's unanswered requests, the program's own requests, and an open turn. A turn is open while the program
- * runs one and while it holds a message it has not taken: one sent while it was idle, until its turn starts, and one
- * sent while a turn ran, until the program echoes it under its uuid, taken into that turn or starting its own after
- * the `result`. A message the program holds that is withdrawn owes no `result`, so it keeps nothing open. Anonymous
- * admissions have distinct places in the same queue. Only an unattributed result relies on observed turn order.
+/**
+ * Reads lines for one program under a Desktop pipe seat (`pipe-open-turn.service.ts`) and closes what it left open
+ * when stopped: owed lines, unanswered requests, the program's requests, and an open turn. A turn is open while it
+ * runs or holds an untaken message; a withdrawn message keeps nothing open.
  */
 
 const INTERRUPT_SUBTYPE = "interrupt";
 
 /** What one program under the seat has open with Desktop. */
 interface Ledger {
-  /** Whether the program wrote a line of a turn since its last `result`, so it runs one that a `result` ends. */
   isTurnStarted: boolean;
-  /** Accepted messages not yet echoed or settled by a result, in arrival order. */
+  /** Whether `system/session_state_changed` last reported the program running (`running`/`requires_action`). */
+  isRunningSaid: boolean;
   readonly pending: Set<InputKey>;
   /** Repeated echoes of the same generated UUID cannot pay for two identical anonymous inputs. */
   readonly taken: Set<string>;
@@ -36,9 +32,7 @@ interface Ledger {
   /** The current turn's admission, retained after its echo so an interrupted turn can still be identified. */
   first: InputKey | undefined;
   readonly desktopAsked: Map<string, DesktopRequest>;
-  /** The program's requests to Desktop, by id. */
   readonly programAsked: Set<string>;
-  /** Lines Desktop is owed for what this program was started to finish, written once, by whoever comes first. */
   readonly owed: string[];
 }
 
@@ -57,6 +51,7 @@ function rememberOnSuccess(ledger: Ledger, line: string, answer: RequestAnswer):
 function newLedger(): Ledger {
   return {
     isTurnStarted: false,
+    isRunningSaid: false,
     pending: new Set(),
     taken: new Set(),
     pendingReceipts: new Set(),
@@ -72,6 +67,11 @@ function isLedgerOpen(ledger: Ledger): boolean {
   return ledger.isTurnStarted || ledger.pending.size > 0;
 }
 
+/** Whether a turn has begun (by a turn line or `session_state_changed: running`/`requires_action`). */
+function isLedgerStarted(ledger: Ledger): boolean {
+  return ledger.isTurnStarted || ledger.isRunningSaid;
+}
+
 /** Would stopping this turn discard an admission behind it, including one still waiting after the previous result? */
 function hasQueuedInput(ledger: Ledger): boolean {
   if (ledger.first !== undefined && ledger.pending.has(ledger.first)) {
@@ -83,6 +83,7 @@ function hasQueuedInput(ledger: Ledger): boolean {
 /** Forgets every turn and message, as when the program is gone. */
 function endTurn(ledger: Ledger): void {
   ledger.isTurnStarted = false;
+  ledger.isRunningSaid = false;
   ledger.pending.clear();
   for (const remove of ledger.pendingReceipts) {
     remove();
@@ -142,8 +143,7 @@ function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
   }
 }
 
-/** A source-attributed result pays only its own input. A different echoed turn remains owed; an
- * unechoed first is still in pending. Only legacy results rely on the observed turn or input order. */
+/** A source-attributed result pays only its own input; legacy results rely on observed order. */
 function readResult(ledger: Ledger, line: string): void {
   const owner = resultOwnerOf(line);
   if (owner === undefined) {
@@ -174,7 +174,34 @@ interface TurnUsage {
   readonly isOpen: boolean;
 }
 
+function readResponse(
+  ledger: Ledger,
+  read: Extract<SeatLine, { readonly kind: "response" }>,
+): TurnUsage["kind"] | undefined {
+  const asked = ledger.desktopAsked.get(read.requestId);
+  ledger.desktopAsked.delete(read.requestId);
+  if (read.isSuccess === true) {
+    asked?.onAccepted?.();
+  } else if (read.isSuccess === false) {
+    asked?.onRefused?.();
+  }
+  const target = asked?.withdraws;
+  const isWithdrawn = read.isCancelled === true && target !== undefined && ledger.pending.has(target);
+  if (isWithdrawn && (read.withdrawn ?? target) === target) {
+    takeInput(ledger, target);
+    return "withdrawn";
+  }
+  if (asked?.subtype === "get_context_usage") {
+    return "context";
+  }
+  return undefined;
+}
+
 function readOutput(ledger: Ledger, line: string, read: SeatLine): TurnUsage["kind"] | undefined {
+  if (read.kind === "sessionState") {
+    ledger.isRunningSaid = read.state === "running";
+    return undefined;
+  }
   if (read.kind === "turn") {
     readTurnLine(ledger, line, read.isUser === true);
     return "turn";
@@ -186,26 +213,7 @@ function readOutput(ledger: Ledger, line: string, read: SeatLine): TurnUsage["ki
   if (read.kind === "request") {
     ledger.programAsked.add(read.requestId);
   } else if (read.kind === "response") {
-    const asked = ledger.desktopAsked.get(read.requestId);
-    ledger.desktopAsked.delete(read.requestId);
-    if (read.isSuccess === true) {
-      asked?.onAccepted?.();
-    } else if (read.isSuccess === false) {
-      asked?.onRefused?.();
-    }
-    const target = asked?.withdraws;
-    if (
-      read.isCancelled === true &&
-      target !== undefined &&
-      (read.withdrawn ?? target) === target &&
-      ledger.pending.has(target)
-    ) {
-      takeInput(ledger, target);
-      return "withdrawn";
-    }
-    if (asked?.subtype === "get_context_usage") {
-      return "context";
-    }
+    return readResponse(ledger, read);
   } else if (read.kind === "cancel") {
     ledger.programAsked.delete(read.requestId);
   }
@@ -283,6 +291,7 @@ export {
   endTurn,
   hasQueuedInput,
   isLedgerOpen,
+  isLedgerStarted,
   newLedger,
   openTurn,
   payOwedOf,

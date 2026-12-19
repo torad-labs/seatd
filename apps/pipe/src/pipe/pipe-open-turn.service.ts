@@ -8,6 +8,7 @@ import {
   endTurn,
   hasQueuedInput,
   isLedgerOpen,
+  isLedgerStarted,
   type Ledger,
   newLedger,
   payOwedOf,
@@ -27,7 +28,6 @@ import type { PipeChild } from "./pipe-run.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { createDrainTrigger, type DrainTrigger } from "./pipe-stream-drain.service.ts";
 
-/** How a user message line opens, as Desktop and seatd write it. */
 const USER_LINE_PREFIX = '{"type":"user"';
 /** Idle grace window after a child exits before cancelling a stdout reader held open by a grandchild. */
 const DEFAULT_DRAIN_GRACE_MS = 2000;
@@ -53,6 +53,7 @@ interface OpenTurnWatch {
   rejectControl(line: string, reason: string): void;
   onHeldUnwritten(line: string, isTerminal: boolean): void;
   isTurnOpen(): boolean;
+  hasTurnStarted(): boolean;
   /** The current translator acknowledged the in-order queue boundary after writing its results. */
   confirmDrained(): void;
   /** Whether a switch would discard a message queued behind the turn it stops. */
@@ -162,7 +163,6 @@ function attachWatchChild(state: WatchState, child: PipeChild, attachOptions?: A
   });
 }
 
-/** What writes what the running program owes Desktop, bound to that program's ledger; undefined when it owes nothing. */
 function payerOfOwed(state: WatchState): (() => void) | undefined {
   const ledger = state.running;
   if (ledger.owed.length === 0) {
@@ -272,6 +272,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
       notifyWatchIdle(state);
     },
     isTurnOpen: (): boolean => isWatchTurnOpen(state),
+    hasTurnStarted: (): boolean => isLedgerStarted(state.running) || isLedgerStarted(state.reading),
     hasQueuedMessages: (): boolean => hasQueuedInput(state.running),
     waitUntilIdle: (waitOptions?: { readonly signal?: AbortSignal }): Promise<boolean> =>
       waitForIdle(state, waitOptions?.signal),

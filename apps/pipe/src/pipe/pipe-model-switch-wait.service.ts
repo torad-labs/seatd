@@ -12,8 +12,10 @@ interface Later {
   readonly later: Promise<unknown>;
 }
 
+type WaitState = Pick<SwitchState, "waitingSwap" | "openTurn" | "stdoutRelay" | "sessionId" | "activeSwitch">;
+
 /** A replacement retains its position among user messages and model selections, not among permission or withdrawal answers. */
-function behindSwap(state: SwitchState, line: string): Later | undefined {
+function behindSwap(state: Pick<WaitState, "waitingSwap">, line: string): Later | undefined {
   const waiting = state.waitingSwap;
   if (waiting !== undefined && waiting.line !== line) {
     return { later: waiting.done.promise };
@@ -70,7 +72,7 @@ function askForDrain(
   return { inquiry: drainRequest(id, canInterrupt), later: reply.promise };
 }
 
-function finishSwapWait(state: SwitchState, line: string): void {
+function finishSwapWait(state: Pick<WaitState, "waitingSwap">, line: string): void {
   const waiting = state.waitingSwap;
   if (waiting?.line === line) {
     state.waitingSwap = undefined;
@@ -79,28 +81,49 @@ function finishSwapWait(state: SwitchState, line: string): void {
   }
 }
 
+function isTurnRunningIn(state: Pick<WaitState, "activeSwitch" | "openTurn">): boolean {
+  if (state.activeSwitch !== undefined) {
+    return state.openTurn?.hasTurnStarted() === true;
+  }
+  return state.openTurn?.isTurnOpen() === true;
+}
+
+function isWaitForSwitchOrClear(waitingSwap: SwitchState["waitingSwap"]): boolean {
+  return (
+    waitingSwap === undefined ||
+    modelOfControlLine(waitingSwap.line) !== undefined ||
+    typedClearOf(waitingSwap.line) !== undefined
+  );
+}
+
 /**
  * Desktop's Stop while a model switch or a typed clear is in progress, in any of its waits (for the program before it
- * to finish its queued work, or for the new program's answer), and no turn runs: each message the person typed that
- * is held behind it is answered here as stopped, in the order sent, and no program is given it; the Stop goes on to
- * whichever program takes input now. The launcher answers, not the program the switch leaves the session on, which may
- * be plain Claude. The clear's own line is never answered: it was asked for before the Stop and finishes, and taking
- * it out of the hold would leave its wait never ended and every later message held for good. A Stop while a turn runs
- * is that turn's, and what is held runs after it. Undefined for any other line, or when none of this holds.
+ * to finish its queued work, or for the new program's answer), or right after a wait resolved and before a queued
+ * switch or held message left the relay's line (#173), and no turn runs: each message the person typed that is held
+ * behind it is answered here as stopped, in the order sent, and no program is given it; the Stop goes on to whichever
+ * program takes input now. The launcher answers, not the program the switch leaves the session on, which may be plain
+ * Claude. The clear's own line is never answered: it was asked for before the Stop and finishes, and taking it out of
+ * the hold would leave its wait never ended and every later message held for good. A Stop while a turn runs is that
+ * turn's, and what is held runs after it. On a translator, a message it holds that `agy` has not been given yet is no
+ * running turn: the translator's own Stop answers it as stopped (#159), so the Stop here reaches the held messages
+ * too (#173). On a plain program, everything written to it has been given to it, so any message it holds is an open
+ * turn. Undefined for any other line, or when none of this holds.
  */
-function stopHeldMessages(state: SwitchState, line: string): ControlDecision | undefined {
+function stopHeldMessages(state: WaitState, line: string): ControlDecision | undefined {
   const { openTurn, stdoutRelay, waitingSwap } = state;
   if (
-    waitingSwap === undefined ||
-    (modelOfControlLine(waitingSwap.line) === undefined && typedClearOf(waitingSwap.line) === undefined) ||
+    !isWaitForSwitchOrClear(waitingSwap) ||
     openTurn === undefined ||
     stdoutRelay === undefined ||
-    openTurn.isTurnOpen() ||
+    isTurnRunningIn(state) ||
     !isStopLine(line)
   ) {
     return undefined;
   }
-  const waitedFor = typedMessageUuidOf(waitingSwap.line);
+  let waitedFor: string | undefined;
+  if (waitingSwap !== undefined) {
+    waitedFor = typedMessageUuidOf(waitingSwap.line);
+  }
   return {
     answersHeld: (held: string): boolean => {
       const userMessageUuid = typedMessageUuidOf(held);
@@ -114,4 +137,5 @@ function stopHeldMessages(state: SwitchState, line: string): ControlDecision | u
   };
 }
 
+export type { WaitState };
 export { afterQueuedTurns, askForDrain, behindSwap, finishSwapWait, stopHeldMessages };

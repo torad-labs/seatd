@@ -39,6 +39,7 @@ type SwitchOpenTurn = Pick<
   | "rejectControl"
   | "endUnstarted"
   | "isTurnOpen"
+  | "hasTurnStarted"
   | "hasQueuedMessages"
   | "waitUntilIdle"
   | "payOwed"
