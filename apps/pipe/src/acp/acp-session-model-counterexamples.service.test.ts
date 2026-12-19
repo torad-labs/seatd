@@ -77,3 +77,24 @@ test("work a turn shows while an earlier utterance streams is its own, so its re
     "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
   ]);
 });
+test("a retained read after a later turn gives C alone again does not clear the give-back owed for a superseded B", () => {
+  const delayed: Trace = [
+    USER_1,
+    PROMPT_1,
+    { kind: "read", launch: 0, prompt: 1, isCut: false },
+    USER_2,
+    STEERED,
+    { kind: "user", uuid: "user-3" },
+    { kind: "prompt", launch: 0, prompt: 3, message: "user-3" },
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    { kind: "prompt_end", prompt: 2, ending: "done" },
+    { kind: "prompt_end", prompt: 3, ending: "cancelled" },
+    result("user-1", true),
+    { kind: "prompt", launch: 0, prompt: 4, message: "user-3" },
+    { kind: "read", launch: 0, prompt: 2, isCut: false },
+    { kind: "prompt_end", prompt: 4, ending: "done" },
+    result("user-3"),
+    SETTLED,
+  ];
+  expect(brokenBy(delayed)).toEqual(["a message agy let go of unread is given to agy again"]);
+});

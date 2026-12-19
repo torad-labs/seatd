@@ -229,20 +229,26 @@ function checkResend(state: FlowState, message: string, earlier: number): void {
 }
 
 /**
- * Whether a read of `prompt` is `launch`'s own: a prompt it finished or one it still holds is; one it let go unread is
- * its own only while no prompt it took came after, a prompt turned away at the door excluded.
+ * Whether a read of `prompt` is `launch`'s own: a prompt it finished or one it still holds is, while no later prompt on
+ * that launch belongs to another turn; one it let go unread is its own only while no prompt it took came after, a
+ * prompt turned away at the door excluded.
  */
 function isLatestOnLaunch(state: FlowState, prompt: number, launch: number): boolean {
   if (state.launchOf.get(prompt) !== launch) {
+    return false;
+  }
+  const turn = state.turnOfPrompt.get(prompt);
+  const later = [...state.launchOf].filter(
+    ([other, otherLaunch]) => otherLaunch === launch && other > prompt && !state.atDoor.has(other),
+  );
+  if (later.some(([other]) => state.turnOfPrompt.get(other) !== turn)) {
     return false;
   }
   const ending = state.endings.get(prompt);
   if (ending !== "cancelled" && ending !== "ended") {
     return true;
   }
-  return ![...state.launchOf].some(
-    ([later, laterLaunch]) => laterLaunch === launch && later > prompt && !state.atDoor.has(later),
-  );
+  return later.length === 0;
 }
 
 /** Whether `message` may yet be given to `agy`: it never was, or `agy` refused, lost or let go of its last prompt. */
