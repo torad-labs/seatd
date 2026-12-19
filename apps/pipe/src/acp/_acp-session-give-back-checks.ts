@@ -33,18 +33,34 @@ function endsOf(trace: Trace): ReadonlyMap<number, { readonly at: number; readon
   return ends;
 }
 
-/** A message spent on one `agy`: where in the trace that `agy` let it go unread the second time, and which `agy`. */
+/** A message spent on one `agy`: where it was first and second let go unread, and which `agy`. */
 interface Spent {
+  readonly firstAt: number;
   readonly at: number;
   readonly launch: number;
 }
 
-/** Each `agy` message `uuid` was spent on, at the end of the second prompt that `agy` let it go unread in. */
-function spendsOf(trace: Trace, uuid: string): readonly Spent[] {
-  const ends = endsOf(trace);
-  const prompts = trace.filter((event): event is Given => event.kind === "prompt");
+/** Whether `launch` had a read of one of its own prompts in `trace` between `from` and `to`. */
+function hasOwnReadIn(
+  trace: Trace,
+  prompts: readonly Given[],
+  range: { readonly launch: number; readonly from: number; readonly to: number },
+): boolean {
   const launchOf = new Map(prompts.map((given) => [given.prompt, given.launch]));
   const textOf = new Map(prompts.map((given) => [given.prompt, carriedBy(given)]));
+  return trace
+    .slice(range.from, range.to)
+    .some(
+      (event) =>
+        event.kind === "read" &&
+        event.launch === range.launch &&
+        isOwnRead(event, launchOf, (prompt) => textOf.get(prompt) ?? []),
+    );
+}
+
+/** Each `agy` message `uuid` was spent on, at the end of the second prompt that `agy` let it go unread in. */
+function spendsOf(trace: Trace, prompts: readonly Given[], uuid: string): readonly Spent[] {
+  const ends = endsOf(trace);
   const letGoAt = (given: Given): number | undefined => {
     const end = ends.get(given.prompt);
     const isReadBefore = trace
@@ -55,46 +71,46 @@ function spendsOf(trace: Trace, uuid: string): readonly Spent[] {
     }
     return end.at;
   };
-  const isOwnReadIn = (launch: number, from: number, to: number): boolean =>
-    trace
-      .slice(from, to)
-      .some(
-        (event) =>
-          event.kind === "read" &&
-          event.launch === launch &&
-          isOwnRead(event, launchOf, (prompt) => textOf.get(prompt) ?? []),
-      );
   const mine = prompts.filter((given) => carriedBy(given).includes(uuid));
   return mine.flatMap((later): Spent[] => {
     const laterAt = letGoAt(later);
-    const isSecond = mine.some((earlier) => {
-      const earlierAt = letGoAt(earlier);
-      return (
-        earlier.launch === later.launch &&
-        earlier.prompt < later.prompt &&
-        earlierAt !== undefined &&
-        laterAt !== undefined &&
-        !isOwnReadIn(later.launch, earlierAt, laterAt)
-      );
-    });
-    if (laterAt === undefined || !isSecond) {
+    if (laterAt === undefined) {
       return [];
     }
-    return [{ at: laterAt, launch: later.launch }];
+    const earlier = mine.find((first) => {
+      const firstAt = letGoAt(first);
+      return (
+        first.launch === later.launch &&
+        first.prompt < later.prompt &&
+        firstAt !== undefined &&
+        !hasOwnReadIn(trace, prompts, { launch: later.launch, from: firstAt, to: laterAt })
+      );
+    });
+    if (earlier === undefined) {
+      return [];
+    }
+    const firstAt = letGoAt(earlier);
+    if (firstAt === undefined) {
+      return [];
+    }
+    return [{ firstAt, at: laterAt, launch: later.launch }];
   });
 }
 
-/** Each message given once more to an `agy` it was spent on. */
+/** Each message given once more to an `agy` it was spent on, with no own read of that `agy`'s before that give. */
 function giveBackViolations(trace: Trace): readonly Violation[] {
+  const prompts = trace.filter((event): event is Given => event.kind === "prompt");
   const messages = trace.filter((event) => event.kind === "user").map((event) => event.uuid);
   return messages.flatMap((uuid): Violation[] => {
-    const isGivenAfter = spendsOf(trace, uuid).some((spent) =>
-      trace
-        .slice(spent.at + 1)
-        .some(
-          (event) =>
-            event.kind === "prompt" && event.launch === spent.launch && carriedBy(event).includes(uuid),
-        ),
+    const isGivenAfter = spendsOf(trace, prompts, uuid).some((spent) =>
+      trace.some(
+        (event, at) =>
+          at > spent.at &&
+          event.kind === "prompt" &&
+          event.launch === spent.launch &&
+          carriedBy(event).includes(uuid) &&
+          !hasOwnReadIn(trace, prompts, { launch: spent.launch, from: spent.firstAt, to: at }),
+      ),
     );
     if (!isGivenAfter) {
       return [];
