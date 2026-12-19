@@ -52,83 +52,6 @@ function promptFactsOf(trace: Trace): PromptFacts {
   return { prompts, endings, atDoor, read, exited };
 }
 
-/** Whether `agy` on `launch` read a prompt carrying `message`, given to it or kept from the `agy` before it. */
-function isReadOn(facts: PromptFacts, launch: number, message: string | undefined): boolean {
-  return facts.prompts.some(
-    (given) => carriedBy(given).includes(message) && facts.read.get(given.prompt) === launch,
-  );
-}
-
-/**
- * Message `uuid` opened a turn on an `agy` that read it, answered its prompt as a message was steered in after it, and
- * exited before the turn drew anything; and it was then given to a later `agy` again (#87).
- */
-function isOpenerResentAfterRead(trace: Trace, uuid: string | undefined): boolean {
-  const facts = promptFactsOf(trace);
-  const mine = facts.prompts.filter((given) => given.message === uuid);
-  return mine.some(
-    (opener) =>
-      facts.exited.has(opener.launch) &&
-      isReadOn(facts, opener.launch, uuid) &&
-      facts.endings.get(opener.prompt) === "done" &&
-      facts.prompts.some((steered) => steered.launch === opener.launch && steered.prompt > opener.prompt) &&
-      mine.some((resent) => resent.launch > opener.launch),
-  );
-}
-
-/**
- * Prompt number `prompt` was given before `agy`'s transcript showed any read, or first gave its message to an `agy`
- * whose transcript had shown no read of its own (`isAgyWatched`), so none of its reads could be seen.
- */
-function isGivenUnwatched(trace: Trace, prompt: number): boolean {
-  let isAnyRead = false;
-  const watched = new Set<number>();
-  const given = new Set<string | undefined>();
-  const launchOf = new Map<number, number>();
-  const textOf = new Map<number, readonly (string | undefined)[]>();
-  for (const event of trace) {
-    if (event.kind === "read") {
-      isAnyRead = true;
-      if (isOwnRead(event, launchOf, (other) => textOf.get(other) ?? [])) {
-        watched.add(event.launch);
-      }
-    } else if (event.kind === "prompt" && event.prompt === prompt) {
-      return !(isAnyRead && (watched.has(event.launch) || given.has(event.message)));
-    } else if (event.kind === "prompt") {
-      given.add(event.message);
-      launchOf.set(event.prompt, event.launch);
-      textOf.set(event.prompt, carriedBy(event));
-    }
-  }
-  return false;
-}
-
-/**
- * Message `uuid` was steered into a turn, or given after the turn's own message in one prompt, on an `agy` that read
- * it, or before any read of its own could be seen, and exited holding its prompt, and only the turn's opening message
- * went to the next `agy` (#87).
- */
-function isReadSteerLostToRelaunch(trace: Trace, uuid: string | undefined): boolean {
-  const facts = promptFactsOf(trace);
-  const isOpenerResent = (steered: PromptGiven): boolean =>
-    facts.prompts.some(
-      (opener) =>
-        opener.launch === steered.launch &&
-        opener.prompt <= steered.prompt &&
-        opener.message !== uuid &&
-        facts.prompts.some((resent) => resent.message === opener.message && resent.launch > steered.launch),
-    );
-  return facts.prompts.some(
-    (steered) =>
-      carriedBy(steered).includes(uuid) &&
-      facts.exited.has(steered.launch) &&
-      facts.endings.get(steered.prompt) === "ended" &&
-      (isReadOn(facts, steered.launch, uuid) || isGivenUnwatched(trace, steered.prompt)) &&
-      !facts.prompts.some((later) => carriedBy(later).includes(uuid) && later.prompt > steered.prompt) &&
-      isOpenerResent(steered),
-  );
-}
-
 type PromptEvent = Extract<TraceEvent, { readonly kind: "prompt" }>;
 
 /**
@@ -286,8 +209,6 @@ export {
   isCreditedWithLostCopy,
   isGivenBackSpent,
   isLetGoByOwnCancel,
-  isOpenerResentAfterRead,
-  isReadSteerLostToRelaunch,
   isSentNowAhead,
   isSteerHeldPastFailure,
 };
