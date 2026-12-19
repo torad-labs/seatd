@@ -29,10 +29,13 @@ function readScreenHasStyles(state: MessagingState, delivery: StoredDelivery): b
   try {
     return state.submit.screenHasStyles?.(delivery.recipient);
   } catch (error: unknown) {
-    state.logger?.info("could not read screen styles for draft refusal", {
+    let message = "screen style read threw a non-error";
+    if (error instanceof Error) {
+      message = "screen style read failed";
+    }
+    state.logger?.info(message, {
       messageId: delivery.messageId,
       seat: delivery.recipient,
-      error: String(error),
     });
     return undefined;
   }
