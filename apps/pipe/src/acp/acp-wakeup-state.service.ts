@@ -41,8 +41,10 @@ interface WakeupState {
    * ends the wait, not a clock: the transcript may lag by any time.
    */
   recentTurnDedup: string | undefined;
-  /** The ACP text drawn in a self-turn ended by Stop, before its step arrived: stripped as a prefix of that step. */
-  stoppedAcpText: string;
+  /** Offsets in `recentTurnDedup` where a subsequent ended turn's text began. */
+  recentTurnBoundaries: number[];
+  /** True when Stop cancelled a held prompt while an ACP self-turn was open, before its transcript step arrived. */
+  hasCancelledSelfTurn: boolean;
   /**
    * The text of the person's turn's reply step while the turn's text is still that reply's (nothing said since), so
    * what lies past it is known at the turn's end; empty once ACP says more or the turn's text was cut at a step.
@@ -107,11 +109,20 @@ function clearAcpIdleTimer(state: WakeupState): void {
   state.acpIdleTimer = undefined;
 }
 
+function clearRecentTurnDedup(state: WakeupState): void {
+  state.recentTurnDedup = undefined;
+  state.recentTurnBoundaries = [];
+}
+
 /** A turn ended having drawn `text`, which the transcript may record after what earlier turns drew. */
 function recordRecentTurnDedup(state: WakeupState, text: string): void {
-  const drawn = `${state.recentTurnDedup ?? ""}${text}`;
+  const previous = state.recentTurnDedup ?? "";
+  if (previous.length > 0 && text.length > 0) {
+    state.recentTurnBoundaries.push(previous.length);
+  }
+  const drawn = `${previous}${text}`;
   if (drawn.trim().length === 0) {
-    state.recentTurnDedup = undefined;
+    clearRecentTurnDedup(state);
     return;
   }
   state.recentTurnDedup = drawn;
@@ -260,7 +271,8 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     lastSeenStepIndex: undefined,
     watchedConversation: undefined,
     recentTurnDedup: undefined,
-    stoppedAcpText: "",
+    recentTurnBoundaries: [],
+    hasCancelledSelfTurn: false,
     turnStepText: "",
     pendingTranscriptTools: [],
     openAcpTools: new Map(),
@@ -282,6 +294,7 @@ export type { WakeupState };
 export {
   armAcpIdleTimer,
   clearAcpIdleTimer,
+  clearRecentTurnDedup,
   clearReplySettleTimer,
   closeSelfTurn,
   continuedTurnText,

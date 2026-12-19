@@ -1,8 +1,8 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import { noteStepUsage } from "./acp-session-context.service.ts";
-import { lateReplyOf, replyTailOf } from "./acp-turn-reply.policy.ts";
-import type { WakeupState } from "./acp-wakeup-state.service.ts";
+import { lateReplyOf } from "./acp-turn-reply.policy.ts";
+import { clearRecentTurnDedup, type WakeupState } from "./acp-wakeup-state.service.ts";
 
 /*
  * What a turn already drew that one of `agy`'s two channels may still send after it (`acp-wakeup.service.ts`).
@@ -78,6 +78,62 @@ function passLateReply(state: WakeupState, update: JsonRecord): JsonRecord[] {
 
 type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
 
+const SPACE = /\s/u;
+const BOUNDARY_AFTER = /[\s.,;:!?]/u;
+
+function hasWordBoundaryAfter(suffix: string, trimmedContent: string): boolean {
+  if (suffix.length === trimmedContent.length) {
+    return true;
+  }
+  const last = suffix.at(-1) ?? "";
+  const next = trimmedContent[suffix.length] ?? "";
+  return SPACE.test(last) || BOUNDARY_AFTER.test(next);
+}
+
+function isTurnOrWordStart(drawn: string, at: number, boundaries: readonly number[]): boolean {
+  return at === 0 || SPACE.test(drawn[at - 1] ?? "") || boundaries.includes(at);
+}
+
+function cancelledTailAt(
+  drawn: string,
+  at: number,
+  trimmed: string,
+  boundaries: readonly number[],
+): string | undefined {
+  if (!isTurnOrWordStart(drawn, at, boundaries)) {
+    return undefined;
+  }
+  const suffix = drawn.slice(at).trimStart();
+  if (suffix.length === 0 || !trimmed.startsWith(suffix) || !hasWordBoundaryAfter(suffix, trimmed)) {
+    return undefined;
+  }
+  const tail = trimmed.slice(suffix.length);
+  if (tail.length === 0) {
+    return undefined;
+  }
+  return tail;
+}
+
+/** Longest word-boundary suffix of `drawn` that is a word-boundary prefix of `content`; returns the tail past it. */
+function tailPastCancelledPrefix(
+  drawn: string,
+  boundaries: readonly number[],
+  content: string,
+): string | undefined {
+  const trimmed = content.trimStart();
+  if (trimmed.length === 0) {
+    return undefined;
+  }
+  // Scan left-to-right so the first matching turn or word boundary yields the longest suffix.
+  for (let at = 0; at < drawn.length; at += 1) {
+    const tail = cancelledTailAt(drawn, at, trimmed, boundaries);
+    if (tail !== undefined) {
+      return tail;
+    }
+  }
+  return undefined;
+}
+
 /**
  * A planner step read after turns ended, past what they already drew: none when its text was drawn since the last
  * step recorded, late or again; its calls alone when it is a step of calls whose text was drawn; else the step. What
@@ -85,23 +141,28 @@ type PlannerStep = Extract<WakeupTranscriptStep, { readonly kind: "planner" }>;
  */
 function pastRecentTurn(state: WakeupState, step: PlannerStep): PlannerStep | undefined {
   const drawn = state.recentTurnDedup ?? "";
-  const stoppedPrefix = state.stoppedAcpText;
+  const boundaries = state.recentTurnBoundaries;
+  const wasCancelled = state.hasCancelledSelfTurn;
   const said = step.content.trim();
-  state.recentTurnDedup = undefined;
-  state.stoppedAcpText = "";
+  clearRecentTurnDedup(state);
+  state.hasCancelledSelfTurn = false;
   const at = drawn.indexOf(said);
   if (said.length === 0 || at === -1) {
-    if (said.length > 0 && stoppedPrefix.length > 0) {
-      const tail = replyTailOf(stoppedPrefix, step.content);
-      if (tail.length > 0) {
+    // Only strip a cancelled self-turn prefix when no ACP self-turn is open; otherwise `undrawnOf` aligns against it.
+    if (said.length > 0 && wasCancelled && state.selfTurnSource !== "acp") {
+      const tail = tailPastCancelledPrefix(drawn, boundaries, step.content);
+      if (tail !== undefined) {
         return { ...step, content: tail };
       }
     }
     return step;
   }
-  const rest = drawn.slice(at + said.length);
+  const cut = at + said.length;
+  const rest = drawn.slice(cut);
   if (rest.trim().length > 0) {
     state.recentTurnDedup = rest;
+    state.recentTurnBoundaries = boundaries.map((offset) => offset - cut).filter((offset) => offset > 0);
+    state.hasCancelledSelfTurn = wasCancelled;
   }
   if (step.toolCalls.length > 0) {
     return { ...step, content: "" };
