@@ -95,7 +95,10 @@ test("a line goes to the launcher that waits for one, and is written once the la
 
 test("a launcher that has never asked carries no input, so its line fails at once and a resend is safe", async () => {
   const world = lanes();
-  expect(await world.inputs.offer(seat, LINE, SENT)).toMatchObject({ kind: "notTaken" });
+  expect(await world.inputs.offer(seat, LINE, SENT)).toMatchObject({
+    kind: "notTaken",
+    failureKind: "launcher-not-asking",
+  });
 });
 
 test("a line no ask takes in the take window reached nothing, so it is not taken", async () => {
@@ -105,7 +108,10 @@ test("a line no ask takes in the take window reached nothing, so it is not taken
   await asking;
   const offered = world.inputs.offer(seat, LINE, SENT);
   world.advance(PIPE_TAKE_WINDOW_MS);
-  expect(await offered).toMatchObject({ kind: "notTaken" });
+  expect(await offered).toMatchObject({
+    kind: "notTaken",
+    failureKind: "launcher-not-asking",
+  });
 });
 
 test("a line sent to the seat's earlier session is not this session's, and never reaches it", async () => {
@@ -116,6 +122,7 @@ test("a line sent to the seat's earlier session is not this session's, and never
   // The launcher's ask settles first: handed the line, it fails here at once rather than waiting out a write.
   expect(await asking).toEqual({ ok: true, value: undefined });
   expect(await offered).toMatchObject({ kind: "notTaken" });
+  expect(await offered).not.toHaveProperty("failureKind");
 });
 
 test("a line handed to an ask that never reached the launcher is handed again to its next ask, and written once", async () => {
@@ -172,7 +179,10 @@ test("a line for a seat whose launcher stopped asking fails at once, without wai
   world.advance(PIPE_HOLD_MS);
   expect(await asking).toEqual({ ok: true, value: undefined });
   world.advance(PIPE_GONE_AFTER_MS + 1);
-  expect(await world.inputs.offer(seat, LINE, SENT)).toMatchObject({ kind: "notTaken" });
+  expect(await world.inputs.offer(seat, LINE, SENT)).toMatchObject({
+    kind: "notTaken",
+    failureKind: "launcher-not-asking",
+  });
 });
 
 test("an ask with no line is answered with none once the hold passes, and an ask by another token is refused", async () => {
@@ -205,6 +215,7 @@ test("a line its launcher could not write, its program's input closed first, fai
     value: undefined,
   });
   expect(await offered).toMatchObject({ kind: "notTaken" });
+  expect(await offered).not.toHaveProperty("failureKind");
 });
 
 test("a line its launcher hands back, saying why it cannot go now, fails with that reason and the next is handed on", async () => {

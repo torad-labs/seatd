@@ -1359,8 +1359,8 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 
 States: `queued` (accepted, nothing sent yet), `actuating` (at the seat), `actuated` (its turn at the seat is over
 and the seat's transcript does not show it yet), `confirmed` (delivered), `unverifiable` (never seen in the
-transcript; it may or may not have reached the seat, so read the seat's screen before sending again) and `failed` (not delivered; `failureKind` names the failures that sent the seat no key,
-`draft-in-input`, `draft-in-composer`, `screen-holds-text`, `input-hidden` and `input-not-shown`, and is `null` for any
+transcript; it may or may not have reached the seat, so read the seat's screen before sending again) and `failed` (not delivered; `failureKind` names the failures that sent the seat nothing,
+`draft-in-input`, `draft-in-composer`, `screen-holds-text`, `input-hidden`, `input-not-shown` and `launcher-not-asking`, and is `null` for any
 other). `route` is `terminal`, `channel` or `pipe`, or `null` when the seat is not running and seatd cannot tell. The text output adds a `means` line for the state and, where one step settles what it
 leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unknown message id is exit 3.
 

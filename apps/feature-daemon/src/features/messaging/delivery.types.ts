@@ -1,6 +1,15 @@
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
+/** A known failure kind stored on a failed row (never the wire reader's `"unknown"` fallback). */
+export type StoredFailureKind =
+  | "draft-in-input"
+  | "draft-in-composer"
+  | "screen-holds-text"
+  | "input-hidden"
+  | "input-not-shown"
+  | "launcher-not-asking";
+
 /** Wall ms from the daemon's Clock. */
 export type WallMs = number;
 
@@ -72,6 +81,7 @@ export interface StoredDelivery {
   readonly state: DeliveryStateKind;
   readonly attempts: number;
   readonly failureReason: string | undefined;
+  readonly failureKind?: StoredFailureKind | undefined;
   /**
    * The transcript's byte size when the baseline was taken (15-fleet-commands.md §4.4): at enqueue, or for a row
    * that had none then, just before its paste or at the first poll that finds the file. 0 when the seat's

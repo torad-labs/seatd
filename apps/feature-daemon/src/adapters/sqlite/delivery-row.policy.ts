@@ -1,9 +1,11 @@
+import { DELIVERY_FAILURE_KINDS } from "@seatd/protocol/verb-results-messaging";
 import type {
   DeliveryCheck,
   DeliveryClaim,
   DeliveryStateKind,
   HoldReason,
   StoredDelivery,
+  StoredFailureKind,
 } from "#features/messaging/delivery.types.ts";
 import { mintEpisodeId, readSeatName } from "./row-values.policy.ts";
 
@@ -23,6 +25,7 @@ interface DeliveryRow {
   readonly state: string;
   readonly attempts: number;
   readonly failureReason: string | null;
+  readonly failureKind: string | null;
   readonly baselineBytes: number | null;
   readonly priorMatches: number;
   readonly enqueuedAt: number;
@@ -102,6 +105,14 @@ function readDeliveryChoice(row: DeliveryRow): "terminal" | "channel" | undefine
   return row.delivery;
 }
 
+function readFailureKind(messageId: string, value: string): StoredFailureKind {
+  const found = DELIVERY_FAILURE_KINDS.find((kind) => kind === value);
+  if (found === undefined) {
+    throw new Error(`delivery ${messageId} has an unknown failure_kind: ${value}`);
+  }
+  return found;
+}
+
 function readClaim(row: DeliveryRow): DeliveryClaim | undefined {
   if (row.claimPath === null || row.claimOrdinal === null) {
     return undefined;
@@ -125,6 +136,7 @@ export function toDelivery(row: DeliveryRow): StoredDelivery {
     state: readState(row),
     attempts: row.attempts,
     failureReason: row.failureReason ?? undefined,
+    ...(row.failureKind !== null && { failureKind: readFailureKind(row.messageId, row.failureKind) }),
     baselineBytes: row.baselineBytes ?? undefined,
     priorMatches: row.priorMatches,
     enqueuedAt: row.enqueuedAt,

@@ -134,6 +134,13 @@ describe("why a message failed", () => {
     expect(next).not.toContain("submit-draft");
   });
 
+  test("a launcher not asking says nothing was written and sending again is safe", () => {
+    const { means, next } = meaningOf({ state: "failed", failureKind: "launcher-not-asking" });
+    expect(means).toContain("nothing was written");
+    expect(means).toContain("sending again is safe");
+    expect(next).toBe("");
+  });
+
   test("a program with no known input is not said to hold a draft, and is pointed at typing into it as it is", () => {
     const { means, next } = meaningOf({ state: "failed", failureKind: "screen-holds-text" });
     expect(means).toContain("nothing was typed");

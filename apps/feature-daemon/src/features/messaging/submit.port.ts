@@ -2,6 +2,7 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { InputKind } from "#kernel/input-box.ts";
 import type { Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { StoredFailureKind } from "./delivery.types.ts";
 
 export type ScreenHash = number;
 
@@ -14,6 +15,7 @@ export interface SeatGone {
 export interface InputNotTaken {
   readonly kind: "inputNotTaken";
   readonly reason: string;
+  readonly failureKind?: StoredFailureKind | undefined;
 }
 
 export type SubmitFailure =

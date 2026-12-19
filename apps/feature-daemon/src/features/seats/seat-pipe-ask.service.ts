@@ -42,7 +42,7 @@ interface AskWaiters {
   livenessRefusal(
     seat: SeatName,
     options: { readonly token: string; readonly goneAfterMs: number },
-  ): string | undefined;
+  ): { readonly reason: string; readonly failureKind: "launcher-not-asking" } | undefined;
   wake(seat: SeatName, reply: PipeTakeResult): boolean;
   wait(
     seat: SeatName,
@@ -171,13 +171,19 @@ function createAskWaiters(clock: Pick<Clock, "monotonicMs" | "setTimer" | "clear
     livenessRefusal: (
       seat: SeatName,
       options: { readonly token: string; readonly goneAfterMs: number },
-    ): string | undefined => {
+    ): { readonly reason: string; readonly failureKind: "launcher-not-asking" } | undefined => {
       const asked = askedAt.get(seat);
       if (asked?.token !== options.token) {
-        return "the seat's launcher has never asked for input, so it carries none";
+        return {
+          reason: "the seat's launcher has never asked for input, so it carries none",
+          failureKind: "launcher-not-asking",
+        };
       }
       if (!asking.has(seat) && clock.monotonicMs() - asked.at > options.goneAfterMs) {
-        return `the seat's launcher has not asked for input in ${options.goneAfterMs} ms, so it carries none`;
+        return {
+          reason: `the seat's launcher has not asked for input in ${options.goneAfterMs} ms, so it carries none`,
+          failureKind: "launcher-not-asking",
+        };
       }
       return undefined;
     },

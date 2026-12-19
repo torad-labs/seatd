@@ -132,9 +132,9 @@ const COMMAND_NOTES: Partial<Record<CommandName, string>> = {
   deliveryStatus:
     "queued: accepted, nothing sent yet. actuating: at the seat. actuated: its turn at the seat is over, and the " +
     "seat's transcript does not show it yet. confirmed: delivered. unverifiable: never seen in the transcript; " +
-    "it may or may not have reached the seat, so read the seat's screen before sending again. failed: not delivered; the means line says so when nothing was typed, and " +
+    "it may or may not have reached the seat, so read the seat's screen before sending again. failed: not delivered; the means line says so when nothing was sent, and " +
     "--json names that failure in failureKind (draft-in-input, draft-in-composer, screen-holds-text, " +
-    "input-hidden, input-not-shown; null for any other).",
+    "input-hidden, input-not-shown, launcher-not-asking; null for any other).",
   type:
     "type sends raw input now, which is what a plain shell understands. " +
     "To queue a turn for an agent seat and follow its delivery, use send-message.",

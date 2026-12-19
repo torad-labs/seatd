@@ -9,9 +9,15 @@ type PipeOffer =
   | { readonly kind: "written" }
   /**
    * Nothing of the line went in. `isHandedBack`: the launcher gave it back while its program runs on, as while a clear
-   * typed before it waits, so the same line can go in once it is through.
+   * typed before it waits, so the same line can go in once it is through. `failureKind`: names a refusal after which
+   * nothing was handed over because the launcher was not asking for input (`launcher-not-asking`).
    */
-  | { readonly kind: "notTaken"; readonly reason: string; readonly isHandedBack?: true }
+  | {
+      readonly kind: "notTaken";
+      readonly reason: string;
+      readonly isHandedBack?: true;
+      readonly failureKind?: "launcher-not-asking";
+    }
   | { readonly kind: "takenUnconfirmed" };
 
 interface PipeLineOut {

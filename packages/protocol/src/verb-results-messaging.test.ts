@@ -116,6 +116,11 @@ const deliveryRows: readonly Row[] = [
     expected: accepts({ ...deliveryRead, route: "unknown", failureKind: "screen-holds-text" }),
   },
   {
+    name: "a launcher-not-asking refusal kind is carried as itself",
+    result: { ...deliveryRow, route: "terminal", failureKind: "launcher-not-asking" },
+    expected: accepts({ ...deliveryRead, route: "terminal", failureKind: "launcher-not-asking" }),
+  },
+  {
     name: "a route or a kind this build does not know reads as unknown",
     result: { ...deliveryRow, route: "carrier pigeon", failureKind: "lost in flight" },
     expected: accepts({ ...deliveryRead, route: "unknown", failureKind: "unknown" }),

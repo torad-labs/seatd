@@ -87,3 +87,13 @@ test("a verbatim turn reaches a pipe seat as the line its caller writes for a me
   await messaging.pump();
   expect(messaging.deliveryStatus(id)?.state).toBe("confirmed");
 });
+
+test("a turn refused because the launcher never asked records failureKind launcher-not-asking on the delivery", async () => {
+  const { seat, messaging } = rig();
+  const id = enqueue(messaging, { recipient: seat, text: HIS_WORDS, verbatim: true });
+  await messaging.pump();
+  const status = messaging.deliveryStatus(id);
+  expect(status?.state).toBe("failed");
+  expect(status?.failureKind).toBe("launcher-not-asking");
+  expect(status?.failureReason).toContain("has never asked for input");
+});

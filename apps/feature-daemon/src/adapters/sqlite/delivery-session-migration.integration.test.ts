@@ -66,9 +66,17 @@ function previousSchema(): Database {
   return database;
 }
 
+/** Applies the session migration and every migration appended after it, so the current repository can read it. */
+function upgrade(database: Database): void {
+  const at = SEATD_MIGRATIONS.indexOf(DELIVERY_SESSION_MIGRATION_SQL);
+  for (const sql of SEATD_MIGRATIONS.slice(at)) {
+    database.run(sql);
+  }
+}
+
 test("a row queued at the upgrade takes the session its seat ran when it was sent, and a settled row takes none", () => {
   using database = previousSchema();
-  database.run(DELIVERY_SESSION_MIGRATION_SQL);
+  upgrade(database);
   const repository = createDeliveryRepositorySqlite({ database });
   expect(repository.get("to-desk")?.recipientSession).toBe(parseSeatId("seat_1"));
   expect(repository.get("to-worker")?.recipientSession).toBe(parseSeatId("seat_3"));
@@ -77,14 +85,14 @@ test("a row queued at the upgrade takes the session its seat ran when it was sen
 
 test("a row pinned to a process at the upgrade takes that process's session, whatever the clock read as it was sent", () => {
   using database = previousSchema();
-  database.run(DELIVERY_SESSION_MIGRATION_SQL);
+  upgrade(database);
   const repository = createDeliveryRepositorySqlite({ database });
   expect(repository.get("pinned")?.recipientSession).toBe(parseSeatId("seat_1"));
 });
 
 test("a row held at the upgrade, which the next daemon drives again, takes its session as a queued row does", () => {
   using database = previousSchema();
-  database.run(DELIVERY_SESSION_MIGRATION_SQL);
+  upgrade(database);
   const repository = createDeliveryRepositorySqlite({ database });
   expect(repository.get("held-pinned")?.recipientSession).toBe(parseSeatId("seat_1"));
   expect(repository.get("held")?.recipientSession).toBe(parseSeatId("seat_1"));
