@@ -26,10 +26,23 @@ function isReadBeforeEnd(trace: Trace, own: PromptGiven): boolean {
   return spanOf(trace, own).some((event) => event.kind === "read" && event.prompt === own.prompt);
 }
 
-function hasDoneAfter(facts: PromptFacts, own: PromptGiven): boolean {
+function promptAtOf(trace: Trace, prompt: number): number {
+  return trace.findIndex((event) => event.kind === "prompt" && event.prompt === prompt);
+}
+
+function hasResultBetween(trace: Trace, from: number, to: number): boolean {
+  return trace.slice(from, to).some((event) => event.kind === "frame" && resultOf(event.line) !== undefined);
+}
+
+/** Whether `cancelled`'s turn goes on to a `done` prompt, with no result ending its turn between them. */
+function hasDoneInSameTurn(trace: Trace, facts: PromptFacts, cancelled: PromptGiven): boolean {
+  const end = endAtOf(trace, cancelled.prompt);
   return facts.prompts.some(
     (later) =>
-      later.launch === own.launch && later.prompt > own.prompt && facts.endings.get(later.prompt) === "done",
+      later.launch === cancelled.launch &&
+      later.prompt > cancelled.prompt &&
+      facts.endings.get(later.prompt) === "done" &&
+      !hasResultBetween(trace, end, promptAtOf(trace, later.prompt)),
   );
 }
 
@@ -55,7 +68,7 @@ function isLetGoBySteerDoneThenOwnCancel(trace: Trace, uuid: string | undefined)
           facts.endings.get(cancelled.prompt) === "cancelled" &&
           !isReadBeforeEnd(trace, cancelled) &&
           !isCancelledByTranslator(trace, cancelled) &&
-          hasDoneAfter(facts, cancelled),
+          hasDoneInSameTurn(trace, facts, cancelled),
       ),
   );
 }
@@ -70,6 +83,12 @@ function successResultOf(line: JsonRecord): string | undefined {
 
 function hasSuccessResultFor(trace: Trace, message: string): boolean {
   return trace.some((event) => event.kind === "frame" && successResultOf(event.line) === message);
+}
+
+function hasOneResultFor(trace: Trace, message: string): boolean {
+  return (
+    trace.filter((event) => event.kind === "frame" && resultOf(event.line)?.uuid === message).length === 1
+  );
 }
 
 function endAtOf(trace: Trace, prompt: number): number {
@@ -171,7 +190,7 @@ function isLateRefusedSteerFinishingTurn(trace: Trace, uuid: string | undefined)
       return false;
     }
     const opener = successResultOf(event.line);
-    if (opener === undefined) {
+    if (opener === undefined || !hasOneResultFor(trace, opener)) {
       return false;
     }
     return facts.prompts.some((own) => {

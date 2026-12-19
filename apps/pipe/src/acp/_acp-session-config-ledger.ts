@@ -47,7 +47,7 @@ interface PickerRequest {
   hasStartFailed: boolean;
   /** An `agy` exited before answering its open between the request and its reply, giving no reason. */
   hasDiedOpening: boolean;
-  /** The session closed before `agy` answered the change, so no answer of `agy`'s reached the translator. */
+  /** Desktop closed its input and the session closed `agy`'s connection before it answered the change. */
   hasClosedBeforeAnswer: boolean;
 }
 
@@ -77,6 +77,8 @@ interface Walk {
   /** Whether any `agy` was started yet: a message before `initialize` starts one too. */
   hasLaunched: boolean;
   hasStartFailedSinceLast: boolean;
+  /** Desktop's input has closed, so the session is ending rather than opening or retrying `agy`. */
+  isInputClosed: boolean;
 }
 
 function pickerOf(
@@ -211,7 +213,7 @@ function onGone(walk: Walk, event: Extract<TraceEvent, { readonly kind: "exited"
       request.hasDiedOpening = true;
     }
   }
-  if (event.kind === "closed") {
+  if (event.kind === "closed" && walk.isInputClosed) {
     for (const request of allPending(walk)) {
       request.hasClosedBeforeAnswer = true;
     }
@@ -225,7 +227,9 @@ function onGone(walk: Walk, event: Extract<TraceEvent, { readonly kind: "exited"
 
 function onEvent(walk: Walk, event: TraceEvent, at: number): void {
   const isAtOpen = walk.isOpens(event);
-  if (event.kind === "control") {
+  if (event.kind === "input_closed") {
+    walk.isInputClosed = true;
+  } else if (event.kind === "control") {
     onControl(walk, event, at);
   } else if (event.kind === "config") {
     onConfig(walk, event, isAtOpen);
@@ -268,6 +272,7 @@ function pickerRepliesOf(trace: Trace): readonly PickerReply[] {
     hasInitialized: false,
     hasLaunched: false,
     hasStartFailedSinceLast: false,
+    isInputClosed: false,
   };
   for (const [at, event] of trace.entries()) {
     onEvent(walk, event, at);

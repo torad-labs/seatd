@@ -9,61 +9,79 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
  * answered there, so a handler cut short by close never leaves Desktop waiting.
  */
 
-const pendingByDeps = new WeakMap<AcpSessionDeps, Map<string, number>>();
+interface PendingControls {
+  readonly pending: Map<string, number>;
+  /** Requests the close fallback answered; a handler's later reply for one is not forwarded. */
+  readonly closed: Set<string>;
+  write(line: JsonRecord): void;
+}
 
-function noteAnswered(pending: Map<string, number>, line: JsonRecord): void {
+const pendingByDeps = new WeakMap<AcpSessionDeps, PendingControls>();
+
+function responseIdOf(line: JsonRecord): string | undefined {
   if (stringField(line, "type") !== "control_response") {
-    return;
+    return undefined;
   }
-  const id = stringField(recordField(line, "response"), "request_id");
+  return stringField(recordField(line, "response"), "request_id");
+}
+
+function noteAnswered(controls: PendingControls, line: JsonRecord): boolean {
+  const id = responseIdOf(line);
   if (id === undefined) {
-    return;
+    return true;
   }
-  const count = pending.get(id) ?? 0;
-  if (count === 0) {
-    return;
+  if (controls.closed.has(id)) {
+    return false;
   }
-  if (count === 1) {
-    pending.delete(id);
-  } else {
-    pending.set(id, count - 1);
+  const count = controls.pending.get(id) ?? 0;
+  if (count > 0) {
+    if (count === 1) {
+      controls.pending.delete(id);
+    } else {
+      controls.pending.set(id, count - 1);
+    }
   }
+  return true;
 }
 
 function withPendingControls(deps: AcpSessionDeps): AcpSessionDeps {
-  const pending = new Map<string, number>();
   const write = deps.writeLine;
+  const controls: PendingControls = { pending: new Map(), closed: new Set(), write };
   const wrapped: AcpSessionDeps = {
     ...deps,
     writeLine: (line: JsonRecord): void => {
-      noteAnswered(pending, line);
-      write(line);
+      if (noteAnswered(controls, line)) {
+        write(line);
+      }
     },
   };
-  pendingByDeps.set(wrapped, pending);
+  pendingByDeps.set(wrapped, controls);
   return wrapped;
 }
 
 /** Notes one Desktop control request line sent under `requestId`, which is owed an answer. */
 function noteControlRequest(state: AcpSessionState, requestId: string): void {
-  const pending = pendingByDeps.get(state.deps);
-  if (pending === undefined) {
+  const controls = pendingByDeps.get(state.deps);
+  if (controls === undefined) {
     return;
   }
-  pending.set(requestId, (pending.get(requestId) ?? 0) + 1);
+  controls.closed.delete(requestId);
+  controls.pending.set(requestId, (controls.pending.get(requestId) ?? 0) + 1);
 }
 
-/** Answers each Desktop control request whose handler could not reply before the session closed. */
+/** Answers each Desktop control request whose handler could not reply before the session closed, once. */
 function answerPendingControls(state: AcpSessionState): void {
-  const pending = pendingByDeps.get(state.deps);
-  if (pending === undefined) {
+  const controls = pendingByDeps.get(state.deps);
+  if (controls === undefined) {
     return;
   }
-  for (const [requestId, count] of [...pending]) {
+  for (const [requestId, count] of [...controls.pending]) {
     for (let owed = 0; owed < count; owed += 1) {
-      state.deps.writeLine(controlError(requestId, "session closed before the request was answered"));
+      controls.write(controlError(requestId, "session closed before the request was answered"));
     }
+    controls.closed.add(requestId);
   }
+  controls.pending.clear();
 }
 
 export { answerPendingControls, noteControlRequest, withPendingControls };

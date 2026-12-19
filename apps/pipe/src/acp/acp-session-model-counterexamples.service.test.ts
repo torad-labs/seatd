@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { MODEL_WAIT_MS } from "./_acp-model-config.ts";
+import { DEFAULT_FLAGS, MODEL_WAIT_MS } from "./_acp-model-config.ts";
 import { resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { answer, frame, result } from "./_acp-model-trace-lines.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
-import { runModel } from "./_acp-session-model-exceptions.ts";
+import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
+import type { ModelOp } from "./_acp-session-model-ops.ts";
 
 const USER_1: TraceEvent = { kind: "user", uuid: "user-1" };
 const USER_2: TraceEvent = { kind: "user", uuid: "user-2" };
@@ -99,6 +100,46 @@ test("a retained read after a later turn gives C alone again does not clear the 
     SETTLED,
   ];
   expect(brokenBy(delayed)).toEqual(["a message agy let go of unread is given to agy again"]);
+  expect(unexcused({ violations: violationsOf(delayed, { isEnd: true }), trace: delayed })).toContain(
+    "a message agy let go of unread is given to agy again: a message agy held only as the copy it kept, which it reads and does not act on (user-2)",
+  );
+});
+
+const LATE_STEER_OPS: readonly ModelOp[] = [
+  { kind: "user" },
+  { kind: "read", isCut: false },
+  { kind: "user" },
+  { kind: "exit", isPromptFirst: false },
+  { kind: "user" },
+  { kind: "ask", method: "elicitation/create", isIdReused: false, isUnread: false },
+  { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+  { kind: "mode", mode: "dontAsk" },
+  { kind: "withdraw", pick: 0 },
+  { kind: "finish", end: "failed" },
+];
+
+test("a duplicated result of the late-steer turn is not excused", async () => {
+  const run = await runModel(LATE_STEER_OPS, {
+    ...DEFAULT_FLAGS,
+    effort: undefined,
+    agentVariant: "steer_cancelled",
+  });
+  expect(unexcused(run)).toEqual([]);
+  const lastResult: TraceEvent | undefined = run.trace.findLast(
+    (event) => event.kind === "frame" && resultOf(event.line) !== undefined,
+  );
+  if (lastResult === undefined) {
+    throw new Error("the run wrote no result");
+  }
+  const duplicateEvents: TraceEvent[] = [];
+  for (const event of run.trace) {
+    duplicateEvents.push(event);
+    if (event === lastResult) {
+      duplicateEvents.push(event);
+    }
+  }
+  const found = { violations: violationsOf(duplicateEvents, { isEnd: true }), trace: duplicateEvents };
+  expect(unexcused(found).length).toBeGreaterThan(0);
 });
 
 function resultBeforeOpsEnd(trace: Trace): boolean {
