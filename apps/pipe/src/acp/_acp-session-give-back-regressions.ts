@@ -215,6 +215,23 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "finish", end: "failed" },
     ],
   },
+  {
+    name:
+      "under steer_cancelled, an own read after a mid-turn cancelled prompt and before the turn ends is new evidence " +
+      "for giving the message back (seed 1963027039, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "finish", end: "failed" },
+      { kind: "deliver" },
+      { kind: "read", isCut: false },
+      { kind: "finish", end: "cancelled" },
+    ],
+    flags: { ...DEFAULT_FLAGS, agentVariant: "steer_cancelled" },
+  },
 ];
 
 const GIVE_BACK_REGRESSIONS = bothWays(GIVE_BACK_SEQUENCES);

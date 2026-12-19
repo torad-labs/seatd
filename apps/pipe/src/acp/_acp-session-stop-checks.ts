@@ -45,6 +45,8 @@ interface DesktopView {
   unsent(): readonly string[];
   /** Messages `agy` refused or lost, which the translator may give it again: a Stop may answer them, owing none. */
   givenBack(): readonly string[];
+  /** Messages Desktop was shown as taken in (their echo frame): one shown at the handover is not given again. */
+  presented(): ReadonlySet<string>;
 }
 
 interface StopLedger {
@@ -198,7 +200,7 @@ function createStopLedger(): StopLedger {
     note: (event: TraceEvent, desktop: DesktopView): void => {
       const isTurnOpen = desktop.opener !== undefined;
       agy.note(event, isTurnOpen);
-      noteTurnStop(turns, event, desktop.opener);
+      noteTurnStop(turns, event, desktop.opener, (message) => desktop.presented().has(message));
       noteLetGoTwice(turns, seenTurns, { opener: desktop.opener, event });
       if (event.kind === "control" && event.request.subtype === "interrupt" && !isTurnOpen) {
         reachAll(reached, owed, desktop.unsent(), agy.isIdle() && !controlIds.has(event.id));

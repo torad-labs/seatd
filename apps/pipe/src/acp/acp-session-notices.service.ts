@@ -3,7 +3,12 @@ import { commandsOfUpdate, usageOfSessionUpdate } from "./acp-control.policy.ts"
 import { commandListOf } from "./acp-control-frames.policy.ts";
 import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import { notificationFrame, processNoticeOf, sessionNoticeOf } from "./acp-notifications.policy.ts";
+import {
+  isWorkNoticeUpdate,
+  notificationFrame,
+  processNoticeOf,
+  sessionNoticeOf,
+} from "./acp-notifications.policy.ts";
 import { noteContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
@@ -21,8 +26,11 @@ function isDrawnTurnUpdate(update: JsonRecord): boolean {
   return false;
 }
 
-function report(state: AcpSessionState, event: JsonRecord | undefined): void {
+function report(state: AcpSessionState, event: JsonRecord | undefined, isWork = false): void {
   if (event !== undefined && state.live !== undefined && !state.isClosed) {
+    if (isWork && state.isTurnRunning && event.subtype === "informational") {
+      state.hasTurnDrawnOutput = true;
+    }
     state.deps.writeLine(notificationFrame(state.live.sessionId, state.deps.uuid(), event));
   }
 }
@@ -55,7 +63,7 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
     return;
   }
   if (!isTurnUpdate(kind)) {
-    report(state, sessionNoticeOf(update));
+    report(state, sessionNoticeOf(update), isWorkNoticeUpdate(kind));
     return;
   }
   observeToolUpdate(state, update);
@@ -115,7 +123,7 @@ function handleNotification(
   params: JsonRecord,
 ): void {
   if (method !== "session/update") {
-    report(state, processNoticeOf(method, params));
+    report(state, processNoticeOf(method, params), false);
     return;
   }
   const update = recordField(params, "update");

@@ -17,6 +17,8 @@ interface FlowState {
   /** Each message's prompts, in order. */
   readonly prompts: Map<string, number[]>;
   readonly endings: Map<number, PromptEnding>;
+  /** Prompts `agy` turned away at the door, saying it never took them. */
+  readonly atDoor: Set<number>;
   /** Messages Desktop was told by an error result of their own could not run, `agy` not holding them. */
   readonly reported: Set<string>;
   /** How many times `agy` had failed to start when each message was sent. */
@@ -52,7 +54,10 @@ interface FlowState {
   readonly gone: Set<number>;
   readonly lost: Set<number>;
   readonly stoppedUpTo: Map<number, number>;
+  lastUpdateKind: string | undefined;
   open: Turn | undefined;
+  /** The turn the open utterance began in, whose completion belongs to it, not to the turn open at it. */
+  utteranceTurn: Turn | undefined;
   readonly stops: StopLedger;
   readonly found: Violation[];
 }
@@ -129,20 +134,63 @@ function noteLetGo(state: FlowState): void {
 }
 
 /**
+ * Whether the turn's last prompt was let go: `agy` lost the prompt (`ended`), was stopped (`cancelled`), was lost
+ * under a Stop (`isStoppedHere`), or answered it (`done`) in a later give of the message, which settles a stale
+ * given-back turn. A refusal keeps the turn open for its own refusal result, unless a Stop was marked for the turn
+ * (`promptStop`, recorded by the interrupt that reaches `agy`) or the refusing `agy` has since gone.
+ */
+function isLetGoEnding(
+  state: FlowState,
+  open: Turn | undefined,
+  last: number | undefined,
+  lastEnding: PromptEnding | undefined,
+): boolean {
+  const launch = state.launchOf.get(last ?? -1) ?? -1;
+  const isStoppedHere = (state.stoppedUpTo.get(launch) ?? -1) >= (last ?? -1);
+  if (lastEnding === "ended" || lastEnding === "cancelled" || lastEnding === "done" || isStoppedHere) {
+    return true;
+  }
+  if (lastEnding !== "refused" || !state.gone.has(launch)) {
+    return false;
+  }
+  // An `agy` that refused and then went may still have written that refusal before going: delivered at its exit with
+  // no later steer, it owes the turn its error result, so the turn stays open. Only a later active steer lost on that
+  // exit settles the turn here, as its loss is the let-go.
+  return (
+    open?.prompts.some(
+      ({ prompt }) =>
+        prompt > (last ?? -1) &&
+        state.endings.get(prompt) === "ended" &&
+        state.gone.has(state.launchOf.get(prompt) ?? -1),
+    ) === true
+  );
+}
+
+/**
  * The open turn's message was given again after `agy` let go of it unread, and `agy` let go of it unread once more: it
- * goes back to the queue, still handed over, and the turn ends with no result (`settleSteersAtTurnEnd`). A message
- * Desktop was already shown as taken in (its echo frame, `showUnlessReadWatched`, `wasPresented`) is not held for
- * `agy`'s read, so the turn ends with its result as any turn does.
+ * goes back to the queue, still handed over, and the turn ends with no result (`settleSteersAtTurnEnd`). Only a
+ * let-go ending takes this route (`isLetGoEnding`); an opening prompt `agy` refused is an answer that settles the
+ * turn with its refusal's result, so the turn stays open for it. Desktop was already shown as taken in (its echo
+ * frame, `showUnlessReadWatched`, `wasPresented`) is not held for `agy`'s read, so the turn ends with its result as
+ * any turn does.
  */
 function closeGivenBack(state: FlowState): void {
   const { open } = state;
   const prompts = state.prompts.get(open?.opener ?? "") ?? [];
   const last = prompts.at(-1);
+  const isLetGo = isLetGoEnding(state, open, last, state.endings.get(last ?? -1));
   const isGivenAgain = prompts.some(
     (given) => state.turnOfPrompt.get(given) !== open && state.endings.get(given) !== "refused",
   );
   const isUnread = open !== undefined && !state.read.has(open.opener) && !state.presented.has(open.opener);
-  if (open !== undefined && last !== undefined && isGivenAgain && isUnread && isDropped(state, last)) {
+  if (
+    open !== undefined &&
+    last !== undefined &&
+    isLetGo &&
+    isGivenAgain &&
+    isUnread &&
+    isDropped(state, last)
+  ) {
     state.open = undefined;
     state.stops.givenBack(open.opener);
   }
@@ -180,6 +228,29 @@ function checkResend(state: FlowState, message: string, earlier: number): void {
   }
 }
 
+/**
+ * Whether a read of `prompt` is `launch`'s own: a prompt it finished or one it still holds is, while no later prompt on
+ * that launch belongs to another turn; one it let go unread is its own only while no prompt it took came after, a
+ * prompt turned away at the door excluded.
+ */
+function isLatestOnLaunch(state: FlowState, prompt: number, launch: number): boolean {
+  if (state.launchOf.get(prompt) !== launch) {
+    return false;
+  }
+  const turn = state.turnOfPrompt.get(prompt);
+  const later = [...state.launchOf].filter(
+    ([other, otherLaunch]) => otherLaunch === launch && other > prompt && !state.atDoor.has(other),
+  );
+  if (later.some(([other]) => state.turnOfPrompt.get(other) !== turn)) {
+    return false;
+  }
+  const ending = state.endings.get(prompt);
+  if (ending !== "cancelled" && ending !== "ended") {
+    return true;
+  }
+  return later.length === 0;
+}
+
 /** Whether `message` may yet be given to `agy`: it never was, or `agy` refused, lost or let go of its last prompt. */
 function isResendable(state: FlowState, message: string): boolean {
   const last = state.prompts.get(message)?.at(-1);
@@ -192,6 +263,9 @@ function isResendable(state: FlowState, message: string): boolean {
  */
 function onPromptEnd(state: FlowState, event: Extract<TraceEvent, { readonly kind: "prompt_end" }>): void {
   state.endings.set(event.prompt, event.ending);
+  if (event.isAtDoor === true) {
+    state.atDoor.add(event.prompt);
+  }
   const turn = state.turnOfPrompt.get(event.prompt);
   if (event.ending === "ended" && turn?.hasShownWork === true) {
     state.lostAfterWork.add(event.prompt);
@@ -230,11 +304,19 @@ function onRead(state: FlowState, event: Extract<TraceEvent, { readonly kind: "r
   }
   state.readPrompts.add(event.prompt);
   const turn = state.turnOfPrompt.get(event.prompt);
+  const isOwn = isLatestOnLaunch(state, event.prompt, event.launch);
   for (const { message } of turn?.prompts.filter((given) => given.prompt === event.prompt) ?? []) {
-    if (!state.read.has(message) && state.launchOf.get(event.prompt) !== event.launch) {
+    if (!(state.read.has(message) || isOwn)) {
       state.readLater.add(message);
     }
     state.read.add(message);
+    // A read of a prompt by the `agy` that held it is evidence that message was taken account of, however late the
+    // read reaches the transcript, so any give-back owed for it ends: the next turn answering it answers both. A read
+    // of a copy an `agy` kept from before is none (`agy` reads its own history, not the message), so it does not end;
+    // once another prompt was given to that `agy`, a read of the earlier prompt's text is of that copy, not own work.
+    if (isOwn) {
+      state.letGo.delete(message);
+    }
   }
 }
 

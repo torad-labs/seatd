@@ -22,6 +22,7 @@ import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
 import { createStopLedger } from "./_acp-session-stop-checks.ts";
 import { textViolations } from "./_acp-session-text-checks.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The data-flow invariants of the session model: what Desktop sends reaches `agy`, and what `agy` says reaches
@@ -173,10 +174,33 @@ function onResult(
   });
 }
 
-function onFrame(state: FlowState, line: JsonRecord): void {
-  if (state.open !== undefined && isAgentWorkFrame(line)) {
-    state.open.hasShownWork = true;
+/** The utterance a `message_start` stream event opens; `false` marks the `assistant` completion that ends it. */
+function utteranceOf(line: JsonRecord): boolean | undefined {
+  if (line.type === "assistant") {
+    return false;
   }
+  if (line.type === "stream_event" && stringField(recordField(line, "event"), "type") === "message_start") {
+    return true;
+  }
+  return undefined;
+}
+
+function onFrame(state: FlowState, line: JsonRecord): void {
+  const utterance = utteranceOf(line);
+  if (utterance === true) {
+    state.utteranceTurn = state.open;
+  }
+  if (isAgentWorkFrame(line, state.lastUpdateKind)) {
+    if ((line.type === "assistant" || line.type === "stream_event") && state.utteranceTurn !== undefined) {
+      state.utteranceTurn.hasShownWork = true;
+    } else if (state.open !== undefined) {
+      state.open.hasShownWork = true;
+    }
+  }
+  if (line.type === "assistant") {
+    state.utteranceTurn = undefined;
+  }
+  state.lastUpdateKind = undefined;
   const echoed = echoedOf(line);
   if (echoed !== undefined) {
     state.presented.add(echoed);
@@ -198,7 +222,13 @@ function onEvent(state: FlowState, event: TraceEvent): void {
     unsent: (): readonly string[] => state.sent.filter((sent) => !isAccounted(state, sent)),
     givenBack: (): readonly string[] =>
       state.sent.filter((sent) => state.prompts.has(sent) && isResendable(state, sent)),
+    presented: (): ReadonlySet<string> => state.presented,
   });
+  if (event.kind === "update") {
+    state.lastUpdateKind = event.update;
+  } else if (event.kind !== "frame") {
+    state.lastUpdateKind = undefined;
+  }
   if (event.kind === "user") {
     state.sent.push(event.uuid);
     state.failuresAtSend.set(event.uuid, state.startFailures);
@@ -264,6 +294,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     withdrawn: new Set(),
     prompts: new Map(),
     endings: new Map(),
+    atDoor: new Set(),
     reported: new Set(),
     failuresAtSend: new Map(),
     startFailures: 0,
@@ -283,7 +314,9 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     gone: new Set(),
     lost: new Set(),
     stoppedUpTo: new Map(),
+    lastUpdateKind: undefined,
     open: undefined,
+    utteranceTurn: undefined,
     stops: createStopLedger(),
     found: [],
   };

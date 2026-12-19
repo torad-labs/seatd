@@ -1,40 +1,29 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
-import { answerConfig, type Held, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
+import {
+  type AgentVariant,
+  answerConfig,
+  type Held,
+  MODEL_ROSTER,
+  startingHeld,
+} from "./_acp-model-config.ts";
 import { answeredMethodOf, isAsking, readQuestions } from "./_acp-model-questions.ts";
-import { loseUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
+import { forgetPrompts, loseUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
 import { endingOf, promptMessagesOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 
 /*
- * Each launch of `agy` in the session model, which handles prompts as agy 1.5.17 was seen to:
- * - a prompt is taken or refused the moment it arrives. It is refused at the door while `agy` waits for an answer to
- *   a permission or question it asked, or is stopping the running prompt after `session/cancel`, with the words it
- *   sends then (`_acp-steer-scene.ts`). Taken, it becomes the running prompt, and any prompt it was steered into is
- *   answered done at once: `agy` answers the first prompt and goes on with the work, the new message read at its next
- *   step (measured November 24, 2026). So at most one prompt runs, and a steered prompt is never done before the one
- *   it was steered into; only a refusal at the door can come first;
- * - `agy` writes each answer to one channel, which carries them in the order written. What it decides on arrival
- *   waits in that channel until the model delivers it, so the translator may act before it sees an answer already
- *   given; `finish` decides the running prompt and delivers everything written. A question `agy` asks may wait there
- *   too, unread (`_acp-model-questions.ts`), and is read before any request it wrote after;
- * - a launch that exits first delivers what it wrote and then ends the running prompt; one the session closes ends
- *   everything, as a closed channel ends the requests it still holds. A prompt sent to a launch that exited or was
- *   closed is given and ends at once, unanswered: the translator gave it, and no `agy` was there to take it.
- * While the model holds starting down, a start fails as it does when `agy` cannot run, with no connection and its
- * reason (`openLiveAcpSession`). A change of model or thinking level is taken or refused as `_acp-model-config.ts`
- * says, and a session opened or resumed answers with that roster. While the model holds `agy` slow, its answer to an
- * open or to a change of model or level waits, as a real one takes a while, until the model delivers what `agy`
- * wrote, so Desktop and `agy` can act while one is in flight; a change of mode waits as well, once `agy` has run a
- * prompt (the changes an open makes are part of the open, answered with it). A change is decided when it arrives.
- * `agy` takes every mode: those Desktop's modes map to are all agy's own (agy 1.5.15).
- * Every other request is answered at once.
+ * Each launch of `agy` in the session model: prompts are taken or refused at the door, and steered prompts follow
+ * `agentVariant` (`steer_done`, `steer_cancelled`, or `queue`). Answers and unread questions share one ordered channel.
  */
 
-/** What an `agy` that ended answers. */
 const ENDED: AcpAnswer = { kind: "ended" };
 const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-/** Why a start fails while the model holds starting down. */
+const CANCELLED_TURN: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
+const STEER_ANSWER: ReadonlyMap<AgentVariant, AcpAnswer> = new Map([
+  ["steer_done", END_TURN],
+  ["steer_cancelled", CANCELLED_TURN],
+]);
 const START_FAILURE = "agy could not be started";
 const INTERNAL_ERROR = -32_603;
 const NOT_ADDED = "Can't add this prompt to session agy-sess-1: ";
@@ -57,19 +46,12 @@ interface OpenPrompt {
 interface Launch {
   readonly index: number;
   readonly agent: FakeAgy;
-  /** The prompt `agy` is working on, if any. */
   readonly running: OpenPrompt[];
-  /** Answers `agy` wrote that the translator has not read yet, in the order written. */
   readonly written: { readonly open: OpenPrompt; readonly answer: AcpAnswer }[];
-  /** Requests and notices `agy` wrote that the translator has not read yet (`_acp-model-questions.ts`). */
   readonly unread: JsonRecord[];
-  /** The model and thinking level this launch holds. */
   readonly held: Held;
-  /** Opens (`session/new`, `session/resume`) `agy` has yet to answer while it is slow. */
   readonly opening: PromiseWithResolvers<AcpAnswer>[];
-  /** Whether this launch has taken a prompt: before that, its changes are the open's own. */
   hasTakenPrompt: boolean;
-  /** Answers to changes of model or level `agy` decided and has yet to give while it is slow. */
   readonly changing: { readonly done: PromiseWithResolvers<AcpAnswer>; readonly answer: AcpAnswer }[];
   isStopping: boolean;
   isClosed: boolean;
@@ -77,24 +59,23 @@ interface Launch {
 }
 
 interface LaunchWorld {
-  /** Every launch of `agy`, in order; only the last can be live. */
   readonly launches: Launch[];
   readonly trace: TraceEvent[];
   promptCount: number;
-  /** Whether `agy` starts when the session starts it. */
   canStart: boolean;
-  /** Whether `agy` holds its answer to an open or a change of settings until the model delivers it. */
   isOpenSlow: boolean;
-  /** What `agy` has read of the prompts it took, and its transcript (`_acp-model-reads.ts`). */
+  readonly agentVariant: AgentVariant;
   readonly reads: ModelReads;
 }
 
 function endPrompt(world: Pick<LaunchWorld, "trace">, open: OpenPrompt, answer: AcpAnswer): void {
-  if (answer === WAITING_REFUSAL || answer === STOPPING_REFUSAL) {
-    world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: endingOf(answer), isAtDoor: true });
-  } else {
-    world.trace.push({ kind: "prompt_end", prompt: open.prompt, ending: endingOf(answer) });
-  }
+  const isAtDoor = answer === WAITING_REFUSAL || answer === STOPPING_REFUSAL;
+  world.trace.push({
+    kind: "prompt_end",
+    prompt: open.prompt,
+    ending: endingOf(answer),
+    ...(isAtDoor && { isAtDoor }),
+  });
   open.answer.resolve(answer);
 }
 
@@ -124,13 +105,20 @@ function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
   }
 }
 
-/** `agy` ends the running prompt with `answer`, and the translator reads it and all written before it. */
+/** `agy` ends the oldest running prompt with `answer`, and the translator reads it and all written before it. */
 function finishRunning(world: Pick<LaunchWorld, "trace" | "reads">, launch: Launch, answer: AcpAnswer): void {
-  settleReads(world.reads, launch.index, { ending: endingOf(answer), running: launch.running });
-  for (const open of launch.running.splice(0)) {
-    launch.written.push({ open, answer });
+  const next = launch.running.shift();
+  if (next !== undefined) {
+    if (launch.running.length === 0) {
+      settleReads(world.reads, launch.index, { ending: endingOf(answer), running: [next] });
+    } else {
+      forgetPrompts(world.reads, [next]);
+    }
+    launch.written.push({ open: next, answer });
   }
-  launch.isStopping = false;
+  if (launch.running.length === 0) {
+    launch.isStopping = false;
+  }
   deliver(world, launch);
 }
 
@@ -155,15 +143,17 @@ function takePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): Pro
     launch.written.push({ open, answer: refusal });
     return open.answer.promise;
   }
-  for (const steeredInto of launch.running.splice(0)) {
-    launch.written.push({ open: steeredInto, answer: END_TURN });
+  const onSteer = STEER_ANSWER.get(world.agentVariant);
+  if (onSteer !== undefined) {
+    for (const steeredInto of launch.running.splice(0)) {
+      launch.written.push({ open: steeredInto, answer: onSteer });
+    }
   }
   noteTaken(world.reads, launch.index, { prompt: open.prompt, params });
   launch.running.push(open);
   return open.answer.promise;
 }
 
-/** A prompt sent to a launch that ended: given, and ended at once by the closed channel. */
 function losePrompt(world: LaunchWorld, launch: Launch, params: JsonRecord): void {
   world.promptCount += 1;
   const prompt = world.promptCount;
@@ -182,7 +172,6 @@ function openAnswer(world: LaunchWorld, launch: Launch): Promise<AcpAnswer> | Ac
   return open.promise;
 }
 
-/** A change's answer, held while `agy` is slow and past its open. */
 function slowly(world: LaunchWorld, launch: Launch, answer: AcpAnswer): Promise<AcpAnswer> | AcpAnswer {
   if (!(world.isOpenSlow && launch.hasTakenPrompt)) {
     return answer;
@@ -232,14 +221,15 @@ function cancelled(world: LaunchWorld, launch: Launch, method: string): void {
   }
 }
 
-/** `launch`'s channel closed: what `agy` had not read goes as `loseUnread` says, and every request it holds ends. */
 function closeLaunch(world: LaunchWorld, launch: Launch): void {
   readQuestions(launch);
   launch.isClosed = true;
   loseUnread(world.reads, launch.index);
   world.trace.push({ kind: "closed", launch: launch.index });
-  const held = [...launch.written.splice(0).map(({ open }) => open), ...launch.running.splice(0)];
-  for (const open of held) {
+  for (const open of [
+    ...launch.written.splice(0).map((written) => written.open),
+    ...launch.running.splice(0),
+  ]) {
     endPrompt(world, open, ENDED);
   }
   endOpens(launch);
@@ -251,31 +241,27 @@ function launchAgy(world: LaunchWorld): FakeAgy {
   const base = createFakeAgy((method: string, params: JsonRecord): Promise<AcpAnswer> | AcpAnswer =>
     respondTo(world, () => launch, { method, params }),
   );
-  const noteCancel = (method: string): void => cancelled(world, launch, method);
-  const replied = (id: JsonValue, answers: string | undefined): void => {
-    world.trace.push({ kind: "reply", launch: index, id, answers });
-  };
   const agent: FakeAgy = {
     ...base,
     connection: {
       ...base.connection,
       notify: (method: string, params: JsonRecord): boolean => {
-        noteCancel(method);
+        cancelled(world, launch, method);
         return base.connection.notify(method, params);
       },
       notifyFlushed: (method: string, params: JsonRecord): Promise<boolean> => {
-        noteCancel(method);
+        cancelled(world, launch, method);
         return (
           base.connection.notifyFlushed?.(method, params) ??
           Promise.resolve(base.connection.notify(method, params))
         );
       },
       respond: (id: JsonValue, result: JsonRecord): boolean => {
-        replied(id, answeredMethodOf(result));
+        world.trace.push({ kind: "reply", launch: index, id, answers: answeredMethodOf(result) });
         return base.connection.respond(id, result);
       },
       refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean => {
-        replied(id, undefined);
+        world.trace.push({ kind: "reply", launch: index, id, answers: undefined });
         return base.connection.refuse(id, failure);
       },
       close: (): void => {
@@ -302,7 +288,6 @@ function launchAgy(world: LaunchWorld): FakeAgy {
   return agent;
 }
 
-/** The session's `startAgy`: a new launch, or, while starting is held down, a failure the trace records. */
 function startAgyIn(world: LaunchWorld): AcpSessionDeps["startAgy"] {
   return (): Promise<{ readonly connection: AcpConnection | undefined; readonly reason: string }> => {
     if (!world.canStart) {

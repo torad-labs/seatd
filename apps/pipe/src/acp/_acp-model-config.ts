@@ -45,6 +45,16 @@ const LEVELS = ["low", "medium", "high", "max"] as const;
 type Level = (typeof LEVELS)[number];
 const STARTING_EFFORT = "medium";
 
+/**
+ * How the run's `agy` handles a prompt steered into one it is already running:
+ * - `steer_done`: answers the earlier prompt `end_turn` at once, as agy 1.5.17 was measured to;
+ * - `queue`: leaves the earlier prompt open to be answered by a later `finish` (FIFO), which also lets an opening
+ *   prompt be refused after a steer was taken;
+ * - `steer_cancelled`: answers the earlier prompt `cancelled` when a steer is taken.
+ */
+const AGENT_VARIANTS = ["steer_done", "queue", "steer_cancelled"] as const;
+type AgentVariant = (typeof AGENT_VARIANTS)[number];
+
 const MODEL_ROSTER: JsonRecord = {
   sessionId: ROSTER_SESSION_ID,
   configOptions: [
@@ -75,6 +85,11 @@ interface LaunchFlags {
    * conversation reads first what the one before it had not read when it exited or was closed (`_acp-model-reads.ts`).
    */
   readonly isLostCopyRead?: boolean;
+  /**
+   * Not a flag Desktop passes but how a future agent might handle steered prompts (`_acp-model-launch.ts`). Defaults
+   * to `"steer_done"`, the measured agy 1.5.17 behavior.
+   */
+  readonly agentVariant?: AgentVariant;
 }
 
 const DEFAULT_FLAGS: LaunchFlags = { model: NEON.desktop, effort: undefined };
@@ -143,8 +158,9 @@ function answerConfig(
   return { kind: "result", result: {} };
 }
 
-export type { Held, LaunchFlags, Level };
+export type { AgentVariant, Held, LaunchFlags, Level };
 export {
+  AGENT_VARIANTS,
   answerConfig,
   argvOf,
   DEFAULT_FLAGS,

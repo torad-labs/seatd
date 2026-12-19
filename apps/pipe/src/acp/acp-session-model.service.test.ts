@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import { checkLimitsOf, type Orderings, orderingsOf, passOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
 import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
 import { JOINED_REGRESSIONS } from "./_acp-session-joined-regressions.ts";
@@ -13,6 +14,7 @@ import { QUESTION_REGRESSIONS } from "./_acp-session-model-question-regressions.
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
+import { SWEEP_EXCUSED_REGRESSIONS, SWEEP_REGRESSIONS } from "./_acp-session-model-sweep-regressions.ts";
 import { TWICE_REGRESSIONS } from "./_acp-session-model-twice-regressions.ts";
 import {
   HELD_REGRESSIONS,
@@ -142,6 +144,7 @@ test("each named exception still happens, so the table never outlives the behavi
 test.each(
   [
     ...REGRESSIONS,
+    ...SWEEP_REGRESSIONS,
     ...RESENT_REGRESSIONS,
     ...CHANGE_REGRESSIONS,
     ...QUESTION_REGRESSIONS,
@@ -158,6 +161,7 @@ test.each(
 test.each(
   [
     ...SEND_NOW_REGRESSIONS,
+    ...SWEEP_EXCUSED_REGRESSIONS,
     ...TWICE_REGRESSIONS,
     ...EXCUSED_RESENT_REGRESSIONS,
     ...OPENER_REGRESSIONS,
@@ -189,4 +193,53 @@ test(
     expect(SITUATIONS.filter((situation) => !reached.has(situation))).toEqual([]);
   },
   COVERAGE_TIMEOUT_MS,
+);
+
+test("queue variant keeps the earlier prompt open across deliver and handles a refused opener after a steer", async () => {
+  const found = await runModel(
+    [
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "deliver" },
+      { kind: "finish", end: "failed" },
+      { kind: "finish", end: "end_turn" },
+    ],
+    { ...DEFAULT_FLAGS, agentVariant: "queue" },
+  );
+  expect(unexcused(found)).toEqual([]);
+  expect(situationsOf(found.trace).has("an opening prompt refused after a steer was taken")).toBe(true);
+});
+
+test("steer_cancelled variant answers the earlier prompt cancelled when a steer is taken", async () => {
+  const found = await runModel(
+    [{ kind: "user" }, { kind: "user" }, { kind: "deliver" }, { kind: "finish", end: "end_turn" }],
+    { ...DEFAULT_FLAGS, agentVariant: "steer_cancelled" },
+  );
+  expect(unexcused(found)).toEqual([]);
+  expect(situationsOf(found.trace).has("an earlier prompt answered cancelled when a steer is taken")).toBe(
+    true,
+  );
+});
+
+test("a turn whose only visible output is a plan update is not resent after agy exits", async () => {
+  const found = await runModel(
+    [{ kind: "user" }, { kind: "update", update: "plan" }, { kind: "exit", isPromptFirst: false }],
+    DEFAULT_FLAGS,
+  );
+  expect(unexcused(found)).toEqual([]);
+  const prompts = found.trace.filter((event) => event.kind === "prompt");
+  expect(prompts).toHaveLength(1);
+});
+
+test.each(["current_mode_update", "config_option_update"] as const)(
+  "a turn whose only update is %s still revives and resends after agy exits",
+  async (update) => {
+    const found = await runModel(
+      [{ kind: "user" }, { kind: "update", update }, { kind: "exit", isPromptFirst: false }],
+      DEFAULT_FLAGS,
+    );
+    expect(unexcused(found)).toEqual([]);
+    const prompts = found.trace.filter((event) => event.kind === "prompt");
+    expect(prompts).toHaveLength(2);
+  },
 );

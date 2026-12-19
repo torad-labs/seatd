@@ -159,7 +159,7 @@ test("a stopped result tells Desktop of a steered message agy read and was lost 
     SETTLED,
   ];
   const leftUnread = [...steeredThenLost([]), SETTLED];
-  const unwatched = [...steeredThenLost([], false), SETTLED];
+  const unwatched = [...steeredThenLost([echo("user-2")], false), SETTLED];
   expect([read, givenAgain, leftUnread, unwatched].map(brokenBy)).toEqual([[], [], [LOST_AS_SUCCESS], []]);
 });
 

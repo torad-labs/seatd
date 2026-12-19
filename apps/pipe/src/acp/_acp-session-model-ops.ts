@@ -193,6 +193,8 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
 );
 
 /** A model the roster does not offer is rare at launch, as one withdrawn since Desktop listed it. */
+const MEASURED_VARIANT_WEIGHT = 8;
+
 const launchFlagsArb: fc.Arbitrary<LaunchFlags> = fc.record({
   model: fc.oneof(
     { weight: OFTEN, arbitrary: fc.constantFrom(...OFFERED_MODELS.map((model) => model.desktop)) },
@@ -203,6 +205,11 @@ const launchFlagsArb: fc.Arbitrary<LaunchFlags> = fc.record({
     { weight: SOMETIMES, arbitrary: fc.constantFrom(...LEVELS) },
   ),
   isLostCopyRead: fc.boolean(),
+  agentVariant: fc.oneof(
+    { weight: MEASURED_VARIANT_WEIGHT, arbitrary: fc.constant("steer_done" as const) },
+    { weight: 1, arbitrary: fc.constant("queue" as const) },
+    { weight: 1, arbitrary: fc.constant("steer_cancelled" as const) },
+  ),
 });
 
 export type { AgentRequestMethod, ModelOp, PromptEnd };
