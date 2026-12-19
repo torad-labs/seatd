@@ -155,8 +155,6 @@ export interface DeliveryClaim {
 export interface SendReceipt {
   readonly messageId: string;
   readonly state: DeliveryStateKind;
-  /** Present and true when `sendMessage` answered an existing row for the idempotency key rather than queuing a new one. */
-  readonly isRepeated?: true | undefined;
 }
 
 /**

@@ -15,7 +15,7 @@ import {
   DELIVERY_SESSION_MIGRATION_SQL,
   NATIVE_TARGET_MIGRATION_SQL,
 } from "./delivery-schema.sqlite.ts";
-import { SEAT_DONE_KEYS_MIGRATION_SQL, SEAT_DONE_MIGRATION_SQL } from "./done.sqlite.ts";
+import { SEAT_DONE_KEYS_MIGRATION_SQL, SEAT_DONE_MIGRATION_SQL } from "./done-schema.sqlite.ts";
 import {
   LABEL_MAP_MIGRATION_SQL,
   LINEAGE_NULLABLE_MIGRATION_SQL,

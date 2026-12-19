@@ -200,8 +200,12 @@ function gatedSend(
   if (refusal !== undefined) {
     return err({ kind: "refused", reason: refusal });
   }
+  let prior: ReturnType<SeatDoneParts["deliveries"]["findByIdempotency"]>;
+  if (addressed.idempotencyKey !== undefined) {
+    prior = gate.parts.deliveries.findByIdempotency(seat, addressed.idempotencyKey, addressed);
+  }
   const sent = gate.inner.sendMessage(addressed);
-  if (sent.ok && sent.value.isRepeated !== true) {
+  if (sent.ok && prior === undefined) {
     const { messageId } = sent.value;
     const { recipientEpisode } = addressed;
     let idempotencyKey: string | undefined;

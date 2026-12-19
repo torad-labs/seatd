@@ -11,56 +11,6 @@ import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { mintEpisodeId, readSeatName } from "./row-values.policy.ts";
 
-/**
- * A seat's own Done (docs/architecture.md, "A seat's own Done"): each run's final result, at most one and never
- * replaced, and each run's current work, both keyed by episode so nothing moves to a later run under the same
- * name, and the work id each message carried, keyed by its outbox id, with the key it was accepted under. A run's work
- * cleared by a later input stays, marked cleared, so a refusal can say why. Nothing is deleted when a run ends.
- */
-const SEAT_DONE_MIGRATION_SQL = `CREATE TABLE seat_results (
-  episode_id INTEGER PRIMARY KEY,
-  seat       TEXT NOT NULL,
-  result     TEXT NOT NULL,
-  done_at    INTEGER NOT NULL,
-  work_id    TEXT
-);
-CREATE TABLE seat_work (
-  episode_id INTEGER PRIMARY KEY,
-  work_id    TEXT NOT NULL,
-  set_at     INTEGER NOT NULL,
-  message_id TEXT NOT NULL,
-  is_cleared INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE message_work (
-  message_id      TEXT PRIMARY KEY,
-  episode_id      INTEGER NOT NULL,
-  work_id         TEXT NOT NULL,
-  recipient       TEXT,
-  idempotency_key TEXT
-);
-CREATE INDEX message_work_by_key ON message_work (recipient, idempotency_key);`;
-
-/**
- * Name-addressed caller keys accepted for each run (tagged and untagged alike). Keeping keys in their own table
- * lets a folded rename add the new name as an alias without erasing the original accepted address, while
- * `accepted_order` preserves which message was accepted first under a key.
- */
-const SEAT_DONE_KEYS_MIGRATION_SQL = `CREATE TABLE message_keys (
-  seq             INTEGER PRIMARY KEY AUTOINCREMENT,
-  accepted_order  INTEGER NOT NULL,
-  episode_id      INTEGER NOT NULL,
-  recipient       TEXT NOT NULL,
-  idempotency_key TEXT NOT NULL,
-  message_id      TEXT NOT NULL,
-  UNIQUE (recipient, idempotency_key, message_id)
-);
-CREATE INDEX message_keys_by_key ON message_keys (recipient, idempotency_key, accepted_order, seq);
-CREATE INDEX message_keys_by_episode ON message_keys (episode_id);
-INSERT OR IGNORE INTO message_keys (accepted_order, episode_id, recipient, idempotency_key, message_id)
-  SELECT rowid, episode_id, recipient, idempotency_key, message_id
-  FROM message_work
-  WHERE recipient IS NOT NULL AND idempotency_key IS NOT NULL;`;
-
 interface ResultRow {
   readonly episode: number;
   readonly seat: string;
@@ -250,5 +200,3 @@ export function createDoneRepositorySqlite(database: Database): DoneRepository {
     ...workStoreOf(database, get),
   };
 }
-
-export { SEAT_DONE_KEYS_MIGRATION_SQL, SEAT_DONE_MIGRATION_SQL };

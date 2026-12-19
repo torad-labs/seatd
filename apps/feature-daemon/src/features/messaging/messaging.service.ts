@@ -180,7 +180,7 @@ function sendMessage(
   }
   if (enqueued.kind === "existing") {
     const view = currentView(state, enqueued.delivery);
-    return ok({ messageId: view.messageId, state: view.state, isRepeated: true });
+    return ok({ messageId: view.messageId, state: view.state });
   }
   if (enqueued.baselinePath !== undefined) {
     state.baselinePaths.set(enqueued.delivery.messageId, enqueued.baselinePath);
