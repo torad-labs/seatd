@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   collapseWhitespace,
+  DRAFT_IN_COMPOSER,
   DRAFT_IN_INPUT,
   draftReasonOf,
   failureKindOf,
@@ -9,7 +10,10 @@ import {
   messageBody,
   normalizedHash,
   normalizeText,
+  SCREEN_HOLDS_TEXT,
   stampMessage,
+  UNSTYLED_COMPOSER,
+  UNSTYLED_INPUT_BOX,
 } from "./delivery.policy.ts";
 
 /** What 15-fleet-commands.md fixes: a body of at least four characters (§4.4), a modal held for 20 seconds (§4.5). */
@@ -67,6 +71,27 @@ describe("the reason a message that found text in its seat's input fails with, a
 
   test("a seat whose input kind is not known is read as the box, which is what the loop reads by default", () => {
     expect(draftReasonOf(undefined)).toBe(DRAFT_IN_INPUT);
+    expect(draftReasonOf(undefined, { hasScreenStyles: true })).toBe(DRAFT_IN_INPUT);
+    expect(draftReasonOf(undefined, { hasScreenStyles: false })).toBe(UNSTYLED_INPUT_BOX);
+    expect(draftReasonOf(undefined, { hasScreenStyles: undefined })).toBe(DRAFT_IN_INPUT);
+  });
+
+  test("an unstyled screen says a suggestion and a draft look alike while keeping its failure kind", () => {
+    const cases = [
+      ["box", DRAFT_IN_INPUT, UNSTYLED_INPUT_BOX, "draft-in-input"],
+      ["composer", DRAFT_IN_COMPOSER, UNSTYLED_COMPOSER, "draft-in-composer"],
+    ] as const;
+    for (const [input, styledReason, unstyledReason, kind] of cases) {
+      expect(draftReasonOf(input, { hasScreenStyles: true })).toBe(styledReason);
+      expect(draftReasonOf(input, { hasScreenStyles: undefined })).toBe(styledReason);
+      expect(draftReasonOf(input, { hasScreenStyles: false })).toBe(unstyledReason);
+      expect(unstyledReason).toContain("no styles");
+      expect(unstyledReason).toContain("suggestion and a draft look alike");
+      expect(unstyledReason).toEndWith("nothing pasted");
+      expect(failureKindOf(unstyledReason)).toBe(kind);
+    }
+    expect(draftReasonOf("screen", { hasScreenStyles: false })).toBe(SCREEN_HOLDS_TEXT);
+    expect(draftReasonOf("screen", { hasScreenStyles: true })).toBe(SCREEN_HOLDS_TEXT);
   });
 
   test("a failure that may have typed something has no kind", () => {

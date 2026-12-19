@@ -1,4 +1,5 @@
 import { transitionDelivery } from "./delivery.machine.ts";
+import { draftReasonOf, failureKindOf } from "./delivery.policy.ts";
 import type { DeliveryState, StoredDelivery, StoredFailureKind } from "./delivery.types.ts";
 import type { MessagingState } from "./messaging-state.service.ts";
 import { isTooShortToMatch, keepsTranscript } from "./messaging-transcript.service.ts";
@@ -72,6 +73,24 @@ export function refuse(
   advance(state, delivery, {
     to: transitionDelivery(actuating(delivery), { kind: "actuationRefused", reason }).state,
     ...(failureKind !== undefined && { changes: { failureKind } }),
+  });
+}
+
+/**
+ * Fails a row whose seat's input held text, recording whether the screen carried any styles at all (without screen
+ * text) so an unstyled screen masquerading as a draft can be diagnosed from daemon records.
+ */
+export function refuseForDraft(state: MessagingState, delivery: StoredDelivery): void {
+  const inputKind = state.submit.inputKind?.(delivery.recipient);
+  const hasScreenStyles = state.submit.screenHasStyles?.(delivery.recipient);
+  const reason = draftReasonOf(inputKind, { hasScreenStyles });
+  refuse(state, delivery, { reason });
+  state.logger?.warn("delivery refused because the seat's input held text", {
+    messageId: delivery.messageId,
+    seat: delivery.recipient,
+    inputKind: inputKind ?? "box",
+    hasScreenStyles: hasScreenStyles ?? null,
+    failureKind: failureKindOf(reason),
   });
 }
 

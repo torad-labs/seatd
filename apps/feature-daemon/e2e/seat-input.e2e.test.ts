@@ -2,7 +2,7 @@ import type { SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import type { DeliveryStatusResult } from "@seatd/protocol/verb-results-messaging";
 import type { SubmitResult } from "@seatd/protocol/verb-results-seat-input";
-import { DRAFT_IN_INPUT, DRAFT_WAIT_WINDOW_MS } from "#features/messaging/delivery.policy.ts";
+import { DRAFT_WAIT_WINDOW_MS, UNSTYLED_INPUT_BOX } from "#features/messaging/delivery.policy.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { type BootedDaemon, bootDaemon, drive, makeHome, unwrap } from "./_harness.ts";
 import { ENTER, type LineSeat, lineSeatLauncher, pasteOf } from "./_line-seat.ts";
@@ -273,7 +273,7 @@ describe("a draft in a seat's input", () => {
       });
       expect(failed).toMatchObject({
         state: "failed",
-        failureReason: DRAFT_IN_INPUT,
+        failureReason: UNSTYLED_INPUT_BOX,
         failureKind: "draft-in-input",
         route: "terminal",
       });

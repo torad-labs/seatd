@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  DRAFT_IN_INPUT,
   DRAFT_WAIT_WINDOW_MS,
   MODAL_HOLD_WINDOW_MS,
+  UNSTYLED_INPUT_BOX,
 } from "#features/messaging/delivery.policy.ts";
 import { builderA, frameHash, outboxOnDisk, pastes } from "./_messaging-outbox.ts";
 import { accepted, createMessagingWorld, cycleFailures } from "./_messaging-world.ts";
@@ -49,7 +49,7 @@ describe("a message to a seat whose input holds a draft", () => {
     world.clock.advance(DRAFT_WAIT_WINDOW_MS);
     await world.pumpThrough();
     expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
+    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(UNSTYLED_INPUT_BOX);
     expect(pastes(world)).toEqual([]);
     expect(world.typed("builder-a")).toBe("");
     expect(frameHash(world, builderA)).toBe(drawnBefore);
@@ -152,7 +152,7 @@ describe("a draft that stays while dialogs come and go", () => {
     }
 
     expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
+    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(UNSTYLED_INPUT_BOX);
     expect(world.typed("builder-a")).toBe("");
   });
 
@@ -172,7 +172,7 @@ describe("a draft that stays while dialogs come and go", () => {
     await world.pumpThrough();
 
     expect(world.outbox.get(sent.messageId)?.state).toBe("failed");
-    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(DRAFT_IN_INPUT);
+    expect(world.outbox.get(sent.messageId)?.failureReason).toBe(UNSTYLED_INPUT_BOX);
     expect(world.typed("builder-a")).toBe("");
   });
 });
