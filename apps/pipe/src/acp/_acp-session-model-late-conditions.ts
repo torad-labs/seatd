@@ -175,6 +175,9 @@ function lateSteerGroupOf(input: LateOwn, opener: string): LateSteerGroup | unde
   if (late === undefined || endAtOf(trace, late.done.prompt) >= input.at) {
     return undefined;
   }
+  if (hasResultBetween(trace, promptAtOf(trace, own.prompt), input.at)) {
+    return undefined;
+  }
   const joined = own.joined ?? [];
   const messages = new Set([opener, late.message, ...joined]);
   if (resultCountIn(trace, messages) !== 1 || hasSuccessResultFor(trace, late.message)) {
