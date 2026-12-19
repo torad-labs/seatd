@@ -47,6 +47,8 @@ interface PickerRequest {
   hasStartFailed: boolean;
   /** An `agy` exited before answering its open between the request and its reply, giving no reason. */
   hasDiedOpening: boolean;
+  /** The session closed before `agy` answered the change, so no answer of `agy`'s reached the translator. */
+  hasClosedBeforeAnswer: boolean;
 }
 
 interface PickerReply extends PickerRequest {
@@ -129,6 +131,7 @@ function onControl(walk: Walk, event: Extract<TraceEvent, { readonly kind: "cont
       refusals: [],
       hasStartFailed: false,
       hasDiedOpening: false,
+      hasClosedBeforeAnswer: false,
     };
     walk.pending.set(event.id, [...(walk.pending.get(event.id) ?? []), request]);
   }
@@ -206,6 +209,11 @@ function onGone(walk: Walk, event: Extract<TraceEvent, { readonly kind: "exited"
   if (event.kind === "exited" && walk.opening.has(event.launch)) {
     for (const request of allPending(walk)) {
       request.hasDiedOpening = true;
+    }
+  }
+  if (event.kind === "closed") {
+    for (const request of allPending(walk)) {
+      request.hasClosedBeforeAnswer = true;
     }
   }
   walk.opening.delete(event.launch);

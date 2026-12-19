@@ -16,7 +16,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * request or message:
  * - a model `agy`'s roster offers is taken whenever `agy` can be started: its `set_model` is answered success, from
  *   every state of the session (before `initialize`, during an open, a turn running, `agy` exited, an open that
- *   failed), unless `agy` failed to start, or exited while opening, between the request and its reply;
+ *   failed), unless `agy` failed to start or exited while opening, or the session closed before it answered, between
+ *   the request and its reply;
  * - what Desktop is shown names the model: the one the running `agy` holds, and once Desktop's choice is taken, that
  *   one until Desktop asks for another (`_acp-session-config-shown.ts`);
  * - no answer claims what `agy` refused or does not hold: a `set_model` or effort change answered success is what
@@ -26,7 +27,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   what `agy` refused (see the exceptions);
  * - a refused change's error carries `agy`'s own reason: the words of `agy`'s last refusal, between the request and
  *   its reply, of the option changed (or of any, when the open the change started failed on another), or why `agy`
- *   could not start, never a fixed sentence that hides it. An `agy` that exited while opening gave no reason.
+ *   could not start, never a fixed sentence that hides it. An `agy` that exited while opening, or one whose session
+ *   closed before its answer reached the translator, gave no reason.
  * A message an effort refusal keeps from running is the flow invariants' case (`_acp-session-flow-checks.ts`).
  */
 
@@ -46,7 +48,8 @@ function takenViolations(replies: readonly PickerReply[]): readonly Violation[] 
         isOfferedDesktopModel(reply.value) &&
         !reply.isSuccess &&
         !reply.hasStartFailed &&
-        !reply.hasDiedOpening,
+        !reply.hasDiedOpening &&
+        !reply.hasClosedBeforeAnswer,
     )
     .map((reply) => ({
       invariant: "a model agy's roster offers is taken whenever agy can be started",
@@ -130,7 +133,7 @@ function refusalFor(reply: PickerReply): Refusal | undefined {
 /** What a refused change's error leaves out of `agy`'s reason, if anything. */
 function hiddenReasonOf(reply: PickerReply): string | undefined {
   const refusal = refusalFor(reply);
-  if (reply.hasDiedOpening) {
+  if (reply.hasDiedOpening || reply.hasClosedBeforeAnswer) {
     return undefined;
   }
   if (reply.hasStartFailed) {

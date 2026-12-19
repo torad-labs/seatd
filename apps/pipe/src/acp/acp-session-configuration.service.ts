@@ -14,6 +14,7 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 
 const AGENT_NOT_RUNNING =
   "agy is not running, so its settings cannot be read; it starts with the next message";
+const CLOSED_BEFORE_ANSWER = "session closed before agy answered";
 
 /** A model or effort the session now holds, for an `agy` that has yet to be started with it. */
 interface StagedChange {
@@ -36,9 +37,14 @@ async function answerByOpening(
     // The caller answers the failure. An open that threw left no `agy` adopted, so the session must not keep a
     // change Desktop is told failed.
     staged.restore();
+    if (state.isClosed) {
+      state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
+      return;
+    }
     throw error;
   }
   if (state.isClosed) {
+    state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
     return;
   }
   if (revived === undefined) {
@@ -117,6 +123,7 @@ interface Change {
 async function makeChange(state: AcpSessionState, requestId: string, change: Change): Promise<void> {
   const opening = state.liveOpening;
   if (state.isClosed) {
+    state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
     return;
   }
   if (opening !== undefined) {
@@ -136,20 +143,24 @@ async function makeChange(state: AcpSessionState, requestId: string, change: Cha
   releaseServedChange(state, requestId);
   const answer = await asked;
   if (answer.kind === "ended") {
+    if (state.isClosed) {
+      state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
+      return;
+    }
     detachDeadAcpSession(state, live.connection);
     await makeChange(state, requestId, change);
     return;
   }
   if (answer.kind === "result") {
-    change.take(live);
-    if (!state.isClosed) {
-      state.deps.writeLine(controlOk(requestId));
+    if (state.isClosed) {
+      state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
+      return;
     }
+    change.take(live);
+    state.deps.writeLine(controlOk(requestId));
     return;
   }
-  if (!state.isClosed) {
-    state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
-  }
+  state.deps.writeLine(controlError(requestId, unusableReasonOf(answer, live.connection.lastWords())));
 }
 
 async function handleSetModelControl(
@@ -221,6 +232,7 @@ async function handleApplyFlagSettings(
 
 async function apply(state: AcpSessionState, requestId: string, request: JsonRecord): Promise<void> {
   if (state.isClosed) {
+    state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
     return;
   }
   const subtype = stringField(request, "subtype");

@@ -1,6 +1,10 @@
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Exception } from "./_acp-session-config-exceptions.ts";
 import { isGivenBackSpent, isLetGoByOwnCancel } from "./_acp-session-model-conditions.ts";
+import {
+  isLateRefusedSteerFinishingTurn,
+  isLetGoBySteerDoneThenOwnCancel,
+} from "./_acp-session-model-late-conditions.ts";
 
 /*
  * The known violations of a message given back to `agy` with no read of it seen, judged
@@ -38,6 +42,30 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
     subject: "a message agy held only as the copy it kept, which it reads and does not act on",
     verdict: "intended",
     why:
+      "Agy answered a steered message's prompt done as a newer steer came (the `steer_done` variant), with no read " +
+      "of it seen, then cancelled a later prompt on its own and finished another. Whether it acted on the message " +
+      "is not known, and main gives it once, as the pipe does: given again, it could run twice, which the person " +
+      "cannot take back, while one lost they can send again. Giving it once shows it at agy's finish, not as a " +
+      "resend.",
+    cite: "isReadByEnd, settleSteersAtTurnEnd",
+    holdsFor: isLetGoBySteerDoneThenOwnCancel,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: true, isUnread: true },
+      { kind: "user" },
+      { kind: "withdraw", pick: 0 },
+      { kind: "finish", end: "cancelled" },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: "low" },
+  },
+  {
+    invariant: "a message agy let go of unread is given to agy again",
+    subject: "a message agy held only as the copy it kept, which it reads and does not act on",
+    verdict: "intended",
+    why:
       "A message given to the agy started in place of one that exited, in a prompt that agy answered with an error " +
       "other than a refusal at its door, then given back and let go of unread again. That error does not say agy " +
       "never took the prompt, as a door refusal does: agy may have held the message and acted on it, so it is not " +
@@ -57,6 +85,82 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
       { kind: "finish", end: "cancelled" },
     ],
     flags: { ...DEFAULT_FLAGS, effort: "low" },
+  },
+  {
+    invariant: "each Desktop turn ends with one result, naming the message that opened it",
+    subject: "a result naming another message than the open turn's",
+    verdict: "intended",
+    why:
+      "A message given again after its earlier agy let go of it was cancelled on its own as a steer came, and that " +
+      "steer was refused. Before the turn settled, a card close steered the refused steer back into it; its prompt " +
+      "finished done, so the turn ended with the opener's success result. A turn agy finished has read all it held, " +
+      "so the opener is not given again. The model checker closed the opener's turn at the cancelled prompt and " +
+      "opened the steer's turn, seeing that result as another message's.",
+    cite: "watchFinish, settleSteersAtTurnEnd, wakeWaitingOnCards",
+    holdsFor: isLateRefusedSteerFinishingTurn,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+      { kind: "ask", method: "elicitation/create", isIdReused: false, isUnread: false },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "mode", mode: "dontAsk" },
+      { kind: "withdraw", pick: 0 },
+      { kind: "finish", end: "failed" },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "steer_cancelled" },
+  },
+  {
+    invariant: "each Desktop turn ends with one result, naming the message that opened it",
+    subject: "a turn that never ended",
+    verdict: "intended",
+    why:
+      "The same sequence: the refused steer given again and joined this turn before it settled finished done and " +
+      "ended it with its opener's result. The model checker, having closed the opener's turn at the cancelled " +
+      "prompt, opened the steer's turn and saw no result for it.",
+    cite: "watchFinish, settleSteersAtTurnEnd, wakeWaitingOnCards",
+    holdsFor: isLateRefusedSteerFinishingTurn,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+      { kind: "ask", method: "elicitation/create", isIdReused: false, isUnread: false },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "mode", mode: "dontAsk" },
+      { kind: "withdraw", pick: 0 },
+      { kind: "finish", end: "failed" },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "steer_cancelled" },
+  },
+  {
+    invariant: "a message agy let go of unread is given to agy again",
+    subject: "a message agy held only as the copy it kept, which it reads and does not act on",
+    verdict: "intended",
+    why:
+      "The same sequence with a second message given with the opener's prompt: that prompt was cancelled on its own " +
+      "as a steer came, and the refused steer was given again and finished done in the same turn before it settled. " +
+      "A turn agy finished has read all it held, so neither the opener nor the message joined with it is given again. " +
+      "The model checker closed the opener's turn at the cancelled prompt and saw the joined message let go.",
+    cite: "watchFinish, settleSteersAtTurnEnd, wakeWaitingOnCards",
+    holdsFor: isLateRefusedSteerFinishingTurn,
+    minimal: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+      { kind: "ask", method: "elicitation/create", isIdReused: false, isUnread: false },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "mode", mode: "dontAsk" },
+      { kind: "withdraw", pick: 0 },
+      { kind: "finish", end: "failed" },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "steer_cancelled" },
   },
   {
     invariant: "each Desktop turn ends with one result, naming the message that opened it",
