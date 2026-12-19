@@ -70,11 +70,9 @@ async function reportStillWaiting(): Promise<void> {
 
 /**
  * What a browser test waits for at the transport. The code that makes an observation says so with `changed()`,
- * and whoever waits resumes at that moment. No pause is polled and no deadline is set here, so no machine's
- * speed decides whether the observation counts; a wait that never ends is ended by the test's own timeout, and
- * `reportStillWaiting` then names it. A deadline here would add nothing: the one hang seen so far parked the
- * worker's event loop, where no deadline in this process fires, this one, the fixture's or Bun's test budget, and only
- * the CI leg's own timeout, in another process, ended it.
+ * and whoever waits resumes at that moment. No pause is polled, so no machine's speed decides whether the
+ * observation counts. A wait is unbounded unless it passes a `bound`, which fails at its limit naming what it saw;
+ * an unbounded wait that never ends is ended by the test's own timeout, and `reportStillWaiting` then names it.
  */
 class Observed {
   readonly #waiters: Waiter[] = [];
@@ -99,15 +97,20 @@ class Observed {
     if (isMet()) {
       return Promise.resolve();
     }
-    const wait = new Promise<void>((resume) => {
-      this.#waiters.push({ isMet, resume });
-    });
+    const resumed = Promise.withResolvers<void>();
+    const waiter: Waiter = { isMet, resume: () => resumed.resolve() };
+    this.#waiters.push(waiter);
+    const wait = resumed.promise;
     if (bound === undefined) {
       return awaiting(() => description, wait);
     }
     const readDetails = (): Promise<string> => Promise.resolve().then(() => bound.details());
     const expiry = Promise.withResolvers<never>();
     const timer = setTimeout(() => {
+      const at = this.#waiters.indexOf(waiter);
+      if (at >= 0) {
+        this.#waiters.splice(at, 1);
+      }
       void readDetails().then(
         (text) =>
           expiry.reject(new Error(`Still waiting after ${bound.limitMs} ms for ${description}; saw ${text}`)),
