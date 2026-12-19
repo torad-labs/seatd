@@ -108,6 +108,34 @@ test("a message whose generation named B is refused rather than reaching a later
   });
 });
 
+test("a delayed targetless poll after the replacement report does not clear the pending fresh target", async () => {
+  await withRig(async (rig) => {
+    const { inputs } = rig.again.next.seats.pipes;
+    const inbox = pipeInboxOf(rig);
+    const caller = listenerOf();
+    reportReplacing(rig, 1);
+    reportReplaced(rig, FIRST_REPLACED_PID, 1);
+    inbox.queue.receive(message("m1", WORDS), caller);
+    await inbox.settle();
+    expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
+
+    const latePoll = inputs.take(SEAT, { token: rig.token, written: undefined, replacement: 1 });
+    expect(inputs.isTargetPending(SEAT)).toBe(true);
+    const asking = askLauncher(rig, TARGET_B, { replacement: 1 });
+    expect(await latePoll).toEqual({ ok: true, value: undefined });
+    const sending = inbox.tick();
+    const taken = await asking;
+    if (!taken.ok || taken.value === undefined) {
+      throw new Error("the launcher was handed no line");
+    }
+    expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+    const acking = askLauncher(rig, TARGET_B, { written: taken.value.id, replacement: 1 });
+    await sending;
+    rig.again.next.clock.advance(PIPE_HOLD_MS);
+    expect(await acking).toEqual({ ok: true, value: undefined });
+  });
+});
+
 test("a recovered message keeps the generation it waited for and is refused when that generation is replaced", async () => {
   await withRig(async (rig) => {
     const repo = createTurnInboxRepositoryMemory();
@@ -132,4 +160,101 @@ test("a recovered message keeps the generation it waited for and is refused when
     rig.again.next.clock.advance(PIPE_HOLD_MS);
     expect(await askC).toEqual({ ok: true, value: undefined });
   });
+});
+
+test("an adopted process waits for its own fresh target and receives the message pinned to it", async () => {
+  await withRig(async (rig) => {
+    const { inputs } = rig.again.next.seats.pipes;
+    const inbox = pipeInboxOf(rig);
+    const caller = listenerOf();
+    reportReplacing(rig, 1);
+    reportReplaced(rig, FIRST_REPLACED_PID, 1);
+    const askB = askLauncher(rig, TARGET_B, { replacement: 1 });
+    expect(inputs.target(SEAT)).toEqual(TARGET_B);
+
+    rig.again.next.pids.run(SECOND_REPLACED_PID);
+    rig.again.next.scopes.takeLeader(rig.scope);
+    const adopted = await rig.again.next.seats.pipes.again({
+      requester: { kind: "host" },
+      seat: SEAT,
+      pid: SECOND_REPLACED_PID,
+      scope: rig.scope,
+      token: rig.token,
+      replacement: 2,
+    });
+    expect(adopted.ok).toBe(true);
+    expect(await askB).toEqual({ ok: true, value: undefined });
+    expect(inputs.targetSnapshot(SEAT)).toEqual({ target: undefined, generation: 2, isPending: true });
+
+    inbox.queue.receive(message("m1", WORDS), caller);
+    await inbox.settle();
+    expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
+
+    const asking = askLauncher(rig, TARGET_C, { replacement: 2 });
+    const sending = inbox.tick();
+    const taken = await asking;
+    if (!taken.ok || taken.value === undefined) {
+      throw new Error("the launcher was handed no line");
+    }
+    expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+    const acking = askLauncher(rig, TARGET_C, { written: taken.value.id, replacement: 2 });
+    await sending;
+    rig.again.next.clock.advance(PIPE_HOLD_MS);
+    expect(await acking).toEqual({ ok: true, value: undefined });
+  });
+});
+
+test("a message admitted before the first poll after a restart reaches the surviving replacement pinned", async () => {
+  await withRig(
+    async (rig) => {
+      const { inputs } = rig.again.next.seats.pipes;
+      expect(inputs.targetSnapshot(SEAT)).toEqual({ target: undefined, generation: 1, isPending: true });
+      const inbox = pipeInboxOf(rig);
+      const caller = listenerOf();
+      inbox.queue.receive(message("m1", WORDS), caller);
+      await inbox.settle();
+      expect(caller.receiptsOf("m1")).toEqual(["accepted"]);
+
+      const asking = askLauncher(rig, TARGET_B, { replacement: 1 });
+      const sending = inbox.tick();
+      const taken = await asking;
+      if (!taken.ok || taken.value === undefined) {
+        throw new Error("the launcher was handed no line");
+      }
+      expect(taken.value).toMatchObject({ line: expect.stringContaining(WORDS), isPinned: true });
+      const acking = askLauncher(rig, TARGET_B, { written: taken.value.id, replacement: 1 });
+      await sending;
+      rig.again.next.clock.advance(PIPE_HOLD_MS);
+      expect(await acking).toEqual({ ok: true, value: undefined });
+    },
+    async (world, seat) => {
+      const { inputs } = world.seats.pipes;
+      const { token } = seat.plan;
+      world.scopes.takeLeader(seat.scope);
+      const askA = inputs.take(SEAT, { token, written: undefined, ...TARGET_A, replacement: 0 });
+      expect(inputs.target(SEAT)).toEqual(TARGET_A);
+      const replacing = world.seats.pipes.report(SEAT, {
+        token,
+        event: { kind: "replacing" },
+        replacement: 1,
+      });
+      if (!replacing.ok) {
+        throw new Error(replacing.error);
+      }
+      expect(await askA).toEqual({ ok: true, value: undefined });
+      world.pids.run(FIRST_REPLACED_PID);
+      const replaced = world.seats.pipes.report(SEAT, {
+        token,
+        event: { kind: "replaced", pid: FIRST_REPLACED_PID },
+        replacement: 1,
+      });
+      if (!replaced.ok) {
+        throw new Error(replaced.error);
+      }
+      const askB = inputs.take(SEAT, { token, written: undefined, ...TARGET_B, replacement: 1 });
+      expect(inputs.target(SEAT)).toEqual(TARGET_B);
+      world.clock.advance(PIPE_HOLD_MS);
+      expect(await askB).toEqual({ ok: true, value: undefined });
+    },
+  );
 });

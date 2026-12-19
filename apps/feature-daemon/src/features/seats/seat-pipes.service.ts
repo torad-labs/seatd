@@ -74,7 +74,11 @@ interface Pipes extends PipeState {
 /** Holds the leader as the seat's process, and registers it under its seat and token so the reports reach it. */
 function run(
   pipes: Pipes,
-  leader: PipeLeader & { readonly plan: PipePlan; readonly reportConnection?: AbortSignal | undefined },
+  leader: PipeLeader & {
+    readonly plan: PipePlan;
+    readonly reportConnection?: AbortSignal | undefined;
+    readonly replacement?: number | undefined;
+  },
 ): SeatProcess {
   const key = {};
   const { token } = leader.plan;
@@ -102,7 +106,7 @@ function run(
     pid: leader.pid,
     key,
     started,
-    replacement: 0,
+    replacement: leader.replacement ?? 0,
     isReplacing: false,
     reportConnection: leader.reportConnection,
     finish: started.finish,
@@ -171,16 +175,17 @@ async function adopt(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
       slot.resolve(plan);
       // It was found in its scope just now, so it is gone once it leaves it.
       const leader = { pid: adoption.pid, scope: adoption.scope, plan };
-      return Promise.resolve(
-        ok(
-          run(pipes, {
-            ...leader,
-            seat: spec.owner.seat,
-            isSeenInScope: true,
-            reportConnection: adoption.connectionLost,
-          }),
-        ),
-      );
+      const process = run(pipes, {
+        ...leader,
+        seat: spec.owner.seat,
+        isSeenInScope: true,
+        reportConnection: adoption.connectionLost,
+        replacement: adoption.replacement,
+      });
+      if (adoption.replacement !== undefined && adoption.replacement > 0) {
+        pipes.replacements?.adopted(spec.owner.seat, adoption.token, { replacement: adoption.replacement });
+      }
+      return Promise.resolve(ok(process));
     },
   };
   if (adoption.scope === undefined) {
@@ -221,6 +226,8 @@ async function again(pipes: Pipes, adoption: PipeRegistration): Promise<Result<P
         token,
         event: { kind: "replaced", pid },
         connectionLost: adoption.connectionLost,
+        ...(adoption.replacement !== undefined && { replacement: adoption.replacement }),
+        isAdoption: true,
       },
     );
   } else if (running.isReplacing) {
@@ -258,6 +265,7 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
   pipes.onEnded = inputs.onSeatEnded;
   pipes.isLauncherPresent = inputs.isLauncherPresent;
   pipes.replacements = {
+    adopted: inputs.adoptedReplacing,
     began: inputs.beganReplacing,
     ended: inputs.endedReplacing,
     cleared: inputs.clearedReplacing,

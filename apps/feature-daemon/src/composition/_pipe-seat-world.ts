@@ -129,6 +129,7 @@ function nextWorldOver(world: SeatWorld): SeatWorld {
 async function registeredWith(
   next: SeatWorld,
   seat: Planned & { readonly pid: number },
+  replacement?: number,
 ): Promise<RegisteredAgain> {
   next.scopes.seedSurvivor(seat.scope);
   const adopted = await next.seats.pipes.adopt({
@@ -137,6 +138,7 @@ async function registeredWith(
     pid: seat.pid,
     scope: seat.scope,
     token: seat.plan.token,
+    ...(replacement !== undefined && { replacement }),
   });
   if (!adopted.ok) {
     throw new Error(adopted.error);
@@ -152,10 +154,16 @@ async function registeredWith(
  * The daemon `world` stops as planned and the next one starts (`restartedOver`), and the seat's launcher registers the
  * same process with it again (`registeredWith`). The next daemon hands its seats on as this one did.
  */
-async function registerAgain(world: SeatWorld, seat: Planned, times: Restart): Promise<RegisteredAgain> {
+async function registerAgain(
+  world: SeatWorld,
+  seat: Planned,
+  times: Restart,
+  replacement?: number,
+): Promise<RegisteredAgain> {
   const pid = world.seats.summary(seat.plan.seat)?.pid ?? CALLER_PID;
+  const carried = replacement ?? world.seats.pipes.inputs.targetSnapshot(seat.plan.seat).generation;
   const next = await restartedOver(world, times, [seat.scope]);
-  return await registeredWith(next, { ...seat, pid });
+  return await registeredWith(next, { ...seat, pid }, carried);
 }
 
 /** When the episode the spawn answered with opened, as the world's disk holds it; throws when it opened none. */

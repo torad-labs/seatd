@@ -9,6 +9,7 @@ type InputTargets = Pick<
   | "targetSnapshot"
   | "targetForGeneration"
   | "isTargetPending"
+  | "adoptedReplacing"
   | "beganReplacing"
   | "endedReplacing"
   | "clearedReplacing"
@@ -24,6 +25,11 @@ function createInputTargets(runningOf: PipeInputsDeps["runningOf"], waiters: Ask
       const running = runningOf(seat);
       return running !== undefined && waiters.isTargetPending(seat, running.token);
     },
+    adoptedReplacing: (
+      seat: SeatName,
+      token: string,
+      options: { readonly replacement?: number | undefined },
+    ): void => waiters.adoptedReplacing(seat, token, options),
     beganReplacing: (
       seat: SeatName,
       token: string,

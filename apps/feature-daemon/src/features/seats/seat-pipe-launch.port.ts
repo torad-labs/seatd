@@ -38,6 +38,8 @@ interface PipeAdoption {
   readonly pid: number;
   readonly scope: ScopeName | undefined;
   readonly token: string;
+  /** The replacement generation the launcher carries into the adoption; absent from older launchers. */
+  readonly replacement?: number | undefined;
 }
 
 /** A process its caller registers again, with who asked, for the log line that tells a refusal. */

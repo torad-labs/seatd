@@ -1,5 +1,4 @@
 import type { PipeTarget } from "#kernel/pipe-target.ts";
-import type { PipeTargetLookup, PipeTargetSnapshot } from "./seat-pipe-input.types.ts";
 
 /*
  * Which child of a pipe seat's running program a line belongs to, and which replacement generation an ask came from.
@@ -83,7 +82,7 @@ function recordTarget(state: TargetState, ask: TargetAsk, key: string | undefine
     acceptFresh(state, targetOfAsk(ask));
     return "fresh";
   }
-  if (state.isAwaitingFresh && state.isReplacing) {
+  if (state.isAwaitingFresh) {
     return "fresh";
   }
   acceptFresh(state, undefined);
@@ -229,52 +228,25 @@ function clearedIn(state: TargetState): void {
   clearRestorable(state);
   state.isAwaitingBefore = false;
 }
-function lookupIn(state: TargetState | undefined, generation: number): PipeTargetLookup {
-  if (state === undefined) {
-    if (generation === 0) {
-      return { kind: "target", target: undefined };
-    }
-    return { kind: "waiting" };
-  }
-  const fresh = state.freshTargets.get(generation);
-  if (fresh !== undefined) {
-    return { kind: "target", target: fresh };
-  }
-  if (generation > state.generation) {
-    return { kind: "waiting" };
-  }
-  if (generation === state.generation) {
-    if (state.isAwaitingFresh) {
-      return { kind: "waiting" };
-    }
-    return { kind: "target", target: state.lastTarget };
-  }
-  return { kind: "gone" };
-}
 function recordAskIn(state: TargetState, ask: TargetAsk): "fresh" | "stale" {
   return recordGenerated(state, ask, keyOf(targetOfAsk(ask)));
 }
-function targetOfIn(state: TargetState | undefined): PipeTarget | undefined {
-  if (state === undefined || state.isAwaitingFresh) {
-    return undefined;
+function adoptIn(state: TargetState, replacement: number | undefined): void {
+  if (replacement !== undefined && replacement < state.generation) {
+    return;
   }
-  return state.lastTarget;
-}
-function snapshotIn(state: TargetState | undefined): PipeTargetSnapshot {
-  if (state === undefined) {
-    return { target: undefined, generation: 0, isPending: false };
+  if (replacement !== undefined) {
+    state.generation = replacement;
   }
-  let target = state.lastTarget;
-  if (state.isAwaitingFresh) {
-    target = undefined;
-  }
-  return { target, generation: state.generation, isPending: state.isAwaitingFresh };
-}
-function isPendingIn(state: TargetState | undefined): boolean {
-  return state?.isAwaitingFresh === true;
-}
-function beganReplaceIn(state: TargetState, replacement: number | undefined): void {
-  beganIn(state, replacement);
+  retire(state, state.lastTarget);
+  state.lastTarget = undefined;
+  state.freshTargets.clear();
+  state.freshGeneration = undefined;
+  state.hasReplaced = true;
+  state.isReplacing = false;
+  state.isAwaitingFresh = true;
+  state.isAwaitingBefore = true;
+  clearRestorable(state);
 }
 function endedReplaceIn(state: TargetState, replacement: number | undefined): void {
   if (replacement === undefined) {
@@ -283,17 +255,13 @@ function endedReplaceIn(state: TargetState, replacement: number | undefined): vo
   }
   endGenerated(state, replacement);
 }
-const clearedReplaceIn = (state: TargetState): void => clearedIn(state);
 
 export type { TargetAsk, TargetState };
 export {
-  beganReplaceIn,
-  clearedReplaceIn,
+  adoptIn as adoptedReplaceIn,
+  beganIn as beganReplaceIn,
+  clearedIn as clearedReplaceIn,
   endedReplaceIn,
-  isPendingIn,
-  lookupIn,
   newTargetState,
   recordAskIn,
-  snapshotIn,
-  targetOfIn,
 };

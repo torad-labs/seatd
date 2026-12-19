@@ -105,6 +105,8 @@ interface PipeRunning {
 
 /** What the daemon tells the target book of a running pipe seat when its program is replaced. */
 interface PipeReplacements {
+  /** The caller adopted a new process under the seat; its previous target is retired and a fresh one awaited. */
+  adopted(seat: SeatName, token: string, options: ReplacementOptions): void;
   began(seat: SeatName, token: string, options: ReplacementOptions): void;
   ended(seat: SeatName, token: string, options: ReplacementOptions): void;
   cleared(seat: SeatName, token: string): void;
@@ -146,6 +148,8 @@ interface PipeInputs {
   targetForGeneration(seat: SeatName, generation: number): PipeTargetLookup;
   /** Whether the seat's current program awaits a fresh target after a replacement, so no line may be offered. */
   isTargetPending(seat: SeatName): boolean;
+  /** Note that a process was adopted under the seat and no target may be pinned until a fresh one asks. */
+  adoptedReplacing(seat: SeatName, token: string, options: ReplacementOptions): void;
   /** Note that the program is being replaced and no target may be pinned until a fresh one asks. */
   beganReplacing(seat: SeatName, token: string, options: ReplacementOptions): void;
   /** Note the replacement's new pid report, with the replacement generation it carries. */

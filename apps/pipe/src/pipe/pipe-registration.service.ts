@@ -130,7 +130,12 @@ async function sendAdopt(
       provider: registration.executable,
       workDir: deps.cwd,
       extraArgs: registration.args,
-      adopt: { pid: registration.pid, scope: plan.scope, token: plan.token },
+      adopt: {
+        pid: registration.pid,
+        scope: plan.scope,
+        token: plan.token,
+        replacement: registration.replacement ?? 0,
+      },
       hostSession: registration.hostSession,
     }),
     read: readPipeSpawnResult,

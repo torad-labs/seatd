@@ -126,6 +126,8 @@ function reportReplaced(
     readonly event: Extract<PipeEvent, { kind: "replacing" | "replaced" }>;
     readonly replacement?: number | undefined;
     readonly connectionLost?: AbortSignal | undefined;
+    /** The caller registered a new process under the seat: adopt it rather than finish a replacement's restore. */
+    readonly isAdoption?: true | undefined;
   },
 ): Result<void, string> {
   const { seat, token, event, replacement } = sent;
@@ -143,7 +145,11 @@ function reportReplaced(
     running.replacement = replacement;
   }
   running.isReplacing = false;
-  deps.replacements?.ended(seat, token, { replacement });
+  if (sent.isAdoption === true) {
+    deps.replacements?.adopted(seat, token, { replacement });
+  } else {
+    deps.replacements?.ended(seat, token, { replacement });
+  }
   deps.onProcessReplaced?.(seat, event.pid);
   running.pid = event.pid;
   if (sent.connectionLost !== undefined) {

@@ -56,6 +56,8 @@ interface PipeAdoption {
   readonly pid: number;
   readonly scope: string | undefined;
   readonly token: string;
+  /** The replacement generation the launcher is in; absent from older launchers. */
+  readonly replacement?: number | undefined;
 }
 
 interface PipeSpawnArguments extends SeatPlacement, SeatClassificationInput {
@@ -90,7 +92,20 @@ function parseAdoption(args: JsonObject): ParseResult<PipeAdoption | undefined> 
   if (!scope.ok) {
     return scope;
   }
-  return ok({ pid: raw.pid, scope: scope.value, token: token.value });
+  const { replacement } = raw;
+  if (
+    replacement !== undefined &&
+    replacement !== null &&
+    (typeof replacement !== "number" || !Number.isSafeInteger(replacement) || replacement < 0)
+  ) {
+    return malformed("adopt.replacement must be a non-negative safe integer");
+  }
+  return ok({
+    pid: raw.pid,
+    scope: scope.value,
+    token: token.value,
+    ...(typeof replacement === "number" && { replacement }),
+  });
 }
 
 /** An absolute path field, refused as relative with the reason given. */
@@ -177,11 +192,14 @@ function parsePipeReport(args: JsonObject | undefined): ParseResult<PipeReportAr
 }
 
 function adoptionArgumentsOf(adopt: PipeAdoption): JsonObject {
-  const json: JsonObject = { pid: adopt.pid, token: adopt.token };
-  if (adopt.scope === undefined) {
-    return json;
+  let json: JsonObject = { pid: adopt.pid, token: adopt.token };
+  if (adopt.scope !== undefined) {
+    json = { ...json, scope: adopt.scope };
   }
-  return { ...json, scope: adopt.scope };
+  if (adopt.replacement !== undefined) {
+    json = { ...json, replacement: adopt.replacement };
+  }
+  return json;
 }
 
 /** The arguments `pipeSpawn` is sent with, as `parsePipeSpawn` reads them. */

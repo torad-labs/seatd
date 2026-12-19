@@ -49,6 +49,11 @@ interface AskWaiters {
     options: { readonly generation: number },
   ): PipeTargetLookup;
   isTargetPending(seat: SeatName, token: string | undefined): boolean;
+  adoptedReplacing(
+    seat: SeatName,
+    token: string,
+    options: { readonly replacement?: number | undefined },
+  ): void;
   beganReplacing(seat: SeatName, token: string, options: { readonly replacement?: number | undefined }): void;
   endedReplacing(seat: SeatName, token: string, options: { readonly replacement?: number | undefined }): void;
   clearedReplacing(seat: SeatName, token: string): void;
@@ -160,6 +165,7 @@ function targetWaitersOf(
   | "snapshot"
   | "lookup"
   | "isTargetPending"
+  | "adoptedReplacing"
   | "beganReplacing"
   | "endedReplacing"
   | "clearedReplacing"
@@ -182,6 +188,16 @@ function targetWaitersOf(
       options: { readonly generation: number },
     ): PipeTargetLookup => targets.lookup(seat, token, options),
     isTargetPending: (seat: SeatName, token: string | undefined): boolean => targets.isPending(seat, token),
+    adoptedReplacing: (
+      seat: SeatName,
+      token: string,
+      options: { readonly replacement?: number | undefined },
+    ): void => {
+      targets.adoptedReplace(seat, token, options);
+      if (targets.isPending(seat, token)) {
+        retireAskingIn(ctx, seat, token);
+      }
+    },
     beganReplacing: (
       seat: SeatName,
       token: string,

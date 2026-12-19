@@ -8,16 +8,14 @@ import type {
 } from "./seat-pipe-input.types.ts";
 import type { TargetAsk, TargetState } from "./seat-pipe-targets.policy.ts";
 import {
+  adoptedReplaceIn,
   beganReplaceIn,
   clearedReplaceIn,
   endedReplaceIn,
-  isPendingIn,
-  lookupIn,
   newTargetState,
   recordAskIn,
-  snapshotIn,
-  targetOfIn,
 } from "./seat-pipe-targets.policy.ts";
+import { isPendingIn, lookupIn, snapshotIn, targetOfIn } from "./seat-pipe-targets-view.policy.ts";
 
 interface TargetBook {
   recordAsk(seat: SeatName, ask: TargetAsk): "fresh" | "stale";
@@ -25,6 +23,7 @@ interface TargetBook {
   snapshot(seat: SeatName, token: string | undefined): PipeTargetSnapshot;
   lookup(seat: SeatName, token: string | undefined, options: TargetLookupOptions): PipeTargetLookup;
   isPending(seat: SeatName, token: string | undefined): boolean;
+  adoptedReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
   beganReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
   endedReplace(seat: SeatName, token: string, options: ReplacementOptions): void;
   clearedReplace(seat: SeatName, token: string): void;
@@ -57,6 +56,8 @@ function createTargetBook(): TargetBook {
     lookup: (seat: SeatName, token: string | undefined, options: TargetLookupOptions): PipeTargetLookup =>
       lookupIn(stateOf(seat, token), options.generation),
     isPending: (seat: SeatName, token: string | undefined): boolean => isPendingIn(stateOf(seat, token)),
+    adoptedReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
+      adoptedReplaceIn(stateFor(seat, token), options.replacement),
     beganReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>
       beganReplaceIn(stateFor(seat, token), options.replacement),
     endedReplace: (seat: SeatName, token: string, options: ReplacementOptions): void =>

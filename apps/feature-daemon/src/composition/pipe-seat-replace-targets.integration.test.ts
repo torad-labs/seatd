@@ -163,3 +163,52 @@ test("a legacy targetless poll after replacement accepts a line instead of stayi
   world.clock.advance(PIPE_HOLD_MS);
   expect(await acking).toEqual({ ok: true, value: { next: undefined } });
 });
+
+test("a second adoption retires the fresh target of the first before it asks", async () => {
+  const world = createSeatWorld({ isCapping: true });
+  const seat = await started(world);
+  const { inputs } = world.seats.pipes;
+  const { token } = seat.plan;
+  world.scopes.takeLeader(seat.scope);
+  world.pids.run(B_PID);
+  world.pids.run(C_PID);
+
+  const askA = takeInput(world, token, TARGET_A, 0);
+  expect(inputs.target(SEAT)).toEqual(TARGET_A);
+  world.clock.advance(PIPE_HOLD_MS);
+  expect(await askA).toEqual({ ok: true, value: { next: undefined } });
+
+  const adoptedB = await world.seats.pipes.again({
+    requester: { kind: "host" },
+    seat: SEAT,
+    pid: B_PID,
+    scope: seat.scope,
+    token,
+    replacement: 1,
+  });
+  expect(adoptedB.ok).toBe(true);
+  expect(inputs.targetSnapshot(SEAT)).toEqual({ target: undefined, generation: 1, isPending: true });
+
+  const askB = takeInput(world, token, TARGET_B, 1);
+  expect(inputs.target(SEAT)).toEqual(TARGET_B);
+  world.clock.advance(PIPE_HOLD_MS);
+  expect(await askB).toEqual({ ok: true, value: { next: undefined } });
+
+  const adoptedC = await world.seats.pipes.again({
+    requester: { kind: "host" },
+    seat: SEAT,
+    pid: C_PID,
+    scope: seat.scope,
+    token,
+    replacement: 2,
+  });
+  expect(adoptedC.ok).toBe(true);
+  expect(inputs.targetSnapshot(SEAT)).toEqual({ target: undefined, generation: 2, isPending: true });
+  expect(await takeInput(world, token, TARGET_B, 1)).toEqual({ ok: true, value: { next: undefined } });
+
+  const askC = takeInput(world, token, TARGET_C, 2);
+  expect(inputs.target(SEAT)).toEqual(TARGET_C);
+  expect(inputs.isTargetPending(SEAT)).toBe(false);
+  world.clock.advance(PIPE_HOLD_MS);
+  expect(await askC).toEqual({ ok: true, value: { next: undefined } });
+});

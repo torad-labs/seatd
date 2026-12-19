@@ -22,13 +22,14 @@ import {
   CALLER_PID,
   episodeStartOf,
   HOLDING,
+  type Planned,
   RESTART,
   type RegisteredAgain,
   registerAgain,
   SEAT,
   started,
 } from "./_pipe-seat-world.ts";
-import { createSeatWorld } from "./_seat-world.ts";
+import { createSeatWorld, type SeatWorld } from "./_seat-world.ts";
 import { createSeatProcessReader } from "./fleet-bridges.ts";
 import { createPipeSessionBridge } from "./pipe-session-bridge.ts";
 
@@ -66,6 +67,7 @@ const MESSAGE_UUID = "5eed0000-0000-4000-8000-000000000001";
 
 interface Rig {
   readonly again: RegisteredAgain;
+  readonly scope: Planned["scope"];
   readonly token: string;
   readonly reading: ReturnType<typeof createSeatReadingWork>;
   readonly transcripts: ReturnType<typeof createTranscriptAdapter>;
@@ -131,13 +133,18 @@ function writeTranscripts(homeDir: string, launchedAt: number): string {
   return livePath;
 }
 
+type RigPrepare = (world: SeatWorld, seat: Planned) => void | Promise<void>;
+
 /** A busy Desktop session's pipe seat, launched resuming `RESUMED`, its daemon restarted, registered again. */
-async function rigged(homeDir: string): Promise<Rig> {
+async function rigged(homeDir: string, prepare?: RigPrepare): Promise<Rig> {
   const first = createSeatWorld({ isCapping: true, holding: HOLDING });
   const seat = await started(first);
   const launchedAt = episodeStartOf(first, seat.spawned);
   writeRecord(homeDir, launchedAt);
   const livePath = writeTranscripts(homeDir, launchedAt);
+  if (prepare !== undefined) {
+    await prepare(first, seat);
+  }
   const again = await registerAgain(first, seat, RESTART);
   const processOf = createSeatProcessReader({ seats: again.next.seats, episodes: again.next.episodes });
   const declaration = { provider: "claude", workDir: WORK_DIR, harnessSessionId: RESUMED };
@@ -173,6 +180,7 @@ async function rigged(homeDir: string): Promise<Rig> {
   });
   return {
     again,
+    scope: seat.scope,
     token: seat.plan.token,
     reading,
     transcripts,
@@ -182,9 +190,9 @@ async function rigged(homeDir: string): Promise<Rig> {
   };
 }
 
-function withRig(run: (rig: Rig) => Promise<void>): Promise<void> {
+function withRig(run: (rig: Rig) => Promise<void>, prepare?: RigPrepare): Promise<void> {
   return withAsyncHome(async (homeDir: string): Promise<void> => {
-    await run(await rigged(homeDir));
+    await run(await rigged(homeDir, prepare));
   });
 }
 
