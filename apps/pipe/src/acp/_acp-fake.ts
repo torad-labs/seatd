@@ -1,4 +1,5 @@
 import { createAsyncQueue } from "./_acp-fake-queue.ts";
+import type { ExistingTranscriptRef } from "./_acp-fake-stores.ts";
 import {
   BRIDGE_URL_PREFIX,
   connectingRelayed,
@@ -23,10 +24,7 @@ import { MODEL_PREFIX, parseClaudeArgs } from "./acp-args.policy.ts";
 import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import type { ConnectionLaunches } from "./acp-session-deps.types.ts";
 
-/*
- * In-memory edge harness for `acp-session.service.test.ts`: fakes `agy acp`, Desktop's stdin line stream,
- * transcript storage, session records, and clock with zero real I/O.
- */
+// In-memory edge harness: fakes `agy acp`, the Desktop line stream, transcript storage, session records, and the clock.
 
 const CLOCK_START_MS = 1_700_000_000_000;
 const CLOCK_STEP_MS = 100;
@@ -61,6 +59,7 @@ interface SessionHarness {
   readonly transcriptLines: string[];
   readonly records: { readonly isBusy: boolean; readonly sessionId: string }[];
   readonly sessionMappings: Map<string, AcpSessionMapping>;
+  readonly sessionMapWrites: Array<{ sessionId: string; mapping: AcpSessionMapping }>;
   wasRemoved(): boolean;
   /** `agy` lists a relayed server's tools on the loopback, as it does while it connects the server. */
   agyListsTools(serverName: string): void;
@@ -144,6 +143,8 @@ interface HarnessOptions extends FakeContextOptions {
   readonly argv: readonly string[];
   readonly agy: FakeAgy;
   readonly existingTranscript?: string;
+  /** A live transcript handle: `current` is re-read at each open, so a test may append turns between them. */
+  readonly existingTranscriptRef?: ExistingTranscriptRef;
   readonly initialMappings?: ReadonlyMap<string, AcpSessionMapping>;
   readonly agyUsage?: TurnUsage;
   readonly subagentWatch?: SubagentWatchPort;
@@ -193,9 +194,7 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
       }),
     startSdkBridge: (bridgeOptions: SdkBridgeOptions) => {
       bridged = bridgeOptions;
-      options.onBridgeForward?.((serverName: string, message: JsonRecord) =>
-        bridgeOptions.forward(serverName, message),
-      );
+      options.onBridgeForward?.((serverName, message) => bridgeOptions.forward(serverName, message));
       return Promise.resolve({
         urlPrefix: BRIDGE_URL_PREFIX,
         token: "test-bridge-token",
@@ -218,6 +217,7 @@ function createSessionHarness(options: HarnessOptions): SessionHarness {
     transcriptLines: stores.transcriptLines,
     records: stores.records,
     sessionMappings: stores.sessionMappings,
+    sessionMapWrites: stores.sessionMapWrites,
     wasRemoved: stores.wasRemoved,
     agyListsTools: (serverName: string): void => listedByAgy(bridged, serverName),
   };

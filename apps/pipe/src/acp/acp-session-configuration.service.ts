@@ -33,11 +33,9 @@ async function answerByOpening(
   try {
     revived = await state.ensureLive(state.lastParsedMcp);
   } catch (error: unknown) {
-    // The caller answers the failure. With no `agy` adopted the session must not keep a change Desktop is told
-    // failed; one that was adopted before the throw runs with the change, and the session keeps saying so.
-    if (state.live === undefined) {
-      staged.restore();
-    }
+    // The caller answers the failure. An open that threw left no `agy` adopted, so the session must not keep a
+    // change Desktop is told failed.
+    staged.restore();
     throw error;
   }
   if (state.isClosed) {
@@ -121,7 +119,7 @@ async function makeChange(state: AcpSessionState, requestId: string, change: Cha
   if (state.isClosed) {
     return;
   }
-  if (state.live === undefined && opening !== undefined) {
+  if (opening !== undefined) {
     await opening.catch((error: unknown): void => {
       // The open's own callers answer its failure; this change is then made of whatever the open left.
       state.deps.log(`seatd-pipe: a change waited for an open of agy that failed: ${describeError(error)}`);

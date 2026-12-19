@@ -9,6 +9,7 @@ import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { answerOfRefusedOpener } from "./acp-refused-opener.service.ts";
 import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
+import { advanceSessionCursor } from "./acp-session-cursor.service.ts";
 import { detachDeadAcpSession, dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { endPromptTurn } from "./acp-session-turn-result.service.ts";
@@ -74,10 +75,7 @@ async function finishPromptTurn(
       state.wakeup?.onUserTurnEnded();
     }
     await live.drawer.flushTranscript();
-    await state.deps.sessionMap?.write(live.sessionId, {
-      agySessionId: live.acpSessionId,
-      lastSyncedUuid: live.drawer.parentUuid,
-    });
+    await advanceSessionCursor(state, live);
     await state.sessionRecord.setWorking("prompt", false);
     hasClearedBusy = true;
     await state.wakeup?.afterUserTurn();

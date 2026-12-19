@@ -4,6 +4,7 @@ import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf } from "./acp-session-context.service.ts";
+import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { OpenTool } from "./acp-turn-steer.types.ts";
 import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
@@ -206,11 +207,7 @@ function closeSelfTurn(
       window: state.session.contextWindowOverride ?? live.roster.contextWindow,
     });
     tellSessionState(state.session, live);
-    void state.session.deps.sessionMap
-      ?.write(live.sessionId, { agySessionId: live.acpSessionId, lastSyncedUuid: live.drawer.parentUuid })
-      .catch((error: unknown): void =>
-        state.session.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`),
-      );
+    writeSessionCursor(state.session, live);
   }
   markSelfTurn(state.session, false);
   if (options.shouldKick !== false && !state.session.isClosed) {

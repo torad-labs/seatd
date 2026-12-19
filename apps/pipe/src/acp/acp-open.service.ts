@@ -78,15 +78,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
     connection: options.connection,
   });
   drawer.setParentUuid(lastUuid);
-  await sessionOptions.sessionRecord.identify({
-    sessionId,
-    userTitle: lastUserSessionTitle(existingTranscript, deps.now()),
-  });
-  await deps.sessionMap?.write(sessionId, {
-    agySessionId: options.acpSessionId,
-    lastSyncedUuid: lastUuid,
-    ...pinnedServersRecordOf(options),
-  });
+  await identifyOpenedSession(deps, options, { sessionId, existingTranscript });
   const watched = watchesAtOpen(deps, options);
   if (sessionOptions.shouldSkipSystemInit !== true) {
     const watches = { watches: watched.mcpWatches, ownWatch: watched.ownMcpWatch };
@@ -110,9 +102,27 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
     },
     currentModel: nextModel,
     pendingHandoff: pendingHandoffOf(existingTranscript, options),
+    // The delivery cursor advances only once the open is adopted; a failed adoption leaves it where it was.
+    sessionMapEntry: {
+      agySessionId: options.acpSessionId,
+      lastSyncedUuid: lastUuid,
+      ...pinnedServersRecordOf(options),
+    },
     unusableReason: undefined,
     effortRefusal: settled.effortRefusal,
   };
+}
+
+/** Records the title the person gave the session, as the open leaves it for later reads. */
+async function identifyOpenedSession(
+  deps: AcpSessionDeps,
+  options: Handshaken,
+  settled: { readonly sessionId: string; readonly existingTranscript: string | undefined },
+): Promise<void> {
+  await options.sessionOptions.sessionRecord.identify({
+    sessionId: settled.sessionId,
+    userTitle: lastUserSessionTitle(settled.existingTranscript, deps.now()),
+  });
 }
 
 /** The brief the handshake gives: none for an agent that takes no appended system prompt, which gets it by prompt. */

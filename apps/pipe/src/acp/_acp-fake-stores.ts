@@ -163,27 +163,37 @@ interface FakeStores {
   readonly transcriptLines: string[];
   readonly records: { readonly isBusy: boolean; readonly sessionId: string }[];
   readonly sessionMappings: Map<string, AcpSessionMapping>;
+  readonly sessionMapWrites: Array<{ sessionId: string; mapping: AcpSessionMapping }>;
   wasRemoved(): boolean;
   readonly openTranscript: AcpSessionDeps["openTranscript"];
   readonly openSessionRecord: AcpSessionDeps["openSessionRecord"];
   readonly sessionMap: NonNullable<AcpSessionDeps["sessionMap"]>;
 }
 
+/** A read of the transcript edge whose contents a test may move between a session's opens (e.g. a new turn). */
+interface ExistingTranscriptRef {
+  current: string | undefined;
+}
+
 function createFakeStores(options: {
   readonly existingTranscript?: string;
   readonly initialMappings?: ReadonlyMap<string, AcpSessionMapping>;
+  readonly existingTranscriptRef?: ExistingTranscriptRef;
 }): FakeStores {
   const transcriptLines: string[] = [];
   const records: { readonly isBusy: boolean; readonly sessionId: string }[] = [];
   const sessionMappings = new Map<string, AcpSessionMapping>(options.initialMappings ?? []);
+  const sessionMapWrites: Array<{ sessionId: string; mapping: AcpSessionMapping }> = [];
   let isRemoved = false;
   return {
     transcriptLines,
     records,
     sessionMappings,
+    sessionMapWrites,
     wasRemoved: (): boolean => isRemoved,
     openTranscript: () => ({
-      readExisting: () => Promise.resolve(options.existingTranscript),
+      readExisting: () =>
+        Promise.resolve(options.existingTranscriptRef?.current ?? options.existingTranscript),
       appendLine: (line: string): Promise<void> => {
         transcriptLines.push(line);
         return Promise.resolve();
@@ -202,6 +212,7 @@ function createFakeStores(options: {
     sessionMap: {
       read: (sessionId: string) => Promise.resolve(sessionMappings.get(sessionId)),
       write: (sessionId: string, mapping: AcpSessionMapping): Promise<void> => {
+        sessionMapWrites.push({ sessionId, mapping });
         sessionMappings.set(sessionId, mappingAfterWrite(sessionMappings.get(sessionId), mapping));
         return Promise.resolve();
       },
@@ -288,7 +299,7 @@ function connectingRelayed(
   };
 }
 
-export type { FakeContextOptions, FakeStores, FakeSubagentControl };
+export type { ExistingTranscriptRef, FakeContextOptions, FakeStores, FakeSubagentControl };
 export {
   BRIDGE_URL_PREFIX,
   connectingRelayed,

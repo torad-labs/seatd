@@ -1,11 +1,11 @@
 import type { AcpAnswer } from "./acp.types.ts";
 import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { describeError } from "./acp-error.policy.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { markWaitingEnqueued } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
+import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { beginSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts";
@@ -66,14 +66,7 @@ function beginPromptTurn(
   markWaitingEnqueued(state, live);
   steerQueuedUser(state, { isFreshOnly: true });
   // Save the prompt's place now; output appended after this cursor can still appear in a later delta.
-  void state.deps.sessionMap
-    ?.write(live.sessionId, {
-      agySessionId: live.acpSessionId,
-      lastSyncedUuid: live.drawer.parentUuid,
-    })
-    .catch((error: unknown): void => {
-      state.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`);
-    });
+  writeSessionCursor(state, live);
 }
 
 export { beginPromptTurn };

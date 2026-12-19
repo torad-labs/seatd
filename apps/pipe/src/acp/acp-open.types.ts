@@ -1,6 +1,7 @@
 import type {
   AcpConnection,
   AcpMcpServer,
+  AcpSessionMapping,
   AgyCommand,
   AgyRoster,
   JsonRecord,
@@ -41,6 +42,10 @@ interface OpenedAcpResult {
   readonly live: LiveSession | undefined;
   readonly currentModel: string;
   readonly pendingHandoff: Handoff | undefined;
+  /** What the session map is to hold once the open is adopted; none when no agent was adopted. */
+  readonly sessionMapEntry?:
+    | Pick<AcpSessionMapping, "agySessionId" | "lastSyncedUuid" | "hasPinnedServers">
+    | undefined;
   readonly unusableReason: string | undefined;
   /** What `agy` said when it opened but refused the effort asked for; it runs at the level it has. */
   readonly effortRefusal?: string | undefined;

@@ -2,6 +2,7 @@ import type {
   AcpConnection,
   AcpMcpServer,
   AcpSessionDeps,
+  AcpSessionMapping,
   AgyCommand,
   DiscoveredSkills,
   JsonRecord,
@@ -89,6 +90,11 @@ interface AcpSessionState {
   live: LiveSession | undefined;
   /** Single-flight mutex for `ensureLiveSession`, so concurrent openers share one `agy` spawn. */
   liveOpening?: Promise<LiveSession | undefined> | undefined;
+  /**
+   * The delivery cursor of the `agy` generation currently being adopted, kept apart until adoption settles: a
+   * self-turn that ends during open writes here instead of the durable map, so a failed adoption loses nothing.
+   */
+  sessionMapStage?: { readonly live: LiveSession; latest: AcpSessionMapping | undefined } | undefined;
   /**
    * Every `agy` this bridge started that is not its live one: one still answering `initialize`, and one whose open
    * failed. Closing a connection ends the child, so an exit of any kind closes these, and no `agy` outlives the
