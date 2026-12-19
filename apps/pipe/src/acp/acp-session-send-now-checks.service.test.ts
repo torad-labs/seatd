@@ -18,14 +18,22 @@ const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "u
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
 const CANCEL: TraceEvent = { kind: "cancel", launch: 0 };
 
-function sendNow(outcome: "applied" | "too_late"): readonly TraceEvent[] {
+function sendNow(outcome: "applied" | "too_late", uuid = "user-2"): readonly TraceEvent[] {
   const request = wireObject([
     ["subtype", "update_queued_message"],
-    ["message_uuid", "user-2"],
+    ["message_uuid", uuid],
     ["priority", "now"],
   ]);
   return [{ kind: "control", id: "d-1", request }, answer("d-1", { outcome })];
 }
+
+/** `agy` begins a turn of its own over ACP, with no Desktop turn open. */
+const OWN_TURN: TraceEvent = { kind: "update", launch: 0, update: "tool_call" };
+/** Desktop's Stop, and its answer. */
+const STOP: readonly TraceEvent[] = [
+  { kind: "control", id: "d-stop", request: { subtype: "interrupt" } },
+  answer("d-stop"),
+];
 
 function hooks(isDeciding: boolean): TraceEvent {
   return { kind: "hooks", uuid: "user-2", isDeciding };
@@ -132,6 +140,32 @@ test("too_late on the message next to run is reported, and on one waiting behind
     ["it was answered too late while it was the next message to run"],
     [],
     [],
+  ]);
+});
+
+test("a Stop during a turn agy began itself leaves the messages waiting to run, so Send now behind them is not too late", () => {
+  const stopOwn: Trace = [
+    OPENED,
+    OWN_TURN,
+    USER_1,
+    LATER_2,
+    ...STOP,
+    { kind: "user", uuid: "user-3" },
+    ...sendNow("too_late", "user-3"),
+    SETTLED,
+  ];
+  const stopIdle: Trace = [
+    OPENED,
+    USER_1,
+    LATER_2,
+    ...STOP,
+    { kind: "user", uuid: "user-3" },
+    ...sendNow("too_late", "user-3"),
+    SETTLED,
+  ];
+  expect([stopOwn, stopIdle].map(subjectsOf)).toEqual([
+    [],
+    ["it was answered too late while it was the next message to run"],
   ]);
 });
 

@@ -247,4 +247,4 @@ function createStopLedger(): StopLedger {
 }
 
 export type { DesktopView, StopLedger };
-export { createStopLedger };
+export { createAgyActivity, createStopLedger };
