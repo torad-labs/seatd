@@ -274,7 +274,6 @@ function updateEnvelope(update: JsonRecord): JsonRecord {
   return { jsonrpc: "2.0", method: "session/update", params: { update } };
 }
 
-export type { ExistingTranscriptRef } from "./_acp-fake-stores.ts";
 export type { AgentReply, FakeAgy, LineStream, SessionHarness };
 export {
   controlLine,
