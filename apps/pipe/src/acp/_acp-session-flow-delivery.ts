@@ -132,30 +132,41 @@ function noteLetGo(state: FlowState): void {
 }
 
 /**
+ * Whether the turn's last prompt was let go: `agy` lost the prompt (`ended`), was stopped (`cancelled`), was lost
+ * under a Stop (`isStoppedHere`), or answered it (`done`) in a later give of the message, which settles a stale
+ * given-back turn. A refusal keeps the turn open for its own refusal result, unless a Stop was marked for the turn
+ * (`promptStop`, recorded by the interrupt that reaches `agy`) or the refusing `agy` has since gone.
+ */
+function isLetGoEnding(
+  state: FlowState,
+  last: number | undefined,
+  lastEnding: PromptEnding | undefined,
+): boolean {
+  const launch = state.launchOf.get(last ?? -1) ?? -1;
+  const isStoppedHere = (state.stoppedUpTo.get(launch) ?? -1) >= (last ?? -1);
+  if (lastEnding === "ended" || lastEnding === "cancelled" || lastEnding === "done" || isStoppedHere) {
+    return true;
+  }
+  return lastEnding === "refused" && state.gone.has(launch);
+}
+
+/**
  * The open turn's message was given again after `agy` let go of it unread, and `agy` let go of it unread once more: it
  * goes back to the queue, still handed over, and the turn ends with no result (`settleSteersAtTurnEnd`). Only a
- * let-go answer takes this route: `agy` lost the prompt, or it was stopped (`isLetGo` — an opening prompt `agy` refused
- * is an answer, which settles the turn with that refusal's result, so the turn stays open for it — unless a Stop was
- * marked for the turn (`promptStop`), which the interrupt that reaches `agy` records here, and a refused prompt let go
- * under one settles as stopped, without a result). A message
- * A finished (`done`) answer still closes a stale given-back turn: the message was answered in the turn it was given
- * to again. Desktop was already shown as taken in (its echo frame, `showUnlessReadWatched`, `wasPresented`) is not held for
- * `agy`'s read, so the turn ends with its result as any turn does.
+ * let-go ending takes this route (`isLetGoEnding`); an opening prompt `agy` refused is an answer that settles the
+ * turn with its refusal's result, so the turn stays open for it. Desktop was already shown as taken in (its echo
+ * frame, `showUnlessReadWatched`, `wasPresented`) is not held for `agy`'s read, so the turn ends with its result as
+ * any turn does.
  */
 function closeGivenBack(state: FlowState): void {
   const { open } = state;
   const prompts = state.prompts.get(open?.opener ?? "") ?? [];
   const last = prompts.at(-1);
-  const lastEnding = state.endings.get(last ?? -1);
-  const launch = state.launchOf.get(last ?? -1) ?? -1;
-  const isStoppedHere = (state.stoppedUpTo.get(launch) ?? -1) >= (last ?? -1);
-  const isLetGo =
-    lastEnding === "ended" || lastEnding === "cancelled" || lastEnding === "done" || isStoppedHere;
+  const isLetGo = isLetGoEnding(state, last, state.endings.get(last ?? -1));
   const isGivenAgain = prompts.some(
     (given) => state.turnOfPrompt.get(given) !== open && state.endings.get(given) !== "refused",
   );
   const isUnread = open !== undefined && !state.read.has(open.opener) && !state.presented.has(open.opener);
-  if (open !== undefined && isGivenAgain) console.error("CGB", JSON.stringify({ opener: open.opener, last, lastEnding: state.endings.get(last ?? -1), isGivenAgain, isUnread, dropped: last !== undefined && isDropped(state, last), isStoppedHere, prompts, gone: [...state.gone], exited: [...state.exited], lost: [...state.lost], letGo: [...state.letGo], stoppedUpTo: [...state.stoppedUpTo], launch: state.launchOf.get(last ?? -1) }));
   if (
     open !== undefined &&
     last !== undefined &&

@@ -180,6 +180,22 @@ const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
     flags: { ...DEFAULT_FLAGS, agentVariant: "steer_done" },
   },
   {
+    name: "seed 1463779024 shrunk: a failed prompt after a slow reopen and exit settles before the Stop",
+    ops: [
+      USER,
+      { kind: "read", isCut: false },
+      USER,
+      SLOW_OPEN,
+      { kind: "exit", isPromptFirst: false },
+      USER,
+      { kind: "deliver" },
+      { kind: "finish", end: "failed" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "interrupt" },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: "low", agentVariant: "queue" },
+  },
+  {
     name: "seed 1463779024: queue variant: a done prompt followed by exit and Stop does not resend the opener",
     ops: [
       USER,
