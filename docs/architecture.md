@@ -67,8 +67,9 @@ flowchart LR
   Stop cancels the person's messages held behind a switch or a typed `/clear`. Each gets one stopped
   result, in order, and neither program receives the message. The switch or clear itself continues.
   Stop still reaches the current program. Messages sent afterward wait and run. During a running turn,
-  Stop targets that turn and the held messages run after it. A refusal of a switch, or the
-  program ending before it answers, starts the program it replaced again, as when the replacement
+  Stop targets that turn and the held messages run after it. A refusal of a switch, the
+  program ending before it answers, or a failed write to a program that stopped taking input
+  before it answered, starts the program it replaced again, as when the replacement
   cannot start, so Desktop and the running program agree. If that program cannot start either, the
   launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
 

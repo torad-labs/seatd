@@ -19,6 +19,7 @@ import {
   finishUnlessUnanswered,
   forgetAnswer,
   goBackOnEnd,
+  goBackOnWriteFailure,
   settleHeldUnwritten,
   untilAnswered,
 } from "./pipe-model-switch-answer.service.ts";
@@ -219,6 +220,7 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
     decideUserLine: (line: string): ControlDecision => decideTypedClear(state, line, clearHooksOf(state)),
     onHeldUnwritten: (line: string, isTerminal: boolean): void =>
       settleHeldUnwritten(state, line, isTerminal),
+    onWriteFailed: (): boolean => goBackOnWriteFailure(state),
     whyUserLinesWait: (): string | undefined => state.waitingSwap?.reason,
   };
 }

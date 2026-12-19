@@ -29,6 +29,7 @@ import {
   deferUntil,
   enqueue,
   inTurn,
+  send,
   type Waiting,
   type WaitingQueue,
   withdrawHeld,
@@ -39,22 +40,9 @@ import {
 const encoder = new TextEncoder();
 
 interface RelayState extends PrefixScanState, FirstLineState, ReplayStore, WaitingQueue {
-  sink: RelaySink;
   hasFirstLine: boolean;
   readonly prefixBytes: readonly Uint8Array[] | undefined;
   readonly userBytes: readonly Uint8Array[];
-}
-
-async function send(state: RelayState, bytes: Uint8Array): Promise<void> {
-  if (bytes.length === 0) {
-    return;
-  }
-  try {
-    await state.sink.write(bytes);
-  } catch (error) {
-    close(state);
-    throw error;
-  }
 }
 
 async function runWaitingControl(state: RelayState, next: Waiting): Promise<void> {
@@ -107,7 +95,11 @@ async function putWaiting(state: RelayState): Promise<void> {
         bytes = joined([marker, bytes]);
       }
     }
-    await send(state, bytes);
+    const outcome = await send(state, bytes);
+    if (outcome === "failed") {
+      next.settle("uncertain");
+      return;
+    }
   } catch (error) {
     next.settle("uncertain");
     throw error;
@@ -142,7 +134,9 @@ function controlHostOf(state: RelayState): RelayControlHost {
       state.preparing = line;
     },
     isClosed: (): boolean => state.isClosed,
-    send: (bytes: Uint8Array): Promise<void> => send(state, bytes),
+    send: async (bytes: Uint8Array): Promise<void> => {
+      await send(state, bytes);
+    },
     sendCaller: (bytes: Uint8Array, marker?: Uint8Array): Promise<void> => sendCaller(state, bytes, marker),
     putWaiting: (): Promise<void> => putWaiting(state),
     holdUntil: (line: Uint8Array, wait: Promise<unknown>): void =>

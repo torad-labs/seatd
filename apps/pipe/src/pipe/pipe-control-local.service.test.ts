@@ -99,13 +99,17 @@ test("pipeSetModel absorbs rollback control_response(error) when cross-harness s
   await scene.finish(rolledBack);
 });
 
-test("a swap that fails once its replacement took over never answers Desktop for set_model, which it never asked", async () => {
+test("a swap whose replacement closed its input as set_model was written goes back, and the daemon hears the switch was refused", async () => {
   // The replacement starts and takes the replayed lines, then its input closes as set_model is written to it.
   const second = makeFakeChild(SECOND_PID, { failOn: "set_model" });
+  const startedArgvs: (readonly string[])[] = [];
   const scene = await createLocalScene({
     callerLines: [initLine("init-fs")],
     uuid: uuidsOf("fs-1"),
-    start: (): PipeChild => second.child,
+    start: (argv: readonly string[]): PipeChild => {
+      startedArgvs.push(argv);
+      return second.child;
+    },
   });
   const outcome = await scene.control.execute({
     id: "ctrl-fs",
@@ -118,7 +122,13 @@ test("a swap that fails once its replacement took over never answers Desktop for
   });
   await scene.openTurn.drain();
   expect(hasLineWith(scene.toDesktop, "seatd-pipe-set-model-fs-1")).toBe(false);
-  expect(outcome).toMatchObject({ ok: false, errorKind: "uncertain" });
+  expect(outcome).toMatchObject({
+    ok: false,
+    errorKind: "refused",
+    reason: expect.stringContaining("stopped before it took the switch, so the model was not changed"),
+  });
+  expect(startedArgvs).toHaveLength(2);
+  expect(startedArgvs[1]).toContain("--resume=sess-1");
 });
 
 test("a switch the program answered leaves nothing for a later swap to answer Desktop for", async () => {

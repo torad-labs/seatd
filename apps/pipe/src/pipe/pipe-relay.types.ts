@@ -74,6 +74,12 @@ interface RelayOptions {
   readonly controlPrefixes: readonly string[];
   onControlLine(line: string): ControlDecision;
   onHeldUnwritten?(line: string, isTerminal: boolean): void;
+  /**
+   * A write to the program's input failed. Called before the relay closes; true when the failure was taken over (a
+   * model switch going back to the program it replaced), so the relay stays open and the line is not retried. False
+   * or absent closes the relay, every waiting line said unwritten, as any failed write does.
+   */
+  onWriteFailed?(error: unknown): boolean;
   onError?(line: string): void;
   isInitLine?(line: string): boolean;
   /** Returns the replay key for stateful post-init control requests replayed across swaps. */

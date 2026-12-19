@@ -1,4 +1,4 @@
-import type { Insertion, RelayOptions } from "./pipe-relay.types.ts";
+import type { Insertion, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
 import { describeError, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
 /*
@@ -17,6 +17,7 @@ interface Waiting {
 }
 
 interface WaitingQueue {
+  sink: RelaySink;
   isClosed: boolean;
   isAtBoundary: boolean;
   isTerminal: boolean;
@@ -27,6 +28,25 @@ interface WaitingQueue {
   readonly deferred: Set<Waiting>;
   turn: Promise<void>;
   readonly onError: ((line: string) => void) | undefined;
+}
+
+/** Whether `bytes` reached the program's input; `failed` when a failed write was taken over and the relay stays open. */
+type SendOutcome = "written" | "failed";
+
+async function send(queue: WaitingQueue, bytes: Uint8Array): Promise<SendOutcome> {
+  if (bytes.length === 0) {
+    return "written";
+  }
+  try {
+    await queue.sink.write(bytes);
+    return "written";
+  } catch (error) {
+    if (queue.options?.onWriteFailed?.(error) === true) {
+      return "failed";
+    }
+    close(queue);
+    throw error;
+  }
 }
 
 async function inTurn(queue: WaitingQueue, step: () => Promise<void>): Promise<void> {
@@ -104,5 +124,5 @@ function close(queue: WaitingQueue): void {
   queue.deferred.clear();
 }
 
-export type { Waiting, WaitingQueue };
-export { close, deferUntil, enqueue, inTurn, withdrawHeld };
+export type { SendOutcome, Waiting, WaitingQueue };
+export { close, deferUntil, enqueue, inTurn, send, withdrawHeld };
