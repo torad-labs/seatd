@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
-import { until } from "./_pipe-scene.ts";
 import { createPipeControl, type PipeControlRunner } from "./pipe-control.service.ts";
 import type { DesktopRecord } from "./pipe-desktop.port.ts";
 import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
@@ -185,22 +184,11 @@ test("Desktop's answer to a set_session_model call that already gave up is never
   scene.interceptor.stop();
 });
 
-test("a seat offers to call Desktop only once Desktop's first line has gone to its program", async () => {
+test("a Desktop seat advertises desktop-set-model before Desktop's first line arrives, not pipe-set-model", () => {
   const relay = createRelay({ write: (): void => undefined, end: (): void => undefined });
   const scene = desktopScene({ relay });
-  expect(scene.control.capabilities()).not.toContain("desktop-set-model");
-  expect(scene.control.capabilities()).not.toContain("pipe-set-model");
-  const caller = Promise.withResolvers<void>();
-  const pumping = relay.pump(
-    (async function* callerInput(): AsyncGenerator<Uint8Array> {
-      yield new TextEncoder().encode('{"type":"control_request","request_id":"init","request":{}}\n');
-      await caller.promise;
-    })(),
-  );
-  await until(() => relay.hasFirstLine(), "Desktop's first line reached the program");
   expect(scene.control.capabilities()).toContain("desktop-set-model");
-  caller.resolve();
-  await pumping;
+  expect(scene.control.capabilities()).not.toContain("pipe-set-model");
   scene.interceptor.stop();
 });
 
