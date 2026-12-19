@@ -25,7 +25,7 @@ function advanceSessionCursor(state: AcpSessionState, live: LiveSession): Promis
     return undefined;
   }
   // Only the generation holding `live` may advance the durable map; a discarded generation's late write is dropped.
-  if (state.isClosed || state.live !== live) {
+  if (state.live !== live) {
     return undefined;
   }
   return state.deps.sessionMap?.write(live.sessionId, entry);

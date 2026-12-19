@@ -140,6 +140,7 @@ async function openDetachHarness(options: {
   readonly resume?: string;
   readonly existingTranscript?: string;
   readonly port: WakeupWatchPort;
+  readonly unsolicitedIdleMs?: number;
 }): Promise<{
   readonly harness: ReturnType<typeof createSessionHarness>;
   readonly logs: { readonly deps: AcpSessionDeps; readonly lines: string[] };
@@ -165,7 +166,7 @@ async function openDetachHarness(options: {
     argv,
     agy,
     wakeupWatch: options.port,
-    unsolicitedIdleMs: LONG_IDLE_MS,
+    unsolicitedIdleMs: options.unsolicitedIdleMs ?? LONG_IDLE_MS,
     ...transcriptFields,
   });
   const logs = collectLogs(harness);
