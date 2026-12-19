@@ -1,6 +1,6 @@
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ClearedWork, DoneRecord, RunWork, WorkMessageKey } from "./done.types.ts";
+import type { ClearedWork, DoneRecord, RecordedMessageKey, RunWork, WorkMessageKey } from "./done.types.ts";
 
 /**
  * The runs' final results and current work, in `seatd.db`, keyed by episode so a run's answer never moves to a
@@ -28,13 +28,21 @@ export interface DoneRepository {
    * Restores the cleared work when nothing changed the run's work since that clear and the run has no recorded Done.
    */
   restoreWork(cleared: ClearedWork): void;
-  /** Moves keyed messages recorded for `episode` to `seat` when a renamed seat's run folds to its new name. */
+  /**
+   * Records a name-addressed caller key accepted for `entry.episode` under every name in `entry.recipients`, so
+   * retries addressed by any of those names — or by a name the run later folds to — answer this message's receipt.
+   */
+  recordKey(entry: RecordedMessageKey): void;
+  /**
+   * Adds `seat` as an alias for every keyed message recorded for `episode` when a renamed seat's run folds to its
+   * new name, preserving the original accepted addresses.
+   */
   renameRecipient(episode: EpisodeId, seat: SeatName): void;
   /** The run's current work, or undefined when it has none or a later input cleared it. */
   workOf(episode: EpisodeId): RunWork | undefined;
   /** The work id a later input without one cleared from the run, or undefined. */
   clearedWorkOf(episode: EpisodeId): string | undefined;
-  /** The first message with a work id accepted under this address and key, across all the seat's runs. */
+  /** The first name-addressed message accepted under this address and key, across all the seat's runs. */
   messageOfKey(key: WorkMessageKey): string | undefined;
   /** The work id the message carried when it was accepted, or undefined for a message that carried none. */
   workOfMessage(messageId: string): string | undefined;

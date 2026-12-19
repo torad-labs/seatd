@@ -1,6 +1,12 @@
 import type { Database, Statement } from "bun:sqlite";
 import type { DoneRepository } from "#features/done/done.repository.ts";
-import type { ClearedWork, DoneRecord, RunWork, WorkMessageKey } from "#features/done/done.types.ts";
+import type {
+  ClearedWork,
+  DoneRecord,
+  RecordedMessageKey,
+  RunWork,
+  WorkMessageKey,
+} from "#features/done/done.types.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { mintEpisodeId, readSeatName } from "./row-values.policy.ts";
@@ -33,6 +39,27 @@ CREATE TABLE message_work (
   idempotency_key TEXT
 );
 CREATE INDEX message_work_by_key ON message_work (recipient, idempotency_key);`;
+
+/**
+ * Name-addressed caller keys accepted for each run (tagged and untagged alike). Keeping keys in their own table
+ * lets a folded rename add the new name as an alias without erasing the original accepted address, while
+ * `accepted_order` preserves which message was accepted first under a key.
+ */
+const SEAT_DONE_KEYS_MIGRATION_SQL = `CREATE TABLE message_keys (
+  seq             INTEGER PRIMARY KEY AUTOINCREMENT,
+  accepted_order  INTEGER NOT NULL,
+  episode_id      INTEGER NOT NULL,
+  recipient       TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  message_id      TEXT NOT NULL,
+  UNIQUE (recipient, idempotency_key, message_id)
+);
+CREATE INDEX message_keys_by_key ON message_keys (recipient, idempotency_key, accepted_order, seq);
+CREATE INDEX message_keys_by_episode ON message_keys (episode_id);
+INSERT OR IGNORE INTO message_keys (accepted_order, episode_id, recipient, idempotency_key, message_id)
+  SELECT rowid, episode_id, recipient, idempotency_key, message_id
+  FROM message_work
+  WHERE recipient IS NOT NULL AND idempotency_key IS NOT NULL;`;
 
 interface ResultRow {
   readonly episode: number;
@@ -68,9 +95,11 @@ interface WorkQueries {
     Record<string, never>,
     [string, number, string, string | null, string | null]
   >;
+  readonly nextKeyOrder: Statement<{ readonly nextOrder: number }, []>;
+  readonly putMessageKey: Statement<Record<string, never>, [number, number, string, string, string]>;
   readonly markCleared: Statement<Record<string, never>, [number]>;
   readonly restoreCleared: Statement<Record<string, never>, [number, string, string]>;
-  readonly renameKeyed: Statement<Record<string, never>, [string, number]>;
+  readonly aliasKeyed: Statement<Record<string, never>, [string, number]>;
   readonly selectWork: Statement<WorkRow, [number]>;
   readonly selectCleared: Statement<{ readonly workId: string }, [number]>;
   readonly selectKeyed: Statement<{ readonly messageId: string }, [string, string]>;
@@ -88,14 +117,20 @@ function prepareWorkQueries(database: Database): WorkQueries {
     >(
       "INSERT OR REPLACE INTO message_work (message_id, episode_id, work_id, recipient, idempotency_key) VALUES (?, ?, ?, ?, ?)",
     ),
+    nextKeyOrder: database.query<{ readonly nextOrder: number }, []>(
+      "SELECT COALESCE(MAX(accepted_order), 0) + 1 AS nextOrder FROM message_keys",
+    ),
+    putMessageKey: database.query<Record<string, never>, [number, number, string, string, string]>(
+      "INSERT OR IGNORE INTO message_keys (accepted_order, episode_id, recipient, idempotency_key, message_id) VALUES (?, ?, ?, ?, ?)",
+    ),
     markCleared: database.query<Record<string, never>, [number]>(
       "UPDATE seat_work SET is_cleared = 1 WHERE episode_id = ?",
     ),
     restoreCleared: database.query<Record<string, never>, [number, string, string]>(
       "UPDATE seat_work SET is_cleared = 0 WHERE episode_id = ? AND work_id = ? AND message_id = ? AND is_cleared = 1",
     ),
-    renameKeyed: database.query<Record<string, never>, [string, number]>(
-      "UPDATE message_work SET recipient = ? WHERE episode_id = ? AND recipient IS NOT NULL",
+    aliasKeyed: database.query<Record<string, never>, [string, number]>(
+      "INSERT OR IGNORE INTO message_keys (accepted_order, episode_id, recipient, idempotency_key, message_id) SELECT accepted_order, episode_id, ?, idempotency_key, message_id FROM message_keys WHERE episode_id = ?",
     ),
     selectWork: database.query<WorkRow, [number]>(
       "SELECT episode_id AS episode, work_id AS workId, set_at AS setAt, message_id AS messageId FROM seat_work WHERE episode_id = ? AND is_cleared = 0",
@@ -103,9 +138,9 @@ function prepareWorkQueries(database: Database): WorkQueries {
     selectCleared: database.query<{ readonly workId: string }, [number]>(
       "SELECT work_id AS workId FROM seat_work WHERE episode_id = ? AND is_cleared = 1",
     ),
-    // rowid orders the messages as they were accepted: the first under a key is the one a retry is answered with.
+    // accepted_order orders the messages as they were accepted: the first under a key is the one a retry is answered with.
     selectKeyed: database.query<{ readonly messageId: string }, [string, string]>(
-      "SELECT message_id AS messageId FROM message_work WHERE recipient = ? AND idempotency_key = ? ORDER BY rowid LIMIT 1",
+      "SELECT message_id AS messageId FROM message_keys WHERE recipient = ? AND idempotency_key = ? ORDER BY accepted_order ASC, seq ASC LIMIT 1",
     ),
     selectMessageWork: database.query<{ readonly workId: string }, [string]>(
       "SELECT work_id AS workId FROM message_work WHERE message_id = ?",
@@ -136,14 +171,33 @@ function workStoreOf(database: Database, get: DoneRepository["get"]): WorkStore 
     return revision;
   };
   const workOf = (episode: EpisodeId): RunWork | undefined => workRowOf(sql.selectWork.get(episode));
+  const recordKeyInTx = (entry: RecordedMessageKey): void => {
+    const order = sql.nextKeyOrder.get()?.nextOrder ?? 1;
+    for (const recipient of entry.recipients) {
+      sql.putMessageKey.run(order, entry.episode, recipient, entry.idempotencyKey, entry.messageId);
+    }
+  };
   return {
     setWork: (work: RunWork, key?: WorkMessageKey): void => {
       database.transaction(() => {
         sql.putWork.run(work.episode, work.workId, work.setAt, work.messageId);
         const { recipient = null, idempotencyKey = null } = key ?? {};
         sql.putMessageWork.run(work.messageId, work.episode, work.workId, recipient, idempotencyKey);
+        if (key !== undefined) {
+          recordKeyInTx({
+            episode: work.episode,
+            recipients: [key.recipient],
+            idempotencyKey: key.idempotencyKey,
+            messageId: work.messageId,
+          });
+        }
       })();
       bump(work.episode);
+    },
+    recordKey: (entry: RecordedMessageKey): void => {
+      database.transaction(() => {
+        recordKeyInTx(entry);
+      })();
     },
     clearWork: (episode: EpisodeId): ClearedWork | undefined =>
       database.transaction(() => {
@@ -163,7 +217,7 @@ function workStoreOf(database: Database, get: DoneRepository["get"]): WorkStore 
       bump(saved.episode);
     },
     renameRecipient: (episode: EpisodeId, seat: SeatName): void => {
-      sql.renameKeyed.run(seat, episode);
+      sql.aliasKeyed.run(seat, episode);
     },
     clearedWorkOf: (episode: EpisodeId): string | undefined => sql.selectCleared.get(episode)?.workId,
     messageOfKey: (key: WorkMessageKey): string | undefined =>
@@ -197,4 +251,4 @@ export function createDoneRepositorySqlite(database: Database): DoneRepository {
   };
 }
 
-export { SEAT_DONE_MIGRATION_SQL };
+export { SEAT_DONE_KEYS_MIGRATION_SQL, SEAT_DONE_MIGRATION_SQL };

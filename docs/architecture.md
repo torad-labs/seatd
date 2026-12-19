@@ -488,8 +488,9 @@ inbox through the `DoneRuns` port.
   a `done` that names it is refused `work-superseded` rather than `work-mismatch`. A retry of an accepted message by
   its idempotency key is answered before any gate, moves no work and is answered also while the seat is closing;
   a name-addressed caller key spans the seat's runs whether or not the first send or the retry carried a work id
-  (managed and explicit `seat_N` keys stay scoped to their episode). `message_work` keeps the key a work-id message
-  was accepted under, and moves it to the seat's new name when a renamed run folds. While a run has a current work id, `done` must name it. The
+  (managed and explicit `seat_N` keys stay scoped to their episode, in separate outbox namespaces). `message_keys`
+  keeps every name-addressed key accepted for a run (tagged or untagged) and adds the seat's new name as an alias
+  when a renamed run folds without erasing the original accepted address. While a run has a current work id, `done` must name it. The
   decision reads the current work, the pending gate and the record in one dispatch step, so a follow-up accepted
   first wins. Reusing a work id for several messages means the same work.
 - **Closing gate.** Once a run has recorded its Done, `sendMessage`, a new turn-inbox message, `submit`, and

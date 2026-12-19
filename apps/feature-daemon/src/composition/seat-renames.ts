@@ -183,9 +183,10 @@ function renameRunning(
 }
 
 /**
- * Once a renamed seat's process ended, its episode is recorded under the name the seat is called by, its keyed work
- * messages move to that name so retries addressed by it still match, and its declaration moves there, so its next
- * start, a resume after a drain or a reboot among them, runs under that name.
+ * Once a renamed seat's process ended, its episode is recorded under the name the seat is called by, its keyed
+ * messages (tagged and untagged) gain an alias under that name while keeping their original accepted address so
+ * retries under either name still match, and its declaration moves there, so its next start, a resume after a drain
+ * or a reboot among them, runs under that name.
  */
 function foldRenamedSeat(
   parts: Pick<SeatRenamesParts, "declarations" | "logger" | "now"> & {

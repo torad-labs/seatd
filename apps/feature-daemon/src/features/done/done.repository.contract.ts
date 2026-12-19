@@ -95,7 +95,7 @@ function runKeyContract(make: () => DoneRepository): void {
     expect(store.messageOfKey({ ...key, idempotencyKey: "k-2" })).toBeUndefined();
   });
 
-  test("renaming an episode's keyed recipient moves only that episode's keys and preserves acceptance order", () => {
+  test("renaming an episode's keyed recipient adds the new alias while preserving the original address and acceptance order", () => {
     const store = make();
     const launched = seatNamed("builder-a");
     const renamed = seatNamed("builder-renamed");
@@ -111,12 +111,38 @@ function runKeyContract(make: () => DoneRepository): void {
       { episode: episode(UNRECORDED_RUN), workId: "task-3", setAt: LATER_AT, messageId: "m-3" },
       { recipient: launched, idempotencyKey: "other" },
     );
+    store.recordKey({
+      episode: episode(1),
+      recipients: [launched],
+      idempotencyKey: "untagged",
+      messageId: "m-untagged",
+    });
 
     store.renameRecipient(episode(1), renamed);
 
     expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "shared" })).toBe("m-1");
-    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "shared" })).toBeUndefined();
+    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "shared" })).toBe("m-1");
     expect(store.messageOfKey({ recipient: launched, idempotencyKey: "other" })).toBe("m-3");
+    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "other" })).toBeUndefined();
+    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "untagged" })).toBe("m-untagged");
+    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "untagged" })).toBe("m-untagged");
+  });
+
+  test("recording a key under multiple live aliases answers under each and survives folding idempotently", () => {
+    const store = make();
+    const launched = seatNamed("builder-a");
+    const renamed = seatNamed("builder-renamed");
+    store.recordKey({
+      episode: episode(1),
+      recipients: [launched, renamed],
+      idempotencyKey: "k-live",
+      messageId: "m-live",
+    });
+
+    store.renameRecipient(episode(1), renamed);
+
+    expect(store.messageOfKey({ recipient: launched, idempotencyKey: "k-live" })).toBe("m-live");
+    expect(store.messageOfKey({ recipient: renamed, idempotencyKey: "k-live" })).toBe("m-live");
   });
 }
 

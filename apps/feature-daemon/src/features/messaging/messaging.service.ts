@@ -84,7 +84,8 @@ function enqueue(state: MessagingState, ids: IdSource, input: EnqueueInput): Enq
   if (
     input.recipientEpisode !== undefined &&
     input.idempotencyKey !== undefined &&
-    input.isManaged !== true
+    input.isManaged !== true &&
+    input.isNamedKey !== true
   ) {
     const old = state.repository.legacyMessageId(input.recipient, input.idempotencyKey);
     if (old !== undefined) {
@@ -166,6 +167,7 @@ function sendMessage(
       recipient: recipientResult.value,
       recipientEpisode: request.recipientEpisode,
       isManaged: request.isManaged,
+      isNamedKey: request.isNamedKey,
       sender,
       stamped: storedTextOf(sender, request),
       delivery: routeOf(state, { ...request, recipient: recipientResult.value }),
@@ -178,7 +180,7 @@ function sendMessage(
   }
   if (enqueued.kind === "existing") {
     const view = currentView(state, enqueued.delivery);
-    return ok({ messageId: view.messageId, state: view.state });
+    return ok({ messageId: view.messageId, state: view.state, isRepeated: true });
   }
   if (enqueued.baselinePath !== undefined) {
     state.baselinePaths.set(enqueued.delivery.messageId, enqueued.baselinePath);

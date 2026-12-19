@@ -1,7 +1,7 @@
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { DoneRepository } from "./done.repository.ts";
-import type { ClearedWork, DoneRecord, RunWork, WorkMessageKey } from "./done.types.ts";
+import type { ClearedWork, DoneRecord, RecordedMessageKey, RunWork, WorkMessageKey } from "./done.types.ts";
 
 interface KeyEntry {
   readonly order: number;
@@ -95,19 +95,70 @@ function checkpointOf(state: MemoryDoneState): () => void {
   };
 }
 
+function hasKeyEntry(
+  state: MemoryDoneState,
+  recipient: SeatName,
+  idempotencyKey: string,
+  messageId: string,
+): boolean {
+  return state.keyEntries.some(
+    (entry) =>
+      entry.recipient === recipient &&
+      entry.idempotencyKey === idempotencyKey &&
+      entry.messageId === messageId,
+  );
+}
+
+function recordKeyIn(state: MemoryDoneState, entry: RecordedMessageKey): void {
+  const order = state.nextKeyOrder;
+  state.nextKeyOrder += 1;
+  for (const recipient of entry.recipients) {
+    if (!hasKeyEntry(state, recipient, entry.idempotencyKey, entry.messageId)) {
+      state.keyEntries.push({
+        order,
+        episode: entry.episode,
+        recipient,
+        idempotencyKey: entry.idempotencyKey,
+        messageId: entry.messageId,
+      });
+    }
+  }
+}
+
+function renameRecipientIn(state: MemoryDoneState, episode: EpisodeId, seat: SeatName): void {
+  const existing = state.keyEntries.filter((entry) => entry.episode === episode);
+  for (const entry of existing) {
+    if (!hasKeyEntry(state, seat, entry.idempotencyKey, entry.messageId)) {
+      state.keyEntries.push({ ...entry, recipient: seat });
+    }
+  }
+}
+
+function messageOfKeyIn(state: MemoryDoneState, key: WorkMessageKey): string | undefined {
+  let earliest: KeyEntry | undefined;
+  for (const entry of state.keyEntries) {
+    if (
+      entry.recipient === key.recipient &&
+      entry.idempotencyKey === key.idempotencyKey &&
+      (earliest === undefined || entry.order < earliest.order)
+    ) {
+      earliest = entry;
+    }
+  }
+  return earliest?.messageId;
+}
+
 function setWorkIn(state: MemoryDoneState, work: RunWork, key?: WorkMessageKey): void {
   state.works.set(work.episode, work);
   state.cleared.delete(work.episode);
   state.messageWorks.set(work.messageId, work.workId);
   if (key !== undefined) {
-    state.keyEntries.push({
-      order: state.nextKeyOrder,
+    recordKeyIn(state, {
       episode: work.episode,
-      recipient: key.recipient,
+      recipients: [key.recipient],
       idempotencyKey: key.idempotencyKey,
       messageId: work.messageId,
     });
-    state.nextKeyOrder += 1;
   }
   bumpRevision(state, work.episode);
 }
@@ -138,16 +189,10 @@ export function createDoneRepositoryMemory(): DoneRepositoryMemory {
     },
     get: (episode: EpisodeId): DoneRecord | undefined => state.records.get(episode),
     setWork: (work: RunWork, key?: WorkMessageKey): void => setWorkIn(state, work, key),
+    recordKey: (entry: RecordedMessageKey): void => recordKeyIn(state, entry),
     clearWork: (episode: EpisodeId): ClearedWork | undefined => clearWorkIn(state, episode),
     restoreWork: (saved: ClearedWork): void => restoreWorkIn(state, saved),
-    renameRecipient: (episode: EpisodeId, seat: SeatName): void => {
-      for (let index = 0; index < state.keyEntries.length; index += 1) {
-        const entry = state.keyEntries[index];
-        if (entry !== undefined && entry.episode === episode) {
-          state.keyEntries[index] = { ...entry, recipient: seat };
-        }
-      }
-    },
+    renameRecipient: (episode: EpisodeId, seat: SeatName): void => renameRecipientIn(state, episode, seat),
     workOf: (episode: EpisodeId): RunWork | undefined => {
       if (state.cleared.has(episode)) {
         return;
@@ -161,10 +206,7 @@ export function createDoneRepositoryMemory(): DoneRepositoryMemory {
       return state.works.get(episode)?.workId;
     },
     workOfMessage: (messageId: string): string | undefined => state.messageWorks.get(messageId),
-    messageOfKey: (key: WorkMessageKey): string | undefined =>
-      state.keyEntries.find(
-        (entry) => entry.recipient === key.recipient && entry.idempotencyKey === key.idempotencyKey,
-      )?.messageId,
+    messageOfKey: (key: WorkMessageKey): string | undefined => messageOfKeyIn(state, key),
     checkpoint: (): (() => void) => checkpointOf(state),
   };
 }

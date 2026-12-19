@@ -125,7 +125,7 @@ function addressedOf(
   if (live === undefined) {
     return request;
   }
-  return { ...request, recipientEpisode: live };
+  return { ...request, recipientEpisode: live, ...(request.isManaged !== true && { isNamedKey: true }) };
 }
 
 /**
@@ -157,14 +157,24 @@ function repeatOf(
     if (keyed !== undefined) {
       const first = gate.parts.deliveries.get(keyed);
       if (first !== undefined) {
-        return { ...addressed, recipient: first.recipient, recipientEpisode: first.recipientEpisode };
+        return {
+          ...addressed,
+          recipient: first.recipient,
+          recipientEpisode: first.recipientEpisode,
+          isNamedKey: first.isNamedKey,
+        };
       }
     }
   }
   for (const name of names) {
     const first = gate.parts.deliveries.findByIdempotency(name, key);
     if (first !== undefined) {
-      return { ...addressed, recipient: first.recipient, recipientEpisode: undefined };
+      return {
+        ...addressed,
+        recipient: first.recipient,
+        recipientEpisode: first.recipientEpisode,
+        isNamedKey: first.isNamedKey,
+      };
     }
   }
   return undefined;
@@ -191,14 +201,16 @@ function gatedSend(
     return err({ kind: "refused", reason: refusal });
   }
   const sent = gate.inner.sendMessage(addressed);
-  if (sent.ok) {
+  if (sent.ok && sent.value.isRepeated !== true) {
     const { messageId } = sent.value;
     const { recipientEpisode } = addressed;
     let idempotencyKey: string | undefined;
+    let recipients: readonly SeatName[] | undefined;
     if (request.recipientEpisode === undefined && request.isManaged !== true) {
       ({ idempotencyKey } = addressed);
+      recipients = namesOf(gate.seats, seat);
     }
-    gate.done.noteMessage({ seat, workId, recipientEpisode, messageId, idempotencyKey });
+    gate.done.noteMessage({ seat, workId, recipientEpisode, messageId, idempotencyKey, recipients });
   }
   return sent;
 }

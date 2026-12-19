@@ -6,6 +6,11 @@ export interface DeliveryTargetOptions {
   readonly recipientEpisode?: EpisodeId | undefined;
   /** Daemon-managed and caller-selected keys cannot claim one another's receipts. */
   readonly isManaged?: boolean | undefined;
+  /**
+   * A name-addressed send pinned to its live run (e.g. for `workId`): its idempotency key stays in the named
+   * namespace rather than colliding with explicit `seat_<episode>` keys.
+   */
+  readonly isNamedKey?: boolean | undefined;
 }
 
 /** The native lane state that a channel preparation needs from this recipient alone. */

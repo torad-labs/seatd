@@ -38,11 +38,19 @@ export interface ClearedWork {
   readonly revision: number;
 }
 
-/** The address and idempotency key a message with a work id was accepted under, kept with its work. */
+/** The address and idempotency key a name-addressed message was accepted under. */
 export interface WorkMessageKey {
   /** The seat as the sender named it. */
   readonly recipient: SeatName;
   readonly idempotencyKey: string;
+}
+
+/** One accepted name-addressed keyed message for a run, recorded under every name the seat answered to then. */
+export interface RecordedMessageKey {
+  readonly episode: EpisodeId;
+  readonly recipients: readonly SeatName[];
+  readonly idempotencyKey: string;
+  readonly messageId: string;
 }
 
 /** A seat's live run, as the Done gate reads it at the moment the Done arrives. */

@@ -23,6 +23,39 @@ function defineManagedTests(create: CreateRepository): void {
     expect(repository.findByIdempotency(renamed.recipient, "brief", renamed)?.messageId).toBe("managed");
     expect(repository.findByIdempotency(row.recipient, "brief", row)?.messageId).toBe("caller");
   });
+
+  test("a named key auto-pinned to a live run stays in the named namespace, apart from explicit episode keys", () => {
+    const repository = create();
+    const recipient = seatName("builder");
+    const recipientEpisode = parseSeatId("seat_17");
+    if (recipientEpisode === undefined) {
+      throw new Error("expected valid episode id");
+    }
+    const explicit: StoredDelivery = {
+      ...deliveryFor("explicit", recipient, { idempotencyKey: "k1" }),
+      recipientEpisode,
+    };
+    const autoPinned: StoredDelivery = {
+      ...deliveryFor("named-pinned", recipient, { idempotencyKey: "k1" }),
+      recipientEpisode,
+      isNamedKey: true,
+    };
+    repository.insert(explicit);
+    repository.insert(autoPinned);
+
+    expect(repository.findByIdempotency(recipient, "k1", { recipientEpisode })?.messageId).toBe("explicit");
+    expect(repository.findByIdempotency(recipient, "k1")?.messageId).toBe("named-pinned");
+    expect(
+      repository.findByIdempotency(recipient, "k1", { recipientEpisode, isNamedKey: true })?.messageId,
+    ).toBe("named-pinned");
+    expect(repository.get("named-pinned")?.idempotencyKey).toBe("k1");
+    expect(repository.get("named-pinned")?.isNamedKey).toBe(true);
+
+    // Updating the auto-pinned row keeps its named-key namespace intact.
+    repository.update({ ...autoPinned, state: "confirmed" });
+    expect(repository.findByIdempotency(recipient, "k1")?.state).toBe("confirmed");
+    expect(repository.findByIdempotency(recipient, "k1", { recipientEpisode })?.messageId).toBe("explicit");
+  });
 }
 
 function defineChannelPacingTests(create: CreateRepository): void {

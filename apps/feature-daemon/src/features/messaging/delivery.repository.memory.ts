@@ -33,7 +33,10 @@ function idempotencyKeyFor(recipient: SeatName, key: string, target?: DeliveryTa
   if (target?.isManaged === true && target.recipientEpisode !== undefined) {
     return managedKey(target.recipientEpisode, key);
   }
-  return JSON.stringify([recipient, target?.recipientEpisode, key]);
+  if (target?.recipientEpisode === undefined || target.isNamedKey === true) {
+    return JSON.stringify([recipient, undefined, key]);
+  }
+  return JSON.stringify([recipient, target.recipientEpisode, key]);
 }
 
 function restore<Key, Value>(target: Map<Key, Value>, saved: ReadonlyMap<Key, Value>): void {
