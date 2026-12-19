@@ -123,7 +123,7 @@ function handleNotification(
   params: JsonRecord,
 ): void {
   if (method !== "session/update") {
-    report(state, processNoticeOf(method, params), true);
+    report(state, processNoticeOf(method, params), false);
     return;
   }
   const update = recordField(params, "update");
