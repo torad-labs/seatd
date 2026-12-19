@@ -13,7 +13,8 @@ import {
 
 /*
  * The operations the session model draws from, each something Desktop or `agy` can do at any moment of a session:
- * Desktop's control requests (every one the installed Desktop can send, and a line naming one no Desktop sends), a
+ * Desktop's control requests (every one the installed Desktop can send, and a line naming one no Desktop sends), time
+ * passing by a tick or the model's wait, a
  * request sent again under an id it already used, the launcher's drain with and without leave to interrupt, messages,
  * one sent "later", which waits unsteered for the running turn's end, withdrawing one and Send now on one, answers to question cards, junk lines, interrupts and closing its input; the
  * model picker's requests (a model the roster offers or one it does not, a thinking level, which the model then holding
@@ -64,7 +65,7 @@ type ModelOp =
   | { readonly kind: "malformed" }
   | { readonly kind: "interrupt" }
   | { readonly kind: "close_input" }
-  /** Time passes: no more than a tick, or enough for every wait of the translator to be due. */
+  /** Time passes: a tick too short for any wait to be due, or the model's wait. */
   | { readonly kind: "advance"; readonly milliseconds: number }
   | { readonly kind: "update"; readonly update: string }
   /** `agy` asks, under a new id or the one its previous request used. */

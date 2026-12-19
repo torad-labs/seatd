@@ -22,24 +22,13 @@ function firstDueBy(due: readonly Due[], until: number): Due | undefined {
   return first;
 }
 
-function isManualPipeTimer(timer: PipeTimer | undefined): timer is ManualPipeTimer {
-  return timer !== undefined && "advance" in timer && "pending" in timer;
-}
-
-/** `timer` when it is a manual clock, else a new manual clock. */
-function asManualPipeTimer(timer: PipeTimer | undefined, startAt = 0): ManualPipeTimer {
-  if (isManualPipeTimer(timer)) {
-    return timer;
-  }
-  return manualPipeTimer(startAt);
-}
-
 function manualPipeTimer(startAt = 0): ManualPipeTimer {
   let now = startAt;
   let order = 0;
   let due: Due[] = [];
   return {
     now: (): number => now,
+    monotonicNow: (): number => now,
     after: (milliseconds: number, fire: () => void): (() => void) => {
       order += 1;
       const entry: Due = { at: now + milliseconds, order, fire };
@@ -65,4 +54,4 @@ function manualPipeTimer(startAt = 0): ManualPipeTimer {
 }
 
 export type { ManualPipeTimer };
-export { asManualPipeTimer, manualPipeTimer };
+export { manualPipeTimer };

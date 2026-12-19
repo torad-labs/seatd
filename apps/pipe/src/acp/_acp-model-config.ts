@@ -45,8 +45,9 @@ const LEVELS = ["low", "medium", "high", "max"] as const;
 type Level = (typeof LEVELS)[number];
 const STARTING_EFFORT = "medium";
 /**
- * How long the model's translator waits when it waits on time, and the two spans a time operation advances: too little
- * for any wait to be due, and enough for every wait here to be.
+ * How long the model's translator waits when it waits on time, and the two spans a time operation advances: a tick
+ * too short for any wait to be due, and a model wait enough for the model's own waits. Longer waits, such as the
+ * translator's own card and forwarded MCP call timeouts (`OWN_CARD_WAIT_MS`), are not reached by `advance`.
  */
 const MODEL_WAIT_MS = 1000;
 const MODEL_TICK_MS = 1;

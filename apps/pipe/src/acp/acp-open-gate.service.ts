@@ -103,7 +103,7 @@ async function settledSightsOf(
   const sights = await sightsOf(deps, options);
   const answer = wait.answered();
   const isAwaited = sights.includes("pending") || (sights.includes("unseen") && answer === undefined);
-  if (!isAwaited || answer?.kind === "ended" || timer.now() >= wait.until) {
+  if (!isAwaited || answer?.kind === "ended" || timer.monotonicNow() >= wait.until) {
     return sights;
   }
   await sleepOnTimer(timer, POLL_MS);
@@ -123,7 +123,7 @@ async function connectMcpFolderServers(deps: AcpSessionDeps, options: McpGateOpt
   const timer = timerOf(deps);
   const sights = await settledSightsOf(deps, options, {
     answered: () => answer,
-    until: timer.now() + (deps.mcpGateMs ?? DEFAULT_GATE_MS),
+    until: timer.monotonicNow() + (deps.mcpGateMs ?? DEFAULT_GATE_MS),
   });
   const isConnected = !sights.includes("pending");
   if (answer === undefined) {

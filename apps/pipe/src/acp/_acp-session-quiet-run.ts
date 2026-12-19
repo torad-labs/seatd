@@ -2,7 +2,7 @@ import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-time
 import { updateParams } from "./_acp-agent-surface-rows.ts";
 import { controlLine } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
+import { DEFAULT_FLAGS, MODEL_START_MS } from "./_acp-model-config.ts";
 import { forgetPrompts, takeKeptCopies } from "./_acp-model-reads.ts";
 import { resultOf, type Trace } from "./_acp-model-trace.ts";
 import { liveLaunch, startModelSession } from "./_acp-model-world.ts";
@@ -73,7 +73,7 @@ function watchedTranscript(
  * not (`isLostCopyRead`, `_acp-model-reads.ts`): neither is known of a real one.
  */
 function startQuietRun(hasTranscript: boolean, isLostCopyRead = false): QuietRun {
-  const clock = manualPipeTimer();
+  const clock = manualPipeTimer(MODEL_START_MS);
   const transcript = createFakeWakeupWatch();
   const bridge = createQuietBridge();
   const world = startModelSession(

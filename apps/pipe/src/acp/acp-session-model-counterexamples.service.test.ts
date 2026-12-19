@@ -101,12 +101,25 @@ test("a retained read after a later turn gives C alone again does not clear the 
   expect(brokenBy(delayed)).toEqual(["a message agy let go of unread is given to agy again"]);
 });
 
+function resultBeforeOpsEnd(trace: Trace): boolean {
+  const endAt = trace.findIndex((event) => event.kind === "ops_end");
+  const resultAt = trace.findIndex((event) => event.kind === "frame" && resultOf(event.line)?.uuid === null);
+  return resultAt >= 0 && resultAt < endAt;
+}
+
 test("time passing for the idle wait ends a turn agy began itself over ACP", async () => {
-  const { trace, violations } = await runModel([
+  const withAdvance = await runModel([
     { kind: "initialize" },
     { kind: "update", update: "agent_message_chunk" },
     { kind: "advance", milliseconds: MODEL_WAIT_MS },
   ]);
-  expect(violations).toEqual([]);
-  expect(trace.some((event) => event.kind === "frame" && resultOf(event.line)?.uuid === null)).toBe(true);
+  expect(withAdvance.violations).toEqual([]);
+  expect(resultBeforeOpsEnd(withAdvance.trace)).toBe(true);
+
+  const withoutAdvance = await runModel([
+    { kind: "initialize" },
+    { kind: "update", update: "agent_message_chunk" },
+  ]);
+  expect(withoutAdvance.violations).toEqual([]);
+  expect(resultBeforeOpsEnd(withoutAdvance.trace)).toBe(false);
 });

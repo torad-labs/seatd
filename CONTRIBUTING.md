@@ -554,9 +554,10 @@ goes, and the sequences that showed it move to
 what it sends in the trace before it is sent, so the invariants see it in its
 place. An operation whose outcome needs time to pass runs on the translator's
 timer port (`AcpSessionDeps.turnTimer`, `acp-timer.service.ts`): use `timerOf` and
-`waitOnTimer` or `sleepOnTimer` in the translator, and let the model's manual
-clock fire it with an `advance` operation. Do not use `setTimeout`, `Bun.sleep`
-or `performance.now` for a translator wait.
+`waitOnTimer` or `sleepOnTimer` in the session services, and let the model's
+manual clock fire it with an `advance` operation. Do not use `setTimeout`,
+`Bun.sleep` or `performance.now` for a session wait; process edges such as hook
+command deadlines and owned schedules keep their own clocks.
 
 **Adding a surface row.** Add the method, or the `session/update` kind and an
 example, to `_acp-agent-surface-rows.ts`. Then add its row and disposition to

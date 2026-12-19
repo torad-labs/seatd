@@ -1,4 +1,4 @@
-import { asManualPipeTimer, type ManualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
+import { type ManualPipeTimer, manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import {
   type AgentReply,
   controlLine,
@@ -56,7 +56,6 @@ type SessionExtras = Partial<
   Pick<
     AcpSessionDeps,
     | "wakeupWatch"
-    | "turnTimer"
     | "now"
     | "replySettleMs"
     | "unsolicitedIdleMs"
@@ -67,7 +66,9 @@ type SessionExtras = Partial<
     | "startSdkBridge"
     | "sendNowRows"
   >
->;
+> & {
+  readonly turnTimer?: ManualPipeTimer | undefined;
+};
 
 interface SessionEnd {
   isSettled: boolean;
@@ -111,7 +112,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
     reads: createModelReads(flags.isLostCopyRead === true),
   };
   const logs: string[] = [];
-  const timer = asManualPipeTimer(extras.turnTimer, MODEL_START_MS);
+  const timer = extras.turnTimer ?? manualPipeTimer(MODEL_START_MS);
   // The harness's own `agy` is never launched: each launch below is an `agy` of its own, as a relaunch is.
   const harness = createSessionHarness({
     argv: argvOf(flags),
@@ -133,8 +134,6 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       },
       startAgy: startAgyIn(core),
       canSteerTurns: true,
-      turnTimer: timer,
-      now: timer.now,
       replySettleMs: MODEL_WAIT_MS,
       retryWaitMs: MODEL_WAIT_MS,
       cancelTimeoutMs: MODEL_WAIT_MS,
@@ -144,6 +143,8 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       mcpGateMs: MODEL_WAIT_MS,
       mcpCallTimeoutMs: OWN_CARD_WAIT_MS,
       ...extras,
+      turnTimer: timer,
+      now: extras.now ?? timer.now,
     },
     stdin.iterable,
   );
@@ -220,9 +221,9 @@ function observedCount(world: ModelWorld): string {
 }
 
 /**
- * Yields to the event loop until nothing observable changes for a few turns in a row. Each turn runs every timer due
- * by then and the microtasks after it; no timer of the translator is due inside a run, so where this stops depends on
- * the operations alone, not on how fast the machine is.
+ * Yields to the event loop until nothing observable changes for a few turns in a row. Each turn runs the microtasks
+ * after it; the translator's waits are on the manual clock and fire only when an operation advances it, so where this
+ * stops depends on the operations alone, not on how fast the machine is.
  */
 async function settle(world: ModelWorld): Promise<void> {
   let last = observedCount(world);

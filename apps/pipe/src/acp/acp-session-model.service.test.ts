@@ -41,9 +41,11 @@ import {
  * card's timeout in the quiet model (`acp-session-model-quiet.service.test.ts`), which has a transcript and a manual
  * clock, and the background turn's end at its reply in `acp-turn-background-model.service.test.ts`. Waits whose
  * surface this model does not generate — a typed skill's roster settle, a held prompt's cancel timeout, a forwarded
- * MCP call's timeout, a peer inbox read, a command or subagent stop's settle, hooks, and the open gate — still run on
- * the same port, so their tests can move it and production keeps the system clock. `agy`'s transcript here holds only
- * its reads of the prompts it took (`_acp-model-reads.ts`), not the attempts `agy` throws away nor a reply it records.
+ * MCP call's timeout, a peer inbox read, a command or subagent stop's settle, the hook shutdown budget, and the open
+ * gate — still run on the same port, so their tests can move it and production keeps the system clock. The hook
+ * adapter's per-command timeout and drain grace are process-edge timers, not this port. `agy`'s transcript here holds
+ * only its reads of the prompts it took (`_acp-model-reads.ts`), not the attempts `agy` throws away nor a reply it
+ * records.
  */
 
 const MAX_OPS = 40;
