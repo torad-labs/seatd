@@ -66,7 +66,7 @@ function beginPromptTurn(
   markWaitingEnqueued(state, live);
   steerQueuedUser(state, { isFreshOnly: true });
   // Save the prompt's place now; output appended after this cursor can still appear in a later delta.
-  void writeSessionCursor(state, live);
+  writeSessionCursor(state, live);
 }
 
 export { beginPromptTurn };

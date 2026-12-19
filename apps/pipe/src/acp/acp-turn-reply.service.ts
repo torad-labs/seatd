@@ -55,7 +55,7 @@ function drawReplyTail(state: WakeupState, live: LiveSession, content: string, d
 function persistFlushedTurn(state: WakeupState, live: LiveSession): void {
   if (state.hasUserTurnTextOutput) {
     state.hasUserTurnTextOutput = false;
-    void writeSessionCursor(state.session, live);
+    writeSessionCursor(state.session, live);
   }
 }
 

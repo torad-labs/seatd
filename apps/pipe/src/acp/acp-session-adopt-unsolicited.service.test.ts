@@ -47,7 +47,7 @@ function seedHeldResyncHarness(
     initialMappings: initialMappingsOf(),
   };
   if (unsolicitedIdleMs !== undefined) {
-    options.unsolicitedIdleMs = unsolicitedIdleMs;
+    return createSessionHarness({ ...options, unsolicitedIdleMs });
   }
   return createSessionHarness(options);
 }

@@ -24,13 +24,25 @@ function advanceSessionCursor(state: AcpSessionState, live: LiveSession): Promis
   return state.deps.sessionMap?.write(live.sessionId, entry);
 }
 
-/** Advances the cursor where it applies, logging a write failure; normal turns and adoptions share one path. */
-async function writeSessionCursor(state: AcpSessionState, live: LiveSession): Promise<void> {
+function logCursorWriteFailure(state: AcpSessionState, error: unknown): void {
+  state.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`);
+}
+
+/**
+ * Advances the cursor where it applies, logging a write failure; normal turns and adoptions share one path.
+ * Synchronous: the write's rejection is handled here, so callers never float a promise.
+ */
+function writeSessionCursor(state: AcpSessionState, live: LiveSession): void {
+  let write: Promise<void> | undefined;
   try {
-    await advanceSessionCursor(state, live);
+    write = advanceSessionCursor(state, live);
   } catch (error: unknown) {
-    state.deps.log(`seatd-pipe: session map write failed: ${describeError(error)}`);
+    logCursorWriteFailure(state, error);
+    return;
   }
+  write?.catch((error: unknown) => {
+    logCursorWriteFailure(state, error);
+  });
 }
 
 export { advanceSessionCursor, writeSessionCursor };

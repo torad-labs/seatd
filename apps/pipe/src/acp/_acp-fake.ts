@@ -1,4 +1,5 @@
 import { createAsyncQueue } from "./_acp-fake-queue.ts";
+import type { ExistingTranscriptRef } from "./_acp-fake-stores.ts";
 import {
   BRIDGE_URL_PREFIX,
   connectingRelayed,

@@ -157,12 +157,16 @@ async function openDetachHarness(options: {
   if (options.resume !== undefined) {
     argv.push(`--resume=${options.resume}`);
   }
+  const transcriptFields: { existingTranscript?: string } = {};
+  if (options.existingTranscript !== undefined) {
+    transcriptFields.existingTranscript = options.existingTranscript;
+  }
   const harness = createSessionHarness({
     argv,
     agy,
     wakeupWatch: options.port,
     unsolicitedIdleMs: LONG_IDLE_MS,
-    existingTranscript: options.existingTranscript,
+    ...transcriptFields,
   });
   const logs = collectLogs(harness);
   const state = minimalSessionState(logs.deps);

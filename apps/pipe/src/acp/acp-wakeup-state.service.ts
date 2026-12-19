@@ -207,7 +207,7 @@ function closeSelfTurn(
       window: state.session.contextWindowOverride ?? live.roster.contextWindow,
     });
     tellSessionState(state.session, live);
-    void writeSessionCursor(state.session, live);
+    writeSessionCursor(state.session, live);
   }
   markSelfTurn(state.session, false);
   if (options.shouldKick !== false && !state.session.isClosed) {
