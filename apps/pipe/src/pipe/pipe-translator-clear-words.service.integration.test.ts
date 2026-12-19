@@ -23,8 +23,9 @@ import { EXIT_REPORT_MS } from "./pipe-registration.service.ts";
  * conversation was cleared, not because a model was changed; and when neither a fresh translator nor the one before
  * could be started, the typed message is answered that the conversation was not cleared, not that a model was kept.
  * A fresh translator that took over is the clear done, even when it dies at once or seatd never hears of it: Desktop is
- * given what the clear owes it, once, and nothing that says it was not cleared. A model switch whose program took over
- * and died at once never had the switch taken, so Desktop is told the model was not changed and the session ended.
+ * given what the clear owes it, once, and nothing that says it was not cleared. A model switch whose program stopped
+ * taking input at once never had the switch taken, so it goes back to the program it replaced, as a refusal does, and
+ * Desktop is told the model was not changed; only when that program cannot take input either does the session end.
  */
 
 const CONTEXT_ASK =
@@ -171,7 +172,42 @@ test("a fresh translator that took over before seatd could be told of it leaves 
   );
 });
 
-test("a model switch whose program took over and died at once tells Desktop the model was not changed and the session ended", async () => {
+test("a model switch whose new program stopped taking input at once goes back to the program it replaced", async () => {
+  const nextWords = "What next?";
+  await onSession(
+    launchArgsOn(GEMINI),
+    async ({ host, running, first, seen }) => {
+      first?.say(initOf(OLD_ID, GEMINI));
+      await until(() => seen().length === 1, "the first conversation's init");
+      host.send(`${SET_FABLE}\n${typed(nextWords, "", "next-1")}\n`);
+      await answerDrain(first);
+      await until(() => host.started.length === THIRD, "the program the switch replaced started again");
+      const [, stopped, restarted] = host.started;
+      expect(stopped?.signals).toContain("SIGTERM");
+      expect(restarted?.argv).toContain("--acp");
+      const answered = wordsOf(seen().find((line) => line.includes('"r-fable"')));
+      expect(answered).toContain(`The program for ${FABLE} stopped before it took the switch`);
+      expect(answered).toContain("the model was not changed");
+      expect(seen().join("\n")).not.toContain("stopped as soon as it started");
+      await until(
+        () => inputOf(restarted).includes(nextWords),
+        "the waiting message reached the program it replaced",
+      );
+      restarted?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    {
+      onStart: (started: FakeProcess, index: number): void => {
+        started.moveTo(SCOPE);
+        if (index === 1) {
+          started.closeInput();
+        }
+      },
+    },
+  );
+});
+
+test("a model switch whose new program and replaced program both stop taking input ends the session, saying neither could continue", async () => {
   await onSession(
     launchArgsOn(GEMINI),
     async ({ host, running, first, seen }) => {
@@ -181,10 +217,14 @@ test("a model switch whose program took over and died at once tells Desktop the 
       await answerDrain(first);
       expect(await running).not.toBe(0);
       const answered = wordsOf(seen().find((line) => line.includes('"r-fable"')));
-      expect(answered).toContain(`The program for ${FABLE} stopped as soon as it started`);
-      expect(answered).toContain("the model was not changed and the session ended");
-      expect(answered).not.toContain("model was changed to");
-      expect(answered).not.toContain("not done");
+      expect(answered).toContain(`The program for ${FABLE} stopped before it took the switch`);
+      const neither = seen().filter((line) => line.includes("neither the program for"));
+      expect(neither).toHaveLength(1);
+      expect(neither[0]).toContain(
+        `The session ended because neither the program for ${FABLE} nor the program before it could continue`,
+      );
+      expect(seen().join("\n")).not.toContain("stopped as soon as it started");
+      expect(host.started).toHaveLength(THIRD);
     },
     {
       onStart: (started: FakeProcess, index: number): void => {

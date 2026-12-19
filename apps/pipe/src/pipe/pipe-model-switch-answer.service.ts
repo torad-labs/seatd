@@ -9,11 +9,11 @@ import { describeError } from "./pipe-relay-framing.policy.ts";
 /*
  * What a model switch's replacement makes of the line it was started for (32-pipe-seats.md section 2.1). The
  * replacement runs in the seat once it starts, but the switch stands only once it accepts the line. Until it answers,
- * the session's messages and other switches wait while Desktop's other requests and answers go on to it. A refusal, or
- * the replacement ending before it answers, takes the seat back to the program the switch replaced, as a replacement
- * that cannot start does, so Desktop, told once that the switch failed, and the program that runs agree. A Stop while
- * no turn runs answers the person's messages held meanwhile as stopped, and they run nowhere
- * (`pipe-model-switch-wait.service.ts`, #119).
+ * the session's messages and other switches wait while Desktop's other requests and answers go on to it. A refusal,
+ * the replacement ending before it answers, or a write to its input failing while it has not answered, takes the seat
+ * back to the program the switch replaced, as a replacement that cannot start does, so Desktop, told once that the
+ * switch failed, and the program that runs agree. A Stop while no turn runs answers the person's messages held
+ * meanwhile as stopped, and they run nowhere (`pipe-model-switch-wait.service.ts`, #119).
  */
 
 const ANSWER_FIRST =
@@ -123,6 +123,14 @@ function decideAnswered(state: SwitchState, line: string): ControlDecision | und
   };
 }
 
+/** Once the replacement's output is read: one that still has not answered the switch never took it; Desktop told so. */
+function refuseIfUnanswered(state: SwitchState, unanswered: UnansweredSwitch): void {
+  if (unanswered.fate === "unanswered") {
+    state.openTurn?.rejectControl(unanswered.line, endedUnansweredWords(unanswered.model));
+    unanswered.settle("refused");
+  }
+}
+
 async function settleOnEnd(state: SwitchState, unanswered: UnansweredSwitch, end: () => void): Promise<void> {
   await state.openTurn?.untilOutputRead();
   if (unanswered.fate === "accepted" || state.unanswered !== unanswered) {
@@ -130,10 +138,37 @@ async function settleOnEnd(state: SwitchState, unanswered: UnansweredSwitch, end
     return;
   }
   unanswered.endIfDropped = end;
-  if (unanswered.fate === "unanswered") {
-    state.openTurn?.rejectControl(unanswered.line, endedUnansweredWords(unanswered.model));
-    unanswered.settle("refused");
+  refuseIfUnanswered(state, unanswered);
+}
+
+async function settleWriteFailure(state: SwitchState, unanswered: UnansweredSwitch): Promise<void> {
+  await state.openTurn?.untilOutputRead();
+  if (state.unanswered !== unanswered) {
+    return;
   }
+  refuseIfUnanswered(state, unanswered);
+}
+
+/**
+ * A write to the running program's input failed. While a model switch's replacement has not answered its switch, the
+ * program is not taking input and never took the switch: once its output is read, in case that output accepted the
+ * switch, the seat goes back to the program it replaced, Desktop told once that the switch failed, as when the
+ * program ends before answering. Once the switch is refused already, the relay stays open for the way back to start.
+ * False when the switch was accepted or none waits for it; the relay then closes as any failed write does.
+ */
+function goBackOnWriteFailure(state: SwitchState): boolean {
+  const { unanswered } = state;
+  if (unanswered === undefined || unanswered.fate === "accepted") {
+    return false;
+  }
+  if (unanswered.fate === "unanswered") {
+    void settleWriteFailure(state, unanswered).catch((error: unknown) => {
+      state.deps.err(
+        `seatd-pipe: failed to settle the switch to ${unanswered.model} after a failed write: ${describeError(error)}`,
+      );
+    });
+  }
+  return true;
 }
 
 /**
@@ -175,6 +210,7 @@ export {
   finishUnlessUnanswered,
   forgetAnswer,
   goBackOnEnd,
+  goBackOnWriteFailure,
   settleHeldUnwritten,
   untilAnswered,
 };

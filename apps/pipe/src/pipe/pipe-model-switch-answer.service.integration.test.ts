@@ -41,6 +41,10 @@ const NEITHER_EXIT = 1;
 const NEITHER = "The session ended because neither the program for";
 /** Desktop's answer to a switch whose program ended before it answered. */
 const ENDED_UNANSWERED = `error The program for ${GEMINI} stopped before it took the switch, so the model was not changed.`;
+const CONTEXT_ASK =
+  '{"type":"control_request","request_id":"ctx-1","request":{"subtype":"get_context_usage"}}';
+/** Pauses `until` waits while the launcher reads the dead program's output before going back (the drain grace). */
+const ANSWER_WAIT_TRIES = 3000;
 
 /** Where a switch left the session once it was answered: what Desktop was told, and the program that runs. */
 interface WhereLeft {
@@ -219,6 +223,47 @@ test("a switch whose new program ends before it answers goes back to the program
       expect(back).toMatchObject({ ...BACK_ON_FABLE, answers: [ENDED_UNANSWERED] });
       expect(await nextAnsweredBy(scene, back.restarted)).toEqual(ANSWERED_BY_CLAUDE);
       expect(host.started).toHaveLength(THIRD);
+      expect(await endWith(scene, back.restarted)).toBe(0);
+    },
+    { gate: gate.promise },
+  );
+});
+
+test("a Desktop line written to a new program whose input closed goes back as when it ends, Desktop told once it failed", async () => {
+  const gate = Promise.withResolvers<void>();
+  await onClaudeSession(
+    async (scene) => {
+      const { host, translators, seen } = scene;
+      host.send(`${TO_GEMINI}\n${NEXT}\n`);
+      await until(
+        () => inputOf(translators[0]?.process).includes('"to-gemini"'),
+        "the new program read the switch",
+      );
+      const [translator] = translators;
+      if (translator === undefined) {
+        throw new Error("no translator read the switch");
+      }
+      // The translator stops reading and writing and its input closes before it answers the switch. The child is not
+      // reported ended: the failed write is what tells the launcher it stopped taking input.
+      const stopping = translator.stop();
+      gate.resolve();
+      await stopping;
+      translator.process.closeInput();
+      host.send(`${CONTEXT_ASK}\n`);
+      await until(
+        () => answersTo(seen(), "to-gemini").length > 0,
+        "Desktop heard the switch's answer",
+        ANSWER_WAIT_TRIES,
+      );
+      await until(() => host.started.length === THIRD, "the program the switch replaced started again");
+      const back = await afterRefusal(scene, "to-gemini");
+      expect(back).toMatchObject({ ...BACK_ON_FABLE, answers: [ENDED_UNANSWERED] });
+      expect(answersTo(seen(), "ctx-1")).toEqual([
+        expect.stringContaining("The program was restarted before it answered"),
+      ]);
+      expect(await nextAnsweredBy(scene, back.restarted)).toEqual(ANSWERED_BY_CLAUDE);
+      expect(host.started).toHaveLength(THIRD);
+      expect(translator.process.signals).toContain("SIGTERM");
       expect(await endWith(scene, back.restarted)).toBe(0);
     },
     { gate: gate.promise },
