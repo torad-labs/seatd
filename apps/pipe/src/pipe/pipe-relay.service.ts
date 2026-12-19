@@ -123,13 +123,12 @@ async function sendCaller(state: RelayState, bytes: Uint8Array, marker?: Uint8Ar
   } else {
     outcome = await send(state, joined([marker, bytes]));
   }
-  if (outcome === "failed") {
-    return;
-  }
   if (bytes.at(-1) === NEWLINE) {
     state.isAtBoundary = true;
-    state.hasFirstLine = true;
-    noteFirstLine(state);
+    if (outcome === "written") {
+      state.hasFirstLine = true;
+      noteFirstLine(state);
+    }
     await putWaiting(state);
   }
 }
