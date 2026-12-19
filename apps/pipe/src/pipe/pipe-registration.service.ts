@@ -1,18 +1,14 @@
 import { type ClientFailure, describeFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
-import {
-  PIPE_SWAP_REPORTS_CAPABILITY,
-  type PipeReportEvent,
-  pipeReportArgumentsOf,
-  pipeSpawnArgumentsOf,
-} from "@seatd/protocol/verb-pipe-seat";
+import { PIPE_SWAP_REPORTS_CAPABILITY, pipeSpawnArgumentsOf } from "@seatd/protocol/verb-pipe-seat";
 import {
   type PipeSpawnResult,
   readPipeReportResult,
   readPipeSpawnResult,
 } from "@seatd/protocol/verb-pipe-seat-results";
-import type { ChildExit, PipeRunDeps, Registration } from "./pipe-run.types.ts";
+import { isTransientDisconnect, reportFailure } from "./pipe-exit-report.service.ts";
+import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
 
 /*
@@ -26,24 +22,6 @@ const CAPACITY_REFUSAL = "SEAT_CAPACITY_EXHAUSTED:";
 const SURVIVORS_UNKNOWN = "survivor scope count is unknown";
 /** How long after a lost connection the launcher looks for seatd again. */
 const RECONNECT_MS = 1000;
-/** How long the exit report may hold the launcher's own exit up. */
-const EXIT_REPORT_MS = 2000;
-
-/** Tells seatd what became of the program; the refusal's reason, or undefined when seatd took it. */
-async function report(
-  client: SeatdClient,
-  plan: PipeSpawnResult,
-  event: PipeReportEvent,
-): Promise<string | undefined> {
-  const reported = await client.call("pipeReport", {
-    args: pipeReportArgumentsOf({ seat: plan.seat, token: plan.token, event }),
-    read: readPipeReportResult,
-  });
-  if (reported.ok) {
-    return undefined;
-  }
-  return reported.error.reason;
-}
 
 /**
  * What seatd made of the report that the program started: taken; lost, as when seatd went away, restarted or began to
@@ -57,13 +35,13 @@ type StartReport =
 /** Tells seatd the program started, and what became of the report. */
 async function reportStart(client: SeatdClient, plan: PipeSpawnResult, pid: number): Promise<StartReport> {
   const reported = await client.call("pipeReport", {
-    args: pipeReportArgumentsOf({ seat: plan.seat, token: plan.token, event: { kind: "started", pid } }),
+    args: { seat: plan.seat, token: plan.token, event: "started", pid },
     read: readPipeReportResult,
   });
   if (reported.ok) {
     return { kind: "taken" };
   }
-  if (isTransientIdentifyFailure(reported.error)) {
+  if (isTransientDisconnect(reported.error)) {
     return { kind: "lost", reason: describeFailure(reported.error) };
   }
   return { kind: "refused", reason: reported.error.reason };
@@ -78,17 +56,6 @@ async function endOf(client: SeatdClient): Promise<void> {
 
 type AdoptOutcome = "adopted" | "retry" | "refused";
 
-/** Whether `identify` failed because seatd disconnected or is mid-quiesce/shutdown rather than answering for real. */
-function isTransientIdentifyFailure(failure: ClientFailure): boolean {
-  if (failure.kind !== "refused") {
-    return true;
-  }
-  return (
-    failure.error === ERROR_CODE.backendDenied &&
-    (failure.reason === REFUSAL_REASON.quiesced || failure.reason === "daemon shutting down")
-  );
-}
-
 /**
  * Whether `pipeSpawn` failed transiently while seatd is restarting, stopping, writing host.token, or scanning scopes.
  * A stopping seatd's closed admission passes once the next one serves. Of the capacity refusals only the one an
@@ -96,7 +63,7 @@ function isTransientIdentifyFailure(failure: ClientFailure): boolean {
  * seatd scan its scopes each second.
  */
 function isTransientAdoptFailure(failure: ClientFailure): boolean {
-  if (isTransientIdentifyFailure(failure)) {
+  if (isTransientDisconnect(failure)) {
     return true;
   }
   if (failure.kind !== "refused") {
@@ -135,11 +102,11 @@ async function adoptAgain(
   if (known.ok && known.value.seat === plan.seat) {
     // A switch while the connection was down left the daemon with the old pid.
     if (registration.hasReplaced) {
-      await report(client, plan, { kind: "replaced", pid: registration.pid });
+      await reportFailure(client, plan, { kind: "replaced", pid: registration.pid });
     }
     return "adopted";
   }
-  if (!known.ok && isTransientIdentifyFailure(known.error)) {
+  if (!known.ok && isTransientDisconnect(known.error)) {
     return "retry";
   }
   let placement = {};
@@ -240,26 +207,5 @@ async function keepRegistered(deps: PipeRunDeps, registration: Registration): Pr
   });
 }
 
-/** Tells seatd how the program ended, on the connection held or a new one, for at most `EXIT_REPORT_MS`. */
-async function reportExit(deps: PipeRunDeps, registration: Registration, exit: ChildExit): Promise<void> {
-  const send = async (): Promise<void> => {
-    let { client } = registration;
-    if (client === undefined || client.failure !== undefined) {
-      const connected = await deps.connect(registration.root);
-      if (!connected.ok) {
-        return;
-      }
-      client = connected.value;
-    }
-    const refused = await report(client, registration.plan, { kind: "exited", ...exit });
-    if (refused !== undefined) {
-      deps.err(`seatd-pipe: seatd did not take the exit of seat ${registration.plan.seat}: ${refused}`);
-    }
-    client.close();
-  };
-  await Promise.race([send(), deps.sleep(EXIT_REPORT_MS)]);
-  registration.client?.close();
-}
-
 export type { StartReport };
-export { EXIT_REPORT_MS, keepRegistered, RECONNECT_MS, report, reportExit, reportStart };
+export { keepRegistered, RECONNECT_MS, reportStart };

@@ -5,18 +5,13 @@ import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
 import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.service.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
+import { report, reportExit } from "./pipe-exit-report.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { runLocal, runUnseated } from "./pipe-local-run.service.ts";
 import { initialLaunchArgvOf } from "./pipe-model-launch.policy.ts";
 import { openPipeObservation } from "./pipe-observation.adapter.ts";
 import { PIPE_USAGE, type PipeOptions, pipeOptionsOf } from "./pipe-options.policy.ts";
-import {
-  keepRegistered,
-  report,
-  reportExit,
-  reportStart,
-  type StartReport,
-} from "./pipe-registration.service.ts";
+import { keepRegistered, reportStart, type StartReport } from "./pipe-registration.service.ts";
 import type { Relay } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import { attachRelayedProgram, exitCodeOf, type RelayedProgram } from "./pipe-relayed-run.service.ts";
@@ -133,7 +128,6 @@ async function runStarted(client: SeatdClient, started: RelayedProgram): Promise
   registration.isDone = true;
   pipeControl?.stop();
   childSeats?.stop();
-  seat.stopTurns();
   await drainOutput();
   if (seat.answer() === "refused") {
     client.close();
@@ -141,6 +135,7 @@ async function runStarted(client: SeatdClient, started: RelayedProgram): Promise
     registration.onDrained?.();
     await reportExit(deps, registration, exit);
   }
+  seat.stopTurns();
   await recorder?.finish();
   return exitCodeOf(deps, exit);
 }

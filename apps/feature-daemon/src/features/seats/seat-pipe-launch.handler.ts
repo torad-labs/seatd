@@ -55,7 +55,11 @@ function isRegisteringHeld(pipes: Pick<PipeLaunches, "holds">, args: PipeSpawnAr
 async function launchOf(
   pipes: PipeLaunches,
   args: PipeSpawnArguments,
-  caller: { readonly seat: SeatName; readonly requester: Principal },
+  caller: {
+    readonly seat: SeatName;
+    readonly requester: Principal;
+    readonly connectionLost?: AbortSignal | undefined;
+  },
 ): Promise<Result<PipeLaunch | PipePlan, WireFailure>> {
   const adoption = adoptionOf(args, caller.seat);
   if (!adoption.ok) {
@@ -64,14 +68,19 @@ async function launchOf(
   if (adoption.value === undefined) {
     return ok(pipes.launch());
   }
+  const registration = {
+    ...adoption.value,
+    requester: caller.requester,
+    connectionLost: caller.connectionLost,
+  };
   if (pipes.holds(adoption.value)) {
-    const held = await pipes.again({ ...adoption.value, requester: caller.requester });
+    const held = await pipes.again(registration);
     if (!held.ok) {
       return err(deniedFailure(`pipeSpawn adopt refused: ${held.error}`));
     }
     return held;
   }
-  const adopted = await pipes.adopt({ ...adoption.value, requester: caller.requester });
+  const adopted = await pipes.adopt(registration);
   if (!adopted.ok) {
     return err(deniedFailure(`pipeSpawn adopt refused: ${adopted.error}`));
   }

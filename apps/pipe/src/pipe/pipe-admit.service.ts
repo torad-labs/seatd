@@ -5,9 +5,9 @@ import {
   pipeSpawnArgumentsOf,
 } from "@seatd/protocol/verb-pipe-seat";
 import { type PipeSpawnResult, readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import { report } from "./pipe-exit-report.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeOptions } from "./pipe-options.policy.ts";
-import { report } from "./pipe-registration.service.ts";
 import type { PipeRunDeps } from "./pipe-run.types.ts";
 
 /*

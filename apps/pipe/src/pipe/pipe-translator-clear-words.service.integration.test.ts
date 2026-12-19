@@ -15,7 +15,7 @@ import {
 } from "./_pipe-clear-scene.ts";
 import type { FakeProcess } from "./_pipe-host.ts";
 import { SCOPE, until } from "./_pipe-scene.ts";
-import { EXIT_REPORT_MS } from "./pipe-registration.service.ts";
+import { EXIT_REPORT_MS } from "./pipe-exit-report.service.ts";
 
 /*
  * What Desktop is told of a clear on a translated session that did not go as typed says what happened
