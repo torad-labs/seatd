@@ -144,7 +144,7 @@ function peerEnvelope(frame: PeerWireMessage): string {
 
 function safePeerName(value: string | undefined): string | undefined {
   const safe = safePeerAttribute(value);
-  if (safe !== undefined && safe.length > 0) {
+  if (safe !== undefined && safe.trim().length > 0) {
     return safe;
   }
   return undefined;
@@ -153,7 +153,7 @@ function safePeerName(value: string | undefined): string | undefined {
 /**
  * Builds the Claude stream-json `user` line for a `cc-socks` peer message in Claude Code's shape: `isMeta: true`,
  * the idle/working lead-in phrase that sets Desktop's `deliveredWhile`, and `origin.name` / `origin.body` (omitted
- * when blank, unsafe, or above Desktop's 8,000-character body limit).
+ * when blank, unsafe, or above `MAX_ORIGIN_BODY_CHARS`; Desktop falls back to `message.content` when `body` is absent).
  */
 function peerUserLine(
   message: PeerWireMessage,

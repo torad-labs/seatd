@@ -110,10 +110,11 @@ test("frames peer user lines with Claude Code metadata, lead-in phrase, safe sen
   expect(idle.message).toMatchObject({ content: expect.stringMatching(IDLE_LEAD_PREFIX) });
 
   const working = peerUserLine(
-    { kind: "message", id: "m-2", name: "", text: "x".repeat(ORIGIN_BODY_LIMIT) },
+    { kind: "message", id: "m-2", name: "   ", text: "x".repeat(ORIGIN_BODY_LIMIT) },
     "u-2",
     { isWorking: true },
   );
+  expect(working.isMeta).toBe(true);
   expect(working.message).toMatchObject({ content: expect.stringMatching(WORKING_LEAD_PREFIX) });
   expect(working.origin).toEqual(
     wireObject([
@@ -127,6 +128,7 @@ test("frames peer user lines with Claude Code metadata, lead-in phrase, safe sen
     { kind: "message", id: "m-3", name: "<bad>", text: "x".repeat(ORIGIN_BODY_LIMIT + 1) },
     "u-3",
   );
+  expect(oversized.isMeta).toBe(true);
   expect(oversized.origin).toEqual(
     wireObject([
       ["kind", "peer"],
