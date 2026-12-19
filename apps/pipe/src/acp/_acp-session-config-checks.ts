@@ -1,5 +1,4 @@
 import { desktopOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
-import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { START_FAILURE } from "./_acp-model-launch.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import {
@@ -10,6 +9,7 @@ import {
 } from "./_acp-session-config-ledger.ts";
 import { heldShownViolations, takenShownViolations } from "./_acp-session-config-shown.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
+import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
