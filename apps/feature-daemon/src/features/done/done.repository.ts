@@ -1,5 +1,6 @@
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import type { DoneRecord, RunWork, WorkMessageKey } from "./done.types.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+import type { ClearedWork, DoneRecord, RunWork, WorkMessageKey } from "./done.types.ts";
 
 /**
  * The runs' final results and current work, in `seatd.db`, keyed by episode so a run's answer never moves to a
@@ -20,9 +21,15 @@ export interface DoneRepository {
   setWork(work: RunWork, key?: WorkMessageKey): void;
   /**
    * The run has no current work: its latest accepted input carried no work id. The work it had is kept as cleared, and
-   * each message keeps its own.
+   * each message keeps its own. Returns the cleared active work and its revision when there was active work to clear.
    */
-  clearWork(episode: EpisodeId): void;
+  clearWork(episode: EpisodeId): ClearedWork | undefined;
+  /**
+   * Restores the cleared work when nothing changed the run's work since that clear and the run has no recorded Done.
+   */
+  restoreWork(cleared: ClearedWork): void;
+  /** Moves keyed messages recorded for `episode` to `seat` when a renamed seat's run folds to its new name. */
+  renameRecipient(episode: EpisodeId, seat: SeatName): void;
   /** The run's current work, or undefined when it has none or a later input cleared it. */
   workOf(episode: EpisodeId): RunWork | undefined;
   /** The work id a later input without one cleared from the run, or undefined. */

@@ -28,6 +28,16 @@ export interface RunWork {
   readonly setAt: number;
 }
 
+/**
+ * Active work cleared from a run by an input without a work id, with the run's revision right after the clear so a
+ * later restore puts it back only if nothing changed the run's work since.
+ */
+export interface ClearedWork {
+  readonly episode: EpisodeId;
+  readonly work: RunWork;
+  readonly revision: number;
+}
+
 /** The address and idempotency key a message with a work id was accepted under, kept with its work. */
 export interface WorkMessageKey {
   /** The seat as the sender named it. */

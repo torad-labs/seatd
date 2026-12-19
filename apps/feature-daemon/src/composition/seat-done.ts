@@ -105,7 +105,7 @@ function doneRunsOf(parts: SeatDoneParts, seats: ServerSeats): DoneRuns {
 interface MessageGate {
   readonly inner: ServerMessaging;
   readonly done: DoneService;
-  readonly seats: Pick<ServerSeats, "liveRun" | "seatOf">;
+  readonly seats: Pick<ServerSeats, "liveRun" | "seatOf" | "nameOf">;
   readonly parts: Pick<SeatDoneParts, "deliveries" | "results">;
 }
 
@@ -130,29 +130,44 @@ function addressedOf(
 
 /**
  * The address under which the outbox already accepted this message's idempotency key, or undefined for a message it
- * has not seen. A key a message with a work id was accepted under answers that message across the seat's runs, under
- * the run it was pinned to, and the sender decides whether to send again.
+ * has not seen. Managed and explicitly pinned (`seat_N`) keys stay scoped to their episode. A name-addressed caller
+ * key spans the seat's runs whether or not the first message or the retry carried a work id, and is matched under
+ * every name the seat answers to (its launch key and its current renamed name), answering with the stored row's own
+ * recipient and episode so the outbox returns that receipt instead of queuing a duplicate.
  */
 function repeatOf(
   gate: MessageGate,
   seat: SeatName,
+  request: SendMessageRequest & WorkBoundSend,
   addressed: SendMessageRequest & WorkBoundSend,
 ): SendMessageRequest | undefined {
   const key = addressed.idempotencyKey;
   if (key === undefined) {
     return undefined;
   }
-  const keyed = gate.parts.results.messageOfKey({ recipient: seat, idempotencyKey: key });
-  if (keyed !== undefined) {
-    const first = gate.parts.deliveries.get(keyed);
-    if (first !== undefined) {
-      return { ...addressed, recipientEpisode: first.recipientEpisode };
+  if (request.isManaged === true || request.recipientEpisode !== undefined) {
+    if (gate.parts.deliveries.findByIdempotency(seat, key, addressed) === undefined) {
+      return undefined;
+    }
+    return addressed;
+  }
+  const names = namesOf(gate.seats, seat);
+  for (const name of names) {
+    const keyed = gate.parts.results.messageOfKey({ recipient: name, idempotencyKey: key });
+    if (keyed !== undefined) {
+      const first = gate.parts.deliveries.get(keyed);
+      if (first !== undefined) {
+        return { ...addressed, recipient: first.recipient, recipientEpisode: first.recipientEpisode };
+      }
     }
   }
-  if (gate.parts.deliveries.findByIdempotency(seat, key, addressed) === undefined) {
-    return undefined;
+  for (const name of names) {
+    const first = gate.parts.deliveries.findByIdempotency(name, key);
+    if (first !== undefined) {
+      return { ...addressed, recipient: first.recipient, recipientEpisode: undefined };
+    }
   }
-  return addressed;
+  return undefined;
 }
 
 /**
@@ -166,7 +181,7 @@ function gatedSend(
   request: SendMessageRequest & WorkBoundSend,
 ): Result<SendReceipt, SendFailure> {
   const addressed = addressedOf(gate, seat, request);
-  const repeat = repeatOf(gate, seat, addressed);
+  const repeat = repeatOf(gate, seat, request, addressed);
   if (repeat !== undefined) {
     return gate.inner.sendMessage(repeat);
   }
@@ -178,7 +193,11 @@ function gatedSend(
   const sent = gate.inner.sendMessage(addressed);
   if (sent.ok) {
     const { messageId } = sent.value;
-    const { recipientEpisode, idempotencyKey } = addressed;
+    const { recipientEpisode } = addressed;
+    let idempotencyKey: string | undefined;
+    if (request.recipientEpisode === undefined && request.isManaged !== true) {
+      ({ idempotencyKey } = addressed);
+    }
     gate.done.noteMessage({ seat, workId, recipientEpisode, messageId, idempotencyKey });
   }
   return sent;

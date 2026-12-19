@@ -476,9 +476,9 @@ message with a `workId` is pinned to that run, as a `seat_N` address is: if the 
 `workId` for several messages means the same work, so `done` naming it is accepted while a later message under it is
 typed but unconfirmed. A retry of an accepted message by its idempotency key answers the first receipt and moves no
 work, also while the seat is closing, and a key a `workId` message was accepted under answers that message across the
-seat's runs: the sender decides whether to send the work again. A `sendMessage` to a run that has recorded its Done is refused
-`BACKEND_DENIED` `seat-closing`, and a new turn-inbox message to it is refused with `reason` `seat-closing`. Raw
-`write` and attach input are terminal writes and are not refused merely because the seat recorded Done.
+seat's runs: the sender decides whether to send the work again. A `sendMessage`, a new turn-inbox message, `submit`, or `submitDraft` with a draft to a run that has recorded its Done
+is refused `BACKEND_DENIED` `seat-closing` (and inbox replies with `reason` `seat-closing`). A `submitDraft` look, raw
+`write` and attach input are not refused merely because the seat recorded Done.
 
 `spawn`, `respawn`, `spawnIsolated`, `start`, `resume` and `restart` replies carry `episode`, the run the launch
 began as `seat_<episode>`, when the daemon advertises `seat-done`; the TypeScript client reads it as

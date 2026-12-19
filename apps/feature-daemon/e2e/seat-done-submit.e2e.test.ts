@@ -1,7 +1,7 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import type { ClaudeBox } from "../src/composition/server-world/_claude-box-program.ts";
-import { awaitDelivery } from "./_awaits.ts";
+import { awaitDelivery, awaitValue } from "./_awaits.ts";
 import { claudeSeatLauncher } from "./_claude-seat.ts";
 import { createCleanups } from "./_cleanups.ts";
 import { ACTUATED_OR_TERMINAL } from "./_fleet.ts";
@@ -99,4 +99,84 @@ test("a look at a draft leaves the run's work; Enter pressed on the draft clears
   expect(
     refusalOf(await asSeat.done({ result: "the parser is built", workId: "task-1" })).reason,
   ).toStartWith("work-superseded:");
+});
+
+test("a submit or draft press that sends no key restores the run's work when nothing else changed it", async () => {
+  const { daemon, program, asSeat } = await startWorking();
+  expect(await currentWorkOf(daemon)).toBe("task-1");
+
+  const marker = "\u001b[201~";
+  expect(
+    refusalOf(await drive(daemon.root, daemon.host.submit({ seat: SEAT, text: `a${marker}b` }))).error,
+  ).toBe("SPAWN_FAILED");
+  expect(await currentWorkOf(daemon)).toBe("task-1");
+
+  program.setBox(TYPED);
+  const notEmpty = unwrap(await drive(daemon.root, daemon.host.submit({ seat: SEAT, text: "other" })));
+  expect(notEmpty).toMatchObject({ isSubmitted: false, attempts: 0 });
+  expect(await currentWorkOf(daemon)).toBe("task-1");
+
+  const changed = unwrap(
+    await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT, draft: "0000000000000000" })),
+  );
+  expect(changed).toMatchObject({ outcome: "draftChanged", enterPresses: 0 });
+  expect(await currentWorkOf(daemon)).toBe("task-1");
+  expect(program.turns()).toHaveLength(1);
+  expect(unwrap(await asSeat.done({ result: "the parser is built", workId: "task-1" }))).toMatchObject({
+    workId: "task-1",
+    isRepeated: false,
+  });
+});
+
+test("a submit that sends no key does not restore work if another input arrived while it ran", async () => {
+  const { daemon, program, asSeat } = await startWorking();
+  program.setBox(TYPED);
+  const secondHost = await daemon.connect(daemon.hostToken);
+  cleanups.add(() => {
+    secondHost.close();
+  });
+
+  const pending = daemon.host.submit({ seat: SEAT, text: "other" });
+  await awaitValue(
+    daemon,
+    async () => {
+      const now = unwrap(await secondHost.result({ seat: SEAT }));
+      if (now.state === "running" && now.workId === undefined) {
+        return true;
+      }
+    },
+    { what: "submit cleared current work" },
+  );
+  unwrap(await secondHost.sendMessage({ seat: SEAT, text: "an intervening follow-up" }));
+  const notEmpty = unwrap(await drive(daemon.root, pending));
+
+  expect(notEmpty).toMatchObject({ isSubmitted: false, attempts: 0 });
+  expect(await currentWorkOf(daemon)).toBeUndefined();
+  expect(
+    refusalOf(await asSeat.done({ result: "the parser is built", workId: "task-1" })).reason,
+  ).toStartWith("work-superseded:");
+});
+
+test("while a run is closing after Done, submit and submitDraft with a draft are refused seat-closing and a look still works", async () => {
+  const { daemon, program, asSeat } = await startWorking();
+  program.setBox(TYPED);
+  const seen = unwrap(await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT })));
+  if (seen.draft === undefined) {
+    throw new Error("the look reported no draft");
+  }
+  unwrap(await asSeat.done({ result: "the parser is built", workId: "task-1" }));
+
+  const refusedSubmit = refusalOf(await drive(daemon.root, daemon.host.submit({ seat: SEAT, text: TYPED })));
+  expect(refusedSubmit.error).toBe("BACKEND_DENIED");
+  expect(refusedSubmit.reason).toStartWith("seat-closing:");
+
+  const refusedPress = refusalOf(
+    await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT, draft: seen.draft.id })),
+  );
+  expect(refusedPress.error).toBe("BACKEND_DENIED");
+  expect(refusedPress.reason).toStartWith("seat-closing:");
+
+  const stillLook = unwrap(await drive(daemon.root, daemon.host.submitDraft({ seat: SEAT })));
+  expect(stillLook).toMatchObject({ outcome: "draft", enterPresses: 0, draft: { id: seen.draft.id } });
+  expect(program.turns()).toHaveLength(1);
 });

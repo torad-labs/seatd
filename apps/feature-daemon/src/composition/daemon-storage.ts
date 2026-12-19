@@ -83,6 +83,7 @@ function memoryStorage(now: () => number): Storage {
   const declarations = createDeclarationRepositoryMemory();
   const seatNames = createSeatNameRepositoryMemory();
   const resources = memoryResources();
+  const results = createDoneRepositoryMemory();
   return {
     sessionBindings: createSessionBindingRepositoryMemory(),
     journal,
@@ -95,11 +96,13 @@ function memoryStorage(now: () => number): Storage {
     turnInbox: createTurnInboxRepositoryMemory(),
     workspaces: createWorkspaceRepositoryMemory(),
     seatNames,
-    results: createDoneRepositoryMemory(),
-    // Covers the episodes, the journal, the stored renames, the isolation records and the declarations, so a failed run
-    // undoes their writes together, as the SQLite transaction over their one connection does: a rename or its fold
-    // lands whole or not at all.
-    seatStorage: createSeatStorageMemory({ covers: [episodes, journal, seatNames, resources, declarations] }),
+    results,
+    // Covers the episodes, the journal, the stored renames, the isolation records, the declarations and the Done
+    // store's keyed recipients, so a failed run undoes their writes together, as the SQLite transaction over their
+    // one connection does: a rename or its fold lands whole or not at all.
+    seatStorage: createSeatStorageMemory({
+      covers: [episodes, journal, seatNames, resources, declarations, results],
+    }),
   };
 }
 

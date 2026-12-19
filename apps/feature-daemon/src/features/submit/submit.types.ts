@@ -1,3 +1,4 @@
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
 /**
@@ -24,6 +25,24 @@ export type InputCells = readonly (readonly InputCell[])[];
 export interface SeatGone {
   readonly kind: "seatGone";
   readonly seat: SeatName;
+}
+
+/** The seat's live run recorded its Done and is ending: no new turn is entered into it. */
+export interface SeatClosing {
+  readonly kind: "seatClosing";
+  readonly seat: SeatName;
+  readonly episode: EpisodeId;
+}
+
+/** The outcomes the verb answers with `ok: true` and its `submitted` flag (`server/Dispatch.kt:990-996`). */
+export interface SubmitReceiptOutcome extends SubmitOutcome {
+  readonly kind: Exclude<SubmitOutcome["kind"], "seatGone" | "pasteMarkerInText">;
+}
+
+export interface SubmitReceipt {
+  readonly outcome: SubmitReceiptOutcome;
+  /** The frame's hash once the loop ended, as the legacy reads it last (`submit/ClosedLoop.kt:166-171`). */
+  readonly screenHash: ScreenHash;
 }
 
 /** A frame's hash, a u32 inside the daemon; the protocol codec renders it as hex (05-ports.md, Screen). */
