@@ -11,9 +11,10 @@ import {
 } from "./pipe-control-local.service.ts";
 import type { DesktopRecord, DesktopStartSession } from "./pipe-desktop.port.ts";
 import type { QuestionTracker } from "./pipe-questions.service.ts";
+import type { Relay } from "./pipe-relay.types.ts";
 import { answerOfReply } from "./pipe-start-call.policy.ts";
 import { type JsonObject, pickerFormOf } from "./pipe-start-model.policy.ts";
-import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
+import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
 
 /*
  * Executes daemon-delivered `pipeInput` control commands in `seatd-pipe`:
@@ -41,6 +42,7 @@ interface DesktopMcpChannel {
 }
 
 interface PipeControlOptions extends LocalSwitchPorts {
+  readonly relay?: Pick<Relay, "insertControl" | "isOpen" | "hasFirstLine" | "waitForFirstLine"> | undefined;
   readonly desktopMcp?: DesktopMcpChannel | undefined;
   readonly questions?: Pick<QuestionTracker, "answer"> | undefined;
   readonly desktopTimeoutMs?: number | undefined;
@@ -58,6 +60,66 @@ interface RunnerState {
   readonly activeTimers: Set<() => void>;
   readonly stopWaiters: Set<() => void>;
   isStopped: boolean;
+}
+
+type FirstLineWait =
+  | { readonly ready: true }
+  | { readonly ready: false; readonly outcome: PipeControlOutcome };
+
+async function waitForFirstLine(
+  state: RunnerState,
+  relay: Pick<Relay, "hasFirstLine" | "waitForFirstLine">,
+  command: PipeDesktopSetModelCommand,
+): Promise<FirstLineWait> {
+  if (relay.hasFirstLine()) {
+    return { ready: true };
+  }
+  const stopped = Promise.withResolvers<"stopped">();
+  const wake = (): void => stopped.resolve("stopped");
+  state.stopWaiters.add(wake);
+  let bounded: Awaited<ReturnType<typeof within<boolean | "stopped">>>;
+  try {
+    bounded = await within(state.timer, Promise.race([relay.waitForFirstLine(), stopped.promise]), {
+      milliseconds: state.desktopTimeoutMs,
+      cancels: state.activeTimers,
+    });
+  } finally {
+    state.stopWaiters.delete(wake);
+  }
+  if (state.isStopped || (bounded.kind === "value" && bounded.value === "stopped")) {
+    return {
+      ready: false,
+      outcome: {
+        id: command.id,
+        ok: false,
+        reason: "Desktop MCP channel is unavailable",
+        errorKind: "transport",
+      },
+    };
+  }
+  if (bounded.kind === "timeout") {
+    return {
+      ready: false,
+      outcome: {
+        id: command.id,
+        ok: false,
+        reason: `Desktop did not send its first line within ${state.desktopTimeoutMs} ms; the model was not switched`,
+        errorKind: "refused",
+      },
+    };
+  }
+  if (bounded.value === false) {
+    return {
+      ready: false,
+      outcome: {
+        id: command.id,
+        ok: false,
+        reason: "Desktop closed input before sending its first line; the model was not switched",
+        errorKind: "refused",
+      },
+    };
+  }
+  return { ready: true };
 }
 
 async function runDesktopSetModel(
@@ -83,6 +145,15 @@ async function runDesktopSetModel(
       errorKind: "refused",
     };
   }
+  const startedAt = state.timer.now();
+  const { relay } = state.options;
+  if (relay !== undefined && !relay.hasFirstLine()) {
+    const first = await waitForFirstLine(state, relay, command);
+    if (!first.ready) {
+      return first.outcome;
+    }
+  }
+  const remainingMs = Math.max(1, state.desktopTimeoutMs - Math.max(0, state.timer.now() - startedAt));
   const rpcId = `seatd-set-model-${state.uuid()}`;
   const reply = await channel.forwardMcp(
     "ccd_session_mgmt",
@@ -98,7 +169,7 @@ async function runDesktopSetModel(
         },
       },
     },
-    { timeoutMs: state.desktopTimeoutMs },
+    { timeoutMs: remainingMs },
   );
   if (reply === undefined) {
     // The call went to Desktop; only its answer is missing, so Desktop may still make the switch.
@@ -157,9 +228,10 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
   return {
     capabilities: (): readonly PipeControlCapability[] => {
       const caps: PipeControlCapability[] = [];
-      // Desktop's answers to this seat's calls come back on its input, which reaches the launcher's interceptors
-      // only through the relay and only once Desktop's first line has gone to the program untouched.
-      if (options.desktopMcp !== undefined && options.relay?.hasFirstLine() === true) {
+      // Desktop's answers arrive on stdin once Desktop's first line reaches the program untouched; advertise
+      // upfront when a relay exists so callers right after takeover do not hit `unsupported`, and wait for that
+      // first line inside `runDesktopSetModel` before forwarding.
+      if (options.desktopMcp !== undefined && options.relay !== undefined) {
         caps.push("desktop-set-model");
       }
       if (options.desktopMcp === undefined && options.relay !== undefined && options.stdout !== undefined) {

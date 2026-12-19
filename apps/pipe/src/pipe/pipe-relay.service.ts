@@ -25,10 +25,12 @@ import {
   toldUserPrefixes,
 } from "./pipe-relay-framing.policy.ts";
 import {
+  awaitFirstLine,
   close,
   deferUntil,
   enqueue,
   inTurn,
+  noteFirstLine,
   send,
   type Waiting,
   type WaitingQueue,
@@ -123,6 +125,7 @@ async function sendCaller(state: RelayState, bytes: Uint8Array, marker?: Uint8Ar
   if (bytes.at(-1) === NEWLINE) {
     state.isAtBoundary = true;
     state.hasFirstLine = true;
+    noteFirstLine(state);
     await putWaiting(state);
   }
 }
@@ -142,6 +145,7 @@ function controlHostOf(state: RelayState): RelayControlHost {
     holdUntil: (line: Uint8Array, wait: Promise<unknown>): void =>
       deferUntil(state, line, wait, () => putWaiting(state)),
     withdrawHeld: (answers: (line: string) => boolean): void => withdrawHeld(state, answers),
+    noteFirstLine: (): void => noteFirstLine(state),
   });
 }
 
@@ -245,6 +249,7 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
     sink,
     waiting: [],
     deferred: new Set(),
+    firstLineWaiters: new Set(),
     isAtBoundary: true,
     hasFirstLine: false,
     isClosed: false,
@@ -275,6 +280,7 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
     },
     isOpen: (): boolean => !state.isClosed,
     hasFirstLine: (): boolean => state.hasFirstLine,
+    waitForFirstLine: (): Promise<boolean> => awaitFirstLine(state),
   };
 }
 

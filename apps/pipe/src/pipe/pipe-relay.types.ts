@@ -115,6 +115,8 @@ interface Relay {
   isOpen(): boolean;
   /** Whether the caller's first whole line has gone to the program; until then every caller line passes untouched. */
   hasFirstLine(): boolean;
+  /** Resolves true once the caller's first whole line has gone to the program, or false if the relay closed first. */
+  waitForFirstLine(): Promise<boolean>;
 }
 
 export type {

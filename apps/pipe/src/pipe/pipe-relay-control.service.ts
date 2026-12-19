@@ -220,6 +220,8 @@ interface RelayControlActions {
   holdUntil(line: Uint8Array, wait: Promise<unknown>): void;
   /** Takes out of the hold each held line `answers` says it answered, in the order they came. */
   withdrawHeld(answers: (line: string) => boolean): void;
+  /** Wakes waiters once the caller's first whole line has reached the program. */
+  noteFirstLine(): void;
 }
 
 function controlHostOf(state: RelayControlState, actions: RelayControlActions): RelayControlHost {
@@ -256,6 +258,9 @@ function controlHostOf(state: RelayControlState, actions: RelayControlActions): 
     },
     set hasFirstLine(hasFirstLine: boolean) {
       state.hasFirstLine = hasFirstLine;
+      if (hasFirstLine) {
+        actions.noteFirstLine();
+      }
     },
     options: state.options,
     onError: state.onError,

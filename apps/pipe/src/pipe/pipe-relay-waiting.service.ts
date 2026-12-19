@@ -28,6 +28,7 @@ interface WaitingQueue {
   readonly waiting: Waiting[];
   /** Lines held until something they wait for is over, then put back in line. */
   readonly deferred: Set<Waiting>;
+  readonly firstLineWaiters: Set<(hasFirstLine: boolean) => void>;
   turn: Promise<void>;
   readonly onError: ((line: string) => void) | undefined;
 }
@@ -122,6 +123,30 @@ function withdrawHeld(queue: WaitingQueue, answers: (line: string) => boolean): 
   }
 }
 
+/** Resolves true once the caller's first whole line reaches the program, or false if the relay closes first. */
+function awaitFirstLine(queue: WaitingQueue & { readonly hasFirstLine: boolean }): Promise<boolean> {
+  if (queue.hasFirstLine) {
+    return Promise.resolve(true);
+  }
+  if (queue.isClosed) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    queue.firstLineWaiters.add(resolve);
+  });
+}
+
+/** Wakes waiters once the caller's first whole line has reached the program. */
+function noteFirstLine(queue: WaitingQueue): void {
+  if (queue.firstLineWaiters.size === 0) {
+    return;
+  }
+  for (const resolve of [...queue.firstLineWaiters]) {
+    resolve(true);
+  }
+  queue.firstLineWaiters.clear();
+}
+
 /** Says every line still held unwritten, as when the program's input closed first. */
 function close(queue: WaitingQueue): void {
   if (queue.isClosed) {
@@ -129,6 +154,10 @@ function close(queue: WaitingQueue): void {
   }
   queue.isClosed = true;
   queue.isAtBoundary = false;
+  for (const resolve of [...queue.firstLineWaiters]) {
+    resolve(false);
+  }
+  queue.firstLineWaiters.clear();
   if (queue.preparing !== undefined) {
     queue.options?.onHeldUnwritten?.(lineTextOf(queue.preparing), queue.isTerminal);
     queue.preparing = undefined;
@@ -140,4 +169,4 @@ function close(queue: WaitingQueue): void {
 }
 
 export type { SendOutcome, Waiting, WaitingQueue };
-export { close, deferUntil, enqueue, inTurn, send, withdrawHeld };
+export { awaitFirstLine, close, deferUntil, enqueue, inTurn, noteFirstLine, send, withdrawHeld };
