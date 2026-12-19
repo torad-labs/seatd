@@ -182,7 +182,12 @@ async function ensureLiveSession(
   } finally {
     state.liveOpening = undefined;
     if (state.live === undefined) {
-      resetAcpMcp(state);
+      try {
+        resetAcpMcp(state);
+      } catch (error: unknown) {
+        // A cleanup that throws must not replace an in-flight adoption error.
+        state.deps.log(`seatd-pipe: reset MCP after a failed open failed: ${describeError(error)}`);
+      }
     }
   }
 }

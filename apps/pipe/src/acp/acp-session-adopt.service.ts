@@ -2,6 +2,7 @@ import type { JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { showCarriedRows } from "./acp-carried-launches.service.ts";
 import { unusableReasonOf } from "./acp-control.policy.ts";
 import { sessionBriefTextOf } from "./acp-delivery.service.ts";
+import { describeError } from "./acp-error.policy.ts";
 import { sessionCardServerNamesOf } from "./acp-mcp.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import { refreshMcpOnResume } from "./acp-mcp-resume.service.ts";
@@ -131,6 +132,22 @@ function rollbackFailedAdoption(
   state.effortRefusal = undefined;
 }
 
+/** Adopts the open: advances the delivery cursor only once adoption succeeded, so a failed adoption retries with the full delta. */
+async function commitSessionMapEntry(
+  state: AcpSessionState,
+  live: LiveSession,
+  entry: OpenedAcpResult["sessionMapEntry"],
+): Promise<void> {
+  if (state.live !== live || state.isClosed || entry === undefined) {
+    return;
+  }
+  try {
+    await state.deps.sessionMap?.write(live.sessionId, entry);
+  } catch (error: unknown) {
+    state.deps.log(`seatd-pipe: could not advance the session map: ${describeError(error)}`);
+  }
+}
+
 /** Adopts an opened `agy` into session state, rolling it back cleanly if any adoption step throws. */
 async function adoptOrRollback(
   state: AcpSessionState,
@@ -146,6 +163,7 @@ async function adoptOrRollback(
       handleIncomingAcp(state, wakeup, { connection: options.opened.live.connection, message });
     }
     await adoptOpenedSession(state, wakeup, { live: options.opened.live, ...options.snapshot });
+    await commitSessionMapEntry(state, options.opened.live, options.opened.sessionMapEntry);
   } catch (error: unknown) {
     rollbackFailedAdoption(state, options.opened, options.snapshot);
     throw error;

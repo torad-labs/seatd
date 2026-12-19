@@ -119,6 +119,8 @@ function runDetachStep(log: (line: string) => void, label: string, step: () => v
 function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionState["live"]>): void {
   const { log } = state.deps;
   runDetachStep(log, "drop cards", (): void => dropCards(state));
+  // Wakeup detach first: `closeSelfTurn` needs `state.live` set to emit the final result, idle and cursor.
+  runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());
   state.live = undefined;
   state.steer.heldPrompt = undefined;
   state.steer.cancellingPrompt = undefined;
@@ -127,7 +129,6 @@ function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionS
   state.rosterSettled.resolve();
   state.rosterSettled = Promise.withResolvers<void>();
   runDetachStep(log, "reset MCP", (): void => resetAcpMcp(state));
-  runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());
   runDetachStep(log, "drawer close", (): void => live.drawer.close());
   runDetachStep(log, "flush transcript", (): void => {
     const flushed = live.drawer.flushTranscript().catch((error: unknown): void => {

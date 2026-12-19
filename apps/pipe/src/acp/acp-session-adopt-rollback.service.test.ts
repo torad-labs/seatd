@@ -16,10 +16,12 @@ import { runAcpSession } from "./acp-session.service.ts";
 
 /*
  * Regression tests for rollback when post-open adoption throws (`acp-session-adopt.service.ts`):
- * - an undelivered resume handoff is preserved across retry even though `sessionMap` advanced `lastSyncedUuid`;
+ * - an undelivered resume handoff is preserved across retry, and turns that arrive while adoption fails ride the
+ *   retry too, because the delivery cursor (`sessionMap.lastSyncedUuid`) advances only once adoption succeeds;
  * - an MCP registration write error during post-open resync does not poison `mcpRefreshChain` for later opens;
  * - a cleanup error (such as `connection.close()` throwing) does not abort state rollback or hide the original error;
- * - a configuration change arriving while adoption is still pending waits for adoption to settle.
+ * - a configuration change arriving while adoption is still pending waits for adoption to settle;
+ * - a cleanup in `finally` that throws persistently does not replace the original adoption error.
  */
 
 const NEON = "claude-antigravity--gem-4-neon";
@@ -74,6 +76,58 @@ async function loseAgy(
     "the session telling Desktop it lost agy",
   );
 }
+
+test("a turn that arrives while adoption fails rides the retried open: both the retained and the new delta reach agy", async () => {
+  const opened = Promise.withResolvers<void>();
+  const first = throwingOnPlanAgy(opened.promise);
+  const second = scriptedAgy();
+  // The transcript already holds delta A (unsent); turn B is appended after adoption fails, before the retry.
+  const existingTranscript = [
+    JSON.stringify({ type: "user", uuid: "u-old", message: { role: "user", content: "Old turn" } }),
+    JSON.stringify({
+      type: "user",
+      uuid: "u-missed",
+      message: { role: "user", content: "UNSENT_TURN_CONTEXT" },
+    }),
+    JSON.stringify({
+      type: "assistant",
+      uuid: "u-behind",
+      message: { role: "assistant", content: "A newer turn B" },
+    }),
+  ].join("\n");
+  const initialMappings = new Map([["desk-1", { agySessionId: ROSTER_SESSION_ID, lastSyncedUuid: "u-old" }]]);
+  const harness = createSessionHarness({
+    argv: [`--model=${NEON}`, "--resume=desk-1"],
+    agy: first,
+    existingTranscript,
+    initialMappings,
+  });
+  const stdin = createLineStream();
+  const running = runAcpSession(startingInTurn(harness, [first, second]), stdin.iterable);
+
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => first.calls.some((call) => call.method === "session/resume"), "first resume");
+  stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode: "plan" }));
+  await waitUntil(() => findControlReply(harness.emitted, "mode-1") !== undefined);
+  opened.resolve();
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  // The cursor did not advance: the failed adoption left the map where it was.
+  expect(harness.sessionMappings.get("desk-1")?.lastSyncedUuid).toBe("u-old");
+  // B arrives while no agent is adopted: it is kept and starts the retry.
+  stdin.push(userLine("u-next"));
+  await waitUntil(() => turnResults(harness.emitted).length === 1);
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "init-1")).toMatchObject(refusedWith(RESYNC_BOOM));
+  // After the successful retry, the map holds the cursor at the end of the transcript (turn B included), proving
+  // adoption advanced it once instead of pre-writing it before adoption.
+  expect(harness.sessionMappings.get("desk-1")?.lastSyncedUuid).not.toBe("u-old");
+  const promptCall = second.calls.find((call) => call.method === "session/prompt");
+  const promptText = JSON.stringify(arrayField(promptCall?.params, "prompt"));
+  expect(promptText).toContain("UNSENT_TURN_CONTEXT");
+  expect(promptText).toContain("A newer turn B");
+});
 
 test("an undelivered resume handoff survives a failed adoption and reaches the retried agy", async () => {
   const opened = Promise.withResolvers<void>();
