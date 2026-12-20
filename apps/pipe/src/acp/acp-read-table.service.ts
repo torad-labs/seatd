@@ -62,6 +62,26 @@ function noteOwnPrompt(
   steer.ownBodies = [...steer.ownBodies, own].slice(-MAX_OWN_BODIES);
 }
 
+function isCompetingLostStep(
+  steer: TurnSteerState,
+  read: { readonly body: string | undefined; readonly cut: string | undefined },
+  isPlanMode: boolean,
+): boolean {
+  return steer.lostCopies.some((copy) => {
+    const copyPlan = isPlanMode || copy.isPlanMode === true;
+    if (read.body !== undefined) {
+      if (!matchesReadBody(copy.body, read.body, copyPlan)) {
+        return false;
+      }
+      return !(copy.body === read.body && steer.ownBodies.some((own) => own.body === read.body));
+    }
+    if (read.cut === undefined || !matchesCutBody(copy.body, read.cut, copyPlan)) {
+      return false;
+    }
+    return !steer.ownBodies.some((own) => own.body === copy.body);
+  });
+}
+
 /** Whether a transcript step is a read, whole or cut short, of a prompt given to this `agy` (`noteOwnPrompt`). */
 function isOwnReadStep(
   steer: TurnSteerState,
@@ -70,11 +90,7 @@ function isOwnReadStep(
 ): boolean {
   const body = bodyOfRead(step);
   const cut = cutBodyOfRead(step);
-  const isCompetingLost =
-    body !== undefined &&
-    !steer.ownBodies.some((own) => own.body === body) &&
-    steer.lostCopies.some((copy) => matchesReadBody(copy.body, body, isPlanMode || copy.isPlanMode === true));
-  if (isCompetingLost) {
+  if (isCompetingLostStep(steer, { body, cut }, isPlanMode)) {
     return false;
   }
   return steer.ownBodies.some((own) => {

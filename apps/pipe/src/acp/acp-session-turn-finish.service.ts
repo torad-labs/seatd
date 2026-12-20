@@ -1,16 +1,20 @@
 import type { AcpAnswer } from "./acp.types.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
-import { errorResultFrame } from "./acp-frames.policy.ts";
 import { observeStop } from "./acp-hook-tools.service.ts";
-import { persistInboxDrop, recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
+import { recordInboxOutcome } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { settlePeerHandoff } from "./acp-peer-marks.service.ts";
 import { isJoinedPromptAwaitingRead } from "./acp-prompt-reads.policy.ts";
 import { answerOfRefusedOpener } from "./acp-refused-opener.service.ts";
 import { keepFirstTurnBaseline } from "./acp-session-context.service.ts";
 import { advanceSessionCursor } from "./acp-session-cursor.service.ts";
-import { detachDeadAcpSession, dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
+import {
+  detachDeadAcpSession,
+  dropCards,
+  dropPendingPermissions,
+  flushPendingDeadAcpSession,
+} from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { endPromptTurn } from "./acp-session-turn-result.service.ts";
 import { turnAnswer } from "./acp-turn-end.service.ts";
@@ -75,6 +79,7 @@ async function finishPromptTurn(
       hasWrittenIdle = true;
       state.isFinalizingTurn = false;
       state.wakeup?.onUserTurnEnded({ isAnswered });
+      flushPendingDeadAcpSession(state);
     }
     await live.drawer.flushTranscript();
     await advanceSessionCursor(state, live);
@@ -84,6 +89,7 @@ async function finishPromptTurn(
   } finally {
     state.isTurnRunning = false;
     state.isFinalizingTurn = false;
+    flushPendingDeadAcpSession(state);
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!(hasWrittenIdle || state.isClosed)) {
@@ -105,33 +111,6 @@ function restorePromptContext(state: AcpSessionState, saved: SavedPromptContext)
   state.pendingHandoff ??= saved.handoff;
   state.pendingSkillsRefresh ??= saved.skillsRefresh;
   state.hookState.pendingContext ??= saved.hookPendingContext;
-}
-
-async function reportUnavailableTurn(
-  state: AcpSessionState,
-  entry: QueuedUserAction,
-  options: { readonly pending: InboxPrompt | undefined },
-): Promise<void> {
-  const { pending } = options;
-  const sessionId = state.resumeSessionId ?? state.earlySessionId;
-  if (pending !== undefined) {
-    state.steer.inboxPrompts.delete(entry.uuid);
-    await persistInboxDrop(state, { live: undefined, uuid: entry.uuid, reason: "inbox_rejected" });
-  }
-  if (entry.peerDelivery !== undefined) {
-    entry.peerDelivery.drop(state.unusableReason ?? "agy is unavailable");
-    return;
-  }
-  if (!state.isClosed) {
-    state.deps.writeLine(
-      errorResultFrame(
-        // The session the seat last ran, once one opened; until then the one it was started as.
-        { sessionId, uuid: () => state.deps.uuid() },
-        state.unusableReason ?? "agy is unavailable",
-        entry.uuid,
-      ),
-    );
-  }
 }
 
 /**
@@ -286,13 +265,15 @@ function canReviveEndedPrompt(
   },
 ): boolean {
   const { entry, pending, joined } = options;
+  const isJoinedUnread =
+    joined.length === 0 ||
+    (state.steer.isAgyWatched && isJoinedPromptAwaitingRead(state.steer.reads, entry.uuid, joined));
   return (
     answer.kind === "ended" &&
     pending === undefined &&
     entry.peerDelivery === undefined &&
     state.steer.activePrompt?.previous === undefined &&
-    (joined.length === 0 ||
-      (state.steer.isAgyWatched && isJoinedPromptAwaitingRead(state.steer.reads, entry.uuid, joined))) &&
+    isJoinedUnread &&
     !(state.hasTurnDrawnOutput || state.isClosed || isPromptStopped(state, entry.uuid))
   );
 }
@@ -303,7 +284,6 @@ export {
   cleanupAbortedTurn,
   finishPromptTurn,
   forwardInboxSettlement,
-  reportUnavailableTurn,
   reviveAndResendPrompt,
   savedPromptContextOf,
   stoppedAnswerOf,

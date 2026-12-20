@@ -25,7 +25,7 @@ import {
 import { observeInputRead } from "./acp-turn-steer.service.ts";
 import { isChatQuestionStep } from "./acp-wakeup.policy.ts";
 import {
-  drainPostTurnUpdates,
+  drainPostTurnEvents,
   drawUnsolicitedLine,
   releaseOwedReply,
 } from "./acp-wakeup-acp-lines.service.ts";
@@ -178,7 +178,7 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
     return;
   }
   if (isFinalizingTurn) {
-    state.pendingPostTurnUpdates.push(update);
+    state.pendingPostTurnEvents.push({ kind: "update", update });
     return;
   }
   drawUnsolicitedLine(state, update);
@@ -190,7 +190,7 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
  */
 function stopSelfTurn(state: WakeupState): void {
   clearReplySettleTimer(state);
-  state.pendingPostTurnUpdates.length = 0;
+  state.pendingPostTurnEvents.length = 0;
   if (
     state.selfTurnSource === "acp" &&
     state.session.steer.cancellingPrompt !== undefined &&
@@ -207,7 +207,7 @@ function stopSelfTurn(state: WakeupState): void {
  */
 function endSelfTurnForUser(state: WakeupState): void {
   clearReplySettleTimer(state);
-  state.pendingPostTurnUpdates.length = 0;
+  state.pendingPostTurnEvents.length = 0;
   releaseOwedReply(state);
   state.isMessageWaiting = false;
   state.userTurnText = "";
@@ -224,6 +224,10 @@ function endSelfTurnForUser(state: WakeupState): void {
  * or calls, which no quiet ends once a step of the transcript was read.
  */
 function endHeldPromptWork(state: WakeupState): void {
+  if (state.session.isFinalizingTurn) {
+    state.pendingPostTurnEvents.push({ kind: "held_answered" });
+    return;
+  }
   discardLateReply(state);
   if (state.selfTurnSource === "acp") {
     closeSelfTurn(state, "end_turn");
@@ -279,7 +283,7 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     beforeUserTurn: (): void => endSelfTurnForUser(state),
     onUserTurnEnded: (options?: { readonly isAnswered?: boolean }): void => {
       tellUnreadOnce(state);
-      drainPostTurnUpdates(state, options?.isAnswered !== false);
+      drainPostTurnEvents(state, options?.isAnswered !== false);
     },
     isSelfTurnActive: (): boolean => state.selfTurnSource !== "none",
     onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state),

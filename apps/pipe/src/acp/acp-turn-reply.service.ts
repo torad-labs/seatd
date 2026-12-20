@@ -12,7 +12,7 @@ import {
   isReplyReadyToEnd,
   isReplyTheTurnsEnd,
 } from "./acp-turn-end.service.ts";
-import { lateReplyOf, replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
+import { replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
 import { steerAtStepEnd } from "./acp-turn-steer.service.ts";
 import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 import { oweReplyTail } from "./acp-wakeup-copies.service.ts";
@@ -66,7 +66,7 @@ function flushPendingReply(state: WakeupState): void {
   }
   state.isPendingReplyUnflushed = false;
   live.drawer.flushOpenMessage("pause_turn");
-  persistFlushedTurn(state, live);
+  writeSessionCursor(state.session, live);
 }
 
 /** Cancels a pending reply when the turn continues, committing any unclosed reply message with `pause_turn`. */
@@ -172,13 +172,16 @@ function handlePendingTextChunk(state: WakeupState, text: string): void {
   if (content === undefined) {
     return;
   }
-  const tail = replyTailOf(state.pendingReplyDrawn, content);
-  const isTail = tail.length > 0 && lateReplyOf(tail, text, state.pendingReplyDrawn.length > 0).isLate;
-  if (isTail) {
-    state.pendingReplyDrawn += text;
-    return;
+  const isFullyDrawn =
+    content.trimStart().length > 0 && state.pendingReplyDrawn.trimStart() === content.trimStart();
+  if (state.isPendingReplyUnflushed && isFullyDrawn) {
+    flushPendingReply(state);
+    state.hasUserTurnTextOutput = false;
   }
-  flushPendingReply(state);
+  state.pendingReplyDrawn += text;
+  if (!isFullyDrawn) {
+    state.isPendingReplyUnflushed = true;
+  }
 }
 
 /** Tracks user-turn ACP updates for reply-tail alignment, and puts off a pending reply's end by the settle wait. */
@@ -205,6 +208,30 @@ function onUserTurnAcpUpdate(state: WakeupState, update: JsonRecord): void {
     state.turnStepText = "";
     state.hasUserTurnTextOutput = false;
   }
+}
+
+function holdPendingReply(
+  state: WakeupState,
+  live: LiveSession,
+  reply: { readonly content: string; readonly drawn: string; readonly hasTextOutput: boolean },
+): void {
+  state.pendingReplyContent = reply.content;
+  state.pendingReplyDrawn = reply.drawn;
+  if (isReplyDueNow(state)) {
+    settlePendingReply(state);
+    return;
+  }
+  if (isReplyReadyToEnd(state.session)) {
+    // Keep the open message unclosed during the settle wait so a quiet end closes once with `end_turn` in `finishTurn`.
+    state.isPendingReplyUnflushed = reply.hasTextOutput;
+  } else {
+    // Mid-turn reply that cannot end the turn yet: flush and persist immediately with nonterminal `pause_turn`.
+    live.drawer.flushOpenMessage("pause_turn");
+    if (reply.hasTextOutput) {
+      writeSessionCursor(state.session, live);
+    }
+  }
+  scheduleReplySettle(state, live);
 }
 
 /** A planner step of the running user turn: with no tool calls, the reply is flushed and may end the turn. */
@@ -241,27 +268,15 @@ function flushUserTurnPlannerStep(
   // The turn's text is this reply's until ACP says more, which then begins the text no step records yet.
   state.turnStepText = step.content;
   steerAtStepEnd(state.session);
-  const drawnSoFar = continuedTurnText(state);
+  const drawn = continuedTurnText(state);
+  const hasTextOutput = state.hasUserTurnTextOutput;
+  state.hasUserTurnTextOutput = false;
   if (isReplyTheTurnsEnd(state.session)) {
-    drawReplyTail(state, live, step.content, drawnSoFar);
+    drawReplyTail(state, live, step.content, drawn);
     endTurnAtReply(state.session);
     return;
   }
-  state.pendingReplyContent = step.content;
-  state.pendingReplyDrawn = drawnSoFar;
-  if (isReplyDueNow(state)) {
-    settlePendingReply(state);
-    return;
-  }
-  if (isReplyReadyToEnd(state.session)) {
-    // Keep the open message unclosed during the settle wait so a quiet end closes once with `end_turn` in `finishTurn`.
-    state.isPendingReplyUnflushed = true;
-  } else {
-    // Mid-turn reply that cannot end the turn yet: flush and persist immediately with nonterminal `pause_turn`.
-    live.drawer.flushOpenMessage("pause_turn");
-    persistFlushedTurn(state, live);
-  }
-  scheduleReplySettle(state, live);
+  holdPendingReply(state, live, { content: step.content, drawn, hasTextOutput });
 }
 
 export {

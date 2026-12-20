@@ -1,3 +1,4 @@
+import { manualPipeTimer } from "../pipe/_manual-pipe-timer.ts";
 import {
   controlLine,
   createFakeAgy,
@@ -9,7 +10,8 @@ import {
   updateEnvelope,
 } from "./_acp-fake.ts";
 import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
-import { promptTextOf } from "./_acp-steer-read-scene.ts";
+import { promptsOf, promptTextOf } from "./_acp-steer-read-scene.ts";
+import { BACKGROUND_TASK, readStepOf } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type {
   AcpAnswer,
@@ -189,7 +191,70 @@ function emitCheckpointStep(
   });
 }
 
-export type { HeldPollWakeup };
+const HELPER_SETTLE_MS = 50;
+const HELPER_IDLE_MS = 15;
+
+interface HeldPollWorld {
+  readonly firstPrompt: PromiseWithResolvers<AcpAnswer>;
+  readonly agy: FakeAgy;
+  readonly wakeup: HeldPollWakeup;
+  readonly turnTimer: ReturnType<typeof manualPipeTimer>;
+  readonly harness: ReturnType<typeof createSessionHarness>;
+  readonly stdin: ReturnType<typeof createLineStream>;
+  readonly running: Promise<void>;
+}
+
+async function startHeldPollReply(initialText = "Suite started."): Promise<HeldPollWorld> {
+  const firstPrompt = Promise.withResolvers<AcpAnswer>();
+  const agy = createFakeAgy((method, _params, self) => {
+    if (method === "session/new") {
+      return { kind: "result", result: ROSTER_RESULT };
+    }
+    if (method === "session/prompt") {
+      if (initialText.length > 0) {
+        self.emit(
+          updateEnvelope({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: initialText },
+          }),
+        );
+      }
+      return firstPrompt.promise;
+    }
+    return { kind: "result", result: {} };
+  });
+  const wakeup = createHeldPollWakeup();
+  const turnTimer = manualPipeTimer();
+  const harness = createSessionHarness({
+    argv: ["--model=claude-antigravity--gem-4-neon"],
+    agy,
+    wakeupWatch: wakeup.port,
+    unsolicitedIdleMs: HELPER_IDLE_MS,
+  });
+  const stdin = createLineStream();
+  const running = runAcpSession(
+    { ...harness.deps, canSteerTurns: true, replySettleMs: HELPER_SETTLE_MS, turnTimer },
+    stdin.iterable,
+  );
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined, "init");
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run mac suite" } });
+  await waitUntil(() => promptsOf(agy).length === 1, "first prompt");
+  if (initialText.length > 0) {
+    await waitUntil(() => JSON.stringify(harness.emitted).includes(initialText), "initial text");
+  }
+  wakeup.emit(readStepOf(agy, 1));
+  wakeup.emit({
+    kind: "tool_result",
+    status: "RUNNING",
+    content: `Tool is running as a background task with task id: ${BACKGROUND_TASK}`,
+    backgroundTaskId: BACKGROUND_TASK,
+    backgroundDescription: "mac suite",
+  });
+  return { firstPrompt, agy, wakeup, turnTimer, harness, stdin, running };
+}
+
+export type { HeldPollWakeup, HeldPollWorld };
 export {
   assistantStopReasons,
   assistantTexts,
@@ -201,6 +266,7 @@ export {
   endTurnFrameCount,
   READ_NOTE,
   replayUuids,
+  startHeldPollReply,
   startPlanModeSession,
   waitQuiet,
 };

@@ -17,6 +17,11 @@ import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 const DEFAULT_UNSOLICITED_IDLE_MS = 4000;
 
+/** Post-turn ACP work or prompt settlement observed while the user turn finalized asynchronously. */
+type PostTurnEvent =
+  | { readonly kind: "update"; readonly update: JsonRecord }
+  | { readonly kind: "held_answered" };
+
 interface WakeupState {
   readonly session: AcpSessionState;
   watcher: WakeupWatcher | undefined;
@@ -65,8 +70,8 @@ interface WakeupState {
   pendingReplyDrawn: string;
   /** True while a pending reply's open message was kept unclosed for the settle wait, so continuation flushes it. */
   isPendingReplyUnflushed: boolean;
-  /** ACP updates that arrived while the user turn was finalizing asynchronously, drained after `result` + `idle`. */
-  readonly pendingPostTurnUpdates: JsonRecord[];
+  /** Ordered post-turn ACP updates and held-prompt answers buffered while a user turn finalized asynchronously. */
+  readonly pendingPostTurnEvents: PostTurnEvent[];
   /** ACP activity after the pending reply has already put off its end once, by the settle wait. */
   isReplyDelayed: boolean;
   /**
@@ -281,7 +286,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     pendingReplyContent: undefined,
     pendingReplyDrawn: "",
     isPendingReplyUnflushed: false,
-    pendingPostTurnUpdates: [],
+    pendingPostTurnEvents: [],
     isReplyDelayed: false,
     isMessageWaiting: false,
     lateReplyTail: "",
@@ -290,7 +295,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
   };
 }
 
-export type { WakeupState };
+export type { PostTurnEvent, WakeupState };
 export {
   armAcpIdleTimer,
   clearAcpIdleTimer,

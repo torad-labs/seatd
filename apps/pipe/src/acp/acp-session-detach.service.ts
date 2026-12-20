@@ -158,6 +158,10 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   if (state.isClosed || live?.connection !== connection) {
     return;
   }
+  if (state.isFinalizingTurn) {
+    state.pendingDeadConnection = connection;
+    return;
+  }
   state.deps.writeLine(
     notificationFrame(live.sessionId, state.deps.uuid(), {
       subtype: "informational",
@@ -175,11 +179,21 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   state.kickActions();
 }
 
+/** Detaches any dead `agy` connection whose exit arrived while the user turn was finalizing asynchronously. */
+function flushPendingDeadAcpSession(state: AcpSessionState): void {
+  const dead = state.pendingDeadConnection;
+  state.pendingDeadConnection = undefined;
+  if (dead !== undefined) {
+    detachDeadAcpSession(state, dead);
+  }
+}
+
 export {
   abandonOpenedAcpSession,
   detachDeadAcpSession,
   dropCards,
   dropPendingPermissions,
+  flushPendingDeadAcpSession,
   interruptAcpTurn,
   withdrawAgentRequest,
 };

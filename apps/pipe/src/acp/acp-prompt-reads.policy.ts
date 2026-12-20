@@ -3,6 +3,7 @@ import {
   bodyOfPrompt,
   bodyOfRead,
   hasCompetingLostPrefix,
+  isPlanPrefixCut,
   matchesCutBody,
   matchesReadBody,
   type OwnPrompt,
@@ -210,11 +211,16 @@ function isReadOf(copy: SentPrompt, read: UnnamedRead): boolean {
 /** Whether a cut read's start fits a prompt given to this `agy`, read or not: a prompt of its own explains the read. */
 function isOwnCut(read: UnnamedRead): boolean {
   const { cut } = read;
+  if (cut === undefined) {
+    return false;
+  }
   const isPlan = read.isPlanMode === true;
-  return (
-    cut !== undefined &&
-    (read.own ?? []).some((entry) => matchesCutBody(ownBodyOf(entry), cut, ownIsPlan(entry, isPlan)))
-  );
+  const own = read.own ?? [];
+  // In plan mode, a cut that stopped inside `/plan ` carries zero body bytes and fits every plan-mode prompt.
+  if (isPlanPrefixCut(cut) && (isPlan || own.some((entry) => ownIsPlan(entry, false)))) {
+    return true;
+  }
+  return own.some((entry) => matchesCutBody(ownBodyOf(entry), cut, ownIsPlan(entry, isPlan)));
 }
 
 /**

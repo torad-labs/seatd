@@ -55,9 +55,14 @@ function matchesReadBody(sentBody: string, readBody: string, isPlanMode = false)
   return isPlanMode && readBody === `${PLAN_PREFIX}${sentBody}`;
 }
 
+/** True when `cut` is a non-empty prefix of `agy`'s plan-mode `/plan ` prefix, carrying no prompt-body bytes. */
+function isPlanPrefixCut(cut: string): boolean {
+  return cut.length > 0 && PLAN_PREFIX.startsWith(cut);
+}
+
 /** Whether a cut read's prefix matches `sentBody`, directly or (in plan mode) with `agy`'s `/plan ` prefix. */
 function matchesCutBody(sentBody: string, cut: string, isPlanMode = false): boolean {
-  if (cut === "" || (isPlanMode && PLAN_PREFIX.startsWith(cut))) {
+  if (cut === "" || (isPlanMode && isPlanPrefixCut(cut))) {
     return false;
   }
   if (sentBody.startsWith(cut)) {
@@ -140,6 +145,7 @@ export {
   bodyOfRead,
   cutBodyOfRead,
   hasCompetingLostPrefix,
+  isPlanPrefixCut,
   matchesCutBody,
   matchesReadBody,
   ownBodyOf,

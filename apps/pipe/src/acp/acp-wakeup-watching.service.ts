@@ -78,7 +78,7 @@ function detachLiveWakeup(state: WakeupState): void {
   clearReplySettleTimer(state);
   clearAcpIdleTimer(state);
   clearRecentTurnDedup(state);
-  state.pendingPostTurnUpdates.length = 0;
+  state.pendingPostTurnEvents.length = 0;
   // What was withheld as the start of a reply ACP owed is the last `agy` said: it is shown, in a turn that ends here.
   releaseOwedReply(state);
   closeSelfTurn(state, "end_turn", { shouldKick: false });

@@ -59,6 +59,25 @@ test("a bare truncated /plan prefix in plan mode never credits a literal /plan p
   expect(withCutRead(literal, "/plan ", [], { isPlanMode: true }).read).toBeUndefined();
   expect(withCutRead(literal, "/pl", [], { isPlanMode: true }).read).toBeUndefined();
   expect(withCutRead(literal, "/plan ", [], { isPlanMode: false }).read).toBe("lit");
+
+  const own = [{ body: "/plan backup", isPlanMode: true }];
+  const barePlan = withUnnamedRead(literal, [], {
+    cut: "/plan ",
+    body: undefined,
+    oldest: "lit",
+    own,
+    isPlanMode: true,
+  });
+  const barePl = withUnnamedRead(literal, [], {
+    cut: "/pl",
+    body: undefined,
+    oldest: "lit",
+    own,
+    isPlanMode: true,
+  });
+  expect([barePlan.read, barePlan.isByOrder]).toEqual([undefined, false]);
+  expect([barePl.read, barePl.isByOrder]).toEqual([undefined, false]);
+  expect(isAwaitingRead(barePl.reads, "lit")).toBe(true);
 });
 
 test("a literal /plan prompt still matches itself, and clashes with an unprefixed prompt in plan mode", () => {

@@ -164,6 +164,8 @@ interface AcpSessionState {
   isTurnRunning: boolean;
   /** True from the moment a turn stops taking work until its final `result` and state have been emitted. */
   isFinalizingTurn: boolean;
+  /** Dead `agy` connection whose detachment waited for the finalizing turn to finish emitting its result. */
+  pendingDeadConnection?: AcpConnection | undefined;
   /** The state Desktop was last told (`acp-desktop-state.service.ts`), so a state is told once per change. */
   toldSessionState?: "running" | "idle" | "requires_action";
   /** True once the active turn has drawn model output or a tool call, disabling silent dead-`agy` retry. */

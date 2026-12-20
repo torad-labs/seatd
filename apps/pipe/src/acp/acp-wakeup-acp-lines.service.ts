@@ -1,7 +1,7 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { trackAcpUpdateState } from "./acp-wakeup-acp-state.service.ts";
-import { passLateReply, releaseLateReply } from "./acp-wakeup-copies.service.ts";
+import { discardLateReply, passLateReply, releaseLateReply } from "./acp-wakeup-copies.service.ts";
 import {
   armAcpIdleTimer,
   closeSelfTurn,
@@ -74,9 +74,12 @@ function releaseOwedReply(state: WakeupState): boolean {
   return withheld.length > 0 && state.selfTurnSource === "acp";
 }
 
-/** Drains ACP updates buffered while a user turn finalized asynchronously; discards them if the turn stays open. */
-function drainPostTurnUpdates(state: WakeupState, isAnswered: boolean): void {
-  const queued = state.pendingPostTurnUpdates.splice(0);
+/**
+ * Replays post-turn ACP updates and held-prompt answers buffered while a user turn finalized asynchronously, in
+ * exact arrival order; discards them if the turn stayed open (`!isAnswered`).
+ */
+function drainPostTurnEvents(state: WakeupState, isAnswered: boolean): void {
+  const events = state.pendingPostTurnEvents.splice(0);
   if (!isAnswered) {
     return;
   }
@@ -84,9 +87,16 @@ function drainPostTurnUpdates(state: WakeupState, isAnswered: boolean): void {
   if (live === undefined || isClosed || steer.cancellingPrompt !== undefined) {
     return;
   }
-  for (const update of queued) {
-    drawUnsolicitedLine(state, update);
+  for (const event of events) {
+    if (event.kind === "update") {
+      drawUnsolicitedLine(state, event.update);
+    } else {
+      discardLateReply(state);
+      if (state.selfTurnSource === "acp") {
+        closeSelfTurn(state, "end_turn");
+      }
+    }
   }
 }
 
-export { drainPostTurnUpdates, drawUnsolicitedLine, releaseOwedReply };
+export { drainPostTurnEvents, drawUnsolicitedLine, releaseOwedReply };
