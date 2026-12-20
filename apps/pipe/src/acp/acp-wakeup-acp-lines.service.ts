@@ -6,6 +6,7 @@ import {
   armAcpIdleTimer,
   closeSelfTurn,
   openSelfTurn,
+  type PostTurnEvent,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 
@@ -74,29 +75,52 @@ function releaseOwedReply(state: WakeupState): boolean {
   return withheld.length > 0 && state.selfTurnSource === "acp";
 }
 
+function applyStopSelfTurn(state: WakeupState, isCancelling: boolean): void {
+  if (state.selfTurnSource === "acp" && isCancelling && state.acpStepText.trim().length > 0) {
+    state.hasCancelledSelfTurn = true;
+  }
+  closeSelfTurn(state, "cancelled");
+}
+
+function replayPostTurnEvent(state: WakeupState, event: PostTurnEvent): void {
+  if (event.kind === "update") {
+    drawUnsolicitedLine(state, event.update);
+    return;
+  }
+  if (event.kind === "held_answered") {
+    discardLateReply(state);
+    if (state.selfTurnSource === "acp") {
+      closeSelfTurn(state, "end_turn");
+    }
+    return;
+  }
+  if (event.kind === "interrupt") {
+    applyStopSelfTurn(state, event.isCancelling);
+    return;
+  }
+  if (!event.isWaiting) {
+    state.isMessageWaiting = false;
+  } else if (state.selfTurnSource !== "none") {
+    closeSelfTurn(state, "end_turn");
+  }
+}
+
 /**
- * Replays post-turn ACP updates and held-prompt answers buffered while a user turn finalized asynchronously, in
- * exact arrival order; discards them if the turn stayed open (`!isAnswered`).
+ * Replays post-turn ACP updates, held-prompt answers, interrupts, and waiting-message notices buffered while a user
+ * turn finalized asynchronously, in exact arrival order; discards them if the turn stayed open (`!isAnswered`).
  */
 function drainPostTurnEvents(state: WakeupState, isAnswered: boolean): void {
   const events = state.pendingPostTurnEvents.splice(0);
   if (!isAnswered) {
     return;
   }
-  const { live, isClosed, steer } = state.session;
-  if (live === undefined || isClosed || steer.cancellingPrompt !== undefined) {
+  const { live, isClosed } = state.session;
+  if (live === undefined || isClosed) {
     return;
   }
   for (const event of events) {
-    if (event.kind === "update") {
-      drawUnsolicitedLine(state, event.update);
-    } else {
-      discardLateReply(state);
-      if (state.selfTurnSource === "acp") {
-        closeSelfTurn(state, "end_turn");
-      }
-    }
+    replayPostTurnEvent(state, event);
   }
 }
 
-export { drainPostTurnEvents, drawUnsolicitedLine, releaseOwedReply };
+export { applyStopSelfTurn, drainPostTurnEvents, drawUnsolicitedLine, releaseOwedReply };

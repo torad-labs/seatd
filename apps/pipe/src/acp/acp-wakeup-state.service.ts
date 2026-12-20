@@ -17,10 +17,12 @@ import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 const DEFAULT_UNSOLICITED_IDLE_MS = 4000;
 
-/** Post-turn ACP work or prompt settlement observed while the user turn finalized asynchronously. */
+/** Post-turn ACP work or controls observed while the user turn finalized asynchronously. */
 type PostTurnEvent =
   | { readonly kind: "update"; readonly update: JsonRecord }
-  | { readonly kind: "held_answered" };
+  | { readonly kind: "held_answered" }
+  | { readonly kind: "interrupt"; readonly isCancelling: boolean }
+  | { readonly kind: "message_waiting"; readonly isWaiting: boolean };
 
 interface WakeupState {
   readonly session: AcpSessionState;

@@ -145,6 +145,10 @@ function finishPendingReplyIfReady(state: WakeupState): void {
  * person's turn, is remembered so the reply ends the turn as soon as it can: at once if it is already pending.
  */
 function handleHostMessageWaiting(state: WakeupState, isWaiting: boolean): void {
+  if (state.session.isFinalizingTurn) {
+    state.pendingPostTurnEvents.push({ kind: "message_waiting", isWaiting });
+    return;
+  }
   if (!isWaiting) {
     state.isMessageWaiting = false;
     return;
@@ -172,14 +176,14 @@ function handlePendingTextChunk(state: WakeupState, text: string): void {
   if (content === undefined) {
     return;
   }
-  const isFullyDrawn =
-    content.trimStart().length > 0 && state.pendingReplyDrawn.trimStart() === content.trimStart();
-  if (state.isPendingReplyUnflushed && isFullyDrawn) {
+  const wasMissingTail = replyTailOf(state.pendingReplyDrawn, content).length > 0;
+  const isFullyDrawn = content.trim().length > 0 && state.pendingReplyDrawn.trim() === content.trim();
+  if (state.isPendingReplyUnflushed && isFullyDrawn && text.trim().length > 0) {
     flushPendingReply(state);
     state.hasUserTurnTextOutput = false;
   }
   state.pendingReplyDrawn += text;
-  if (!isFullyDrawn) {
+  if (wasMissingTail) {
     state.isPendingReplyUnflushed = true;
   }
 }

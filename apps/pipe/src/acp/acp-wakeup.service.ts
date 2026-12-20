@@ -25,6 +25,7 @@ import {
 import { observeInputRead } from "./acp-turn-steer.service.ts";
 import { isChatQuestionStep } from "./acp-wakeup.policy.ts";
 import {
+  applyStopSelfTurn,
   drainPostTurnEvents,
   drawUnsolicitedLine,
   releaseOwedReply,
@@ -190,15 +191,13 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
  */
 function stopSelfTurn(state: WakeupState): void {
   clearReplySettleTimer(state);
-  state.pendingPostTurnEvents.length = 0;
-  if (
-    state.selfTurnSource === "acp" &&
-    state.session.steer.cancellingPrompt !== undefined &&
-    state.acpStepText.trim().length > 0
-  ) {
-    state.hasCancelledSelfTurn = true;
+  const isCancelling = state.session.steer.cancellingPrompt !== undefined;
+  if (state.session.isFinalizingTurn) {
+    state.pendingPostTurnEvents.push({ kind: "interrupt", isCancelling });
+    return;
   }
-  closeSelfTurn(state, "cancelled");
+  state.pendingPostTurnEvents.length = 0;
+  applyStopSelfTurn(state, isCancelling);
 }
 
 /**
