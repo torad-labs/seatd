@@ -165,7 +165,10 @@ function notePromptSent(
   prompt: readonly JsonRecord[],
   joined: readonly string[] = [],
 ): void {
-  state.steer.reads = withPromptSent(state.steer.reads, uuid, prompt, joined);
+  state.steer.reads = withPromptSent(state.steer.reads, uuid, prompt, {
+    joined,
+    isPlanMode: state.permissionMode === "plan",
+  });
 }
 
 /**
@@ -177,7 +180,10 @@ function observePromptRead(
   state: AcpSessionState,
   step: { readonly content?: string | undefined; readonly isTruncated?: boolean | undefined },
 ): Omit<PromptRead, "reads"> {
-  const seen = withRead(state.steer.reads, step);
+  const seen = withRead(state.steer.reads, step, {
+    isPlanMode: state.permissionMode === "plan",
+    lost: state.steer.lostCopies,
+  });
   state.steer.reads = seen.reads;
   if (seen.read !== undefined) {
     confirmInboxPrompt(state, seen.read);

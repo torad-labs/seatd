@@ -3,11 +3,13 @@ import type { LiveSession } from "./acp-open.service.ts";
 import {
   bodyOfPrompt,
   bodyOfRead,
-  createPromptReads,
   cutBodyOfRead,
-  isAwaitingRead,
+  matchesCutBody,
+  matchesReadBody,
+  type OwnPrompt,
   type SentPrompt,
-} from "./acp-prompt-reads.policy.ts";
+} from "./acp-prompt-read-match.policy.ts";
+import { createPromptReads, isAwaitingRead, withUnnamedRead } from "./acp-prompt-reads.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { TurnSteerState } from "./acp-turn-steer.types.ts";
 
@@ -48,20 +50,56 @@ function startReadsOf(state: AcpSessionState, live: LiveSession): void {
 }
 
 /** `agy` is being given `prompt`: its text is one of this `agy`'s own. */
-function noteOwnPrompt(steer: TurnSteerState, prompt: readonly JsonRecord[]): void {
-  steer.ownBodies = [...steer.ownBodies, bodyOfPrompt(prompt)].slice(-MAX_OWN_BODIES);
+function noteOwnPrompt(
+  steer: TurnSteerState,
+  prompt: readonly JsonRecord[],
+  options?: { readonly isPlanMode?: boolean | undefined },
+): void {
+  const own: OwnPrompt = {
+    body: bodyOfPrompt(prompt),
+    ...(options?.isPlanMode === true && { isPlanMode: true }),
+  };
+  steer.ownBodies = [...steer.ownBodies, own].slice(-MAX_OWN_BODIES);
+}
+
+function isCompetingLostStep(
+  steer: TurnSteerState,
+  read: { readonly body: string | undefined; readonly cut: string | undefined },
+  isPlanMode: boolean,
+): boolean {
+  return steer.lostCopies.some((copy) => {
+    const copyPlan = isPlanMode || copy.isPlanMode === true;
+    if (read.body !== undefined) {
+      if (!matchesReadBody(copy.body, read.body, copyPlan)) {
+        return false;
+      }
+      return !(copy.body === read.body && steer.ownBodies.some((own) => own.body === read.body));
+    }
+    if (read.cut === undefined || !matchesCutBody(copy.body, read.cut, copyPlan)) {
+      return false;
+    }
+    return !steer.ownBodies.some((own) => own.body === copy.body);
+  });
 }
 
 /** Whether a transcript step is a read, whole or cut short, of a prompt given to this `agy` (`noteOwnPrompt`). */
 function isOwnReadStep(
   steer: TurnSteerState,
   step: { readonly content?: string | undefined; readonly isTruncated?: boolean | undefined },
+  isPlanMode = false,
 ): boolean {
   const body = bodyOfRead(step);
   const cut = cutBodyOfRead(step);
-  return steer.ownBodies.some(
-    (own) => own === body || (cut !== undefined && cut !== "" && own.startsWith(cut)),
-  );
+  if (isCompetingLostStep(steer, { body, cut }, isPlanMode)) {
+    return false;
+  }
+  return steer.ownBodies.some((own) => {
+    const isPlan = isPlanMode || own.isPlanMode === true;
+    return (
+      (body !== undefined && matchesReadBody(own.body, body, isPlan)) ||
+      (cut !== undefined && matchesCutBody(own.body, cut, isPlan))
+    );
+  });
 }
 
 /**
@@ -79,4 +117,22 @@ function takeUnreadAtTurnStart(steer: TurnSteerState, uuid: string): string[] {
   return [...parked, ...carried, uuid];
 }
 
-export { isOwnReadStep, noteOwnPrompt, startReadsOf, takeUnreadAtTurnStart };
+/** Applies a transcript read whose whole text did not match one prompt directly (`withUnnamedRead`). */
+function readUnnamedPrompt(
+  state: AcpSessionState,
+  options?: { readonly cut?: string | undefined; readonly body?: string | undefined },
+): { readonly read: string | undefined; readonly joined: readonly string[]; readonly isByOrder: boolean } {
+  const { steer } = state;
+  const counted = withUnnamedRead(steer.reads, steer.lostCopies, {
+    cut: options?.cut,
+    body: options?.body,
+    oldest: steer.unreadPrompts[0],
+    own: steer.ownBodies,
+    isPlanMode: state.permissionMode === "plan",
+  });
+  steer.reads = counted.reads;
+  steer.lostCopies = [...counted.lost];
+  return { read: counted.read, joined: counted.joined, isByOrder: counted.isByOrder };
+}
+
+export { isOwnReadStep, noteOwnPrompt, readUnnamedPrompt, startReadsOf, takeUnreadAtTurnStart };

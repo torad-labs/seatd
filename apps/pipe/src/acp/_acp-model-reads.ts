@@ -2,7 +2,7 @@ import { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import type { PromptEnding, TraceEvent } from "./_acp-model-trace.ts";
 import type { JsonRecord, WakeupWatchPort } from "./acp.types.ts";
 import { arrayField, isJsonRecord } from "./acp-json.policy.ts";
-import { bodyOfPrompt } from "./acp-prompt-reads.policy.ts";
+import { bodyOfPrompt } from "./acp-prompt-read-match.policy.ts";
 
 /*
  * What `agy` reads of the prompts it is given, in the session model, as agy 1.5.32 was seen to. It reads a prompt it

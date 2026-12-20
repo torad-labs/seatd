@@ -30,11 +30,11 @@ import {
   cleanupAbortedTurn,
   finishPromptTurn,
   forwardInboxSettlement,
-  reportUnavailableTurn,
   reviveAndResendPrompt,
   savedPromptContextOf,
   stoppedAnswerOf,
 } from "./acp-session-turn-finish.service.ts";
+import { reportUnavailableTurn } from "./acp-session-turn-result.service.ts";
 import { isReadWatchable, joinUnreadSteers, showAtRead, takeHeldBehind } from "./acp-steer-read.service.ts";
 import { forgetStop, isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
 import { isPromptHeld, turnAnswer } from "./acp-turn-end.service.ts";

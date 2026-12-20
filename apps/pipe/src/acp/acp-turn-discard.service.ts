@@ -49,7 +49,7 @@ function discardSelfTurnAttempt(state: WakeupState): void {
   if (state.selfTurnSource === "none") {
     return;
   }
-  state.session.live?.drawer.flushOpenMessage("end_turn");
+  state.session.live?.drawer.flushOpenMessage("pause_turn");
   state.hasAcpTextOutput = false;
   state.acpStepText = "";
   awaitRetry(state);

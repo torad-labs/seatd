@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "./acp.types.ts";
+import { bodyOfPrompt, bodyOfRead } from "./acp-prompt-read-match.policy.ts";
 import {
-  bodyOfPrompt,
-  bodyOfRead,
   createPromptReads,
   isAwaitingRead,
   isJoinedPromptAwaitingRead,

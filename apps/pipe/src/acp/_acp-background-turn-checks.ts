@@ -1,5 +1,6 @@
 import type { TurnScript } from "./_acp-background-turn-model.ts";
 import { answersTo, resultsOf, type TranscriptLines } from "./_acp-background-turn-scene.ts";
+import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
 import { type SteerWorld, sessionStates } from "./_acp-steer-scene.ts";
 
 /*
@@ -46,6 +47,9 @@ function checkQuiescence(play: Play): void {
   }
   if (firstRest >= 0 && states.slice(firstRest).includes("running")) {
     play.broken.push("what ACP said after the turn ended began a turn of agy's own");
+  }
+  for (const violation of endTurnFrameViolations(play.world.harness.emitted)) {
+    play.broken.push(violation.subject);
   }
 }
 

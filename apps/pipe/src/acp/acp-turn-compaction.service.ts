@@ -23,7 +23,7 @@ function closeMessageDrawnBefore(state: DrawerState, cutoff: number): void {
   if (state.messageId === undefined || state.messageOpenedAt > cutoff) {
     return;
   }
-  let stopReason = "end_turn";
+  let stopReason = "pause_turn";
   if (state.messageBlocks.some((block) => block.type === "tool_use")) {
     stopReason = "tool_use";
   }

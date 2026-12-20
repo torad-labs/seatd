@@ -1,7 +1,7 @@
 import type { JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
-import { bodyOfRead, cutBodyOfRead } from "./acp-prompt-reads.policy.ts";
+import { bodyOfRead, cutBodyOfRead } from "./acp-prompt-read-match.policy.ts";
 import { isOwnReadStep } from "./acp-read-table.service.ts";
 import { forgetContextSize } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -15,6 +15,7 @@ import {
 import { awaitRetry, readRetryNote } from "./acp-turn-discard.service.ts";
 import { textPastStep } from "./acp-turn-reply.policy.ts";
 import {
+  cancelPendingReply,
   finishPendingReplyIfReady,
   flushUserTurnPlannerStep,
   handleHostMessage,
@@ -23,7 +24,12 @@ import {
 } from "./acp-turn-reply.service.ts";
 import { observeInputRead } from "./acp-turn-steer.service.ts";
 import { isChatQuestionStep } from "./acp-wakeup.policy.ts";
-import { drawUnsolicitedLine, releaseOwedReply } from "./acp-wakeup-acp-lines.service.ts";
+import {
+  applyStopSelfTurn,
+  drainPostTurnEvents,
+  drawUnsolicitedLine,
+  releaseOwedReply,
+} from "./acp-wakeup-acp-lines.service.ts";
 import { noteBackgroundTask } from "./acp-wakeup-background.service.ts";
 import { discardLateReply } from "./acp-wakeup-copies.service.ts";
 import type { WakeupMessageStep } from "./acp-wakeup-message.policy.ts";
@@ -65,8 +71,8 @@ function handleWakeupMessage(state: WakeupState, reports: TaskReports, step: Wak
   if (noteReport(state.session, reports, step) === "quarantined") {
     return;
   }
-  clearReplySettleTimer(state);
-  const isAtRest = !(state.session.isTurnRunning || state.isResumingTurn);
+  cancelPendingReply(state);
+  const isAtRest = !(state.session.isTurnRunning || state.isResumingTurn || state.session.isFinalizingTurn);
   if (isAtRest) {
     clearRecentTurnDedup(state);
   }
@@ -104,10 +110,10 @@ function handleUserTurnStep(
   const { step, readPrompt, isInDesktopTurn } = options;
   const { live } = state.session;
   if (readPrompt !== undefined) {
-    clearReplySettleTimer(state);
+    cancelPendingReply(state);
     observeInputRead(state.session, readPrompt);
   } else if (step.kind === "user_input" || isChatQuestionStep(step)) {
-    clearReplySettleTimer(state);
+    cancelPendingReply(state);
     observeInputRead(state.session, undefined, unnamedReadOf(step));
   }
   if (step.kind === "tool_result" && live !== undefined && !isQuarantinedResult(state.session, step)) {
@@ -149,7 +155,9 @@ function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: Wa
   const readPrompt = observeStepRead(state, step);
   // Only a read of one of this `agy`'s own prompts says its reads can be seen: a step new by its index may be one the
   // `agy` before it wrote as it went.
-  const isOwn = step.kind === "user_input" && isOwnReadStep(state.session.steer, step);
+  const isOwn =
+    step.kind === "user_input" &&
+    isOwnReadStep(state.session.steer, step, state.session.permissionMode === "plan");
   if (readPrompt !== undefined || isOwn) {
     noteOwnRead(state.session.steer);
   }
@@ -157,7 +165,7 @@ function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: Wa
     readNoteStep(state, reports, step);
     return;
   }
-  if (state.session.isTurnRunning || state.isResumingTurn) {
+  if (state.session.isTurnRunning || state.isResumingTurn || state.session.isFinalizingTurn) {
     handleUserTurnStep(state, reports, { step, readPrompt, isInDesktopTurn: state.session.isTurnRunning });
     return;
   }
@@ -165,9 +173,13 @@ function handleTranscriptStep(state: WakeupState, reports: TaskReports, step: Wa
 }
 
 function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): void {
-  const { live, isClosed, steer } = state.session;
+  const { live, isClosed, steer, isFinalizingTurn } = state.session;
   const isBlocked = live === undefined || isClosed || steer.cancellingPrompt !== undefined;
   if (isBlocked) {
+    return;
+  }
+  if (isFinalizingTurn) {
+    state.pendingPostTurnEvents.push({ kind: "update", update });
     return;
   }
   drawUnsolicitedLine(state, update);
@@ -179,14 +191,13 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
  */
 function stopSelfTurn(state: WakeupState): void {
   clearReplySettleTimer(state);
-  if (
-    state.selfTurnSource === "acp" &&
-    state.session.steer.cancellingPrompt !== undefined &&
-    state.acpStepText.trim().length > 0
-  ) {
-    state.hasCancelledSelfTurn = true;
+  const isCancelling = state.session.steer.cancellingPrompt !== undefined;
+  if (state.session.isFinalizingTurn) {
+    state.pendingPostTurnEvents.push({ kind: "interrupt", isCancelling });
+    return;
   }
-  closeSelfTurn(state, "cancelled");
+  state.pendingPostTurnEvents.length = 0;
+  applyStopSelfTurn(state, isCancelling);
 }
 
 /**
@@ -195,6 +206,7 @@ function stopSelfTurn(state: WakeupState): void {
  */
 function endSelfTurnForUser(state: WakeupState): void {
   clearReplySettleTimer(state);
+  state.pendingPostTurnEvents.length = 0;
   releaseOwedReply(state);
   state.isMessageWaiting = false;
   state.userTurnText = "";
@@ -211,6 +223,10 @@ function endSelfTurnForUser(state: WakeupState): void {
  * or calls, which no quiet ends once a step of the transcript was read.
  */
 function endHeldPromptWork(state: WakeupState): void {
+  if (state.session.isFinalizingTurn) {
+    state.pendingPostTurnEvents.push({ kind: "held_answered" });
+    return;
+  }
   discardLateReply(state);
   if (state.selfTurnSource === "acp") {
     closeSelfTurn(state, "end_turn");
@@ -264,7 +280,10 @@ function createWakeupCoordinator(session: AcpSessionState): WakeupCoordinator {
     },
     detachLive: (): void => detachLiveWakeup(state),
     beforeUserTurn: (): void => endSelfTurnForUser(state),
-    onUserTurnEnded: (): void => tellUnreadOnce(state),
+    onUserTurnEnded: (options?: { readonly isAnswered?: boolean }): void => {
+      tellUnreadOnce(state);
+      drainPostTurnEvents(state, options?.isAnswered !== false);
+    },
     isSelfTurnActive: (): boolean => state.selfTurnSource !== "none",
     onTurnReadyToEnd: (): void => finishPendingReplyIfReady(state),
     onHeldPromptAnswered: (): void => endHeldPromptWork(state),

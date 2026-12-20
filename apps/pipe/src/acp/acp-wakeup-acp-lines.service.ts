@@ -1,11 +1,12 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { trackAcpUpdateState } from "./acp-wakeup-acp-state.service.ts";
-import { passLateReply, releaseLateReply } from "./acp-wakeup-copies.service.ts";
+import { discardLateReply, passLateReply, releaseLateReply } from "./acp-wakeup-copies.service.ts";
 import {
   armAcpIdleTimer,
   closeSelfTurn,
   openSelfTurn,
+  type PostTurnEvent,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 
@@ -74,4 +75,52 @@ function releaseOwedReply(state: WakeupState): boolean {
   return withheld.length > 0 && state.selfTurnSource === "acp";
 }
 
-export { drawUnsolicitedLine, releaseOwedReply };
+function applyStopSelfTurn(state: WakeupState, isCancelling: boolean): void {
+  if (state.selfTurnSource === "acp" && isCancelling && state.acpStepText.trim().length > 0) {
+    state.hasCancelledSelfTurn = true;
+  }
+  closeSelfTurn(state, "cancelled");
+}
+
+function replayPostTurnEvent(state: WakeupState, event: PostTurnEvent): void {
+  if (event.kind === "update") {
+    drawUnsolicitedLine(state, event.update);
+    return;
+  }
+  if (event.kind === "held_answered") {
+    discardLateReply(state);
+    if (state.selfTurnSource === "acp") {
+      closeSelfTurn(state, "end_turn");
+    }
+    return;
+  }
+  if (event.kind === "interrupt") {
+    applyStopSelfTurn(state, event.isCancelling);
+    return;
+  }
+  if (!event.isWaiting) {
+    state.isMessageWaiting = false;
+  } else if (state.selfTurnSource !== "none") {
+    closeSelfTurn(state, "end_turn");
+  }
+}
+
+/**
+ * Replays post-turn ACP updates, held-prompt answers, interrupts, and waiting-message notices buffered while a user
+ * turn finalized asynchronously, in exact arrival order; discards them if the turn stayed open (`!isAnswered`).
+ */
+function drainPostTurnEvents(state: WakeupState, isAnswered: boolean): void {
+  const events = state.pendingPostTurnEvents.splice(0);
+  if (!isAnswered) {
+    return;
+  }
+  const { live, isClosed } = state.session;
+  if (live === undefined || isClosed) {
+    return;
+  }
+  for (const event of events) {
+    replayPostTurnEvent(state, event);
+  }
+}
+
+export { applyStopSelfTurn, drainPostTurnEvents, drawUnsolicitedLine, releaseOwedReply };

@@ -8,10 +8,13 @@ import {
   usageOfPromptResult,
 } from "./acp-control.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { errorResultFrame } from "./acp-frames.policy.ts";
+import { persistInboxDrop } from "./acp-inbox-cancel.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { settleSteersAtTurnEnd } from "./acp-steer-read.service.ts";
+import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /* A Desktop turn's result: its usage, and the result line that ends the turn for Desktop. */
 
@@ -87,4 +90,31 @@ async function endPromptTurn(
   return true;
 }
 
-export { endPromptTurn };
+async function reportUnavailableTurn(
+  state: AcpSessionState,
+  entry: QueuedUserAction,
+  options: { readonly pending: InboxPrompt | undefined },
+): Promise<void> {
+  const { pending } = options;
+  const sessionId = state.resumeSessionId ?? state.earlySessionId;
+  if (pending !== undefined) {
+    state.steer.inboxPrompts.delete(entry.uuid);
+    await persistInboxDrop(state, { live: undefined, uuid: entry.uuid, reason: "inbox_rejected" });
+  }
+  if (entry.peerDelivery !== undefined) {
+    entry.peerDelivery.drop(state.unusableReason ?? "agy is unavailable");
+    return;
+  }
+  if (!state.isClosed) {
+    state.deps.writeLine(
+      errorResultFrame(
+        // The session the seat last ran, once one opened; until then the one it was started as.
+        { sessionId, uuid: () => state.deps.uuid() },
+        state.unusableReason ?? "agy is unavailable",
+        entry.uuid,
+      ),
+    );
+  }
+}
+
+export { endPromptTurn, reportUnavailableTurn };

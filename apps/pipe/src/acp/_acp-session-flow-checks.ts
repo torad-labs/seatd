@@ -7,6 +7,7 @@ import {
   withdrawnOf,
 } from "./_acp-model-trace.ts";
 import { startFailureCounter } from "./_acp-session-config-opens.ts";
+import { endTurnViolations } from "./_acp-session-end-turn-checks.ts";
 import {
   checkFirstDelivery,
   checkResend,
@@ -317,7 +318,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
   for (const [at, event] of trace.entries()) {
     onEvent(state, event, trace, at);
   }
-  const found = [...state.found, ...state.stops.found, ...textViolations(trace)];
+  const found = [...state.found, ...state.stops.found, ...textViolations(trace), ...endTurnViolations(trace)];
   if (options.isEnd) {
     found.push(...endViolations(state));
   }

@@ -7,8 +7,8 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { openToolOf } from "./acp-open-tools.policy.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import { takenOf } from "./acp-peer-marks.service.ts";
-import { createPromptReads, withUnnamedRead } from "./acp-prompt-reads.policy.ts";
-import { takeUnreadAtTurnStart } from "./acp-read-table.service.ts";
+import { createPromptReads } from "./acp-prompt-reads.policy.ts";
+import { readUnnamedPrompt, takeUnreadAtTurnStart } from "./acp-read-table.service.ts";
 import { markOpenerRefused } from "./acp-refused-opener.service.ts";
 import { type AcpSessionState, releaseReadyHead } from "./acp-session-mcp.service.ts";
 import {
@@ -248,12 +248,7 @@ function observeInputRead(
   let joined: readonly string[] = [];
   let isByOrder = false;
   if (named === undefined) {
-    const { cut, body } = options ?? {};
-    const unnamed = { cut, body, oldest: unreadPrompts[0], own: steer.ownBodies };
-    const counted = withUnnamedRead(steer.reads, steer.lostCopies, unnamed);
-    steer.reads = counted.reads;
-    steer.lostCopies = [...counted.lost];
-    ({ read, joined, isByOrder } = counted);
+    ({ read, joined, isByOrder } = readUnnamedPrompt(state, options));
   }
   if (read !== undefined && unreadPrompts.includes(read)) {
     unreadPrompts.splice(unreadPrompts.indexOf(read), 1);

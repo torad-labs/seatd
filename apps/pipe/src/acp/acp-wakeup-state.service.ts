@@ -17,6 +17,13 @@ import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
 
 const DEFAULT_UNSOLICITED_IDLE_MS = 4000;
 
+/** Post-turn ACP work or controls observed while the user turn finalized asynchronously. */
+type PostTurnEvent =
+  | { readonly kind: "update"; readonly update: JsonRecord }
+  | { readonly kind: "held_answered" }
+  | { readonly kind: "interrupt"; readonly isCancelling: boolean }
+  | { readonly kind: "message_waiting"; readonly isWaiting: boolean };
+
 interface WakeupState {
   readonly session: AcpSessionState;
   watcher: WakeupWatcher | undefined;
@@ -63,6 +70,10 @@ interface WakeupState {
   replySettleTimer: (() => void) | undefined;
   pendingReplyContent: string | undefined;
   pendingReplyDrawn: string;
+  /** True while a pending reply's open message was kept unclosed for the settle wait, so continuation flushes it. */
+  isPendingReplyUnflushed: boolean;
+  /** Ordered post-turn ACP updates and held-prompt answers buffered while a user turn finalized asynchronously. */
+  readonly pendingPostTurnEvents: PostTurnEvent[];
   /** ACP activity after the pending reply has already put off its end once, by the settle wait. */
   isReplyDelayed: boolean;
   /**
@@ -88,6 +99,7 @@ function clearReplySettleTimer(state: WakeupState): void {
   state.replySettleTimer = undefined;
   state.pendingReplyContent = undefined;
   state.pendingReplyDrawn = "";
+  state.isPendingReplyUnflushed = false;
   state.isReplyDelayed = false;
 }
 
@@ -275,6 +287,8 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     replySettleTimer: undefined,
     pendingReplyContent: undefined,
     pendingReplyDrawn: "",
+    isPendingReplyUnflushed: false,
+    pendingPostTurnEvents: [],
     isReplyDelayed: false,
     isMessageWaiting: false,
     lateReplyTail: "",
@@ -283,7 +297,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
   };
 }
 
-export type { WakeupState };
+export type { PostTurnEvent, WakeupState };
 export {
   armAcpIdleTimer,
   clearAcpIdleTimer,

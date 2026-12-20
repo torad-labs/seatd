@@ -32,7 +32,7 @@ import { compactTranscript, endCompactingShown, showCompacting } from "./acp-tur
 import type { DrawerState, TurnDrawerDeps } from "./acp-turn-drawer.types.ts";
 import { type DrawerLeaveMethods, leaveMethodsOf } from "./acp-turn-leave.service.ts";
 import { type DrawerRecordMethods, recordMethodsOf } from "./acp-turn-records.service.ts";
-import { emitToolResultFrame, keepLocalAgentAlive } from "./acp-turn-results.service.ts";
+import { emitToolResultFrame, flushOpenMessage, keepLocalAgentAlive } from "./acp-turn-results.service.ts";
 import { type DrawerTaskMethods, subagentDiscoveryTimedOut, taskMethodsOf } from "./acp-turn-stop.service.ts";
 import { appendChunk, closeMessage, createDrawerState, emitToolUse } from "./acp-turn-stream.service.ts";
 import {
@@ -72,7 +72,7 @@ interface TurnDrawer extends DrawerTaskMethods, DrawerRecordMethods, DrawerLeave
   presentCallAwaitingLeave(toolCallId: string, card: ToolCard): string;
   setToolResultOverride(toolCallId: string, text: string): void;
   completeSyntheticToolUse(toolCallId: string, text: string, options?: { isError: boolean }): void;
-  flushOpenMessage(stopReason: string): void;
+  flushOpenMessage(stopReason: "pause_turn" | "tool_use"): void;
   /** `agy` compacted its context: the transcript ends there too, between two steps. */
   compact(compaction: Compaction): void;
   endTurn(end: TurnEnd): void;
@@ -220,8 +220,8 @@ function finishTurn(state: DrawerState, end: TurnEnd): void {
   if (typeof end.stopReason === "string" && end.stopReason.length > 0) {
     reason = end.stopReason;
   }
-  closeMessage(state, reason);
   endCompactingShown(state, "over");
+  closeMessage(state, reason);
   state.deps.writeLine(resultFrame(state.frameContext, end));
 }
 
@@ -300,9 +300,7 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
     lifecycleOfRow: (rowId: string): TaskLifecycle | undefined => lifecycleOfRow(state, rowId),
     endUnconfirmedTask: (taskId: string): boolean => endUnconfirmedCommand(state, taskId, "stop"),
     // A message is open only in a turn that is active and drawn: nothing opens one otherwise.
-    flushOpenMessage: (stopReason: string): void => {
-      closeMessage(state, stopReason);
-    },
+    flushOpenMessage: (stopReason: "pause_turn" | "tool_use"): void => flushOpenMessage(state, stopReason),
     compact: (compaction: Compaction): void => compactTranscript(state, compaction),
     endTurn: (end: TurnEnd): void => finishTurn(state, end),
     flushTranscript: (): Promise<void> => state.transcriptChain,

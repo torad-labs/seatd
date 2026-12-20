@@ -31,6 +31,7 @@ async function recoverFailedAction(
   state.deps.log(`seatd-pipe: queued ${action.kind} action failed: ${message}`);
   dropCards(state);
   state.isTurnRunning = false;
+  state.isFinalizingTurn = false;
   endSteerableTurn(state);
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   // A message a Stop reached before `agy` was given it is answered as stopped, whatever failed after the Stop.

@@ -68,4 +68,13 @@ function keepLocalAgentAlive(
   return true;
 }
 
-export { emitToolResultFrame, keepLocalAgentAlive };
+/** Closes the open message mid-turn without ever emitting `end_turn` (only `finishTurn` emits `end_turn`). */
+function flushOpenMessage(state: DrawerState, stopReason: "pause_turn" | "tool_use"): void {
+  let resolvedReason: "pause_turn" | "tool_use" = stopReason;
+  if (state.messageBlocks.some((block) => block.type === "tool_use")) {
+    resolvedReason = "tool_use";
+  }
+  closeMessage(state, resolvedReason);
+}
+
+export { emitToolResultFrame, flushOpenMessage, keepLocalAgentAlive };

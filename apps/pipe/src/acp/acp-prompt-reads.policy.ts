@@ -1,5 +1,17 @@
 import type { JsonRecord } from "./acp.types.ts";
-import { stringField } from "./acp-json.policy.ts";
+import {
+  bodyOfPrompt,
+  bodyOfRead,
+  hasCompetingLostPrefix,
+  isPlanPrefixCut,
+  matchesCutBody,
+  matchesReadBody,
+  type OwnPrompt,
+  ownBodyOf,
+  ownIsPlan,
+  type ReadMatchOptions,
+  type SentPrompt,
+} from "./acp-prompt-read-match.policy.ts";
 
 /*
  * Which of the prompts given to `agy` its transcript shows it read.
@@ -25,21 +37,12 @@ import { stringField } from "./acp-json.policy.ts";
  * later one with the same words. The list belongs to one `agy` conversation and starts empty with each.
  */
 
-const OPEN = "<USER_REQUEST>\n";
-const CLOSE = "\n</USER_REQUEST>";
-/** What follows the prompt's text when `agy` adds its own note, which it does to nearly every step. */
-const CLOSE_BEFORE_NOTE = `${CLOSE}\n<ADDITIONAL_METADATA>\n`;
 /** Far more prompts than one conversation has outstanding; a read of one let go is a read no prompt explains. */
 const MAX_SENT = 64;
 
-/** A prompt given to `agy` whose read has not been matched. */
-interface SentPrompt {
-  readonly uuid: string;
-  /** The text `agy` writes when it reads the prompt: every text block, joined with nothing between them. */
-  readonly body: string;
-  /** The messages given with `uuid` in the one prompt, after it (`takeHeldBehind`): its read is theirs too. */
-  readonly joined: readonly string[];
-}
+type PromptMetadata =
+  | readonly string[]
+  | { readonly joined?: readonly string[] | undefined; readonly isPlanMode?: boolean | undefined };
 
 interface PromptReads {
   readonly sent: readonly SentPrompt[];
@@ -49,36 +52,31 @@ function createPromptReads(): PromptReads {
   return { sent: [] };
 }
 
-function bodyOfPrompt(prompt: readonly JsonRecord[]): string {
-  return prompt
-    .filter((block) => stringField(block, "type") === "text")
-    .map((block) => stringField(block, "text") ?? "")
-    .join("");
+function isStringList(meta: PromptMetadata): meta is readonly string[] {
+  return Array.isArray(meta);
 }
 
-/** The prompt text a `USER_INPUT` step holds, or nothing when `agy` cut it short or wrote it in another shape. */
-function bodyOfRead(step: {
-  readonly content?: string | undefined;
-  readonly isTruncated?: boolean | undefined;
-}): string | undefined {
-  const { content } = step;
-  if (
-    content === undefined ||
-    step.isTruncated === true ||
-    content.length < OPEN.length + CLOSE.length ||
-    !content.startsWith(OPEN)
-  ) {
-    return undefined;
+function sentPromptOf(
+  uuid: string,
+  prompt: readonly JsonRecord[],
+  meta: PromptMetadata | undefined,
+): SentPrompt {
+  let joined: readonly string[] = [];
+  let isPlanMode = false;
+  if (meta !== undefined) {
+    if (isStringList(meta)) {
+      joined = meta;
+    } else {
+      joined = meta.joined ?? [];
+      isPlanMode = meta.isPlanMode === true;
+    }
   }
-  if (content.endsWith(CLOSE)) {
-    return content.slice(OPEN.length, -CLOSE.length);
-  }
-  // The text may hold the same marks itself; the ones `agy` wrote are the last.
-  const end = content.lastIndexOf(CLOSE_BEFORE_NOTE);
-  if (end < OPEN.length) {
-    return undefined;
-  }
-  return content.slice(OPEN.length, end);
+  return {
+    uuid,
+    body: bodyOfPrompt(prompt),
+    joined,
+    ...(isPlanMode && { isPlanMode: true }),
+  };
 }
 
 /**
@@ -89,11 +87,11 @@ function withPromptSent(
   reads: PromptReads,
   uuid: string,
   prompt: readonly JsonRecord[],
-  joined: readonly string[] = [],
+  meta?: PromptMetadata,
 ): PromptReads {
   const last = reads.sent.findLast((sent) => sent.uuid === uuid);
   const others = reads.sent.filter((sent) => sent !== last);
-  return { sent: [...others, { uuid, body: bodyOfPrompt(prompt), joined }].slice(-MAX_SENT) };
+  return { sent: [...others, sentPromptOf(uuid, prompt, meta)].slice(-MAX_SENT) };
 }
 
 /**
@@ -104,9 +102,9 @@ function withPromptCopy(
   reads: PromptReads,
   uuid: string,
   prompt: readonly JsonRecord[],
-  joined: readonly string[] = [],
+  meta?: PromptMetadata,
 ): PromptReads {
-  return { sent: [...reads.sent, { uuid, body: bodyOfPrompt(prompt), joined }].slice(-MAX_SENT) };
+  return { sent: [...reads.sent, sentPromptOf(uuid, prompt, meta)].slice(-MAX_SENT) };
 }
 
 /** `agy` turned away the prompt `uuid` was last given in: the messages given with it there are not in its queue. */
@@ -133,11 +131,22 @@ interface PromptRead {
 function withRead(
   reads: PromptReads,
   step: { readonly content?: string | undefined; readonly isTruncated?: boolean | undefined },
+  options?: ReadMatchOptions,
 ): PromptRead {
   const body = bodyOfRead(step);
-  const matches = reads.sent.filter((sent) => sent.body === body);
+  if (body === undefined) {
+    return { reads, read: undefined, joined: [] };
+  }
+  const isPlan = options?.isPlanMode === true;
+  const matches = reads.sent.filter((sent) =>
+    matchesReadBody(sent.body, body, isPlan || sent.isPlanMode === true),
+  );
   const [match] = matches;
-  if (match === undefined || matches.some((other) => other.uuid !== match.uuid)) {
+  if (
+    match === undefined ||
+    matches.some((other) => other.uuid !== match.uuid) ||
+    hasCompetingLostPrefix(match, body, options)
+  ) {
     return { reads, read: undefined, joined: [] };
   }
   return {
@@ -147,18 +156,6 @@ function withRead(
   };
 }
 
-/** The start of the prompt text a `USER_INPUT` step `agy` cut short holds, or nothing for any other step. */
-function cutBodyOfRead(step: {
-  readonly content?: string | undefined;
-  readonly isTruncated?: boolean | undefined;
-}): string | undefined {
-  const { content } = step;
-  if (content === undefined || !content.startsWith(OPEN) || bodyOfRead(step) !== undefined) {
-    return undefined;
-  }
-  return content.slice(OPEN.length);
-}
-
 /**
  * A read `agy` cut short (`cut`, the start of the text it holds): the read of the first copy, in the order `agy` was
  * given them and reads them, whose text starts so, and of none when none does. A copy of a message whose turn is over
@@ -166,11 +163,20 @@ function cutBodyOfRead(step: {
  * only what `agy` has yet to read, so the texts of every prompt given to this `agy` (`own`, in the order given) say
  * which it is: the first that starts so, when it is no longer in the table, was read already, and so is this.
  */
-function withCutRead(reads: PromptReads, cut: string | undefined, own: readonly string[] = []): PromptRead {
-  const isFit = (body: string): boolean => cut !== undefined && cut !== "" && body.startsWith(cut);
-  const candidate = reads.sent.find((sent) => isFit(sent.body));
-  const first = own.find(isFit);
-  if (candidate === undefined || (first !== undefined && first !== candidate.body)) {
+function withCutRead(
+  reads: PromptReads,
+  cut: string | undefined,
+  own: readonly (string | OwnPrompt)[] = [],
+  options?: { readonly isPlanMode?: boolean | undefined },
+): PromptRead {
+  const isPlan = options?.isPlanMode === true;
+  const candidate = reads.sent.find(
+    (sent) => cut !== undefined && matchesCutBody(sent.body, cut, isPlan || sent.isPlanMode === true),
+  );
+  const first = own.find(
+    (entry) => cut !== undefined && matchesCutBody(ownBodyOf(entry), cut, ownIsPlan(entry, isPlan)),
+  );
+  if (candidate === undefined || (first !== undefined && ownBodyOf(first) !== candidate.body)) {
     return { reads, read: undefined, joined: [] };
   }
   return {
@@ -188,51 +194,57 @@ interface UnnamedRead {
   readonly body: string | undefined;
   readonly oldest: string | undefined;
   /** The texts of the prompts given to this `agy`, in the order given (`ownBodies`). */
-  readonly own?: readonly string[] | undefined;
+  readonly own?: readonly (string | OwnPrompt)[] | undefined;
+  /** Whether `plan` mode is active when this read is matched. */
+  readonly isPlanMode?: boolean | undefined;
 }
 
 /** Whether `copy`, the text of a prompt a lost `agy` held unread, is what `read` holds. */
-function isReadOf(copy: string, read: UnnamedRead): boolean {
+function isReadOf(copy: SentPrompt, read: UnnamedRead): boolean {
+  const isPlan = read.isPlanMode === true || copy.isPlanMode === true;
   if (read.body !== undefined) {
-    return copy === read.body;
+    return matchesReadBody(copy.body, read.body, isPlan);
   }
-  return read.cut !== undefined && read.cut !== "" && copy.startsWith(read.cut);
+  return read.cut !== undefined && matchesCutBody(copy.body, read.cut, isPlan);
 }
 
 /** Whether a cut read's start fits a prompt given to this `agy`, read or not: a prompt of its own explains the read. */
 function isOwnCut(read: UnnamedRead): boolean {
   const { cut } = read;
-  return cut !== undefined && cut !== "" && (read.own ?? []).some((body) => body.startsWith(cut));
+  if (cut === undefined) {
+    return false;
+  }
+  const isPlan = read.isPlanMode === true;
+  const own = read.own ?? [];
+  // In plan mode, a cut that stopped inside `/plan ` carries zero body bytes and fits every plan-mode prompt.
+  if (isPlanPrefixCut(cut) && (isPlan || own.some((entry) => ownIsPlan(entry, false)))) {
+    return true;
+  }
+  return own.some((entry) => matchesCutBody(ownBodyOf(entry), cut, ownIsPlan(entry, isPlan)));
 }
 
 /**
  * A read whose whole text names no prompt. First, a read of a copy a lost `agy` kept unread (`lost`, by their texts),
  * which is no prompt of this `agy`'s: `agy` reads such a copy first, with the next prompt it takes, as it reads one it
  * kept through a Stop (agy 1.5.32). It is the read of the messages the copy carried that this `agy` was given again
- * and waits to read. Whether `agy` reads such a copy is not known, so a cut read that could be the copy's or that of a
- * prompt given again starting with the same words is the read of every message either carried: one taken as read too
- * soon is shown early, and `agy` still reads it from the prompt it holds unless it exits first, when it is not given
- * again; one left unread would be given to `agy` once more and run twice. Else a cut read is the read of the prompt
- * `withCutRead` says, or of none when the start it holds fits a prompt given to this `agy` (`own`) that `withCutRead`
- * declines: that read is explained by a prompt of this `agy`'s, so order says nothing of it, and the message waits for
- * a read that names it. Only a read no prompt of this `agy`'s explains, whose text `agy` wrote in a shape the bridge
- * does not know (about 1.5% of reads), is taken by the order `agy` reads its prompts in: the read of the first prompt
- * given carrying the oldest message the turn waits on (`oldest`).
+ * and waits to read. Else a cut read is the read of the prompt `withCutRead` says, or of none when the start it holds
+ * fits a prompt given to this `agy` (`own`) that `withCutRead` declines. Only a read no prompt of this `agy`'s
+ * explains is taken by the order `agy` reads its prompts in: the read of the first prompt carrying `oldest`.
  */
 function withUnnamedRead(
   reads: PromptReads,
   lost: readonly SentPrompt[],
   read: UnnamedRead,
 ): PromptRead & { readonly lost: readonly SentPrompt[]; readonly isByOrder: boolean } {
-  const copy = lost.find((kept) => isReadOf(kept.body, read));
+  const cutOptions = { isPlanMode: read.isPlanMode };
+  const copy = lost.find((kept) => isReadOf(kept, read));
   if (copy !== undefined) {
-    const cut = withCutRead(reads, read.cut, read.own);
+    const cut = withCutRead(reads, read.cut, read.own, cutOptions);
     const carried = [copy.uuid, ...copy.joined];
     if (cut.read !== undefined) {
       carried.push(cut.read, ...cut.joined);
     }
     const given = carried.filter((uuid, at) => isAwaitingRead(reads, uuid) && carried.indexOf(uuid) === at);
-    // The prompt stays in the table: where `agy` read the copy, it still reads the prompt next.
     return {
       reads,
       read: undefined,
@@ -241,7 +253,7 @@ function withUnnamedRead(
       isByOrder: false,
     };
   }
-  const cut = withCutRead(reads, read.cut, read.own);
+  const cut = withCutRead(reads, read.cut, read.own, cutOptions);
   if (cut.read !== undefined || isOwnCut(read)) {
     return { ...cut, lost, isByOrder: false };
   }
@@ -277,12 +289,9 @@ function isJoinedPromptAwaitingRead(
   );
 }
 
-export type { PromptRead, PromptReads, SentPrompt };
+export type { PromptRead, PromptReads };
 export {
-  bodyOfPrompt,
-  bodyOfRead,
   createPromptReads,
-  cutBodyOfRead,
   isAwaitingRead,
   isJoinedPromptAwaitingRead,
   withCutRead,
