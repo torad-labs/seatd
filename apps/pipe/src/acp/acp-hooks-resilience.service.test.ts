@@ -46,6 +46,7 @@ const BASE_FIELDS = {
   contextWindowOverride: undefined,
   wakeup: undefined,
   isTurnRunning: false,
+  isFinalizingTurn: false,
   hasTurnDrawnOutput: false,
   isClosed: false,
 };

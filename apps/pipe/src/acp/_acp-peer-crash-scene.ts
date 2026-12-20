@@ -19,7 +19,7 @@ import {
   recordField,
   stringField,
 } from "./acp-json.policy.ts";
-import { bodyOfPrompt } from "./acp-prompt-reads.policy.ts";
+import { bodyOfPrompt } from "./acp-prompt-read-match.policy.ts";
 
 /*
  * The scene the crash-and-reopen cases share: a real `seatd-pipe --acp` steering a peer message into a foreground

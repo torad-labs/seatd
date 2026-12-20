@@ -43,6 +43,7 @@ function beginPromptTurn(
   prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string; readonly isResent: boolean },
 ): void {
   state.isTurnRunning = true;
+  state.isFinalizingTurn = false;
   state.hasTurnDrawnOutput = false;
   // A message given again to an `agy` opened in place of a lost one (`reviveAndResendPrompt`) is the same turn: its
   // Stop and the steers it already had are kept. Any other is a turn of its own.

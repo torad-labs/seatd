@@ -167,6 +167,7 @@ function createAcpSessionState(
     contextWindowOverride: undefined,
     wakeup: undefined,
     isTurnRunning: false,
+    isFinalizingTurn: false,
     hasTurnDrawnOutput: false,
     isClosed: false,
     pendingTranscriptFlush: Promise.resolve(),

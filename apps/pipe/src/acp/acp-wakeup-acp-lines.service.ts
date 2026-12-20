@@ -74,4 +74,19 @@ function releaseOwedReply(state: WakeupState): boolean {
   return withheld.length > 0 && state.selfTurnSource === "acp";
 }
 
-export { drawUnsolicitedLine, releaseOwedReply };
+/** Drains ACP updates buffered while a user turn finalized asynchronously; discards them if the turn stays open. */
+function drainPostTurnUpdates(state: WakeupState, isAnswered: boolean): void {
+  const queued = state.pendingPostTurnUpdates.splice(0);
+  if (!isAnswered) {
+    return;
+  }
+  const { live, isClosed, steer } = state.session;
+  if (live === undefined || isClosed || steer.cancellingPrompt !== undefined) {
+    return;
+  }
+  for (const update of queued) {
+    drawUnsolicitedLine(state, update);
+  }
+}
+
+export { drainPostTurnUpdates, drawUnsolicitedLine, releaseOwedReply };

@@ -187,15 +187,19 @@ function sendUserPrompt(
   // copy the same `agy` has not read is read twice: `agy` keeps a prompt it took until it reads it, through a Stop
   // (agy 1.5.32). Only one it refused, saying it never took it, is not in its queue. A new `agy` holds none of them.
   const others = joined.map((held) => held.uuid);
+  const isPlanMode = state.permissionMode === "plan";
   startReadsOf(state, live);
-  noteOwnPrompt(state.steer, prompt);
+  noteOwnPrompt(state.steer, prompt, { isPlanMode });
   for (const uuid of [entry.uuid, ...others]) {
     state.steer.turnedAwayGive.delete(uuid);
   }
   if (state.steer.turnedAway.delete(entry.uuid)) {
     notePromptSent(state, entry.uuid, prompt, others);
   } else {
-    state.steer.reads = withPromptCopy(state.steer.reads, entry.uuid, prompt, others);
+    state.steer.reads = withPromptCopy(state.steer.reads, entry.uuid, prompt, {
+      joined: others,
+      isPlanMode,
+    });
   }
   const answered = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
   void answered.then(

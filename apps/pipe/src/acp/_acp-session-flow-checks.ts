@@ -318,12 +318,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
   for (const [at, event] of trace.entries()) {
     onEvent(state, event, trace, at);
   }
-  const found = [
-    ...state.found,
-    ...state.stops.found,
-    ...textViolations(trace),
-    ...endTurnViolations(trace, options),
-  ];
+  const found = [...state.found, ...state.stops.found, ...textViolations(trace), ...endTurnViolations(trace)];
   if (options.isEnd) {
     found.push(...endViolations(state));
   }

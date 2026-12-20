@@ -23,31 +23,29 @@ import {
   startWorld,
   TRIES_AGAIN,
 } from "./_acp-discard-scene.ts";
-import { type FakeAgy, updateEnvelope } from "./_acp-fake.ts";
-import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
 import {
-  promptsOf,
-  promptTextOf,
-  type ReadScene,
-  type SeenAgy,
-  startReadScene,
-} from "./_acp-steer-read-scene.ts";
-import { echoesOf } from "./_acp-steer-read-shown.ts";
+  assistantStopReasons,
+  emitPlannerReply,
+  emitPlanRead,
+  emitText,
+  endTurnFrameCount,
+  replayUuids,
+  startPlanModeSession,
+  waitQuiet,
+} from "./_acp-end-turn-helpers.ts";
+import { endTurnFrameViolations } from "./_acp-session-end-turn-checks.ts";
+import { promptsOf, type ReadScene, type SeenAgy, startReadScene } from "./_acp-steer-read-scene.ts";
 import { createSteerableAgy, emitReply, startTurn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
-import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * Behavior tests for mid-turn `stop_reason` discipline and plan-mode prompt-read matching:
- * Claude Desktop's renderer flips `pendingTurn.endTurnSeen` on any `assistant` or `message_delta` carrying
- * `stop_reason: "end_turn"` while `LocalSessionManager` keeps `isRunning = true` until `{ type: "result" }`.
- * Mid-turn flushes (steers, discarded attempts, compaction) must close with `"pause_turn"` (or `"tool_use"`),
- * and an unsettled reply step must never emit `"end_turn"` while the turn remains open.
+ * mid-turn flushes (steers, discarded attempts, compaction) close with `"pause_turn"` (or `"tool_use"`),
+ * and an unsettled reply step never emits `"end_turn"` while the turn remains open.
  */
 
-const READ_NOTE =
-  "<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-19T17:27:22-06:00.\n</ADDITIONAL_METADATA>";
 const SETTLE_WAIT_MS = 50;
 const CHECKPOINT_STEP = 3;
 const CHECKPOINT_PRE_TOKENS = 510_123;
@@ -56,44 +54,8 @@ const SELF_WAKE_STEP = 10;
 const SELF_ATTEMPT_STEP = 11;
 const SELF_RETRY_STEP = 12;
 
-function assistantStopReasons(frames: readonly JsonRecord[]): readonly (string | undefined)[] {
-  return frames
-    .filter((line) => line.type === "assistant" && (line.parent_tool_use_id ?? null) === null)
-    .map((line) => stringField(recordField(line, "message"), "stop_reason"));
-}
-
-function endTurnFrameCount(frames: readonly JsonRecord[]): number {
-  return frames.filter((line) => {
-    if ((line.parent_tool_use_id ?? null) !== null) {
-      return false;
-    }
-    if (line.type === "assistant") {
-      return stringField(recordField(line, "message"), "stop_reason") === "end_turn";
-    }
-    if (line.type === "stream_event") {
-      const event = recordField(line, "event");
-      return (
-        stringField(event, "type") === "message_delta" &&
-        stringField(recordField(event, "delta"), "stop_reason") === "end_turn"
-      );
-    }
-    return false;
-  }).length;
-}
-
 function hasEmittedText(frames: readonly JsonRecord[], text: string): boolean {
   return frames.some((line) => JSON.stringify(line).includes(text));
-}
-
-function emitText(agy: FakeAgy, text: string): void {
-  agy.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
-}
-
-function emitPlanRead(scene: ReadScene, seen: SeenAgy, nth: number): void {
-  scene.step({
-    kind: "user_input",
-    content: `<USER_REQUEST>\n/plan ${promptTextOf(seen.agy, nth)}\n</USER_REQUEST>\n${READ_NOTE}`,
-  });
 }
 
 function firstAgy(scene: ReadScene): SeenAgy {
@@ -104,36 +66,8 @@ function firstAgy(scene: ReadScene): SeenAgy {
   return seen;
 }
 
-test("plan-mode /plan reads gate steers, and an unread-steer reply + compaction never emit mid-turn end_turn", async () => {
-  const scene = await startReadScene(1, { uuid: "u-1", text: "Why does adding a connector need a merge?" });
-  const seen = firstAgy(scene);
-  emitPlanRead(scene, seen, 1);
-  await scene.quiet();
-
-  scene.send("u-2", "That is wrong");
-  await waitUntil(() => promptsOf(seen.agy).length === 2, "steer sent to agy");
-  emitText(seen.agy, "We are not adding a connector.");
-  await scene.quiet();
-  const echoesBeforeRead = echoesOf(scene);
-
-  scene.step({
-    kind: "planner",
-    thinking: "",
-    content: "We are not adding a connector.",
-    toolCalls: [],
-    usage: undefined,
-  });
-  await scene.quiet();
-  const endTurnsWhileUnread = endTurnFrameCount(scene.harness.emitted);
-
-  emitPlanRead(scene, seen, 2);
-  await scene.quiet();
-  const endTurnsAfterSteer = endTurnFrameCount(scene.harness.emitted);
-  const reasonsAfterSteer = assistantStopReasons(scene.harness.emitted);
-
-  emitText(seen.agy, "Checking before compacting.");
-  await scene.quiet();
-  scene.step({
+function emitPlanCheckpoint(wakeup: { emit(step: WakeupTranscriptStep): void }): void {
+  wakeup.emit({
     kind: "checkpoint",
     stepIndex: CHECKPOINT_STEP,
     summary: "Summary of connector discussion.",
@@ -141,19 +75,51 @@ test("plan-mode /plan reads gate steers, and an unread-steer reply + compaction 
     preTokens: CHECKPOINT_PRE_TOKENS,
     createdAtMs: Date.now() + CHECKPOINT_FUTURE_MS,
   });
-  await scene.quiet();
-  const endTurnsAfterCompact = endTurnFrameCount(scene.harness.emitted);
+}
 
-  emitText(seen.agy, "No merge needed.");
-  seen.finish(2, END_TURN);
-  await waitUntil(() => scene.harness.emitted.some((line) => line.type === "result"), "turn result");
-  await scene.end();
+test("plan-mode /plan reads activate watching from scratch, gate steers, and never emit mid-turn end_turn", async () => {
+  const { agy, answers, wakeup, harness, stdin, running } = await startPlanModeSession();
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Why need a merge?" } });
+  await waitUntil(() => promptsOf(agy).length === 1, "first prompt");
+  emitPlanRead(wakeup, agy, 1);
+  await waitQuiet(harness, agy);
+
+  stdin.push({ type: "user", uuid: "u-2", message: { role: "user", content: "That is wrong" } });
+  await waitUntil(() => promptsOf(agy).length === 2, "steer sent to agy");
+  emitText(agy, "We are not adding a connector.");
+  await waitUntil(() => hasEmittedText(harness.emitted, "We are not adding a connector."), "reply drawn");
+  const echoesBeforeRead = replayUuids(harness.emitted);
+
+  emitPlannerReply(wakeup, "We are not adding a connector.");
+  await waitQuiet(harness, agy);
+  const endTurnsWhileUnread = endTurnFrameCount(harness.emitted);
+
+  emitPlanRead(wakeup, agy, 2);
+  await waitUntil(() => replayUuids(harness.emitted).includes("u-2"), "steer echoed");
+  const endTurnsAfterSteer = endTurnFrameCount(harness.emitted);
+  const reasonsAfterSteer = assistantStopReasons(harness.emitted);
+
+  emitText(agy, "Checking before compacting.");
+  await waitUntil(() => hasEmittedText(harness.emitted, "Checking before compacting."), "pre-compact text");
+  emitPlanCheckpoint(wakeup);
+  await waitUntil(
+    () => harness.emitted.some((line) => line.type === "system" && line.subtype === "compact_boundary"),
+    "compaction",
+  );
+  const endTurnsAfterCompact = endTurnFrameCount(harness.emitted);
+
+  emitText(agy, "No merge needed.");
+  answers[0]?.resolve(END_TURN);
+  answers[1]?.resolve(END_TURN);
+  await waitUntil(() => harness.emitted.some((line) => line.type === "result"), "turn result");
+  stdin.end();
+  await running;
 
   expect(echoesBeforeRead).toEqual(["u-1"]);
   expect([endTurnsWhileUnread, endTurnsAfterSteer, endTurnsAfterCompact]).toEqual([0, 0, 0]);
   expect(reasonsAfterSteer).toEqual(["pause_turn"]);
-  expect(assistantStopReasons(scene.harness.emitted)).toEqual(["pause_turn", "pause_turn", "end_turn"]);
-  expect(endTurnFrameViolations(scene.harness.emitted, { isEnd: true })).toEqual([]);
+  expect(assistantStopReasons(harness.emitted)).toEqual(["pause_turn", "pause_turn", "end_turn"]);
+  expect(endTurnFrameViolations(harness.emitted)).toEqual([]);
 });
 
 test("a pending reply waiting on replySettleMs never emits stop_reason end_turn before the turn actually ends", async () => {
@@ -179,7 +145,7 @@ test("a pending reply waiting on replySettleMs never emits stop_reason end_turn 
 
   expect(endTurnsWhileSettling).toBe(0);
   expect(assistantStopReasons(world.harness.emitted)).toEqual(["end_turn"]);
-  expect(endTurnFrameViolations(world.harness.emitted, { isEnd: true })).toEqual([]);
+  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
 });
 
 test("discarded attempts in user turns and self-turns flush with pause_turn instead of end_turn", async () => {
@@ -223,7 +189,7 @@ test("discarded attempts in user turns and self-turns flush with pause_turn inst
 
   expect(endTurnsAfterDiscard).toBe(0);
   expect(reasonsDuringSelfRetry).toEqual(["pause_turn", "end_turn", "pause_turn"]);
-  expect(endTurnFrameViolations(world.harness.emitted, { isEnd: true })).toEqual([]);
+  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
 });
 
 test("mid-turn compaction closes open text with pause_turn instead of end_turn", async () => {
@@ -243,7 +209,7 @@ test("mid-turn compaction closes open text with pause_turn instead of end_turn",
   expect(endTurnsAfterCompact).toBe(0);
   expect(reasonsAfterCompact).toEqual(["pause_turn"]);
   expect(assistantStopReasons(world.harness.emitted)).toEqual(["pause_turn", "end_turn"]);
-  expect(endTurnFrameViolations(world.harness.emitted, { isEnd: true })).toEqual([]);
+  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
 });
 
 test("mid-turn compaction closes open tool_use with tool_use", async () => {
@@ -261,7 +227,7 @@ test("mid-turn compaction closes open tool_use with tool_use", async () => {
 
   expect(reasonsAfterCompact).toEqual(["tool_use"]);
   expect(assistantStopReasons(world.harness.emitted)).toEqual(["tool_use", "end_turn"]);
-  expect(endTurnFrameViolations(world.harness.emitted, { isEnd: true })).toEqual([]);
+  expect(endTurnFrameViolations(world.harness.emitted)).toEqual([]);
 });
 
 test("a mid-turn steer read while agy streams thinking/text commits the open block with pause_turn", async () => {
@@ -284,5 +250,5 @@ test("a mid-turn steer read while agy streams thinking/text commits the open blo
   expect(endTurnsBeforeFinish).toBe(0);
   expect(reasonsBeforeFinish).toEqual(["pause_turn"]);
   expect(assistantStopReasons(scene.harness.emitted)).toEqual(["pause_turn", "end_turn"]);
-  expect(endTurnFrameViolations(scene.harness.emitted, { isEnd: true })).toEqual([]);
+  expect(endTurnFrameViolations(scene.harness.emitted)).toEqual([]);
 });

@@ -63,6 +63,10 @@ interface WakeupState {
   replySettleTimer: (() => void) | undefined;
   pendingReplyContent: string | undefined;
   pendingReplyDrawn: string;
+  /** True while a pending reply's open message was kept unclosed for the settle wait, so continuation flushes it. */
+  isPendingReplyUnflushed: boolean;
+  /** ACP updates that arrived while the user turn was finalizing asynchronously, drained after `result` + `idle`. */
+  readonly pendingPostTurnUpdates: JsonRecord[];
   /** ACP activity after the pending reply has already put off its end once, by the settle wait. */
   isReplyDelayed: boolean;
   /**
@@ -88,6 +92,7 @@ function clearReplySettleTimer(state: WakeupState): void {
   state.replySettleTimer = undefined;
   state.pendingReplyContent = undefined;
   state.pendingReplyDrawn = "";
+  state.isPendingReplyUnflushed = false;
   state.isReplyDelayed = false;
 }
 
@@ -275,6 +280,8 @@ function createWakeupState(session: AcpSessionState): WakeupState {
     replySettleTimer: undefined,
     pendingReplyContent: undefined,
     pendingReplyDrawn: "",
+    isPendingReplyUnflushed: false,
+    pendingPostTurnUpdates: [],
     isReplyDelayed: false,
     isMessageWaiting: false,
     lateReplyTail: "",

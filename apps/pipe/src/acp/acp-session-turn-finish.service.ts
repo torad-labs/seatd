@@ -62,6 +62,7 @@ async function finishPromptTurn(
     dropCards(state);
     endSteerableTurn(state);
     state.isTurnRunning = false;
+    state.isFinalizingTurn = true;
     await settlement;
     dropPendingPermissions(state);
     await state.wakeup?.beforeTurnEnd();
@@ -72,7 +73,8 @@ async function finishPromptTurn(
     if (!state.isClosed) {
       tellDesktopTurnEnded(state, live, isAnswered);
       hasWrittenIdle = true;
-      state.wakeup?.onUserTurnEnded();
+      state.isFinalizingTurn = false;
+      state.wakeup?.onUserTurnEnded({ isAnswered });
     }
     await live.drawer.flushTranscript();
     await advanceSessionCursor(state, live);
@@ -81,6 +83,7 @@ async function finishPromptTurn(
     await state.wakeup?.afterUserTurn();
   } finally {
     state.isTurnRunning = false;
+    state.isFinalizingTurn = false;
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!(hasWrittenIdle || state.isClosed)) {
@@ -98,18 +101,10 @@ async function finishPromptTurn(
 }
 
 function restorePromptContext(state: AcpSessionState, saved: SavedPromptContext): void {
-  if (state.pendingBridgeGuidance === undefined && saved.guidance !== undefined) {
-    state.pendingBridgeGuidance = saved.guidance;
-  }
-  if (state.pendingHandoff === undefined && saved.handoff !== undefined) {
-    state.pendingHandoff = saved.handoff;
-  }
-  if (state.pendingSkillsRefresh === undefined && saved.skillsRefresh !== undefined) {
-    state.pendingSkillsRefresh = saved.skillsRefresh;
-  }
-  if (state.hookState.pendingContext === undefined && saved.hookPendingContext !== undefined) {
-    state.hookState.pendingContext = saved.hookPendingContext;
-  }
+  state.pendingBridgeGuidance ??= saved.guidance;
+  state.pendingHandoff ??= saved.handoff;
+  state.pendingSkillsRefresh ??= saved.skillsRefresh;
+  state.hookState.pendingContext ??= saved.hookPendingContext;
 }
 
 async function reportUnavailableTurn(
@@ -229,6 +224,7 @@ async function cleanupAbortedTurn(
 ): Promise<void> {
   if (options.hasStartedTurn) {
     state.isTurnRunning = false;
+    state.isFinalizingTurn = false;
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!state.isClosed) {

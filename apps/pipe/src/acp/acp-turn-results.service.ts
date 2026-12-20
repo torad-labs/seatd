@@ -68,12 +68,9 @@ function keepLocalAgentAlive(
   return true;
 }
 
-/** Closes the open message without emitting `end_turn` while unanswered tool calls still owe results. */
-function flushOpenMessage(state: DrawerState, stopReason: string): void {
-  if (stopReason === "end_turn" && state.unansweredToolUses.size > 0) {
-    return;
-  }
-  let resolvedReason = stopReason;
+/** Closes the open message mid-turn without ever emitting `end_turn` (only `finishTurn` emits `end_turn`). */
+function flushOpenMessage(state: DrawerState, stopReason: "pause_turn" | "tool_use"): void {
+  let resolvedReason: "pause_turn" | "tool_use" = stopReason;
   if (state.messageBlocks.some((block) => block.type === "tool_use")) {
     resolvedReason = "tool_use";
   }

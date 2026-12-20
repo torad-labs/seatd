@@ -73,6 +73,7 @@ function isReplyTheTurnsEnd(state: AcpSessionState): boolean {
 function endTurnAtReply(state: AcpSessionState): void {
   if (isReplyTheTurnsEnd(state)) {
     state.isTurnRunning = false;
+    state.isFinalizingTurn = true;
     state.steer.replied?.resolve();
   }
 }
@@ -84,6 +85,7 @@ function endTurnAtReply(state: AcpSessionState): void {
 function endTurnAtSettledReply(state: AcpSessionState): void {
   if (isReplyReadyToEnd(state)) {
     state.isTurnRunning = false;
+    state.isFinalizingTurn = true;
     state.steer.replied?.resolve();
   }
 }

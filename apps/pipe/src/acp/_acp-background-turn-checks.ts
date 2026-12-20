@@ -48,7 +48,7 @@ function checkQuiescence(play: Play): void {
   if (firstRest >= 0 && states.slice(firstRest).includes("running")) {
     play.broken.push("what ACP said after the turn ended began a turn of agy's own");
   }
-  for (const violation of endTurnFrameViolations(play.world.harness.emitted, { isEnd: true })) {
+  for (const violation of endTurnFrameViolations(play.world.harness.emitted)) {
     play.broken.push(violation.subject);
   }
 }

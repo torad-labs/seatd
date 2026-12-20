@@ -46,8 +46,8 @@ interface PendingMcpCall {
 
 interface WakeupHooks {
   beforeUserTurn(): void;
-  /** A person's turn ended and Desktop was told so: what Desktop should know of how `agy`'s own work shows is told. */
-  onUserTurnEnded(): void;
+  /** A person's turn ended and Desktop was told so: tells unread notice and drains post-turn ACP updates. */
+  onUserTurnEnded(options?: { readonly isAnswered?: boolean }): void;
   /** True while an unsolicited `agy` wakeup turn is actively running between user turns. */
   isSelfTurnActive(): boolean;
   /** Ends the running Desktop turn immediately if a reply step already arrived and background work now holds it. */

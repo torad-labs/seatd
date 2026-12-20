@@ -1,6 +1,7 @@
 import type { AcpAnswer, AcpConnection, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
-import type { PromptReads, SentPrompt } from "./acp-prompt-reads.policy.ts";
+import type { OwnPrompt, SentPrompt } from "./acp-prompt-read-match.policy.ts";
+import type { PromptReads } from "./acp-prompt-reads.policy.ts";
 
 /*
  * Shapes for steering a running `agy` turn from Desktop's queue: a queued user message, the chain of
@@ -172,7 +173,7 @@ interface TurnSteerState {
    * The texts of the prompts given to this `agy`, read or not (`noteOwnPrompt`): a transcript read of one is a read of
    * its own (`isOwnReadStep`), and a new `agy` starts with none.
    */
-  ownBodies: string[];
+  ownBodies: OwnPrompt[];
   /**
    * Each message given again when a turn ended with no read of it seen, with the `agy` it was then with and `ownReads`
    * at that time: it is given again to that same `agy` only once a read of its has been seen since.

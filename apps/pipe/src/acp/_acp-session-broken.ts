@@ -1,6 +1,6 @@
 import { OFFERED_MODELS } from "./_acp-model-config.ts";
 import type { Trace } from "./_acp-model-trace.ts";
-import { answer, echo, result, stop } from "./_acp-model-trace-lines.ts";
+import { answer, echo, frame, result, stop } from "./_acp-model-trace-lines.ts";
 import { CONFIG_BROKEN } from "./_acp-session-config-broken.ts";
 import type { Invariant } from "./_acp-session-invariants.ts";
 import { wireObject } from "./acp-json.policy.ts";
@@ -128,6 +128,23 @@ const GIVEN_PAST_BOUND: Trace = [
   { kind: "settled", failure: undefined },
 ];
 
+/** An assistant frame carrying `stop_reason: "end_turn"` emitted while `agy` still holds the turn open. */
+const MID_TURN_END_TURN: Trace = [
+  { kind: "user", uuid: "user-1" },
+  { kind: "prompt", launch: 0, prompt: 1, message: "user-1" },
+  frame({
+    type: "assistant",
+    message: wireObject([
+      ["role", "assistant"],
+      ["stop_reason", "end_turn"],
+      ["content", [{ type: "text", text: "Still working." }]],
+    ]),
+  }),
+  { kind: "prompt_end", prompt: 1, ending: "done" },
+  result("user-1"),
+  { kind: "settled", failure: undefined },
+];
+
 const MORE_BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
   ...CONFIG_BROKEN,
   ["a person's message that can join the running turn is given to agy before that turn ends", HELD_OUT],
@@ -145,6 +162,7 @@ const MORE_BROKEN: ReadonlyMap<Invariant, Trace> = new Map<Invariant, Trace>([
     "a message is given again only on new evidence, never to an agy that let it go unread twice",
     GIVEN_PAST_BOUND,
   ],
+  ["Desktop is never given stop_reason end_turn while a turn stays open", MID_TURN_END_TURN],
 ]);
 
 export { MORE_BROKEN };

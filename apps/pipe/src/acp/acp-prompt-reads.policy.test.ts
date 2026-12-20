@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "./acp.types.ts";
+import { bodyOfPrompt, bodyOfRead } from "./acp-prompt-read-match.policy.ts";
 import {
-  bodyOfPrompt,
-  bodyOfRead,
   createPromptReads,
   isAwaitingRead,
   isJoinedPromptAwaitingRead,
@@ -261,26 +260,4 @@ test("reading a joined prompt marks that joined prompt read even when an earlier
   const afterJoinedRead = withRead(withJoined, stepOf("first\n\nsecond"));
   expect(isAwaitingRead(afterJoinedRead.reads, "one")).toBe(true);
   expect(isJoinedPromptAwaitingRead(afterJoinedRead.reads, "one", [{ uuid: "two" }])).toBe(false);
-});
-
-test("a plan-mode read carrying agy's /plan prefix matches the sent prompt, whole or cut short", () => {
-  const reads = sent(sent(createPromptReads(), "a", "Why does this merge?"), "b", "That is wrong");
-
-  const full = withRead(reads, stepOf("/plan That is wrong"));
-  const cut = withCutRead(full.reads, "/plan Why does this", ["Why does this merge?", "That is wrong"]);
-
-  expect(full.read).toBe("b");
-  expect(cut.read).toBe("a");
-  expect(withCutRead(reads, "/plan ").read).toBeUndefined();
-});
-
-test("a literal /plan prompt still matches itself, and clashes with an unprefixed prompt of the same text", () => {
-  const literalOnly = sent(createPromptReads(), "lit", "/plan check build");
-  expect(withRead(literalOnly, stepOf("/plan check build")).read).toBe("lit");
-
-  const both = sent(sent(createPromptReads(), "plain", "check build"), "lit", "/plan check build");
-  const ambiguous = withRead(both, stepOf("/plan check build"));
-  expect(ambiguous.read).toBeUndefined();
-  expect(isAwaitingRead(ambiguous.reads, "plain")).toBe(true);
-  expect(isAwaitingRead(ambiguous.reads, "lit")).toBe(true);
 });
