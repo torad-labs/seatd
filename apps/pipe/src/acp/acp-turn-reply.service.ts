@@ -73,7 +73,8 @@ function settlePendingReply(state: WakeupState): void {
   clearReplySettleTimer(state);
   drawReplyTail(state, live, content, drawn);
   live.drawer.flushOpenMessage("end_turn");
-  persistFlushedTurn(state, live);
+  state.hasUserTurnTextOutput = false;
+  writeSessionCursor(state.session, live);
   endTurnAtSettledReply(state.session);
 }
 
@@ -195,7 +196,8 @@ function flushUserTurnPlannerStep(
     // A reply that stood before this attempt no longer ends the turn: `agy` went on past it.
     clearReplySettleTimer(state);
     const drawn = continuedTurnText(state);
-    live.drawer.flushOpenMessage("end_turn");
+    // Mid-turn flush: `pause_turn` closes the block without flipping Desktop's renderer to `endTurnSeen`.
+    live.drawer.flushOpenMessage("pause_turn");
     persistFlushedTurn(state, live);
     discardUserTurnAttempt(state, drawn, step);
     return;
@@ -215,10 +217,8 @@ function flushUserTurnPlannerStep(
   const isTurnsEnd = isReplyTheTurnsEnd(state.session);
   if (isTurnsEnd) {
     drawReplyTail(state, live, step.content, drawnSoFar);
-  }
-  live.drawer.flushOpenMessage("end_turn");
-  persistFlushedTurn(state, live);
-  if (isTurnsEnd) {
+    live.drawer.flushOpenMessage("end_turn");
+    persistFlushedTurn(state, live);
     endTurnAtReply(state.session);
     return;
   }
@@ -228,6 +228,9 @@ function flushUserTurnPlannerStep(
     settlePendingReply(state);
     return;
   }
+  // Never emit `stop_reason: "end_turn"` until the turn actually ends with a `result`; Desktop's renderer treats
+  // `end_turn` as turn completion while `LocalSessionManager` stays running, trapping subsequent sends as deferred.
+  state.hasUserTurnTextOutput = false;
   scheduleReplySettle(state, live);
 }
 

@@ -6,6 +6,8 @@ import {
   createPromptReads,
   cutBodyOfRead,
   isAwaitingRead,
+  matchesCutBody,
+  matchesReadBody,
   type SentPrompt,
 } from "./acp-prompt-reads.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -60,7 +62,8 @@ function isOwnReadStep(
   const body = bodyOfRead(step);
   const cut = cutBodyOfRead(step);
   return steer.ownBodies.some(
-    (own) => own === body || (cut !== undefined && cut !== "" && own.startsWith(cut)),
+    (own) =>
+      (body !== undefined && matchesReadBody(own, body)) || (cut !== undefined && matchesCutBody(own, cut)),
   );
 }
 

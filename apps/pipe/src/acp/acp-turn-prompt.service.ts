@@ -254,7 +254,8 @@ function showSteered(state: AcpSessionState, live: LiveSession | undefined = sta
   while (next !== undefined && isReadSteer(steer, next)) {
     steer.unshown.shift();
     steer.readSteers.delete(next.uuid);
-    live.drawer.flushOpenMessage("end_turn");
+    // Mid-turn steer boundary: `pause_turn` commits preceding text without telling Desktop's renderer the turn ended.
+    live.drawer.flushOpenMessage("pause_turn");
     presentUserEntry(state, live, next).catch((error: unknown): void =>
       state.deps.log(`seatd-pipe: could not write a steered user message's line: ${describeError(error)}`),
     );

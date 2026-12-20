@@ -68,4 +68,16 @@ function keepLocalAgentAlive(
   return true;
 }
 
-export { emitToolResultFrame, keepLocalAgentAlive };
+/** Closes the open message without emitting `end_turn` while unanswered tool calls still owe results. */
+function flushOpenMessage(state: DrawerState, stopReason: string): void {
+  if (stopReason === "end_turn" && state.unansweredToolUses.size > 0) {
+    return;
+  }
+  let resolvedReason = stopReason;
+  if (state.messageBlocks.some((block) => block.type === "tool_use")) {
+    resolvedReason = "tool_use";
+  }
+  closeMessage(state, resolvedReason);
+}
+
+export { emitToolResultFrame, flushOpenMessage, keepLocalAgentAlive };

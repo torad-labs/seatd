@@ -31,6 +31,28 @@ const CLOSE = "\n</USER_REQUEST>";
 const CLOSE_BEFORE_NOTE = `${CLOSE}\n<ADDITIONAL_METADATA>\n`;
 /** Far more prompts than one conversation has outstanding; a read of one let go is a read no prompt explains. */
 const MAX_SENT = 64;
+/** Prefix `agy` prepends inside `<USER_REQUEST>` for every `USER_INPUT` step written in `plan` mode. */
+const PLAN_PREFIX = "/plan ";
+
+/** Whether a read's full body matches `sentBody`, directly or with `agy`'s plan-mode `/plan ` prefix. */
+function matchesReadBody(sentBody: string, readBody: string): boolean {
+  return readBody === sentBody || readBody === `${PLAN_PREFIX}${sentBody}`;
+}
+
+/** Whether a cut read's prefix matches `sentBody`, directly or with `agy`'s plan-mode `/plan ` prefix. */
+function matchesCutBody(sentBody: string, cut: string): boolean {
+  if (cut === "") {
+    return false;
+  }
+  if (sentBody.startsWith(cut)) {
+    return true;
+  }
+  return (
+    cut.startsWith(PLAN_PREFIX) &&
+    cut.length > PLAN_PREFIX.length &&
+    sentBody.startsWith(cut.slice(PLAN_PREFIX.length))
+  );
+}
 
 /** A prompt given to `agy` whose read has not been matched. */
 interface SentPrompt {
@@ -135,7 +157,10 @@ function withRead(
   step: { readonly content?: string | undefined; readonly isTruncated?: boolean | undefined },
 ): PromptRead {
   const body = bodyOfRead(step);
-  const matches = reads.sent.filter((sent) => sent.body === body);
+  if (body === undefined) {
+    return { reads, read: undefined, joined: [] };
+  }
+  const matches = reads.sent.filter((sent) => matchesReadBody(sent.body, body));
   const [match] = matches;
   if (match === undefined || matches.some((other) => other.uuid !== match.uuid)) {
     return { reads, read: undefined, joined: [] };
@@ -167,7 +192,7 @@ function cutBodyOfRead(step: {
  * which it is: the first that starts so, when it is no longer in the table, was read already, and so is this.
  */
 function withCutRead(reads: PromptReads, cut: string | undefined, own: readonly string[] = []): PromptRead {
-  const isFit = (body: string): boolean => cut !== undefined && cut !== "" && body.startsWith(cut);
+  const isFit = (body: string): boolean => cut !== undefined && matchesCutBody(body, cut);
   const candidate = reads.sent.find((sent) => isFit(sent.body));
   const first = own.find(isFit);
   if (candidate === undefined || (first !== undefined && first !== candidate.body)) {
@@ -194,15 +219,15 @@ interface UnnamedRead {
 /** Whether `copy`, the text of a prompt a lost `agy` held unread, is what `read` holds. */
 function isReadOf(copy: string, read: UnnamedRead): boolean {
   if (read.body !== undefined) {
-    return copy === read.body;
+    return matchesReadBody(copy, read.body);
   }
-  return read.cut !== undefined && read.cut !== "" && copy.startsWith(read.cut);
+  return read.cut !== undefined && matchesCutBody(copy, read.cut);
 }
 
 /** Whether a cut read's start fits a prompt given to this `agy`, read or not: a prompt of its own explains the read. */
 function isOwnCut(read: UnnamedRead): boolean {
   const { cut } = read;
-  return cut !== undefined && cut !== "" && (read.own ?? []).some((body) => body.startsWith(cut));
+  return cut !== undefined && (read.own ?? []).some((body) => matchesCutBody(body, cut));
 }
 
 /**
@@ -285,6 +310,8 @@ export {
   cutBodyOfRead,
   isAwaitingRead,
   isJoinedPromptAwaitingRead,
+  matchesCutBody,
+  matchesReadBody,
   withCutRead,
   withJoinedTurnedAway,
   withPromptCopy,

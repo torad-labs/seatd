@@ -41,6 +41,7 @@ const INVARIANTS = [
   "a message agy was lost holding is given again only if none of its turn's work reached Desktop",
   "a person's steered message is echoed to Desktop only after agy's read of it, and before the turn's result",
   "every text agy streams reaches Desktop once, in order",
+  "Desktop is never given stop_reason end_turn while a turn stays open",
   "a model agy's roster offers is taken whenever agy can be started",
   "what Desktop is shown names the model agy holds",
   "once a model is taken, what Desktop is shown names it",
