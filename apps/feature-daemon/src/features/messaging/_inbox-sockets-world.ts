@@ -46,6 +46,8 @@ function world(
   options: {
     readonly inbox?: ReturnType<typeof createTurnInboxRepositoryMemory>;
     readonly isPipeRunAlive?: NonNullable<InboxSeats["isPipeRunAlive"]>;
+    /** Whether the daemon serves; always, unless a test takes its lease away for a while. */
+    isReady?(): boolean;
   } = {},
 ): World {
   const folder = createInboxFolderMemory({ root: ROOT });
@@ -71,7 +73,7 @@ function world(
     },
     clock: createManualClock({ startMs: START_MS }),
     logger: createMemoryLogger(),
-    isReady: (): boolean => true,
+    isReady: options.isReady ?? ((): boolean => true),
   });
   return { seats, folder, listener, entry, pipeSession, inbox, sockets };
 }

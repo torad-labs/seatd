@@ -1,22 +1,16 @@
 import type { InboxRequest } from "@seatd/protocol/inbox";
-import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { createPendingActions, type PendingActions } from "./pending-actions.service.ts";
 import { cancelOf, nowOf, stopOf } from "./pipe-queue-actions.service.ts";
 import { look } from "./pipe-queue-look.service.ts";
+import { newMessage, restoreMessages } from "./pipe-queue-message.service.ts";
 import { refusal } from "./pipe-queue-session.service.ts";
-import {
-  type PipeMessage,
-  type PipeQueueDeps,
-  type PipeState,
-  pipeFactsOf,
-} from "./pipe-queue-state.service.ts";
+import type { PipeMessage, PipeQueueDeps, PipeState } from "./pipe-queue-state.service.ts";
 import { admissionTargetOf, waitsForFreshTarget } from "./pipe-queue-targets.policy.ts";
 import { sendOne, waitingOrder } from "./pipe-queue-write.service.ts";
-import type { PipeFacts, StoredTurnMessage } from "./turn-inbox.types.ts";
 import { pending, status } from "./turn-queue-actions.service.ts";
 import { admitLine } from "./turn-queue-admission.service.ts";
 import { deliver, endOpenMessage } from "./turn-queue-answers.service.ts";
-import { forgetOver, identityOf, restoreAnswers } from "./turn-queue-rebuild.service.ts";
+import { forgetOver } from "./turn-queue-rebuild.service.ts";
 import { acceptsRequest, type QueueRequest } from "./turn-queue-request.service.ts";
 import type { InboxFollower, StoredIdentity, TurnQueue } from "./turn-queue-state.service.ts";
 
@@ -90,43 +84,6 @@ function lookSoon(state: PipeState): void {
     kick(state);
     lookSoon(state);
   });
-}
-
-/** A new message. Its first line goes in under its `messageId`; a Send now gives it another uuid. */
-function newMessage(
-  request: Extract<InboxRequest, { kind: "message" }>,
-  stored: StoredIdentity,
-  target?: PipeTarget,
-  targetGeneration?: number,
-): PipeMessage {
-  const message: PipeMessage = {
-    id: request.id,
-    text: request.text,
-    from: request.from,
-    stored,
-    finalAt: undefined,
-    uuid: stored.messageId,
-    target,
-    targetGeneration,
-    phase: "waiting",
-    status: "waiting",
-    isNow: false,
-    unconfirmedUntil: undefined,
-    queuedSince: undefined,
-    queuedAfterMs: 0,
-    cancel: undefined,
-    dequeue: "none",
-    nowAsker: undefined,
-    write: "none",
-    handedAt: undefined,
-    cancelIntent: "cancel",
-    answers: [],
-    followers: new Set(),
-    hold: undefined,
-    isWatched: false,
-    seam: (): PipeFacts => pipeFactsOf(message),
-  };
-  return message;
 }
 
 /** A message line: stored and accepted when its id is new, replayed or refused to that connection when it is not. */
@@ -228,26 +185,6 @@ function stopLooking(state: PipeState): void {
   }
 }
 
-function seedWaiting(state: PipeState, rows: readonly StoredTurnMessage[]): void {
-  for (const row of rows) {
-    if (row.seam.kind !== "pipe") {
-      throw new Error("a pipe queue cannot restore a terminal row");
-    }
-    const message = newMessage(
-      { kind: "message", id: row.id, text: row.text, from: row.sender },
-      identityOf(row),
-    );
-    if (restoreAnswers(message, { row, logger: state.logger })) {
-      message.uuid = row.seam.uuid;
-      message.target = row.seam.target;
-      message.targetGeneration = row.seam.targetGeneration;
-      message.isNow = row.seam.isNow;
-      state.messages.push(message);
-      state.byId.set(message.id, message);
-    }
-  }
-}
-
 function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
   const { waiting = [], ...live } = deps;
   const state: PipeState = {
@@ -265,7 +202,7 @@ function createPipeQueue(deps: PipeQueueDeps): TurnQueue {
     cancelLook: undefined,
     lookSoon: (): void => lookSoon(state),
   };
-  seedWaiting(state, waiting);
+  restoreMessages(state, waiting);
   const queue: PipeQueueParts = { state, actions: createPendingActions(state) };
   return {
     receive: (request: InboxRequest, follower: InboxFollower): void => {
