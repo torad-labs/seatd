@@ -8,6 +8,34 @@ import { planOf, WAIT } from "../src/run/_fixtures.ts";
 import { Coordinator } from "../src/run/coordinator.service.ts";
 
 const LIMIT_MS = 30_000;
+const AFTER_AUTH_MS = 6000;
+
+test(
+  "an authenticated case wake may cross the socket authentication deadline",
+  async () => {
+    const place = await plainPlace("private");
+    const daemon = await bootPlainDaemon(place);
+    const { root } = place;
+    const path = `${root}/workflows.sock`;
+    try {
+      using store = new WorkflowStore(`${root}/workflows.sqlite`);
+      const executor = new Coordinator(store, root);
+      using _server = serve(path, (request, authenticated) => respond(executor, request, authenticated));
+      const proof = { token: daemon.token, id: "waiting" };
+      expect(await exchange(path, { ...proof, action: "run", plan: gatedPlan() })).toMatchObject({
+        ok: true,
+      });
+      const wake = exchange(path, { ...proof, action: "case-event", cursor: 1 });
+      const cancel = Bun.sleep(AFTER_AUTH_MS).then(() => exchange(path, { ...proof, action: "cancel" }));
+      const [reply] = await Promise.all([wake, cancel]);
+      expect(reply).toMatchObject({ ok: true, reply: { cursor: 1, status: "cancelled" } });
+    } finally {
+      await daemon.close();
+      await removePlace(place);
+    }
+  },
+  LIMIT_MS,
+);
 const LARGE = 150_000;
 const CLIENT = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
@@ -82,7 +110,7 @@ test(
     try {
       using store = new WorkflowStore(`${root}/workflows.sqlite`);
       const executor = new Coordinator(store, root);
-      using _server = serve(path, (request) => respond(executor, request));
+      using _server = serve(path, (request, authenticated) => respond(executor, request, authenticated));
       const id = "vertical";
       const { token } = daemon;
       const start = await exchange(path, { action: "run", token, id, plan: gatedPlan() });
@@ -140,7 +168,7 @@ test(
     try {
       using store = new WorkflowStore(`${root}/workflows.sqlite`);
       const executor = new Coordinator(store, root);
-      using _server = serve(path, (payload) => respond(executor, payload));
+      using _server = serve(path, (payload, authenticated) => respond(executor, payload, authenticated));
       const proof = { id: "large", token: daemon.token };
       const code = `await Bun.write(Bun.stdout, JSON.stringify({outcome:"accepted", output:{ok:"x".repeat(${LARGE})}}));`;
       const gate = Object.values(gatedPlan().nodes).find(

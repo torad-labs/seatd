@@ -177,7 +177,8 @@ Pass `resolver: { pool: [reviewer, backup], attempts: 3, deadlineMs: 60000 }` in
 the third argument to `workflow` to bound failure handling. Compiled plans name
 sessions by ID. Without this option, intervention remains manual. A managed
 `decide` uses its own pool and attempt bound. Other unhandled failures give the
-resolver the original inputs, failure, node, attempt ID and journal location.
+resolver the original inputs, failure, node, attempt ID and journal location. Parallel arms
+sharing a resolver wait for that session to retire within their own deadlines.
 A new session cannot launch until cleanup of the old attempt has settled.
 
 Reply with one JSON object: `{"action":"substitute","outcome":"accepted","output":{...}}`

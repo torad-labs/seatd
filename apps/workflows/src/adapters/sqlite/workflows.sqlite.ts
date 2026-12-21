@@ -33,10 +33,11 @@ class WorkflowStore implements Disposable {
   private readonly changes = new EventTarget();
 
   /** A committed cursor can be resumed across coordinator restarts. Only signal after COMMIT. */
-  async nextCase(id: string, cursor: number): Promise<unknown> {
+  async nextCase(id: string, cursor: number, signal?: AbortSignal): Promise<unknown> {
     if (!Number.isSafeInteger(cursor) || cursor < 0) {
       throw new Error("invalid case cursor");
     }
+    signal?.throwIfAborted();
     const current = this.read(id);
     const event = current.caseEvents?.[cursor];
     if (event || current.status !== "running") {
@@ -46,12 +47,15 @@ class WorkflowStore implements Disposable {
     const wake = (): void => waiting.resolve();
     const timer = setTimeout(wake, LONG_WAIT_MS);
     this.changes.addEventListener(id, wake);
+    signal?.addEventListener("abort", wake, { once: true });
     try {
       await waiting.promise;
+      signal?.throwIfAborted();
       const latest = this.read(id);
       const next = latest.caseEvents?.[cursor];
       return { cursor: cursor + Number(next !== undefined), event: next, status: latest.status };
     } finally {
+      signal?.removeEventListener("abort", wake);
       clearTimeout(timer);
       this.changes.removeEventListener(id, wake);
     }
