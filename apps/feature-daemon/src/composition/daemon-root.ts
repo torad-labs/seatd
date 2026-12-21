@@ -49,6 +49,7 @@ import {
 import type { ModelSwitchSource } from "./model-switch-source.ts";
 import { profilesCheckWithSwitches, reloadWithMaps, switchSourceFor } from "./model-switch-wiring.ts";
 import { buildRecovery } from "./recovery-wiring.ts";
+import { type RootExitCode, refusedExitOf } from "./root-lease.ts";
 
 type LauncherFactory = () => SeatLauncher;
 type HolderFactory = () => TerminalHolder;
@@ -169,9 +170,9 @@ function seatsForRoot(options: {
   });
 }
 
-function refusedRoot(stack: AsyncDisposableStack): DaemonRoot {
+function refusedRoot(stack: AsyncDisposableStack, exitCode: RootExitCode): DaemonRoot {
   return {
-    run: (): Promise<DaemonExitCode> => Promise.resolve(1),
+    run: (): Promise<RootExitCode> => Promise.resolve(exitCode),
     // A root that never built has no daemon, so no force deadline: its disposal is the few steps the build made.
     deadline: { isPassed: (): boolean => false, passed: new Promise<void>(() => undefined) },
     unfinished: (): UnfinishedSteps => unfinishedSteps(stack),
@@ -189,7 +190,7 @@ async function buildRoot(
   const { host, plan } = await resolveContainmentHost(config, parts);
   const built = await buildBase(config, { edges: { ...parts, host }, stack });
   if (!built.ok) {
-    return refusedRoot(stack);
+    return refusedRoot(stack, refusedExitOf(built.error, host));
   }
   const base = built.value;
   const switches = switchSourceFor(loaded, harnesses, base.logger);
@@ -245,7 +246,7 @@ function rootOf(service: DaemonService, lifecycle: DaemonLifecycle, stack: Async
 }
 
 interface DaemonRoot extends AsyncDisposable {
-  run(): Promise<DaemonExitCode>;
+  run(): Promise<RootExitCode>;
   /**
    * The daemon's one force deadline, armed at the drain or at the exit and left armed through the disposal: whether
    * it has passed, and a promise that settles when it does.
@@ -294,5 +295,6 @@ async function createDaemonRoot(config: DaemonConfig, parts: DaemonRootParts): P
 }
 
 export type { DaemonExtensions } from "./daemon-supervision.ts";
+export type { RootExitCode } from "./root-lease.ts";
 export type { DaemonRoot, DaemonRootParts };
 export { createDaemonRoot };

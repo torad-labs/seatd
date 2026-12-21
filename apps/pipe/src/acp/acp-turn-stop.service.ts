@@ -12,7 +12,7 @@ import {
 } from "./acp-subagent-cancel.service.ts";
 import type { SubagentAcknowledgement } from "./acp-subagent-join.policy.ts";
 import { abandonAwaitedStops, awaitSubagentStop, closeEndWatches } from "./acp-subagent-stop.service.ts";
-import { type LaunchBinding, launchOf } from "./acp-task-launch.service.ts";
+import { type LaunchBinding, launchOf, recordStopOf } from "./acp-task-launch.service.ts";
 import { isOwnRow, lifecycleOfName, lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import { endReportedLate, forgetUnreportedEnds } from "./acp-task-unreported.service.ts";
@@ -100,6 +100,8 @@ function noteStopPending(state: DrawerState, taskId: string): void {
   const record = lifecycleOfName(state, taskId);
   if (record?.owner === "launch" && record.launch !== undefined && record.launch !== "conflict") {
     record.signalledLaunch = record.launch;
+    // Kept with the rows: a connection lost before the end leaves a row that says its outcome is not known here.
+    recordStopOf(state, taskId);
   }
 }
 

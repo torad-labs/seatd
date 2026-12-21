@@ -16,6 +16,7 @@ import {
 import { isGone } from "./_acp-ownership-waits.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { GONE_SUMMARY } from "./acp-carried-launches.policy.ts";
+import { UNAVAILABLE_SUMMARY } from "./acp-carried-launches.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 
 /*
@@ -266,7 +267,10 @@ function toldOf(run: Run, line: JsonRecord): readonly Found[] {
   if (line.subtype === "task_notification") {
     return [{ invariant: CLAIMED, subject: "a row was told it ended" }];
   }
-  if (line.subtype === "task_progress" && line.summary === GONE_SUMMARY) {
+  if (
+    line.subtype === "task_progress" &&
+    (line.summary === GONE_SUMMARY || line.summary === UNAVAILABLE_SUMMARY)
+  ) {
     return [{ invariant: CLAIMED, subject: "a row was told its command no longer runs" }];
   }
   return [];

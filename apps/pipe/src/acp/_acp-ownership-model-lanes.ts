@@ -35,7 +35,7 @@ const SHRINK_MS = 90_000;
 const TIMEOUT_MS = 1_200_000;
 const IS_SURVEY = Bun.env.SEATD_OWNERSHIP_SURVEY === "1";
 /** The operations that end the connection a run began on. */
-const ENDS_CONNECTION: ReadonlySet<ModelOp["kind"]> = new Set(["lose", "restart", "crash"]);
+const ENDS_CONNECTION: ReadonlySet<ModelOp["kind"]> = new Set(["lose", "restart", "crash", "unwritten"]);
 
 /** Each kind of violation a lane's survey saw: how often, and the shortest run that showed it. */
 type Surveyed = Map<string, { count: number; ops: readonly ModelOp[]; violation: Violation }>;

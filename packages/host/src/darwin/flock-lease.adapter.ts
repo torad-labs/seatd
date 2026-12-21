@@ -1,5 +1,5 @@
 import { socketPathBytesOf } from "../host-platform.ts";
-import { settleSocketPath, socketPathRefusal } from "../posix/socket-settle.ts";
+import { foreignPathRefusal, settleSocketPath, socketPathRefusal } from "../posix/socket-settle.ts";
 import { err, ok, type Result } from "../result.ts";
 import type { HeldLease, LeaseRefused, SocketLease } from "../socket-lease.port.ts";
 import { closeLocked, openLocked } from "./exlock-file.ts";
@@ -15,8 +15,26 @@ import { closeLocked, openLocked } from "./exlock-file.ts";
  * let two holders each lock a different file of the same name.
  *
  * Once the lock is held the path is settled (posix/socket-settle.ts): a stale socket this user owns is removed,
- * anything else there refuses the lease. Nothing is removed without the lock.
+ * anything else there refuses the lease. Nothing is removed without the lock. Where no lock file is there yet, the
+ * path is looked at first, so a root another program answers in is refused before the lock file is made in it (#157).
  */
+
+/**
+ * The refusal of a root another program uses, found before the lock file is made there. It is asked only where no lock
+ * file is there, since every seatd makes its lock before it binds, and the lock file is looked for again after, so a
+ * seatd that made its lock meanwhile is met through the lock as before. Nothing is written or removed.
+ */
+async function unmarkedRefusal(socketPath: string): Promise<LeaseRefused | undefined> {
+  const lockFile = Bun.file(`${socketPath}.lock`);
+  if (await lockFile.exists()) {
+    return undefined;
+  }
+  const refused = await foreignPathRefusal(socketPath);
+  if (refused === undefined || (await lockFile.exists())) {
+    return undefined;
+  }
+  return refused;
+}
 
 /** Opens the lock file with its lock, or says why not. */
 function lock(socketPath: string): Result<number, LeaseRefused> {
@@ -59,7 +77,7 @@ function heldLease(descriptor: number): HeldLease {
   };
 }
 
-/** The lease over a lock file beside each socket: the length, then the lock, then the path. */
+/** The lease over a lock file beside each socket: the length, a look at an unmarked root, the lock, then the path. */
 export function createFlockLease(): SocketLease {
   const limitBytes = socketPathBytesOf("darwin");
   return {
@@ -67,6 +85,10 @@ export function createFlockLease(): SocketLease {
       const tooLong = socketPathRefusal(socketPath, limitBytes);
       if (tooLong !== undefined) {
         return err(tooLong);
+      }
+      const foreign = await unmarkedRefusal(socketPath);
+      if (foreign !== undefined) {
+        return err(foreign);
       }
       const locked = lock(socketPath);
       if (!locked.ok) {

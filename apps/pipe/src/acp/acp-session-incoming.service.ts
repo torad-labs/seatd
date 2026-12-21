@@ -1,5 +1,6 @@
 import type { AcpConnection, JsonRecord, JsonValue } from "./acp.types.ts";
 import { openCard } from "./acp-card-close.service.ts";
+import { permissionInputKey } from "./acp-card-decision.policy.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
@@ -7,13 +8,13 @@ import { handleElicitationRequest } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
-import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
+import { type CanUseToolMcpMetadata, canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
 import { detachDeadAcpSession, withdrawAgentRequest } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { handleNotification, isTurnUpdate } from "./acp-session-notices.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
-import { permissionInputKey, placeKeyOfCard } from "./acp-start-session-approval.service.ts";
+import { placeKeyOfCard } from "./acp-start-session-approval.service.ts";
 
 /*
  * Drains incoming JSON-RPC notifications and requests from an `agy acp` connection: routes `session/update`
@@ -61,6 +62,14 @@ function answerItself(
   live.connection.respond(ask.id, permissionOutcomeOf(picked));
 }
 
+/**
+ * Only Desktop's own `ccd_session` server starts sessions. Another server whose name `agy` spells the same way shows a
+ * card of the same name, and its approval funds no launch.
+ */
+function isDesktopSessionServer(server: CanUseToolMcpMetadata["mcpServer"]): boolean {
+  return server?.name === "ccd_session" && server.source === "sdk";
+}
+
 function handlePermissionRequest(
   state: AcpSessionState,
   connection: AcpConnection,
@@ -102,6 +111,12 @@ function handlePermissionRequest(
   // was shown, by the id that card was drawn with; `agy` is answered by its request's id, whatever the card's is.
   const toolUseId = live.drawer.presentCallAwaitingLeave(callId, card);
   const questionId = state.deps.uuid();
+  // In bypass ACP would allow this call, but the place still needs Desktop's decision.
+  let origin: "desktop" | "acp" = "acp";
+  if (unprompted === "allow" && placeKey !== undefined) {
+    origin = "desktop";
+  }
+  const metadata = canUseToolMcpMetadataOf(card.mcpServerName, state, origin);
   openCard(state, questionId, {
     kind: "permission",
     agyRequestId: request.id,
@@ -109,14 +124,10 @@ function handlePermissionRequest(
     inputKey: placeKey ?? permissionInputKey(card.input),
     toolUseId,
     placeKey,
+    callId,
+    isDesktopLaunch: isDesktopSessionServer(metadata.mcpServer),
   });
   tellSessionState(state, live);
-  // In bypass ACP would allow this call, but the place still needs Desktop's decision.
-  let origin: "desktop" | "acp" = "acp";
-  if (unprompted === "allow" && placeKey !== undefined) {
-    origin = "desktop";
-  }
-  const metadata = canUseToolMcpMetadataOf(card.mcpServerName, state, origin);
   state.deps.writeLine(
     canUseToolRequest(questionId, { toolUseId, card, ...metadata, isRuleAsk: rules?.shouldAsk }),
   );

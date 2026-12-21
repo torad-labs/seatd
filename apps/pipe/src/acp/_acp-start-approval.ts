@@ -9,7 +9,7 @@ import {
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
-import { isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
+import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -32,26 +32,36 @@ function reply(request: JsonRecord | undefined, body: JsonRecord): JsonRecord {
   };
 }
 
+/** How one bridge call differs from a plain `start_session` on Desktop's own server. */
+interface CallOptions {
+  readonly server?: string;
+  readonly tool?: string;
+  readonly meta?: JsonRecord;
+  /** Aborting it hangs the call up, as `agy` does when it stops waiting. */
+  readonly signal?: AbortSignal;
+}
+
 interface ApprovalWorld {
   readonly agy: FakeAgy;
   readonly emitted: readonly JsonRecord[];
   readonly stdin: ReturnType<typeof createLineStream>;
   acpAnswer(): JsonRecord | undefined;
-  call(
-    input?: JsonRecord,
-    options?: { readonly server?: string; readonly tool?: string },
-  ): Promise<JsonRecord>;
+  /** How many of `agy`'s permission requests have been answered so far. */
+  acpAnswerCount(): number;
+  /** Ends the running turn; the next prompt `agy` is given stays open until this is called again. */
+  endTurn(): void;
+  call(input?: JsonRecord, options?: CallOptions): Promise<JsonRecord>;
   close(): Promise<void>;
 }
 
-/** A scripted `agy` whose `session/prompt` stays open until `turn` resolves, answering `respond` with `answer`. */
+/** A scripted `agy` whose `session/prompt` stays open until its turn ends, answering `respond` with `answer`. */
 function agyThatAnswers(
-  turn: PromiseWithResolvers<void>,
+  turnEnded: () => Promise<void>,
   onAnswer: (answer: JsonRecord) => void,
 ): ReturnType<typeof createFakeAgy> & { connection: { respond(_id: unknown, answer: JsonRecord): boolean } } {
   const fake = createFakeAgy(async (method) => {
     if (method === "session/prompt") {
-      await turn.promise;
+      await turnEnded();
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: ROSTER_RESULT };
@@ -89,11 +99,14 @@ async function openWorld(
   servers: readonly string[] = [SERVER],
 ): Promise<ApprovalWorld> {
   let bridge: SdkBridgeHandle | undefined;
-  let acpAnswer: JsonRecord | undefined;
-  const turn = Promise.withResolvers<void>();
-  const agy = agyThatAnswers(turn, (answer) => {
-    acpAnswer = answer;
-  });
+  const acpAnswers: JsonRecord[] = [];
+  let turn = Promise.withResolvers<void>();
+  const agy = agyThatAnswers(
+    () => turn.promise,
+    (answer) => {
+      acpAnswers.push(answer);
+    },
+  );
   const harness = createSessionHarness({ agy, argv: ["--permission-mode=bypassPermissions"] });
   const { emitted } = harness;
   const stdin = createLineStream();
@@ -127,27 +140,35 @@ async function openWorld(
     agy,
     emitted,
     stdin,
-    acpAnswer: (): JsonRecord | undefined => acpAnswer,
+    acpAnswer: (): JsonRecord | undefined => acpAnswers.at(-1),
+    acpAnswerCount: (): number => acpAnswers.length,
+    endTurn: (): void => {
+      const ended = turn;
+      turn = Promise.withResolvers<void>();
+      ended.resolve();
+    },
     async close(): Promise<void> {
       turn.resolve();
       stdin.end();
       await running;
     },
-    call: (
-      input: JsonRecord = INPUT,
-      options: { readonly server?: string; readonly tool?: string } = {},
-    ): Promise<JsonRecord> => callStart({ urlPrefix, token }, input, options),
+    call: (input: JsonRecord = INPUT, options: CallOptions = {}): Promise<JsonRecord> =>
+      callStart({ urlPrefix, token }, input, options),
   };
 }
 
 async function callStart(
   bridge: Pick<SdkBridgeHandle, "urlPrefix" | "token">,
   input: JsonRecord,
-  options: { readonly server?: string; readonly tool?: string },
+  options: CallOptions,
 ): Promise<JsonRecord> {
   const server = options.server ?? SERVER;
   const tool = options.tool ?? "start_session";
   const { urlPrefix, token } = bridge;
+  let params: JsonRecord = { name: tool, arguments: input };
+  if (options.meta !== undefined) {
+    params = { name: tool, arguments: input, _meta: options.meta };
+  }
   const response = await fetch(`${urlPrefix}/${server}`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -155,8 +176,9 @@ async function callStart(
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: tool, arguments: input },
+      params,
     }),
+    signal: options.signal ?? null,
   });
   const body: unknown = await response.json();
   if (!isJsonRecord(body)) {
@@ -189,10 +211,45 @@ function refuseMcp(world: ApprovalWorld, request: JsonRecord | undefined, text =
   world.stdin.push(reply(request, wireObject([["mcp_response", answer]])));
 }
 
+function callMetaOf(request: JsonRecord | undefined): JsonRecord | undefined {
+  return recordField(recordField(recordField(recordField(request, "request"), "message"), "params"), "_meta");
+}
+
+function toolUseIdOf(request: JsonRecord | undefined): string {
+  return stringField(recordField(request, "request"), "tool_use_id") ?? "";
+}
+
+/** `agy` asks leave to call `start_session` with `INPUT`, as its call `callId`, on the server it names `server`. */
+function askAcpStart(
+  world: ApprovalWorld,
+  ask: { readonly server?: string; readonly callId?: string; readonly requestId?: string } = {},
+): void {
+  const callId = ask.callId ?? "start-place";
+  world.agy.emit({
+    jsonrpc: "2.0",
+    id: ask.requestId ?? `acp-${callId}`,
+    method: "session/request_permission",
+    params: {
+      toolCall: {
+        toolCallId: callId,
+        name: "call_mcp_tool",
+        rawInput: wireObject([
+          ["ServerName", ask.server ?? SERVER],
+          ["ToolName", "start_session"],
+          ["Arguments", INPUT],
+        ]),
+      },
+      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
+    },
+  });
+}
+
 export type { ApprovalWorld };
 export {
   APPROVAL_REFUSAL,
+  askAcpStart,
   CHANGE_REFUSAL,
+  callMetaOf,
   completeMcp,
   INPUT,
   OK_RESULT,
@@ -201,4 +258,5 @@ export {
   reply,
   requests,
   SERVER,
+  toolUseIdOf,
 };

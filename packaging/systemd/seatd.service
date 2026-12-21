@@ -39,6 +39,10 @@ OOMScoreAdjust=-400
 TimeoutStartSec=45s
 Restart=on-failure
 RestartSec=2s
+# 73 is the daemon's refusal of a root whose socket is not seatd's: another program answers there, another user owns
+# it, or it is not a socket. Starting it again cannot help until a person acts (docs/deployment.md), so systemd leaves
+# it stopped and failed rather than starting it every 2 s. A crash, its watchdog and any other failure still restart.
+RestartPreventExitStatus=73
 # The daemon's working directory is where a seat starts when nothing else names a folder.
 WorkingDirectory=%h
 ExecStart=%h/.local/lib/seatd/seatd-daemon

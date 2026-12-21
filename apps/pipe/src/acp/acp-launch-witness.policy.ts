@@ -19,6 +19,11 @@ const HOOK_TIMEOUT_SECONDS = 30;
 const SAFE_NAME = /^[\w-]{1,128}$/u;
 /** The task `agy` makes of a command it leaves running: its conversation and the step of the call. */
 const NATIVE_TASK = /^(?<conversation>[\w-]+)\/task-(?<step>\d+)$/u;
+/**
+ * The task of a call that `agy` left running under a task name another call of the connection holds already: that
+ * name, then `+` and the call's own id. Each call left running so owns a name, and a row, of its own.
+ */
+const OWNED_TASK = /^(?<task>[\w-]+\/task-\d+)\+(?<call>[\w-]{1,128})$/u;
 const SCHEDULE_REFUSAL =
   "This session's schedules are run by Seatd, so that each one can be stopped on its own. Call the `schedule` tool " +
   "of the `seatd_owned_schedules` MCP server instead, with `prompt` and exactly one of `delaySeconds` or `cron`; its " +
@@ -75,9 +80,12 @@ function launchHookVerdictOf(
   return { kind: "allow", announcement: { conversationId, callId, names, command } };
 }
 
-/** The name a task's launch is recorded under: a call's own id, or the task `agy` made of the call. */
+/**
+ * The name a task's launch is recorded under: a call's own id, or the task `agy` made of the call; or, for a task
+ * owned beside another call's (`ownedTaskNameOf`), the name its row is recorded under.
+ */
 function launchNameOfTask(taskId: string): string | undefined {
-  if (SAFE_NAME.test(taskId)) {
+  if (SAFE_NAME.test(taskId) || OWNED_TASK.test(taskId)) {
     return taskId;
   }
   const task = NATIVE_TASK.exec(taskId)?.groups;
@@ -85,6 +93,23 @@ function launchNameOfTask(taskId: string): string | undefined {
     return taskId;
   }
   return undefined;
+}
+
+/**
+ * The name a call's task is owned by when `agy` left the call running under a task name another call holds already:
+ * nothing when either the name or the call's id is none a record may hold.
+ */
+function ownedTaskNameOf(task: string, callId: string): string | undefined {
+  const owned = `${task}+${callId}`;
+  if (OWNED_TASK.test(owned)) {
+    return owned;
+  }
+  return undefined;
+}
+
+/** The task name `agy` gave a task known by `name`: the name itself, or the one an owned name was made from. */
+function agyTaskOf(name: string): string {
+  return OWNED_TASK.exec(name)?.groups?.task ?? name;
 }
 
 /** The hook's answer on stdout, as `agy` reads it. */
@@ -193,10 +218,12 @@ exec ${shellWord(options.realShell)} "$@"
 
 export type { LaunchAnnouncement, LaunchHookVerdict };
 export {
+  agyTaskOf,
   launchHookReplyOf,
   launchHooksFileOf,
   launchHookVerdictOf,
   launchNameOfTask,
   launchShimOf,
+  ownedTaskNameOf,
   WITNESSED_SHELLS,
 };

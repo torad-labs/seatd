@@ -1,5 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
-import { announceLaunchSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
+import {
+  announceLaunchSync,
+  recordLaunchArrivalSync,
+} from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { run } from "./_acp-carried-scene.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
 import { createLaunchWitness, type LaunchWitness } from "./acp-launch-witness.adapter.ts";
@@ -79,6 +82,35 @@ test("a task name two launches claimed is ambiguous", () => {
   const task = announce(dir, "call-a", STEP);
   announce(dir, "call-b", STEP);
   expect(bindings.callOf(task)).toBe("ambiguous");
+});
+
+test("a call id whose own record is not there while a task's record names its launch reads as not read, never as none", () => {
+  const dir = witnessDir();
+  const bindings = launchBindingsOf({ dir }, (): void => undefined);
+  announce(dir, "call-a", STEP);
+  // The id's own record is moved away; the task's record of the same launch stays.
+  const own = recordOf(dir, "call-a");
+  run("mv", own, `${own}.away`);
+  expect(bindings.bindingOf?.("call-a")).toBeUndefined();
+  expect(bindings.callBindingOf?.("call-a")).toBe("unreadable");
+  // An id nothing was ever announced for is still none, and one whose record is back reads as it says.
+  expect(bindings.callBindingOf?.("call-z")).toBeUndefined();
+  run("mv", `${own}.away`, own);
+  expect(bindings.callBindingOf?.("call-a")).toMatchObject({ callId: "call-a", task: "conv-1/task-4" });
+});
+
+test("a call id whose launches' records are moved away whole reads as not read, never as none, before its shell arrives or after", () => {
+  const dir = witnessDir();
+  const bindings = launchBindingsOf({ dir }, (): void => undefined);
+  const names = { conversationId: "conv-1", callId: "call-a", command: "sleep 300" } as const;
+  const token = announceLaunchSync(dir, { ...names, names: ["call-a", `conv-1/task-${STEP}`] });
+  // The hook made the folder of names before it returned: with a launch recorded, one not there was lost.
+  run("mv", `${dir}/names`, `${dir}/names-away`);
+  expect(bindings.callBindingOf?.("call-a")).toBe("unreadable");
+  expect(recordLaunchArrivalSync(dir, token, "arrived")).toEqual({ kind: "written" });
+  expect(bindings.callBindingOf?.("call-a")).toBe("unreadable");
+  run("mv", `${dir}/names-away`, `${dir}/names`);
+  expect(bindings.callBindingOf?.("call-a")).toMatchObject({ callId: "call-a", token });
 });
 
 test("a witness folder that is gone answers nothing", () => {

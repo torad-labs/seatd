@@ -1,8 +1,9 @@
 import type { JsonRecord, ToolCard } from "./acp.types.ts";
 import { type LaunchClaim, launchOwnershipOf } from "./acp-launch-owner.policy.ts";
-import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
+import { agyTaskOf } from "./acp-launch-witness.policy.ts";
 import { lifecycleOfName, logLifecycle, openCall } from "./acp-task-lifecycle.service.ts";
 import type { NamedLaunch, TaskLifecycle, WitnessedRow } from "./acp-task-lifecycle.types.ts";
+import { invocationOf, stopOf, taskOf } from "./acp-task-row-fields.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
 
 /*
@@ -107,7 +108,8 @@ function recordRows(state: DrawerState, record: TaskLifecycle): void {
  * - one launch that no invocation holds is kept for the earlier use. That use is not bound to it by this, since the
  *   id no longer tells it from a later launch; but no later use is given it, under any name.
  * - more than one launch, or a record that could not be read, while a use of the id holds none: which launch the
- *   earlier uses' are cannot be told, so neither can any be told as this use's.
+ *   earlier uses' are cannot be told, so neither can any be told as this use's. Nothing recorded under the id while
+ *   a launch of it is recorded under a task's name is such a record: what the id held was lost, not empty.
  * - an earlier command still open that holds no launch and is not refused one: a launch recorded under the id from
  *   here on may be its, and nothing recorded says which use it was announced for.
  * In the last two this use is bound to none for good, and its rows are recorded so. A reading that succeeds
@@ -122,7 +124,7 @@ function keepEarlierLaunches(state: DrawerState, record: TaskLifecycle, earlier:
   if (bindingOf === undefined) {
     return;
   }
-  const found = bindingOf(record.callId);
+  const found = (state.deps.launchBindings?.callBindingOf ?? bindingOf)(record.callId);
   const isUntold = found === "ambiguous" || found === "unreadable";
   if (found !== undefined && found !== "ambiguous" && found !== "unreadable" && !byLaunch.has(found.token)) {
     byLaunch.set(found.token, earlier);
@@ -190,15 +192,18 @@ function claimOf(
   if (record.launch !== "conflict") {
     held = record.launch;
   }
+  let task: string | undefined;
   let underTask: NamedLaunch;
   if (record.alias !== undefined) {
-    underTask = bindingOf(record.alias);
+    task = agyTaskOf(record.alias);
+    underTask = bindingOf(task);
   }
   let underCall: NamedLaunch;
-  if (held === undefined && isToldByCallId(state, record)) {
+  // Asked of a launch already held too while the task's name finds more than one: only the call's id tells its own.
+  if ((held === undefined || underTask === "ambiguous") && isToldByCallId(state, record)) {
     underCall = bindingOf(record.callId);
   }
-  return { callId, held, underCall, underTask, task: record.alias };
+  return { callId, held, underCall, underTask, task };
 }
 
 /**
@@ -294,22 +299,10 @@ function launchHolderOf(state: DrawerState, name: string): TaskLifecycle | undef
  * its launch by.
  */
 function waitingNameOf(state: DrawerState, record: TaskLifecycle): string | undefined {
-  if (isToldByCallId(state, record) && taskOf(record) === record.alias) {
+  if (isToldByCallId(state, record) && (record.alias === undefined || taskOf(record) !== undefined)) {
     return record.callId;
   }
   return undefined;
-}
-
-/**
- * The name `agy` gave the invocation's task, as its rows are recorded with it: what a launch found under its call's
- * id must have been announced as to be its (`acp-launch-owner.policy.ts`), told again wherever its rows are read.
- * Nothing while it has none, and for a name no record may hold.
- */
-function taskOf(record: TaskLifecycle): string | undefined {
-  if (record.alias === undefined || launchNameOfTask(record.alias) === undefined) {
-    return undefined;
-  }
-  return record.alias;
 }
 
 /**
@@ -332,19 +325,6 @@ function recordedLaunchOf(
   return { launchName: waitingName, launch: undefined };
 }
 
-/**
- * Which invocation of its connection a record is, as its rows are recorded with it: the id `agy` gave its call (the
- * name of its task, for a task no call was tied to) and which use of that it is. Two rows that say the same are one
- * invocation's, and are told so wherever they are read again.
- */
-function invocationOf(record: TaskLifecycle): string | undefined {
-  if (launchNameOfTask(record.callId) === undefined) {
-    // No name a record may hold: the row is recorded as one whose invocation is not told.
-    return undefined;
-  }
-  return `${record.callId}#${record.sequence}`;
-}
-
 /** What the connection's witness is told of a row Desktop is shown for the invocation. */
 function witnessedRowOf(
   state: DrawerState,
@@ -360,7 +340,19 @@ function witnessedRowOf(
     description: row.description,
     invocation: invocationOf(record),
     task: taskOf(record),
+    stop: stopOf(record),
   };
+}
+
+/**
+ * Records every row of the invocation `name` means again, once a Stop of it changed what its records keep
+ * (`stopOf`): what the connection accepted then outlives the connection, as the rows do.
+ */
+function recordStopOf(state: DrawerState, name: string): void {
+  const record = lifecycleOfName(state, name);
+  if (record?.owner === "launch") {
+    recordRows(state, record);
+  }
 }
 
 /**
@@ -394,4 +386,13 @@ function noteRow(
 }
 
 export type { LaunchBinding };
-export { bindAtTurnEnd, bindLaunch, isCutOff, launchHolderOf, launchOf, noteRow, openInvocation };
+export {
+  bindAtTurnEnd,
+  bindLaunch,
+  isCutOff,
+  launchHolderOf,
+  launchOf,
+  noteRow,
+  openInvocation,
+  recordStopOf,
+};

@@ -164,7 +164,8 @@ With `--json` placed before the command, an ordinary invocation prints one envel
 - A refusal can still carry `result` (for example `doctor`'s checks, the row of a failed delivery, or the detail of a
   `resolve` refusal).
 - A refusal with a known next step adds `"hint"`: `NO_TOKEN` and `UNREACHABLE` name the start order (`seatd-holder`,
-  then `seatd-daemon`) and `seatd doctor`. A `USAGE` refusal for an unknown command adds `"suggestion"`.
+  then `seatd-daemon`) and `seatd doctor`. On a Mac whose launch agents are not in `~/Library/LaunchAgents`, the hint
+  says the service is not installed and points at the install steps instead of naming them. A `USAGE` refusal for an unknown command adds `"suggestion"`.
 - Parsed `workspace` and `inbox` actions add `"action"` (for example `"action":"send"`); family-level usage errors may
   omit it.
 - `result` keys are the daemon's wire names. Some unset fields are `null`; others are omitted.

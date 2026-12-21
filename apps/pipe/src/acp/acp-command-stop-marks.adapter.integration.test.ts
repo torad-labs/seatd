@@ -1,19 +1,10 @@
 import { afterAll, expect, test } from "bun:test";
-import { hostProcesses } from "../composition/platform.ts";
 import { run } from "./_acp-carried-scene.ts";
-import { countingCommand, probeOf, signalsHeard } from "./_acp-counting-job.ts";
-import { stopNamed, stopsUnder, tokenNamed } from "./_acp-launch-stops-scene.ts";
-import {
-  heard,
-  inScene,
-  isProcessRunning,
-  type Launched,
-  launchCall,
-  ownGroup,
-  type Scene,
-} from "./_acp-launch-witness-scene.ts";
+import { signalsHeard } from "./_acp-counting-job.ts";
+import { stopNamed } from "./_acp-launch-stops-scene.ts";
+import { inScene, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
-import type { WitnessLaunches } from "./acp-command-stop.adapter.ts";
+import { counting, type Stopping } from "./_acp-stopping-job.ts";
 import { forgetIntent, markOf, noteIntent } from "./acp-command-stop-markers.adapter.ts";
 
 /*
@@ -28,40 +19,7 @@ import { forgetIntent, markOf, noteIntent } from "./acp-command-stop-markers.ada
 afterAll(endOwned);
 
 const PLAIN = { isScheduleDenied: false };
-/** A stop given this long answers a command that does not end as still running, at once. */
-const AT_ONCE_MS = 20;
 const OWNER_ONLY = "600";
-
-interface Stopping {
-  readonly child: Launched;
-  readonly said: ReturnType<typeof heard>;
-  /** The marker the job answers (`_acp-counting-job.ts`). */
-  readonly probe: string;
-  readonly token: string;
-  /** Another connection, or another translator, that holds the same folder: it remembers nothing of the first. */
-  stops(log?: string[]): WitnessLaunches;
-}
-
-async function counting(scene: Scene, callId: string): Promise<Stopping> {
-  const probe = probeOf(scene);
-  const child = await launchCall(scene, { callId, command: countingCommand(probe) });
-  const said = heard(child);
-  await said.until("ready");
-  const stops = (log: string[] = []): WitnessLaunches =>
-    stopsUnder({
-      witnessDir: scene.witness.dir,
-      facts: hostProcesses,
-      observeMs: AT_ONCE_MS,
-      log: (line: string): void => {
-        log.push(line);
-      },
-    });
-  const token = tokenNamed(stops(), callId);
-  if (token === undefined || token === "ambiguous") {
-    throw new Error(`no one launch is bound to ${callId}`);
-  }
-  return { child, said, probe, token, stops };
-}
 
 /**
  * How many stop signals the job said it was sent before the test's marker (`signalsHeard`), asked once the last stop
@@ -158,28 +116,51 @@ test("a stop that cannot first be written down sends nothing", async () => {
   });
 });
 
-test("a stop's mark moved aside after its signal was sent is lost history, not a launch never signalled: a stop asked of another connection of the folder is uncertain, and the command is signalled once in all", async () => {
-  await inScene(PLAIN, async (scene) => {
-    const stopping = await counting(scene, "call-lost-mark");
-    const mark = `${scene.witness.dir}/signalled/${stopping.token}`;
-    const first = stopping.stops();
-    expect((await stopNamed(first, "call-lost-mark")).outcome).toBe("pending");
-    expect(await Bun.file(mark).text()).toBe("sent\n");
-    first.close();
-    // Only the mark goes: the launch's own record, and everything else of the folder, is where it was.
-    await Bun.$`mv ${mark} ${scene.witness.dir}/mark-moved-aside`.quiet();
-    const lines: string[] = [];
-    const second = stopping.stops(lines);
-    expect((await stopNamed(second, "call-lost-mark")).outcome).toBe("uncertain");
-    expect((await stopNamed(second, "call-lost-mark")).outcome).toBe("uncertain");
-    expect(isProcessRunning(stopping.child.pid)).toBe(true);
-    expect(await Bun.file(mark).exists()).toBe(false);
-    expect(lines.join("\n")).toContain("what was done to it is not known");
-    expect(lines.join("\n")).toContain("an earlier stop of it may have been sent");
-    expect(await signalsOf(stopping)).toBe(1);
-    second.close();
-  });
-});
+/** What is lost of a launch's folder after a stop signalled its command, and what a later stop says of it. */
+const LOST = [
+  {
+    lost: "its mark moved aside, all else of the folder where it was",
+    said: ["what was done to it is not known", "an earlier stop of it may have been sent"],
+    lose: async (dir: string, token: string): Promise<void> => {
+      await Bun.$`mv ${dir}/signalled/${token} ${dir}/mark-moved-aside`.quiet();
+    },
+  },
+  {
+    lost: "the folder put back whole as it was before the stop: the record that no stop was begun back, and no mark",
+    said: ["what was done to it was lost"],
+    lose: async (dir: string, token: string): Promise<void> => {
+      await Bun.$`rm ${dir}/signalled/${token}`.quiet();
+      await Bun.write(`${dir}/unsignalled/${token}`, "");
+      await Bun.$`chmod ${OWNER_ONLY} ${dir}/unsignalled/${token}`.quiet();
+    },
+  },
+] as const;
+
+test.each(LOST)(
+  "a stop's history lost after its signal was sent, by $lost, is not a launch never signalled: a stop asked of another connection of the folder is uncertain, and the command is signalled once in all",
+  async ({ said, lose }) => {
+    await inScene(PLAIN, async (scene) => {
+      const stopping = await counting(scene, "call-lost-mark");
+      const mark = `${scene.witness.dir}/signalled/${stopping.token}`;
+      const first = stopping.stops();
+      expect((await stopNamed(first, "call-lost-mark")).outcome).toBe("pending");
+      expect(await Bun.file(mark).text()).toBe("sent\n");
+      first.close();
+      await lose(scene.witness.dir, stopping.token);
+      const lines: string[] = [];
+      const second = stopping.stops(lines);
+      expect((await stopNamed(second, "call-lost-mark")).outcome).toBe("uncertain");
+      expect((await stopNamed(second, "call-lost-mark")).outcome).toBe("uncertain");
+      expect(isProcessRunning(stopping.child.pid)).toBe(true);
+      expect(await Bun.file(mark).exists()).toBe(false);
+      for (const line of said) {
+        expect(lines.join("\n")).toContain(line);
+      }
+      expect(await signalsOf(stopping)).toBe(1);
+      second.close();
+    });
+  },
+);
 
 test("a launch has, from its announcement, the record that no stop was begun on it, which gives place to the mark when one is: with that record gone and no mark, the stop is uncertain and sends nothing", async () => {
   await inScene(PLAIN, async (scene) => {

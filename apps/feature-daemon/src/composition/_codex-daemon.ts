@@ -1,6 +1,5 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import type { SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
-import type { DaemonExitCode } from "#features/daemon/daemon.service.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import { createSeatScopesMemory } from "#features/seats/seat-scopes.memory.ts";
 import type {
@@ -22,6 +21,7 @@ import {
   recordingLauncher,
   unwrap,
 } from "../../e2e/_harness.ts";
+import type { RootExitCode } from "./daemon-root.ts";
 import { createTestRoot, type TestRoot } from "./test-root.ts";
 
 /*
@@ -139,10 +139,10 @@ async function publishedToken(path: string): Promise<string> {
 
 /** Connects the host once the daemon's token answers a handshake; throws if the run ends first or never answers. */
 async function connectHost(root: TestRoot, exited: DaemonRun): Promise<HostConnection> {
-  let bootExit: DaemonExitCode | undefined;
+  let bootExit: RootExitCode | undefined;
   let bootError: unknown;
   void exited.then(
-    (code: DaemonExitCode): void => {
+    (code: RootExitCode): void => {
       bootExit = code;
     },
     (error: unknown): void => {
