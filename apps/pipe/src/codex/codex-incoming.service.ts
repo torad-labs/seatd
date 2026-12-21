@@ -6,7 +6,11 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
 import { compactCodexThread } from "./codex-compaction.service.ts";
-import { detachDeadCodexSession, JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
+import {
+  detachDeadCodexSession,
+  JSON_RPC_INTERNAL_ERROR,
+  retireResolvedApproval,
+} from "./codex-events.service.ts";
 import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { itemShownOf } from "./codex-items.policy.ts";
 import { type LiveLine, liveLineOf } from "./codex-live-line.service.ts";
@@ -236,6 +240,12 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
           line.live.unknownNoticesLogged.add(line.method);
           state.deps.log(`seatd-pipe --codex: codex sent ${line.method}: ${decision.why}`);
         }
+      },
+    ],
+    [
+      "request-resolved",
+      (state: CodexLineState, line: LiveLine): undefined => {
+        retireResolvedApproval(state, line.live.connection, line.params.requestId);
       },
     ],
     ["not-shown", (): undefined => undefined],

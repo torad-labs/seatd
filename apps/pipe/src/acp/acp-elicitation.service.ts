@@ -155,8 +155,12 @@ function settleElicitationResponse(
     return;
   }
   const body = recordField(response, "response");
+  // An answer naming another question's card is not this one's.
+  const toolUseId = stringField(body, "toolUseID");
   const isAllowed =
-    stringField(response, "subtype") === "success" && stringField(body, "behavior") === "allow";
+    stringField(response, "subtype") === "success" &&
+    stringField(body, "behavior") === "allow" &&
+    (toolUseId === undefined || toolUseId === pending.batchToolUseId);
   if (!isAllowed) {
     declinePendingElicitation(live, pending);
     return;

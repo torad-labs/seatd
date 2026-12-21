@@ -134,7 +134,7 @@ function createElicitationAgy(options: {
   };
 }
 
-function allowAskResponse(requestId: string): JsonRecord {
+function allowAskResponse(requestId: string, naming: JsonRecord = {}): JsonRecord {
   return {
     type: "control_response",
     response: wireObject([
@@ -145,51 +145,62 @@ function allowAskResponse(requestId: string): JsonRecord {
         wireObject([
           ["behavior", "allow"],
           ["updatedInput", { answers: { "How should new surfaces be built?": "Comp-first (Recommended)" } }],
+          ...Object.entries(naming),
         ]),
       ],
     ]),
   };
 }
 
-test("elicitation/create prompts Desktop with AskUserQuestion even in bypassPermissions mode and returns answers to agy", async () => {
-  const firstPrompt = Promise.withResolvers<AcpAnswer>();
-  let initCapabilities: JsonRecord | undefined;
-  const agy = createElicitationAgy({
-    firstPrompt,
-    onInitialize: (caps: JsonRecord | undefined): void => {
-      initCapabilities = caps;
-    },
-  });
-  const harness = createSessionHarness({
-    argv: ["--model=claude-antigravity--gem-4-neon", "--permission-mode=bypassPermissions"],
-    agy,
-  });
-  const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
-  stdin.push(controlLine("init-1", { subtype: "initialize" }));
-  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
-  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Design the hero" } });
+test.each([
+  ["returns answers to agy", {}, { action: "accept", content: { q1: "1" } }],
+  // An answer that names another card answers a different question, so this one's is not taken from it.
+  [
+    "declines an answer naming another card",
+    wireObject([["toolUseID", "not-that-id"]]),
+    { action: "decline" },
+  ],
+] as const)(
+  "elicitation/create prompts Desktop with AskUserQuestion even in bypassPermissions mode and %s",
+  async (_name, naming, expected) => {
+    const firstPrompt = Promise.withResolvers<AcpAnswer>();
+    let initCapabilities: JsonRecord | undefined;
+    const agy = createElicitationAgy({
+      firstPrompt,
+      onInitialize: (caps: JsonRecord | undefined): void => {
+        initCapabilities = caps;
+      },
+    });
+    const harness = createSessionHarness({
+      argv: ["--model=claude-antigravity--gem-4-neon", "--permission-mode=bypassPermissions"],
+      agy,
+    });
+    const stdin = createLineStream();
+    const running = runAcpSession(harness.deps, stdin.iterable);
+    stdin.push(controlLine("init-1", { subtype: "initialize" }));
+    await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+    stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Design the hero" } });
 
-  await waitUntil(() => findAskUserQuestionRequest(harness.emitted) !== undefined);
-  const requestId = stringField(findAskUserQuestionRequest(harness.emitted), "request_id") ?? "";
-  stdin.push(allowAskResponse(requestId));
+    await waitUntil(() => findAskUserQuestionRequest(harness.emitted) !== undefined);
+    const requestId = stringField(findAskUserQuestionRequest(harness.emitted), "request_id") ?? "";
+    stdin.push(allowAskResponse(requestId, naming));
 
-  await waitUntil(() => agy.responses.some((reply) => reply.id === ELICITATION_RPC_ID));
-  agy.emit(
-    updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "call_ask_1", status: "completed" }),
-  );
-  firstPrompt.resolve(END);
-  await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
-  stdin.end();
-  await running;
+    await waitUntil(() => agy.responses.some((reply) => reply.id === ELICITATION_RPC_ID));
+    agy.emit(
+      updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "call_ask_1", status: "completed" }),
+    );
+    firstPrompt.resolve(END);
+    await waitUntil(() => harness.emitted.some((line) => line.type === "result"));
+    stdin.end();
+    await running;
 
-  expect(initCapabilities).toEqual({ elicitation: { form: {} } });
-  expect(agy.responses.find((reply) => reply.id === ELICITATION_RPC_ID)?.result).toEqual({
-    action: "accept",
-    content: { q1: "1" },
-  });
-  expect(JSON.stringify(harness.emitted)).toContain("Your questions have been answered:");
-});
+    expect(initCapabilities).toEqual({ elicitation: { form: {} } });
+    expect(agy.responses.find((reply) => reply.id === ELICITATION_RPC_ID)?.result).toEqual(expected);
+    expect(JSON.stringify(harness.emitted).includes("Your questions have been answered:")).toBe(
+      expected.action === "accept",
+    );
+  },
+);
 
 test("typing a chat reply while AskUserQuestion is open cancels elicitation and steers straight into agy without queueing", async () => {
   const firstPrompt = Promise.withResolvers<AcpAnswer>();
