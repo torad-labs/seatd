@@ -5,6 +5,7 @@ import type {
   AcpSessionMapping,
   AgyCommand,
   DiscoveredSkills,
+  EffortRefusal,
   JsonRecord,
   ParsedMcpServers,
   SdkBridgeHandle,
@@ -120,8 +121,11 @@ interface AcpSessionState {
   mcpRefreshChain: Promise<void>;
   currentModel: string;
   currentEffort: string | undefined;
-  /** What `agy` said at its last open when it refused the session's effort; none when it took it. */
-  effortRefusal?: string | undefined;
+  /**
+   * What `agy` said when it refused an effort, and the level it refused: a refusal belongs to the request that
+   * elicited it, so a later change is never answered with another level's words. None when `agy` took it.
+   */
+  effortRefusal?: EffortRefusal | undefined;
   permissionMode: string;
   /** Ordered Desktop mode changes that must settle before admitting the next Desktop or peer prompt. */
   pendingMode?: Promise<void> | undefined;

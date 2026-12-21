@@ -4,6 +4,7 @@ import type {
   AcpMcpServer,
   AcpSessionDeps,
   AgyRoster,
+  EffortRefusal,
   JsonRecord,
 } from "./acp.types.ts";
 import { desktopModelOf, upstreamModelOf } from "./acp-args.policy.ts";
@@ -94,7 +95,7 @@ type SentConfig =
 /** How the initial configuration went; `effortRefusal` is what `agy` said when it opened without the effort asked for. */
 type InitialConfigResult =
   | Exclude<SentConfig, { kind: "ok" }>
-  | { readonly kind: "ok"; readonly effortRefusal: string | undefined };
+  | { readonly kind: "ok"; readonly effortRefusal: EffortRefusal | undefined };
 
 async function sendInitialConfig(
   connection: AcpConnection,
@@ -130,6 +131,8 @@ async function applyInitialConfig(
     readonly deps: AcpSessionDeps;
     readonly model: string | undefined;
     readonly effort?: string | undefined;
+    /** Told the refusal the moment `agy` gives it, before this open awaits the mode or the session record. */
+    readonly onEffortRefused?: ((refusal: EffortRefusal) => void) | undefined;
     readonly permissionMode: string;
   },
 ): Promise<InitialConfigResult> {
@@ -145,7 +148,7 @@ async function applyInitialConfig(
       return modelResult;
     }
   }
-  let effortRefusal: string | undefined;
+  let effortRefusal: EffortRefusal | undefined;
   if (options.effort !== undefined) {
     const effortResult = await sendInitialConfig(connection, options.deps, {
       method: "session/set_config_option",
@@ -156,7 +159,10 @@ async function applyInitialConfig(
       return effortResult;
     }
     if (effortResult.kind === "refused") {
-      effortRefusal = effortResult.message;
+      effortRefusal = { effort: options.effort, message: effortResult.message };
+      // Said now, not after the open: a session closed while the mode or the session record is awaited still
+      // answers the change that asked for this level with what `agy` said of it.
+      options.onEffortRefused?.(effortRefusal);
     }
   }
   const mode = agyModeOf(options.permissionMode);

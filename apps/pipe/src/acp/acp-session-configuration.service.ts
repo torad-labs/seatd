@@ -37,15 +37,18 @@ async function answerByOpening(
   } catch (error: unknown) {
     // The caller answers the failure. An open that threw left no `agy` adopted, so the session must not keep a
     // change Desktop is told failed.
+    const refusal = staged.refusalAfterOpen?.();
     staged.restore();
     if (state.isClosed) {
-      state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
+      state.deps.writeLine(controlError(requestId, refusal ?? CLOSED_BEFORE_ANSWER));
       return;
     }
     throw error;
   }
   if (state.isClosed) {
-    state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
+    // A level `agy` already refused is answered with what it said, even when the close cut the rest of the open
+    // short: the answer is known, and "closed before agy answered" would hide it.
+    state.deps.writeLine(controlError(requestId, staged.refusalAfterOpen?.() ?? CLOSED_BEFORE_ANSWER));
     return;
   }
   if (revived === undefined) {
@@ -103,7 +106,12 @@ function stageEffort(state: AcpSessionState, effort: string): StagedChange {
       if (state.currentEffort === effort) {
         return undefined;
       }
-      return `agy did not take effort ${effort}: ${state.effortRefusal ?? "it runs at the level it has"}`;
+      // Only `agy`'s words about this very level: a refusal of another one is not this change's reason.
+      let said = "it runs at the level it has";
+      if (state.effortRefusal?.effort === effort) {
+        said = state.effortRefusal.message;
+      }
+      return `agy did not take effort ${effort}: ${said}`;
     },
   };
 }

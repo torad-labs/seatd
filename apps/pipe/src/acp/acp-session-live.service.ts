@@ -1,4 +1,11 @@
-import type { AcpConnection, AcpMcpServer, AgyCommand, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
+import type {
+  AcpConnection,
+  AcpMcpServer,
+  AgyCommand,
+  EffortRefusal,
+  JsonRecord,
+  ParsedMcpServers,
+} from "./acp.types.ts";
 import {
   ensureModelIds,
   mcpFolderNamesOf,
@@ -64,6 +71,13 @@ async function spawnLiveAcp(
       mcp: mcpViewOf(state),
       currentModel: options.openedModel,
       currentEffort: options.openedEffort,
+      // Recorded the moment `agy` answers, so a close during the rest of the open does not lose its words.
+      onEffortRefused: (refusal: EffortRefusal): void => {
+        state.effortRefusal = refusal;
+        if (state.currentEffort === refusal.effort) {
+          state.currentEffort = undefined;
+        }
+      },
       permissionMode: options.openedPermissionMode,
       resumeSessionId: state.resumeSessionId,
       shouldSkipSystemInit: state.hasEmittedSystemInit,
@@ -134,9 +148,11 @@ async function openAndAdoptLiveSession(
   if (state.currentModel === snapshot.openedModel) {
     state.currentModel = opened.currentModel;
   }
-  // `agy` kept its own effort: the session stops holding, and telling Desktop, the level it did not take.
-  state.effortRefusal = undefined;
-  if (opened.effortRefusal !== undefined && state.currentEffort === snapshot.openedEffort) {
+  // `agy` kept its own effort: the session stops holding, and telling Desktop, the level it did not take. The
+  // refusal itself was recorded as it arrived (`onEffortRefused`); this is where the session gives the level up.
+  if (opened.effortRefusal === undefined) {
+    state.effortRefusal = undefined;
+  } else if (state.currentEffort === snapshot.openedEffort) {
     state.currentEffort = undefined;
     state.effortRefusal = opened.effortRefusal;
   }

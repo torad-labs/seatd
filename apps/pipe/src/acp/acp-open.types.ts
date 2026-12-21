@@ -4,6 +4,7 @@ import type {
   AcpSessionMapping,
   AgyCommand,
   AgyRoster,
+  EffortRefusal,
   JsonRecord,
   SessionRecord,
   TranscriptStore,
@@ -48,7 +49,7 @@ interface OpenedAcpResult {
     | undefined;
   readonly unusableReason: string | undefined;
   /** What `agy` said when it opened but refused the effort asked for; it runs at the level it has. */
-  readonly effortRefusal?: string | undefined;
+  readonly effortRefusal?: EffortRefusal | undefined;
 }
 
 interface OpenSessionOptions {
@@ -72,6 +73,11 @@ interface OpenSessionOptions {
    * `agy` refused is not asked for again at every reopen.
    */
   readonly currentEffort: string | undefined;
+  /**
+   * Called the moment `agy` answers the effort request, before the open awaits anything else, so a session closed
+   * during the rest of the open still answers the change with `agy`'s own words.
+   */
+  onEffortRefused?: ((refusal: EffortRefusal) => void) | undefined;
   readonly permissionMode: string;
   readonly resumeSessionId?: string | undefined;
   readonly shouldSkipSystemInit?: boolean | undefined;
