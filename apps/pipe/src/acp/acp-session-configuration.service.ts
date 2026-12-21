@@ -4,6 +4,7 @@ import { CLOSED_BEFORE_ANSWER, unusableReasonOf } from "./acp-control.policy.ts"
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { flagWriteOf } from "./acp-flag-settings.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { folderPlacesOf } from "./acp-permission-rules.policy.ts";
@@ -218,9 +219,15 @@ async function handleApplyFlagSettings(
     state.deps.writeLine(unsupportedReplyOf(requestId, permissionsRefusalOf(settings, state.deps.home)));
     return;
   }
-  const effort = stringField(settings, "effortLevel");
-  if (effort === undefined || effort.trim().length === 0 || Object.keys(settings ?? {}).length !== 1) {
+  const write = flagWriteOf(settings);
+  if (write === undefined) {
     state.deps.writeLine(unsupportedReplyOf(requestId, settingsRefusalOf(request.settings)));
+    return;
+  }
+  const { effort } = write;
+  // Ultracode alone changes nothing `agy` holds: it has none, and `get_settings` says it cannot run.
+  if (effort === undefined) {
+    state.deps.writeLine(controlOk(requestId));
     return;
   }
   await makeChange(state, requestId, {
@@ -258,7 +265,8 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
     const { currentModel: model, currentEffort: effort, permissionMode } = state;
     state.deps.writeLine(
       controlOk(requestId, {
-        applied: { model, effort, permissionMode },
+        // `agy` has no Ultracode: it is never in effect and cannot be turned on (`acp-flag-settings.policy.ts`).
+        applied: { model, effort, permissionMode, ultracode: false, ultracodeAvailable: false },
         effective: { model, effortLevel: effort },
         sources: [],
         errors: [],
