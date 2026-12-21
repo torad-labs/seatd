@@ -85,14 +85,15 @@ function markOf(place: MarkPlace, token: string): "none" | "sent" | "uncertain" 
 }
 
 /**
- * Whether what was done to the launch is lost, or not known: its folder says no stop was begun on it, and what is kept
- * beside the folder says one was, or could not be read. Never of a launch that is not one told launch.
+ * Whether what was done to the launch is lost, or not known (`markOf` is `uncertain`): a Stop of it sends nothing, so
+ * its row says its state is not known rather than that it can be stopped. Never of a launch that is not one told
+ * launch.
  */
 function isHistoryLost(witnessDir: string, token: string | undefined): boolean {
   if (token === undefined || token === "ambiguous") {
     return false;
   }
-  return folderMarkOf({ witnessDir }, token) === "none" && markOf({ witnessDir }, token) !== "none";
+  return markOf({ witnessDir }, token) === "uncertain";
 }
 
 /** What the launch's own folder says a stop did to it (`markOf`), with nothing beside it asked. */

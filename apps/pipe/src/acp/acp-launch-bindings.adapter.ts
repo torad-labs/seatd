@@ -1,5 +1,5 @@
+import { readCallBindingSync } from "../adapters/host-files/launch-call-binding-files.adapter.ts";
 import {
-  readCallBindingSync,
   readLaunchBindingSync,
   readLaunchCallSync,
   readLaunchTokenSync,

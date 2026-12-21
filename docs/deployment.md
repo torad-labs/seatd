@@ -443,10 +443,11 @@ unknown", with its Stop refused, for as long as that translator runs. In a folde
   put back. A record left as `owner.json.taken` by a translator that ended in between is put back by the next
   reader. A folder whose record changed during a takeover is left as it is, and its rows are shown as "State
   unknown": Stop is refused for them there, and the session that holds the folder can still stop them.
-- Beside each folder, `<folder>.stops` keeps a stop ledger: `signalled-<launch>` and `disputed-<launch>`, written
-  after the folder's own mark. If the folder's marks were lost, or put back as they were before a Stop, the ledger
-  still has that Stop. The row is then shown as "State unknown", its Stop is refused, and nothing is signalled a
-  second time. The ledger goes with its folder.
+- Outside the folders, `seatd-pipe-stops` in the same recovery root keeps a stop ledger by launch, not by folder:
+  `signalled-<launch>` once a Stop begins on a launch, written after the folder's own mark, and `disputed-<launch>`
+  before the folder's own dispute is written. If the folder's marks were lost, or the folder was put back, at its own
+  name or another, as it was before a Stop, the ledger still has that Stop. The row is then shown as "State unknown",
+  its Stop is refused, and nothing is signalled a second time. A launch's entries go once its folder is removed.
 - A row's record keeps what a Stop on its connection did, as `stop`. It is `signalled` once that Stop's signal
   reached the command, and `failed` once `agy` reported the command failed after that. If the connection is lost
   and the command is later found gone, the row ends as failed in the first case, and in the second says "No longer
@@ -541,8 +542,9 @@ this order. On any doubt, leave it.
    number, which `kill -0 -- -<pid>` says with "No such process". A launch file with no such line, a record of an
    older build, or anything that cannot be read this way is not verified.
 
-Remove the folder's stop ledger, `<folder>.stops`, together with the folder, and never on its own: without it, a
-folder put back from a copy would no longer show that a Stop had already signalled its commands.
+Remove the entries of the folder's launches from `seatd-pipe-stops` together with the folder, and never on their
+own: without them, a folder put back from a copy would no longer show that a Stop had already signalled its
+commands.
 
 One case needs no check of pids: after a reboot of the very machine a folder was recorded on, none of its commands
 is left. The first condition still applies, and the machine must be proven. On Linux, `origin.pidDomain` names

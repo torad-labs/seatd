@@ -4,7 +4,7 @@ import { endOwned } from "./_acp-owned-processes.ts";
 import { ACCEPTED, nameOf } from "./_acp-ownership-accepted.ts";
 import { defineLanePart, ENDS_CONNECTION, LANES, RUNS, SEED } from "./_acp-ownership-model-lanes.ts";
 import { modelOpsArb } from "./_acp-ownership-model-openings.ts";
-import { FIRST_STEP, type ModelOp } from "./_acp-ownership-model-ops.ts";
+import { FIRST_STEP, type Kept, type ModelOp } from "./_acp-ownership-model-ops.ts";
 import { playedOver } from "./_acp-ownership-played.ts";
 import { sayWaits } from "./_acp-ownership-waits.ts";
 
@@ -66,7 +66,7 @@ test("the lanes' own runs include a turn ended over an open call, its id's next 
   });
 });
 
-test("the lanes' own runs press Stops with only some of their writes kept, the first two in either order and neither", () => {
+test("the lanes' own runs press Stops with only some of their writes kept, the first two each put back, kept or kept midway", () => {
   const runs = LANES.flatMap((lane) => fc.sample(modelOpsArb, { numRuns: RUNS, seed: SEED + lane }));
   const kept = new Set(
     runs.flatMap((ops) =>
@@ -74,11 +74,46 @@ test("the lanes' own runs press Stops with only some of their writes kept, the f
         if (op.kind !== "unwritten") {
           return [];
         }
-        return [`${op.kept[0] === true}/${op.kept[1 % op.kept.length] === true}`];
+        return [`${op.kept[0]}/${op.kept[1 % op.kept.length]}`];
       }),
     ),
   );
-  expect([...kept].sort()).toEqual(["false/false", "false/true", "true/false", "true/true"]);
+  const Kinds = ["kept", "midway", "undone"];
+  expect([...kept].sort()).toEqual(Kinds.flatMap((first) => Kinds.map((second) => `${first}/${second}`)));
+});
+
+/** A command that runs on through its stop signal, stopped with only `kept` of what that Stop wrote left, and again. */
+function stubbornUnwritten(kept: readonly Kept[]): readonly ModelOp[] {
+  return [
+    { kind: "witness", call: "b", step: FIRST_STEP, isEarly: false, isStubborn: true },
+    { kind: "background", call: "b", step: FIRST_STEP },
+    { kind: "unwritten", row: 1, kept },
+    { kind: "stop", row: 1 },
+  ];
+}
+
+/** A launch's stop mark, in its folder or in the ledger its root keeps, as a run's note names it. */
+const SIGNALLED_MARK = /^(?:signalled\/|seatd-pipe-stops\/signalled-)/u;
+
+/** What the run's `unwritten` left of each record its Stop wrote, as its note says. */
+function leftOf(trace: readonly string[]): readonly string[] {
+  return (trace.find((line) => line.startsWith("unwritten: ")) ?? "").slice("unwritten: ".length).split(", ");
+}
+
+test("a Stop's writes left part-way reach the durable states drawn: its mark midway, and the folder's records put back while what is kept beside it stays", async () => {
+  const midway = await playedOver(stubbornUnwritten(["midway"]), { host: process });
+  const restored = await playedOver(stubbornUnwritten(["undone"]), { host: process });
+  expect({
+    midway: leftOf(midway.trace).filter((record) => record.startsWith("signalled/")),
+    restored: leftOf(restored.trace).filter((record) => SIGNALLED_MARK.test(record)),
+    violations: [...midway.violations, ...restored.violations].map(nameOf),
+    signals: [...midway.signals, ...restored.signals],
+  }).toEqual({
+    midway: ["signalled/<id>=midway"],
+    restored: ["signalled/<id>=undone", "seatd-pipe-stops/signalled-<id>=kept"],
+    violations: [],
+    signals: [1, 1],
+  });
 });
 
 test("the model sees a command ended by a signal no Stop of its own invocation sent, so a run with none found has looked", async () => {

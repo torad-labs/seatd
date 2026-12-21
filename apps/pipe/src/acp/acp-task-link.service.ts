@@ -202,8 +202,8 @@ function witnessedCallOf(state: DrawerState, name: string): string | "ambiguous"
 }
 
 /**
- * A call whose own result names a task that another call of the connection holds, still running: the call is tied to
- * a name of its own made from that one. Nothing when the call cannot take a task, or no such name can be made.
+ * A call whose own result names a task that another call of the connection holds, running or ended: the call is tied
+ * to a name of its own made from that one. Nothing when the call cannot take a task, or no such name can be made.
  */
 function ownedBeside(
   state: DrawerState,
@@ -211,7 +211,8 @@ function ownedBeside(
   holder: TaskLifecycle | undefined,
   name: string,
 ): TaskLifecycle | undefined {
-  if (holder === undefined || holder === record || !holder.hasCall || holder.phase === "ended") {
+  // A holder that has ended still was left under the name: what `agy` reports of it may be either call's.
+  if (holder === undefined || holder === record || !holder.hasCall) {
     return undefined;
   }
   const isFree = record.kind === "command" && record.alias === undefined && record.phase !== "ended";
@@ -288,12 +289,12 @@ function linkExternalTask(state: DrawerState, task: ExternalTaskLink): TaskLifec
 }
 
 /**
- * Whether `agy`'s task name `name` is one more than one running call was left under (`ownedBeside`): what `agy`
- * reports of the name then says nothing of which call's command it means.
+ * Whether `agy`'s task name `name` is one more than one call was ever left under (`ownedBeside`): what `agy` reports
+ * of the name then says nothing of which call's command it means, however late it comes and whichever has ended.
  */
 function isTaskNameShared(state: DrawerState, name: string): boolean {
-  for (const [alias, record] of state.lifecycle.byAlias) {
-    if (alias !== name && agyTaskOf(alias) === name && record.phase !== "ended") {
+  for (const alias of state.lifecycle.byAlias.keys()) {
+    if (alias !== name && agyTaskOf(alias) === name) {
       return true;
     }
   }

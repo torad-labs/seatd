@@ -9,21 +9,23 @@ import {
 import { replacePrivateFileSync } from "./replace-file.adapter.ts";
 
 /*
- * What a stop did to a folder's launches, kept beside the folder and not in it (`<folder>.stops`, as macOS's lease is
- * `<folder>.lock`): a folder restored whole from before a stop brings back its own records as they were, and says of a
- * launch it signalled that nothing was ever done to it. What is kept here is not restored with it, so the two
- * disagree, and that a stop's history was lost is told apart from no stop having been begun
+ * What a stop did to a launch, kept outside the launch's folder, in the recovery root the folder is under
+ * (`seatd-pipe-stops`), by the launch's token alone: a folder restored whole from before a stop, at its own name or
+ * any other, brings back its own records as they were, and says of a launch it signalled that nothing was ever done to
+ * it. What is kept here is not restored with it, and is found by the launch's identity, not the folder's path, so the
+ * two disagree, and that a stop's history was lost is told apart from no stop having been begun
  * (`acp-command-stop-markers.adapter.ts`). It holds one empty record for each launch a stop has begun on
- * (`signalled-<token>`) and for each launch that is nobody's (`disputed-<token>`), and goes with the folder
- * (`launch-witness-files.adapter.ts`).
+ * (`signalled-<token>`) and for each launch that is nobody's (`disputed-<token>`). A launch's records go once its
+ * folder has gone (`forgetLaunchesSync`).
  */
 
 type LedgerEntry = "signalled" | "disputed";
 
 const LEDGER_NAME = /^(?<entry>signalled|disputed)-(?<token>[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/u;
 
+/** The one place, beside every folder of the recovery root `dir` is under, where what its stops did is kept. */
 function ledgerOf(dir: string): string {
-  return `${dir}.stops`;
+  return `${dir.slice(0, dir.lastIndexOf("/"))}/seatd-pipe-stops`;
 }
 
 /** Records beside the folder that `entry` holds of the launch `token`, whole or not at all. */
@@ -57,7 +59,10 @@ function removeFromLedgerSync(dir: string, entry: LedgerEntry, token: string): v
   }
 }
 
-/** The launches the records beside the folder say are nobody's, by their tokens, as `listDisputedLaunchesSync`. */
+/**
+ * The launches the records beside the folder say are nobody's, by their tokens, as `listDisputedLaunchesSync`: those
+ * of every folder of the root, since a token names one launch alone.
+ */
 function listLedgerDisputesSync(dir: string): RecordNames {
   const listed = recordNamesSync(ledgerOf(dir), {
     nameOf: (name: string): string | undefined => {
@@ -77,5 +82,13 @@ function listLedgerDisputesSync(dir: string): RecordNames {
   return { names, isComplete: listed.isComplete };
 }
 
+/** Removes what was kept of the launches `tokens`, once the folder that held them has gone. */
+function forgetLaunchesSync(dir: string, tokens: readonly string[]): void {
+  for (const token of tokens) {
+    removeFromLedgerSync(dir, "signalled", token);
+    removeFromLedgerSync(dir, "disputed", token);
+  }
+}
+
 export type { LedgerEntry };
-export { isInLedgerSync, ledgerOf, listLedgerDisputesSync, removeFromLedgerSync, writeLedgerSync };
+export { forgetLaunchesSync, isInLedgerSync, listLedgerDisputesSync, removeFromLedgerSync, writeLedgerSync };

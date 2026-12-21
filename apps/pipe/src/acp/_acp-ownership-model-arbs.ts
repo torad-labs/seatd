@@ -160,7 +160,10 @@ const MAX_KEPT = 8;
 const unwrittenArb: fc.Arbitrary<ModelOp> = fc.record({
   kind: fc.constant("unwritten" as const),
   row: rowArb,
-  kept: fc.array(fc.boolean(), { minLength: 1, maxLength: MAX_KEPT }),
+  kept: fc.array(fc.constantFrom("undone" as const, "kept" as const, "midway" as const), {
+    minLength: 1,
+    maxLength: MAX_KEPT,
+  }),
 });
 const launcherArb: fc.Arbitrary<ModelOp> = fc.record({
   kind: fc.constant("launcher" as const),

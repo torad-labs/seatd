@@ -1,5 +1,12 @@
 import type { Control } from "./_acp-ownership-controls.ts";
-import { type Amid, FIRST_STEP, LATER_STEP, type ModelOp, type TurnEnd } from "./_acp-ownership-model-ops.ts";
+import {
+  type Amid,
+  FIRST_STEP,
+  type Kept,
+  LATER_STEP,
+  type ModelOp,
+  type TurnEnd,
+} from "./_acp-ownership-model-ops.ts";
 import {
   backgrounded,
   CARRIED,
@@ -59,10 +66,11 @@ const CLAIM_REFUSED: readonly ModelOp[] = [
 ];
 
 /** Every set of a Stop's first two writes kept, in the order of their paths: each prefix of either order. */
-const KEPT_OF_TWO: readonly (readonly boolean[])[] = [
-  [false, false],
-  [true, false],
-  [false, true],
+const KEPT_OF_TWO: readonly (readonly Kept[])[] = [
+  ["undone", "undone"],
+  ["kept", "undone"],
+  ["undone", "kept"],
+  ["midway", "undone"],
 ];
 
 /**

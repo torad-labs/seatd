@@ -78,8 +78,9 @@ function refuseLaunch(
     return;
   }
   try {
-    writeDisputedLaunchSync(kept.dir, token);
+    // Beside the folder first: a translator that ends between the two leaves the record a restore cannot take back.
     writeLedgerSync(kept.dir, "disputed", token);
+    writeDisputedLaunchSync(kept.dir, token);
   } catch (error: unknown) {
     runtime.options.log(
       `seatd-pipe: a carried launch's refusal could not be recorded (${describeError(error)})`,
@@ -97,8 +98,9 @@ function refuseOpenLaunch(runtime: Runtime, dir: string, token: string): void {
     return;
   }
   try {
-    writeDisputedLaunchSync(dir, token);
+    // Beside the folder first: a translator that ends between the two leaves the record a restore cannot take back.
     writeLedgerSync(dir, "disputed", token);
+    writeDisputedLaunchSync(dir, token);
   } catch (error: unknown) {
     runtime.options.log(`seatd-pipe: a launch's refusal could not be recorded (${describeError(error)})`);
   }

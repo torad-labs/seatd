@@ -37,6 +37,9 @@ interface Amid {
   readonly how: Extract<FaultKind, "refused" | "session" | "lost">;
 }
 
+/** What becomes of one record a Stop wrote, when the translator ends part-way (`unwritten`). */
+type Kept = "undone" | "kept" | "midway";
+
 type ModelOp =
   /**
    * `agy` draws a use of the call id: a first one, or the next once the one before was answered. It takes the
@@ -113,15 +116,16 @@ type ModelOp =
   | { readonly kind: "revert"; readonly row: number }
   /**
    * A row's Stop is pressed, and the translator then ends with only some of the records that Stop wrote on disk, as
-   * when it died between two of its writes, and the session is resumed. `kept` picks them, in the order of their
-   * paths: any set of them, and so every prefix of every order of the Stop's writes (`_acp-ownership-reverts.ts`).
+   * when it died between two of its writes, and the session is resumed. `kept` says of each, in the order of their
+   * paths, whether it is put back, kept, or kept as it was midway (a stop's mark as its intent): any set of them, and
+   * so every prefix of every order of the Stop's writes (`_acp-ownership-reverts.ts`).
    */
-  | { readonly kind: "unwritten"; readonly row: number; readonly kept: readonly boolean[] }
+  | { readonly kind: "unwritten"; readonly row: number; readonly kept: readonly Kept[] }
   /**
    * What the host says of the launcher from now on: nothing readable for a moment and then the same process again,
    * or another process in its place.
    */
   | { readonly kind: "launcher"; readonly becomes: "unreadOnce" | "replaced" };
 
-export type { Amid, Call, ModelOp, Step, Target, TurnEnd };
+export type { Amid, Call, Kept, ModelOp, Step, Target, TurnEnd };
 export { FIRST_STEP, LAST_STEP, LATER_STEP };

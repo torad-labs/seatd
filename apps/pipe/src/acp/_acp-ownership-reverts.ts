@@ -1,45 +1,68 @@
 import { loseAgent, restartTranslator } from "./_acp-ownership-agent-ops.ts";
 import { isFolder } from "./_acp-ownership-evidence.ts";
-import type { ModelOp } from "./_acp-ownership-model-ops.ts";
+import type { Kept, ModelOp } from "./_acp-ownership-model-ops.ts";
 import { openConnection, type Run, rowRecordOf, skipped } from "./_acp-ownership-run.ts";
 import { isExpectedFsError } from "./acp-error.policy.ts";
 
 /*
  * Records that say again what they said before a Stop wrote them, in a run of the ownership model
- * (`_acp-ownership-model.ts`). A Stop writes a record at a time (its rows, its launch's marks, a dispute), so the
- * folder a later translator finds may hold some of those writes and not others. The run keeps what every record of
- * every folder said when a Stop was pressed. The revert ends the translator, puts one row's record back as it was then,
- * and resumes the session over what is left. `unwritten` does the same for any set of the records the Stop changed:
- * the set it keeps is a prefix of some order of those writes, and every prefix of every order is such a set, so the
- * generator draws every durable state between two writes of any Stop.
+ * (`_acp-ownership-model.ts`). A Stop writes a record at a time (its rows, its launch's marks, a dispute, and what is
+ * kept of them outside the folder), so the folder a later translator finds may hold some of those writes and not
+ * others. The run keeps what every record of every folder, and of the stop ledger their roots hold, said when a Stop
+ * was pressed. The revert ends the translator, puts one row's record back as it was then, and resumes the session over
+ * what is left. `unwritten` does the same for any set of the records the Stop changed: the set it keeps is a prefix of
+ * some order of those writes, and every prefix of every order is such a set, so the generator draws every durable
+ * state between two writes of any Stop. A record a Stop writes twice, a stop's mark written as an intent and then
+ * completed, may be kept as it was between the two (`midway`). What is kept outside the folder is never put back: a
+ * Stop writes it before it signals, so no state after a signal lacks it, and no folder put back whole reaches it.
  *
  * Each is replayed after the fact, and not made by a death timed to fall there: a state that holds only while the
  * writer is in the middle of one call (a record renamed away before its replacement is linked) is not one of them.
- * The stop ledger beside a folder (`<folder>.stops`) is not the folder's and is not put back: it is what tells a folder
- * put back whole from one never stopped.
+ * What each `unwritten` left is noted in the run, record by record, so a test reads the durable states it reached and
+ * not only what was drawn.
  */
 
 /** Hooks a connection's folder holds for `agy`, which no Stop writes. */
 const HOOKS = ".agents/";
 /** The mode every record is written with: its owner's alone. */
 const PRIVATE = "600";
+/** Where a root keeps what its folders' stops did (`launch-stop-ledger-files.adapter.ts`). */
+const LEDGER = "seatd-pipe-stops";
+/** A stop's mark completed, and what it said before that: its intent (`acp-command-stop-markers.adapter.ts`). */
+const SENT = "sent\n";
+const INTENT = "intent\n";
+const ID = /[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/gu;
 
-/** What every record of every folder of the run says now, by its path; a record that cannot be read is left out. */
+/** Every record under `dir` but its hooks, by its path, as it reads now. */
+async function textsUnder(dir: string, said: Map<string, string>): Promise<void> {
+  if (!(await isFolder(dir))) {
+    return;
+  }
+  for (const file of new Bun.Glob("**/*").scanSync({ cwd: dir, onlyFiles: true, dot: true })) {
+    let text: string | undefined;
+    if (!file.startsWith(HOOKS)) {
+      text = await readableText(`${dir}/${file}`);
+    }
+    if (text !== undefined) {
+      said.set(`${dir}/${file}`, text);
+    }
+  }
+}
+
+/**
+ * What every record of every folder of the run, and of its roots' stop ledgers, says now, by its path; a record that
+ * cannot be read is left out.
+ */
 async function rowTexts(run: Run): Promise<ReadonlyMap<string, string>> {
   const said = new Map<string, string>();
+  const roots = new Set<string>();
   for (const connection of run.connections) {
     const { dir } = connection.witness;
-    if (await isFolder(dir)) {
-      for (const file of new Bun.Glob("**/*").scanSync({ cwd: dir, onlyFiles: true, dot: true })) {
-        let text: string | undefined;
-        if (!file.startsWith(HOOKS)) {
-          text = await readableText(`${dir}/${file}`);
-        }
-        if (text !== undefined) {
-          said.set(`${dir}/${file}`, text);
-        }
-      }
-    }
+    roots.add(dir.slice(0, dir.lastIndexOf("/")));
+    await textsUnder(dir, said);
+  }
+  for (const root of roots) {
+    await textsUnder(`${root}/${LEDGER}`, said);
   }
   return said;
 }
@@ -93,30 +116,66 @@ async function writtenByLastStop(run: Run): Promise<readonly (readonly [string, 
     .map((path) => [path, before.get(path)] as const);
 }
 
+/** A record by where it is in its folder or ledger, with the ids in its name left out, as a run's note says it. */
+function placeOf(path: string): string {
+  const ledger = path.lastIndexOf(`/${LEDGER}/`);
+  if (ledger >= 0) {
+    return `${LEDGER}/${path.slice(ledger + LEDGER.length + 2)}`.replaceAll(ID, "<id>");
+  }
+  const parts = path.split("/");
+  const folder = parts.findIndex((part) => part.startsWith("seatd-pipe-launches-"));
+  return parts
+    .slice(folder + 1)
+    .join("/")
+    .replaceAll(ID, "<id>");
+}
+
+/** What a record the Stop wrote is left saying: what it said before, nothing, or its mark's intent. */
+async function leave(path: string, was: string | undefined, kept: Kept): Promise<Kept> {
+  if (kept === "midway" && (await textOf(path)) === SENT) {
+    await Bun.write(path, INTENT);
+    Bun.spawnSync(["chmod", PRIVATE, path]);
+    return "midway";
+  }
+  if (kept !== "undone" || path.includes(`/${LEDGER}/`)) {
+    return "kept";
+  }
+  if (was === undefined) {
+    await Bun.file(path).delete();
+  } else {
+    await Bun.write(path, was);
+    Bun.spawnSync(["chmod", PRIVATE, path]);
+  }
+  return "undone";
+}
+
 /**
  * The translator ends with only the records `kept` picks of those the last Stop wrote, in the order of their paths,
- * and the session is resumed: every other one says what it said before that Stop, or is not there when the Stop made
- * it. Nothing is done when the Stop wrote nothing, or when every record it wrote is kept.
+ * and the session is resumed: one put back says what it said before that Stop, or is not there when the Stop made it,
+ * and a stop's mark kept midway says its intent. Nothing is done when the Stop wrote nothing, or when every record it
+ * wrote is kept as it is. What each record was left as is noted in the run.
  */
-async function unwrite(run: Run, kept: readonly boolean[]): Promise<void> {
+async function unwrite(run: Run, kept: readonly Kept[]): Promise<void> {
   const written = await writtenByLastStop(run);
-  const undone = written.filter((_, index) => kept[index % Math.max(kept.length, 1)] !== true);
-  if (undone.length === 0) {
-    skipped(run, "the last Stop wrote no record, or every record it wrote is kept");
+  const choices = written.map((_, index) => kept[index % Math.max(kept.length, 1)] ?? "kept");
+  const isChanged = written.some(
+    ([path], index) =>
+      (choices[index] === "undone" && !path.includes(`/${LEDGER}/`)) ||
+      (choices[index] === "midway" && path.includes("/signalled/")),
+  );
+  if (!isChanged) {
+    skipped(run, "the last Stop wrote no record, or every record it wrote is kept as it is");
     return;
   }
   if (openConnection(run) !== undefined) {
     await loseAgent(run);
   }
   run.stage.letGo();
-  for (const [path, was] of undone) {
-    if (was === undefined) {
-      await Bun.file(path).delete();
-    } else {
-      await Bun.write(path, was);
-      Bun.spawnSync(["chmod", PRIVATE, path]);
-    }
+  const left: string[] = [];
+  for (const [index, [path, was]] of written.entries()) {
+    left.push(`${placeOf(path)}=${await leave(path, was, choices[index] ?? "kept")}`);
   }
+  run.notes.push(`unwritten: ${left.join(", ")}`);
   await restartTranslator(run, "resume");
 }
 

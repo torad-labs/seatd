@@ -105,6 +105,38 @@ test(
 );
 
 test(
+  "a failure kept across the lost connection is how the row ends even when a Stop pressed after the handoff joins the earlier signal",
+  async () => {
+    await inReconnectScene(async (scene) => {
+      const started: End[] = [];
+      try {
+        const { old, row, kill } = await stoppedPending(scene, started);
+        scene.transcriptSays({
+          kind: "wakeup_message",
+          sender: TASK,
+          taskId: TASK,
+          status: "failed",
+          summary: "exit 1",
+        });
+        await recordedStop(scene, old, row, "failed");
+        await lose(scene, old);
+        await reopened(scene);
+        // The signal was sent before the handoff: this Stop joins it, and sends nothing more.
+        expect(await scene.stop(row, "stop-again")).toMatchObject({ response: { subtype: "error" } });
+        await kill();
+        await waitUntil(() => endsOf(scene, row).length > 0, "the row's end");
+        expect(endsOf(scene, row).map((line) => [line.status, line.summary])).toEqual([
+          ["failed", FAILED_AFTER_STOP],
+        ]);
+      } finally {
+        endEach(started);
+      }
+    });
+  },
+  CARRIED_TEST_MS,
+);
+
+test(
   "a command a Stop signalled, whose connection was lost before any result of it, says its outcome is not available, and is told no terminal status",
   async () => {
     await inReconnectScene(async (scene) => {

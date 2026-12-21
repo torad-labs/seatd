@@ -167,23 +167,23 @@ test("agy's own report within that moment is the released command's one end, and
   expect(scene.logs.some((line) => line.includes(RELEASED_SEEN_BY_STOP))).toBe(false);
 });
 
-test("agy's late report ends the row of the command it was made for, after a newer call's result has named its task", async () => {
+test("agy's late report of a task's name ends no row once a newer call's result has named it after its command ended: it may be either call's", async () => {
   const scene = sceneOf({ stopSettleMs: SETTLE_MS });
   const rows = releasedBesideForeground(scene);
   expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
   await waitUntil(() => toldGone(scene, rows.released) === 1, "the released row's retirement");
-  // A newer call's own result names the ended command's task: the name is tied to that call now, and no row opens.
+  // A newer call's own result names the ended command's task: two calls were left under the name, and the newer one
+  // gets a row of its own beside it.
   beginCommand(scene, { id: "call-c", step: STEP_LATER, command: SLEEP });
   answerCall(scene, { id: "call-c", text: leftRunningText(STEP_A, SLEEP) });
   expect(rowsOf(scene, taskName(STEP_A))).toEqual([rows.released]);
+  const owned = rowsOf(scene, `${taskName(STEP_A)}+call-c`);
+  expect(owned).toHaveLength(1);
 
-  // The report is the ended command's own outcome: it is that row's one end, told once.
+  // The report says one of the two commands ended, and not which: neither row is given an end by it.
   const late = { status: "failed", summary: "exit 2" } as const;
-  expect(scene.drawer.completeExternalTask(taskName(STEP_A), late)).toBe(true);
-  expect(endsOf(scene, rows.released)).toEqual(["failed"]);
-  const again = { status: "completed", summary: "exit 0" } as const;
-  expect(scene.drawer.completeExternalTask(taskName(STEP_A), again)).toBe(false);
-  expect(endsOf(scene, rows.released)).toEqual(["failed"]);
+  expect(scene.drawer.completeExternalTask(taskName(STEP_A), late)).toBe(false);
+  expect([...endsOf(scene, rows.released), ...endsOf(scene, owned[0] ?? "")]).toEqual([]);
 });
 
 test("a released command a stop of this session signalled, then found gone, ends once as stopped: agy's report after adds no second end", async () => {

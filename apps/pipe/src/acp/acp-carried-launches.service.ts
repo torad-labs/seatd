@@ -157,7 +157,8 @@ function endRow(
   view.isEnded = true;
   const named = { taskId: row.rowId, toolUseId: row.toolUseId, taskType: row.taskType, isBackgrounded: true };
   let told: ReturnType<typeof endOfGone> | "stopped" = "stopped";
-  if (ended.how === "gone") {
+  // A failure accepted before the handoff is how it ended, whichever Stop is credited with the signal it followed.
+  if (ended.how === "gone" || row.stop === "failed") {
     told = endOfGone(row);
   }
   if (told === "stopped") {
