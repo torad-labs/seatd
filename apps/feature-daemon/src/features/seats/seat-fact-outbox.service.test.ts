@@ -125,6 +125,57 @@ describe("the outbox's timing", () => {
   });
 });
 
+describe("a tentative operation", () => {
+  test("keeps its facts, numbered after the ones before, when it returns", () => {
+    const { heard, outbox } = recording();
+    outbox.within(() => {
+      outbox.committed({ kind: "screen", seat: OTHER, change: "reset" });
+      outbox.tentatively(() => {
+        outbox.committed({ kind: "screen", seat: SEAT, change: "opened" });
+      });
+    });
+    expect(heard.map(({ revision, seat }) => [revision, seat])).toEqual([
+      [FIRST, OTHER],
+      [SECOND, SEAT],
+    ]);
+  });
+
+  test("drops its facts, unnumbered, when it throws, and keeps what follows it gapless", () => {
+    const { heard, outbox } = recording();
+    const opened = (): void => {
+      outbox.committed({ kind: "screen", seat: SEAT, change: "opened" });
+    };
+    const cancelled = (): void => {
+      outbox.within(opened);
+      throw new Error("the launch was cancelled");
+    };
+    let thrown: unknown;
+    outbox.within(() => {
+      try {
+        outbox.tentatively(cancelled);
+      } catch (error) {
+        thrown = error;
+      }
+      outbox.committed({ kind: "screen", seat: SEAT, change: "closed" });
+    });
+    expect(String(thrown)).toContain("the launch was cancelled");
+    expect(heard).toEqual([{ kind: "screen", revision: FIRST, seat: SEAT, change: "closed" }]);
+  });
+
+  test("hands its kept facts to the tentative operation around it, which may still drop them", () => {
+    const { heard, outbox } = recording();
+    const inner = (): void => {
+      outbox.committed({ kind: "screen", seat: SEAT, change: "opened" });
+    };
+    const outer = (): void => {
+      outbox.tentatively(inner);
+      throw new Error("the outer launch failed");
+    };
+    expect(() => outbox.tentatively(outer)).toThrow("the outer launch failed");
+    expect(heard).toEqual([]);
+  });
+});
+
 describe("the outbox's readers", () => {
   test("a reader that throws is logged and the facts after it still go out", () => {
     const logger = createMemoryLogger();
