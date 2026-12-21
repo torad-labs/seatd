@@ -259,7 +259,7 @@ answer closes the cards as it comes, even while it waits for a mode change, and 
 waiting does the same, so its `applied` is true; and once Desktop's input is closed, a card left
 open between turns, which no one can answer now, is refused. However a card closes (answered,
 typed over, withdrawn by `agy`, timed out or aborted, lost with `agy`, refused), it leaves the open
-set through `closeCard`, which wakes what waits for it; the ast-grep rule
+set through `closeCard`, called only by the settlement (`acp-card-settle.service.ts`), which wakes what waits for it; the ast-grep rule
 `cards-leave-from-one-place` refuses any other way.
 
 Desktop offers a request that sits behind a feature only to a program whose initialize answer or
@@ -300,6 +300,16 @@ except in `codexRequestNameOf` and the check of Desktop's answers to the session
 Desktop owns its SDK servers. An explicit session location requires Desktop's approval even in
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
 does not run the original call. A cancellation, timeout or failed approval is not a user denial.
+Desktop's answer to an approval card is read once, by `cardOutcomeOf` in
+`acp-card-decision.policy.ts`, into a typed outcome: approved, denied, unavailable (Desktop could
+not ask), invalid, mismatched (another call or changed input), prohibited, cancelled (and by what)
+or expired. Both translators settle from that outcome. In ACP, `acp-card-settle.service.ts` is
+the one settlement: Desktop's answer (`answerCard`) or the translator's own closure (`withdrawCard`)
+takes the card out through `closeCard` before anything is written, so a late or repeated answer
+settles nothing. The translator's own place and change cards are asked by one helper,
+`acp-own-card.service.ts`. Codex settles in `settleApproval` (`codex-events.service.ts`): only an
+approval of the exact call shown is accepted, answered to the Codex that asked. Codex cannot run
+edited input, so an edited approval is declined.
 
 For `apply_flag_settings`, the bridge accepts rule-only updates to `permissions.ask` and
 `permissions.deny` containing the exact name `mcp__ccd_session__start_session`. Deny wins;

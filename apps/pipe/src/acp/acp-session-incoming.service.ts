@@ -1,5 +1,6 @@
 import type { AcpConnection, JsonRecord, JsonValue } from "./acp.types.ts";
 import { openCard } from "./acp-card-close.service.ts";
+import { permissionInputKey } from "./acp-card-decision.policy.ts";
 import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
 import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
@@ -13,7 +14,7 @@ import { detachDeadAcpSession, withdrawAgentRequest } from "./acp-session-detach
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { handleNotification, isTurnUpdate } from "./acp-session-notices.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
-import { permissionInputKey, placeKeyOfCard } from "./acp-start-session-approval.service.ts";
+import { placeKeyOfCard } from "./acp-start-session-approval.service.ts";
 
 /*
  * Drains incoming JSON-RPC notifications and requests from an `agy acp` connection: routes `session/update`

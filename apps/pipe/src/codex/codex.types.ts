@@ -16,6 +16,7 @@ import type {
   TurnUsage,
   UserSessionTitle,
 } from "../acp/acp.types.ts";
+import type { CardCall } from "../acp/acp-card-decision.policy.ts";
 import type { AppliedMcpServer } from "../acp/acp-mcp-status.types.ts";
 import type { TurnDrawer } from "../acp/acp-turn.service.ts";
 import type { CodexCompactionLog } from "./codex-compaction.types.ts";
@@ -154,9 +155,18 @@ interface StoppedUnrecorded {
   readonly origin: JsonRecord | undefined;
 }
 
+/**
+ * An approval Codex asked for, put to Desktop as one card: Codex's request, the Codex that asked, and the exact call the
+ * card showed, which is all an allow can approve.
+ */
+interface PendingCodexApproval extends CardCall {
+  readonly rpcId: JsonValue;
+  readonly connection: CodexConnection;
+}
+
 interface CodexState {
   readonly deps: CodexSessionDeps;
-  readonly pendingApprovals: Map<string, JsonValue>;
+  readonly pendingApprovals: Map<string, PendingCodexApproval>;
   readonly pendingMcp: Map<string, PendingMcp>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   readonly queued: QueuedCodexAction[];
@@ -234,6 +244,7 @@ export type {
   CodexStartOptions,
   CodexState,
   LiveCodex,
+  PendingCodexApproval,
   PendingMcp,
   QueuedCodexAction,
   StoppedUnrecorded,
