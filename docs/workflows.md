@@ -51,8 +51,8 @@ new one each time it starts, and `seatd upgrade` restarts `seatd-workflows` alon
 
 ### What the daemon needs
 
-Seeing what seats do needs nothing new: any client can subscribe to every seat's events, and the coordinator
-decides what it cares about (see Turn results). The additions below are about rules inside the daemon that a client
+Seeing what seats do needs nothing new: the coordinator is its sessions' pipe caller, and any client can subscribe
+to every seat's events (see Sessions are pipe seats). The additions below are about rules inside the daemon that a client
 cannot fence from outside. Each is behind a capability and has a conservative path until it lands.
 
 1. **A manager's report.** Fleet takes `report` only from the attempt's own worker today. The coordinator needs to
@@ -98,7 +98,7 @@ daemon's durable answers, compares it with the run's graph, and decides.
 | A task changed | `fleet watch --follow` | The task and its attempt with `fleet show` |
 | A fleet reset | `fleet watch` answering `isReset` | The full snapshot: every run with a task in it, every tracked task missing from it, and every queued activation, since the snapshot shows the free slots |
 | An outstanding delivery | The coordinator's recheck schedule | `deliveryStatus` for the effect's message |
-| A seat's turn ended | `subscribe --all` activity, `working` to `idle`; a pipe seat's result line on its Pipe Events stream | The turn result the coordinator builds (below) |
+| A session's event (turn result, permission request, question, error) | The session's log, through its adapter and filter (below) | The log from the recorded offset |
 | A seat waits on a permission or a question | `subscribe --all` activity `waiting` | The seat's `status` and `attention` |
 | A seat recorded `done` | `subscribe --all` exit | `result` by episode |
 | An explicit submission | `seatd workflow submit` (below) | The submission as stored in the run |
@@ -110,20 +110,42 @@ Every effect that leaves something outstanding (a delivery, a launch, a stop) sc
 run that hears nothing is still looked at. Task signals are not used: fleet is authoritative for task transitions,
 and task signals are host-enabled, in-memory, and never to be written to SQLite.
 
-### Turn results
+### Sessions are pipe seats
 
-The coordinator builds each turn's result itself, from what seatd already lets any client observe; the daemon does
-not need to know what a workflow wants to hear about.
+A workflow's sessions run in the background and are driven by code, so they are pipe seats by default: structured
+output, exact turn boundaries, and no screen to parse. The coordinator is their pipe caller, launching each one as
+Desktop does (`seatd-pipe`, with `--acp` or the Codex translator where the program needs one), so every program's
+stdout reaches it in one shape: Claude's stream JSON, with each turn closed by its result line and reply.
 
-- A **pipe seat** is launched with Pipe Events on (`seatd-pipe --events DIR`, a launch argument in its declaration).
-  The coordinator reads its stdout stream, where each turn ends with the program's result line and its reply.
-- A **terminal seat**'s turn ends when `subscribe --all` reports its activity going from `working` to `idle`. The
-  coordinator reads the reply from the seat's transcript, located by the program's profile, as `status` does for
-  `lastAssistant`.
-- The coordinator knows what it sent to which episode and under which work id, so it ties each turn to the attempt
-  it belongs to. A turn that ends after a newer brief for the same episode belongs to the newer attempt.
-- It keeps every turn result in `workflows.sqlite`, so after a restart it re-reads the transcript or the stream's
-  replay from the last turn it recorded.
+A pipe seat depends on its caller's stdio, and the coordinator restarts (upgrades, crashes). So the coordinator does
+not hold the pipes itself. Each session's `seatd-pipe` runs in its own scope, its stdin a named pipe held open on
+both ends, its stdout and stderr appended to the session's log under the run's folder. The coordinator reads the
+log by offset and records the offset it has handled, so a restart resumes at the next line and nothing is read
+twice or missed. Briefs and reminders reach the seat through the daemon (`fleet dispatch`, `sendMessage`), which
+already relays them to a pipe seat's stdin.
+
+A session is a terminal seat only where a person must be able to take it over: attach, see the program's screen
+and type into it. A node marks that with `session("name", { terminal: true })`. A terminal session's turn ends when
+`subscribe --all` reports its activity going from `working` to `idle`, and its reply is read from its transcript,
+located by the program's profile, as `status` does for `lastAssistant`.
+
+### Adapters and filters
+
+- An **adapter** turns a program's output into the runtime's events: turn started, text, tool call, permission
+  request, question, turn result, error, exit. The runtime ships the one for stream JSON, which covers every
+  program `seatd-pipe` runs. A project with a program of its own adds an adapter module next to its workflow.
+- A **filter** is declared per workflow, and can be narrowed per node: which events reach its handlers, by kind and
+  by simple field matches, applied by the coordinator as it reads the log, so a stream of text deltas never wakes
+  the workflow host. A filter may also name a function for finer choices, run in the host on what the declared
+  kinds let through.
+- Some events always reach a handler, the workflow's or the default: the turn result, a permission request, a
+  question, an error and an exit. Without them a run could wait on nothing, so a filter cannot drop them, and the
+  verifier refuses one that tries.
+- The log keeps everything, filtered or not, so a replay or a person reading a session sees the whole stream.
+
+The coordinator ties each turn to the attempt it belongs to from what it sent to which episode and under which work
+id: a turn that ends after a newer brief for the same episode belongs to the newer attempt. Every turn result is
+kept in `workflows.sqlite` with its log offset.
 
 ## Workflows are project files
 
@@ -318,7 +340,7 @@ ready, never before:
   activations until their session and their slots are free.
 
 **Results arrive by themselves.** A session never has to call anything to finish. When its turn ends, the turn
-result (see Turn results) reaches the node's handler with the reply:
+result (see Sessions are pipe seats) reaches the node's handler with the reply:
 
 - A reply whose result block is valid and says `done` finishes the attempt.
 - A valid block that says `question` or `blocked` goes to the handler, which answers, reminds, or answers `decide`.
