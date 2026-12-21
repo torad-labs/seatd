@@ -218,6 +218,15 @@ function readProcStart(pid: number): Promise<string | undefined> {
   return Promise.resolve(identity.value.start);
 }
 
+/**
+ * Whether a directory's watcher hears of a write inside a file there: Linux's `inotify` tells of it, macOS's `kqueue`
+ * only of entries made, removed or renamed. The `agy` mirror wakes on those writes where it can, and keeps its clock
+ * where it cannot.
+ */
+function hostWatchesSeeWrites(): boolean {
+  return hostPlatformOf(process.platform) === "linux";
+}
+
 export {
   hostBootId,
   hostFolderLease,
@@ -226,6 +235,7 @@ export {
   hostProcesses,
   hostSignals,
   hostStartForm,
+  hostWatchesSeeWrites,
   pipeEscape,
   pipeHost,
   readProcStart,

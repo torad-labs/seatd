@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { readAgyConversationSummaries } from "./agy-summaries.sqlite.ts";
+import { readAgyConversationSummaries, readAgyConversationSummariesOrThrow } from "./agy-summaries.sqlite.ts";
 
 const LOCK_HOLD_MS = 100;
 
@@ -28,6 +28,21 @@ test("a busy WAL database is read in the same mirror pass after the writer relea
     } finally {
       writer.close();
     }
+  } finally {
+    await Bun.$`rm -rf ${directory}`.quiet();
+  }
+});
+
+test("a database that is there but cannot be read is told apart from one with no conversations", async () => {
+  const directory = `/tmp/seatd-agy-summaries-${crypto.randomUUID()}`;
+  await Bun.$`mkdir ${directory}`.quiet();
+  const path = `${directory}/conversation_summaries.db`;
+  try {
+    expect(await readAgyConversationSummariesOrThrow(path)).toEqual([]);
+    await Bun.write(path, "not a database, written whole by something else");
+    await expect(readAgyConversationSummariesOrThrow(path)).rejects.toThrow();
+    // The one-shot mirror still reads a broken database as no conversations, as before.
+    expect(await readAgyConversationSummaries(path)).toEqual([]);
   } finally {
     await Bun.$`rm -rf ${directory}`.quiet();
   }

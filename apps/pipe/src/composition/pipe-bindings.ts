@@ -14,6 +14,7 @@ import { runSyncAgy } from "../acp/agy-mirror.adapter.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import { runCodex } from "../codex/codex-process.adapter.ts";
 import type { PipeCommandBindings } from "../pipe/pipe-launch.port.ts";
+import { hostWatchesSeeWrites } from "./platform.ts";
 
 /** The shared connection (@seatd/client), its failure said in the one line the launcher logs. */
 async function connectForPipe(input: {
@@ -37,7 +38,8 @@ const pipeBindings: PipeCommandBindings = {
   runAcpLaunchHook,
   runAcpLaunchStart,
   runCodex,
-  runSyncAgy,
+  runSyncAgy: (argv: readonly string[]): Promise<void> =>
+    runSyncAgy(argv, { canSeeWrites: hostWatchesSeeWrites() }),
   process: {
     appendRecordLine: appendFileTextSync,
     connectToDaemon: connectForPipe,
