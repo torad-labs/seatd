@@ -8,9 +8,7 @@ interface ActionDriver {
   // ownership of the entire frame synchronously, before awaiting its result.
   entity(target: TargetEntity): CurrentEntity | undefined;
   activity(): DrainState;
-  actuate(
-    action: PipeAction,
-  ): Promise<{
+  actuate(action: PipeAction): Promise<{
     outcome: "applied" | "entered" | "refused" | "uncertain";
     detail?: string;
     failure?: NonNullable<ActionReceipt["failure"]>;
