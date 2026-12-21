@@ -781,7 +781,7 @@ final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on
 ### subscribe
 
 ```
-seatd subscribe SEAT [--until-stdin-closes]
+seatd subscribe SEAT [--silent-for DURATION] [--until-stdin-closes]
 seatd subscribe --group GROUP [--until-stdin-closes]
 seatd subscribe --all [--until-stdin-closes]
 ```
@@ -827,10 +827,33 @@ $ seatd --json subscribe --group workers --until-stdin-closes
   the subscription dies with it. (Not the default: an already-closed stdin, as under `nohup` or a service, would end it
   immediately.)
 
+**`--silent-for DURATION`** (single seat only, at least `1s`) adds two events for a seat that is alive but prints
+nothing, as one hung inside a foreground subprocess does. `silent` arrives once the seat's screen has had no output for
+`DURATION`, counted from its last output, or from when its screen opened if it never printed, so a seat that was
+already quiet is reported right after the acknowledgement. `resumed` arrives when output starts again, and the watch
+then starts over:
+
+```
+$ seatd --json subscribe worker-1 --silent-for 10m
+{"ok":true,"command":"subscribe","result":{"seat":"worker-1","subscribed":true}}
+{"event":"silent","seat":"worker-1","silentForMs":600000,"lastOutputAt":1797800000000,"processCount":3,"cpuDeltaTicks":0}
+{"event":"resumed","seat":"worker-1","silentForMs":742113,"lastOutputAt":1797800742113}
+```
+
+- `silentForMs` on `silent` is how long the seat had been quiet when it was reported; on `resumed`, how long the silence
+  lasted. `lastOutputAt` is the time of the last output in milliseconds since the epoch (`null` on `silent` if the seat
+  never printed), or of the output that ended the silence on `resumed`.
+- `processCount` and `cpuDeltaTicks` are the seat's process evidence as `status` reads it at that moment (`null` when
+  the daemon has no sample): a silent seat with busy processes is working quietly, one with none spending CPU is
+  likely stuck. Silence is a fact about output, not a verdict.
+- The daemon keeps the watch, one timer per subscription, so a waiting program polls nothing. Plain subscriptions
+  are unchanged and hear neither event. A daemon without the `silent-for` capability is refused with
+  `BACKEND_DENIED`, exit 4, before anything is sent. `--group` and `--all` with `--silent-for` exit 2.
+
 ### wait
 
 ```
-seatd wait SEAT [--until STATES] [--timeout DURATION]
+seatd wait SEAT [--until STATES] [--silent-for DURATION] [--timeout DURATION]
 seatd wait --capacity [--timeout DURATION]
 ```
 
@@ -855,6 +878,19 @@ waiting for events and all status reads together. A status arriving after the de
 
 ```sh
 seatd --json wait worker-1 --until idle --timeout 10m
+```
+
+**`--until ...,silent --silent-for DURATION`** also returns when the seat is alive and has printed nothing for
+`DURATION` (at least `1s`), as `subscribe --silent-for` reports it. Each of `silent` and `--silent-for` requires the
+other (exit 2 otherwise), and neither goes with `--capacity`. Another state in `STATES` that holds first wins: a seat
+that exits while quiet matches `dead`, not `silent`. The result adds a `silence` section beside the status summary:
+
+```json
+{"ok":true,"command":"wait","result":{"seat":"worker-1","matched":"silent","silence":{"silentForMs":600000,"lastOutputAt":1797800000000,"processCount":3,"cpuDeltaTicks":0},"status":{...}}}
+```
+
+```sh
+seatd --json wait worker-1 --until dead,silent --silent-for 10m
 ```
 
 **`wait --capacity`** names no seat. It returns once a spawn would be admitted, so a program refused

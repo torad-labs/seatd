@@ -25,6 +25,7 @@ import { destroyForLimit } from "./connection-limit.service.ts";
 import { enqueueCounted, enqueueCountedBytes, enqueueUncounted } from "./outbound-queue.service.ts";
 import { encodeOutputFrames } from "./output-frames.policy.ts";
 import { teardownStream } from "./stream-registry.service.ts";
+import { noteStreamOutput } from "./stream-silence.service.ts";
 import { paintViewport } from "./viewport-paint.service.ts";
 
 /**
@@ -60,6 +61,9 @@ function exitFrameFor(flavor: SeatStreamFlavor, seat: SeatName, exit: SeatExitNo
  * way and keeps the connection (`server/SocketServer.kt:1234-1244`).
  */
 function deliverOutput(ctx: ConnectionContext, stream: SeatStream, bytes: Uint8Array): DeliveryOutcome {
+  if (stream.flavor.kind === "subscriber") {
+    noteStreamOutput(ctx, stream);
+  }
   if (stream.flavor.kind === "viewport" || stream.isDroppingOutput) {
     return "queued";
   }

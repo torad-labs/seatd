@@ -36,6 +36,12 @@ export interface TickOutcome extends FeedOutcome {
   readonly isFlushed: boolean;
 }
 
+/** When a seat's screen opened and its program last drew, epoch ms; no `lastOutputAt` until it draws. */
+export interface ScreenActivity {
+  readonly openedAt: number;
+  readonly lastOutputAt: number | undefined;
+}
+
 /** A frame and the hash of that same frame, read in one call so the two cannot disagree. */
 export interface ScreenText {
   readonly frame: string;
