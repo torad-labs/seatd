@@ -97,14 +97,39 @@ interface LateOwn {
   readonly at: number;
 }
 
-function isOwnCancelledUnread(input: LateOwn): boolean {
-  const { trace, facts, own, opener, at } = input;
+/** With steer_done the opener ends as the next steer arrives. That steer can be the one cancelled. */
+function isCancelledBeforeRetry(input: LateOwn, retry: PromptGiven): boolean {
+  const { trace, facts, own } = input;
+  if (facts.read.has(own.prompt) || isCancelledByTranslator(trace, own)) {
+    return false;
+  }
+  const ending = facts.endings.get(own.prompt);
+  if (ending === "cancelled") {
+    return endAtOf(trace, own.prompt) < input.at;
+  }
+  // A steer can itself have been re-given and superseded. Only the first prompt of this turn
+  // can name the result, never a later one that also ended done before the cancellation.
+  const previous = facts.prompts.findLast((p) => p.launch === own.launch && p.prompt < own.prompt);
+  if (
+    previous !== undefined &&
+    !hasResultBetween(trace, promptAtOf(trace, previous.prompt), promptAtOf(trace, own.prompt))
+  ) {
+    return false;
+  }
+  const before = promptAtOf(trace, retry.prompt);
   return (
-    own.message === opener &&
-    facts.endings.get(own.prompt) === "cancelled" &&
-    !facts.read.has(own.prompt) &&
-    !isCancelledByTranslator(trace, own) &&
-    endAtOf(trace, own.prompt) < at
+    ending === "done" &&
+    facts.prompts.some(
+      (given) =>
+        given.launch === own.launch &&
+        given.prompt > own.prompt &&
+        given.prompt < retry.prompt &&
+        facts.endings.get(given.prompt) === "cancelled" &&
+        !facts.read.has(given.prompt) &&
+        !isCancelledByTranslator(trace, given) &&
+        endAtOf(trace, own.prompt) < endAtOf(trace, given.prompt) &&
+        endAtOf(trace, given.prompt) < before,
+    )
   );
 }
 
@@ -168,11 +193,15 @@ function resultCountIn(trace: Trace, messages: ReadonlySet<string>): number {
 
 function lateSteerGroupOf(input: LateOwn, opener: string): LateSteerGroup | undefined {
   const { trace, facts, own } = input;
-  if (!(isOwnCancelledUnread(input) && wasGivenBack(facts, own, opener))) {
+  if (own.message !== opener || !wasGivenBack(facts, own, opener)) {
     return undefined;
   }
   const late = lateSteerOf(facts, own);
-  if (late === undefined || endAtOf(trace, late.done.prompt) >= input.at) {
+  if (
+    late === undefined ||
+    endAtOf(trace, late.done.prompt) >= input.at ||
+    !isCancelledBeforeRetry(input, late.done)
+  ) {
     return undefined;
   }
   if (hasResultBetween(trace, promptAtOf(trace, own.prompt), input.at)) {
@@ -187,8 +216,8 @@ function lateSteerGroupOf(input: LateOwn, opener: string): LateSteerGroup | unde
 }
 
 /**
- * A message `opener` given again after an earlier `agy` let go of it was cancelled on its own when a steer came, that
- * steer was refused, and a later card close steered the refused steer back into the same turn before it settled: the
+ * After an earlier `agy` let go of `opener`, the new agent cancelled that prompt or a steer that followed it.
+ * A later card close steered a refused steer back into the same turn before it settled: the
  * steer's prompt finished `done`, and the turn ended with `opener`'s success result. The model checker closed the
  * opener's turn when its prompt was cancelled, so it sees the re-given steer's turn as another message's result and its
  * own prompt as a turn that never ended; a message joined with the opener's prompt is seen let go. The translator let

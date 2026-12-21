@@ -1,9 +1,75 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import { resultOf, type TraceEvent } from "./_acp-model-trace.ts";
+import { result as resultFrame } from "./_acp-model-trace-lines.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
+
+test("seed 1122714166: withdrawing a card lets a refused steer finish the re-given opener's turn", async () => {
+  const run = await runModel(
+    [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "withdraw", pick: 0 },
+      { kind: "user" },
+      { kind: "finish", end: "cancelled" },
+    ],
+    { ...DEFAULT_FLAGS, effort: "low", agentVariant: "steer_done" },
+  );
+  const results = run.trace.flatMap((event) => {
+    if (event.kind !== "frame") {
+      return [];
+    }
+    const result = resultOf(event.line);
+    if (result === undefined) {
+      return [];
+    }
+    return [result.uuid];
+  });
+  expect(results).toEqual(["user-1", "user-2"]);
+  expect(unexcused(run)).toEqual([]);
+});
+
+test("a late retry cannot take a result naming a re-given steer instead of its opener", () => {
+  const trace: TraceEvent[] = [
+    { kind: "user", uuid: "start" },
+    { kind: "prompt", launch: 0, prompt: 1, message: "start" },
+    { kind: "read", launch: 0, prompt: 1, isCut: false },
+    { kind: "user", uuid: "opener" },
+    { kind: "prompt", launch: 0, prompt: 2, message: "opener" },
+    { kind: "user", uuid: "steer" },
+    { kind: "prompt", launch: 0, prompt: 3, message: "steer" },
+    { kind: "exited", launch: 0 },
+    { kind: "prompt_end", prompt: 1, ending: "done" },
+    { kind: "prompt_end", prompt: 2, ending: "ended" },
+    { kind: "prompt_end", prompt: 3, ending: "ended" },
+    resultFrame("start", true),
+    { kind: "prompt", launch: 1, prompt: 4, message: "opener" },
+    { kind: "prompt", launch: 1, prompt: 5, message: "steer" },
+    { kind: "user", uuid: "cancelled" },
+    { kind: "prompt", launch: 1, prompt: 6, message: "cancelled" },
+    { kind: "user", uuid: "late" },
+    { kind: "prompt", launch: 1, prompt: 7, message: "late" },
+    { kind: "prompt_end", prompt: 4, ending: "done" },
+    { kind: "prompt_end", prompt: 5, ending: "done" },
+    { kind: "prompt_end", prompt: 7, ending: "refused", isAtDoor: true },
+    { kind: "prompt_end", prompt: 6, ending: "cancelled" },
+    { kind: "prompt", launch: 1, prompt: 8, message: "late" },
+    { kind: "prompt_end", prompt: 8, ending: "done" },
+    resultFrame("steer"),
+  ];
+  expect(violationsOf(trace, { isEnd: true })).toContainEqual(
+    expect.objectContaining({
+      subject: "a result naming another message than the open turn's",
+      about: "steer",
+    }),
+  );
+});
 
 test("a retry from before an independent completed turn is not credited as a late steer", async () => {
   const flags = { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "steer_cancelled" as const };
