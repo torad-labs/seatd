@@ -1,37 +1,22 @@
 import type { FleetSeat } from "@seatd/protocol/fleet";
 import type { SeatSummary } from "#features/seats/seat.service.ts";
-import type { SeatRecord } from "#features/seats/seat.types.ts";
 import type { StatusReading, StatusReadingsPort } from "#features/status/status-readings.port.ts";
-import { formatSeatId } from "#kernel/seat-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { createFleetFeed } from "./fleet-feed.service.ts";
 import { createInterventions } from "./fleet-interventions.service.ts";
 import {
-  type Charge,
-  isOlderSample,
-  type Meter,
-  type MeterOptions,
-  meterChange,
-  updateTurn,
-} from "./fleet-turn.service.ts";
-
-interface Presence {
-  readonly id: string;
-  readonly pid: number | undefined;
-  readonly phase: string;
-  readonly isReplacement: boolean;
-  readonly exitedAt?: number;
-  activity?: StatusReading;
-  meter?: Meter;
-  turn?: Meter;
-  meterAt?: number;
-  charge?: Charge | undefined;
-}
+  factRecorder,
+  type Presence,
+  type PromptListener,
+  type Recording,
+} from "./fleet-seat-facts.service.ts";
+import { isOlderSample, type MeterOptions, meterChange, updateTurn } from "./fleet-turn.service.ts";
 
 interface FleetObserver extends StatusReadingsPort {
   readonly feed: ReturnType<typeof createFleetFeed>;
   readonly interventions: ReturnType<typeof createInterventions>;
-  record(seat: SeatName, record: SeatRecord | undefined): void;
+  /** Reads each committed seat fact (`seat-facts.port.ts`) into the feed and the intervention ledger. */
+  fact: ReturnType<typeof factRecorder>;
   renamed(seat: SeatName): void;
   describe(row: SeatSummary): FleetSeat;
   meter(seat: SeatName, options: MeterOptions): void;
@@ -127,16 +112,6 @@ function observationOf(row: SeatSummary, presence: Presence | undefined, now: ()
   };
 }
 
-type PromptListener = (seat: SeatName, counts: { approvals: number; questions: number }) => void;
-
-interface Recording {
-  readonly onPrompts: PromptListener | undefined;
-  readonly feed: FleetObserver["feed"];
-  readonly interventions: FleetObserver["interventions"];
-  readonly entries: Map<SeatName, Presence>;
-  now(): number;
-}
-
 function meterRecorder({ feed, interventions, entries, now, onPrompts }: Recording): FleetObserver["meter"] {
   return function meter(seat: SeatName, options: MeterOptions): void {
     const { input } = options;
@@ -180,66 +155,6 @@ function meterRecorder({ feed, interventions, entries, now, onPrompts }: Recordi
   };
 }
 
-function stopped(old: Presence, record: SeatRecord | undefined): boolean {
-  return record?.state.kind !== "live" || old.pid !== record.pid || episodeName(record) !== old.id;
-}
-
-function episodeName(record: SeatRecord): string {
-  if (record.episode === undefined) {
-    return record.seat;
-  }
-  return formatSeatId(record.episode);
-}
-
-function sameProcess(old: Presence | undefined, id: string, pid: number | undefined): Presence | undefined {
-  if (old?.id === id && old.pid === pid) {
-    return old;
-  }
-  return undefined;
-}
-
-function registryRecorder(recording: Recording): FleetObserver["record"] {
-  const { feed, interventions, entries, now, onPrompts } = recording;
-  return function recordChange(seat: SeatName, record: SeatRecord | undefined): void {
-    const old = entries.get(seat);
-    const at = now();
-    if (record === undefined) {
-      entries.delete(seat);
-      feed.note({ kind: "removed", id: old?.id ?? seat, at });
-    } else {
-      const id = episodeName(record);
-      const phase = record.state.kind;
-      const previous = sameProcess(old, id, record.pid);
-      if (previous?.phase === phase) {
-        return;
-      }
-      entries.set(seat, {
-        // A leader switch starts a fresh process inside the same episode, even after adoption.
-        isReplacement: old?.pid !== undefined && old.id === id && old.pid !== record.pid,
-        ...previous,
-        id,
-        pid: record.pid,
-        phase,
-        ...("exit" in record.state && { exitedAt: previous?.exitedAt ?? at }),
-      });
-      feed.note({ kind: phase, id, at });
-    }
-    // A failed history write cannot leave a stopped worker live.
-    if (old?.meter !== undefined && old.phase === "live" && stopped(old, record)) {
-      onPrompts?.(seat, { questions: 0, approvals: 0 });
-      interventions.observe({
-        seat,
-        id: old.id,
-        at,
-        prior: old.meter,
-        current: undefined,
-        isPriorManaged: old.charge !== undefined,
-        isCurrentManaged: false,
-      });
-    }
-  };
-}
-
 // No polling per client: the registry and existing activity sweep already observe every seat.
 // Neither terminal output nor question bodies enter the stream.
 export type { Attempt, Meter, Usage } from "./fleet-turn.service.ts";
@@ -264,7 +179,7 @@ export function createFleetObserver(
     renamed(seat: SeatName): void {
       feed.note({ kind: "renamed", id: entries.get(seat)?.id ?? seat, at: now() });
     },
-    record: registryRecorder({ feed, entries, now, interventions, onPrompts }),
+    fact: factRecorder({ feed, entries, now, interventions, onPrompts }),
     noted(seat: SeatName, reading: StatusReading): void {
       const current = entries.get(seat);
       if (current === undefined || (current.activity !== undefined && current.activity.at > reading.at)) {
