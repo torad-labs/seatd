@@ -3,9 +3,10 @@ import { connectToDaemon as connectFromRoot, readToken } from "@seatd/client/fle
 import type { TokenSource } from "@seatd/client/fleet-root";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import { err, type Result } from "@seatd/protocol/protocol-result";
+import { launchAgentsIn } from "../commands/diagnostics-host.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
 import type { Environment } from "./cli-environment.types.ts";
-import { startDaemonHint } from "./doctor-remediation.policy.ts";
+import { type InstalledServices, startDaemonHint } from "./doctor-remediation.policy.ts";
 import {
   type CliFailure,
   failureOf,
@@ -15,27 +16,39 @@ import {
   tokenUnreadableFailure,
 } from "./exit-codes.policy.ts";
 
+/**
+ * Which services the start hint may name: on a Mac, whether the two launch agents are in the home folder, two file
+ * looks a failed connection can afford. Elsewhere undefined, which names the start commands as they are: asking
+ * systemd costs a process per unit, and `seatd doctor`, which the hint points to, asks it.
+ */
+function installedHere(env: Environment): Promise<InstalledServices | undefined> {
+  if (hostPlatform() === "darwin") {
+    return launchAgentsIn(env.HOME);
+  }
+  return Promise.resolve(undefined);
+}
+
 /** The failure with the next step a person takes on this platform when no daemon answers; any other as it is. */
-function withStartHint(failure: CliFailure): CliFailure {
+async function withStartHint(failure: CliFailure, env: Environment): Promise<CliFailure> {
   if (failure.error === "NO_TOKEN" || failure.error === "UNREACHABLE") {
-    return { ...failure, hint: startDaemonHint(hostPlatform()) };
+    return { ...failure, hint: startDaemonHint(hostPlatform(), await installedHere(env)) };
   }
   return failure;
 }
 
 /** What `seatd` exits with and says when the shared connection (@seatd/client) could not be made. */
-function cliFailureOf(failure: ConnectionFailure): CliFailure {
+function cliFailureOf(failure: ConnectionFailure, env: Environment): Promise<CliFailure> {
   switch (failure.kind) {
     case "root":
-      return rootFailureOf(failure.refusal);
+      return Promise.resolve(rootFailureOf(failure.refusal));
     case "nameConflict":
-      return nameConflictFailure(failure.conflict);
+      return Promise.resolve(nameConflictFailure(failure.conflict));
     case "noToken":
-      return withStartHint(noTokenFailure(failure.tokenPath));
+      return withStartHint(noTokenFailure(failure.tokenPath), env);
     case "tokenUnreadable":
-      return tokenUnreadableFailure(failure);
+      return Promise.resolve(tokenUnreadableFailure(failure));
     default:
-      return withStartHint(failureOf(failure.failure));
+      return withStartHint(failureOf(failure.failure), env);
   }
 }
 
@@ -65,5 +78,5 @@ export async function connectToDaemon(input: {
   if (connected.ok) {
     return connected;
   }
-  return err(cliFailureOf(connected.error));
+  return err(await cliFailureOf(connected.error, input.env));
 }

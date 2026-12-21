@@ -16,9 +16,18 @@ archive_name() {
       exit 64 ;;
   esac
 }
+# The build folder's links whose target is exactly seatd, named by one find(1) rather than a readlink(1) each: every
+# process start counts on a loaded Mac (#163).
+linked=$'\n'$(CDPATH= cd -P -- "$out" && find . -mindepth 1 -maxdepth 1 -type l -lname seatd)$'\n'
+links_to_seatd() {
+  case $linked in
+    *$'\n'"./$1"$'\n'*) return 0 ;;
+  esac
+  return 1
+}
 valid_pipe_source() {
   if [ -L "$out/seatd-pipe" ]; then
-    [ "$(readlink "$out/seatd-pipe")" = seatd ] && [ -f "$out/seatd" ] && [ ! -L "$out/seatd" ] && [ -x "$out/seatd" ]
+    links_to_seatd seatd-pipe && [ -f "$out/seatd" ] && [ ! -L "$out/seatd" ] && [ -x "$out/seatd" ]
     return
   fi
   [ -f "$out/seatd-pipe" ] && [ -x "$out/seatd-pipe" ]
@@ -35,16 +44,19 @@ fi
 mkdir -p "$packed"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/seatd-pack.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-mkdir -m 0755 "$stage/$name"
+mkdir -m 0755 "$stage/$name" "$stage/.pipe"
 # The build folder may be a shared mount with synthetic permissions; assign modes by
 # the artifact's role, on a local staging filesystem, without touching the signed bytes.
 # Relative applet symlinks (`-> seatd`) are preserved as symlinks so the full archive ships one Bun runtime.
+# Each mode's files go in by one install(1); the notices go last, so they replace any of the same name.
 shopt -s dotglob nullglob
+programs=()
+data=()
 for artifact in "$out/"*; do
   if [ -L "$artifact" ]; then
     case "${artifact##*/}" in
       seat | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web)
-        if [ "$(readlink "$artifact")" = seatd ] && [ -f "$out/seatd" ] && [ ! -L "$out/seatd" ]; then
+        if links_to_seatd "${artifact##*/}" && [ -f "$out/seatd" ] && [ ! -L "$out/seatd" ]; then
           ln -s seatd "$stage/$name/${artifact##*/}"
         fi
         ;;
@@ -53,17 +65,27 @@ for artifact in "$out/"*; do
   fi
   [ -f "$artifact" ] || continue
   case "${artifact##*/}" in
-    seat | seatd | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web) mode=0755 ;;
-    *) mode=0644 ;;
+    seat | seatd | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web) programs+=("$artifact") ;;
+    *) data+=("$artifact") ;;
   esac
-  install -m "$mode" "$artifact" "$stage/$name/"
 done
-install -m 0644 "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$stage/$name/"
-TZ=UTC touch -h -t 197001010000 "$stage/$name" "$stage/$name/"*
+if [ "${#programs[@]}" -gt 0 ]; then
+  install -m 0755 "${programs[@]}" "$stage/$name/"
+fi
+install -m 0644 ${data[@]+"${data[@]}"} "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$stage/$name/"
+if [ -n "$pipe_name" ]; then
+  if [ -L "$out/seatd-pipe" ]; then
+    install -m 0755 "$stage/$name/seatd" "$stage/.pipe/seatd-pipe"
+  else
+    install -m 0755 "$stage/$name/seatd-pipe" "$stage/.pipe/seatd-pipe"
+  fi
+  install -m 0644 "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$stage/.pipe/"
+fi
+TZ=UTC touch -h -t 197001010000 "$stage/$name" "$stage/$name/"* "$stage/.pipe" "$stage/.pipe/"*
 
 # BSD and GNU spell ownership differently. Neither may use the builder's account.
 export COPYFILE_DISABLE=1
-if [ "$(uname -s)" = Darwin ]; then
+if [[ $OSTYPE == darwin* ]]; then
   owners=(--uid 0 --gid 0 --uname root --gname root)
 else
   owners=(--owner=root:0 --group=root:0)
@@ -72,13 +94,5 @@ tar --no-xattrs "${owners[@]}" -C "$stage" -czf "$packed/$name.tar.gz" "$name"
 if [ -z "$pipe_name" ]; then
   (cd "$packed" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 else
-  mkdir -m 0755 "$stage/.pipe"
-  if [ -L "$out/seatd-pipe" ]; then
-    install -m 0755 "$stage/$name/seatd" "$stage/.pipe/seatd-pipe"
-  else
-    install -m 0755 "$stage/$name/seatd-pipe" "$stage/.pipe/seatd-pipe"
-  fi
-  install -m 0644 "$root/LICENSE" "$root/THIRD_PARTY_NOTICES.md" "$stage/.pipe/"
-  TZ=UTC touch -t 197001010000 "$stage/.pipe" "$stage/.pipe/"*
   tar --no-xattrs "${owners[@]}" -C "$stage/.pipe" -czf "$packed/$pipe_name.tar.gz" seatd-pipe LICENSE THIRD_PARTY_NOTICES.md
 fi

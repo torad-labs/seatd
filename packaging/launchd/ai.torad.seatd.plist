@@ -52,7 +52,9 @@
   <!--
     Started again when it ends by a crash, a signal or its alarm, and not after a stop that was asked for, which exits
     0: the unit's Restart=on-failure. RestartSec=2s is the throttle: launchd starts a job no sooner than this many
-    seconds after its last start, 10 unless the plist says otherwise.
+    seconds after its last start, 10 unless the plist says otherwise. launchd has no RestartPreventExitStatus, so a
+    daemon this job runs that refuses a root whose socket is not seatd's (another program answers there) exits 0, and
+    daemon.log says why: launchd leaves it stopped rather than starting it every 2 s (docs/deployment.md).
   -->
   <key>KeepAlive</key>
   <dict>

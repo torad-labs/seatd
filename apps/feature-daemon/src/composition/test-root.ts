@@ -2,7 +2,6 @@ import { createHostServiceMemory } from "@seatd/host/host-service.memory";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { createSimBackend, type SimScript } from "#adapters/sim-backend/sim-backend.adapter.ts";
 import { DEFAULT_ATTACH_TOKEN_LIMITS } from "#features/access/access.service.ts";
-import type { DaemonExitCode } from "#features/daemon/daemon.service.ts";
 import {
   createShutdownSignalsMemory,
   type ShutdownSignalsMemory,
@@ -22,7 +21,7 @@ import { createManualClock, type ManualClock } from "#kernel/manual-clock.memory
 import { parseRoleName, type RoleName } from "#kernel/principal.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import type { EndingRoot } from "./daemon-finish.ts";
-import { createDaemonRoot, type DaemonRoot, type DaemonRootParts } from "./daemon-root.ts";
+import { createDaemonRoot, type DaemonRoot, type DaemonRootParts, type RootExitCode } from "./daemon-root.ts";
 import { harnessCatalogFrom } from "./harness-profile-config.ts";
 import { platformHost } from "./platform.ts";
 import { testHomeOf } from "./test-root-home.ts";
@@ -242,7 +241,7 @@ export interface TestRoot extends EndingRoot {
   readonly config: DaemonConfig;
   readonly clock: ManualClock;
   readonly signals: ShutdownSignalsMemory;
-  run(): Promise<DaemonExitCode>;
+  run(): Promise<RootExitCode>;
   /** This run's host token, read from its file as a host client would. Call once the socket answers. */
   readHostToken(): Promise<string>;
   /** This run's token for a configured role, read from `<root>/<role>.token` as its client would. */
