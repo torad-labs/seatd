@@ -44,8 +44,11 @@ async function releaseDraft(rig: HolderActivityRig): Promise<void> {
 }
 
 async function turnsThrough(rig: HolderActivityRig, last: string): Promise<unknown> {
-  const file = Bun.file(`${rig.home}/work/inbox-turns.json`);
+  const path = `${rig.home}/work/inbox-turns.json`;
   return await until(async () => {
+    // Opened again on every poll: a `Bun.file` handle keeps what its first stat said, so one taken before the
+    // program wrote the list reads it as empty from then on (oven-sh/bun#39763, still so on the pinned Bun 1.4.5).
+    const file = Bun.file(path);
     if (await file.exists()) {
       const written = await file.text();
       if (written.endsWith("]") && written.includes(JSON.stringify(last))) {
