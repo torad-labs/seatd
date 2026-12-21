@@ -74,10 +74,10 @@ test("a source without known unit coverage keeps the whole gate", async () => {
 test("unknown history, global types, settings, deletions and renames never narrow the gate", async () => {
   const missing = await withTree(tree, async (root) => reviewScope(await biomeScope(root)));
   expect(missing.kind).toBe("all");
-  const global = await candidate((root) =>
+  const augmentation = await candidate((root) =>
     Bun.write(`${root}/${shape}`, "declare global { var active: true; }"),
   );
-  expect(global.kind).toBe("all");
+  expect(augmentation.kind).toBe("all");
   const settings = await candidate((root) => Bun.write(`${root}/tsconfig.json`, "{}"));
   expect(settings.kind).toBe("all");
   const deleted = await candidate((root) => setUpGit(root, "rm", unit));
