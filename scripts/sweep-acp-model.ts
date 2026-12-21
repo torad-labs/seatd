@@ -43,7 +43,16 @@ function countOf(name: string, fallback: number): number | undefined {
 
 /** Runs the property from `seed` for `runs` orderings; what it reported when it failed, or none when it held. */
 async function sweepSeed(seed: number, runs: number): Promise<string | undefined> {
-  const child = Bun.spawn([process.execPath, "test", PROPERTY_TEST, "--test-name-pattern", PROPERTY_NAME], {
+  // Do not reload the replay path from .env.test after removing it from the inherited environment.
+  const command = [
+    process.execPath,
+    "test",
+    "--no-env-file",
+    PROPERTY_TEST,
+    "--test-name-pattern",
+    PROPERTY_NAME,
+  ];
+  const child = Bun.spawn(command, {
     cwd: ROOT,
     env: {
       // A replay path would run just a suffix of a failing seed, not a fresh sweep.

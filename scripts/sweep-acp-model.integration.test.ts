@@ -32,8 +32,13 @@ test("a green Bun exit with no matching property is not a successful sweep", asy
   const files = {
     [script]: await Bun.file(root + script).text(),
     [sizing]: await Bun.file(root + sizing).text(),
-    "apps/pipe/src/acp/acp-session-model.service.test.ts":
-      'import { test } from "bun:test";\ntest("every invariant holds elsewhere", () => {});\n',
+    ".env.test": "ACP_MODEL_PATH=0:0\n",
+    "apps/pipe/src/acp/acp-session-model.service.test.ts": [
+      'import { expect, test } from "bun:test";',
+      'test("every invariant holds elsewhere", () => {',
+      "  expect(Bun.env.ACP_MODEL_PATH).toBeUndefined();",
+      "});",
+    ].join("\n"),
   };
   await withTree(files, async (cwd) => {
     const run = await runToEnd([process.execPath, script], { cwd, env });
