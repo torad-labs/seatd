@@ -1,7 +1,7 @@
 import type { AcpSessionDeps, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { answerDrains } from "./acp-action-drain.service.ts";
+import { closeOpenCardsForHuman } from "./acp-card-settle.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
-import { closeOpenCardsForHuman } from "./acp-elicitation.service.ts";
 import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";

@@ -1,11 +1,9 @@
 import type { AcpAnswer, JsonRecord, ParsedMcpServers } from "./acp.types.ts";
 import { holdDrain } from "./acp-action-drain.service.ts";
 import { desktopPromptOf } from "./acp-brief.policy.ts";
-import { closeCard } from "./acp-card-close.service.ts";
+import { answerCard } from "./acp-card-settle.service.ts";
 import { initializedResponse } from "./acp-control-frames.policy.ts";
 import { brokenLineReplyOf, unservedReplyOf } from "./acp-desktop-commands.policy.ts";
-import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { settleElicitationResponse } from "./acp-elicitation.service.ts";
 import { namingEvery, readerOf } from "./acp-every-name.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import {
@@ -46,7 +44,6 @@ import {
   trackImmediate,
 } from "./acp-session-mcp.service.ts";
 import { noteControlRequest } from "./acp-session-pending-controls.service.ts";
-import { settleToolPermission } from "./acp-session-settle.service.ts";
 
 function persistParsedMcp(state: AcpSessionState, parsed: ParsedMcpServers): void {
   pruneRemovedManifests(state, parsed.sdkNames);
@@ -128,18 +125,8 @@ function handleControlResponse(state: AcpSessionState, line: JsonRecord): void {
   if (response === undefined || requestId === undefined) {
     return;
   }
-  const permission = closeCard(state, requestId);
-  if (permission === undefined) {
+  if (!answerCard(state, requestId, response)) {
     settleMcpResponse(state, requestId, response);
-    return;
-  }
-  if (permission.kind === "elicitation") {
-    settleElicitationResponse(state, permission, response);
-  } else {
-    settleToolPermission(state, permission, response);
-  }
-  if (state.live !== undefined && state.pendingPermissions.size === 0) {
-    tellSessionState(state);
   }
 }
 
