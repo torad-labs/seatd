@@ -19,6 +19,8 @@ const SAFETY_PASS_MS = 60_000;
 /** Long enough for the old clock to read several times. */
 const WATCH_MS = 200;
 const CLOCK_READS_AT_LEAST = 4;
+/** A safety pass short enough to come within a test, and long against the old clock. */
+const SHORT_SAFETY_PASS_MS = 100;
 
 interface Watched {
   readonly watcher: ReturnType<typeof createChildSeatWatcher>;
@@ -27,7 +29,7 @@ interface Watched {
   readonly reachable: { isUp: boolean };
 }
 
-function watched(listed?: () => Promise<readonly SeatRow[]>): Watched {
+function watched(listed?: () => Promise<readonly SeatRow[]>, safetyPassMs = SAFETY_PASS_MS): Watched {
   const rows: { current: readonly SeatRow[] } = { current: [] };
   const reads = { count: 0 };
   const reachable: { isUp: boolean } = { isUp: true };
@@ -51,7 +53,7 @@ function watched(listed?: () => Promise<readonly SeatRow[]>): Watched {
     },
     stdout: createStdoutRelay((): void => undefined, { initialSessionId: "session" }),
     pollMs: CLOCK_MS,
-    safetyPassMs: SAFETY_PASS_MS,
+    safetyPassMs,
   });
   return { watcher, rows, reads, reachable };
 }
@@ -111,6 +113,23 @@ test("a read that cannot run keeps the old clock until one runs", async () => {
   reachable.isUp = true;
   await Bun.sleep(WATCH_MS);
   expect(reads.count).toBe(1);
+  watcher.stop();
+});
+
+test("a safety pass that fails after a clean read brings the old clock back", async () => {
+  const listing: { isFailing: boolean } = { isFailing: false };
+  const { watcher, reads } = watched((): Promise<readonly SeatRow[]> => {
+    if (listing.isFailing) {
+      return Promise.reject(new Error("the daemon went away"));
+    }
+    return Promise.resolve([]);
+  }, SHORT_SAFETY_PASS_MS);
+  watcher.hearsNews(true);
+  await Bun.sleep(SHORT_SAFETY_PASS_MS / 2);
+  expect(reads.count).toBe(1);
+  listing.isFailing = true;
+  await Bun.sleep(SHORT_SAFETY_PASS_MS + WATCH_MS);
+  expect(reads.count).toBeGreaterThanOrEqual(2 + CLOCK_READS_AT_LEAST);
   watcher.stop();
 });
 

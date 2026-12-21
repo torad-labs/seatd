@@ -152,6 +152,8 @@ async function pollChildren(state: WatcherState): Promise<void> {
   }
   const sessionId = state.stdout.sessionId();
   const client = state.source.client();
+  // Only a clean read catches up; one that fails or cannot run leaves the old clock on.
+  state.isCaughtUp = false;
   if (sessionId === undefined || client === undefined) {
     return;
   }

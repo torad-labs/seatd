@@ -47,6 +47,35 @@ async function drawnWithin(seen: () => readonly string[], subtype: string): Prom
   return undefined;
 }
 
+/** What the launcher's held ask named under a daemon that does or does not offer the news, and how it ended. */
+async function asked(hasChildSeatNews: boolean): Promise<{ capabilities: unknown; code: number }> {
+  const seen: { capabilities: unknown; code: number } = { capabilities: undefined, code: -1 };
+  const script = { pipeSpawn: PLAN, hasPipeControl: true, hasChildSeatNews, pipeInput: [] };
+  await inScene(script, async (scene) => {
+    const { daemon, host } = scene;
+    const { finish } = launch(scene);
+    await until(() => host.started.length > 0, "the program started");
+    host.started[0]?.say(INIT);
+    await until(() => daemon.hasHeldAsk(), "the launcher asks for lines");
+    seen.capabilities = daemon.sent("pipeInput").at(-1)?.capabilities;
+    seen.code = await finish();
+  });
+  return seen;
+}
+
+test(
+  "the launcher asks for news of the seats its program starts only of a daemon that offers it",
+  async () => {
+    const offered = await asked(true);
+    const notOffered = await asked(false);
+    expect(offered.code).toBe(0);
+    expect(notOffered.code).toBe(0);
+    expect(offered.capabilities).toContain("child-seats-changed");
+    expect(notOffered.capabilities ?? []).not.toContain("child-seats-changed");
+  },
+  TEST_MS,
+);
+
 test(
   "a seat the program starts, a change of its activity and its end are each drawn within the old clock",
   async () => {
