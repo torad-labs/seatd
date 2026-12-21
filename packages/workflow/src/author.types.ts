@@ -9,6 +9,7 @@ import type {
   WorkflowRead,
 } from "./plan.types.ts";
 
+type Definition = Partial<Pick<WorkflowPlan, "translator" | "cases">>;
 type Duration = number | `${number}${"ms" | "s" | "m" | "h" | "d"}`;
 type Link = Omit<WorkflowEdge, "outcome">;
 type Next = () => Link;
@@ -129,6 +130,7 @@ export type {
   AgentOptions,
   CallOptions,
   Condition,
+  Definition,
   Delays,
   Duration,
   Fields,

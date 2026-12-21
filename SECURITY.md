@@ -144,6 +144,11 @@ declared role. A live seat may inspect only runs in which its episode participat
 Attach grants are not accepted here. Do not distribute the workflow database: it
 contains source artifacts, recorded facts and responses.
 
+A workflow observation reads only the journal bound to the specified source and private
+directory. It grants no control or participant identity. Selected facts can contain private
+output, including replies and tool arguments. Treat them as sensitive when passing them
+to a workflow step or a human gate. A fact selector is not a sandbox or a redaction policy.
+
 Building a workflow evaluates trusted project code. Checking a portable plan validates
 data, not the safety of its code. Replay runs pinned decisions, and live runs also
 execute activities, under the coordinator's user. Pinning, launch profiles and

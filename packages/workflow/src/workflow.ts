@@ -2,6 +2,7 @@ import type {
   AgentOptions,
   CallOptions,
   Condition,
+  Definition,
   Duration,
   Fragment,
   Graph,
@@ -24,6 +25,7 @@ import {
   call,
   edges,
   fresh,
+  observation,
   predicate,
   producer,
   register,
@@ -33,13 +35,7 @@ import {
   waiting,
   wire,
 } from "./graph.policy.ts";
-import type {
-  ActivityEffect,
-  ResultSchema,
-  SessionTemplate,
-  WorkflowCase,
-  WorkflowRead,
-} from "./plan.types.ts";
+import type { ActivityEffect, ResultSchema, SessionTemplate, WorkflowRead } from "./plan.types.ts";
 
 const BASE = { result: {}, reads: [], requires: [] } as const;
 function session(name: string, template: SessionTemplate): Session {
@@ -49,6 +45,11 @@ function session(name: string, template: SessionTemplate): Session {
 /** A named ESM export relative to the workflow entry point. The compiler bundles its transitive imports. */
 function implementation(file: string, entry: string): Implementation {
   return { file, entry };
+}
+
+const observe: typeof observation = observation;
+function pipeFacts(step: NamedStep): WorkflowRead {
+  return { node: step.id, field: "$pipeFacts" };
 }
 
 function agent<const R extends ResultSchema>(id: string, options: AgentOptions<R>): Producer<R> {
@@ -243,11 +244,7 @@ function any(...members: readonly NamedStep[]): Fragment {
   return grouped("any", members);
 }
 
-function workflow(
-  name: string,
-  body: Fragment,
-  options: { cases?: readonly WorkflowCase[] } = {},
-): SourcePlan {
+function workflow(name: string, body: Fragment, options: Definition = {}): SourcePlan {
   const graph: Graph = { nodes: new Map(), sessions: new Map(), serial: 0 };
   const first = body.emit(
     graph,
@@ -267,6 +264,7 @@ function workflow(
     nodes: Object.fromEntries(graph.nodes),
     sessions: Object.fromEntries(graph.sessions),
     cases: options.cases ?? [],
+    ...(options.translator !== undefined && { translator: options.translator }),
   };
 }
 
@@ -288,7 +286,9 @@ export {
   implementation,
   loop,
   not,
+  observe,
   parallel,
+  pipeFacts,
   session,
   workflow,
 };

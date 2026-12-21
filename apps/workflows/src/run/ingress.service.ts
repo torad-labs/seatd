@@ -5,9 +5,10 @@ import { decodeReply, ReplacedTurn, turnEvidence } from "./acceptance.policy.ts"
 import { expire, fail, settle } from "./advance.machine.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { brief } from "./managed.adapter.ts";
+import { project, readsFacts } from "./projection.policy.ts";
 import { digest, nodeOf } from "./values.policy.ts";
 
-function applyFrame(run: Graph, effect: Effect, frame: PipeStreamV2Frame): void {
+function applyFrame(store: WorkflowStore, run: Graph, effect: Effect, frame: PipeStreamV2Frame): void {
   const at = Date.now();
   if (at >= effect.deadline) {
     expire(run, at);
@@ -16,6 +17,10 @@ function applyFrame(run: Graph, effect: Effect, frame: PipeStreamV2Frame): void 
   const node = nodeOf(run, effect.node);
   let reply: ReturnType<typeof decodeReply>;
   try {
+    const event = project(run.plan.translator, frame);
+    if (event !== undefined) {
+      store.project(run.id, effect.id, event, frame.seq);
+    }
     let expected: string | undefined;
     if (frame.kind === "action") {
       expected = brief(run, effect);
@@ -33,7 +38,10 @@ function applyFrame(run: Graph, effect: Effect, frame: PipeStreamV2Frame): void 
     fail(run, effect, { at, reason: error.message, isUncertain: !isReplaced, isReplaced });
     return;
   }
-  const evidence = digest([effect.id, effect.source, frame, effect.proof]);
+  if (readsFacts(run.plan, effect.node)) {
+    effect.facts = store.events(run.id, effect.id);
+  }
+  const evidence = digest([effect.id, effect.source, frame, effect.proof, effect.facts]);
   settle(run, effect, { result: reply, at, evidence });
 }
 
@@ -61,7 +69,7 @@ async function ingest(store: WorkflowStore, id: string, effect: Effect): Promise
       apply: (run: Graph) => {
         const target = currentEffect(run, effect.id);
         if (target.state === "actuated") {
-          applyFrame(run, target, frame);
+          applyFrame(store, run, target, frame);
         }
       },
     });

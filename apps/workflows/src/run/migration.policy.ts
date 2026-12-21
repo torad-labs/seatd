@@ -2,6 +2,18 @@ import type { WorkflowPlan } from "@seatd/workflow/plan";
 import type { Graph } from "./graph.types.ts";
 import { checkResult, digest, nodeOf } from "./values.policy.ts";
 
+function checkReaders(run: Graph, proposed: Graph): void {
+  if (digest([run.plan.translator]) !== digest([proposed.plan.translator])) {
+    throw new Error("migration changes the workflow translator");
+  }
+  // Resuming the same reader against different evidence would reinterpret its watermark.
+  for (const { kind, node } of run.effects) {
+    if (kind === "observe" && digest(nodeOf(run, node)) !== digest(nodeOf(proposed, node))) {
+      throw new Error("migration changes a bound observation");
+    }
+  }
+}
+
 function migrate(run: Graph, plan: WorkflowPlan, options: { at: number; digest: string }): void {
   if (
     run.digest !== options.digest ||
@@ -14,6 +26,7 @@ function migrate(run: Graph, plan: WorkflowPlan, options: { at: number; digest: 
     throw new Error("migration needs the current plan at a quiescent boundary");
   }
   const proposed = { ...run, plan };
+  checkReaders(run, proposed);
   for (const receipt of run.accepted) {
     const prior = nodeOf(run, receipt.node);
     const next = nodeOf(proposed, receipt.node);

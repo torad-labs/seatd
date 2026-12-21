@@ -130,6 +130,9 @@
     },
     "packages/workflow": {
       "name": "@seatd/workflow",
+      "dependencies": {
+        "@seatd/protocol": "workspace:*",
+      },
     },
   },
   "packages": {

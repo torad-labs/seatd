@@ -1,4 +1,5 @@
 import type { Diagnostic, Output, ResultSchema, WorkflowPlan } from "./plan.types.ts";
+import { validObserver, validTranslator } from "./selection.policy.ts";
 
 type Fields = Record<string, unknown>;
 const TYPES = new Set(["string", "boolean", "number", "object", "array", "json"]);
@@ -109,7 +110,10 @@ function resultSchema(value: unknown): value is ResultSchema {
     isRecord(value) &&
     Object.entries(value).every(
       ([key, kind]) =>
-        text(key) && key !== "$" && key !== "$outcome" && typeof kind === "string" && TYPES.has(kind),
+        text(key) &&
+        !["$", "$outcome", "$pipeFacts"].includes(key) &&
+        typeof kind === "string" &&
+        TYPES.has(kind),
     )
   );
 }
@@ -132,6 +136,8 @@ function edge(value: unknown, id: string): void {
 
 function isWait(value: Fields): boolean {
   switch (value.kind) {
+    case "observe":
+      return validObserver(value);
     case "agent":
       return text(value.session) && text(value.prompt);
     case "human":
@@ -271,6 +277,9 @@ function shape(value: unknown): asserts value is WorkflowPlan {
     )
   ) {
     reject("plan", "Expected a version 1 JSON workflow plan", ["plan"]);
+  }
+  if (!validTranslator(value.translator)) {
+    reject("translator", "Expected unique fact names and known versioned interfaces", ["translator"]);
   }
   for (const [id, seat] of Object.entries(value.sessions)) {
     if (!(text(id) && template(seat))) {

@@ -210,6 +210,8 @@ for the difference between a permission mode, a launch rule and a one-time appro
 Build a TypeScript workflow into a portable plan, verify it without executing project code, and simulate
 its recorded cases before launching workers. The optional `seatd-workflows` service stores each live
 run in SQLite and uses the daemon's [managed pipes](docs/managed-pipes.md) for its sessions.
+It can also [watch a pipe it doesn't own](docs/workflow-sdk.md#observing-pipes) without sending input or
+claiming it. Each workflow chooses which extra facts reach its decisions.
 
 ```sh
 seatd workflow build examples/workflows/closeout.ts -o closeout.json

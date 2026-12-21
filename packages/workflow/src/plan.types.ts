@@ -3,6 +3,11 @@ type Json = null | boolean | number | string | readonly Json[] | { readonly [key
 type Output = Readonly<Record<string, Json>>;
 type ResultSchema = Readonly<Record<string, "boolean" | "number" | "string" | "array" | "object" | "json">>;
 
+interface WorkflowTranslator {
+  readonly facts?: readonly string[];
+  readonly interfaces?: readonly string[];
+}
+
 interface SessionTemplate {
   readonly adapter: string;
   readonly argv: readonly string[];
@@ -56,6 +61,15 @@ interface Wait extends Step {
   readonly deadlineMs: number;
   /** Total attempts, including the first. Never repeat an uncertain effect. */
   readonly attempts: number;
+}
+
+/** A reader is not a session template. It has neither argv nor a control capability. */
+interface ObserveNode extends Wait {
+  readonly kind: "observe";
+  readonly directory: string;
+  readonly source: string;
+  readonly after: number;
+  readonly fact: string;
 }
 
 interface AgentNode extends Wait {
@@ -112,6 +126,7 @@ interface TerminalNode extends Step {
 
 type WorkflowNode =
   | AgentNode
+  | ObserveNode
   | GateNode
   | CallNode
   | CaseNode
@@ -121,6 +136,7 @@ type WorkflowNode =
   | TerminalNode;
 
 interface WorkflowFact extends CallResult {
+  readonly observation?: { readonly ndjson: string };
   readonly journal?: {
     readonly source: string;
     readonly sender: string;
@@ -148,6 +164,7 @@ interface WorkflowPlan {
   readonly nodes: Readonly<Record<string, WorkflowNode>>;
   readonly sessions: Readonly<Record<string, SessionTemplate>>;
   readonly cases: readonly WorkflowCase[];
+  readonly translator?: WorkflowTranslator;
 }
 
 interface Diagnostic {
@@ -188,6 +205,7 @@ export type {
   Invocation,
   JoinNode,
   Json,
+  ObserveNode,
   Output,
   ResultSchema,
   SessionTemplate,
@@ -199,4 +217,5 @@ export type {
   WorkflowNode,
   WorkflowPlan,
   WorkflowRead,
+  WorkflowTranslator,
 };

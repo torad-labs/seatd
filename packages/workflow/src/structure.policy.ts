@@ -1,5 +1,6 @@
 import type { JoinNode, WorkflowFact, WorkflowNode, WorkflowPlan, WorkflowRead } from "./plan.types.ts";
 import { matches, reject, validOutput } from "./schema.policy.ts";
+import { selects } from "./selection.policy.ts";
 
 function at(plan: WorkflowPlan, id: string): WorkflowNode {
   const spec = plan.nodes[id];
@@ -22,6 +23,7 @@ function expected(plan: WorkflowPlan, node: WorkflowNode): readonly string[] {
     case "end":
     case "abort":
       return [];
+    case "observe":
     case "agent":
       return ["accepted"];
     case "human":
@@ -46,6 +48,12 @@ function expected(plan: WorkflowPlan, node: WorkflowNode): readonly string[] {
 
 function readType(plan: WorkflowPlan, read: WorkflowRead): string {
   const source = at(plan, read.node);
+  if (read.field === "$pipeFacts") {
+    if (source.kind !== "agent" && source.kind !== "observe") {
+      reject("projection", "Only an agent or observation has pipe facts", [read.node]);
+    }
+    return "array";
+  }
   if (read.field === "$") {
     return "object";
   }
@@ -142,6 +150,9 @@ function sessionNames(node: WorkflowNode): readonly string[] {
 }
 
 function checkNode(plan: WorkflowPlan, id: string, node: WorkflowNode): void {
+  if (node.kind === "observe" && plan.translator !== undefined && !selects(plan.translator, node.fact)) {
+    reject("translator", "The workflow filters out the awaited fact", [id, node.fact]);
+  }
   for (const name of sessionNames(node)) {
     if (!Object.hasOwn(plan.sessions, name)) {
       reject("session", `Unknown session: ${name}`, [id, name]);
@@ -180,8 +191,8 @@ function cases(plan: WorkflowPlan): void {
       reject("case", "Duplicate case name", [record.name]);
     }
     seen.add(record.name);
-    if (record.initial?.some((fact) => at(plan, fact.node).kind === "human") === true) {
-      reject("case", "A starting state cannot mint a human verdict", [record.name]);
+    if (record.initial?.some((fact) => ["human", "observe"].includes(at(plan, fact.node).kind)) === true) {
+      reject("case", "A starting state cannot mint a human verdict or observation", [record.name]);
     }
     for (const fact of [...(record.initial ?? []), ...record.facts]) {
       checkFact(plan, fact);

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { planOf, running, STEP, WAIT, worker } from "./_fixtures.ts";
 import { advance, expire, fail, fence, resolveCase, settle } from "./advance.machine.ts";
-import { newRun } from "./graph.machine.ts";
+import { newRun, stopRun } from "./graph.machine.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 
 function act(run: Graph, index = 0): Effect {
@@ -32,6 +32,30 @@ test("a fired effect cannot be fenced again after recovery or an expired deadlin
   expect(effect.state).toBe("uncertain");
   expect(() => settle(run, effect, success)).toThrow("stale");
   expect(run.cases).toHaveLength(1);
+});
+
+test("a read-only wait retries on deadline, revokes on cancel and cannot accept a late event", () => {
+  const watch = planOf({
+    work: {
+      ...WAIT,
+      kind: "observe",
+      directory: "/private/pipe",
+      source: "external",
+      after: 0,
+      fact: "progress",
+      edges: [{ outcome: "accepted", target: "done" }],
+    },
+  });
+  const run = running("watch", watch);
+  const first = act(run);
+  expire(run, first.deadline);
+  const second = act(run, 1);
+  expect(() => settle(run, first, success)).toThrow("stale");
+  stopRun(run, { status: "cancelled" });
+  expect(second.state).toBe("revoked");
+  expect(second.cleanup).toBeUndefined();
+  expect(() => settle(run, second, success)).toThrow("stale");
+  expect(run.accepted).toBeEmpty();
 });
 
 test("a gate freezes exact versions and a negative verdict cannot authorize a protected step", () => {

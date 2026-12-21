@@ -1,5 +1,5 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import type { CallResult, Json, WorkflowPlan } from "@seatd/workflow/plan";
+import type { CallResult, Json, Output, WorkflowPlan } from "@seatd/workflow/plan";
 
 interface Prompt {
   readonly id: string;
@@ -88,7 +88,8 @@ interface Effect {
   readonly inputs: Json[];
   readonly sources: Version[];
   readonly deadline: number;
-  readonly kind: "agent" | "decision" | "activity" | "escalation";
+  readonly kind: "agent" | "decision" | "activity" | "escalation" | "observe";
+  facts?: Output[];
   readonly session?: string;
   state: EffectState;
   readonly proof: Proof;
@@ -105,6 +106,7 @@ interface Effect {
   child?: number;
   seat?: string;
   journal?: string;
+  binding?: string;
   workspace?: string;
   cleanup?: "required" | "settled";
   evidence?: string;

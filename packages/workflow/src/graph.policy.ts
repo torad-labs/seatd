@@ -170,6 +170,40 @@ function stop(kind: "abort" | "end", reason?: string): Fragment {
   };
 }
 
+const OBSERVATION = {
+  source: "string",
+  seq: "number",
+  child: "number",
+  at: "number",
+  fact: "string",
+  evidence: "string",
+  payload: "object",
+} as const;
+
+function observation(
+  id: string,
+  options: Inputs & {
+    readonly directory: string;
+    readonly source: string;
+    readonly fact: string;
+    readonly after?: number;
+    readonly deadline: Duration;
+  },
+): Producer<typeof OBSERVATION> {
+  return producer(id, OBSERVATION, (graph, next) =>
+    register(graph, id, {
+      kind: "observe",
+      ...waiting(options, options.deadline),
+      source: options.source,
+      directory: options.directory,
+      fact: options.fact,
+      after: options.after ?? 0,
+      result: OBSERVATION,
+      edges: edges(["accepted"], next),
+    }),
+  );
+}
+
 function worker<R extends ResultSchema>(id: string, options: AgentOptions<R>): Producer<R> {
   return producer(id, options.result, (graph, next) =>
     register(graph, id, {
@@ -247,6 +281,8 @@ export {
   call,
   edges,
   fresh,
+  OBSERVATION,
+  observation,
   predicate,
   producer,
   register,

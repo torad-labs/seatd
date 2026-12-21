@@ -119,6 +119,8 @@ test("plan migration requires a frozen boundary, compatible old evidence and the
   );
   const { digest: before } = paused;
   expect(() => migrate(paused, plan, { at: 1, digest: before })).toThrow("frozen");
+  const filtered = { ...paused.plan, translator: { facts: ["usage"] } };
+  expect(() => migrate(paused, filtered, { at: 1, digest: before })).toThrow("translator");
   migrate(paused, { ...paused.plan, name: "edited" }, { at: 1, digest: before });
   expect(paused.migrations[0]?.from).toBe(before);
   expect(() => migrate(paused, plan, { at: 1, digest: before })).toThrow("quiescent");

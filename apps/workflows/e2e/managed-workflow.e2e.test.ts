@@ -60,7 +60,10 @@ function planAt(cwd: string): WorkflowPlan {
       role: "reviewer",
       deadlineMs: LIMIT_MS,
       result: { approved: "boolean" },
-      protects: [{ node: "check", field: "ok" }],
+      protects: [
+        { node: "check", field: "ok" },
+        { node: "work", field: "$pipeFacts" },
+      ],
       edges: [
         { outcome: "approved", target: "done" },
         { outcome: "rejected", target: "stop" },
@@ -70,6 +73,7 @@ function planAt(cwd: string): WorkflowPlan {
   });
   return verified({
     ...plan,
+    translator: { facts: ["turnOpened"] },
     sessions: {
       worker: {
         adapter: "agy",
@@ -155,6 +159,14 @@ test(
         { ...pending, gap: "action", isLaunched: true, isAssigned: true },
       ]);
       expect(run.effects[0]?.episode).not.toBe(run.effects[0]?.origin);
+      const facts = run.effects[0]?.facts;
+      expect(facts?.map((event) => event.fact)).toEqual([
+        "turnOpened",
+        "promptOpened",
+        "promptSettled",
+        "turnEnded",
+      ]);
+      expect(run.cases[0]?.inputs[1]).toEqual(facts);
       const permission = run.effects[0]?.proof.prompts[0];
       expect(permission).toMatchObject({ outcome: "allowed", answer: { decision: "allow" } });
       expect(() =>

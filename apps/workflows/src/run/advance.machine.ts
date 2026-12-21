@@ -10,7 +10,7 @@ import {
   stopRun,
 } from "./graph.machine.ts";
 import type { Activation, Effect, Graph, Intervention, Principal } from "./graph.types.ts";
-import { answerOf, authorize, digest, nodeOf, repeatable } from "./values.policy.ts";
+import { answerOf, authorize, digest, effectKind, nodeOf, repeatable } from "./values.policy.ts";
 
 const ID_LENGTH = 40;
 
@@ -20,14 +20,7 @@ function invocationOf(run: Graph, step: Activation, attempt = step.attempts): st
 
 function intend(run: Graph, step: Activation, session?: string): void {
   const spec = nodeOf(run, step.node);
-  let kind: Effect["kind"];
-  if (spec.kind === "decide") {
-    kind = "escalation";
-  } else if (spec.kind === "agent" || spec.kind === "decision" || spec.kind === "activity") {
-    ({ kind } = spec);
-  } else {
-    throw new Error("node cannot issue an effect");
-  }
+  const kind = effectKind(spec);
   if (step.deadline === null) {
     throw new Error("unbounded activity");
   }
@@ -111,6 +104,7 @@ function advanceOne(run: Graph, step: Activation, at: number): void {
     case "agent":
       intend(run, step, spec.session);
       return;
+    case "observe":
     case "activity":
     case "decision":
       intend(run, step);
