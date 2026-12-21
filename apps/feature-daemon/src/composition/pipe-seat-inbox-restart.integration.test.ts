@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { messageFor } from "#features/messaging/_turn-inbox-contract-fixtures.ts";
+import { listenerOf, message } from "#features/messaging/_turn-queue-world.ts";
 import type { PipeRead } from "#features/messaging/pipe-session.port.ts";
 import { createTurnInboxRepositoryMemory } from "#features/messaging/turn-inbox.repository.memory.ts";
 import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts";
@@ -8,6 +9,7 @@ import type { PipeTarget } from "#kernel/pipe-target.ts";
 import {
   CLAUDE,
   launcherAsks,
+  launcherWrote,
   MESSAGE_UUID,
   pipeInboxOf,
   type Rig,
@@ -31,6 +33,7 @@ const PAST_EVERY_WAIT_MS = 30_000;
 /** How long the launcher's poll before the restart is left waiting. */
 const POLL_HOLD_MS = 5000;
 const REPLACEMENT_PID = 7200;
+const FRESH_UUID = "9a3e5c71-2b8d-4f06-b1c4-7d2e8f5a0c96";
 const ENTERED = ["accepted", "entering", "entered", "settled"];
 
 /** Writes `text` at the transcript's end, with no line break of its own, as a program part way through a record. */
@@ -47,7 +50,7 @@ interface Restored {
 }
 
 /** The row of a line the last daemon wrote to the launcher's first child, with the transcript's end as its mark. */
-function restored(rig: Rig): Restored {
+function restored(rig: Rig, newId?: () => string): Restored {
   const session = createPipeSessionBridge({
     seats: rig.again.next.seats,
     harnessOf: () => CLAUDE,
@@ -73,7 +76,7 @@ function restored(rig: Rig): Restored {
   const inbox = createTurnInboxRepositoryMemory();
   inbox.insert(handed);
   return {
-    probe: pipeInboxOf(rig, undefined, { inbox, waiting: [handed] }),
+    probe: pipeInboxOf(rig, newId, { inbox, waiting: [handed] }),
     row,
     receipts: (): readonly string[] =>
       (inbox.find(SEAT, row.id)?.answers ?? []).map(answerOf).map(({ receipt }) => receipt),
@@ -157,5 +160,27 @@ test("a line whose record was half written when the daemon first looked is enter
     expect(receipts()).toEqual(ENTERED);
     rig.again.next.clock.advance(PAST_EVERY_WAIT_MS);
     await poll;
+  });
+});
+
+test("a fresh line in the same words as a restored one is not settled by the restored line's record", async () => {
+  await withRig(async (rig) => {
+    const { probe, row, receipts } = restored(rig, () => FRESH_UUID);
+    const asking = launcherAsks(rig, FIRST_CHILD);
+    await probe.tick();
+    const caller = listenerOf();
+    probe.queue.receive(message("fresh", row.text), caller);
+    const sending = probe.tick();
+    const { next } = await launcherWrote(rig, asking, FIRST_CHILD);
+    await sending;
+    expect(caller.receiptsOf("fresh")).toEqual(["accepted", "entering"]);
+
+    sessionWrites(rig, { type: "user", uuid: MESSAGE_UUID, message: { role: "user", content: row.text } });
+    await probe.tick();
+
+    expect(receipts()).toEqual(ENTERED);
+    expect(caller.receiptsOf("fresh")).toEqual(["accepted", "entering"]);
+    rig.again.next.seats.pipes.inputs.onSeatEnded(SEAT, rig.token);
+    await next;
   });
 });

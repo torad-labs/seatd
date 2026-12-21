@@ -95,13 +95,19 @@ function look(state: PipeState): void {
   const target = state.session.target?.(state.seat);
   const isPending = state.session.isTargetPending?.(state.seat) === true;
   const lost = open.filter((message) => isTargetLost(state, message, { target, isPending }));
-  const shared = open.filter((message) => message.ownMark === undefined);
+  // Restored lines are judged on their own cursors, but their uuids stay in this watch, uuid only, so a record of
+  // theirs is never taken by words for another line's.
   const read = state.session.read(state.seat, {
     from: state.mark ?? state.session.mark(state.seat),
-    uuids: shared.map((message) => message.uuid),
-    texts: shared.map((message) => message.text),
-    uuidOnly: shared
-      .filter((message) => message.target?.cancelScope !== undefined || lost.includes(message))
+    uuids: open.map((message) => message.uuid),
+    texts: open.map((message) => message.text),
+    uuidOnly: open
+      .filter(
+        (message) =>
+          message.target?.cancelScope !== undefined ||
+          message.ownMark !== undefined ||
+          lost.includes(message),
+      )
       .map((message) => message.uuid),
   });
   state.mark = read.mark;
