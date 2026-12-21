@@ -22,6 +22,8 @@ interface OpenTurn {
   reply: string;
   /** What `agy`'s transcript recorded as the turn's reply step, since its last tool call. */
   replyStep: string | undefined;
+  /** A previous step's text still missing at a steer read. Never discard it without a matching next step. */
+  priorReplyTail?: string | undefined;
 }
 
 interface BoundGeneration {

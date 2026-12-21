@@ -22,19 +22,25 @@ function replyOf(
   if (outcome !== "succeeded") {
     return { outcome, reply: undefined };
   }
-  // ACP can prefix the next message with a separator the transcript omits. Compare as replyTailOf does,
-  // but keep the exact text drawn, separator included.
-  if (turn.replyStep !== undefined && turn.replyStep.trimStart() !== turn.reply.trimStart()) {
-    return { outcome: "incomplete", reply: undefined };
+  // ACP can prefix the next message with a separator the transcript omits. Only remove a late
+  // intermediate tail when the next recorded reply proves it is not part of the new answer.
+  let text = turn.reply;
+  const step = turn.replyStep?.trimStart();
+  if (step !== undefined && step !== text.trimStart()) {
+    const tail = turn.priorReplyTail;
+    if (tail === undefined || !text.startsWith(tail) || text.slice(tail.length).trimStart() !== step) {
+      return { outcome: "incomplete", reply: undefined };
+    }
+    text = text.slice(tail.length);
   }
-  if (turn.reply.length === 0) {
+  if (text.length === 0) {
     return { outcome, reply: undefined };
   }
   let evidence: TurnReply["evidence"] = "protocol";
   if (turn.replyStep !== undefined) {
     evidence = "transcript";
   }
-  return { outcome, reply: { text: turn.reply, evidence } };
+  return { outcome, reply: { text, evidence } };
 }
 
 /** The opener's place once its turn ended: refused, given back, confirmed, or never confirmed. */
@@ -211,6 +217,7 @@ function turnOutput(state: TraceState, connection: object, output: TurnOutput): 
   }
   turn.reply = "";
   turn.replyStep = undefined;
+  turn.priorReplyTail = undefined;
 }
 
 function restartReply(state: TraceState, connection: object, kept: string): void {
@@ -218,6 +225,7 @@ function restartReply(state: TraceState, connection: object, kept: string): void
   if (turn !== undefined) {
     turn.reply = kept;
     turn.replyStep = undefined;
+    turn.priorReplyTail = undefined;
   }
 }
 

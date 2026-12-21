@@ -96,7 +96,14 @@ test("the transcript's copy of the answer is its evidence, and a late copy over 
   expect(assistantTexts(scene).join("")).toBe("The answer is 42.");
 });
 
-test("a steer read after an intermediate reply leaves only the exact follow-up text as the turn's answer", async () => {
+test.each([
+  ["571", "\n\nPONG", "\n\nPONG"],
+  ["57", "\n\nPONG", "\n\nPONG"],
+  ["57", "1\n\nPONG", "\n\nPONG"],
+  ["57", "1 more", "1 more"],
+  ["571\n\nPO", "NG", "\n\nPONG"],
+  ["Earlier words\n\n571", "\n\nPONG", "\n\nPONG"],
+])("a steer read between %j and %j leaves just the follow-up %j", async (first, last, text) => {
   const scene = await interactionScene();
   const [agy] = scene.agys;
   try {
@@ -105,24 +112,24 @@ test("a steer read after an intermediate reply leaves only the exact follow-up t
     scene.wakeup.emit(readStep(scene, 1));
     send(scene, STEER);
     await waitUntil(() => scene.prompts.length === 2, "steer given");
-    say(agy, "571");
+    say(agy, first);
     await barrier(agy);
     scene.wakeup.emit(plannerStep("571"));
     scene.wakeup.emit(readStep(scene, 2));
-    say(agy, "\n\nPONG");
+    say(agy, last);
     await barrier(agy);
-    scene.wakeup.emit(plannerStep("PONG"));
+    scene.wakeup.emit(plannerStep(text.trimStart()));
     scene.prompts[1]?.resolve(END_TURN);
     await waitUntil(() => results(scene).length === 1, "turn ended");
   } finally {
     await closeScene(scene);
   }
-  expect(assistantTexts(scene)).toEqual(["571", "\n\nPONG"]);
+  expect(assistantTexts(scene)).toEqual([first, last]);
   expect(endedTurns(scene)[0]).toMatchObject({
     opener: A,
     contributors: [{ input: STEER, evidence: "read" }],
     outcome: "succeeded",
-    reply: { text: "\n\nPONG", evidence: "transcript" },
+    reply: { text, evidence: "transcript" },
   });
 });
 
