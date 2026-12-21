@@ -256,7 +256,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
     generation,
     lastId: 0,
   };
-  return withChildNudges(lanes.waiters, {
+  return withChildNudges({ waiters: lanes.waiters, runningOf: deps.runningOf, controls: lanes.controls }, {
     offer: (seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> =>
       offer(lanes, seat, line, sent),
     offerControl: (seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn> =>
