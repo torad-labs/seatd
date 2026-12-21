@@ -66,6 +66,11 @@ function watchFinish(state: AcpSessionState, prompt: ActivePrompt): void {
         const sent = state.steer.reads.sent.findLast((entry) => entry.uuid === prompt.uuid);
         for (const uuid of [prompt.uuid, ...(sent?.joined ?? [])]) {
           state.steer.turnedAwayGive.add(uuid);
+          // A message shown as given, as one is while no read of this `agy`'s can be seen (`showUnlessReadWatched`),
+          // and not shown yet, was never taken: given again, it waits for the read of that give, as any give does.
+          if (state.steer.unshown.some((entry) => entry.uuid === uuid)) {
+            state.steer.readSteers.delete(uuid);
+          }
         }
         state.steer.reads = withJoinedTurnedAway(state.steer.reads, prompt.uuid);
       }
