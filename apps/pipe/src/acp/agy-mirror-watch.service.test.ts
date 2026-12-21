@@ -140,7 +140,48 @@ test("the full pass catches a write no watch told of, and makes that watch again
   expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
   expect(scene.world.claudeLogs.get(ONE)).toContain("missed by the watch");
   expect(scene.closed).toEqual([ONE]);
-  expect(scene.transcripts.get(ONE)).not.toBe(silent);
+  // The new watch opens before the old one closes, so no write falls between them.
+  expect(scene.watchLog).toEqual([`open ${ONE}`, `open ${ONE}`, `close ${ONE}`]);
+  const current = scene.transcripts.get(ONE);
+  expect(current).not.toBe(silent);
+  // The old watch's end, coming late, leaves the new one alone.
+  silent?.onError();
+  expect(scene.transcripts.get(ONE)).toBe(current);
+  expect(scene.wakes).toBe(0);
+  expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
+});
+
+test("the full pass makes the summaries watch again when a change there went unannounced", async () => {
+  const scene = openWatchScene();
+  await scene.watch.runPass();
+  const silent = scene.summaries;
+  scene.conversations.push(summaryOf(TWO, "Two"));
+  scene.agyLogs.set(TWO, userLine("missed by the summaries watch"));
+  scene.clock = FULL_PASS_MS;
+  expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
+  expect(scene.world.claudeLogs.get(TWO)).toContain("missed by the summaries watch");
+  expect(scene.summaryWatches).toBe(2);
+  expect(scene.summaries).not.toBe(silent);
+});
+
+test("a failed read of agy's list is tried again within five seconds, and forgets nothing", async () => {
+  const scene = openWatchScene();
+  await scene.watch.runPass();
+  scene.isListBroken = true;
+  appendTo(scene, ONE, "written while the list was unreadable");
+  scene.transcripts.get(ONE)?.onEvent();
+  await expect(scene.watch.runPass()).rejects.toThrow("the summaries cannot be read");
+  expect(scene.watch.sleepMs()).toBe(UNWATCHED_LOOK_MS);
+  scene.clock = FULL_PASS_MS;
+  await expect(scene.watch.runPass()).rejects.toThrow("the summaries cannot be read");
+  // A failing pass is followed on the old clock, never at once.
+  expect(scene.watch.sleepMs()).toBe(UNWATCHED_LOOK_MS);
+  expect(scene.closed).toEqual([]);
+  scene.isListBroken = false;
+  expect(await scene.watch.runPass()).toMatchObject({ scanned: 1, mirrored: 1 });
+  expect(scene.world.claudeLogs.get(ONE)).toContain("written while the list was unreadable");
+  expect(scene.transcripts.has(ONE)).toBe(true);
+  expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
 });
 
 test("the full pass forgets a conversation agy no longer lists, and its watch", async () => {

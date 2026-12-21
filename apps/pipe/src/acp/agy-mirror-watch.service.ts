@@ -1,5 +1,6 @@
 import { type ConversationOutcome, syncAgySessionsOnce } from "./agy-mirror.service.ts";
 import type { AgyConversationSummary, AgyMirrorDeps, AgyMirrorStats } from "./agy-mirror.types.ts";
+import type { Closable, MirrorWatch, MirrorWatchEdges, WatchState } from "./agy-mirror-watch.types.ts";
 
 /*
  * `seatd-pipe --sync-agy --watch` mirrors a conversation when `agy` writes it, not on a clock. Each conversation's
@@ -9,7 +10,9 @@ import type { AgyConversationSummary, AgyMirrorDeps, AgyMirrorStats } from "./ag
  * later, when the row can be read.
  *
  * Behind the watches, a full pass every five minutes catches whatever a watch missed, makes again the watch of any
- * conversation it found written to unannounced, and forgets conversations no longer listed. Where a watch cannot
+ * conversation it found written to unannounced, and of the summaries when a change there went unannounced, and forgets
+ * conversations no longer listed. A pass that fails is followed by the next on the old clock, never at once, and a
+ * failed full pass is the next one. Where a watch cannot
  * hold, the mirror looks every five seconds, as it did for every conversation before: while a conversation's
  * transcript has no watch (its folder not made yet), while the summaries database has none, while a conversation's
  * last sync failed, and while a live session owns a conversation, so the mirror takes the conversation up within five
@@ -23,95 +26,78 @@ const SETTLE_LOOK_MS = 1000;
 /** The mirror's old interval, kept wherever a watch cannot hold, so nothing is noticed later than before. */
 const UNWATCHED_LOOK_MS = 5000;
 
-interface Closable {
-  close(): void;
-}
-
-interface WatchCallbacks {
-  onEvent(): void;
-  /** The watch has ended and should be made again. */
-  onError(): void;
-}
-
-/** What the mirror watches, each telling of a change; undefined where the host cannot watch it. */
-interface MirrorWatchEdges {
-  /** Whether this host's watches tell of a write inside a file, as Linux's `inotify` does. */
-  readonly canSeeWrites: boolean;
-  watchSummaries(callbacks: WatchCallbacks): Promise<Closable | undefined>;
-  watchTranscript(conversationId: string, callbacks: WatchCallbacks): Promise<Closable | undefined>;
-  /** Monotonic milliseconds. */
-  now(): number;
-}
-
-interface MirrorWatch {
-  /** One pass: the full one when it is due, or the conversations a change named. */
-  runPass(): Promise<AgyMirrorStats | undefined>;
-  /** How long the mirror may sleep before its next pass, unless a change wakes it. */
-  sleepMs(): number;
-  close(): void;
-}
-
-interface WatchState {
-  readonly deps: AgyMirrorDeps;
-  readonly edges: MirrorWatchEdges;
-  wake(): void;
-  readonly watched: Map<string, Closable>;
-  /** Conversations named with no watch yet. */
-  readonly unwatched: Set<string>;
-  /** Conversations a transcript event named since the last pass. */
-  readonly changed: Set<string>;
-  /** Conversations whose last sync failed, named again on the next pass. */
-  readonly failed: Set<string>;
-  /** Each listed conversation's title and step count when last seen, so a pass syncs those that differ. */
-  readonly seen: Map<string, string>;
-  /** Conversations a live session owned at the last pass, which the mirror leaves to it. */
-  owned: ReadonlySet<string>;
-  summaries: Closable | undefined;
-  nextFullAt: number | undefined;
-  /** When the mirror looks again after a change to the summaries. */
-  lookAgainAt: number | undefined;
-}
-
 function forget(state: WatchState, conversationId: string): void {
   state.watched.get(conversationId)?.close();
   state.watched.delete(conversationId);
   state.unwatched.delete(conversationId);
+  state.attempts.delete(conversationId);
 }
 
-async function attach(state: WatchState, conversationId: string): Promise<void> {
-  forget(state, conversationId);
-  state.unwatched.add(conversationId);
-  const transcriptWatch = await state.edges.watchTranscript(conversationId, {
-    onEvent: (): void => {
-      // An owned conversation is its owner's to write; the mirror names it when the owner lets go.
-      if (!state.owned.has(conversationId)) {
-        state.changed.add(conversationId);
-        state.wake();
-      }
-    },
-    onError: (): void => {
-      forget(state, conversationId);
-      state.unwatched.add(conversationId);
-      state.wake();
-    },
-  });
-  if (transcriptWatch !== undefined) {
-    state.watched.set(conversationId, transcriptWatch);
-    state.unwatched.delete(conversationId);
+/** A watch of the conversation's transcript, or none where it cannot be made now. */
+async function transcriptWatchOf(
+  state: WatchState,
+  conversationId: string,
+  isCurrent: () => boolean,
+): Promise<Closable | undefined> {
+  try {
+    return await state.edges.watchTranscript(conversationId, {
+      onEvent: (): void => {
+        // An owned conversation is its owner's to write; the mirror names it when the owner lets go.
+        if (!state.owned.has(conversationId)) {
+          state.changed.add(conversationId);
+          state.wake();
+        }
+      },
+      onError: (): void => {
+        if (isCurrent()) {
+          forget(state, conversationId);
+          state.unwatched.add(conversationId);
+          state.wake();
+        }
+      },
+    });
+  } catch (error: unknown) {
+    state.deps.warn?.(`cannot watch ${conversationId}; looking every five seconds: ${String(error)}`);
+    return undefined;
   }
 }
 
+/** Watches the conversation's transcript, the new watch open before an old one closes, so no write falls between. */
+async function attach(state: WatchState, conversationId: string): Promise<void> {
+  const attempt = (state.attempts.get(conversationId) ?? 0) + 1;
+  state.attempts.set(conversationId, attempt);
+  const isCurrent = (): boolean => state.attempts.get(conversationId) === attempt;
+  const transcriptWatch = await transcriptWatchOf(state, conversationId, isCurrent);
+  if (!isCurrent()) {
+    transcriptWatch?.close();
+    return;
+  }
+  state.watched.get(conversationId)?.close();
+  state.watched.delete(conversationId);
+  if (transcriptWatch === undefined) {
+    state.unwatched.add(conversationId);
+    return;
+  }
+  state.watched.set(conversationId, transcriptWatch);
+  state.unwatched.delete(conversationId);
+}
+
 async function watchSummaries(state: WatchState): Promise<void> {
-  state.summaries ??= await state.edges.watchSummaries({
-    onEvent: (): void => {
-      state.lookAgainAt = state.edges.now() + SETTLE_LOOK_MS;
-      state.wake();
-    },
-    onError: (): void => {
-      state.summaries = undefined;
-      state.wake();
-    },
-  });
+  try {
+    state.summaries ??= await state.edges.watchSummaries({
+      onEvent: (): void => {
+        state.lookAgainAt = state.edges.now() + SETTLE_LOOK_MS;
+        state.wake();
+      },
+      onError: (): void => {
+        state.summaries = undefined;
+        state.wake();
+      },
+    });
+  } catch (error: unknown) {
+    state.deps.warn?.(`cannot watch agy's summaries; looking every five seconds: ${String(error)}`);
+    state.summaries = undefined;
+  }
 }
 
 /** Watches what is not watched yet, and names the conversations this pass syncs, with those owners let go. */
@@ -119,7 +105,7 @@ async function namedBy(
   state: WatchState,
   conversations: readonly AgyConversationSummary[],
   owned: ReadonlySet<string>,
-): Promise<ReadonlySet<string>> {
+): Promise<{ readonly named: ReadonlySet<string>; readonly summaryNamed: number }> {
   await watchSummaries(state);
   const released = [...state.owned].filter((id: string): boolean => !owned.has(id));
   const named = new Set([...state.changed, ...state.unwatched, ...state.failed, ...released]);
@@ -127,16 +113,18 @@ async function namedBy(
   state.failed.clear();
   // A copy, so a caller that keeps its set and changes it does not change what this pass saw.
   state.owned = new Set(owned);
+  let summaryNamed = 0;
   for (const { conversationId, title, stepCount } of conversations) {
     const seen = `${title}\u0000${stepCount}`;
     if (state.seen.get(conversationId) !== seen) {
       state.seen.set(conversationId, seen);
       named.add(conversationId);
+      summaryNamed += 1;
     }
   }
   const toWatch = [...named].filter((id: string): boolean => !state.watched.has(id));
   await Promise.all(toWatch.map((id: string): Promise<void> => attach(state, id)));
-  return named;
+  return { named, summaryNamed };
 }
 
 /** Forgets the conversations `agy` no longer lists, and their watches. */
@@ -180,6 +168,37 @@ async function syncNamed(
   }
 }
 
+/**
+ * The full pass: every conversation synced, those no longer listed forgotten, and the summaries watch made again when
+ * it let a change go by that no pass since the last full one had seen.
+ */
+async function runFullPass(
+  state: WatchState,
+  pass: {
+    readonly conversations: readonly AgyConversationSummary[];
+    readonly owned: ReadonlySet<string>;
+    readonly named: ReadonlySet<string>;
+    readonly summaryNamed: number;
+    readonly startedAt: number;
+  },
+): Promise<AgyMirrorStats> {
+  const isFirst = state.nextFullAt === undefined;
+  state.nextFullAt = pass.startedAt + FULL_PASS_MS;
+  if (!isFirst && pass.summaryNamed > 0) {
+    state.summaries?.close();
+    state.summaries = undefined;
+    await watchSummaries(state);
+  }
+  prune(state, pass.conversations);
+  try {
+    return await syncNamed(state, { ...pass, only: undefined });
+  } catch (error: unknown) {
+    // The full pass is owed still, and the next pass is it.
+    state.nextFullAt = undefined;
+    throw error;
+  }
+}
+
 async function runWatchedPass(state: WatchState): Promise<AgyMirrorStats | undefined> {
   const startedAt = state.edges.now();
   const [conversations, owned] = await Promise.all([
@@ -187,14 +206,12 @@ async function runWatchedPass(state: WatchState): Promise<AgyMirrorStats | undef
     state.deps.activeOwnedSessionIds(),
   ]);
   // Watches go on before the pass reads, so nothing written while it reads goes unseen.
-  const named = await namedBy(state, conversations, owned);
+  const { named, summaryNamed } = await namedBy(state, conversations, owned);
   if (state.lookAgainAt !== undefined && startedAt >= state.lookAgainAt) {
     state.lookAgainAt = undefined;
   }
   if (state.nextFullAt === undefined || startedAt >= state.nextFullAt) {
-    state.nextFullAt = startedAt + FULL_PASS_MS;
-    prune(state, conversations);
-    return await syncNamed(state, { conversations, owned, named, only: undefined });
+    return await runFullPass(state, { conversations, owned, named, summaryNamed, startedAt });
   }
   const only = new Set([...named].filter((id: string): boolean => !owned.has(id)));
   if (only.size === 0) {
@@ -211,7 +228,7 @@ function isLooking(state: WatchState): boolean {
 }
 
 function sleepMsOf(state: WatchState): number {
-  if (!state.edges.canSeeWrites) {
+  if (!state.edges.canSeeWrites || state.hasFailedPass) {
     return UNWATCHED_LOOK_MS;
   }
   const now = state.edges.now();
@@ -231,6 +248,7 @@ function createMirrorWatch(deps: AgyMirrorDeps, edges: MirrorWatchEdges, wake: (
     edges,
     wake,
     watched: new Map(),
+    attempts: new Map(),
     unwatched: new Set(),
     changed: new Set(),
     failed: new Set(),
@@ -239,13 +257,17 @@ function createMirrorWatch(deps: AgyMirrorDeps, edges: MirrorWatchEdges, wake: (
     summaries: undefined,
     nextFullAt: undefined,
     lookAgainAt: undefined,
+    hasFailedPass: false,
   };
   return {
     runPass: async (): Promise<AgyMirrorStats | undefined> => {
       if (!edges.canSeeWrites) {
         return await syncAgySessionsOnce(deps);
       }
-      return await runWatchedPass(state);
+      state.hasFailedPass = true;
+      const stats = await runWatchedPass(state);
+      state.hasFailedPass = false;
+      return stats;
     },
     sleepMs: (): number => sleepMsOf(state),
     close: (): void => {
@@ -257,5 +279,4 @@ function createMirrorWatch(deps: AgyMirrorDeps, edges: MirrorWatchEdges, wake: (
   };
 }
 
-export type { MirrorWatch, MirrorWatchEdges, WatchCallbacks };
 export { createMirrorWatch, FULL_PASS_MS, SETTLE_LOOK_MS, UNWATCHED_LOOK_MS };

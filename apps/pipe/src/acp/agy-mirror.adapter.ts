@@ -3,7 +3,10 @@ import {
   agySummariesPath,
   type TranscriptWatch,
 } from "../adapters/agy-state/agy-state.adapter.ts";
-import { readAgyConversationSummaries } from "../adapters/agy-state/agy-summaries.sqlite.ts";
+import {
+  readAgyConversationSummaries,
+  readAgyConversationSummariesOrThrow,
+} from "../adapters/agy-state/agy-summaries.sqlite.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
 import { type FileWatchHandle, watchDirectoryFile } from "../adapters/host-files/file-watch.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
@@ -23,7 +26,8 @@ import { runSequentialWatchLoop, syncAgySessionsOnce } from "./agy-mirror.servic
 import type { AgyChunkRead, AgyMirrorCursor, AgyMirrorDeps } from "./agy-mirror.types.ts";
 import { readActiveOwnedSessions, readAgyToClaudeMap } from "./agy-mirror-ownership.adapter.ts";
 import { createWaker } from "./agy-mirror-waker.service.ts";
-import { createMirrorWatch, type MirrorWatchEdges, type WatchCallbacks } from "./agy-mirror-watch.service.ts";
+import { createMirrorWatch } from "./agy-mirror-watch.service.ts";
+import type { MirrorWatchEdges, WatchCallbacks } from "./agy-mirror-watch.types.ts";
 import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
 
 /*
@@ -251,8 +255,14 @@ async function runSyncAgy(argv: readonly string[], host: { readonly canSeeWrites
   }
   const agy = createTranslatorAgyState(Bun.env.HOME, "session");
   const waker = createWaker();
+  // A failed read throws here, so the watch retries soon and prunes nothing, rather than taking it for no sessions.
+  const watchedDeps: AgyMirrorDeps = {
+    ...deps,
+    listConversations: async () =>
+      readAgyConversationSummariesOrThrow(await agySummariesPath(Bun.env.HOME, realPathOf)),
+  };
   const watch = createMirrorWatch(
-    deps,
+    watchedDeps,
     mirrorWatchEdges(Bun.env.HOME, { agy, canSeeWrites: host.canSeeWrites }),
     waker.wake,
   );
