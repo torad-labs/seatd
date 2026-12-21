@@ -138,7 +138,7 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
     return;
   }
   if (state.isFinalizingTurn) {
-    state.pendingDeadConnection ??= { connection, detached: Promise.withResolvers<void>() };
+    state.pendingDeadConnection = connection;
     return;
   }
   state.deps.writeLine(
@@ -158,16 +158,24 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   state.kickActions();
 }
 
+/** Waits for the result and any deferred detachment, never for the next turn. */
+function waitForFinalization(state: AcpSessionState): Promise<void> {
+  state.finalizationDone ??= Promise.withResolvers<void>();
+  return state.finalizationDone.promise;
+}
+
 /** Detaches any dead `agy` connection whose exit arrived while the user turn was finalizing asynchronously. */
 function flushPendingDeadAcpSession(state: AcpSessionState): void {
   const dead = state.pendingDeadConnection;
   state.pendingDeadConnection = undefined;
-  if (dead !== undefined) {
-    try {
-      detachDeadAcpSession(state, dead.connection);
-    } finally {
-      dead.detached.resolve();
+  const done = state.finalizationDone;
+  state.finalizationDone = undefined;
+  try {
+    if (dead !== undefined) {
+      detachDeadAcpSession(state, dead);
     }
+  } finally {
+    done?.resolve();
   }
 }
 
@@ -178,5 +186,6 @@ export {
   dropPendingPermissions,
   flushPendingDeadAcpSession,
   interruptAcpTurn,
+  waitForFinalization,
   withdrawAgentRequest,
 };

@@ -11,7 +11,9 @@ import { isPromptHeld } from "./acp-turn-end.service.ts";
 
 /** Desktop's turn, or one `agy` began itself: what Desktop is shown as running. */
 function isShownRunning(state: AcpSessionState): boolean {
-  return state.isTurnRunning || state.wakeup?.isSelfTurnActive() === true;
+  // Answering a card while the result is pending must not tell Desktop the open turn is idle.
+  const owesResult = state.isFinalizingTurn && state.dispatching?.phase === "given";
+  return state.isTurnRunning || owesResult || state.wakeup?.isSelfTurnActive() === true;
 }
 
 /**

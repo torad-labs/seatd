@@ -107,8 +107,13 @@ async function settledAnswer(
   ) {
     return answer;
   }
-  await readSettled(state, answer);
-  if (state.pendingDeadConnection?.connection !== live.connection || !steer.isPlannerCancelled) {
+  steer.nextOutput = Promise.withResolvers<void>();
+  try {
+    await readSettled(state, answer, steer.nextOutput.promise);
+  } finally {
+    steer.nextOutput = undefined;
+  }
+  if (state.pendingDeadConnection !== live.connection || !steer.isPlannerCancelled) {
     return answer;
   }
   steer.isFinishedByAgy = false;

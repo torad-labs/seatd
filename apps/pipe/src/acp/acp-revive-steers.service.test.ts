@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
+import { runQuietModel } from "./_acp-session-quiet-model.ts";
 
 /*
  * When `agy` exits mid-turn before drawing any output (#87), the bridge must not resend an opening message `agy`
@@ -30,12 +31,44 @@ function endsOf(trace: Trace): readonly { readonly uuid: string | null; readonly
     .map((result) => ({ uuid: result.uuid, isError: result.isError }));
 }
 
+const BARE_FINISH = [
+  { kind: "user" },
+  { kind: "read", isCut: false },
+  { kind: "user" },
+  { kind: "finish", end: "end_turn" },
+] as const;
+
+test("a new card across a bare finish stays open until answered and never sends idle ahead of the result", async () => {
+  const ask = { kind: "ask", method: "session/request_permission", isIdReused: false } as const;
+  const answer = { kind: "answer", pick: 0, isAllowed: true } as const;
+  const before = await runQuietModel([...BARE_FINISH, ask, answer]);
+  const after = await runQuietModel([...BARE_FINISH, ask, { kind: "say", word: 0 }, answer]);
+  expect(before.broken).toEqual([]);
+  expect(after.broken).toEqual([]);
+});
+
+test("output after a bare steer finish is shown in its own turn without waiting for the clock", async () => {
+  const found = await runModel([...BARE_FINISH, { kind: "update", update: "agent_message_chunk" }]);
+  expect(unexcused(found)).toEqual([]);
+});
+
+test("Send now during a bare finish takes effect after the finished turn's success, before the next", async () => {
+  const found = await runModel([...BARE_FINISH, { kind: "user" }, { kind: "send_now", pick: 0 }]);
+  expect(unexcused(found)).toEqual([]);
+  expect(endsOf(found.trace)).toEqual([
+    { uuid: "user-1", isError: false },
+    { uuid: "user-3", isError: false },
+  ]);
+});
+
+test("a settings read after EOF during a steer finish cannot report the dead agent's settings", async () => {
+  const found = await runModel([...BARE_FINISH, { kind: "exit" }, { kind: "get_settings" }]);
+  expect(unexcused(found)).toEqual([]);
+});
+
 test("a picker after EOF during a steer finish waits for detachment and the replacement takes the change", async () => {
   const found = await runModel([
-    { kind: "user" },
-    { kind: "read", isCut: false },
-    { kind: "user" },
-    { kind: "finish", end: "end_turn" },
+    ...BARE_FINISH,
     { kind: "exit" },
     { kind: "effort", level: "medium" },
     { kind: "advance", milliseconds: 1000 },

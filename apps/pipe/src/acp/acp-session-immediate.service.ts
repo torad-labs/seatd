@@ -17,7 +17,7 @@ import { withdrawFromQueue } from "./acp-scheduler.service.ts";
 import { handleSendNowControl } from "./acp-send-now.service.ts";
 import { answerRewindFiles, reloadSkills } from "./acp-session-commands.service.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
-import { interruptAcpTurn } from "./acp-session-detach.service.ts";
+import { interruptAcpTurn, waitForFinalization } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { scheduleMode } from "./acp-session-mode.service.ts";
 import { handleStopTaskControl } from "./acp-session-stop.service.ts";
@@ -249,8 +249,20 @@ const AT_ONCE = readerOf<ServedOn<"at-once">, AtOnce>(
     ],
     [
       "update_queued_message",
-      (state: AcpSessionState, { requestId, request }: Asked): void =>
-        handleSendNowControl(state, requestId, request),
+      (state: AcpSessionState, { requestId, request }: Asked): void => {
+        // An answered prompt cannot be stopped. Decide Send now once its result has reached Desktop,
+        // before the runner takes the next message, including any steer returned by the finalizer.
+        if (state.isFinalizingTurn) {
+          const work = waitForFinalization(state).then((): void => {
+            if (!state.isClosed) {
+              handleSendNowControl(state, requestId, request);
+            }
+          });
+          trackImmediate(state, work, { requestId });
+          return;
+        }
+        handleSendNowControl(state, requestId, request);
+      },
     ],
     [
       "stop_task",
