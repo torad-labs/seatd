@@ -4,9 +4,10 @@ Status: design. Nothing here is built yet.
 
 A workflow is a project's description of how its agent sessions move work forward: which step runs after which,
 who runs it, what has to be true before it starts, and where a person decides. The project keeps it in its own
-repository, next to its code, the way it keeps a CI file. seatd runs it. A seatd component, the coordinator, keeps
-each run of a workflow as a graph, finds which steps are ready, and acts: it starts a session, hands it a task,
-reminds it, or asks a new session to decide what the workflow does not.
+repository, next to its code, the way it keeps a CI file. It is a TypeScript program, and seatd runs it. A seatd
+component, the coordinator, keeps each run of a workflow as a graph, runs the workflow's code at every step, and
+carries out what that code asks: start a session, hand it a task, remind it, gate it, or ask a new session to decide
+what the code does not.
 
 This replaces per-project engines that each watch files, poll seat status and push messages their own way. There
 is one coordinator for every project on the machine, and it acts only through verbs that fence what they touch
@@ -34,8 +35,10 @@ does, without the daemon opening a repository. It keeps its own state in `workfl
 
 Responsibilities split this way:
 
-- **The coordinator** owns the graph: which nodes exist, which are ready, gates, facts, outcomes, deadlines,
-  pending decisions and the decision log.
+- **The workflow's code** owns policy: order, conditions, what each step is handed, gates, verification, retries,
+  escalation, and the decider.
+- **The coordinator** runs that code and owns the run's state: activations, attempts, submissions, sessions,
+  deadlines, cases and the decision log.
 - **Fleet** owns execution: each activation's claim, dispatch receipt, budget and verification record. Fleet
   dependencies are not used; readiness is the coordinator's.
 - **The daemon** carries out every effect with its own rules.
@@ -100,104 +103,114 @@ and task signals are host-enabled, in-memory, and never to be written to SQLite.
 
 ## Workflows are project files
 
-A workflow is a JSON file at `.seatd/workflows/<name>.json` in the project's repository, one file per loop: a deep
-loop and a fast loop, say, or a research loop and a release loop. seatd reads JSON only. An installed seatd is a
-compiled binary with no Bun on the host, and evaluating a project's code would run it with the caller's rights, so
-the coordinator never executes anything from a repository.
-
-Projects that want to write workflows in TypeScript can: seatd publishes a small builder package and a JSON
-Schema, the project's own build turns `<name>.ts` into `<name>.json`, and both are committed, the way a lockfile
-sits next to the manifest. The project type-checks the TypeScript with `tsc --noEmit` in its own CI.
+A workflow is a TypeScript module at `.seatd/workflows/<name>.ts` in the project's repository, one per loop: a deep
+loop and a fast loop, say, or a research loop and a release loop. It declares its graph, and its code runs between
+states and between sessions: what a step is handed, how a result is checked, how a gate decides, what happens when
+a session ends, what the decider answers. seatd gives it primitives and a standard library of defaults, and does not
+limit what the code does with them. A loop that needs something seatd never thought of writes it.
 
 ```
 seatd workflow check <repo> <name> [--commit REV]
 seatd workflow load <repo> <name> [--commit REV]
 ```
 
-`check` reads the JSON at the commit (`HEAD` by default) from the repository's object store, as `fleet changes`
-does, and runs the verifier and the cases. `load` does the same and hands the definition to the coordinator, which
-verifies it again and stores it by the hash of its JSON, with subgraphs expanded. `load`, `start`, `migrate` and
-resolving a case by hand need the host or a role the coordinator is configured to trust.
+**Where the code runs.** Each loaded definition runs in its own process, a workflow host. `seatd-workflows` spawns
+itself with `BUN_BE_BUN=1`, so the compiled binary runs the module as Bun would, and no separate Bun is installed.
+The host runs as the user, in a snapshot of the tree at the pinned commit (exported from the object store under
+`<root>/workflows/defs/<hash>/`, not a worktree), with the project's dependencies installed from its lockfile. It
+does not hold the host token: it talks to the coordinator over a pipe, and everything it does to sessions goes
+through the coordinator's primitives. A host that crashes or hangs fails its handler call, and the run waits on that
+step until a new host answers it. The daemon's contract that no runtime code is loaded is untouched: this is the
+coordinator, not the daemon.
 
-**A run is pinned to the definition it started with.** Loading a new version affects new runs only. Moving a
-running run to a new version is an explicit `seatd workflow migrate`, which the verifier checks against the run's
-current state (no active node removed, no fact retyped). Every decision is logged with the definition hash.
+**What the code owns, and what the runtime keeps.** The code owns every choice. The runtime keeps only what makes
+the code's picture of the world true, and these are not options:
 
-Definitions, submissions, action lists and decision packets have structured limits (node and edge counts, fact
-sizes, list lengths) as well as byte limits that fit what carries them: a frame is at most 262,144 bytes, a stamped
-message and a `done` result 65,536. Larger material is passed by reference: a path, a commit, a channel. The
-decision log is read in pages.
+- **Identity.** The runtime tells the code which seat, episode, role or host made a submission; the code decides
+  whether to accept it, but it is never told the wrong sender.
+- **Effects carried out once.** Every effect's intent is recorded before it runs, an uncertain one is looked up
+  before it is retried, and keys make a resend safe, so a lost reply never does a thing twice (see Effects).
+- **Session ownership.** No two runs drive one seat.
+- **The daemon's own fences**, in the verbs every effect goes through.
 
-### The language
+**Pinned and journaled.** A run is pinned to its definition: the module's hash at a commit, with its lockfile.
+Loading a new version affects new runs only; moving a running run is an explicit `seatd workflow migrate`, which the
+verifier checks against the run's state. The code runs as handlers: an event goes in, commands come out. Anything a
+handler does outside the run (read a file, run git, call a model, wait on a channel) goes through `ctx.step(name,
+fn)`, whose result is recorded the first time and returned from the journal after a restart. A handler can do
+anything, and a restarted run still lands where it was. Every handler call is logged with the definition hash, its
+input and its commands.
 
-A workflow has nodes, edges, facts and gates.
+`check` and `load` read the module at the commit from the repository's object store, as `fleet changes` does. `load`
+hands it to the coordinator, which verifies it again and stores it. `load`, `start`, `migrate` and resolving a case
+by hand need the host or a role the coordinator is configured to trust.
 
-- A **node** is a piece of work: draft a protocol, run a review, wrap up an experiment. It names the session that
-  runs it, the facts it reads and writes, the outcomes it can report, and its deadline.
-- An **edge** moves the run from one node to the next. Edges leaving a node are exclusive choices by default: the
-  first whose condition holds, in the order written; the last may be `else`. A condition reads facts and the node's
-  outcome. A `fork` starts several nodes at once. A `join` waits for all its inputs, or any of them. Three targets
-  are built in: `end` finishes the run, `abort` stops it with a reason, and `decide` escalates (see Escalation).
-- A **back-edge** returns to an earlier node and says how many times: `{ back: true, max: 3, exhausted: "approval"
-  }`. Its counter is stored in the run. When it runs out, the run goes to the named target, which must lie outside
-  the loop.
-- A **fact** is a named, typed value with declared writers: the node that produces it, and optionally `case`, when
-  an escalation may set it. Every fact belongs to the activation and attempt that wrote it (below).
-- A **reducer** turns several writers of one fact into one value, for a review's members or a join's branches:
-  `sum`, `max`, `min`, `all`, `any`, or `list`.
-- A **correction limit** bounds how often one activation is retried without crossing an edge (a failed check, an
-  undelivered brief): `corrections: 3` by default, and when it runs out the activation goes to `decide`.
-- A **gate** is a node someone outside the run decides: a person, or several sessions whose results are reduced
-  into one.
+Submissions, commands and decision packets have byte limits that fit what carries them: a frame is at most 262,144
+bytes, a stamped message and a `done` result 65,536. Larger material is passed by reference: a path, a commit, a
+channel. The decision log is read in pages.
 
-Shown here through the TypeScript builder; the JSON is the same structure.
+### Writing a workflow
+
+The module exports a workflow: its sessions, its nodes and the nodes each can go to next, and its handlers.
+
+- A **node** is a piece of work: draft a protocol, run a review, wrap up an experiment. It names what runs it (a
+  session, a review panel, a gate) and the nodes it may go to next. `back(node, { max, exhausted })` is a declared
+  return to an earlier node, with its limit and where the run goes when the limit is reached.
+- A **handler** runs when something happens to the run: a node finished, a session ended or went idle, a deadline
+  passed, a gate got a submission. It reads the run (its facts, its history, the result just in) and returns what
+  happens next: `goto` one or more of the node's declared next nodes, `fork` and `join`, `retry`, `remind`, `wait`,
+  `end`, `abort` or `decide`. A node with no handler uses the default: one next node goes there, several go to
+  `decide`.
+- A **brief** builds what a node's session is handed. The default passes the facts its predecessors wrote; the code
+  can pass anything, built however it likes.
+- **Facts** are whatever the code writes to the run with `ctx.set`, typed by the module. Results arrive as each
+  submission's payload, typed by the node.
+- A **gate** is a node someone outside the run decides. `human(role)` waits for a submission from that role;
+  `gate(fn)` is code that decides from whatever submissions it receives, with their senders.
+- The **decider** answers what the handlers leave open. The default is `escalate(pool)` (see Escalation).
 
 ```ts
-import { workflow, session, review, human, when, outcome } from "@seatd/workflow";
+import { workflow, session, review, human, back } from "@seatd/workflow";
 
 export default workflow("research-deep", {
-  facts: {
-    protocol: { type: "ref", writers: ["draft", "revise"] },
-    blocking: { type: "count", writers: ["review"], reduce: "sum" },
-    approval: { type: "boolean", writers: ["approval"] },
-    receipt: { type: { ok: "boolean", channel: "string" }, writers: ["measure"] },
-  },
   nodes: {
-    draft: { run: session("researcher"), writes: ["protocol"] },
-    review: { run: review(["astra", "carbon"]), reads: ["protocol"], writes: ["blocking"] },
-    revise: { run: session("researcher"), reads: ["blocking"], writes: ["protocol"] },
-    approval: { run: human("approver"), reads: ["protocol"], writes: ["approval"] },
-    lock: { run: session("researcher"), reads: ["approval"] },
-    measure: { run: session("researcher"), writes: ["receipt"], deadline: "6h" },
+    draft: { run: session("researcher"), next: ["review"] },
+    review: { run: review(["astra", "carbon"]), next: ["approval", "revise"] },
+    revise: { run: session("researcher"), next: [back("review", { max: 3, exhausted: "approval" })] },
+    approval: { run: human("approver"), next: ["lock", back("draft", { max: 2, exhausted: "abort" })] },
+    lock: { run: session("researcher"), next: ["measure"] },
+    measure: { run: session("researcher"), deadline: "6h", next: ["end"] },
   },
-  edges: [
-    ["draft", "review"],
-    ["review", "approval", when("blocking", "==", 0)],
-    ["review", "revise", "else"],
-    ["revise", "review", { back: true, max: 3, exhausted: "approval" }],
-    ["approval", "lock", when("approval", "==", true)],
-    ["approval", "draft", { back: true, max: 2, exhausted: "abort" }],
-    ["lock", "measure"],
-    ["measure", "end"],
-  ],
-  require: [{ path: "lock", through: "approval", when: when("approval", "==", true) }],
+  require: [{ path: "lock", through: "approval" }],
+  on: {
+    review(ctx, done) {
+      const blocking = done.members.flatMap((m) => m.result.blocking);
+      return blocking.length === 0 ? ctx.goto("approval") : ctx.goto("revise", { findings: blocking });
+    },
+    approval(ctx, done) {
+      return done.result.approved ? ctx.goto("lock") : ctx.goto("draft", { notes: done.result.notes });
+    },
+    async measure(ctx, done) {
+      const receipt = await ctx.step("receipt", () => readReceipt(done.result.channel));
+      return receipt.ok ? ctx.goto("end") : ctx.decide("the measurement failed its receipt");
+    },
+  },
 });
 ```
 
-`session(name)` is a declared seat the run owns; how it launches (program, model, working directory) is its seat
-declaration, as today. `review([...])` starts one session per member, each a separate activation, and reduces their
-facts with each fact's reducer. `human(role)` waits for a submission from that role (see Authority).
+`ctx.goto` is typed to the node's declared next nodes, so `tsc` refuses a target the graph does not have, and the
+runtime refuses it again. `session(name)` is a declared seat the run owns; how it launches is its seat declaration,
+as today. `review([...])` starts one session per member, each a separate activation.
 
-The condition vocabulary is small on purpose: compare a fact with a value, test an outcome, combine with `all`,
-`any` and `not`. A loop that needs more is a reason to add to the vocabulary in seatd, with its own tests.
-
-A deep loop and a fast loop are two files in the same language. The fast one might be `draft → measure → read`
-with no review and no gate. A workflow can include another as a subgraph.
+A deep loop and a fast loop are two modules. The fast one might be `draft → measure → read` with no review and no
+gate. A workflow can import another as a subgraph, and share code like any TypeScript.
 
 ## The verifier
 
 The verifier is the workflow's compiler. It runs in `check` and `load`, and in the coordinator when it stores a
-definition; a workflow that fails it is never stored. It checks:
+definition; a workflow that fails it is never stored. It type-checks the module with `tsc --noEmit`, then loads it in
+a workflow host to read the graph it declares. The graph is what it proves things about; what a handler decides
+inside the graph is the code's, and the cases test it. It checks:
 
 1. **References.** Every node, fact, outcome, writer and gate an edge or condition names exists with the right
    type, and every session name is a valid seat name. Whether the seat is declared is checked when a run starts,
@@ -206,29 +219,29 @@ definition; a workflow that fails it is never stored. It checks:
    kept in. Every back-edge has a `max` and an exhaustion target outside its loop. Every node is reachable from the
    start and can reach an end. `verifiedBy` links form no cycle. Correction limits count as bounded loops whose
    exhaustion is `decide`.
-3. **Choices.** Every node's exclusive edges cover every outcome it declares (with `else` or explicitly), and no
-   edge comes after one that always holds. Parallel starts are `fork`, never mistaken for a choice.
-4. **Facts.** Every fact with more than one writer that can be active at once has a reducer. Every fact a condition
-   or a node reads has a writer on every path that reaches it, so a node is never dispatched without its inputs.
+3. **Handlers.** Every target a handler can name is one of its node's declared next nodes (by type, and again at
+   run time). A node with several next nodes and no handler is reported, since it will always `decide`.
+4. **Types.** A node's brief reads only facts and results its predecessors produce on every path that reaches it,
+   as the module's types state, so a node is never dispatched without its inputs.
 5. **Required paths.** Every `require` holds on every path, back-edges and exhaustion targets included: no path
    reaches `lock` without passing `approval` with its condition true. At run time the coordinator enforces it again
    before every effect, for every decider, and a pass counts only if it is newer than the latest activation of every
    node upstream of the gate: a rejected approval, or an approval followed by a new draft, does not open `lock`.
 6. **Sessions.** Two branches that can be active at once never need the same session at the same time, or they say
    that one waits for the other.
-7. **Progress diagnostics.** A back-edge whose loop writes none of the facts its exit reads, and a node whose
-   written facts nothing reads, are reported. They are diagnostics, not proofs: a loop can end on an outside fact,
+7. **Progress diagnostics.** A back-edge whose loop has no handler that can leave it before the limit, and a node
+   whose result nothing reads, are reported. They are diagnostics, not proofs: a loop can end on an outside fact,
    and a node can matter for what it does outside the run.
-8. **Decision points.** Outcomes the workflow routes to `decide` (below) are listed, so where a run will stop and
+8. **Decision points.** Nodes whose default or handler can answer `decide` are listed, so where a run may stop and
    ask is known in advance.
 
 Both examples in this document are cases the verifier's tests must accept, each exhaustion path has a case, and the
-second example's `closed` and `open-question` outcomes each run through the join.
+second example's `closed` and `open-question` results each run through the join.
 
 ## Runs, activations and sessions
 
-A run is one instance of a pinned definition: `seatd workflow start <project> <name> [--inputs JSON]`. Inputs are
-facts the workflow declares as inputs; a gate's or a node's facts can never be supplied this way. Starting checks
+A run is one instance of a pinned definition: `seatd workflow start <project> <name> [--inputs JSON]`, with inputs
+typed by the module. Starting checks
 that every session the run names is declared and free, and makes the start nodes ready.
 
 Each time a node becomes ready it gets an **activation**: an opaque ID, the node, the back-edge counters that led
@@ -246,7 +259,7 @@ ready, never before:
   activations until their session and their slots are free.
 
 **Submissions.** A session finishes an attempt with one submission, `seatd workflow submit`, naming the activation
-and the fleet attempt, its outcome, and the facts its node writes. Then it runs `fleet report` with a short
+and the fleet attempt, with its result payload. Then it runs `fleet report` with a short
 reference. Facts and outcomes belong to that attempt: a retry starts with none, a submission for a superseded
 attempt is refused, and the history keeps every attempt's.
 
@@ -255,18 +268,16 @@ of `seatd workflow submit` presents its token, and the coordinator has the daemo
 needs). `seatd workflow` takes `--role NAME` to present a role's token, so a person submits as the role a gate
 names; a gate accepts that role, or the host.
 
-- A node's submission is accepted only from the seat and episode running that activation's current attempt, and
-  only with the outcomes and facts that node declares.
-- A gate's submission is accepted only from the principal the workflow names: the host, or a configured role. seatd
-  authenticates principals, not people, so `human("approver")` is the role the person uses.
-- A case's answer is accepted only from the seat and episode started for that case, and may set only facts that
-  declare `case` as a writer.
+- A node's submission reaches its handler only from the seat and episode running that activation's current attempt.
+- A gate's submissions reach its code with their senders, identified by the runtime; the code decides which count.
+  seatd authenticates principals, not people, so `human("approver")` accepts the role the person uses.
+- A case's answer is accepted only from the seat and episode started for that case.
 
 **Finishing an activation.**
 
 1. The attempt is **reported** when fleet has its report and the coordinator has its submission, in either order.
-   Nothing is verified yet: the coordinator first decides the attempt's disposition from its outcome. An outcome
-   the workflow routes to `decide` puts it in `awaiting-decision` (see Escalation), and the task stays `reported`.
+   Nothing is verified yet: the node's handler decides the attempt's disposition from its result. A handler that
+   answers `decide` puts it in `awaiting-decision` (see Escalation), and the task stays `reported`.
 2. If the node names a verifier (`verifiedBy: "test"`, for a result that needs a program run: tests, a check), the
    producer stays `reported` in fleet, which already releases its worker. The verifier node is activated with the
    reported, unverified result: it runs the check in its own session and submits the verdict with the commit and a
@@ -316,16 +327,16 @@ one of:
   session ended mid-attempt, a launch or a session's identity is ambiguous, or a correction limit ran out. Only this
   starts an escalation.
 
-**Rules, now.** The workflow's edges, conditions and reducers are the decider. They are pure: they read the run's
-state and return an answer, with no clock, file or network.
+**The workflow's handlers, now.** They are the decider, deterministic given the journal: whatever they read from
+outside the run comes through `ctx.step`, recorded once.
 
-**A model, later.** A model such as Jev can fill the same slot and give the same kinds of answer. Every decision is
-logged with the definition hash and what the decider was given, so a model has real cases to learn from and be
-checked against.
+**A model, later.** A model such as Jev is a decider the workflow names (`decide: jev()`), or calls from a handler
+through `ctx.step`. Every handler call is logged with the definition hash and what it was given, so a model has real
+cases to learn from and be checked against.
 
-**Every answer is checked before it runs.** The actions must be in the allowed set, must apply to the run state the
-decider saw (if the run changed, it reconciles again), and must keep every `require` true. No decider can make a
-gate's submission, verify an attempt whose submission is missing, or move a run past a gate.
+**Every answer is checked before it runs**, for the runtime's invariants only: its targets are declared, it applies
+to the run state the handler saw (if the run changed, the handler runs again), and every `require` still holds. No
+handler can forge a submission's sender or verify an attempt whose submission is missing.
 
 ### Effects
 
@@ -357,7 +368,7 @@ arrived, not that the work ran; an attempt is finished only by its report and it
 A join records which activations it waits for, by the fork that started them, not by node name, so a later fork
 of the same nodes is a different join.
 
-- **`all`** releases when every member's attempt is finished; facts with several writers are reduced.
+- **`all`** releases when every member's attempt is finished; the join's handler sees every member's result.
 - **`any`** releases on the first member to finish. The others are cancelled in fleet; their sessions are stopped or
   kept by the session rules. A result that arrives after the release is recorded in the history and changes
   nothing.
@@ -365,7 +376,8 @@ of the same nodes is a different join.
 
 ## Escalation
 
-When the decider answers `decide`, the coordinator opens a case.
+When a handler answers `decide`, the workflow's decider takes it. The default, `escalate(pool)`, opens a case as
+below; a workflow can replace it with its own code.
 
 1. **The case** gets a durable ID, the activations it concerns and their state at that moment, a deadline, and an
    outcome when it closes. Those activations pause; the rest of the run goes on.
@@ -378,8 +390,8 @@ When the decider answers `decide`, the coordinator opens a case.
    before the seat stops, and refuses when that work id is no longer the run's current work, so the answer and the
    end of the session are one step. The coordinator reads it with `result`, checks it as it checks any decider's
    answer, and checks it against the case: an answer to a case that has closed, or about activations that have
-   moved on, is refused. An answer can take edges, verify or fail the paused attempts, set facts that declare
-   `case` as a writer, cancel an incomplete attempt and retry it on a session it names, or cancel it and abort the
+   moved on, is refused. The answer goes to the workflow's code, which can take the node's declared edges, verify or
+   fail the paused attempts, set facts, cancel an incomplete attempt and retry it on a session it names, or abort the
    branch. An attempt interrupted before its report may have had effects outside seatd, so an answer that retries it
    says what it checked; the incomplete submission stays in the history only.
 4. **Its own observations go to the case.** The escalation seat's spawn, activity and exit are reconciled against
@@ -396,7 +408,8 @@ rule; the decision log shows them.
 
 ## Restart
 
-`workflows.sqlite` holds what the coordinator needs to resume: definitions, runs, activations and attempts,
+`workflows.sqlite` holds what the coordinator needs to resume: definitions, runs, the handler journal, activations
+and attempts,
 submissions with their writers, session claims and episodes, cleanup lists, deadlines as absolute times, cases, and
 every effect's intent, preconditions and result. When the coordinator starts, or reconnects after the daemon
 restarts, it reconciles every unfinished run against the daemon's answers: `list` for episodes, `result` for
@@ -408,10 +421,10 @@ anyway.
 
 `seatd workflow test <repo> <name>` runs without the daemon or the coordinator:
 
-- **Cases.** Files under `.seatd/workflows/<name>.cases/`, each a starting state, a sequence of changes and the
-  answers expected. They are the workflow's unit tests.
-- **Replay.** Recorded reconciliations from the decision log, with the effect results and outside decisions they
-  saw, run through the pinned definition and the edited one, listing every decision that changes.
+- **Cases.** `bun test` files next to the module, using the library's simulated runtime: a starting state, a
+  sequence of events and the commands expected. They are the workflow's unit tests.
+- **Replay.** Recorded handler calls from the decision log, with their journaled steps and effect results, run
+  through the pinned definition and the edited one, listing every decision that changes.
 
 `check` and `load` run the verifier and the cases first.
 
@@ -420,52 +433,43 @@ anyway.
 The research project's loop. Experiment 005 is measuring; its challenge panel runs in its own seat.
 
 ```ts
-facts: {
-  receipt: { type: { ok: "boolean", channel: "string" }, writers: ["measure"] },
-  closeout: { type: "ref", writers: ["wrapup"] },
-  questions: { type: "list", writers: ["wrapup", "case"], reduce: "list" },
-  ideas: { type: "ref", writers: ["brainstorm"] },
-  protocol: { type: "ref", writers: ["draft"] },
-},
 nodes: {
-  measure: { run: session("researcher"), writes: ["receipt"] },
-  wrapup: {
-    run: session("researcher"),
-    reads: ["receipt"],
-    writes: ["closeout", "questions"],
-    outcomes: ["closed", "open-question"],
-  },
-  brainstorm: { run: session("brainstorm"), reads: ["receipt"], writes: ["ideas"] },
-  draft: { run: session("researcher"), reads: ["ideas", "questions"], writes: ["protocol"] },
+  measure: { run: session("researcher"), next: [fork("wrapup", "brainstorm")] },
+  wrapup: { run: session("researcher"), next: [join("draft")] },
+  brainstorm: { run: session("brainstorm"), next: [join("draft")] },
+  draft: { run: session("researcher"), next: ["end"] },
 },
-edges: [
-  ["measure", fork("wrapup", "brainstorm"), when("receipt.ok", "==", true)],
-  ["measure", "decide", "else"],
-  ["wrapup", "decide", when(outcome("open-question"))],
-  [join("wrapup", "brainstorm"), "draft"],
-  ["draft", "end"],
-],
+on: {
+  async measure(ctx, done) {
+    const receipt = await ctx.step("receipt", () => readReceipt(done.result.channel));
+    return receipt.ok ? ctx.fork("wrapup", "brainstorm") : ctx.decide("the measurement failed its receipt");
+  },
+  wrapup(ctx, done) {
+    ctx.set("questions", done.result.questions);
+    return done.result.questions.length === 0 ? ctx.join("draft") : ctx.decide("open questions", done.result.questions);
+  },
+},
+brief: {
+  draft: (ctx) => ({ ideas: ctx.result("brainstorm").ideas, questions: ctx.get("questions") }),
+},
 ```
 
-1. The panel's supervisor publishes its receipt. The researcher session, running `measure`'s attempt, submits
-   `receipt` with `ok: true` and the channel, then reports. `measure` names no verifier, so the coordinator
-   verifies it.
+1. The panel's supervisor publishes its receipt. The researcher session, running `measure`'s attempt, submits the
+   channel, then reports. `measure`'s handler reads the receipt through a step, finds it ok and forks.
 2. The fork makes two activations ready. `wrapup` runs in `researcher`: its last delivery for `measure` has
    settled, so it is assigned and dispatched there. `brainstorm` needs a new session: the coordinator starts it,
    records its episode, assigns and dispatches.
 3. Both run at once. The join waits for both activations of this fork.
-4. `brainstorm` submits `ideas`, reports, and is verified. `wrapup` submits `closeout`, an empty `questions` and
-   outcome `open-question`, and reports. Had the outcome been `closed`, `wrapup` would be verified now and the join
-   would release with no questions. The workflow routes `open-question` to `decide`, so `wrapup` stays `reported`
-   in `awaiting-decision` and a case opens. The coordinator claims `decide-1`, launches it, and sends the packet.
-   The session answers through `done`: verify `wrapup`, and add the open question to `questions`. `questions`
-   declares `case` as a writer, so the answer is accepted.
-5. `wrapup` is verified and archived, the join releases, and `draft` is dispatched to `researcher` with the ideas
-   and the question. `brainstorm`'s session is retired, since nothing in the run will need it.
+4. `brainstorm` submits its ideas, reports, and is verified. `wrapup` submits its closeout with one open question.
+   Had there been none, its handler would join now. Its handler answers `decide`, so `wrapup` stays `reported` in
+   `awaiting-decision` and the default decider opens a case: it claims `decide-1`, launches it, and sends the
+   packet. The session answers through `done`: verify `wrapup`, and keep the question for the draft.
+5. `wrapup` is verified and archived, the join releases, and `draft` is dispatched to `researcher` with the brief
+   its code builds: the ideas and the question. `brainstorm`'s session is retired, since nothing in the run will need it.
 
 ## Campaign as a second user
 
-A campaign's stages fit the same language: `hand` opens activations, each `item` is an activation with its
+A campaign's stages fit the same model: `hand` opens activations, each `item` is an activation with its
 session, and `finish` is a node after a join on every item. A graph can require that verification comes before
 landing, but not that it applies to the current tree with the base merged in, and fleet's check evidence names a
 commit, not a base. That needs a separate verification receipt binding the candidate commit, the base, the checked
