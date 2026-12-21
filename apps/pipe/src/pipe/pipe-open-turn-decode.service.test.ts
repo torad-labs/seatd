@@ -106,3 +106,23 @@ test("a result naming its owner via an escaped user_message_uuid key pays that q
 test("shownEchoOf ignores an empty paid identity even when the user line has an empty uuid", () => {
   expect(shownEchoOf('{"type":"user","uuid":""}', "")).toBeUndefined();
 });
+
+test("an admitted empty-uuid user message is paid by its echo and closes cleanly on result without phantom stop", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  const second = createProgram(2);
+  const sentEmpty = `{"type":"user","uuid":"",${BODY}}`;
+  const echoEmpty = `{"type":"user","uuid":"","isReplay":true,${BODY}}`;
+  const legacyResult = '{"type":"result","subtype":"success"}';
+  seat.attach(first);
+  seat.admit(sentEmpty);
+  first.say(echoEmpty);
+  first.say(legacyResult);
+  await settle();
+  expect(seat.isTurnOpen()).toBe(false);
+  seat.attach(second);
+  first.stop();
+  second.say(INIT_LINE);
+  expect(handed(await seat.linesThrough(INIT_LINE))).toEqual([echoEmpty, legacyResult, INIT_LINE]);
+  second.stop();
+});

@@ -28,12 +28,15 @@ function identityOf(frame: SeatFrame | undefined): string | undefined {
   return undefined;
 }
 
-/** The uuid of the seat's own top-level user frame, or none for any other frame or empty/non-string uuid. */
+/** The uuid of the seat's own top-level user frame (including `""`, matching admission), or none otherwise. */
 function ownUserUuidOf(frame: SeatFrame): string | undefined {
   if (!isOwnUserFrame(frame)) {
     return undefined;
   }
-  return identityOf(frame);
+  if (typeof frame.uuid === "string") {
+    return frame.uuid;
+  }
+  return undefined;
 }
 
 /** The identity of an echo the program marked a replay; none when the frame is no such echo or names no identity. */
