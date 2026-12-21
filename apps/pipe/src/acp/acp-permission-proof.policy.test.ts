@@ -72,8 +72,16 @@ test("an MCP card is allowed only when agy named the call as an MCP call", () =>
     ["ServerName", "files"],
     ["ToolName", "read"],
   ]);
-  const mcp = callFactsOf("mcp__files__read", { toolCallId: "t", name: "call_mcp_tool", rawInput: relayed });
-  const shell = callFactsOf("mcp__files__read", { toolCallId: "t", name: "run_command", rawInput: relayed });
+  const mcp = callFactsOf(
+    "mcp__files__read",
+    { toolCallId: "t", name: "call_mcp_tool", rawInput: relayed },
+    "files",
+  );
+  const shell = callFactsOf(
+    "mcp__files__read",
+    { toolCallId: "t", name: "run_command", rawInput: relayed },
+    "files",
+  );
   expect(verdict({ allow: ["mcp__files"] }, mcp)).toBe("allow");
   expect(verdict({ allow: ["mcp__files"] }, shell)).toBeUndefined();
   expect(verdict({ deny: ["mcp__files"] }, shell)).toBe("deny");
@@ -91,6 +99,7 @@ test("a place named inside a structured argument must be allowed too", () => {
 const read = (path: string): CallFacts => ({
   tool: "Read",
   ownTool: "Read",
+  mcpServer: undefined,
   paths: [path],
   command: undefined,
   url: undefined,
@@ -111,6 +120,30 @@ test.each([
   ],
   ["an allow's globstar names no folder too", { allow: ["Read(//data/**/x.md)"] }, "/data/x.md", "allow"],
   ["a globstar does not name a longer word", { allow: ["Read(//data/**/x.md)"] }, "/data/ax.md", undefined],
+  [
+    "** inside a part is one part's *",
+    { allow: ["Read(//data/logs**/n.txt)"] },
+    "/data/logs-old/n.txt",
+    "allow",
+  ],
+  [
+    "** inside a part keeps its slash",
+    { allow: ["Read(//data/logs**/n.txt)"] },
+    "/data/logsn.txt",
+    undefined,
+  ],
+  [
+    "** inside a part does not cross a slash",
+    { allow: ["Read(//data/logs**/n.txt)"] },
+    "/data/logs/a/n.txt",
+    undefined,
+  ],
+  [
+    "a deny's ** inside a part keeps its slash",
+    { deny: ["Read(//work/proj/logs**/n.txt)"] },
+    "/work/proj/logsn.txt",
+    "allow",
+  ],
 ] as const)("%s", (_name, permissions, path, expected) => {
   expect(verdict(permissions, read(path))).toBe(expected);
 });
@@ -132,11 +165,11 @@ test("a granted folder is bound when the rules are accepted: a link retargeted l
 });
 
 const bash = (command: string): CallFacts => ({
+  ...read(""),
   tool: "Bash",
   ownTool: "Bash",
   paths: [],
   command,
-  url: undefined,
 });
 
 test.each([
@@ -163,4 +196,47 @@ test("without a way to read real places, no path or folder is proven", () => {
   expect(ruleVerdictOf(read("/work/proj/a"), unread)).toBeUndefined();
   const known = { ...context, folders: folderPlacesOf([CWD], realPlaceOf), realPlaceOf };
   expect(ruleVerdictOf(read("/work/proj/a"), known)).toBe("allow");
+});
+
+test.each([
+  ["a tool of the server", ["mcp__files"], { tool: "mcp__files__read", mcpServer: "files" }, "allow"],
+  ["a tool of the server by *", ["mcp__files__*"], { tool: "mcp__files__read", mcpServer: "files" }, "allow"],
+  ["an exact tool", ["mcp__files__read"], { tool: "mcp__files__read", mcpServer: "files" }, "allow"],
+  [
+    "another tool of the server",
+    ["mcp__files__read"],
+    { tool: "mcp__files__write", mcpServer: "files" },
+    undefined,
+  ],
+  [
+    "a server sharing the name's start",
+    ["mcp__files"],
+    { tool: "mcp__filesystem__read", mcpServer: "filesystem" },
+    undefined,
+  ],
+  [
+    "another server spelled alike",
+    ["mcp__files"],
+    { tool: "mcp__files___read", mcpServer: "files_" },
+    undefined,
+  ],
+  ["that server's own rule", ["mcp__files_"], { tool: "mcp__files___read", mcpServer: "files_" }, "allow"],
+  [
+    "a tool no server was named for",
+    ["mcp__files"],
+    { tool: "mcp__files__read", mcpServer: undefined },
+    undefined,
+  ],
+] as const)("MCP allow: %s", (_name, allow, facts, expected) => {
+  expect(verdict({ allow: [...allow] }, { ...read(""), paths: [], ownTool: facts.tool, ...facts })).toBe(
+    expected,
+  );
+});
+
+test("an MCP server deny catches every name that may be its server's", () => {
+  expect(
+    verdict({ deny: ["mcp__files"] }, { ...read(""), tool: "mcp__files__x__y", ownTool: undefined }),
+  ).toBe("deny");
+  const spelledAlike = { ...read(""), tool: "mcp__files___read", ownTool: undefined, mcpServer: "files_" };
+  expect(verdict({ deny: ["mcp__files"] }, spelledAlike)).toBe("deny");
 });

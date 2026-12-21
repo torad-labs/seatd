@@ -2,9 +2,10 @@
  * How a Bash rule's command meets the command a call runs (#135, `acp-permission-rules.policy.ts`). An allow is strict:
  * a prefix rule allows only a command with no shell syntax, and spacing or quoting it does not spell as written is not
  * allowed. A deny or an ask is generous: it looks at each part of the command, as the shell would split it, with quotes
- * and escapes taken out, runs of spaces made one, and leading assignments and wrappers (`sudo`, `env -i`, `nice -n 5`)
- * set aside, a program's path dropped (`/bin/rm` is `rm`), letter case ignored. A command the shell would rewrite before running (an expansion, `eval`, `sh -c`) is
- * unreadable: where a deny or an ask names commands, such a command is asked, never allowed by a rule.
+ * and escapes taken out, runs of spaces made one and letter case ignored, both as written and with each leading
+ * assignment and wrapper (`sudo`, `env -i`, `nice -n 5`) set aside, and a program by its path or its name alone. A
+ * command the shell would rewrite before running (an expansion, `eval`, `sh -c`) is unreadable: where a deny or an ask
+ * names commands, such a command is asked, never allowed by a rule.
  */
 
 /** What makes a command more than one plain command: operators, substitution, redirection, escapes, line breaks. */
@@ -53,9 +54,27 @@ function commandAllows(command: string | undefined, specifier: CommandSpecifier)
   return commandIs(spelled, specifier);
 }
 
-/** One part of a command as the shell would run it: its words, without leading assignments and wrappers. */
-function runWordsOf(part: string): string {
-  const words = part.replace(QUOTES_AND_ESCAPES, "").trim().split(SPACES);
+/** A command's words as the shell would read them: quotes and escapes taken out, letter case ignored. */
+function wordsOf(text: string): readonly string[] {
+  return text.replace(QUOTES_AND_ESCAPES, "").trim().toLowerCase().split(SPACES);
+}
+
+/** The words from `start` on, the program named by its path as given and by its name alone (`/bin/rm` is `rm`). */
+function runsFrom(words: readonly string[], start: number): readonly string[] {
+  const run = words.slice(start);
+  const program = run[0] ?? "";
+  const named = [...run];
+  named[0] = program.slice(program.lastIndexOf("/") + 1);
+  return [run.join(" "), named.join(" ")];
+}
+
+/**
+ * Every command one part of a command may be read as: as written, and after each leading assignment and wrapper
+ * (`sudo -E`, `env -i`, `nice -n 5`) is set aside, so a rule names the wrapper itself as much as what it runs.
+ */
+function runsOf(part: string): readonly string[] {
+  const words = wordsOf(part);
+  const runs = [...runsFrom(words, 0)];
   let start = 0;
   while (start < words.length) {
     const word = words[start] ?? "";
@@ -69,20 +88,20 @@ function runWordsOf(part: string): string {
     } else {
       break;
     }
+    runs.push(...runsFrom(words, start));
   }
-  const run = words.slice(start);
-  // A program named by its path runs as itself: `/bin/rm` is `rm`.
-  run[0] = run[0]?.slice((run[0]?.lastIndexOf("/") ?? -1) + 1) ?? "";
-  return run.join(" ").toLowerCase();
+  return runs;
 }
 
-/** Whether a deny or an ask rule names `command`, or any part of it. */
+/** Whether a deny or an ask rule names `command`, or any part of it, however it is read. */
 function commandCaught(command: string | undefined, specifier: CommandSpecifier): boolean {
   if (command === undefined) {
     return false;
   }
-  const loose = { text: runWordsOf(specifier.text), isPrefix: specifier.isPrefix };
-  return [command, ...command.split(COMMAND_SPLIT)].some((part) => commandIs(runWordsOf(part), loose));
+  const loose = { text: wordsOf(specifier.text).join(" "), isPrefix: specifier.isPrefix };
+  return [command, ...command.split(COMMAND_SPLIT)].some((part) =>
+    runsOf(part).some((run) => commandIs(run, loose)),
+  );
 }
 
 /** Whether what runs cannot be read from the command's text, or the call's command could not be read at all. */

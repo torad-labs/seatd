@@ -16,6 +16,7 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { handleNotification, isTurnUpdate } from "./acp-session-notices.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { permissionInputKey, placeKeyOfCard } from "./acp-start-session-approval.service.ts";
+import type { ToolCard } from "./acp-subagent.types.ts";
 
 /*
  * Drains incoming JSON-RPC notifications and requests from an `agy acp` connection: routes `session/update`
@@ -60,12 +61,12 @@ function ownAnswerOf(ask: {
 }
 
 /** What Desktop's last `permissions` write says of `call`; nothing when it sent none. */
-function verdictOf(state: AcpSessionState, tool: string, call: JsonRecord): RuleVerdict | undefined {
+function verdictOf(state: AcpSessionState, card: ToolCard, call: JsonRecord): RuleVerdict | undefined {
   const { permissionScope: scope } = state;
   if (scope === undefined) {
     return undefined;
   }
-  return ruleVerdictOf(callFactsOf(tool, call), {
+  return ruleVerdictOf(callFactsOf(card.name, call, card.mcpServerName), {
     scope,
     mode: state.permissionMode,
     cwd: state.deps.cwd,
@@ -115,7 +116,7 @@ function handlePermissionRequest(
     rules = state.launchRules;
   }
   const placeKey = placeKeyOfCard(card, rules?.shouldAsk);
-  const verdict = verdictOf(state, card.name, call);
+  const verdict = verdictOf(state, card, call);
   const own = ownAnswerOf({ rules, verdict, unprompted, placeKey });
   if (own !== undefined) {
     answerItself(live, { id: request.id, call, options }, own);
@@ -141,7 +142,7 @@ function handlePermissionRequest(
     toolUseId,
     placeKey,
     // A deny Desktop writes while the card is open still refuses the call, whatever Desktop answers the card.
-    isDeniedNow: (): boolean => verdictOf(state, card.name, call) === "deny",
+    isDeniedNow: (): boolean => verdictOf(state, card, call) === "deny",
   });
   tellSessionState(state, live);
   // In bypass ACP would allow this call, but the place, or a call an ask rule names, still needs Desktop's decision.

@@ -312,8 +312,10 @@ The rules then decide each call `agy` asks leave for (`acp-permission-rules.poli
 first, then ask, then allow, as Claude Code does. A deny answers `agy` no without a card, an ask
 always draws one, even in bypass, and an allow, or a read inside a granted folder (an edit there in
 `acceptEdits`), answers yes without one. An allow must be proven: the tool `agy` itself names the
-call as, every place the call names, spelled and with links followed, and a command with no shell
-syntax. A deny is generous: either form of a place, a command's parts with quoting, spacing and
+call as, every place the call names, spelled and with links followed, a command with no shell
+syntax, and for an MCP tool the server `agy` named for the call. A model switch replays a granted
+folder to the next program only while its real place is the one it was granted for
+(`pipe-permission-replay.policy.ts`). A deny is generous: either form of a place, a command's parts with quoting, spacing and
 wrappers set aside (`acp-permission-command.policy.ts`), and a command the shell would rewrite is
 asked wherever a deny or an ask names commands. A deny Desktop writes while a card is open refuses
 the call even if Desktop approves the card. The launch tool `mcp__ccd_session__start_session` is

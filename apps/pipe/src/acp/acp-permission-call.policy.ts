@@ -1,6 +1,7 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { DIRECT_MCP_PREFIX } from "./acp-mcp-cards.policy.ts";
+import { agyCatalogNameOf } from "./acp-mcp-status.policy.ts";
 import { isTaskToolName } from "./acp-task-cards.policy.ts";
 import { kindCardOf, namedToolCardOf } from "./acp-tool-cards.policy.ts";
 
@@ -20,6 +21,8 @@ interface CallFacts {
   readonly ownTool: string | undefined;
   /** The command, or undefined when the call names none or names it as words that do not join back unchanged. */
   readonly command: string | undefined;
+  /** The MCP server `agy` named for the call, as its card's name spells it; undefined for any other call. */
+  readonly mcpServer: string | undefined;
   /** Every path the call names, as named. */
   readonly paths: readonly string[];
   readonly url: string | undefined;
@@ -94,6 +97,18 @@ function ownToolOf(call: JsonRecord, tool: string): string | undefined {
   return (namedToolCardOf(call, raw, "") ?? kindCardOf(call, raw, ""))?.name;
 }
 
+/** The server in the card's own spelling, when its name is that server's tool. */
+function mcpServerOf(tool: string, mcpServer: string | undefined): string | undefined {
+  if (mcpServer === undefined) {
+    return undefined;
+  }
+  const spelled = agyCatalogNameOf(mcpServer);
+  if (!tool.startsWith(`mcp__${spelled}__`)) {
+    return undefined;
+  }
+  return spelled;
+}
+
 /** Every text under an argument whose name names a place, at any depth, leaving out arguments that carry text. */
 function placesIn(value: unknown, isPlace: boolean, into: string[]): void {
   if (typeof value === "string") {
@@ -117,8 +132,11 @@ function placesIn(value: unknown, isPlace: boolean, into: string[]): void {
   }
 }
 
-/** The facts of `call`, the ACP tool call of a permission request whose card names `tool`. */
-function callFactsOf(tool: string, call: JsonRecord): CallFacts {
+/**
+ * The facts of `call`, the ACP tool call of a permission request whose card names `tool`, and `mcpServer` the server
+ * the card says `agy` named.
+ */
+function callFactsOf(tool: string, call: JsonRecord, mcpServer?: string): CallFacts {
   const raw = recordField(call, "rawInput") ?? {};
   const paths: string[] = [];
   for (const entry of arrayField(call, "locations")) {
@@ -136,6 +154,7 @@ function callFactsOf(tool: string, call: JsonRecord): CallFacts {
   return {
     tool,
     ownTool: ownToolOf(call, tool),
+    mcpServer: mcpServerOf(tool, mcpServer),
     command: commandOf(raw),
     paths: paths.filter((path) => path.length > 0),
     url,

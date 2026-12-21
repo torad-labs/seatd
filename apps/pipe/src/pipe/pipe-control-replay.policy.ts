@@ -36,6 +36,8 @@ interface ReplayHooks {
   replayStateKeyOf?(line: string): string | undefined;
   afterAcceptance?(): ((line: string, answer: { accept(): void }) => void) | undefined;
   prepareReplayLine?(line: string): string;
+  /** A stateful control line was kept for replay under `stateKey`, at the moment it was taken. */
+  onRemembered?(stateKey: string, line: string): void;
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -147,6 +149,7 @@ function recordReplayableLine(store: ReplayStore, hooks: ReplayHooks, text: stri
     const remember = (): void => {
       store.postInitLines.delete(stateKey);
       store.postInitLines.set(stateKey, line);
+      hooks.onRemembered?.(stateKey, text);
     };
     const afterAcceptance = hooks.afterAcceptance?.();
     if (afterAcceptance === undefined) {

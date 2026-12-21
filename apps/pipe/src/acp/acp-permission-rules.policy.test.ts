@@ -53,7 +53,7 @@ function verdict(
   const scope = scopeOf(permissions);
   const folders = folderPlacesOf([CWD, ...scope.folders], realPlaceOf);
   return ruleVerdictOf(
-    { command: undefined, paths: [], url: undefined, ownTool: facts.tool, ...facts },
+    { command: undefined, paths: [], url: undefined, ownTool: facts.tool, mcpServer: undefined, ...facts },
     { scope, mode, cwd: CWD, folders, realPlaceOf },
   );
 }
@@ -62,6 +62,7 @@ function verdict(
 const callOf = (tool: string, facts: Partial<CallFacts>): CallFacts => ({
   tool,
   ownTool: tool,
+  mcpServer: undefined,
   paths: [],
   command: undefined,
   url: undefined,
@@ -259,21 +260,6 @@ test.each([
 
 test("a WebFetch deny catches a domain's subdomains", () => {
   expect(verdict({ deny: ["WebFetch(domain:example.com)"] }, fetch("https://a.EXAMPLE.com/"))).toBe("deny");
-});
-
-test.each([
-  ["a tool of the server", ["mcp__files"], "mcp__files__read", "allow"],
-  ["a tool of the server by *", ["mcp__files__*"], "mcp__files__read", "allow"],
-  ["an exact tool", ["mcp__files__read"], "mcp__files__read", "allow"],
-  ["another tool of the server", ["mcp__files__read"], "mcp__files__write", undefined],
-  ["a server sharing the name's start", ["mcp__files"], "mcp__filesystem__read", undefined],
-  ["a name that splits two ways", ["mcp__files"], "mcp__files__x__y", undefined],
-] as const)("MCP allow: %s", (_name, allow, tool, expected) => {
-  expect(verdict({ allow: [...allow] }, { tool })).toBe(expected);
-});
-
-test("an MCP server deny catches a name that splits two ways", () => {
-  expect(verdict({ deny: ["mcp__files"] }, { tool: "mcp__files__x__y" })).toBe("deny");
 });
 
 test("no rule lets a launch place through: the launch tool is the launch rules' alone", () => {

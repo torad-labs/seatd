@@ -34,6 +34,16 @@ test.each([
   expect(commandCaught(command, GIT_STATUS)).toBe(true);
 });
 
+test.each([
+  ["a wrapper's own rule", "env", "env git status"],
+  ["a wrapper's own rule behind another", "env", "sudo env -i git status"],
+  ["sudo's own rule", "sudo", "sudo rm x"],
+  ["a rule naming a program by its path", "/usr/bin/git", "/usr/bin/git status"],
+  ["an assignment's own rule", "FOO=1 make", "FOO=1 make all"],
+] as const)("a prefix deny keeps %s", (_name, rule, command) => {
+  expect(commandCaught(command, { text: rule, isPrefix: true })).toBe(true);
+});
+
 test("a deny does not catch another command or a longer word", () => {
   expect(commandCaught("git log", GIT_STATUS)).toBe(false);
   expect(commandCaught("git statusx", GIT_STATUS)).toBe(false);

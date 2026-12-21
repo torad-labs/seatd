@@ -54,14 +54,36 @@ function isInside(path: string, folder: string): boolean {
   return folder === "/" || path === folder || path.startsWith(`${folder}/`);
 }
 
-/** Whether `rule` names the call's tool. A whole-server rule allows only a tool that names that server alone. */
-function coversTool(rule: PermissionRule, tool: string, isAllow: boolean): boolean {
+/**
+ * Whether an MCP tool's name is its server's: the server `agy` named for the call, then one tool, so a name that a
+ * server with another underscore would spell alike (`mcp__files___read`) is the server's own only when `agy` says so.
+ */
+function isServersTool(tool: string, mcpServer: string | undefined): boolean {
+  return (
+    mcpServer !== undefined &&
+    tool.startsWith(`mcp__${mcpServer}__`) &&
+    tool.length > `mcp__${mcpServer}__`.length
+  );
+}
+
+/**
+ * Whether `rule` names the call's tool. A deny or an ask names a server's tool by its name's start or by the server
+ * `agy` named; an allow names an MCP tool only when it is the server's that `agy` named for the call.
+ */
+function coversServer(rule: PermissionRule, tool: string, facts: CallFacts, isAllow: boolean): boolean {
+  const isSameServer = tool.startsWith("mcp__") && rule.mcpServer === facts.mcpServer;
+  if (isAllow) {
+    return isSameServer;
+  }
+  return isSameServer || (tool.startsWith(`${rule.tool}__`) && tool.length > `${rule.tool}__`.length);
+}
+
+function coversTool(rule: PermissionRule, tool: string, facts: CallFacts, isAllow: boolean): boolean {
+  if (isAllow && tool.startsWith("mcp__") && !isServersTool(tool, facts.mcpServer)) {
+    return false;
+  }
   if (rule.mcpServer !== undefined) {
-    const rest = tool.slice(`${rule.tool}__`.length);
-    if (!tool.startsWith(`${rule.tool}__`) || rest.length === 0) {
-      return false;
-    }
-    return !(isAllow && (rule.mcpServer.includes("__") || rest.includes("__")));
+    return coversServer(rule, tool, facts, isAllow);
   }
   if (rule.tool === tool) {
     return true;
@@ -69,24 +91,42 @@ function coversTool(rule: PermissionRule, tool: string, isAllow: boolean): boole
   return (rule.tool === "Read" && READ_FAMILY.has(tool)) || (rule.tool === "Edit" && EDIT_FAMILY.has(tool));
 }
 
+/**
+ * The source for the stars at `index` and how many characters they take. `**` is a globstar only as a whole part of
+ * the path; inside a part (`logs**`) it is one `*`.
+ */
+function starsSourceOf(pattern: string, index: number): { readonly source: string; readonly width: number } {
+  let width = 1;
+  while (pattern[index + width] === "*") {
+    width += 1;
+  }
+  const isWholePart = (index === 0 || pattern[index - 1] === "/") && width === 2;
+  if (isWholePart && pattern[index + width] === "/") {
+    // `**/` is any number of folders, none included: `a/**/b` names `a/b` too.
+    return { source: "(?:.*/)?", width: 3 };
+  }
+  if (isWholePart && index + width === pattern.length) {
+    return { source: ".*", width };
+  }
+  return { source: "[^/]*", width };
+}
+
 function globSourceOf(pattern: string): string {
   let source = "";
-  for (let index = 0; index < pattern.length; index += 1) {
+  let index = 0;
+  while (index < pattern.length) {
     const char = pattern[index] ?? "";
-    if (char === "*" && pattern[index + 1] === "*" && pattern[index + 2] === "/") {
-      // `**/` is any number of folders, none included: `a/**/b` names `a/b` too.
-      source += "(?:.*/)?";
-      index += 2;
-    } else if (char === "*" && pattern[index + 1] === "*") {
-      source += ".*";
-      index += 1;
-    } else if (char === "*") {
-      source += "[^/]*";
+    let width = 1;
+    if (char === "*") {
+      const stars = starsSourceOf(pattern, index);
+      source += stars.source;
+      ({ width } = stars);
     } else if (char === "?") {
       source += "[^/]";
     } else {
       source += char.replace(REGEX_SPECIAL, "\\$&");
     }
+    index += width;
   }
   return source;
 }
@@ -176,14 +216,14 @@ function specifierCatches(specifier: Specifier, facts: CallFacts, views: readonl
 
 function ruleCatches(rule: PermissionRule, facts: CallFacts, views: readonly PathView[]): boolean {
   return (
-    [facts.tool, facts.ownTool].some((tool) => tool !== undefined && coversTool(rule, tool, false)) &&
+    [facts.tool, facts.ownTool].some((tool) => tool !== undefined && coversTool(rule, tool, facts, false)) &&
     (rule.specifier === undefined || specifierCatches(rule.specifier, facts, views))
   );
 }
 
 function ruleAllows(rule: PermissionRule, facts: CallFacts, views: readonly PathView[]): boolean {
   return (
-    coversTool(rule, facts.tool, true) &&
+    coversTool(rule, facts.tool, facts, true) &&
     (rule.specifier === undefined || specifierAllows(rule.specifier, facts, views))
   );
 }
