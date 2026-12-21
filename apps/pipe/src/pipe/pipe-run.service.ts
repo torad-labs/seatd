@@ -3,6 +3,7 @@ import { ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
+import { launchWithStream } from "../stream-v2/pipe-stream-launch.service.ts";
 import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.service.ts";
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
@@ -253,12 +254,16 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
     deps.err(PIPE_USAGE);
     return USAGE_EXIT;
   }
-  if (asked.events === undefined) {
+  if (asked.streamV2 !== undefined) {
+    return await launchWithStream(asked, asked.streamV2, deps, launch);
+  }
+  const eventsDir = asked.events;
+  if (eventsDir === undefined) {
     return await launch(asked, deps);
   }
   let observer: ReturnType<typeof openPipeObservation>;
   try {
-    observer = openPipeObservation(asked.events, deps.signals, deps.timer);
+    observer = openPipeObservation(eventsDir, deps.signals, deps.timer);
   } catch (error) {
     deps.err(`seatd-pipe: --events needs a new private absolute directory: ${describeError(error)}`);
     return USAGE_EXIT;

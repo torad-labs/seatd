@@ -1,0 +1,214 @@
+import type { PathLease } from "@seatd/host/path-lease.port";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
+import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
+import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2";
+import type { PipeActionFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
+import { connectManagedActions } from "../actions-v2/managed-actions.service.ts";
+import type { Registration } from "../actions-v2/managed-launch.service.ts";
+import { launchJournal, writeActionOwnerToken } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
+import type { Insertion } from "../pipe/pipe-relay.types.ts";
+import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import type { PipeJournal } from "./pipe-journal.port.ts";
+import {
+  type ControlExecutor,
+  type LiveChild,
+  type ManagedLine,
+  type RelayInserter,
+  StreamActionDriver,
+} from "./pipe-stream-v2-action-driver.service.ts";
+
+interface OpenManagedActionsOptions {
+  readonly directory: string;
+  readonly journal: PipeJournal;
+  readonly seat?: string;
+  readonly episode?: string;
+  readonly cwd: string;
+  readonly argv: readonly string[];
+  readonly pathLease: PathLease;
+  now(): number;
+}
+
+type Receiver = ReturnType<typeof connectManagedActions>;
+
+function actionBody(action: PipeAction, generation: number, catalogRev: number): PipeActionFrameBody {
+  const { payload } = action;
+  let args: JsonObject = { value: payload };
+  if (isJsonObjectValue(payload)) {
+    args = payload;
+  }
+  return {
+    kind: "action",
+    catalogRev,
+    generation,
+    actionId: action.id,
+    sender: action.sender,
+    action: action.kind,
+    args,
+    ...(action.targetEntity !== undefined && { entity: action.targetEntity.id }),
+  };
+}
+
+function record(options: OpenManagedActionsOptions, receipt: ActionReceipt, admitted?: PipeAction): void {
+  const { journal } = options;
+  const { catalogRev } = journal.identity();
+  const { generation, id, outcome } = receipt;
+  const meta = { child: generation, at: options.now() };
+  if (admitted !== undefined) {
+    const result = journal.append(actionBody(admitted, generation, catalogRev), meta);
+    if (!result.ok) {
+      throw new Error(result.reason);
+    }
+  }
+  const result = journal.append(
+    {
+      kind: "outcome",
+      catalogRev,
+      generation,
+      actionId: id,
+      status: outcome,
+      payload: { ...receipt },
+      ...(receipt.detail !== undefined && { reason: receipt.detail }),
+    },
+    meta,
+  );
+  if (!result.ok) {
+    throw new Error(result.reason);
+  }
+}
+
+// This launcher already owns the child. Register its actual start without
+// invoking the external managedLaunch supervisor or claiming a daemon scope.
+class StreamV2ManagedActions {
+  readonly driver = new StreamActionDriver();
+  readonly options: OpenManagedActionsOptions;
+  readonly owner: string;
+  readonly source: string;
+  receiver: Receiver | undefined;
+  registration: Registration | undefined;
+
+  constructor(options: OpenManagedActionsOptions) {
+    this.options = options;
+    this.owner = options.seat ?? "host";
+    this.source = options.journal.identity().source;
+  }
+
+  connect(registration: Registration): Receiver {
+    const { options, driver, owner, source } = this;
+    const { directory, cwd, argv, journal, pathLease } = options;
+    launchJournal(directory).commit(0, {
+      request: {
+        launchKey: source,
+        session: source,
+        declaration: options.seat ?? "stream-v2",
+        cwd,
+        argv,
+        owner,
+      },
+      status: "registered",
+      registration,
+    });
+    return connectManagedActions(directory, {
+      lease: pathLease,
+      driver,
+      canPublish(action: PipeAction, generation: number): boolean {
+        // Admission is durable. Reserve room for the entire NDJSON envelope before committing it.
+        return encodePipeStreamV2Frame({
+          ...actionBody(action, generation, journal.identity().catalogRev),
+          v: 2,
+          source,
+          child: generation,
+          seq: Number.MAX_SAFE_INTEGER,
+          at: Number.MAX_SAFE_INTEGER,
+        }).ok;
+      },
+      publish(receipt: ActionReceipt, admitted?: PipeAction): void {
+        record(options, receipt, admitted);
+        driver.published(receipt);
+      },
+      fault(cause: unknown): void {
+        journal.append(
+          { kind: "gap", reason: "stream-incomplete", stream: "stdin", detail: String(cause) },
+          { child: driver.generation, at: options.now() },
+        );
+      },
+    });
+  }
+
+  attachChild(child: LiveChild): void {
+    const { options, source, driver } = this;
+    const { generation } = child;
+    const registration = {
+      source,
+      generation,
+      child: generation,
+      episode: options.episode ?? source,
+      scope: options.directory,
+    };
+    if (this.receiver === undefined || this.registration === undefined) {
+      this.receiver = this.connect(registration);
+    } else {
+      this.receiver.replaced(this.registration, registration);
+    }
+    this.registration = registration;
+    driver.generation = generation;
+    driver.child = child;
+    writeActionOwnerToken(options.directory, this.receiver.server.ownerToken);
+    this.receiver.ready(registration);
+  }
+
+  detachChild(generation: number): void {
+    if (this.driver.generation === generation) {
+      this.driver.child = undefined;
+    }
+  }
+
+  bindRelayInsert(insert: RelayInserter): void {
+    this.driver.insert = insert;
+  }
+
+  destination(): { owner: string; source: string; token: string; daemon: Receiver["daemon"] } {
+    if (this.receiver === undefined) {
+      throw new Error("no registered child");
+    }
+    return {
+      owner: this.owner,
+      source: this.source,
+      token: this.receiver.server.ownerToken,
+      daemon: this.receiver.daemon,
+    };
+  }
+
+  putDaemonLine(input: ManagedLine): Promise<Insertion> {
+    return this.driver.line(input, this.destination());
+  }
+
+  runDaemonControl(command: PipeControlCommand, runner: ControlExecutor): Promise<PipeControlOutcome> {
+    return this.driver.control(command, runner, this.destination());
+  }
+
+  close(): void {
+    try {
+      if (this.registration !== undefined) {
+        this.receiver?.exited(this.registration);
+      }
+    } finally {
+      for (const pending of this.driver.pending.values()) {
+        pending.finish({ error: "unavailable" });
+      }
+      this.receiver?.[Symbol.dispose]();
+    }
+  }
+}
+
+function withManagedActions(deps: PipeRunDeps, actions: StreamV2ManagedActions): PipeRunDeps {
+  return {
+    ...deps,
+    bindManagedRelay: actions.bindRelayInsert.bind(actions),
+    putManagedLine: actions.putDaemonLine.bind(actions),
+    runManagedControl: actions.runDaemonControl.bind(actions),
+  };
+}
+
+export { StreamV2ManagedActions, withManagedActions };

@@ -34,6 +34,9 @@ ignores:
   - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
   - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
+  # Durable Pipe Stream v2 append-only journal (`O_APPEND` + `fsyncSync`, plus `ftruncateSync` for torn-tail recovery;
+  # its whole metadata files `identity.json` and `watermarks.json` still go through `replacePrivateFile`).
+  - "apps/pipe/src/adapters/host-files/pipe-journal-files.adapter.ts"
 utils:
   from-fs:
     inside:
@@ -125,6 +128,8 @@ ignores:
   - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
   - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
+  # Durable Pipe Stream v2 journal: opens with O_RDWR|O_NOFOLLOW solely for torn-tail ftruncateSync recovery.
+  - "apps/pipe/src/adapters/host-files/pipe-journal-files.adapter.ts"
 rule:
   kind: import_specifier
   has: { field: name, regex: ^openSync$ }
@@ -187,6 +192,9 @@ ignores:
   - "apps/feature-daemon/src/adapters/transcripts/session-name-lines.adapter.ts"
   - "apps/pipe/src/adapters/host-files/append-file.adapter.ts"
   - "apps/pipe/src/adapters/host-files/private-record.adapter.ts"
+  # Durable Pipe Stream v2 append-only journal (`O_APPEND` + `fsyncSync`, plus `ftruncateSync` for torn-tail recovery;
+  # its whole metadata files `identity.json` and `watermarks.json` still go through `replacePrivateFile`).
+  - "apps/pipe/src/adapters/host-files/pipe-journal-files.adapter.ts"
   # The two that read through `promises`, held to its reads by one-atomic-replace-promises-reads.
   - "apps/pipe/src/adapters/host-files/real-path.adapter.ts"
   - "apps/web/src/adapters/host-files/control-path.adapter.ts"

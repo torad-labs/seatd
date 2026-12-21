@@ -12,7 +12,7 @@ import {
  */
 
 const PIPE_USAGE =
-  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
+  "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR | --stream-v2 NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]] | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]";
 
 interface LauncherOptions {
   name: string | undefined;
@@ -21,6 +21,7 @@ interface LauncherOptions {
   root: string | undefined;
   record: string | undefined;
   events?: string;
+  streamV2?: string;
   harnessMap: string | undefined;
   extraSettings: string[];
   agyReads: "session" | "off" | undefined;
@@ -38,7 +39,7 @@ interface PipeOptions extends Omit<Readonly<LauncherOptions>, "extraSettings" | 
 
 const VALUE_OPTIONS = new Map<
   string,
-  "name" | "program" | "group" | "root" | "record" | "events" | "harnessMap"
+  "name" | "program" | "group" | "root" | "record" | "events" | "streamV2" | "harnessMap"
 >([
   ["--name", "name"],
   ["--program", "program"],
@@ -46,6 +47,7 @@ const VALUE_OPTIONS = new Map<
   ["--root", "root"],
   ["--record", "record"],
   ["--events", "events"],
+  ["--stream-v2", "streamV2"],
   ["--harness-map", "harnessMap"],
 ]);
 
@@ -107,6 +109,16 @@ function takeClassificationOption(
   return undefined;
 }
 
+function isDuplicateSingleton(
+  key: "name" | "program" | "group" | "root" | "record" | "events" | "streamV2" | "harnessMap" | undefined,
+  taken: LauncherOptions,
+): boolean {
+  if (key === "events" || key === "streamV2") {
+    return taken.events !== undefined || taken.streamV2 !== undefined;
+  }
+  return false;
+}
+
 function takeOption(
   taken: LauncherOptions,
   { word, value }: { readonly word: string; readonly value: string | undefined },
@@ -133,7 +145,7 @@ function takeOption(
   if (key === undefined && word !== "--extra-settings") {
     return "command";
   }
-  if (value === undefined || value.length === 0 || (key === "events" && taken.events !== undefined)) {
+  if (value === undefined || value.length === 0 || isDuplicateSingleton(key, taken)) {
     return "usage";
   }
   if (key === undefined) {

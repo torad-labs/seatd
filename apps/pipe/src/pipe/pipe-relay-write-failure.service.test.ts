@@ -6,6 +6,31 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const TURN = "seatd's turn";
 
+test("managed input can start at a clean boundary without faking caller readiness", async () => {
+  let received = "";
+  const relay = createRelay({
+    write(bytes: Uint8Array): void {
+      received += decoder.decode(bytes);
+    },
+    end: (): void => undefined,
+  });
+  const ordinary = relay.insert("ordinary");
+  expect(await relay.insertManaged("socket\n")).toBe("written");
+  expect(relay.hasFirstLine()).toBe(false);
+  expect(received).toBe("socket\n");
+  let stale: Promise<Insertion> | undefined;
+  await relay.pump(
+    piecesOf(["half", " line\n"], () => {
+      stale = relay.insertManaged("late", () => false);
+      expect(received).toBe("socket\nhalf");
+      return Promise.resolve();
+    }),
+  );
+  expect(await stale).toBe("replaced");
+  expect(await ordinary).toBe("written");
+  expect(received).toBe("socket\nhalf line\nordinary\n");
+});
+
 async function* piecesOf(
   texts: readonly string[],
   afterFirst: () => Promise<void>,
