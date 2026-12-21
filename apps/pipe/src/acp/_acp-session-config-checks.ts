@@ -156,12 +156,14 @@ function refusalFor(reply: PickerReply): Refusal | undefined {
 /**
  * Every reason that reached the translator while `reply`'s change waited and may have been its own: each refusal of
  * the value it asked for, each refusal at an open (one the change started may fail on another option), and each start
- * of `agy` that failed. A refusal is named by itself; a failed start by where it is in the trace.
+ * of `agy` that failed. A refusal `agy` held and ended without giving never reached it. A refusal is named by itself;
+ * a failed start by where it is in the trace.
  */
 function reasonsWhileWaiting(reply: PickerReply): readonly (Refusal | number)[] {
   const refusals = reply.refusals.filter(
     (refusal: Refusal): boolean =>
-      refusal.isAtOpen || reply.value === refusal.value || reply.value === desktopOf(refusal.value),
+      refusal.isHeld !== true &&
+      (refusal.isAtOpen || reply.value === refusal.value || reply.value === desktopOf(refusal.value)),
   );
   return [...refusals, ...reply.startFailures];
 }
@@ -211,8 +213,17 @@ function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[
   if (reply.error === CLOSED_BEFORE_ANSWER) {
     return true;
   }
-  const others = replies.filter((other: PickerReply): boolean => other !== reply);
-  return reply.error === CLOSED_UNANSWERED && isEachCarriedOnce(reasonsWhileWaiting(reply), others);
+  // A read carries no change's reason, even when it repeats one; every request under the id that waited alongside this
+  // one owes its own answer, so the reasons any of them waited through are accounted for together.
+  const others = replies.filter(
+    (other: PickerReply): boolean => other !== reply && other.subtype !== "get_settings",
+  );
+  const alongside = replies.filter(
+    (other: PickerReply): boolean =>
+      other.id === reply.id && other.sentAt < reply.at && reply.sentAt < other.at,
+  );
+  const reasons = new Set(alongside.flatMap(reasonsWhileWaiting));
+  return reply.error === CLOSED_UNANSWERED && isEachCarriedOnce([...reasons], others);
 }
 
 /** What a refused change's error leaves out of `agy`'s reason, if anything. */

@@ -1,4 +1,5 @@
 import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
+import type { ConfigEvent } from "./_acp-model-config-event.ts";
 import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { isWorkNoticeUpdate } from "./acp-notifications.policy.ts";
@@ -69,14 +70,8 @@ type TraceEvent =
   | { readonly kind: "update"; readonly launch: number; readonly update: string }
   /** `agy` streamed this text, as an agent message or thought chunk. */
   | { readonly kind: "said"; readonly launch: number; readonly text: string }
-  /** `agy` was asked to set `option` (`model` or `thought_level`) to `value`, and took it or refused in these words. */
-  | {
-      readonly kind: "config";
-      readonly launch: number;
-      readonly option: string;
-      readonly value: string;
-      readonly refusal: string | undefined;
-    }
+  /** `agy` was asked to set `option` to `value` (`_acp-model-config-event.ts`). */
+  | ConfigEvent
   /** `agy` was asked to set its mode to `mode`. */
   | { readonly kind: "mode_set"; readonly launch: number; readonly mode: string }
   /** `agy` exited on its own. */

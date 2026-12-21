@@ -6,6 +6,7 @@ import {
   MODEL_ROSTER,
   startingHeld,
 } from "./_acp-model-config.ts";
+import type { ConfigEvent } from "./_acp-model-config-event.ts";
 import { isAsking, noteReply, readQuestions, readQuestionsAtClose } from "./_acp-model-questions.ts";
 import { forgetPrompts, loseUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
 import { endingOf, promptMessagesOf, type TraceEvent } from "./_acp-model-trace.ts";
@@ -52,7 +53,11 @@ interface Launch {
   readonly held: Held;
   readonly opening: PromiseWithResolvers<AcpAnswer>[];
   hasTakenPrompt: boolean;
-  readonly changing: { readonly done: PromiseWithResolvers<AcpAnswer>; readonly answer: AcpAnswer }[];
+  readonly changing: {
+    readonly done: PromiseWithResolvers<AcpAnswer>;
+    readonly answer: AcpAnswer;
+    readonly asked?: ConfigEvent | undefined;
+  }[];
   isStopping: boolean;
   isClosed: boolean;
   hasExited: boolean;
@@ -96,7 +101,10 @@ function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
     world.trace.push({ kind: "opened", launch: launch.index });
     open.resolve({ kind: "result", result: MODEL_ROSTER });
   }
-  for (const { done, answer } of launch.changing.splice(0)) {
+  for (const { done, answer, asked } of launch.changing.splice(0)) {
+    if (asked !== undefined) {
+      asked.isHeld = false;
+    }
     done.resolve(answer);
   }
   readQuestions(launch);
@@ -172,12 +180,21 @@ function openAnswer(world: LaunchWorld, launch: Launch): Promise<AcpAnswer> | Ac
   return open.promise;
 }
 
-function slowly(world: LaunchWorld, launch: Launch, answer: AcpAnswer): Promise<AcpAnswer> | AcpAnswer {
+/** `answer`, held while `agy`'s open is slow; `asked` notes whether it is held (`isHeld`). */
+function slowly(
+  world: LaunchWorld,
+  launch: Launch,
+  answer: AcpAnswer,
+  asked?: ConfigEvent,
+): Promise<AcpAnswer> | AcpAnswer {
   if (!(world.isOpenSlow && launch.hasTakenPrompt)) {
     return answer;
   }
   const done = Promise.withResolvers<AcpAnswer>();
-  launch.changing.push({ done, answer });
+  if (asked !== undefined) {
+    asked.isHeld = true;
+  }
+  launch.changing.push({ done, answer, asked });
   return done.promise;
 }
 
@@ -197,7 +214,12 @@ function respondTo(
     return openAnswer(world, self);
   }
   if (request.method === "session/set_config_option") {
-    return slowly(world, self, answerConfig(world.trace, self, request.params));
+    const before = world.trace.length;
+    const answer = answerConfig(world.trace, self, request.params);
+    const asked = world.trace
+      .slice(before)
+      .find((event: TraceEvent): event is ConfigEvent => event.kind === "config");
+    return slowly(world, self, answer, asked);
   }
   if (request.method === "session/set_mode") {
     world.trace.push({
