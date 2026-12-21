@@ -41,10 +41,15 @@ interface ModeRecord {
   readonly settled: string | undefined;
   /** What Desktop asked and the program has not answered, oldest first. */
   readonly open: readonly ModeRequest[];
+  /**
+   * Which of the seat's programs this is the record of, counted from the first. An answer a program before it left
+   * behind is no word of this one, whatever request id it names.
+   */
+  readonly program: number;
 }
 
 function newModeRecord(launched: string | undefined): ModeRecord {
-  return { launched, carried: undefined, settled: undefined, open: [] };
+  return { launched, carried: undefined, settled: undefined, open: [], program: 0 };
 }
 
 /**
@@ -117,8 +122,8 @@ function modeRequested(record: ModeRecord, id: string, mode: string): ModeRecord
  */
 function modeSaid(record: ModeRecord, mode: string): ModeRecord {
   if (mode === (record.settled ?? record.launched)) {
-    // The mode it was in already is no new word: what is open still stands by its own outcome.
-    return { ...record, settled: mode };
+    // The mode it was in already is no new word: the record stands as it is, the launch's own argv included.
+    return record;
   }
   return { ...record, settled: mode, open: record.open.map(overtaken) };
 }
@@ -134,7 +139,13 @@ function modeCarried(record: ModeRecord): ModeRecord {
     settled = modeAnswered(settled, request.id, false);
   }
   const mode = settled.settled;
-  return { launched: mode ?? record.launched, carried: mode, settled: mode, open: [] };
+  return {
+    launched: mode ?? record.launched,
+    carried: mode,
+    settled: mode,
+    open: [],
+    program: record.program + 1,
+  };
 }
 
 export type { ModeRecord };

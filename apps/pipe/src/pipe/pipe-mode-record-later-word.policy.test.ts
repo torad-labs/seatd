@@ -136,11 +136,35 @@ const ROWS: readonly Row[] = [
     events: [["unmatched", "default"]],
     carried: "default",
   },
+  {
+    name: "the mode the program says it was launched in leaves the launch's own argv",
+    launched: "bypassPermissions",
+    events: [["said", "bypassPermissions"]],
+    carried: undefined,
+  },
 ];
 
 describe("the mode a replacement is started in, when", () => {
   test.each(ROWS)("$name", (row) => {
     const record = row.events.reduce(after, newModeRecord(row.launched));
     expect(modeCarried(record).carried).toBe(row.carried);
+  });
+});
+
+describe("the program a record is of", () => {
+  test("is the next one each time a replacement starts, so an answer can be told to be an earlier program's", () => {
+    const first = newModeRecord("default");
+    const second = modeCarried(modeRequested(first, "a", "plan"));
+    expect([first.program, second.program, modeCarried(second).program]).toEqual([0, 1, 2]);
+  });
+
+  test("is the same one whatever is asked, answered or said meanwhile", () => {
+    const events: readonly Event[] = [
+      ["ask", "a", "plan"],
+      ["said", "acceptEdits"],
+      ["accept", "a"],
+      ["unmatched", "default"],
+    ];
+    expect(events.reduce(after, newModeRecord("default")).program).toBe(0);
   });
 });

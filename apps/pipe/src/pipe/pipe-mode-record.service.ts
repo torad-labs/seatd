@@ -62,16 +62,19 @@ function noteModeAsked(state: SwitchState, line: string, isAskedAgain: boolean):
   }
   const { requestId } = asked;
   state.modes = modeRequested(state.modes, requestId, mode);
-  state.openTurn.onAccepted(line, {
+  const { program } = state.modes;
+  const answered = (isAccepted: boolean): void => {
+    // A replaced program's output may still be read after its replacement started: its answer settles nothing here.
+    if (state.modes.program !== program) {
+      return;
+    }
     // What the program said before it answered is the earlier word: it is taken first.
-    accept: (): void => {
-      noteModeSaid(state);
-      state.modes = modeAnswered(state.modes, requestId, true);
-    },
-    refuse: (): void => {
-      noteModeSaid(state);
-      state.modes = modeAnswered(state.modes, requestId, false);
-    },
+    noteModeSaid(state);
+    state.modes = modeAnswered(state.modes, requestId, isAccepted);
+  };
+  state.openTurn.onAccepted(line, {
+    accept: (): void => answered(true),
+    refuse: (): void => answered(false),
   });
 }
 
