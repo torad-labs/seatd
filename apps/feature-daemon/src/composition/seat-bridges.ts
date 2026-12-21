@@ -105,6 +105,8 @@ export interface SeatChangeFeed extends ServerSeatChanges, SeatFacts {
 export function createSeatChangeFeed(logger: Logger): SeatChangeFeed {
   const readers = new Set<(fact: SeatFact) => void>();
   const watchers = new Map<SeatName, Set<() => void>>();
+  // A failed launch may own a PID through cleanup but never committed a live generation.
+  const committed = new Set<SeatName>();
   function tell(fact: SeatFact, listener: () => void): void {
     try {
       listener();
@@ -125,6 +127,7 @@ export function createSeatChangeFeed(logger: Logger): SeatChangeFeed {
   }
   return {
     watch,
+    hasCommittedRun: (seat: SeatName): boolean => committed.has(seat),
     subscribe: (reader: (fact: SeatFact) => void): (() => void) => {
       const own = (fact: SeatFact): void => {
         reader(fact);
@@ -135,6 +138,11 @@ export function createSeatChangeFeed(logger: Logger): SeatChangeFeed {
       };
     },
     published: (fact: SeatFact): void => {
+      if (fact.kind === "entered" && fact.phase === "live") {
+        committed.add(fact.seat);
+      } else if (fact.kind === "removed") {
+        committed.delete(fact.seat);
+      }
       for (const reader of [...readers]) {
         tell(fact, () => {
           reader(fact);

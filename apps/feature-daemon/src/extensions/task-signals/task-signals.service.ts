@@ -224,7 +224,7 @@ function extensionOf(state: State): VerbExtension {
 
 interface SignalServices {
   readonly seats: Seats;
-  readonly seatChanges: FeatureServices["seatChanges"];
+  readonly seatChanges: Pick<FeatureServices["seatChanges"], "watch">;
 }
 
 interface TaskSignals {
