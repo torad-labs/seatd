@@ -196,8 +196,9 @@ If the daemon knows it cannot queue a terminal write, it refuses the write rathe
 Pipe seats (`seatd-pipe`) keep their caller's stdin and stdout, with no PTY or screen. Their wrapper owns the program,
 keeps it running through a daemon restart and can re-register it, if admitted, when the daemon returns. They are listed and stoppable like any other seat,
 which is how Claude Desktop's Code sessions become seats. The target launcher handles messages, questions and
-model changes without borrowing another session. Desktop receives the program's task list together with any
-child seats launched from it.
+model changes without borrowing another session. After a rewind, switching from `agy` back to Claude Code
+continues the current conversation without repeating the rewind. Desktop receives the program's task list
+together with any child seats launched from it.
 For opt-in recording, [Pipe Stream v2](docs/cli-reference.md#pipe-seats-seatd-pipe) journals stdout, stderr, direct
 child events and action receipts for replay after exit. Its private directory contains sensitive data and a control token.
 For sessions using `agy`, see [Desktop permissions](docs/architecture.md#desktop-permissions)

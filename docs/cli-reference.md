@@ -1805,6 +1805,9 @@ switch locally instead (`"via":"pipe"`, `"persistedInDesktop":false`); Desktop s
 stored model. A refusal ends the operation. A switch sent but not confirmed returns `"status":"uncertain"`
 and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it through another session or path.
 
+If Desktop started a fork at a rewind point, a switch or rollback resumes the fork once the running program
+has reported its new session ID. The replacement does not fork again or discard messages after the rewind.
+
 `set-effort` (also `setEffort`) sets the thinking effort the seat runs at. `EFFORT` is the level the program itself
 names (`low`, `medium`, `high`, `max`, whatever that program offers): seatd carries the word and holds no list of
 levels, so a program's new level needs no seatd release. A level that is not offered is refused in the words of
