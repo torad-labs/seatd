@@ -282,12 +282,11 @@ function cancelledCardOf(line: JsonRecord): string | undefined {
 }
 
 /**
- * Whether `agy` on `read.launch` had been given a prompt whose text is the read's (`carriedOf`, the messages each prompt
- * carried): the same messages for a whole read, the same first one for a read cut short. The translator tells a read
- * of an `agy`'s own only by the text of a prompt it gave that `agy` (`isAgyWatched`), so the read of a copy a lost `agy`
- * kept is one too when this one was given that text again: that very text, even for a read cut short. A cut read of
- * the copy that only opens like a prompt this one was given fits the copy as well, and the translator does not take it
- * as this `agy`'s own (`isCompetingLostStep`).
+ * Whether `agy` on `read.launch` had been given a prompt whose text is the read's (`carriedOf`): the same messages for
+ * a whole read, the same first one for a cut read of its own prompt. The translator tells an `agy`'s own read only by
+ * the text of a prompt it gave that `agy` (`isAgyWatched`), so a read of a lost `agy`'s copy is one too when this one
+ * was given that very text again, even cut short; a cut read that only opens like it fits the copy as well, and the
+ * translator does not take it as this `agy`'s own (`isCompetingLostStep`).
  */
 function isOwnRead(
   read: { readonly launch: number; readonly prompt: number; readonly isCut: boolean },
