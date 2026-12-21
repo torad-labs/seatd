@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { createProgram, createSeat, settle } from "./_pipe-watch-seat.ts";
 import { createOpenTurnWatch } from "./pipe-open-turn.service.ts";
-import type { PipeChild } from "./pipe-run.types.ts";
 import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /*
@@ -10,66 +10,11 @@ import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
  * that no longer exists. A turn that ended on its own, and a seat's first program, get nothing added.
  */
 
-const encoder = new TextEncoder();
 const SHORT_GRACE_MS = 25;
 const GRACE_WAIT_MS = 75;
 const ASSISTANT_LINE = '{"type":"assistant","message":{"role":"assistant","content":[]},"session_id":"s-1"}';
 const RESULT_LINE = '{"type":"result","subtype":"success","is_error":false,"session_id":"s-1"}';
 const INIT_LINE = '{"type":"system","subtype":"init","session_id":"s-1"}';
-
-interface Program {
-  readonly child: PipeChild;
-  say(line: string): void;
-  stop(): void;
-}
-
-function createProgram(pid: number): Program {
-  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-  const output = new ReadableStream<Uint8Array>({
-    start: (started: ReadableStreamDefaultController<Uint8Array>): void => {
-      controller = started;
-    },
-  });
-  const child: PipeChild = {
-    pid,
-    exited: Promise.withResolvers<never>().promise,
-    signal: (): void => undefined,
-    input: undefined,
-    output,
-  };
-  return {
-    child,
-    say: (line: string): void => controller?.enqueue(encoder.encode(`${line}\n`)),
-    stop: (): void => controller?.close(),
-  };
-}
-
-function createSeat(): { lines(): readonly string[]; attach(program: Program): void } {
-  const written: string[] = [];
-  let watch: ReturnType<typeof createOpenTurnWatch> | undefined;
-  const stdout = createStdoutRelay(
-    (bytes: Uint8Array): void => {
-      written.push(new TextDecoder().decode(bytes));
-    },
-    { onLine: (line: string): void => watch?.onChildLine(line) },
-  );
-  watch = createOpenTurnWatch(stdout, {
-    frames: pipeBindings.process.desktop.frames,
-    uuid: () => "uuid-1",
-  });
-  return {
-    lines: (): readonly string[] =>
-      written
-        .join("")
-        .split("\n")
-        .filter((line) => line.length > 0),
-    attach: (program: Program): void => watch.attach(program.child),
-  };
-}
-
-async function settle(): Promise<void> {
-  await Bun.sleep(1);
-}
 
 test("a program replaced while its turn runs leaves Desktop a turn that ended, after its last line", async () => {
   const seat = createSeat();

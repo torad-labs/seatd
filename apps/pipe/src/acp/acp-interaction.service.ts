@@ -1,0 +1,138 @@
+import type {
+  FactHead,
+  InputOrigin,
+  InteractionEvidence,
+  InteractionFact,
+  InteractionObserver,
+  PromptOutcome,
+  TurnOutput,
+} from "./acp-interaction.types.ts";
+import { emit, settlePromptAs } from "./acp-interaction-facts.service.ts";
+import {
+  admitInput,
+  confirmInput,
+  dispatchInputs,
+  requeueInput,
+  settleInput,
+} from "./acp-interaction-inputs.service.ts";
+import type { TraceState, TurnEnding } from "./acp-interaction-state.types.ts";
+import {
+  bindGeneration,
+  endTurn,
+  noteReplyStep,
+  openTurn,
+  restartReply,
+  retireGeneration,
+  turnOutput,
+} from "./acp-interaction-turns.service.ts";
+
+/*
+ * The session's interaction trace (`acp-interaction.types.ts`, docs/pipe-interaction-identity.md). The bridge tells it
+ * what it did and saw, at the places it decides: a connection adopted or let go of, an input taken in, given to `agy`,
+ * read, given back, withdrawn or refused, a turn begun and ended, a permission card drawn and settled, and the text
+ * the drawer drew in a turn. It turns those into facts in one order and hands each to the observer.
+ *
+ * It holds only what is open (`acp-interaction-state.types.ts`), so nothing is kept as history, and anything said
+ * later of what it let go of (an old connection's update or end, a repeated end, a read of an input whose turn is over)
+ * finds nothing and changes nothing. It writes nowhere and never feeds back into the bridge: with no observer, or any
+ * observer, Desktop is told exactly what it is told without it.
+ */
+
+interface InteractionTrace {
+  /** The connection was adopted: it is the session's next generation, and any other still held is replaced. */
+  bind(connection: object, name: string | undefined): void;
+  /** The connection was let go of: its open turn ends as lost, and its open prompts close. */
+  retire(connection: object): void;
+  admit(input: string, admission: { readonly origin: InputOrigin; readonly isAnonymous: boolean }): void;
+  /** The inputs were given to `agy` on the connection, in one prompt, in order. */
+  dispatch(connection: object, inputs: readonly string[]): void;
+  /** A turn began on the connection: the input's, or `agy`'s own (null). */
+  openTurn(connection: object, opener: string | null): void;
+  /** Evidence that `agy` took the input in its connection's open turn. */
+  confirm(
+    connection: object,
+    confirmed: { readonly input: string; readonly evidence: InteractionEvidence },
+  ): void;
+  /** `agy` let go of the input unread: it leaves its turn and waits to be given again. */
+  requeue(input: string, reason: string): void;
+  settleInput(
+    input: string,
+    settled: { readonly status: "withdrawn" | "dropped"; readonly reason: string },
+  ): void;
+  turnOutput(connection: object, output: TurnOutput): void;
+  /** `agy` threw an attempt at its reply away: of what the turn drew, only `kept` still counts toward the reply. */
+  restartReply(connection: object, kept: string): void;
+  /** `agy`'s transcript recorded a reply step, with no tool call, in the connection's open turn. */
+  replyStep(connection: object, content: string): void;
+  endTurn(connection: object, ending: TurnEnding): void;
+  /** `agy` asked a permission (`native`), which Desktop is asked as `prompt`, in the connection's open turn if any. */
+  openPrompt(connection: object, prompt: { readonly prompt: string; readonly native: string }): void;
+  settlePrompt(prompt: string, outcome: PromptOutcome): void;
+}
+
+function openPrompt(
+  state: TraceState,
+  connection: object,
+  asked: { readonly prompt: string; readonly native: string },
+): void {
+  const held = state.bound.get(connection);
+  if (held === undefined || state.prompts.has(asked.prompt)) {
+    return;
+  }
+  const turn = held.turn?.id;
+  state.prompts.set(asked.prompt, { native: asked.native, generation: held.generation, turn });
+  emit(
+    state,
+    held.generation,
+    (head: FactHead): InteractionFact => ({ ...head, kind: "prompt", status: "opened", ...asked, turn }),
+  );
+}
+
+function createInteractionTrace(options: {
+  readonly source: string;
+  readonly observe: InteractionObserver | undefined;
+}): InteractionTrace {
+  const state: TraceState = {
+    source: options.source,
+    observe: options.observe,
+    seq: 0,
+    generations: 0,
+    turns: 0,
+    bound: new Map(),
+    inputs: new Map(),
+    prompts: new Map(),
+  };
+  return {
+    bind: (connection: object, name: string | undefined): void => bindGeneration(state, connection, name),
+    retire: (connection: object): void => retireGeneration(state, connection, "lost"),
+    admit: (input: string, admission: Parameters<InteractionTrace["admit"]>[1]): void =>
+      admitInput(state, input, admission),
+    dispatch: (connection: object, inputs: readonly string[]): void =>
+      dispatchInputs(state, connection, inputs),
+    openTurn: (connection: object, opener: string | null): void => openTurn(state, connection, opener),
+    confirm: (connection: object, confirmed: Parameters<InteractionTrace["confirm"]>[1]): void =>
+      confirmInput(state, connection, confirmed),
+    requeue: (input: string, reason: string): void => requeueInput(state, input, reason),
+    settleInput: (input: string, settled: Parameters<InteractionTrace["settleInput"]>[1]): void =>
+      settleInput(state, input, settled),
+    turnOutput: (connection: object, output: TurnOutput): void => turnOutput(state, connection, output),
+    restartReply: (connection: object, kept: string): void => restartReply(state, connection, kept),
+    replyStep: (connection: object, content: string): void => noteReplyStep(state, connection, content),
+    endTurn: (connection: object, ending: TurnEnding): void => endTurn(state, connection, ending),
+    openPrompt: (connection: object, asked: Parameters<InteractionTrace["openPrompt"]>[1]): void =>
+      openPrompt(state, connection, asked),
+    settlePrompt: (prompt: string, outcome: PromptOutcome): void => settlePromptAs(state, prompt, outcome),
+  };
+}
+
+/** The trace of a session that started as `source`, its facts handed to the session's observer if it has one. */
+function sessionInteractionTrace(
+  deps: { readonly observeInteraction?: InteractionObserver | undefined },
+  source: string,
+): InteractionTrace {
+  return createInteractionTrace({ source, observe: deps.observeInteraction });
+}
+
+export type { TurnEnding } from "./acp-interaction-state.types.ts";
+export type { InteractionTrace };
+export { createInteractionTrace, sessionInteractionTrace };

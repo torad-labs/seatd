@@ -3,9 +3,10 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 /*
  * The one writer of the translator's queue (`AcpSessionState.queuedActions`): what waits for `agy`, in the order it
- * will be given. The session holds the queue read-only; the writable array behind it is kept here, so the compiler
- * and the `queue-written-by-its-owner` rule refuse any other way to change it. Where an action goes is decided by its own rules (a mode barrier, Send now's
- * place, the send order of refused steers); what may change the queue is only these operations, by family:
+ * will be given. The session holds the queue typed read-only; the compiler refuses a write through that type, and the
+ * `queue-written-by-its-owner` rule a direct write to `queuedActions` in any other file. Where an action goes is
+ * decided by its own rules (a mode barrier, Send now's place, the send order of refused steers); what may change the
+ * queue is only these operations, by family:
  *
  *   admission     admitToQueue           new work joins, at its decided place
  *   promotion     reorderQueue           the same members in a new order: nothing joins or leaves
@@ -24,8 +25,9 @@ type Queue = AcpSessionState["queuedActions"];
 
 /**
  * Each session's queue, as made here. The session holds it typed read-only; a cast, `Object.assign` or an array
- * method borrowed by `call` would still reach it, so the `queue-written-by-its-owner` rule refuses those in every other
- * file. The queue is read on every turn and stays a plain array, which reads at the engine's own speed.
+ * method borrowed by `call` on `queuedActions` would still reach it, and the `queue-written-by-its-owner` rule refuses
+ * those in every other file. It follows no alias: a copy of the reference written to is a reviewer's to catch. The
+ * queue is read on every turn and stays a plain array, which reads at the engine's own speed.
  */
 const WRITABLE = new WeakMap<Queue, QueuedAction[]>();
 

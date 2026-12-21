@@ -1,3 +1,4 @@
+import type { ModeWatch } from "./pipe-mode-watch.service.ts";
 import { CONTROL_PREFIXES } from "./pipe-model-switch.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { RelayOptions } from "./pipe-relay.service.ts";
@@ -13,7 +14,9 @@ function interceptOnlyOptions(
   intercept: ((line: string) => boolean) | undefined,
   options?: {
     readonly onError?: ((line: string) => void) | undefined;
-    readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine"> | undefined;
+    readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "isAsked"> | undefined;
+    /** The seat's permission-mode watch, told what Desktop asks the one program this seat ever runs. */
+    readonly modes?: Pick<ModeWatch, "noteAsked"> | undefined;
   },
 ): RelayOptions | undefined {
   if (intercept === undefined) {
@@ -26,7 +29,9 @@ function interceptOnlyOptions(
         options?.openTurn?.onControlLine(line, false);
         return "consume";
       }
+      const isAskedAgain = options?.openTurn?.isAsked(line) === true;
       options?.openTurn?.onControlLine(line, true);
+      options?.modes?.noteAsked(line, isAskedAgain);
       return "pass";
     },
     ...(options?.onError !== undefined && { onError: options.onError }),
@@ -44,13 +49,14 @@ function fixedChildController(
     readonly deps?: Pick<PipeRunDeps, "err">;
     readonly firstChild: PipeChild;
     readonly onInterceptControl?: ((line: string) => boolean) | undefined;
-    readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine"> | undefined;
+    readonly openTurn?: Pick<OpenTurnWatch, "onControlLine" | "onUserLine" | "isAsked"> | undefined;
+    readonly modes?: Pick<ModeWatch, "noteAsked"> | undefined;
   },
   target: { readonly childId: string; readonly cancelScope: string | undefined },
 ): ModelSwitchController {
-  const { deps, firstChild, onInterceptControl, openTurn } = input;
+  const { deps, firstChild, modes, onInterceptControl, openTurn } = input;
   return {
-    relayOptions: interceptOnlyOptions(onInterceptControl, { onError: deps?.err, openTurn }),
+    relayOptions: interceptOnlyOptions(onInterceptControl, { onError: deps?.err, openTurn, modes }),
     exited: firstChild.exited,
     pid: () => firstChild.pid,
     childId: (): string => target.childId,

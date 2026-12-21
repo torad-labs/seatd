@@ -45,7 +45,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [--remote over SSH](#--remote-over-ssh)
   - [seatd-web](#seatd-web)
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
-  - [set-model and answer](#set-model-and-answer)
+  - [set-model, set-effort and answer](#set-model-set-effort-and-answer)
   - [Agent checks: seatd-pipe --check](#agent-checks-seatd-pipe---check)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [upgrade](#upgrade) · [logOutput](#logoutput) · [legacy](#legacy)
@@ -783,8 +783,8 @@ final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on
 
 ```
 seatd subscribe SEAT [--silent-for DURATION] [--until-stdin-closes]
-seatd subscribe --group GROUP [--until-stdin-closes]
-seatd subscribe --all [--until-stdin-closes]
+seatd subscribe --group GROUP [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
+seatd subscribe --all [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
 ```
 
 Follows seat events so a program need not poll. Exactly one of `SEAT`, `--group GROUP` or `--all` is required;
@@ -815,7 +815,9 @@ $ seatd --json subscribe --group workers --until-stdin-closes
   name it receives.
 - `--group GROUP` and `--all` send `spawned`, `activity`, `output`, `exit` and `diverged`, each with `seat`, `group`
   (`string` or `null`), `pid` (`number` or `null`), `io` (`"pty"` or `"pipe"`), `activity` (`"working"`, `"idle"`,
-  `"waiting"` or `"dead"`), `exitCode`/`signal` on `exit`, and a monotonic daemon sequence number (`seq`).
+  `"waiting"` or `"dead"`), `exitCode`/`signal` on `exit`, and a monotonic daemon sequence number (`seq`). `seq` rises
+  but may skip numbers, because every connection's events are numbered from one daemon counter and a stream is sent only
+  the events it asked for. A gap is not a lost event; only `diverged` says events were dropped.
 - Attach tokens remain scoped to their single seat and are refused `--group` and `--all` with `PRINCIPAL_DENIED`.
 - Lines carry no terminal or PTY content — read `readScreen`, `capture` or `status` when one arrives. Each line is
   flushed immediately. When a slow consumer overflows its outbound queue, queued notifications are dropped and a
@@ -850,6 +852,49 @@ $ seatd --json subscribe worker-1 --silent-for 10m
 - The daemon keeps the watch, one timer per subscription, so a waiting program polls nothing. Plain subscriptions
   are unchanged and hear neither event. A daemon without the `silent-for` capability is refused with
   `BACKEND_DENIED`, exit 4, before anything is sent. `--group` and `--all` with `--silent-for` exit 2.
+
+**`--events KINDS`** and **`--requester PRINCIPAL`** (`--group` and `--all` only) narrow the stream, so a watcher that
+needs only part of it is sent only that. `--events` names the kinds wanted, comma-separated, from `spawned`,
+`activity`, `exit` and `output`; `diverged` is always sent. `--requester` keeps only seats that principal launched,
+spelled as `seatd list` shows a seat's requester: `host`, a role's name, or `seat:<name>`. A seat adopted from an
+earlier release that kept no requester matches none. The acknowledgement names the filter the daemon applies:
+
+```
+$ seatd --json subscribe --all --events spawned,exit --requester seat:lead
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"all","kinds":["spawned","exit"],"requester":"seat:lead"}}
+{"event":"spawned","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"working","seq":7}
+{"event":"exit","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"dead","exitCode":0,"signal":null,"seq":19}
+```
+
+- A filter only narrows what the scope and the caller may see: a `--group` subscriber naming a requester whose seats
+  are outside the group is sent nothing of them. Without a filter the stream is exactly as above.
+- Leaving `output` out is what makes a watcher cheap: the daemon builds no output event for a subscriber that does
+  not take it, and such a subscriber can never be marked `diverged` by output. The daemon admits up to 64 subscribers
+  that take output and, counted apart, up to 256 that leave it out.
+- A filter needs the `subscribe-events-filter` capability. An older daemon would ignore it and send everything, so
+  against one the CLI sends nothing and is refused with `BACKEND_DENIED`, exit 4. `--events` or `--requester` with a
+  single `SEAT` exits 2.
+
+**`--assessed`** (`--group` and `--all` only) adds what the other flags narrow: each `activity` event also carries
+`assessedActivity`, the state the daemon assessed, `unknown` included, and one more comes when that changes while
+`activity` keeps its word. `activity` itself keeps protocol 1's words, which report an assessment of `unknown` as
+`working`, so a watcher can tell a seat found working from one the daemon cannot read:
+
+```
+$ seatd --json subscribe --all --events activity --assessed
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"all","kinds":["activity"],"assessed":true}}
+{"event":"activity","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"working","seq":4,"assessedActivity":"unknown"}
+{"event":"activity","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"working","seq":9,"assessedActivity":"working"}
+```
+
+- A subscriber that does not ask is sent the same fields and the same events as before: no `assessedActivity`, and no
+  event for a change of the assessed state alone. The daemon builds none when no subscriber asked. Another connection's
+  `--assessed` can leave a gap in a plain subscriber's `seq`, as any other connection's events already could.
+- A subscriber that asks refuses a frame whose `assessedActivity` it does not know, so a new assessed state needs a
+  capability of its own.
+- A seat not assessed since it started is `unknown`, and a reading that assesses nothing then is no news.
+- It needs the `subscribe-events-assessed` capability, and is refused the same way `--events` is without its own.
+  `--assessed` with a single `SEAT` exits 2.
 
 ### wait
 
@@ -1737,15 +1782,18 @@ still runs.
 A leading `--acp` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
 transcripts without launching a pipe seat, leaving out conversations held in an agent check's own folder. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
 
-### set-model and answer
+### set-model, set-effort and answer
 
 ```
 seatd set-model SEAT MODEL
+seatd set-effort SEAT EFFORT
 seatd answer SEAT [--tool-use ID] (--answers JSON [--annotations JSON] | --deny [--message TEXT])
 ```
 
-Both act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
+All three act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
 `pipeControl` verb; a daemon that does not advertise `pipe-control` is not asked, and the answer is `unsupported`.
+`set-effort` needs `pipe-control-effort` as well, so a daemon that predates it is told apart from a seat that refused
+the level.
 
 `set-model` (also `setModel`) asks the target seat's own Desktop connection to call
 `set_session_model` for `self`. Desktop applies its normal consent rules. On success the model chip and
@@ -1753,6 +1801,16 @@ stored model follow (`"via":"desktop"`, `"persistedInDesktop":true`). A launcher
 switch locally instead (`"via":"pipe"`, `"persistedInDesktop":false`); Desktop still shows and restores its
 stored model. A refusal ends the operation. A switch sent but not confirmed returns `"status":"uncertain"`
 and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it through another session or path.
+
+`set-effort` (also `setEffort`) sets the thinking effort the seat runs at. `EFFORT` is the level the program itself
+names (`low`, `medium`, `high`, `max`, whatever that program offers): seatd carries the word and holds no list of
+levels, so a program's new level needs no seatd release. A level that is not offered is refused in the words of
+whoever refused it: the program's on the launcher's own route, Desktop's on the Desktop one, where Desktop takes only
+the levels it knows. A launcher with Desktop control asks the seat's own Desktop session
+(`set_session_effort` for `self`), so Desktop keeps the level (`"via":"desktop"`, `"persistedInDesktop":true`); one
+without it writes the level to the program alone (`"via":"pipe"`, `"persistedInDesktop":false`), which takes effect at
+once and lasts until Desktop next pushes its own. A write waits for an open turn to end, as a model switch does, and
+one sent but not confirmed returns `"status":"uncertain"`.
 
 `answer` answers or denies the program's pending `AskUserQuestion` and closes Desktop's dialog. `--tool-use` (or
 `--tool-use-id`) picks one prompt when more than one is open, by a unique tool use id or request id.
@@ -1767,6 +1825,8 @@ may still land, so a caller does not answer again blindly.
 {"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
 {"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"pipe","persistedInDesktop":false,"note":"…","mayStillLand":true,"result":{…}}
 {"ok":false,"command":"setModel","status":"uncertain","seat":"eli","error":"UNCERTAIN","reason":"…","result":{…}}
+{"ok":true,"command":"setEffort","seat":"eli","effort":"high","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
+{"ok":false,"command":"setEffort","status":"unsupported","seat":"eli","error":"UNSUPPORTED","reason":"…","result":{…}}
 {"ok":true,"command":"answer","status":"answered","seat":"eli","requestId":"…","toolUseId":"toolu_…","behavior":"allow","result":{…}}
 {"ok":false,"command":"answer","status":"not-pending","seat":"eli","error":"NOT_PENDING","reason":"no pending AskUserQuestion on seat","result":{…}}
 {"ok":false,"command":"answer","status":"uncertain","seat":"eli","error":"UNCERTAIN","reason":"…","result":{…}}
@@ -1812,6 +1872,12 @@ them. The questions, for `antigravity` (`agy`):
 Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not do what the scenario needed, so the
 question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
 waiting behind when its bound ran out. `--json` prints the same as one JSON line.
+
+`turn-ends-at-reply` and `parallel-commands` are also held to *the first message's own turn answered it*, judged from
+the translator's driver witness ([pipe-interaction-identity.md](pipe-interaction-identity.md)): the one turn the first
+message opened ended in success on the connection it entered on, its final reply said the word asked for, and Desktop
+was given one result for that message that is no error. The same words in another turn never pass it. A kept run with
+no witness, as every run kept before it, answers it as *identity unavailable*.
 
 Giving a message to the agent is seatd's part, measured from Desktop sending it. Reading it is the agent's: an agent
 reads a message that arrives mid-turn when the step it is in ends, before its next model step. So a mid-turn read is

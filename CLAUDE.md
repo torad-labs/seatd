@@ -60,8 +60,8 @@ a daemon crash; reboot recovery is proven separately; and live messaging and the
 - `scripts/pre-commit.sh` is the pre-commit hook. It runs Biome and ast-grep on the staged files only, through
   `bun --bun x --no-install`, so commits stay fast. Git does not track `.git/hooks/`, so link it with the command in
   that file's header.
-- While working, run Biome, the rules, type checks and tests on the files you changed. The whole check,
-  `bun run check`, is the merge bar for a pull request.
+- While working, run Biome, the rules, type checks and tests on the files you changed. CI runs the whole check
+  on Linux and macOS. Use `bun run check` to reproduce it, not as a second whole-suite gate before opening a PR.
 - The Kotlin daemon this was ported from lives in this repository's private history at commit `7bbbbca` and is not
   part of a public export; `.kt` pointers in comments are historical context. With that history, read it with
   `git show 7bbbbca:legacy/<path>`. A bare `.kt` pointer in a comment, such as `server/Dispatch.kt:345`, is relative to
@@ -83,3 +83,11 @@ a daemon crash; reboot recovery is proven separately; and live messaging and the
 - Commit only your own files, by name: `git add -- <paths> && git commit -m "<subject>" -- <paths>`. Never commit
   unrelated changes in the tree.
 - Work lands on `main` by a pull request, with the whole check green and a fresh, independent review resolved.
+- **Ten minutes from the last substantive edit to merge.** Include commit, push, checks and review in that
+  budget. Open the PR promptly. Start independent review as soon as the diff is reviewable, alongside CI and
+  any required ACP sweep, not after them. An unanswered proposal is not a running review.
+- One owner drives the PR through merge. On a correction, review the delta and affected behavior. Don't
+  re-run a green suite on the same inputs, refresh an unrelated base or repush for optional polish.
+- On each completion, land the reviewed head as soon as the required checks and applicable proofs pass,
+  before taking other work. Match the head SHA when merging. If blocked, name the blocker and work it
+  immediately. Ten minutes is never permission to merge red, skip review or time out a running test.

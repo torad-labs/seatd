@@ -9,27 +9,15 @@ import {
 } from "../adapters/host-files/first-original-file.adapter.ts";
 import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
 import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
-import type {
-  AcpSessionDeps,
-  ClaudeLaunchArgs,
-  JsonRecord,
-  SessionRecordStore,
-  TurnUsage,
-} from "./acp.types.ts";
+import type { AcpSessionDeps, ClaudeLaunchArgs, JsonRecord, SessionRecordStore } from "./acp.types.ts";
 import { processAgyChildren } from "./acp-agy-children.adapter.ts";
+import { agyEdgesOf } from "./acp-agy-edges.adapter.ts";
 import { type AgyRegistration, createAgyRegistration } from "./acp-agy-registration.adapter.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { type AcpBridgeConfig, parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
 import type { ConnectionWitnesses } from "./acp-connection-witnesses.adapter.ts";
-import {
-  createContextBaselineStore,
-  readAgyCatalog,
-  readAgyRuleFiles,
-  readAgyTranscriptHead,
-  readAgyTranscriptUsage,
-} from "./acp-context.adapter.ts";
-import type { AgyCatalogServer, AgyTranscriptHead, MemoryFileText } from "./acp-context.types.ts";
+import { createContextBaselineStore } from "./acp-context.adapter.ts";
 import {
   claudeSessionRecordPathOf,
   createSessionMapStore,
@@ -39,9 +27,9 @@ import {
 import { readGatewayModels } from "./acp-gateway-models.adapter.ts";
 import type { GatewayModels } from "./acp-gateway-models.policy.ts";
 import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
+import { interactionWitnessOf } from "./acp-interaction-witness.adapter.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { readMcpShare } from "./acp-mcp-share.adapter.ts";
-import { readClaudeMemory } from "./acp-memory.adapter.ts";
 import { desktopModelIdsOf } from "./acp-model-ids.policy.ts";
 import { readOwnMcpServers } from "./acp-own-mcp.adapter.ts";
 import { ownedScheduleClock } from "./acp-owned-schedules.service.ts";
@@ -54,9 +42,7 @@ import { runAcpSession } from "./acp-session.service.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { type AcpShutdownSignals, acpShutdownSignals } from "./acp-shutdown-signals.adapter.ts";
 import { createSkillCatalog } from "./acp-skills.adapter.ts";
-import { createSubagentWatchPort } from "./acp-subagent-watch.adapter.ts";
 import { resolveFallbackClaudeVersion } from "./acp-version.adapter.ts";
-import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
 
 /*
  * Bun-native process adapter for `seatd-pipe --acp`: wires a configurable ACP subprocess (`agy acp` by default, or
@@ -67,36 +53,6 @@ import { createWakeupWatchPort } from "./acp-wakeup-watch.adapter.ts";
 const AGY_ORIGINALS_DIR = "agy-originals";
 const AGY_ORIGINAL_SUFFIX = ".trajectory_metadata_blob";
 
-/** What only the default `agy` has: its transcripts, MCP catalog and rule files, the gateway's models, steering. */
-function agyEdgesOf(options: {
-  readonly cwd: string;
-  readonly agy: AgyState;
-  readonly configDir: string | undefined;
-}): Partial<AcpSessionDeps> {
-  const { cwd, agy, configDir } = options;
-  let catalog: Pick<AcpSessionDeps, "readAgyCatalog"> = {};
-  if (agy.canRead) {
-    catalog = {
-      readAgyCatalog: (
-        names: readonly string[],
-        reading?: { readonly isDescribed: boolean },
-      ): Promise<readonly AgyCatalogServer[]> => readAgyCatalog(agy, names, reading),
-    };
-  }
-  return {
-    readAgyUsage: (id: string): Promise<TurnUsage | undefined> => readAgyTranscriptUsage(agy, id),
-    readAgyTranscriptHead: (id: string): Promise<AgyTranscriptHead | undefined> =>
-      readAgyTranscriptHead(agy, id),
-    ...catalog,
-    readAgyRuleFiles: (): Promise<readonly MemoryFileText[]> => readAgyRuleFiles(agy, cwd),
-    readClaudeMemory: (): Promise<readonly MemoryFileText[]> =>
-      readClaudeMemory({ cwd, configDir, home: Bun.env.HOME, agy }),
-    subagentWatch: createSubagentWatchPort(agy),
-    wakeupWatch: createWakeupWatchPort(agy),
-    canSteerTurns: true,
-  };
-}
-
 interface AcpProcessOptions {
   readonly bridge: AcpBridgeConfig;
   readonly launch: ClaudeLaunchArgs;
@@ -106,6 +62,8 @@ interface AcpProcessOptions {
   readonly witnesses?: ConnectionWitnesses | undefined;
   /** `agy`'s MCP folder (`acp-agy-registration.adapter.ts`); none when its servers go over ACP. */
   readonly registration?: AgyRegistration | undefined;
+  /** Whether the host's watches tell of a write inside a file (`composition/platform.ts`). */
+  readonly canSeeWrites?: boolean;
 }
 
 /**
@@ -193,7 +151,7 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
   const { configDir, sessionsDir, openTranscript } = files;
   let agySpecific: Partial<AcpSessionDeps> = {};
   if (bridge.isDefaultAgy) {
-    agySpecific = agyEdgesOf({ cwd, agy, configDir });
+    agySpecific = agyEdgesOf({ cwd, agy, configDir, canSeeWrites: options.canSeeWrites === true });
   }
   return {
     cwd,
@@ -255,7 +213,10 @@ async function runAcpProcess(
   bridge: AcpBridgeConfig,
   signals: AcpShutdownSignals,
   launcher: LauncherWatch,
+  host: { readonly canSeeWrites: boolean },
 ): Promise<void> {
+  // Read before anything is started here, so no child is given the witness file's name.
+  const observeInteraction = interactionWitnessOf(process.env, log);
   const launch = parseClaudeArgs(bridge.restArgv, {
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
@@ -268,15 +229,15 @@ async function runAcpProcess(
     registration = createAgyRegistration({ env: Bun.env });
     signals.cleanup.add((): void => registration?.close());
   }
-  const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration });
-  await runAcpSession(edgesBehind(deps, launcher), linesOfBytes(process.stdin), {
+  const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration, ...host });
+  await runAcpSession(edgesBehind({ ...deps, observeInteraction }, launcher), linesOfBytes(process.stdin), {
     shutdown: Promise.race([signals.requested, launcher.closing]),
     onPart: signals.cleanup.add,
   });
 }
 
-/** Runs `seatd-pipe --acp` for a Claude Desktop stream-json session. */
-async function runAcp(argv: readonly string[]): Promise<number> {
+/** Runs `seatd-pipe --acp` for a Claude Desktop stream-json session, on a host whose watches may tell of writes. */
+async function runAcp(argv: readonly string[], host: { readonly canSeeWrites: boolean }): Promise<number> {
   const bridge = parseAcpBridgeConfig(argv, Bun.env.HOME);
   const signals = acpShutdownSignals(shutdownBoundOf(bridge));
   // Read before anything waits: the launcher is the process it said it is, or this process's parent as it is now.
@@ -291,7 +252,7 @@ async function runAcp(argv: readonly string[]): Promise<number> {
   // An end forced past its bound waits for nothing: no `agy` this process started is left behind it.
   signals.cleanup.add((): void => processAgyChildren.endAll());
   try {
-    await runAcpProcess(bridge, signals, launcher);
+    await runAcpProcess(bridge, signals, launcher, host);
     // Each `agy` was asked to end: the process stays until each is seen gone, and kills one that outstays the grace.
     await processAgyChildren.settle();
     return signals.exitStatus();
@@ -302,4 +263,4 @@ async function runAcp(argv: readonly string[]): Promise<number> {
   }
 }
 
-export { agyEdgesOf, runAcp };
+export { runAcp };

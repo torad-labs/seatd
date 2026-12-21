@@ -1,8 +1,10 @@
 import type { PromptEnding, TraceEvent } from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
+import { type Barrier, isWaitingAt } from "./_acp-session-send-now-barriers.ts";
 import type { createAgyActivity } from "./_acp-session-stop-checks.ts";
 
 const INVARIANT: Invariant = "a Send now answered applied takes effect in the turn it was pressed in";
+const TOO_LATE = "it was answered too late while it was the next message to run";
 
 interface OpenTurn {
   readonly opener: string;
@@ -27,6 +29,11 @@ interface Pressed {
 }
 
 interface SendNowWalk {
+  /** The trace event being walked, counted from one. */
+  at: number;
+  /** Where each message was sent, and each change a message sent now may not pass (`BARRIERS`). */
+  readonly sentAt: Map<string, number>;
+  readonly barriers: Map<string, Barrier>;
   /** The last prompt that carried each message, over the whole run. */
   readonly lastPromptOf: ReadonlyMap<string, number>;
   readonly sent: string[];
@@ -83,13 +90,43 @@ function isWaiting(walk: SendNowWalk, message: string): boolean {
   return !(walk.given.has(message) || walk.settled.has(message));
 }
 
+function isLastGiveRefused(walk: SendNowWalk, message: string): boolean {
+  const last = walk.gives.get(message)?.at(-1);
+  return last !== undefined && walk.endings.get(last) === "refused";
+}
+
 function onTooLate(walk: SendNowWalk, uuid: string): void {
   const isAhead = (message: string): boolean =>
     !(walk.shown.has(message) || walk.settled.has(message) || message === walk.open?.opener);
   const canBeTaken = walk.open === undefined && (!walk.isAgyOpen || walk.unanswered.size > 0);
-  if (isWaiting(walk, uuid) && walk.sent.find(isAhead) === uuid && !canBeTaken && !walk.hooked.has(uuid)) {
-    report(walk, "it was answered too late while it was the next message to run", uuid);
+  if (!isWaiting(walk, uuid) || walk.sent.find(isAhead) !== uuid || canBeTaken || walk.hooked.has(uuid)) {
+    return;
   }
+  const isBarredAhead = (message: string): boolean =>
+    isRefusedSteer(walk, message) && isBarrierBetween(walk, message, uuid);
+  if (!walk.sent.slice(0, walk.sent.indexOf(uuid)).some(isBarredAhead)) {
+    report(walk, TOO_LATE, uuid);
+  }
+}
+
+/** A steer Desktop was shown whose last give `agy` refused unread: it waits in the queue again, still to run. */
+function isRefusedSteer(walk: SendNowWalk, message: string): boolean {
+  return (
+    walk.shown.has(message) &&
+    !walk.settled.has(message) &&
+    !walk.read.has(message) &&
+    message !== walk.open?.opener &&
+    isLastGiveRefused(walk, message)
+  );
+}
+
+/** Whether a change still waiting, which the moved message may not pass, was sent between `ahead` and `moved`. */
+function isBarrierBetween(walk: SendNowWalk, ahead: string, moved: string): boolean {
+  const from = walk.sentAt.get(ahead) ?? Number.POSITIVE_INFINITY;
+  const to = walk.sentAt.get(moved) ?? Number.NEGATIVE_INFINITY;
+  return [...walk.barriers.values()].some(
+    (barrier: Barrier): boolean => barrier.at > from && barrier.at < to && isWaitingAt(barrier, walk.at),
+  );
 }
 
 /**

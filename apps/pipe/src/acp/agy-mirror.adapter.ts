@@ -1,6 +1,14 @@
-import { type AgyState, agySummariesPath } from "../adapters/agy-state/agy-state.adapter.ts";
-import { readAgyConversationSummaries } from "../adapters/agy-state/agy-summaries.sqlite.ts";
+import {
+  type AgyState,
+  agySummariesPath,
+  type TranscriptWatch,
+} from "../adapters/agy-state/agy-state.adapter.ts";
+import {
+  readAgyConversationSummaries,
+  readAgyConversationSummariesOrThrow,
+} from "../adapters/agy-state/agy-summaries.sqlite.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
+import { type FileWatchHandle, watchDirectoryFile } from "../adapters/host-files/file-watch.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import type { AcpSessionMapping } from "./acp.types.ts";
@@ -17,6 +25,9 @@ import { resolveInstalledClaudeVersion } from "./acp-version.adapter.ts";
 import { runSequentialWatchLoop, syncAgySessionsOnce } from "./agy-mirror.service.ts";
 import type { AgyChunkRead, AgyMirrorCursor, AgyMirrorDeps } from "./agy-mirror.types.ts";
 import { readActiveOwnedSessions, readAgyToClaudeMap } from "./agy-mirror-ownership.adapter.ts";
+import { createWaker } from "./agy-mirror-waker.service.ts";
+import { createMirrorWatch } from "./agy-mirror-watch.service.ts";
+import type { MirrorWatchEdges, WatchCallbacks } from "./agy-mirror-watch.types.ts";
 import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
 
 /*
@@ -27,7 +38,6 @@ import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
  */
 
 const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
-const WATCH_INTERVAL_MS = 5000;
 const CURSOR_PREFIX = "agy-mirror-";
 const NEWLINE_BYTE = 0x0a;
 const decoder = new TextDecoder();
@@ -186,32 +196,56 @@ async function createBunMirrorDeps(env: Record<string, string | undefined>): Pro
   };
 }
 
-function createWakeableSleep(intervalMs: number): { sleep(): Promise<void>; stop(): void } {
-  let activeTimer: ReturnType<typeof setTimeout> | undefined;
-  let activeWake: (() => void) | undefined;
+/** Watches `agy`'s summaries database, found again each time, so one made after the mirror started is watched. */
+async function watchSummariesOf(
+  home: string | undefined,
+  callbacks: WatchCallbacks,
+): Promise<FileWatchHandle | undefined> {
+  const dbPath = await agySummariesPath(home, realPathOf);
+  const slash = dbPath?.lastIndexOf("/") ?? -1;
+  if (dbPath === undefined || slash < 0) {
+    return;
+  }
+  const dirPath = dbPath.slice(0, slash);
+  const dbName = dbPath.slice(slash + 1);
+  const handles = [dbName, `${dbName}-wal`].map((fileName: string) =>
+    watchDirectoryFile({ dirPath, fileName, ...callbacks }),
+  );
+  const close = (): void => {
+    for (const fileWatch of handles) {
+      fileWatch?.close();
+    }
+  };
+  if (handles.includes(undefined)) {
+    close();
+    return;
+  }
+  return { close };
+}
+
+/**
+ * `agy`'s summaries database and each conversation's transcript, watched where the host's watches tell of a write
+ * inside a file (`canSeeWrites`, from `composition/platform.ts`); elsewhere the mirror keeps its old clock.
+ */
+function mirrorWatchEdges(
+  home: string | undefined,
+  host: { readonly agy: AgyState; readonly canSeeWrites: boolean },
+): MirrorWatchEdges {
+  const { agy, canSeeWrites } = host;
   return {
-    sleep: (): Promise<void> =>
-      new Promise<void>((resolve) => {
-        activeWake = resolve;
-        activeTimer = setTimeout(() => {
-          activeTimer = undefined;
-          activeWake = undefined;
-          resolve();
-        }, intervalMs);
-      }),
-    stop: (): void => {
-      if (activeTimer !== undefined) {
-        clearTimeout(activeTimer);
-        activeTimer = undefined;
-      }
-      activeWake?.();
-      activeWake = undefined;
-    },
+    canSeeWrites,
+    watchSummaries: (callbacks: WatchCallbacks): Promise<FileWatchHandle | undefined> =>
+      watchSummariesOf(home, callbacks),
+    watchTranscript: (
+      conversationId: string,
+      callbacks: WatchCallbacks,
+    ): Promise<TranscriptWatch | undefined> => agy.watchTranscript(conversationId, callbacks),
+    now: (): number => performance.now(),
   };
 }
 
 /** Runs `seatd-pipe --sync-agy [--watch]` to mirror `agy` sessions into the shared Claude transcript tree. */
-async function runSyncAgy(argv: readonly string[]): Promise<void> {
+async function runSyncAgy(argv: readonly string[], host: { readonly canSeeWrites: boolean }): Promise<void> {
   const isWatch = argv.includes("--watch");
   const deps = await createBunMirrorDeps(Bun.env);
   if (!isWatch) {
@@ -219,12 +253,24 @@ async function runSyncAgy(argv: readonly string[]): Promise<void> {
     process.stdout.write(`${JSON.stringify(first)}\n`);
     return;
   }
+  const agy = createTranslatorAgyState(Bun.env.HOME, "session");
+  const waker = createWaker();
+  // A failed read throws here, so the watch retries soon and prunes nothing, rather than taking it for no sessions.
+  const watchedDeps: AgyMirrorDeps = {
+    ...deps,
+    listConversations: async () =>
+      readAgyConversationSummariesOrThrow(await agySummariesPath(Bun.env.HOME, realPathOf)),
+  };
+  const watch = createMirrorWatch(
+    watchedDeps,
+    mirrorWatchEdges(Bun.env.HOME, { agy, canSeeWrites: host.canSeeWrites }),
+    waker.wake,
+  );
   let isRunning = true;
   let hasPrintedInitial = false;
-  const waiter = createWakeableSleep(WATCH_INTERVAL_MS);
   const stop = (): void => {
     isRunning = false;
-    waiter.stop();
+    waker.stop();
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
@@ -232,16 +278,17 @@ async function runSyncAgy(argv: readonly string[]): Promise<void> {
     await runSequentialWatchLoop({
       shouldContinue: (): boolean => isRunning,
       runPass: async (): Promise<void> => {
-        const stats = await syncAgySessionsOnce(deps);
-        if (!hasPrintedInitial) {
+        const stats = await watch.runPass();
+        if (!hasPrintedInitial && stats !== undefined) {
           hasPrintedInitial = true;
           process.stdout.write(`${JSON.stringify(stats)}\n`);
         }
       },
-      sleep: () => waiter.sleep(),
+      sleep: () => waker.sleep(watch.sleepMs()),
       onError: (error: unknown): void => logWarning(`sync pass failed: ${String(error)}`),
     });
   } finally {
+    watch.close();
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
   }

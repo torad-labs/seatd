@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
+import { runningToolUses } from "#kernel/record-rules.ts";
 import { builtInProfileOf, parseConfiguredProfiles } from "./configured-profile.policy.ts";
 import { pipeInboxLine, readPipeInbox } from "./pipe-inbox.policy.ts";
 import type { PipeInbox, PipeRecordFact } from "./pipe-inbox.types.ts";
-import { isDequeueRecord, pipeRecordFact, runningToolUses } from "./pipe-inbox-records.policy.ts";
+import { isDequeueRecord, pipeRecordFact } from "./pipe-inbox-records.policy.ts";
 
 /*
  * A pipe seat's inbox (34-seat-inbox.md section 14) as profile data: the lines it writes into the program's input,

@@ -6,7 +6,7 @@ import {
   MODEL_ROSTER,
   startingHeld,
 } from "./_acp-model-config.ts";
-import { answeredMethodOf, isAsking, readQuestions } from "./_acp-model-questions.ts";
+import { isAsking, noteReply, readQuestions, readQuestionsAtClose } from "./_acp-model-questions.ts";
 import { forgetPrompts, loseUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
 import { endingOf, promptMessagesOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
@@ -222,10 +222,10 @@ function cancelled(world: LaunchWorld, launch: Launch, method: string): void {
 }
 
 function closeLaunch(world: LaunchWorld, launch: Launch): void {
-  readQuestions(launch);
+  const unread = readQuestionsAtClose(launch);
   launch.isClosed = true;
   loseUnread(world.reads, launch.index);
-  world.trace.push({ kind: "closed", launch: launch.index });
+  world.trace.push({ kind: "closed", launch: launch.index, unread });
   for (const open of [
     ...launch.written.splice(0).map((written) => written.open),
     ...launch.running.splice(0),
@@ -256,14 +256,10 @@ function launchAgy(world: LaunchWorld): FakeAgy {
           Promise.resolve(base.connection.notify(method, params))
         );
       },
-      respond: (id: JsonValue, result: JsonRecord): boolean => {
-        world.trace.push({ kind: "reply", launch: index, id, answers: answeredMethodOf(result) });
-        return base.connection.respond(id, result);
-      },
-      refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean => {
-        world.trace.push({ kind: "reply", launch: index, id, answers: undefined });
-        return base.connection.refuse(id, failure);
-      },
+      respond: (id: JsonValue, result: JsonRecord): boolean =>
+        noteReply(world.trace, launch, { id, result }) && base.connection.respond(id, result),
+      refuse: (id: JsonValue, failure: { readonly code: number; readonly message: string }): boolean =>
+        noteReply(world.trace, launch, { id, result: undefined }) && base.connection.refuse(id, failure),
       close: (): void => {
         closeLaunch(world, launch);
         base.connection.close();

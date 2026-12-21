@@ -38,6 +38,9 @@ function awaitRetry(state: WakeupState): void {
  */
 function discardUserTurnAttempt(state: WakeupState, drawn: string, step: PlannerStep): void {
   const streamedSince = streamedPastAttempt(drawn, step.content);
+  if (state.session.live !== undefined) {
+    state.session.interaction.restartReply(state.session.live.connection, streamedSince);
+  }
   state.userTurnText = streamedSince;
   state.hasUserTurnTextOutput = streamedSince.length > 0;
   awaitRetry(state);
@@ -50,6 +53,9 @@ function discardSelfTurnAttempt(state: WakeupState): void {
     return;
   }
   state.session.live?.drawer.flushOpenMessage("pause_turn");
+  if (state.session.live !== undefined) {
+    state.session.interaction.restartReply(state.session.live.connection, "");
+  }
   state.hasAcpTextOutput = false;
   state.acpStepText = "";
   awaitRetry(state);

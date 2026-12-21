@@ -92,6 +92,7 @@ const SPEC_TABLE = {
     switchFlags: ["--jsonl", "--extended"],
   }),
   setModel: spec({ operands: ["seat", "model"] }),
+  setEffort: spec({ operands: ["seat", "effort"] }),
   answer: spec({
     operands: ["seat"],
     valueFlags: ["--tool-use", "--tool-use-id", "--answers", "--annotations", "--message"],
@@ -137,8 +138,8 @@ const SPEC_TABLE = {
   // `subscribe <seat>`, `subscribe --group <group>`, or `subscribe --all`: target is checked by the command.
   subscribe: spec({
     isOperandList: true,
-    valueFlags: ["--group", "--silent-for"],
-    switchFlags: ["--all", "--until-stdin-closes"],
+    valueFlags: ["--group", "--silent-for", "--events", "--requester"],
+    switchFlags: ["--all", "--until-stdin-closes", "--assessed"],
   }),
   // `wait <seat>`, or `wait --capacity` with no seat: the seat is checked by the command, not the spec.
   wait: spec({

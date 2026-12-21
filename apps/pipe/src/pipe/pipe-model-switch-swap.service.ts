@@ -3,7 +3,13 @@ import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopAbandonedChild, stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import { replacementArgvOf, rollbackArgvOf, withLauncherFlags } from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
-import { abortIfSignalled, inSwap, isFreshSessionFor, tellDaemon } from "./pipe-model-switch-span.service.ts";
+import {
+  abortIfSignalled,
+  inSwap,
+  isFreshSessionFor,
+  nextLaunchOf,
+  tellDaemon,
+} from "./pipe-model-switch-span.service.ts";
 import type {
   AnswerWait,
   PreviousProgram,
@@ -11,7 +17,6 @@ import type {
   SwitchState,
 } from "./pipe-model-switch-swap.types.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
-import { boundLaunchOf } from "./pipe-permission-replay.policy.ts";
 import type { RelaySink, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild } from "./pipe-run.types.ts";
@@ -161,13 +166,10 @@ async function replaceOrRollback(
   previous: PreviousProgram,
 ): Promise<SwapResult> {
   const { model, nextSwitch, line, cancelScopeOf, watch, freshSessionId } = request;
-  state.permissionMode = state.stdoutRelay?.takeModeSaid() ?? state.permissionMode;
-  const isFresh = freshSessionId !== undefined || (await isFreshSessionFor(state, nextSwitch));
+  state.modes.carry();
+  const isFreshSession = freshSessionId !== undefined || (await isFreshSessionFor(state, nextSwitch));
   await abortIfSignalled(state);
-  const argv = replacementArgvOf(
-    { ...state, initial: boundLaunchOf(state), sessionId: freshSessionId ?? state.sessionId },
-    { model, nextSwitch, isFreshSession: isFresh },
-  );
+  const argv = replacementArgvOf(nextLaunchOf(state, freshSessionId), { model, nextSwitch, isFreshSession });
   let succeeds: string | undefined;
   if (request.cause === "clear") {
     // Read before the swap moves the session on: the conversation the clear leaves.
@@ -221,14 +223,11 @@ async function rollBack(
     await state.deps.releaseScope?.(state.plan.scope, state.env);
   }
   const prevFresh = await isFreshSessionFor(state, previous.previousSwitch);
-  const prevArgv = rollbackArgvOf(
-    { ...state, initial: boundLaunchOf(state) },
-    {
-      model: previous.previousModel,
-      previousSwitch: previous.previousSwitch,
-      isFreshSession: prevFresh,
-    },
-  );
+  const prevArgv = rollbackArgvOf(nextLaunchOf(state), {
+    model: previous.previousModel,
+    previousSwitch: previous.previousSwitch,
+    isFreshSession: prevFresh,
+  });
   await abortIfSignalled(state);
   const rolledBack = await tryStartChild(state, {
     argv: prevArgv,
@@ -268,6 +267,8 @@ async function goBack(
     await abortIfSignalled(state);
     await tellDaemon(state, { kind: "replacing" });
     await stopOutgoingChild(state.deps, state.current);
+    // What the replacement accepted, said or left unanswered counts for the program started again.
+    state.modes.carry();
     const reason = `the program for ${request.model} did not take the switch`;
     state.deps.err(`seatd-pipe: ${reason}; starting the program it replaced again`);
     return await rollBack(state, request, {

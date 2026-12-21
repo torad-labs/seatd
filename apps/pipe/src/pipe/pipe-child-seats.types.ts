@@ -16,7 +16,15 @@ interface ChildSeatSource {
   client(): ChildSeatClient | undefined;
 }
 
-interface ChildSeatWatcher {
+/** What the launcher's asks for lines tell the watcher of the daemon's news of child seats. */
+interface ChildSeatNews {
+  /** The launcher's asks carry the daemon's news of child seats now, or no longer do. */
+  hearsNews(isHearing: boolean): void;
+  /** The daemon told of a change to a seat the program started. */
+  onNews(): void;
+}
+
+interface ChildSeatWatcher extends ChildSeatNews {
   tryInterceptControl(line: string): boolean;
   pollOnce(): Promise<void>;
   stop(): void;
@@ -36,6 +44,12 @@ interface WatcherState {
   uuid(): string;
   isStopped: boolean;
   isPolling: boolean;
+  /** A read was asked for while one ran, so one more follows it. */
+  hasPendingPoll: boolean;
+  /** The launcher's asks carry the daemon's news of child seats. */
+  isHearingNews: boolean;
+  /** The last read ran to the end and no news came since. */
+  isCaughtUp: boolean;
 }
 
-export type { ChildSeatClient, ChildSeatSource, ChildSeatWatcher, WatcherState };
+export type { ChildSeatClient, ChildSeatNews, ChildSeatSource, ChildSeatWatcher, WatcherState };

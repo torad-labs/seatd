@@ -45,6 +45,8 @@ interface PickerRequest {
   readonly refusals: Refusal[];
   /** `agy` could not be started between the request and its reply, with the reason the model gives. */
   hasStartFailed: boolean;
+  /** Where in the trace each of those failed starts is. */
+  readonly startFailures: number[];
   /** An `agy` exited before answering its open between the request and its reply, giving no reason. */
   hasDiedOpening: boolean;
   /** Desktop closed its input and the session closed `agy`'s connection before it answered the change. */
@@ -92,8 +94,10 @@ function pickerOf(
   if (subtype === "get_settings") {
     return { subtype };
   }
+  // Desktop pushes an effort with the session's Ultracode setting beside it, or alone.
   const effort = stringField(settings, "effortLevel");
-  if (subtype === "apply_flag_settings" && effort !== undefined && Object.keys(settings ?? {}).length === 1) {
+  const others = Object.keys(settings ?? {}).filter((key) => key !== "effortLevel" && key !== "ultracode");
+  if (subtype === "apply_flag_settings" && effort !== undefined && others.length === 0) {
     return { subtype: "effort", value: effort };
   }
   return undefined;
@@ -132,6 +136,7 @@ function onControl(walk: Walk, event: Extract<TraceEvent, { readonly kind: "cont
       stand: standOf(walk),
       refusals: [],
       hasStartFailed: false,
+      startFailures: [],
       hasDiedOpening: false,
       hasClosedBeforeAnswer: false,
     };
@@ -239,6 +244,7 @@ function onEvent(walk: Walk, event: TraceEvent, at: number): void {
     walk.hasStartFailedSinceLast = true;
     for (const request of allPending(walk)) {
       request.hasStartFailed = true;
+      request.startFailures.push(at);
     }
   } else if (event.kind === "open_held") {
     walk.opening.add(event.launch);

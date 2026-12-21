@@ -1,9 +1,11 @@
 import type { AgyState } from "../adapters/agy-state/agy-state.adapter.ts";
-import type { SubagentStepEvent, SubagentWatcher, SubagentWatchPort } from "./acp.types.ts";
+import type { SubagentWatcher, SubagentWatchPort } from "./acp.types.ts";
 import { describeError, errorCode } from "./acp-error.policy.ts";
 import { type DiscoveryState, discoverTranscript, promptKeyOf } from "./acp-subagent-discovery.adapter.ts";
 import { idleWatcher, type SubagentWatchInput } from "./acp-subagent-idle-watch.adapter.ts";
 import { subagentStepsFromChunk } from "./acp-subagent-transcript.policy.ts";
+import type { WatchState } from "./acp-subagent-watch.types.ts";
+import { closeTranscriptWatch, createWatchClock, watchFollowed } from "./acp-subagent-watch-wake.adapter.ts";
 
 /*
  * Bun-native file watcher for active `agy` subagents: locates the subagent's `transcript.jsonl` under
@@ -28,31 +30,20 @@ import { subagentStepsFromChunk } from "./acp-subagent-transcript.policy.ts";
  * one (a Desktop stop) is answered instead of waiting forever, but the subagent may still be running and `agy` may
  * name it later. The watcher therefore stays bound to its spawn, follows a name given after the timeout, and never
  * searches again. With reads off nothing can be scanned or tailed, and the timeout is the whole of what it does.
+ *
+ * The search looks every half second. Once a conversation is followed, a host whose watches tell of a write inside a
+ * file (`canSeeWrites`, Linux's `inotify`) tails it when `agy` writes, and its clock slows to a five-second backstop;
+ * the watch goes on before the tail that follows it, so nothing written between them goes unread. Where no watch
+ * holds, or one ends, and after any rebind, the half-second clock runs as before. A missed event only delays a read;
+ * nothing is ever drawn twice.
  */
 
 const POLL_INTERVAL_MS = 500;
+/** While a watch holds, the transcript is still read this often, in case the watch stopped without an error. */
+const BACKSTOP_MS = 5000;
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 15_000;
 const NEWLINE_BYTE = 0x0a;
 const decoder = new TextDecoder();
-
-interface WatchState extends DiscoveryState {
-  readonly discoveryTimeoutMs: number;
-  readonly canHoldUnseenSiblings: boolean;
-  readonly onConversationId: ((conversationId: string) => void) | undefined;
-  readonly onDiscoveryTimeout: (() => void) | undefined;
-  mcpServerNames(): readonly string[];
-  stopTimer(): void;
-  startTimer(): void;
-  onStep(event: SubagentStepEvent): void;
-  /** The search gave up: nothing is looked for any more, but a name given later is still followed. */
-  isDiscoveryOver: boolean;
-  byteOffset: number;
-  isAuthoritative: boolean;
-  isStopped: boolean;
-  isPolling: boolean;
-  hasPendingPoll: boolean;
-  generation: number;
-}
 
 async function tailTranscript(
   state: WatchState,
@@ -112,6 +103,7 @@ async function pollOnce(state: WatchState): Promise<void> {
       await resolveDiscoveredPath(state, epoch);
     }
     if (state.conversationId !== undefined && !state.isStopped && state.generation === epoch) {
+      await watchFollowed(state, { id: state.conversationId, epoch, wake: (): void => requestPoll(state) });
       await tailTranscript(state, { id: state.conversationId, epoch });
     }
   } catch (error: unknown) {
@@ -129,6 +121,18 @@ async function pollOnce(state: WatchState): Promise<void> {
   }
 }
 
+/** A poll now, or right after the one that runs, so a write told of during a poll is read. */
+function requestPoll(state: WatchState): void {
+  if (state.isStopped) {
+    return;
+  }
+  if (state.isPolling) {
+    state.hasPendingPoll = true;
+  } else {
+    scheduleSubagentPoll(state);
+  }
+}
+
 function scheduleSubagentPoll(state: WatchState): void {
   void pollOnce(state).catch((error: unknown) => {
     process.stderr.write(
@@ -142,11 +146,13 @@ function watchStateOf(
   edges: {
     readonly agy: AgyState;
     readonly discoveryTimeoutMs: number;
+    readonly canSeeWrites: boolean;
     readonly retired: Set<string>;
     readonly siblings: Set<DiscoveryState>;
     readonly orphanedPrompts: Set<string>;
     stopTimer(): void;
     startTimer(): void;
+    backstopTimer(): void;
   },
 ): WatchState {
   return {
@@ -155,6 +161,9 @@ function watchStateOf(
     parentSessionId: input.parentSessionId,
     startedAt: Date.now(),
     discoveryTimeoutMs: edges.discoveryTimeoutMs,
+    canSeeWrites: edges.canSeeWrites,
+    transcriptWatch: undefined,
+    hasWarnedOfWatch: false,
     retired: edges.retired,
     siblings: edges.siblings,
     orphanedPrompts: edges.orphanedPrompts,
@@ -165,6 +174,7 @@ function watchStateOf(
     mcpServerNames: input.mcpServerNames,
     stopTimer: edges.stopTimer,
     startTimer: edges.startTimer,
+    backstopTimer: edges.backstopTimer,
     onStep: input.onStep,
     isDiscoveryOver: false,
     conversationId: undefined,
@@ -191,14 +201,10 @@ function bindConversation(state: WatchState, conversationId: string | undefined)
     state.conversationId = conversationId;
     state.byteOffset = 0;
     state.generation += 1;
-    if (conversationId !== undefined) {
-      state.startTimer();
-    }
-    if (state.isPolling) {
-      state.hasPendingPoll = true;
-    } else {
-      scheduleSubagentPoll(state);
-    }
+    closeTranscriptWatch(state);
+    // The search or the tail runs on the old clock again, whatever a watch had slowed it to.
+    state.startTimer();
+    requestPoll(state);
   }
 }
 
@@ -207,27 +213,16 @@ function startWatch(
   edges: {
     readonly agy: AgyState;
     readonly pollMs: number;
+    readonly backstopMs: number;
     readonly discoveryTimeoutMs: number;
+    readonly canSeeWrites: boolean;
     readonly retired: Set<string>;
     readonly siblings: Set<DiscoveryState>;
     readonly orphanedPrompts: Set<string>;
   },
 ): SubagentWatcher {
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const stopTimer = (): void => {
-    if (timer !== undefined) {
-      clearInterval(timer);
-      timer = undefined;
-    }
-  };
-  const startTimer = (): void => {
-    if (timer === undefined) {
-      timer = setInterval(() => {
-        scheduleSubagentPoll(state);
-      }, edges.pollMs);
-    }
-  };
-  const state = watchStateOf(input, { ...edges, stopTimer, startTimer });
+  const { stopTimer, startTimer, backstopTimer } = createWatchClock(edges, () => scheduleSubagentPoll(state));
+  const state = watchStateOf(input, { ...edges, stopTimer, startTimer, backstopTimer });
   edges.siblings.add(state);
   startTimer();
   scheduleSubagentPoll(state);
@@ -242,6 +237,7 @@ function startWatch(
       edges.siblings.delete(state);
       state.isStopped = true;
       state.generation += 1;
+      closeTranscriptWatch(state);
       stopTimer();
     },
   };
@@ -250,19 +246,38 @@ function startWatch(
 /** Discovers and tails subagent transcripts through the confined reader. */
 function createSubagentWatchPort(
   agy: AgyState,
-  options?: { readonly pollMs?: number; readonly discoveryTimeoutMs?: number },
+  options?: {
+    readonly pollMs?: number;
+    /** How often a transcript a watch holds is read anyway, in case the watch went quiet without saying so. */
+    readonly backstopMs?: number;
+    readonly discoveryTimeoutMs?: number;
+    /** Whether the host's watches tell of a write inside a file; without it, a followed transcript is tailed on the clock. */
+    readonly canSeeWrites?: boolean;
+  },
 ): SubagentWatchPort {
   const pollMs = options?.pollMs ?? POLL_INTERVAL_MS;
+  const backstopMs = options?.backstopMs ?? BACKSTOP_MS;
+  const canSeeWrites = options?.canSeeWrites === true;
   const discoveryTimeoutMs = options?.discoveryTimeoutMs ?? DEFAULT_DISCOVERY_TIMEOUT_MS;
   const retired = new Set<string>();
   const siblings = new Set<DiscoveryState>();
   const orphanedPrompts = new Set<string>();
+  const edges = {
+    agy,
+    pollMs,
+    backstopMs,
+    discoveryTimeoutMs,
+    canSeeWrites,
+    retired,
+    siblings,
+    orphanedPrompts,
+  };
   return {
     watch: (input: SubagentWatchInput): SubagentWatcher => {
       if (!agy.canRead) {
         return idleWatcher(input, discoveryTimeoutMs);
       }
-      return startWatch(input, { agy, pollMs, discoveryTimeoutMs, retired, siblings, orphanedPrompts });
+      return startWatch(input, edges);
     },
   };
 }

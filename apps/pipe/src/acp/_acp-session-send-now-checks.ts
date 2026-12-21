@@ -7,6 +7,7 @@ import {
   type TraceEvent,
 } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
+import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
   isLostGiveBackReopening,
   isNothingTaken,
@@ -31,8 +32,11 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
  *   `agy` refused at the door and given again later waits again until then; one never given again answers to the
- *   outcome rule, not to a waiting one. The message that opened the open turn stays taken while that turn is open,
- *   refused or not: the turn gives it again itself; only once the turn ends without that does it wait.
+ *   outcome rule, not to a waiting one. A steer shown and then refused, not read, waits again in the queue in the order
+ *   sent, so a `too_late` behind it was right only if a change still waiting its turn at the press (of mode, model
+ *   or effort, not yet sent to `agy`: `_acp-session-send-now-barriers.ts`) waits between them, which the moved
+ *   message may not pass: else it went ahead of the steer. The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
+ *   again itself; only once the turn ends without that does it wait.
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
  *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
  * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
@@ -87,6 +91,7 @@ function onFrame(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
   }
   const id = answeredIdOf(event.line) ?? "";
   walk.unanswered.delete(id);
+  walk.barriers.delete(id);
   const uuid = walk.asked.get(id);
   const outcome = stringField(recordField(recordField(event.line, "response"), "response"), "outcome");
   if (uuid !== undefined && outcome === "applied") {
@@ -192,6 +197,7 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
     return;
   }
   walk.unanswered.add(event.id);
+  noteBarrier(walk.barriers, event, walk.at);
   if (subtype === "interrupt") {
     onStop(walk);
   } else if (subtype === "cancel_async_message" && uuid !== undefined) {
@@ -237,9 +243,11 @@ function onAgyEvent(walk: SendNowWalk, event: TraceEvent): void {
 }
 
 function onEvent(walk: SendNowWalk, event: TraceEvent): void {
+  walk.at += 1;
   walk.agy.note(event, walk.open !== undefined);
   if (event.kind === "user") {
     walk.sent.push(event.uuid);
+    walk.sentAt.set(event.uuid, walk.at);
   } else if (event.kind === "control") {
     onControl(walk, event);
   } else if (event.kind === "frame") {
@@ -254,6 +262,9 @@ function onEvent(walk: SendNowWalk, event: TraceEvent): void {
 /** Each `applied` whose message was not the next given to `agy` or whose turn was not stopped; each `too_late` on the next to run. */
 function sendNowViolations(trace: Trace): readonly Violation[] {
   const walk: SendNowWalk = {
+    at: 0,
+    sentAt: new Map(),
+    barriers: new Map(),
     lastPromptOf: lastPromptsOf(trace),
     sent: [],
     given: new Set(),

@@ -1,23 +1,24 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { forgetAsked, type RequestAnswer, seatLineOf } from "./pipe-open-turn.policy.ts";
+import { forgetAsked, isAsked, type RequestAnswer, seatLineOf } from "./pipe-open-turn.policy.ts";
 import { admitInput } from "./pipe-open-turn-admission.service.ts";
-import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
 import {
   closeOut,
   emitFailedSwitchError,
+  payOwedOf,
+  refuseRequest,
+  settleControls,
+} from "./pipe-open-turn-close.service.ts";
+import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
+import {
   endTurn,
   hasQueuedInput,
   isLedgerOpen,
   isLedgerStarted,
   type Ledger,
   newLedger,
-  payOwedOf,
-  readOutput,
-  refuseRequest,
   rememberOnSuccess,
-  settleControls,
-  type TurnUsage,
 } from "./pipe-open-turn-ledger.service.ts";
+import { type OutputObservers, readChildLine } from "./pipe-open-turn-output.service.ts";
 import {
   endingWords,
   type ReplacedBy,
@@ -45,6 +46,7 @@ interface AttachChildOptions {
 interface OpenTurnWatch {
   onChildLine(line: string): void;
   onControlLine(line: string, isPassed: boolean): void;
+  isAsked(line: string): boolean;
   /** Desktop's request `line` went to the program; `answer` says what is done once the program answers it. */
   onAccepted(line: string, answer: RequestAnswer): void;
   /** A user message went to the running program: its text, or as much of it as has gone, when known. */
@@ -109,6 +111,10 @@ interface WatchState {
   readonly drainGraceMs: number;
   readonly terminalLines: string[];
   readonly idleWaiters: Set<() => void>;
+  /** The identity of every result that ended a turn on this launch, whichever program wrote it. */
+  readonly endedResults: Set<string>;
+  /** The identity of every echo seen on this launch (`pipe-open-turn-output.service.ts`). */
+  readonly shownEchoes: Set<string>;
   running: Ledger;
   reading: Ledger;
   drained: Promise<void> | undefined;
@@ -211,14 +217,11 @@ async function drainOnExit(state: WatchState): Promise<void> {
   await state.stdout.flush();
 }
 
-interface WatchOptions {
+interface WatchOptions extends OutputObservers {
   readonly frames: DesktopTurnFrames;
   uuid?(): string;
   readonly drainGraceMs?: number;
   readonly onTurn?: ((isOpen: boolean) => void) | undefined;
-  readonly acceptResult?: ((line: string) => boolean) | undefined;
-  onCurrentLine?(line: string): void;
-  readonly onUsage?: ((line: string, usage: TurnUsage) => void) | undefined;
 }
 
 function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
@@ -230,6 +233,8 @@ function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
     drainGraceMs: options.drainGraceMs ?? DEFAULT_DRAIN_GRACE_MS,
     terminalLines: [],
     idleWaiters: new Set(),
+    endedResults: new Set(),
+    shownEchoes: new Set(),
     running: initial,
     reading: initial,
     drained: undefined,
@@ -241,20 +246,8 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
   const state = newWatchState(stdout, options);
   return {
     onChildLine: (line: string): void => {
-      // Draining a replaced program settles its ledger but cannot open a prompt or bill its successor.
-      const read = seatLineOf(line);
-      const isCurrent = state.reading === state.running;
-      if (isCurrent && read.kind === "result" && options.acceptResult?.(line) === false) {
-        return;
-      }
-      const kind = readOutput(state.reading, line, read);
+      readChildLine(state, options, line);
       notifyWatchIdle(state);
-      if (isCurrent) {
-        options.onCurrentLine?.(line);
-        if (kind !== undefined) {
-          options.onUsage?.(line, { kind, isOpen: isLedgerOpen(state.running) });
-        }
-      }
     },
     onUserLine: (text?: string, isTranslated?: boolean): Uint8Array | undefined => {
       const receipt = admitInput(state.running, stdout, text, isTranslated);
@@ -278,6 +271,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
       waitForIdle(state, waitOptions?.signal),
     clearProgramRequest: (requestId: string): void => clearRequest(state, requestId),
     onAccepted: (line: string, answer: RequestAnswer): void => rememberOnSuccess(state.running, line, answer),
+    isAsked: (line: string): boolean => isAsked(state.running.desktopAsked, line),
     onControlLine: (line: string, isPassed: boolean): void => {
       const read = seatLineOf(line);
       if (read.kind === "request" && isPassed) {
@@ -286,11 +280,9 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
         clearRequest(state, read.requestId);
       }
     },
-    attach: (child: PipeChild, attachOptions?: AttachChildOptions): void =>
-      attachWatchChild(state, child, attachOptions),
+    attach: (child: PipeChild, how?: AttachChildOptions): void => attachWatchChild(state, child, how),
     payOwed: (): (() => void) | undefined => payerOfOwed(state),
-    endUnstarted: (line: string, ending: UnstartedEnding): Promise<void> =>
-      endUnstartedIn(state, line, ending),
+    endUnstarted: (line: string, end: UnstartedEnding): Promise<void> => endUnstartedIn(state, line, end),
     drain: (): Promise<void> => drainOnExit(state),
     untilOutputRead: (): Promise<void> => untilOutputReadIn(state),
   };

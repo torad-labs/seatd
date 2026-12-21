@@ -14,7 +14,8 @@ import type { VerbSpec } from "./verb-spec.ts";
 
 /*
  * `pipeControl`: unified control verb for live pipe seats, covering Desktop-backed or pipe-local
- * model switches (`setModel`) and answering pending `AskUserQuestion` prompts (`answerQuestion`).
+ * model switches (`setModel`), the thinking effort a live seat runs at (`setEffort`), and answering
+ * pending `AskUserQuestion` prompts (`answerQuestion`).
  */
 
 declare module "./verb-set.types.ts" {
@@ -25,13 +26,26 @@ declare module "./verb-set.types.ts" {
 
 const CAPABILITY_PLACE = 44;
 const PIPE_CONTROL_CAPABILITY = "pipe-control";
+/** Its own capability: a daemon that takes `setModel` and `answerQuestion` may predate `setEffort`. */
+const PIPE_CONTROL_EFFORT_CAPABILITY = "pipe-control-effort";
+const PIPE_CONTROL_EFFORT_PLACE = 59;
 const MAX_MODEL_LENGTH = 256;
+const MAX_EFFORT_LENGTH = 64;
 const ASCII_PRINTABLE_MIN = 0x20;
 const ASCII_DEL = 0x7f;
 
 interface PipeControlSetModelAction {
   readonly kind: "setModel";
   readonly model: string;
+}
+
+/**
+ * The thinking effort a live seat runs at, in the program's own words (`low`, `medium`, `high`, `max`, whatever a
+ * program offers): seatd carries the level and never holds a list of them, so a new level needs no seatd release.
+ */
+interface PipeControlSetEffortAction {
+  readonly kind: "setEffort";
+  readonly effort: string;
 }
 
 interface PipeControlAnswerQuestionAction {
@@ -43,7 +57,10 @@ interface PipeControlAnswerQuestionAction {
   readonly message?: string | undefined;
 }
 
-type PipeControlAction = PipeControlSetModelAction | PipeControlAnswerQuestionAction;
+type PipeControlAction =
+  | PipeControlSetModelAction
+  | PipeControlSetEffortAction
+  | PipeControlAnswerQuestionAction;
 
 interface PipeControlArguments {
   readonly seat: string;
@@ -74,6 +91,20 @@ function parseSetModelAction(action: JsonObject): ParseResult<PipeControlSetMode
     return malformed(`pipeControl model must be 1 to ${MAX_MODEL_LENGTH} characters`);
   }
   return ok({ kind: "setModel", model });
+}
+
+function parseSetEffortAction(action: JsonObject): ParseResult<PipeControlSetEffortAction> {
+  if (typeof action.effort !== "string") {
+    return malformed("pipeControl setEffort requires effort");
+  }
+  if (hasControlCharacter(action.effort)) {
+    return malformed("pipeControl effort must not contain control characters");
+  }
+  const effort = action.effort.trim();
+  if (effort.length === 0 || effort.length > MAX_EFFORT_LENGTH) {
+    return malformed(`pipeControl effort must be 1 to ${MAX_EFFORT_LENGTH} characters`);
+  }
+  return ok({ kind: "setEffort", effort });
 }
 
 function parseAnswerMeta(
@@ -148,6 +179,13 @@ function parsePipeControl(args: JsonObject | undefined): ParseResult<PipeControl
     }
     return ok({ ...request, action: parsed.value });
   }
+  if (action.kind === "setEffort") {
+    const parsed = parseSetEffortAction(action);
+    if (!parsed.ok) {
+      return parsed;
+    }
+    return ok({ ...request, action: parsed.value });
+  }
   if (action.kind === "answerQuestion") {
     const parsed = parseAnswerQuestionAction(action);
     if (!parsed.ok) {
@@ -155,7 +193,7 @@ function parsePipeControl(args: JsonObject | undefined): ParseResult<PipeControl
     }
     return ok({ ...request, action: parsed.value });
   }
-  return malformed("pipeControl action.kind must be setModel or answerQuestion");
+  return malformed("pipeControl action.kind must be setModel, setEffort or answerQuestion");
 }
 
 function pipeControlArgumentsOf(args: PipeControlArguments): JsonObject {
@@ -166,6 +204,9 @@ function pipeControlArgumentsOf(args: PipeControlArguments): JsonObject {
   };
   if (action.kind === "setModel") {
     return { ...request, action: { kind: "setModel", model: action.model } };
+  }
+  if (action.kind === "setEffort") {
+    return { ...request, action: { kind: "setEffort", effort: action.effort } };
   }
   return {
     ...request,
@@ -185,7 +226,14 @@ const PIPE_CONTROL_VERB: VerbSpec<PipeControlArguments, PipeControlResult> = {
   waits: false,
   targetArgument: "seat",
   capability: PIPE_CONTROL_CAPABILITY,
-  addedCapabilities: [{ capability: PIPE_CONTROL_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [
+    { capability: PIPE_CONTROL_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
+    {
+      capability: PIPE_CONTROL_EFFORT_CAPABILITY,
+      place: PIPE_CONTROL_EFFORT_PLACE,
+      optIn: undefined,
+    },
+  ],
   parseArguments: parsePipeControl,
   readResult: readPipeControlResult,
 };
@@ -202,6 +250,9 @@ export type {
   PipeControlAnswerQuestionUnanswered,
   PipeControlQuestionBehavior,
   PipeControlResult,
+  PipeControlSetEffortResult,
+  PipeControlSetEffortSet,
+  PipeControlSetEffortUnset,
   PipeControlSetModelResult,
   PipeControlSetModelSwitched,
   PipeControlSetModelUnswitched,
@@ -211,10 +262,13 @@ export type {
   PipeControlAction,
   PipeControlAnswerQuestionAction,
   PipeControlArguments,
+  PipeControlSetEffortAction,
   PipeControlSetModelAction,
 };
 export {
   PIPE_CONTROL_CAPABILITY,
+  PIPE_CONTROL_EFFORT_CAPABILITY,
+  PIPE_CONTROL_EFFORT_PLACE,
   PIPE_CONTROL_VERB,
   PIPE_RUNTIME_VERBS,
   parsePipeControl,

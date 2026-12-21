@@ -10,6 +10,9 @@ import { steerQueuedUser } from "./acp-turn-steer.service.ts";
  * sent after it reach `agy` first. Sending it and freeing the messages behind it are one step.
  */
 
+/** What the log says when a change starts being served from its place in the queue, followed by its request id. */
+const SERVED_LOG = "seatd-pipe: serving from its place in the queue the change ";
+
 /** A change of model or effort, served from its place in the queue; not the same one sent again under its id. */
 function isHeldWhileServed(action: QueuedControlAction): boolean {
   return action.isRepeat !== true && isSettingsChange(action.request);
@@ -30,6 +33,7 @@ function serveQueuedControl(
   }
   // Marked before `serve` runs, so a change sent to `agy` at once is still found and released.
   action.serving = Promise.withResolvers<void>();
+  state.deps.log(`${SERVED_LOG}${action.requestId}`);
   return serve().finally((): void => {
     release(state, action);
   });
@@ -89,4 +93,11 @@ function carryServedChanges(state: AcpSessionState, at: number, sentAt: number):
   return at + carried.length;
 }
 
-export { carryServedChanges, isHeldWhileServed, releaseServedChange, servedChangeOf, serveQueuedControl };
+export {
+  carryServedChanges,
+  isHeldWhileServed,
+  releaseServedChange,
+  SERVED_LOG,
+  servedChangeOf,
+  serveQueuedControl,
+};

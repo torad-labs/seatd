@@ -304,6 +304,6 @@ describe("seatd subscribe, refused", () => {
       },
     });
     expect(code).toBe(2);
-    expect(err.join("\n")).toContain("usage: seatd subscribe (<seat> [--silent-for <duration>] | --group");
+    expect(err.join("\n")).toContain("usage: seatd subscribe (<seat> [--silent-for <duration>] | (--group");
   });
 });

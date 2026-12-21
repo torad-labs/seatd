@@ -17,6 +17,7 @@ import {
   waitForCancellingPrompt,
   yieldToWaitingNow,
 } from "./acp-inbox-steer.service.ts";
+import { admitToTrace } from "./acp-input-admission.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
@@ -249,6 +250,7 @@ async function runUserTurn(state: AcpSessionState, entry: QueuedUserAction): Pro
 function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDelivery?: PeerDelivery): void {
   const uuid = stringField(parsed, "uuid") ?? state.deps.uuid();
   const origin = queuedOriginOf(parsed);
+  admitToTrace(state.interaction, parsed, { uuid, isPeer: peerDelivery !== undefined });
   const isBusy = isTurnInProgress(state);
   // Typed in place of an answer, it closes the open cards as it comes, unless a hook may still block it. One waiting
   // only for a mode change closes them now: that change may wait behind a message an open card holds.

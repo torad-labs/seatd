@@ -8,13 +8,13 @@ import { aliasesOf, canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-spec.policy.ts";
 import {
   COMMAND_NOTES,
-  exitCodesOf,
   HELP_FOOTER_LINES,
   PROGRAM_TAGLINE,
   SHORT_SUMMARIES,
   SIBLINGS_LINE,
 } from "./help-content.policy.ts";
 import { examplesOf, quickStartExamples } from "./help-examples.policy.ts";
+import { exitCodesOf } from "./help-exit-codes.policy.ts";
 import { type HelpFlag, helpFlagsOf, helpOperandsOf } from "./help-flags.policy.ts";
 import { requestExampleOf } from "./help-requests.policy.ts";
 import type { HelpPage } from "./help-topic.policy.ts";

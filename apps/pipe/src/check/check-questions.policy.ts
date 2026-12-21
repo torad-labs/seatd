@@ -1,6 +1,7 @@
 import type { AgentCheck, ScenarioName } from "./check-data.types.ts";
 import { answeredAt, repliedAt, resultAt } from "./check-events.policy.ts";
 import { exitHoldingMeasures, heldAtStopMeasures } from "./check-held-stop.policy.ts";
+import { firstAnswerMeasure } from "./check-interaction.policy.ts";
 import { laterMessage, midTurnLater } from "./check-later.policy.ts";
 import { type Judging, judgedVerdictOf, measured, sentOf, unanswered } from "./check-measure.policy.ts";
 import type { Measure, QuestionId, QuestionResult, ScenarioRun } from "./check-result.types.ts";
@@ -52,6 +53,15 @@ const QUESTIONS: Readonly<Record<ScenarioName, { readonly id: QuestionId; readon
     asks: "When the agent ends while it holds a message it has not read, and is started again, does the message run once and show once, with one result for it?",
   },
 };
+
+/** Whether the reply that ended the first message's turn was its own turn's, from the driver witness. */
+function firstAnswer(judging: Judging): readonly Measure[] {
+  const { first } = judging.run;
+  if (first === undefined || sentOf(judging.timeline, first) === undefined) {
+    return [];
+  }
+  return [firstAnswerMeasure(judging.timeline, first)];
+}
 
 /** From the agent's reply to the first message to Desktop's result. */
 function turnEnd(judging: Judging, first: SentMessage | undefined): Measure {
@@ -153,9 +163,13 @@ function exitMeasures(judging: Judging): readonly Measure[] {
 const MEASURES: Readonly<Record<ScenarioName, (judging: Judging) => readonly Measure[]>> = {
   replyEndsTurn: (judging: Judging): readonly Measure[] => [
     turnEnd(judging, judging.run.first),
+    ...firstAnswer(judging),
     ...laterMessage(judging, judging.run.later),
   ],
-  parallelCommands: (judging: Judging): readonly Measure[] => [turnEnd(judging, judging.run.first)],
+  parallelCommands: (judging: Judging): readonly Measure[] => [
+    turnEnd(judging, judging.run.first),
+    ...firstAnswer(judging),
+  ],
   midTurnForeground: midTurnMeasures,
   midTurnBackground: midTurnMeasures,
   midTurnWaiting: midTurnMeasures,

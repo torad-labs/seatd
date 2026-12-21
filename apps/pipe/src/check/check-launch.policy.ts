@@ -17,6 +17,8 @@ const CONFIG_FOLDER_VARIABLE = "CLAUDE_CONFIG_DIR";
 const CHECK_RUN_VARIABLE: string = SEATD_VARIABLE.agentCheckRun.current;
 const RECORDER_SELF_VARIABLE: string = SEATD_VARIABLE.checkRecordSelf.current;
 const RECORDER_LEAD_VARIABLE: string = SEATD_VARIABLE.checkRecordLead.current;
+/** The file the translator keeps its interaction witness in (`acp-interaction-witness.adapter.ts`). */
+const WITNESS_VARIABLE: string = SEATD_VARIABLE.checkInteractionWitness.current;
 const CHECK_RECORD_FLAG = "--check-record";
 
 /**
@@ -36,6 +38,7 @@ interface RunFolders {
   readonly work: string;
   readonly config: string;
   readonly wire: string;
+  readonly witness: string;
 }
 
 /** This build's translator, with the arguments the harness and Desktop start it with (`launch`). */
@@ -67,6 +70,7 @@ function translatorEnvOf(
     [RECORDER_LEAD_VARIABLE]: input.self.leadingArgs.join(" "),
     [input.recordFileVariable]: input.folders.wire,
     [input.realAgentVariable]: input.realAgent,
+    [WITNESS_VARIABLE]: input.folders.witness,
   };
 }
 

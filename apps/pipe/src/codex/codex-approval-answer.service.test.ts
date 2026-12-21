@@ -173,3 +173,47 @@ test("an allow arriving after the turn ended answers nothing", async () => {
     ]),
   );
 });
+
+function cancelOf(card: JsonRecord): JsonRecord {
+  return wireObject([
+    ["type", "control_cancel_request"],
+    ["request_id", card.request_id],
+  ]);
+}
+
+test.each(["dontAsk", "plan"])(
+  "a switch to %s declines the open card before the mode is applied, and a later allow accepts nothing",
+  async (mode) => {
+    const world = await askedWorld();
+    world.stdin.push(controlLine("mode-1", { subtype: "set_permission_mode", mode }));
+    await waitUntil(() =>
+      world.emitted.some((line) => recordField(line, "response")?.request_id === "mode-1"),
+    );
+    world.stdin.push(answerLine(world.card, allowed({})));
+    await settled(world);
+    await endSession(world);
+
+    expect(world.answered).toEqual([{ id: "approval", result: { decision: "decline" } }]);
+    const modeApplied = world.emitted.findIndex(
+      (line) => recordField(line, "response")?.request_id === "mode-1",
+    );
+    const cancelled = world.emitted.findIndex((line) => Bun.deepEquals(line, cancelOf(world.card)));
+    expect(cancelled).toBeGreaterThan(-1);
+    expect(cancelled).toBeLessThan(modeApplied);
+  },
+);
+
+test("a request Codex resolved without the session's answer withdraws its card, and a later allow answers nothing", async () => {
+  const world = await askedWorld();
+  world.codex.emit({
+    jsonrpc: "2.0",
+    method: "serverRequest/resolved",
+    params: { threadId: "thread-1", requestId: "approval" },
+  });
+  await waitUntil(() => world.emitted.some((line) => Bun.deepEquals(line, cancelOf(world.card))));
+  world.stdin.push(answerLine(world.card, allowed({})));
+  await settled(world);
+  await endSession(world);
+
+  expect(world.answered).toEqual([]);
+});
