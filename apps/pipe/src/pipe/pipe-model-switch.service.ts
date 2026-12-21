@@ -2,6 +2,7 @@ import { switchForModel } from "@seatd/pipe-plan/model-switch";
 import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { replayedControlSubtypeOf } from "./pipe-control-replay.policy.ts";
 import { fixedChildController } from "./pipe-intercept-only.service.ts";
+import { launchModes, noteModeAsked } from "./pipe-mode-record.service.ts";
 import { usesAcpMode, wrapperOf } from "./pipe-model-launch.policy.ts";
 import {
   CONTROL_PREFIXES,
@@ -11,7 +12,6 @@ import {
   isInitializeControlLine,
   modelOfArgs,
   modelOfControlLine,
-  permissionModeOfControlLine,
   sessionIdOf,
 } from "./pipe-model-switch.policy.ts";
 import {
@@ -134,15 +134,15 @@ async function performSwap(
 }
 
 function decideControl(state: SwitchState, line: string): ControlDecision {
-  const said = state.stdoutRelay?.takeModeSaid();
-  state.permissionMode = permissionModeOfControlLine(line) ?? said ?? state.permissionMode;
   if (state.onInterceptControl?.(line) === true) {
     state.openTurn?.onControlLine(line, false);
     return "consume";
   }
   const model = modelOfControlLine(line);
   if (model === undefined) {
+    const isAskedAgain = state.openTurn?.isAsked(line) === true;
     state.openTurn?.onControlLine(line, true);
+    noteModeAsked(state, line, isAskedAgain);
     return stopHeldMessages(state, line) ?? "pass";
   }
   const waiting = behindSwap(state, line);
@@ -260,7 +260,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     cancelScope,
     childId,
     sessionId: sessionIdOf(initial.plainArgs),
-    permissionMode: undefined,
+    modes: launchModes(initial.plainArgs, input.extraSuffix ?? []),
     firstLaunchSuffix: input.extraSuffix ?? [],
     isNoSessionSaid: false,
     failedExit: undefined,

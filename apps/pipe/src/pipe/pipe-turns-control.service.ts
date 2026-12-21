@@ -5,7 +5,11 @@ import type {
   PipeControlOutcome,
 } from "@seatd/protocol/pipe-control-wire";
 import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
-import { pipeInputArgumentsOf, readPipeInputResult } from "@seatd/protocol/verb-pipe-input";
+import {
+  CHILD_SEATS_CHANGED_CAPABILITY,
+  pipeInputArgumentsOf,
+  readPipeInputResult,
+} from "@seatd/protocol/verb-pipe-input";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
 import type { ModelSwitchController, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 
@@ -78,10 +82,13 @@ function launchControlCommand(
     });
 }
 
-/** What a poll tells seatd of control: nothing to one that sends no control commands, which would not read it. */
+/**
+ * What a poll tells seatd of control: nothing to one that sends no control commands, which would not read it. The ask
+ * asks for news of the program's seats when something shows them and the daemon says it tells of them.
+ */
 function controlFieldsFor(
   client: SeatdClient,
-  asking: Pick<ControlAsking, "asker" | "pipeControl">,
+  asking: Pick<ControlAsking, "asker" | "pipeControl"> & { readonly isShowingChildSeats: boolean },
   pending: { readonly controlResult?: PipeControlOutcome | undefined },
 ): {
   readonly capabilities?: readonly PipeControlCapability[];
@@ -90,7 +97,10 @@ function controlFieldsFor(
   if (!client.hasCapability(PIPE_CONTROL_CAPABILITY)) {
     return {};
   }
-  const capabilities = asking.pipeControl?.capabilities() ?? [];
+  const capabilities = [...(asking.pipeControl?.capabilities() ?? [])];
+  if (asking.isShowingChildSeats && client.hasCapability(CHILD_SEATS_CHANGED_CAPABILITY)) {
+    capabilities.push("child-seats-changed");
+  }
   const controlResult = pending.controlResult ?? asking.asker.completedControls.shift();
   return {
     ...(capabilities.length > 0 && { capabilities }),

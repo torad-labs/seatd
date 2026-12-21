@@ -783,8 +783,8 @@ final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on
 
 ```
 seatd subscribe SEAT [--silent-for DURATION] [--until-stdin-closes]
-seatd subscribe --group GROUP [--until-stdin-closes]
-seatd subscribe --all [--until-stdin-closes]
+seatd subscribe --group GROUP [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
+seatd subscribe --all [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
 ```
 
 Follows seat events so a program need not poll. Exactly one of `SEAT`, `--group GROUP` or `--all` is required;
@@ -850,6 +850,28 @@ $ seatd --json subscribe worker-1 --silent-for 10m
 - The daemon keeps the watch, one timer per subscription, so a waiting program polls nothing. Plain subscriptions
   are unchanged and hear neither event. A daemon without the `silent-for` capability is refused with
   `BACKEND_DENIED`, exit 4, before anything is sent. `--group` and `--all` with `--silent-for` exit 2.
+
+**`--events KINDS`** and **`--requester PRINCIPAL`** (`--group` and `--all` only) narrow the stream, so a watcher that
+needs only part of it is sent only that. `--events` names the kinds wanted, comma-separated, from `spawned`,
+`activity`, `exit` and `output`; `diverged` is always sent. `--requester` keeps only seats that principal launched,
+spelled as `seatd list` shows a seat's requester: `host`, a role's name, or `seat:<name>`. A seat adopted from an
+earlier release that kept no requester matches none. The acknowledgement names the filter the daemon applies:
+
+```
+$ seatd --json subscribe --all --events spawned,exit --requester seat:lead
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"all","kinds":["spawned","exit"],"requester":"seat:lead"}}
+{"event":"spawned","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"working","seq":7}
+{"event":"exit","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"dead","exitCode":0,"signal":null,"seq":19}
+```
+
+- A filter only narrows what the scope and the caller may see: a `--group` subscriber naming a requester whose seats
+  are outside the group is sent nothing of them. Without a filter the stream is exactly as above.
+- Leaving `output` out is what makes a watcher cheap: the daemon builds no output event for a subscriber that does
+  not take it, and such a subscriber can never be marked `diverged` by output. The daemon admits up to 64 subscribers
+  that take output and, counted apart, up to 256 that leave it out.
+- A filter needs the `subscribe-events-filter` capability. An older daemon would ignore it and send everything, so
+  against one the CLI sends nothing and is refused with `BACKEND_DENIED`, exit 4. `--events` or `--requester` with a
+  single `SEAT` exits 2.
 
 ### wait
 

@@ -6,6 +6,7 @@ import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
+import { CHILD_SEATS_CHANGED_CAPABILITY } from "@seatd/protocol/verb-pipe-input";
 import {
   PIPE_PEER_SOCKET_CAPABILITY,
   PIPE_SWAP_REPORTS_CAPABILITY,
@@ -42,6 +43,9 @@ function helloOf(script: Script): JsonValue {
   }
   if (script.hasPipeSeatRename === true) {
     capabilities.push(PIPE_SEAT_RENAME_CAPABILITY);
+  }
+  if (script.hasChildSeatNews === true) {
+    capabilities.push(CHILD_SEATS_CHANGED_CAPABILITY);
   }
   return {
     ok: true,
@@ -82,6 +86,10 @@ interface Script {
   readonly hasPipeControl?: boolean;
   /** True for a daemon that handles held-seat `pipeSpawn` adopt (`pipes.again`) without launching. */
   readonly hasPipeSeatRename?: boolean;
+  /** True for a daemon that tells a launcher's held ask when a seat its program started changes. */
+  readonly hasChildSeatNews?: boolean;
+  /** The rows `list` answers with, as the test changes them; absent, the daemon lists no seats. */
+  readonly seats?: { rows: readonly JsonObject[] };
   /**
    * The answers to `pipeInput`, one per ask, oldest first; once they run out an ask is held unanswered, as a daemon
    * with no line holds it. Absent, the daemon sends no lines.
@@ -126,7 +134,10 @@ function answerTo(request: Request, script: Script): JsonValue | "never" {
     case "fleetMeter":
       return script.fleetMeter ?? UNKNOWN_TOKEN;
     case "list":
-      return NO_SEATS;
+      if (script.seats === undefined) {
+        return NO_SEATS;
+      }
+      return { ok: true, result: { seats: [...script.seats.rows] } };
     case "pipeSpawn":
       return script.pipeSpawn;
     case "identify":

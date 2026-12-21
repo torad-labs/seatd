@@ -1,5 +1,6 @@
 import type { PipeModelSwitch, PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { Boundary } from "../translator-drain.policy.ts";
+import type { ModeRecord } from "./pipe-mode-record.policy.ts";
 import type { InitialProgram } from "./pipe-model-switch.policy.ts";
 import type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
@@ -34,6 +35,7 @@ type SwitchOpenTurn = Pick<
   OpenTurnWatch,
   | "confirmDrained"
   | "onControlLine"
+  | "isAsked"
   | "onAccepted"
   | "onUserLine"
   | "onHeldUnwritten"
@@ -97,7 +99,8 @@ interface SwitchState {
   childId: string;
   cancelScope: string | undefined;
   sessionId: string | undefined;
-  permissionMode: string | undefined;
+  /** What was asked of the permission mode and what became of it (`pipe-mode-record.service.ts`). */
+  modes: ModeRecord;
   /** The folders of the permissions write kept for replay, bound when it was taken (`pipe-permission-replay`). */
   folderBinding?: FolderBinding | undefined;
   readonly firstLaunchSuffix: readonly string[];
