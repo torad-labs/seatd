@@ -1,5 +1,6 @@
 import contract from "../../../../fixtures/desktop-cli-protocol/protocol-contract.json" with { type: "json" };
 import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
+import { outstandingAfter } from "./_acp-model-questions.ts";
 import { answeredIdOf, frameKeyOf, framesOf, type Trace } from "./_acp-model-trace.ts";
 import { changeOrderViolations } from "./_acp-session-change-order-checks.ts";
 import { configViolations } from "./_acp-session-config-checks.ts";
@@ -48,13 +49,10 @@ function isAnswerTooMany(ledger: Ledger, key: string): boolean {
   return bump(ledger.answered, key) > (ledger.sent.get(key) ?? 0);
 }
 
-/** The requests still owed an answer, of those sent less the ones owed none (`unowed`): what each is, and its key. */
-function owed(
-  ledger: Ledger,
-  unowed: (key: string) => number,
-): readonly { readonly subject: string; readonly about: string }[] {
+/** The requests still owed an answer: what each is, and its key. */
+function owed(ledger: Ledger): readonly { readonly subject: string; readonly about: string }[] {
   return [...ledger.sent]
-    .filter(([key, count]) => (ledger.answered.get(key) ?? 0) < count - unowed(key))
+    .filter(([key, count]) => (ledger.answered.get(key) ?? 0) < count)
     .map(([key]) => ({ subject: ledger.names.get(key) ?? "?", about: key }));
 }
 
@@ -84,7 +82,7 @@ function desktopReplyViolations(trace: Trace, isEnd: boolean): readonly Violatio
     }
   }
   if (isEnd) {
-    for (const request of owed(ledger, () => 0)) {
+    for (const request of owed(ledger)) {
       found.push({ invariant: "a Desktop control request is answered by the end", ...request });
     }
   }
@@ -96,40 +94,41 @@ function agentKeyOf(launch: number, id: JsonValue): string {
 }
 
 /**
- * How many of the requests sent under a key are owed nothing: every one on a launch of `agy` that exited, as nothing
- * can reach it; else each the session first read after it closed that launch's connection, as no answer to it can
- * reach `agy`. Counted line by line, so an unread request owes nothing only for itself, not for another under its id.
+ * The requests of `agy`'s still owed an answer at the end, each counted as the model's `agy` counts it
+ * (`outstandingAfter`), so one answer ends one request. None is owed on a launch that exited, as nothing can reach
+ * it, nor one the session first read after it closed that launch's connection, as no answer to it can reach `agy`.
+ * An unread line excuses only the outstanding request of its own launch, id and method: not another under its id.
  */
-function unowedIn(trace: Trace): (key: string, launch: number | undefined) => number {
+function owedAtEnd(trace: Trace): readonly { readonly subject: string; readonly about: string }[] {
   const exited = new Set<number>();
-  const unreadAtClose = new Map<string, number>();
+  const unread: string[] = [];
   for (const event of trace) {
     if (event.kind === "exited") {
       exited.add(event.launch);
     } else if (event.kind === "closed") {
-      for (const id of event.unread ?? []) {
-        bump(unreadAtClose, agentKeyOf(event.launch, id));
-      }
+      unread.push(...(event.unread ?? []).map(([id, method]) => JSON.stringify([event.launch, id, method])));
     }
   }
-  return (key: string, launch: number | undefined): number => {
-    if (exited.has(launch ?? -1)) {
-      return Number.POSITIVE_INFINITY;
+  const found = new Map<string, string>();
+  for (const request of outstandingAfter(trace)) {
+    const at = unread.indexOf(JSON.stringify([request.launch, request.id, request.method]));
+    if (at >= 0) {
+      unread.splice(at, 1);
+    } else if (!exited.has(request.launch)) {
+      found.set(agentKeyOf(request.launch, request.id), request.method);
     }
-    return unreadAtClose.get(key) ?? 0;
-  };
+  }
+  return [...found].map(([about, subject]) => ({ subject, about }));
 }
 
 function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[] {
   const ledger = newLedger();
-  const launchOf = new Map<string, number>();
   const found: Violation[] = [];
   for (const event of trace) {
     if (event.kind === "ask") {
       const key = agentKeyOf(event.launch, event.id);
       bump(ledger.sent, key);
       ledger.names.set(key, event.method);
-      launchOf.set(key, event.launch);
     } else if (event.kind === "reply") {
       const key = agentKeyOf(event.launch, event.id);
       if (ledger.names.has(key) && isAnswerTooMany(ledger, key)) {
@@ -142,8 +141,7 @@ function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[
     }
   }
   if (isEnd) {
-    const unowedOf = unowedIn(trace);
-    for (const request of owed(ledger, (key: string): number => unowedOf(key, launchOf.get(key)))) {
+    for (const request of owedAtEnd(trace)) {
       found.push({ invariant: "an agent request is answered by the end", ...request });
     }
   }

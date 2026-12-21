@@ -160,18 +160,18 @@ function readQuestions(launch: Pick<Questioned, "agent" | "unread">): void {
 }
 
 /**
- * The translator reads, as it closes the connection, what `agy` wrote that it had not read: the ids of the requests
- * among them, which no answer reaches.
+ * The translator reads, as it closes the connection, what `agy` wrote that it had not read: the requests among them,
+ * by id and method, which no answer reaches.
  */
-function readQuestionsAtClose(launch: Pick<Questioned, "agent" | "unread">): readonly JsonValue[] {
-  const ids: JsonValue[] = [];
+function readQuestionsAtClose(launch: Pick<Questioned, "agent" | "unread">): [JsonValue, string][] {
+  const requests: [JsonValue, string][] = [];
   for (const line of launch.unread) {
-    if (line.method !== undefined && line.id !== undefined) {
-      ids.push(line.id);
+    if (typeof line.method === "string" && line.id !== undefined) {
+      requests.push([line.id, line.method]);
     }
   }
   readQuestions(launch);
-  return ids;
+  return requests;
 }
 
 /**
