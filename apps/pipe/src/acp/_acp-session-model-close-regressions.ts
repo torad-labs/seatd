@@ -9,10 +9,10 @@ import type { Regression } from "./_acp-session-model-regressions.ts";
  * the session closed with the message never given to `agy`. The same with the question read late, with a model `agy`
  * offers, with a question card in place of a permission, and with a mode change holding the message (hosted seed
  * -1841811935). Then the neighbours, which held: the card asked before the input closed, and a Send now or a Stop in
- * place of the close. Last (hosted seed 386362538): a card `agy` asked, and the session read, while the closing session,
- * a mode change still unanswered, had let it go but not yet closed its connection, which no one answered; it is
- * answered before the connection closes, as no answer after can reach `agy`. Each holds every invariant, run on every
- * check as `REGRESSIONS` are.
+ * place of the close. Last (hosted seed 386362538): a card `agy` asks as Desktop's input closes, a mode change still
+ * unanswered, is answered; one the session reads only once it closed `agy`'s connection is owed nothing, as no answer
+ * can reach `agy` (the window between, while the transcript is written, is `acp-session-close-ask.service.test.ts`'s).
+ * Each holds every invariant, run on every check as `REGRESSIONS` are.
  */
 
 const NEON: string = OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL;
