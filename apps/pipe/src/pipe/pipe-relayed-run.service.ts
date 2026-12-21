@@ -199,6 +199,7 @@ function createDesktopOutputFacade(
         sleep: deps.sleep,
       }),
       onAnsweredHere: (requestId: string): void => openTurn.clearProgramRequest(requestId),
+      isAsked: (line: string): boolean => openTurn.isAsked(line),
       onError: deps.err,
       ...(deps.now !== undefined && { now: deps.now }),
     },

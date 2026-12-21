@@ -3,6 +3,7 @@ import {
   modeCarried,
   modeRequested,
   modeSaid,
+  modeUnanswerable,
   newModeRecord,
 } from "./pipe-mode-record.policy.ts";
 import { modelOfControlLine, permissionModeOfControlLine } from "./pipe-model-switch.policy.ts";
@@ -131,6 +132,23 @@ function noteModeOf(state: GateState, line: string): void {
   }
 }
 
+/**
+ * A mode Desktop asks the program for stays open until the program answers it. One no answer can be told to be its
+ * own counts as refused at once: it has no id, or the program still owes an answer under its id.
+ */
+function noteModeAsked(state: GateState, line: string): void {
+  const mode = permissionModeOfControlLine(line);
+  if (mode === undefined) {
+    return;
+  }
+  const asked = seatLineOf(line);
+  if (asked.kind !== "request" || state.options.isAsked(line)) {
+    state.modes = modeUnanswerable(state.modes, mode);
+    return;
+  }
+  state.modes = modeRequested(state.modes, asked.requestId, mode);
+}
+
 function takeChildLine(state: GateState, line: string): boolean {
   noteModeOf(state, line);
   if (state.isStopped || !(line.includes(START_TOOL) || line.includes(DISMISS_TOOL))) {
@@ -156,11 +174,7 @@ function tryInterceptStdin(state: GateState, line: string): boolean {
   const effort = effortOfControlLine(line);
   state.model = model ?? state.model;
   state.effort = effort ?? state.effort;
-  const mode = permissionModeOfControlLine(line);
-  const asked = seatLineOf(line);
-  if (mode !== undefined && asked.kind === "request") {
-    state.modes = modeRequested(state.modes, asked.requestId, mode);
-  }
+  noteModeAsked(state, line);
   if (model !== undefined || effort !== undefined) {
     // The sessions this one's waiting cards start are launched on what it runs on at the click.
     saySelf(state.options, askerNow(state));

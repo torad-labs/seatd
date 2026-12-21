@@ -22,6 +22,8 @@ interface StartGateOptions extends IntentWriter {
   readonly follow: StartFollow;
   /** The launcher answered one of the program's calls itself, so Desktop never heard of it. */
   onAnsweredHere(requestId: string): void;
+  /** Whether the program still owes Desktop an answer under the request id of control `line`. */
+  isAsked(line: string): boolean;
 }
 
 /** A call Desktop has not answered yet, what it asked, and the notice left for it. */
