@@ -113,9 +113,9 @@ and task signals are host-enabled, in-memory, and never to be written to SQLite.
 ### Sessions are pipe seats
 
 A workflow's sessions run in the background and are driven by code, so they are pipe seats by default. A pipe seat
-can run any program, an agent or not, and its [adapter](pipe-adapters.md) turns the program's output into events
-(`turn-ended` with its reply, `permission`, `question`, `progress`, `error`) and the coordinator's actions into the
-program's input.
+can run any program, an agent or not, and its [adapter](pipe-adapters.md) turns the program's output into the
+events its catalog declares (for agy: turns, tool calls, background tasks, subagent runs, workflow runs and more)
+and the coordinator's actions into the program's input.
 
 A pipe seat depends on its caller's stdio, and the coordinator restarts (upgrades, crashes). So the coordinator does
 not hold the pipes itself. Each session's `seatd-pipe` runs in its own scope with its stdin a named pipe held open on
@@ -131,16 +131,17 @@ located by the program's profile, as `status` does for `lastAssistant`.
 
 ### Filters
 
-- A **filter** is declared per workflow, and can be narrowed per node: which adapter events reach its handlers, by
-  kind and by simple field matches, applied by the coordinator as it reads the log, so a stream of `text` pieces
-  never wakes the workflow host. A filter may also name a function for finer choices, run in the host on what the
-  declared kinds let through.
-- Some events always reach a handler, the workflow's or the default: `turn-ended`, `permission`, `question`,
-  `error` and `exited`. Without them a run could wait on nothing, so a filter cannot drop them, and the verifier
-  refuses one that tries.
+- A **filter** is declared per workflow, and can be narrowed per node: which events from each adapter's catalog reach
+  its handlers, by name and by simple field matches, applied by the coordinator as it reads the log, so a stream of
+  `text` pieces never wakes the workflow host. A filter may also name a function for finer choices, run in the host on
+  what the declared kinds let through.
+- Events the adapter tags `turn.end`, `awaiting` or `failure`, and the launcher's `exited`, always reach a
+  handler, the workflow's or the default. Without them a run could wait on nothing, so a filter cannot drop them,
+  and the verifier refuses one that tries.
 - The log keeps everything, filtered or not, so a replay or a person reading a session sees the whole stream.
-- The verifier reads each session's adapter declaration: a node that waits for a turn result needs an adapter with
-  turns, and a node whose work can ask for permission needs one that reports `permission`.
+- The verifier reads each session's adapter catalog: a filter or handler that names an event the catalog lacks is
+  an error, a node that waits for a turn result needs an event tagged `turn.end`, and a node whose work can ask for
+  permission needs one tagged `awaiting`. Handlers get each event typed by the catalog's schema.
 
 The coordinator ties each turn to the attempt it belongs to from what it sent to which episode and under which work
 id: a turn that ends after a newer brief for the same episode belongs to the newer attempt. Every turn result is
