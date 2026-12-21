@@ -1,0 +1,125 @@
+import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { accepted, refused } from "./pipe-adapter.service.ts";
+import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
+import type { Evidence } from "./pipe-evidence.service.ts";
+import { framed } from "./pipe-lines.policy.ts";
+
+interface Request {
+  prompt: string;
+  native: string;
+  call: string;
+  kind: string;
+}
+interface Card {
+  identity: Request;
+  input: Fields;
+  id: string;
+}
+function answerOf(card: Card, payload: Fields): Fields | undefined {
+  const tool = Object.fromEntries([["toolUseID", card.identity.call]]);
+  if (card.identity.kind === "question") {
+    if (!isObject(payload.answers)) {
+      return undefined;
+    }
+    return { ...tool, behavior: "allow", updatedInput: { ...card.input, answers: payload.answers } };
+  }
+  if (payload.decision === "deny") {
+    return { ...tool, behavior: "deny", message: "Permission denied" };
+  }
+  if (payload.decision === "allow") {
+    return { ...tool, behavior: "allow", updatedInput: card.input };
+  }
+  return undefined;
+}
+class ClaudeRequests {
+  readonly cards = new Map<string, Card>();
+  readonly source: Evidence;
+  readonly owner: string;
+  sequence = 0;
+  constructor(source: Evidence, owner: string) {
+    this.source = source;
+    this.owner = owner;
+  }
+  open(frame: Fields, parents: string[]): AdapterFact[] {
+    const { request, request_id: native } = frame;
+    if (
+      !(isName(native) && isObject(request)) ||
+      request.subtype !== "can_use_tool" ||
+      !isName(request.tool_use_id) ||
+      !isObject(request.input)
+    ) {
+      return [];
+    }
+    if (this.cards.has(native)) {
+      throw new Error("ambiguous live request id");
+    }
+    this.sequence += 1;
+    let kind = "permission";
+    if (request.tool_name === "AskUserQuestion") {
+      kind = "question";
+    }
+    const identity = {
+      native,
+      kind,
+      call: request.tool_use_id,
+      prompt: `${this.source.generation}:prompt:${this.sequence}`,
+    };
+    const fact = this.source.fact("promptOpened", { ...identity, owner: this.owner }, { parents });
+    this.cards.set(native, { identity, input: request.input, id: fact.id });
+    return [fact];
+  }
+  settle(card: Card, settlement: Fields): AdapterFact {
+    this.cards.delete(card.identity.native);
+    return this.source.fact("promptSettled", { ...card.identity, ...settlement }, { parents: [card.id] });
+  }
+  cancel(native: unknown): AdapterFact[] {
+    if (!isName(native)) {
+      return [];
+    }
+    const card = this.cards.get(native);
+    if (card === undefined) {
+      return [];
+    }
+    return [this.settle(card, { outcome: "withdrawn" })];
+  }
+  clear(outcome: "withdrawn" | "lost"): AdapterFact[] {
+    return Array.from(this.cards.values(), (card) => this.settle(card, { outcome }));
+  }
+  answer(action: DriverAction): DriverResult {
+    const { payload, actor, name } = action;
+    const card = this.cards.get(String(payload.native));
+    if (
+      card === undefined ||
+      actor !== this.owner ||
+      payload.prompt !== card.identity.prompt ||
+      payload.call !== card.identity.call ||
+      name !== card.identity.kind
+    ) {
+      return refused("stale or unauthorized prompt answer");
+    }
+    const reply = answerOf(card, payload);
+    if (reply === undefined) {
+      return refused("invalid answer");
+    }
+    const wire = framed({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        ...Object.fromEntries([["request_id", card.identity.native]]),
+        response: reply,
+      },
+    });
+    let outcome = "answered";
+    if (name === "permission") {
+      outcome = "denied";
+      if (reply.behavior === "allow") {
+        outcome = "allowed";
+      }
+    }
+    return accepted([wire], [this.settle(card, { outcome, actor })]);
+  }
+}
+
+export { ClaudeRequests };

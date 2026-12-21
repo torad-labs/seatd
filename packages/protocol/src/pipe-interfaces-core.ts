@@ -1,0 +1,115 @@
+import type { AdapterFact, CoreFact, CoreInterface, CorePayloads, Fields } from "./pipe-interfaces.types.ts";
+
+function isName(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+const CORE: Readonly<Record<keyof CorePayloads, CoreInterface>> = {
+  processStarted: "process@1",
+  processExited: "process@1",
+  outputClosed: "process@1",
+  launcherClosed: "process@1",
+  input: "conversation@1",
+  turnOpened: "conversation@1",
+  turnEnded: "conversation@1",
+  interruptAcknowledged: "conversation@1",
+  promptOpened: "prompt@1",
+  promptSettled: "prompt@1",
+  taskStarted: "task@1",
+  taskEnded: "task@1",
+  usage: "usage@1",
+  queue: "drain@1",
+  drain: "drain@1",
+  progress: "progress@1",
+};
+function one(value: unknown, ...choices: string[]): boolean {
+  return typeof value === "string" && choices.includes(value);
+}
+function optional(value: unknown): boolean {
+  return value === undefined || isName(value);
+}
+function names(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isName) && new Set(value).size === value.length;
+}
+function prompt(p: Fields): boolean {
+  return (
+    isName(p.prompt) &&
+    isName(p.native) &&
+    isName(p.call) &&
+    one(p.kind, "question", "permission") &&
+    optional(p.capability)
+  );
+}
+function measured(p: Fields): boolean {
+  return (
+    typeof p.quantity === "number" &&
+    Number.isFinite(p.quantity) &&
+    p.quantity >= 0 &&
+    isName(p.scope) &&
+    isName(p.unit) &&
+    isName(p.provenance) &&
+    one(p.mode, "incremental", "cumulative", "snapshot") &&
+    one(p.measurement, "time", "tokens", "spend", "context")
+  );
+}
+const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
+  processStarted: (p: Fields): boolean => isName(p.process) && (p.parent === null || isName(p.parent)),
+  processExited: (p: Fields): boolean => isName(p.process) && Number.isSafeInteger(p.code),
+  outputClosed: (p: Fields): boolean => isName(p.process) && typeof p.isComplete === "boolean",
+  launcherClosed: (p: Fields): boolean => typeof p.isComplete === "boolean",
+  input: (p: Fields): boolean =>
+    isName(p.input) &&
+    optional(p.turn) &&
+    one(
+      p.status,
+      "accepted",
+      "dispatched",
+      "entered",
+      "absorbed",
+      "requeued",
+      "withdrawn",
+      "dropped",
+      "uncertain",
+    ),
+  turnOpened: (p: Fields): boolean => isName(p.turn) && (p.opener === null || isName(p.opener)),
+  turnEnded: (p: Fields): boolean =>
+    isName(p.turn) &&
+    (p.opener === null || isName(p.opener)) &&
+    names(p.contributors) &&
+    names(p.unconfirmed) &&
+    one(p.status, "succeeded", "failed", "interrupted", "incomplete", "requeued", "lost", "replaced") &&
+    ((p.status === "succeeded" && typeof p.reply === "string") ||
+      (p.status !== "succeeded" && p.reply === null)),
+  interruptAcknowledged: (p: Fields): boolean => isName(p.turn),
+  promptOpened: (p: Fields): boolean =>
+    prompt(p) &&
+    isName(p.owner) &&
+    optional(p.delegate) &&
+    (p.delegate === undefined) === (p.capability === undefined),
+  promptSettled: (p: Fields): boolean =>
+    prompt(p) && optional(p.actor) && one(p.outcome, "allowed", "denied", "answered", "withdrawn", "lost"),
+  taskStarted: (p: Fields): boolean =>
+    isName(p.task) &&
+    isName(p.owner) &&
+    isName(p.parent) &&
+    one(p.kind, "background", "subagent", "workflow") &&
+    optional(p.stop),
+  taskEnded: (p: Fields): boolean =>
+    isName(p.task) && one(p.status, "stopped", "failed", "succeeded", "lost"),
+  usage: measured,
+  queue: (p: Fields): boolean => isName(p.action) && one(p.status, "queued", "removed"),
+  drain: (p: Fields): boolean => one(p.barrier, "transport", "settlement", "handover"),
+  progress: (p: Fields): boolean =>
+    one(p.metric, "loss", "step", "pass", "fail") &&
+    typeof p.value === "number" &&
+    Number.isFinite(p.value) &&
+    (p.metric === "loss" || (Number.isSafeInteger(p.value) && p.value >= 0)),
+};
+function isCoreName(name: string): name is keyof CorePayloads {
+  return Object.hasOwn(CORE, name);
+}
+function isCoreFact(fact: AdapterFact): fact is CoreFact {
+  return isCoreName(fact.name) && SHAPES[fact.name](fact.payload);
+}
+
+export { CORE, isCoreFact, isCoreName, isName };
