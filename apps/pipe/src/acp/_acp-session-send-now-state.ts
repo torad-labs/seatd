@@ -3,6 +3,7 @@ import type { Invariant, Violation } from "./_acp-session-invariants.ts";
 import type { createAgyActivity } from "./_acp-session-stop-checks.ts";
 
 const INVARIANT: Invariant = "a Send now answered applied takes effect in the turn it was pressed in";
+const TOO_LATE = "it was answered too late while it was the next message to run";
 
 interface OpenTurn {
   readonly opener: string;
@@ -26,9 +27,20 @@ interface Pressed {
   first: OpenTurn | undefined;
 }
 
+/**
+ * A `too_late` on the next message to run but for steers Desktop was shown and `agy` refused at the door, which wait
+ * again only if a later turn gives them: its verdict waits for their next give.
+ */
+interface PendingTooLate {
+  readonly uuid: string;
+  /** The refused steers sent before it, not given again yet. */
+  readonly refused: Set<string>;
+  /** The turn open as Desktop was answered. */
+  readonly turn: OpenTurn | undefined;
+}
+
 interface SendNowWalk {
-  /** Whether the trace is whole: before then, a message refused at the door may still be given again. */
-  readonly isEnd: boolean;
+  readonly pendingTooLate: PendingTooLate[];
   /** The last prompt that carried each message, over the whole run. */
   readonly lastPromptOf: ReadonlyMap<string, number>;
   readonly sent: string[];
@@ -91,15 +103,49 @@ function isLastGiveRefused(walk: SendNowWalk, message: string): boolean {
 }
 
 function onTooLate(walk: SendNowWalk, uuid: string): void {
-  // Shown and taken: no longer before it. Shown, then refused and given again later, waits again; until the trace is
-  // whole, one whose last give so far was refused may yet be given again, so it is not counted as taken.
-  const isTaken = (message: string): boolean =>
-    walk.shown.has(message) && walk.given.has(message) && (walk.isEnd || !isLastGiveRefused(walk, message));
   const isAhead = (message: string): boolean =>
-    !(isTaken(message) || walk.settled.has(message) || message === walk.open?.opener);
+    !(walk.shown.has(message) || walk.settled.has(message) || message === walk.open?.opener);
   const canBeTaken = walk.open === undefined && (!walk.isAgyOpen || walk.unanswered.size > 0);
-  if (isWaiting(walk, uuid) && walk.sent.find(isAhead) === uuid && !canBeTaken && !walk.hooked.has(uuid)) {
-    report(walk, "it was answered too late while it was the next message to run", uuid);
+  if (!isWaiting(walk, uuid) || walk.sent.find(isAhead) !== uuid || canBeTaken || walk.hooked.has(uuid)) {
+    return;
+  }
+  const refused = walk.sent
+    .slice(0, walk.sent.indexOf(uuid))
+    .filter((message) => isRefusedSteer(walk, message));
+  if (refused.length === 0) {
+    report(walk, TOO_LATE, uuid);
+    return;
+  }
+  walk.pendingTooLate.push({ uuid, refused: new Set(refused), turn: walk.open });
+}
+
+/** A steer Desktop was shown whose last give `agy` refused at the door, still to run. */
+function isRefusedSteer(walk: SendNowWalk, message: string): boolean {
+  return (
+    walk.shown.has(message) &&
+    !walk.settled.has(message) &&
+    message !== walk.open?.opener &&
+    isLastGiveRefused(walk, message)
+  );
+}
+
+/**
+ * `message` is given to `agy`, before its prompt's turn is opened, settling a pending `too_late`: a refused steer given
+ * in a later turn waited ahead, so the answer was right; one given again in the turn open at the press was that turn's
+ * work, not ahead. Once every one is given so, or the pressed message is given first, the answer was wrong.
+ */
+function onGivenAfterTooLate(walk: SendNowWalk, message: string): void {
+  for (const pending of [...walk.pendingTooLate]) {
+    const isSameTurn = walk.open !== undefined && walk.open === pending.turn;
+    if (pending.refused.has(message) && !isSameTurn) {
+      walk.pendingTooLate.splice(walk.pendingTooLate.indexOf(pending), 1);
+    } else if (message === pending.uuid || pending.refused.has(message)) {
+      pending.refused.delete(message);
+      if (message === pending.uuid || pending.refused.size === 0) {
+        walk.pendingTooLate.splice(walk.pendingTooLate.indexOf(pending), 1);
+        report(walk, TOO_LATE, pending.uuid);
+      }
+    }
   }
 }
 
@@ -136,8 +182,10 @@ export {
   isWaiting,
   type OpenTurn,
   onApplied,
+  onGivenAfterTooLate,
   onTooLate,
   type Pressed,
   report,
   type SendNowWalk,
+  TOO_LATE,
 };
