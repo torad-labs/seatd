@@ -40,9 +40,11 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
  *
  * The roster is read every one and a half seconds, as it always was, unless the daemon tells the launcher's held ask
  * of each change to a seat the program started (`pipe-child-seats-changed`). Then it is read on that news, once when
- * the news begins (on every new connection), and on a thirty-second safety pass while no task is running. While a task
- * runs the old clock stays, since the daemon reads a seat's activity afresh only when it is asked, so a change of what
- * a task is doing is noticed as soon as before. A read that fails or cannot run keeps the old clock until one succeeds.
+ * the news begins (on every new connection), and on a thirty-second safety pass while no task is running. The news is
+ * heard only while an ask is out: while the launcher puts a line in between two asks the old clock reads, and the
+ * next ask reads once. While a task runs the old clock stays, since the daemon reads a seat's activity afresh only
+ * when it is asked, so a change of what a task is doing is noticed as soon as before. A read that fails or cannot run
+ * keeps the old clock until one succeeds.
  */
 
 const POLL_INTERVAL_MS = 1500;

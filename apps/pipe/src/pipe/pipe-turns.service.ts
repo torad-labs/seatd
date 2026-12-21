@@ -4,6 +4,7 @@ import { ERROR_CODE, REFUSAL_REASON } from "@seatd/protocol/error-codes";
 import type { PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import {
   PIPE_INPUT_CAPABILITY,
+  type PipeLine,
   pipeInputArgumentsOf,
   readPipeInputResult,
 } from "@seatd/protocol/verb-pipe-input";
@@ -14,6 +15,7 @@ import type { Insertion, Relay } from "./pipe-relay.service.ts";
 import type { ModelSwitchController, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { type LoopStep, runUntilDone } from "./pipe-stream-drain.service.ts";
 import { controlFieldsFor, launchControlCommand } from "./pipe-turns-control.service.ts";
+import { hearNewsOn } from "./pipe-turns-news.service.ts";
 
 /*
  * A relayed pipe seat's lines from seatd (32-pipe-seats.md): while the program runs, the launcher asks seatd for the
@@ -29,6 +31,8 @@ const UNWRITTEN_ACK_ATTEMPTS = 3;
 /** The connection the launcher asks for lines on, and whether it has stopped asking. */
 interface Asker {
   client: SeatdClient | undefined;
+  /** The connection whose asks last carried the daemon's news of child seats; a new one knows none of it. */
+  newsClient: SeatdClient | undefined;
   isStopped: boolean;
   readonly completedControls: PipeControlOutcome[];
 }
@@ -192,8 +196,8 @@ async function pollOneTurn(
     { ...asking, isShowingChildSeats: asking.childSeats !== undefined },
     pendingAck,
   );
-  // News is heard from the moment an ask asks for it, until an ask fails or stops asking for it.
-  asking.childSeats?.hearsNews(toldOfControl.capabilities?.includes("child-seats-changed") === true);
+  // News is heard only while an ask that asks for it is out: from here until it fails or brings a line to put in.
+  hearNewsOn(asking, client, toldOfControl.capabilities?.includes("child-seats-changed") === true);
   const asked = await client.call("pipeInput", {
     args: pipeInputArgumentsOf({
       seat: plan.seat,
@@ -223,9 +227,22 @@ async function pollOneTurn(
   if (next === undefined) {
     return { kind: "continue", next: NO_ACK };
   }
-  const insertion = await relay.insert(
+  return putIn(deps, asking, { next, childId });
+}
+
+/** Puts a line of seatd's in between the caller's, and answers what the next ask says of it. */
+async function putIn(
+  deps: PipeRunDeps,
+  asking: Asking,
+  handed: { readonly next: PipeLine; readonly childId: string | undefined },
+): Promise<LoopStep<PendingAck>> {
+  const { next, childId } = handed;
+  // No ask is out while the line goes in, and that can take seconds behind the relay's turn or a control command. The
+  // news is not heard then, so the old clock reads the program's seats, and the next ask reads them once more.
+  asking.childSeats?.hearsNews(false);
+  const insertion = await asking.relay.insert(
     next.line,
-    (): boolean => next.isPinned !== true || childId === program.childId(),
+    (): boolean => next.isPinned !== true || childId === asking.program.childId(),
   );
   return afterInsertion(deps, asking, { id: next.id, insertion });
 }
@@ -268,7 +285,7 @@ async function askForLines(deps: PipeRunDeps, asking: Asking): Promise<void> {
  * report up behind it. Answers what stops it, once the program has ended.
  */
 function carryTurns(deps: PipeRunDeps, input: Omit<Asking, "asker">): () => void {
-  const asker: Asker = { client: undefined, isStopped: false, completedControls: [] };
+  const asker: Asker = { client: undefined, newsClient: undefined, isStopped: false, completedControls: [] };
   void askForLines(deps, { ...input, asker })
     .finally(() => {
       // Once no ask carries the news, the program's seats are read on the old clock again.

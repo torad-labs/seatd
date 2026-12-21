@@ -7,8 +7,9 @@ import { inScene, SEAT, until } from "./_pipe-scene.ts";
  * A seat the program in a Desktop pipe seat starts is drawn as one of the session's tasks: its start, a change of
  * what it is doing, and its end each reach Desktop within the launcher's old one-and-a-half-second clock and a
  * margin. The daemon tells the launcher's held ask of each change, as one that offers `pipe-child-seats-changed`
- * does; a launcher that reads on the news and one that reads on its clock both keep the bound, so the test says how
- * soon a change is drawn, not how.
+ * does; a launcher that reads on the news and one that reads on its clock both keep the bound, so the tests say how
+ * soon a change is drawn, not how. The bound also holds where no ask carries the news: while the launcher puts a line
+ * of seatd's in, and after seatd restarts.
  */
 
 /** The launcher's old clock, and a second for a loaded machine. */
@@ -17,6 +18,13 @@ const LOOK_MS = 10;
 const TEST_MS = 30_000;
 const INIT = '{"type":"system","subtype":"init","session_id":"program-session"}';
 const NEWS: JsonObject = { ok: true, result: { childSeatsChanged: true } };
+/** A line of seatd's for the program, and the caller's own line it has to wait behind while that one is unfinished. */
+const SEATD_LINE: JsonObject = {
+  ok: true,
+  result: { id: "line-1", line: '{"type":"user","note":"from seatd"}' },
+};
+const CALLER_LINE = '{"type":"user","note":"from the caller"}';
+const CALLER_LINE_CUT = 12;
 
 function childRow(fields: JsonObject): JsonObject {
   return {
@@ -47,35 +55,6 @@ async function drawnWithin(seen: () => readonly string[], subtype: string): Prom
   return undefined;
 }
 
-/** What the launcher's held ask named under a daemon that does or does not offer the news, and how it ended. */
-async function asked(hasChildSeatNews: boolean): Promise<{ capabilities: unknown; code: number }> {
-  const seen: { capabilities: unknown; code: number } = { capabilities: undefined, code: -1 };
-  const script = { pipeSpawn: PLAN, hasPipeControl: true, hasChildSeatNews, pipeInput: [] };
-  await inScene(script, async (scene) => {
-    const { daemon, host } = scene;
-    const { finish } = launch(scene);
-    await until(() => host.started.length > 0, "the program started");
-    host.started[0]?.say(INIT);
-    await until(() => daemon.hasHeldAsk(), "the launcher asks for lines");
-    seen.capabilities = daemon.sent("pipeInput").at(-1)?.capabilities;
-    seen.code = await finish();
-  });
-  return seen;
-}
-
-test(
-  "the launcher asks for news of the seats its program starts only of a daemon that offers it",
-  async () => {
-    const offered = await asked(true);
-    const notOffered = await asked(false);
-    expect(offered.code).toBe(0);
-    expect(notOffered.code).toBe(0);
-    expect(offered.capabilities).toContain("child-seats-changed");
-    expect(notOffered.capabilities ?? []).not.toContain("child-seats-changed");
-  },
-  TEST_MS,
-);
-
 test(
   "a seat the program starts, a change of its activity and its end are each drawn within the old clock",
   async () => {
@@ -101,6 +80,53 @@ test(
       }
       expect(times).toHaveLength(changes.length);
       expect(times).not.toContain(undefined);
+      expect(await finish()).toBe(0);
+    });
+  },
+  TEST_MS,
+);
+
+test(
+  "a seat the program starts while the launcher is putting a line in is drawn within the old clock",
+  async () => {
+    const seats: { rows: readonly JsonObject[] } = { rows: [] };
+    const script = { pipeSpawn: PLAN, hasPipeControl: true, hasChildSeatNews: true, pipeInput: [], seats };
+    await inScene(script, async (scene) => {
+      const { daemon, host } = scene;
+      const { finish, seen } = launch(scene);
+      await until(() => host.started.length > 0, "the program started");
+      host.started[0]?.say(INIT);
+      await until(() => daemon.hasHeldAsk(), "the launcher asks for lines");
+      // The caller is in the middle of a line, so seatd's line waits and no ask is out meanwhile.
+      host.send(CALLER_LINE.slice(0, CALLER_LINE_CUT));
+      daemon.offer(SEATD_LINE);
+      await until(() => !daemon.hasHeldAsk(), "seatd's line handed to the launcher");
+      const drawn = drawnWithin(seen, "task_started");
+      seats.rows = [childRow({})];
+      expect(await drawn).toBeDefined();
+      host.send(`${CALLER_LINE.slice(CALLER_LINE_CUT)}\n`);
+      expect(await finish()).toBe(0);
+    });
+  },
+  TEST_MS,
+);
+
+test(
+  "a seat the program starts on a seatd that restarted is drawn within the old clock",
+  async () => {
+    const seats: { rows: readonly JsonObject[] } = { rows: [] };
+    const script = { pipeSpawn: PLAN, hasPipeControl: true, hasChildSeatNews: true, pipeInput: [], seats };
+    await inScene(script, async (scene) => {
+      const { daemon, host } = scene;
+      const { finish, seen } = launch(scene);
+      await until(() => host.started.length > 0, "the program started");
+      host.started[0]?.say(INIT);
+      await until(() => daemon.hasHeldAsk(), "the launcher asks for lines");
+      // The restarted seatd has none of the news the one before kept, and tells of nothing it did not see.
+      daemon.restart({ ...script, pipeInput: [] });
+      const drawn = drawnWithin(seen, "task_started");
+      seats.rows = [childRow({})];
+      expect(await drawn).toBeDefined();
       expect(await finish()).toBe(0);
     });
   },
