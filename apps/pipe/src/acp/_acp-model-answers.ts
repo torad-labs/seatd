@@ -28,4 +28,4 @@ const STOPPING_REFUSAL: AcpAnswer = {
   message: `${NOT_ADDED}the running prompt is being cancelled; wait for it to finish, then send this prompt again`,
 };
 
-export { CANCELLED_TURN, END_TURN, ENDED, START_FAILURE, STEER_ANSWER, STOPPING_REFUSAL, WAITING_REFUSAL };
+export { END_TURN, ENDED, START_FAILURE, STEER_ANSWER, STOPPING_REFUSAL, WAITING_REFUSAL };
