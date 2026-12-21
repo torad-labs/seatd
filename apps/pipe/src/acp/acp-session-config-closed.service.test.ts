@@ -79,3 +79,90 @@ test("a later refusal another change carries does not account for an earlier one
   ]);
   expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
 });
+
+test("one reply carrying agy's words accounts for one refusal, not for the two given while two changes waited", () => {
+  const trace = closedAfter([
+    effortLow("d-2"),
+    effortLow("d-3"),
+    REFUSAL,
+    { ...REFUSAL },
+    refusal("d-3", `agy refused: ${REFUSED}`),
+    ...CLOSE,
+    refusal("d-2", CLOSED_UNANSWERED),
+  ]);
+  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
+});
+
+/*
+ * A change's own attempt that failed before a later launch the close ended: `agy` could not be started for a model
+ * pick, or the open an effort change started was refused on the model it opened with. The close of the later launch
+ * does not account for that failure, nor does a later refusal of the same effort another change carries.
+ */
+
+const START_HIDDEN = "an error leaving out why agy could not start";
+const XENON_ID = "gem-4-xenon";
+
+function setNeon(id: string): TraceEvent {
+  return { kind: "control", id, request: { subtype: "set_model", model: OFFERED_MODELS[0]?.desktop ?? "" } };
+}
+
+/** `agy` exits, a model pick finds it cannot be started, and a later pick starts launch 1, which the close ends. */
+function startFailedThenClosed(waiting: readonly TraceEvent[], answered: readonly TraceEvent[]): Trace {
+  return closedAfter([
+    { kind: "exited", launch: 0 },
+    ...waiting,
+    { kind: "start_failed" },
+    ...answered,
+    setNeon("d-4"),
+    { kind: "opened", launch: 1 },
+    { kind: "config", launch: 1, option: "model", value: NEON_ID, refusal: undefined },
+    answer("d-4"),
+    { kind: "input_closed" },
+    { kind: "closed", launch: 1 },
+    refusal("d-2", CLOSED_UNANSWERED),
+  ]);
+}
+
+test("a pick that found agy could not be started, answered by a later launch's close, hides the failure", () => {
+  expect(hiddenOf(startFailedThenClosed([setNeon("d-2")], []))).toEqual([[START_HIDDEN, "d-2"]]);
+});
+
+test("a pick waiting while another's start failed, which that one's reply carried, is cut off by the close", () => {
+  const trace = startFailedThenClosed(
+    [setNeon("d-2"), setNeon("d-3")],
+    [refusal("d-3", "agy could not be started")],
+  );
+  expect(hiddenOf(trace)).toEqual([]);
+});
+
+test("an effort whose open was refused on its model is not excused by a later refusal of the effort on another", () => {
+  const xenonRefused = (launch: number): TraceEvent => ({
+    kind: "config",
+    launch,
+    option: "model",
+    value: XENON_ID,
+    refusal: `model ${XENON_ID} is not offered`,
+  });
+  const trace: Trace = [
+    { kind: "control", id: "d-1", request: { subtype: "initialize" } },
+    { kind: "opened", launch: 0 },
+    xenonRefused(0),
+    { kind: "closed", launch: 0 },
+    answer("d-1"),
+    effortLow("d-2"),
+    { kind: "opened", launch: 1 },
+    xenonRefused(1),
+    { kind: "closed", launch: 1 },
+    setNeon("d-3"),
+    { kind: "opened", launch: 2 },
+    { kind: "config", launch: 2, option: "model", value: NEON_ID, refusal: undefined },
+    answer("d-3"),
+    effortLow("d-4"),
+    { ...REFUSAL, launch: 2 },
+    refusal("d-4", `agy refused: ${REFUSED}`),
+    { kind: "input_closed" },
+    { kind: "closed", launch: 2 },
+    refusal("d-2", CLOSED_UNANSWERED),
+  ];
+  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
+});

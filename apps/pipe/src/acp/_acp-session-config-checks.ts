@@ -144,10 +144,55 @@ function refusalFor(reply: PickerReply): Refusal | undefined {
 }
 
 /**
+ * Every reason that reached the translator while `reply`'s change waited and may have been its own: each refusal of
+ * the value it asked for, each refusal at an open (one the change started may fail on another option), and each start
+ * of `agy` that failed. A refusal is named by itself; a failed start by where it is in the trace.
+ */
+function reasonsWhileWaiting(reply: PickerReply): readonly (Refusal | number)[] {
+  const refusals = reply.refusals.filter(
+    (refusal: Refusal): boolean =>
+      refusal.isAtOpen || reply.value === refusal.value || reply.value === desktopOf(refusal.value),
+  );
+  return [...refusals, ...reply.startFailures];
+}
+
+/** Whether `other`'s reply carries `reason` to Desktop: the refusal's words, or why `agy` could not start. */
+function carries(other: PickerReply, reason: Refusal | number): boolean {
+  if (typeof reason === "number") {
+    return other.startFailures.includes(reason) && other.error.includes(START_FAILURE);
+  }
+  return other.refusals.includes(reason) && other.error.includes(reason.words);
+}
+
+/**
+ * Whether each of `reasons` is carried by a reply of its own among `others`, no reply carrying two: one reply's words
+ * account for one reason, however many changes waited when `agy` gave it. Matched by augmenting paths.
+ */
+function isEachCarriedOnce(reasons: readonly (Refusal | number)[], others: readonly PickerReply[]): boolean {
+  const carrierOf = new Map<PickerReply, number>();
+  const place = (at: number, seen: Set<PickerReply>): boolean => {
+    const reason = reasons[at];
+    const free = others.filter(
+      (other: PickerReply): boolean => reason !== undefined && !seen.has(other) && carries(other, reason),
+    );
+    return free.some((other: PickerReply): boolean => {
+      seen.add(other);
+      const taken = carrierOf.get(other);
+      if (taken !== undefined && !place(taken, seen)) {
+        return false;
+      }
+      carrierOf.set(other, at);
+      return true;
+    });
+  };
+  return reasons.every((_reason: Refusal | number, at: number): boolean => place(at, new Set()));
+}
+
+/**
  * Whether the session's close cut `reply`'s change off before `agy` gave a reason for it: its handler says so, or the
- * close answers it as one still owed when no refusal of its own reached the translator, each `agy` gave meanwhile
- * being carried by the reply to another change (`replies`). A refusal no other reply carries is this change's, so a
- * later one another change carries does not account for an earlier one lost: it is a reason the error owes.
+ * close answers it as one still owed when every reason `agy` gave while it waited is carried by the reply to another
+ * change, one reply to each. A reason no other reply carries, a refused open or a failed start included, is this
+ * change's, so a later launch the close ended, or another reply with the same words, does not account for it.
  */
 function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[]): boolean {
   if (!reply.hasClosedBeforeAnswer) {
@@ -156,12 +201,8 @@ function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[
   if (reply.error === CLOSED_BEFORE_ANSWER) {
     return true;
   }
-  const isCarriedElsewhere = (refusal: Refusal): boolean =>
-    replies.some(
-      (other: PickerReply): boolean =>
-        other !== reply && other.refusals.includes(refusal) && other.error.includes(refusal.words),
-    );
-  return reply.error === CLOSED_UNANSWERED && reasonsFor(reply).every(isCarriedElsewhere);
+  const others = replies.filter((other: PickerReply): boolean => other !== reply);
+  return reply.error === CLOSED_UNANSWERED && isEachCarriedOnce(reasonsWhileWaiting(reply), others);
 }
 
 /** What a refused change's error leaves out of `agy`'s reason, if anything. */
