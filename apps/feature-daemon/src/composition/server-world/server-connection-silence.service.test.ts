@@ -90,7 +90,11 @@ test("the seat is reported silent once it printed nothing for the threshold, and
     silentForMs: QUIET_IN_ALL_MS,
     lastOutputAt: world.clock.now(),
   });
-  expect(events.map((event) => event.kind).toSorted()).toEqual(["output", "resumed", "screen-hash-change"]);
+  expect(events.map((event) => event.kind).toSorted((left, right) => left.localeCompare(right))).toEqual([
+    "output",
+    "resumed",
+    "screen-hash-change",
+  ]);
 
   // The watch starts over from the new output.
   await afterMs(world, THRESHOLD_MS);
