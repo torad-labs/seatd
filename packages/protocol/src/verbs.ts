@@ -14,6 +14,7 @@ import { INBOX_STORE_VERBS } from "./verb-inbox-status.ts";
 import { KILL_EPISODE_VERB } from "./verb-kill-episode.ts";
 import { LOG_OUTPUT_VERB } from "./verb-output-log.ts";
 import { PIPE_RUNTIME_VERBS } from "./verb-pipe-control.ts";
+import { PIPE_MODEL_SWITCHES_VERB } from "./verb-pipe-model-switches.ts";
 import { PIPE_REPORT_VERB, PIPE_SPAWN_VERB } from "./verb-pipe-seat.ts";
 import { QUIESCE_VERB } from "./verb-quiesce.ts";
 import { RESPAWN_VERB } from "./verb-respawn.ts";
@@ -248,6 +249,7 @@ export const VERB_TABLE: VerbTable = {
   seatUsage: SEAT_USAGE_VERB,
   activityHistory: ACTIVITY_HISTORY_VERB,
   pipeSpawn: PIPE_SPAWN_VERB,
+  pipeModelSwitches: PIPE_MODEL_SWITCHES_VERB,
   pipeReport: PIPE_REPORT_VERB,
   ...PIPE_RUNTIME_VERBS,
   seatRename: SEAT_RENAME_VERB,

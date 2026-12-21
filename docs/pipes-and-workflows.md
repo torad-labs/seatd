@@ -178,8 +178,8 @@ one adapter (for programs that speak ACP) and one translator (for editors that d
 
 - **Built in**, shipped with `seatd-pipe`: `claude-stream` (Claude Code), `acp` (agy and any ACP agent), `codex`, and
   `jsonl` (one JSON object per line, named by a field the profile picks). `acp` and `codex` are extracted from today's
-  translators by responsibility, not rewritten: those translators already perform the real handshakes, hidden setup
-  turns, background-job turn ends and silent handoffs that a passive parser would get wrong.
+  translators by responsibility, not rewritten: those translators already perform the real handshakes, background-job
+  turn ends and inline history handoffs that a passive parser would get wrong.
 - **Declarative**, as profile data reloaded on `SIGHUP`: framing, the catalog with each fact's rules (a regular
   expression or JSON field matches) and interfaces, and a template for each action (the profile's `pipeTurn` template
   is already one). A test runner's adapter can declare `tests` from `^(\d+) pass` and `^(\d+) fail` as `progress@1`.

@@ -16,8 +16,7 @@ import { runCodexSession } from "./codex-session.service.ts";
 
 /*
  * Lifecycle tests for `seatd-pipe --codex`: the `<pid>.json` record from startup to EOF, a failed start that closes
- * its child and is retried next turn, a crash during the silent cross-model handoff that respawns and hands off
- * again before the user's turn, SDK MCP calls released when codex dies, and queued messages' text and origin.
+ * its child and is retried next turn, a visible first turn with prior history, SDK MCP calls released when codex dies, and queued messages' text and origin.
  */
 
 const CLOCK_MS = 1_700_000_000_000;
@@ -186,11 +185,7 @@ test("a failed start closes the child it started, and the next turn starts codex
   expect(resultsOf(world).map((line) => line.is_error)).toEqual([true, false]);
 });
 
-test("codex dying during the silent handoff respawns and hands off again before the user's turn", async () => {
-  const crashing = codexServer((_input, self) => {
-    queueMicrotask(() => self.closeIncoming());
-    return { kind: "result", result: { turn: { id: "turn-handoff" } } };
-  });
+test("the first Codex turn includes history and the actual request, with no hidden execution", async () => {
   const turns: string[] = [];
   const respawned = codexServer((input, self) => {
     turns.push(input);
@@ -202,9 +197,6 @@ test("codex dying during the silent handoff respawns and hands off again before 
     existingTranscript: EXISTING_TRANSCRIPT,
     start: () => {
       starts += 1;
-      if (starts === 1) {
-        return crashing.connection;
-      }
       return respawned.connection;
     },
   });
@@ -215,10 +207,10 @@ test("codex dying during the silent handoff respawns and hands off again before 
   stdin.end();
   await running;
 
-  expect(starts).toBe(2);
-  expect(turns).toHaveLength(2);
+  expect(starts).toBe(1);
+  expect(turns).toHaveLength(1);
   expect(turns[0]).toContain("Earlier question");
-  expect(turns[1]).toContain("Continue please");
+  expect(turns[0]).toContain("Continue please");
   expect(resultsOf(world)[0]?.is_error).toBe(false);
 });
 

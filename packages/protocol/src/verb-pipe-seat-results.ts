@@ -164,4 +164,4 @@ function readPipeReportResult(result: JsonValue): ParseResult<PipeReportResult> 
 
 export type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
 export type { PipeReportResult, PipeSpawnResult };
-export { modelSwitchesOf, readPipeReportResult, readPipeSpawnResult };
+export { modelSwitchesOf, readModelSwitches, readPipeReportResult, readPipeSpawnResult };

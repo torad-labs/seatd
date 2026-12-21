@@ -54,8 +54,12 @@ interface ChildStart {
 }
 
 /** `argv` with what an ACP translator is told: which launcher starts it, and at a clear the conversation left. */
-function toldArgvOf(state: SwitchState, start: Pick<ChildStart, "argv" | "succeeds">): readonly string[] {
-  const { wrapper, switches, deps } = state;
+function toldArgvOf(state: SwitchState, start: ChildStart): readonly string[] {
+  const { wrapper, deps } = state;
+  const switches = [...state.switches];
+  if (start.targetSwitch !== undefined) {
+    switches.push(start.targetSwitch);
+  }
   const told = { wrapper, switches, self: deps.self(), launcher: deps.launcher, succeeds: start.succeeds };
   return withLauncherFlags(start.argv, told);
 }
@@ -151,7 +155,10 @@ async function commitChild(
   });
   if (!committed.isRolledBack) {
     if (committed.answering === undefined || !awaitAnswer(state, committed.line, committed.answering)) {
-      state.openTurn?.onControlLine(committed.line, true);
+      const watch = state.openTurn;
+      if (watch !== undefined) {
+        watch.onControlLine(committed.line, true);
+      }
     }
     committed.onTakenOver?.();
   }

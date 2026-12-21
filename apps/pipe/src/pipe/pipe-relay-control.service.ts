@@ -45,7 +45,7 @@ function decideHeldLine(
   host: RelayControlHost,
   options: RelayOptions,
   held: { readonly text: string; readonly isUser: boolean },
-): ControlDecision {
+): ControlDecision | Promise<ControlDecision> {
   try {
     if (held.isUser && options.decideUserLine !== undefined) {
       return options.decideUserLine(held.text);
@@ -138,6 +138,23 @@ async function runSwapDecision(
   await host.putWaiting();
 }
 
+async function preparedDecision(
+  host: RelayControlHost,
+  line: Uint8Array,
+  deciding: Promise<ControlDecision>,
+): Promise<ControlDecision> {
+  host.preparing(line);
+  try {
+    const decision = await deciding;
+    if (host.isClosed()) {
+      return "consume";
+    }
+    return decision;
+  } finally {
+    host.preparing(undefined);
+  }
+}
+
 /** Decides a held line, `text` its decoded form when the caller has it, decoded here otherwise and only once. */
 async function completeControlLine(host: RelayControlHost, line: Uint8Array, text?: string): Promise<void> {
   if (host.options === undefined) {
@@ -151,7 +168,23 @@ async function completeControlLine(host: RelayControlHost, line: Uint8Array, tex
     await passHeldLine(host, line, held);
     return;
   }
-  const decision = decideHeldLine(host, options, held);
+  let decision = decideHeldLine(host, options, held);
+  if (decision instanceof Promise) {
+    decision = await preparedDecision(host, line, decision);
+  }
+  await applyDecision(host, { options, held, line }, decision);
+}
+
+async function applyDecision(
+  host: RelayControlHost,
+  input: {
+    readonly options: RelayOptions;
+    readonly held: { readonly text: string; readonly isUser: boolean };
+    readonly line: Uint8Array;
+  },
+  decision: ControlDecision,
+): Promise<void> {
+  const { options, line, held } = input;
   if (decision === "pass") {
     await passHeldLine(host, line, held);
     return;

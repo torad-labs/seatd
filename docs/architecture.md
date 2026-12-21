@@ -62,6 +62,10 @@ flowchart LR
   A terminal child exit closes input before its remaining stdout is drained: real replies still reach
   Desktop, the private receipt never does, and neither can start another program. Caller stdin EOF
   closes only input; the current program can still speak. Plain Claude handles its own clear.
+  A launcher asks a capable daemon for the current profile's routes on each model selection
+  (`pipeModelSwitches`), without spawning or adopting a seat. A standalone launcher rereads its
+  map. Older daemons supply only launch-time routes. A route change does not move a running
+  conversation until a model is selected.
   A model switch stands once the program started for it accepts the switch. Until it answers, messages
   and other switches wait while Desktop's other requests and answers go on to it. With no turn running,
   Stop cancels the person's messages held behind a switch or a typed `/clear`. Each gets one stopped
@@ -318,18 +322,18 @@ at once or answered done. Codex runs one message at a time, so a message sent du
 for that turn; a request waits only when it is queued, and then holds the messages sent after it
 until it is answered. Send now, and a message sent at priority "now", is decided by
 `codex-send-now.policy.ts` from the phase the session is in (not initialized, Codex starting, the
-silent handoff turn, between it and the message's own turn, a turn running, the ended turn being
+moment before the message starts, a turn running, the ended turn being
 recorded, idle with or without waiting work) and where the message stands (being given, next,
 behind messages only, behind a request, unknown). It is answered `applied` only when the message
 becomes the next one Codex is given; a running turn is stopped for it, and a message still being
-prepared is stopped as soon as Codex names its own turn, never during its handoff. A message that would
+prepared is stopped as soon as Codex names its own turn. A message that would
 still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
 decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends as Claude
 Code ends a stopped turn (`acp-stop-reason.policy.ts`): an `error_during_execution` result with
 `errors` starting `interrupted`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
-reason `cancelled`. A message being prepared (Codex starting, its handoff, the moment before its
-turn) is answered cancelled at once and is never given to Codex as a turn; the handoff runs to its
-end, and the next message's turn carries the stopped message first, marked `[Request interrupted by
+reason `cancelled`. A message being prepared (Codex starting, the moment before its
+turn) is answered cancelled at once and is never given to Codex as a turn. Codex receives history and new input in one visible, interruptible turn.
+After the history, the next turn carries any stopped message, marked `[Request interrupted by
 user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
 running Stop changes nothing. Until the stop a Send now owes is sent, which is once Codex names the
 turn, withdrawing the message it was pressed for takes it back. The ast-grep rule

@@ -19,7 +19,7 @@ import { STOPPED_MARK } from "./codex-owed.policy.ts";
 
 /*
  * What arrives between `turn/start`'s answer and Codex's `turn/started` (codex-interrupt.service.ts): a model or effort
- * change, alone or followed by Stop, and the gap of a silent handoff's turn. Whatever arrives, the turn ends once, a
+ * change, alone or followed by Stop, and the same gap with history. Whatever arrives, the turn ends once, a
  * stop reaches Codex once and only after `turn/started` or never, and nothing of it is carried to the next turn: the
  * next message's turn is not stopped and is given only what is its own (and, after a message stopped before its turn,
  * that message once, marked stopped).
@@ -27,8 +27,6 @@ import { STOPPED_MARK } from "./codex-owed.policy.ts";
 
 const NEW_MODEL = "claude-oai--gpt-5.5";
 const NEW_EFFORT = "high";
-/** After a handoff, Codex's turns are the handoff's, u-1's and u-2's, in that order. */
-const HANDOFF_TURNS = { handoff: 1, u1: 2, u2: 3 } as const;
 
 /** Codex says `turn/started` for `turnId`, and the session has taken it (its lines are handled in one pass). */
 async function codexStarts(world: StartWorld, turnId: string): Promise<void> {
@@ -106,40 +104,37 @@ test.each(CASES)(
   },
 );
 
-test("a handoff's turn between its turn/start answer and turn/started runs to its end; u-1 then runs once", async () => {
-  const world = openStartWorld({ isAnswerHeld: false, onInterrupt: "stops", earlier: EARLIER_CONVERSATION });
-  await firstTurnGiven(world);
-  await codexStarts(world, "turn-1");
-  world.codex.emit(completion("turn-1", "completed"));
-  await codexRuns(world, HANDOFF_TURNS.u1);
-  await waitUntil(() => resultsOf(world).length === 1, "u-1's result");
-  world.stdin.push(userLine("u-2"));
-  await codexRuns(world, HANDOFF_TURNS.u2);
-  await waitUntil(() => resultsOf(world).length === 2, "u-2's result");
-  await closeWorld(world);
-
-  expect(inputOf(world, HANDOFF_TURNS.handoff)).toContain("Prior prompt");
-  expect(interruptedTurns(world)).toEqual([]);
-  expect(stopReasonsOf(world)).toEqual(["end_turn", "end_turn"]);
-  expect(inputOf(world, HANDOFF_TURNS.u2)).not.toContain("message u-1");
-  expect(inputOf(world, HANDOFF_TURNS.u2)).not.toContain(STOPPED_MARK);
-});
-
-test("Stop in a handoff's gap ends u-1 at once; the handoff is not stopped, and u-2 carries u-1 once", async () => {
-  const world = openStartWorld({ isAnswerHeld: false, onInterrupt: "stops", earlier: EARLIER_CONVERSATION });
-  await firstTurnGiven(world);
-  await pressStop(world, "stop-1");
-  await waitUntil(() => resultsOf(world).length === 1, "u-1 answered cancelled");
-  await codexStarts(world, "turn-1");
-  world.codex.emit(completion("turn-1", "completed"));
-  world.stdin.push(userLine("u-2"));
-  await codexRuns(world, 2);
-  await waitUntil(() => resultsOf(world).length === 2, "u-2's result");
-  await closeWorld(world);
-
-  expect(interruptedTurns(world)).toEqual([]);
-  expect(stopReasonsOf(world)).toEqual(["cancelled", "end_turn"]);
-  expect(callsOf(world, "turn/start")).toHaveLength(2);
-  expect(inputOf(world, 2).split("message u-1")).toHaveLength(2);
-  expect(inputOf(world, 2).split(STOPPED_MARK)).toHaveLength(2);
-});
+test.each([
+  { isStopped: true, interrupted: ["turn-1"], reason: "cancelled" },
+  { isStopped: false, interrupted: [], reason: "end_turn" },
+])(
+  "history and u-1 share the first interruptible turn (Stop: $isStopped)",
+  async ({ isStopped, interrupted, reason }) => {
+    const world = openStartWorld({
+      isAnswerHeld: false,
+      onInterrupt: "stops",
+      earlier: EARLIER_CONVERSATION,
+    });
+    await firstTurnGiven(world);
+    expect(inputOf(world, 1)).toContain("Prior prompt");
+    expect(inputOf(world, 1)).toContain("message u-1");
+    if (isStopped) {
+      await pressStop(world, "stop-1");
+    }
+    await codexStarts(world, "turn-1");
+    if (!isStopped) {
+      world.codex.emit(completion("turn-1", "completed"));
+    }
+    await waitUntil(() => resultsOf(world).length === 1, "u-1's result");
+    world.stdin.push(userLine("u-2"));
+    await codexRuns(world, 2);
+    await waitUntil(() => resultsOf(world).length === 2, "u-2's result");
+    await closeWorld(world);
+    expect(interruptedTurns(world)).toEqual(interrupted);
+    expect(stopReasonsOf(world)).toEqual([reason, "end_turn"]);
+    expect(callsOf(world, "turn/start")).toHaveLength(2);
+    expect(inputOf(world, 2)).not.toContain("Prior prompt");
+    expect(inputOf(world, 2)).not.toContain("message u-1");
+    expect(inputOf(world, 2)).not.toContain(STOPPED_MARK);
+  },
+);

@@ -84,7 +84,8 @@ interface SwitchState {
   readonly wrapper: readonly string[];
   readonly env: Record<string, string>;
   readonly initial: InitialProgram;
-  readonly switches: readonly PipeModelSwitch[];
+  switches: readonly PipeModelSwitch[];
+  refreshSwitches?(): Promise<readonly PipeModelSwitch[] | undefined>;
   readonly isStdoutRelayed: boolean;
   readonly isStartedOnTranslator: boolean;
   readonly finished: PromiseWithResolvers<ChildExit>;

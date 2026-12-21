@@ -131,7 +131,7 @@ type QueuedCodexAction =
 
 /**
  * The person's message the queue is giving to Codex, from when it is taken off the queue until it is done with:
- * `preparing` while Codex is started for it and its silent handoff runs, `turn` from when its own turn starts until
+ * `preparing` while Codex is started for it, `turn` from when its own turn starts until
  * that turn ends, `after-turn` while the ended turn is recorded, and `stopped` once the person stopped it while it was
  * prepared: it was answered cancelled then, and its own turn never starts. A Send now cannot stop a turn Codex has not
  * started yet, so a waiting message sent now owes a stop (`sentNowAhead`) until Codex says `turn/started` for the
@@ -141,12 +141,6 @@ interface CodexInFlight {
   readonly uuid: string;
   stage: "preparing" | "stopped" | "turn" | "after-turn";
   readonly sentNowAhead: Set<string>;
-}
-
-interface CodexHandoff {
-  readonly text: string;
-  /** The last transcript record the handoff covers; `null` for an empty transcript. */
-  readonly through: string | null;
 }
 
 interface StoppedUnrecorded {
@@ -190,11 +184,8 @@ interface CodexState {
   currentModel: string;
   effort: string | undefined;
   permissionMode: string;
-  /**
-   * The conversation Codex's thread is owed, handed in a silent turn before the next message's, and the transcript
-   * record it runs through: once it is delivered, the session map says Codex holds the transcript up to there.
-   */
-  pendingHandoff: CodexHandoff | undefined;
+  /** Context carried in the next accepted turn, never run by itself. */
+  pendingHandoff: string | undefined;
   pendingGuidance: string | undefined;
   /**
    * The messages the person stopped before Codex was given them, which the next message's turn carries first, each
@@ -238,7 +229,6 @@ export type {
   CodexAsked,
   CodexClientMethod,
   CodexConnection,
-  CodexHandoff,
   CodexLineState,
   CodexSessionDeps,
   CodexStartOptions,

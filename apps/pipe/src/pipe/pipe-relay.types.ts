@@ -74,7 +74,7 @@ type ControlDecision =
 
 interface RelayOptions {
   readonly controlPrefixes: readonly string[];
-  onControlLine(line: string): ControlDecision;
+  onControlLine(line: string): ControlDecision | Promise<ControlDecision>;
   onHeldUnwritten?(line: string, isTerminal: boolean): void;
   /**
    * A write to the program's input failed. Called before the relay closes; true when the failure was taken over (a
