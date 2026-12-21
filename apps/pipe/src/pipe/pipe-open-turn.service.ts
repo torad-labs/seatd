@@ -1,20 +1,22 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
 import { forgetAsked, type RequestAnswer, seatLineOf } from "./pipe-open-turn.policy.ts";
 import { admitInput } from "./pipe-open-turn-admission.service.ts";
-import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
 import {
   closeOut,
   emitFailedSwitchError,
+  payOwedOf,
+  refuseRequest,
+  settleControls,
+} from "./pipe-open-turn-close.service.ts";
+import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
+import {
   endTurn,
   hasQueuedInput,
   isLedgerOpen,
   isLedgerStarted,
   type Ledger,
   newLedger,
-  payOwedOf,
-  refuseRequest,
   rememberOnSuccess,
-  settleControls,
 } from "./pipe-open-turn-ledger.service.ts";
 import { type OutputObservers, readChildLine } from "./pipe-open-turn-output.service.ts";
 import {

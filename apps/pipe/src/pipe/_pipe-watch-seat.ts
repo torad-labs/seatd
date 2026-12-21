@@ -1,0 +1,88 @@
+import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { createOpenTurnWatch } from "./pipe-open-turn.service.ts";
+import type { PipeChild } from "./pipe-run.types.ts";
+import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
+
+/* A seat's turn watch over stand-in programs: what each program writes, and every line Desktop is handed. */
+
+const encoder = new TextEncoder();
+const LAST_LINE_WAIT_MS = 2000;
+
+interface Program {
+  readonly child: PipeChild;
+  say(line: string): void;
+  stop(): void;
+}
+
+function createProgram(pid: number): Program {
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const output = new ReadableStream<Uint8Array>({
+    start: (started: ReadableStreamDefaultController<Uint8Array>): void => {
+      controller = started;
+    },
+  });
+  const child: PipeChild = {
+    pid,
+    exited: Promise.withResolvers<never>().promise,
+    signal: (): void => undefined,
+    input: undefined,
+    output,
+  };
+  return {
+    child,
+    say: (line: string): void => controller?.enqueue(encoder.encode(`${line}\n`)),
+    stop: (): void => controller?.close(),
+  };
+}
+
+interface Seat {
+  lines(): readonly string[];
+  attach(program: Program): void;
+  /** Desktop sends a message to the running program. */
+  admit(line: string): void;
+  /**
+   * Every line Desktop was handed, once `last` is among them. A program's lines are read only after the program
+   * before it is read to its end and closed, so a line of the newest program proves all before it are settled.
+   */
+  linesThrough(last: string): Promise<readonly string[]>;
+}
+
+function createSeat(): Seat {
+  const written: string[] = [];
+  let watch: ReturnType<typeof createOpenTurnWatch> | undefined;
+  const stdout = createStdoutRelay(
+    (bytes: Uint8Array): void => {
+      written.push(new TextDecoder().decode(bytes));
+    },
+    { onLine: (line: string): void => watch?.onChildLine(line) },
+  );
+  watch = createOpenTurnWatch(stdout, {
+    frames: pipeBindings.process.desktop.frames,
+    uuid: () => "uuid-1",
+  });
+  const lines = (): readonly string[] =>
+    written
+      .join("")
+      .split("\n")
+      .filter((line) => line.length > 0);
+  return {
+    lines,
+    attach: (program: Program): void => watch.attach(program.child),
+    admit: (line: string): void => {
+      watch.onUserLine(line);
+    },
+    linesThrough: async (last: string): Promise<readonly string[]> => {
+      for (let waited = 0; waited < LAST_LINE_WAIT_MS && !lines().includes(last); waited += 1) {
+        await Bun.sleep(1);
+      }
+      return lines();
+    },
+  };
+}
+
+async function settle(): Promise<void> {
+  await Bun.sleep(1);
+}
+
+export type { Program };
+export { createProgram, createSeat, settle };

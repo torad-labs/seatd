@@ -1,6 +1,12 @@
 import { seatLineOf } from "./pipe-open-turn.policy.ts";
-import { isLedgerOpen, type Ledger, readOutput, type TurnUsage } from "./pipe-open-turn-ledger.service.ts";
-import { endsTurn, type ResultRead, readResult } from "./pipe-result.policy.ts";
+import {
+  forgetReplayedTurn,
+  isLedgerOpen,
+  type Ledger,
+  readOutput,
+  type TurnUsage,
+} from "./pipe-open-turn-ledger.service.ts";
+import { endsTurn, isHistory, type ResultRead, readResult } from "./pipe-result.policy.ts";
 
 /*
  * One line of a program's output, read into the ledger of the program that wrote it (`pipe-open-turn.service.ts`).
@@ -24,32 +30,45 @@ interface OutputState {
   readonly reading: Ledger;
 }
 
-/** Reads a result against the launch's results so far. False when it ends no turn: a replay, a copy, no JSON. */
-function admitResult(state: OutputState, observers: OutputObservers, line: string): boolean {
+/**
+ * Reads a result against the launch's results so far and remembers a fresh one. A result that ends no turn changes
+ * nothing live: history coming by again only takes back a turn that nothing but a replayed echo had opened.
+ */
+function admitResult(state: OutputState, line: string): ResultRead {
   const result = readResult(state.endedResults, line);
   if (result.key !== undefined) {
     state.endedResults.add(result.key);
   }
-  // A replaced program's last lines settle its own ledger and bill nothing to the program that took its place.
-  if (state.reading === state.running) {
-    observers.onResult?.(result);
+  if (isHistory(result.disposition)) {
+    forgetReplayedTurn(state.reading);
   }
-  return endsTurn(result.disposition);
+  return result;
 }
 
 function readChildLine(state: OutputState, observers: OutputObservers, line: string): void {
   const read = seatLineOf(line);
-  if (read.kind === "result" && !admitResult(state, observers, line)) {
-    return;
-  }
   // Draining a replaced program settles its ledger but cannot open a prompt or bill its successor.
   const isCurrent = state.reading === state.running;
-  const kind = readOutput(state.reading, line, read);
-  if (isCurrent) {
+  let result: ResultRead | undefined;
+  let kind: TurnUsage["kind"] | undefined;
+  if (read.kind === "result") {
+    result = admitResult(state, line);
+  }
+  const isTaken = result === undefined || endsTurn(result.disposition);
+  if (isTaken) {
+    kind = readOutput(state.reading, line, read);
+  }
+  if (!isCurrent) {
+    return;
+  }
+  if (isTaken) {
     observers.onCurrentLine?.(line);
-    if (kind !== undefined) {
-      observers.onUsage?.(line, { kind, isOpen: isLedgerOpen(state.running) });
-    }
+  }
+  if (result !== undefined) {
+    observers.onResult?.(result);
+  }
+  if (kind !== undefined) {
+    observers.onUsage?.(line, { kind, isOpen: isLedgerOpen(state.running) });
   }
 }
 

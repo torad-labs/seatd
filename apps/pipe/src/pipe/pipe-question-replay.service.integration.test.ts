@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { ACCEPTED, ASK, launch, NEXT, PLAN, RESULT } from "./_pipe-meter-scene.ts";
-import { wireOf } from "./_pipe-question-scene.ts";
+import { asEscapedChild, wireOf } from "./_pipe-question-scene.ts";
 import { inScene, PROGRAM, type Scene, SEAT, PLAN as SEAT_PLAN, until } from "./_pipe-scene.ts";
 import { type Script, UNKNOWN_TOKEN } from "./_pipe-stand-in.ts";
 import { acceptSwitch, cliArgv, switchPlan } from "./_pipe-switch-scene.ts";
@@ -75,6 +75,11 @@ const BETWEEN: readonly Between[] = [
   {
     name: "a subagent's result",
     frame: withFields(NEXT_FRAME, wireOf([["parent_tool_use_id", "child"]])),
+    outcome: "answered",
+  },
+  {
+    name: "a subagent's result, its parent key written with an escape",
+    frame: asEscapedChild(NEXT),
     outcome: "answered",
   },
   {

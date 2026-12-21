@@ -1,30 +1,29 @@
-import type { DesktopRecord, DesktopTurnFrames } from "./pipe-desktop.port.ts";
 import {
   anonymousEchoOf,
   type DesktopRequest,
   type InputKey,
+  isReplayedEcho,
   type RequestAnswer,
   resultOwnerOf,
   type SeatLine,
   seatLineOf,
   uuidOfUserLine,
 } from "./pipe-open-turn.policy.ts";
-import { type ClosingWords, unstartedWords } from "./pipe-open-turn-words.policy.ts";
-import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 /**
- * Reads lines for one program under a Desktop pipe seat (`pipe-open-turn.service.ts`) and closes what it left open
- * when stopped: owed lines, unanswered requests, the program's requests, and an open turn. A turn is open while it
- * runs or holds an untaken message; a withdrawn message keeps nothing open.
+ * Reads lines for one program under a Desktop pipe seat (`pipe-open-turn.service.ts`) into what it has open with
+ * Desktop: owed lines, unanswered requests, the program's requests, and an open turn. A turn is open while it runs
+ * or holds an untaken message; a withdrawn message keeps nothing open. `pipe-open-turn-close.service.ts` closes
+ * what a stopped program left open.
  */
-
-const INTERRUPT_SUBTYPE = "interrupt";
 
 /** What one program under the seat has open with Desktop. */
 interface Ledger {
   isTurnStarted: boolean;
   /** Whether `system/session_state_changed` last reported the program running (`running`/`requires_action`). */
   isRunningSaid: boolean;
+  /** Whether the open turn has only replayed echoes of no message held here to show for itself: maybe history. */
+  isOnlyReplayed: boolean;
   readonly pending: Set<InputKey>;
   /** Repeated echoes of the same generated UUID cannot pay for two identical anonymous inputs. */
   readonly taken: Set<string>;
@@ -52,6 +51,7 @@ function newLedger(): Ledger {
   return {
     isTurnStarted: false,
     isRunningSaid: false,
+    isOnlyReplayed: false,
     pending: new Set(),
     taken: new Set(),
     pendingReceipts: new Set(),
@@ -84,6 +84,7 @@ function hasQueuedInput(ledger: Ledger): boolean {
 function endTurn(ledger: Ledger): void {
   ledger.isTurnStarted = false;
   ledger.isRunningSaid = false;
+  ledger.isOnlyReplayed = false;
   ledger.pending.clear();
   for (const remove of ledger.pendingReceipts) {
     remove();
@@ -114,6 +115,16 @@ function takeEcho(ledger: Ledger, key: InputKey, uuid: string | undefined): void
   ledger.pending.delete(key);
 }
 
+/** A replayed echo that pays for no message held here may be history; any other line of a turn is work. */
+function noteWork(
+  ledger: Ledger,
+  line: string,
+  read: { isUser: boolean; echoed: InputKey | undefined },
+): void {
+  const isReplayed = read.isUser && read.echoed === undefined && isReplayedEcho(line);
+  ledger.isOnlyReplayed = isReplayed && (ledger.isOnlyReplayed || !ledger.isTurnStarted);
+}
+
 function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
   let echoed: InputKey | undefined;
   let uuid: string | undefined;
@@ -131,6 +142,7 @@ function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
       ledger.taken.add(uuid);
     }
   }
+  noteWork(ledger, line, { isUser, echoed });
   if (!ledger.isTurnStarted) {
     ledger.isTurnStarted = true;
     ledger.first = echoed;
@@ -164,8 +176,20 @@ function readResult(ledger: Ledger, line: string): void {
   }
   ledger.first = undefined;
   ledger.isTurnStarted = false;
+  ledger.isOnlyReplayed = false;
   if (ledger.pending.size === 0) {
     ledger.taken.clear();
+  }
+}
+
+/**
+ * A result the program wrote before came by again. It ends no turn, but a turn only replayed echoes opened is the
+ * history that result ended long ago, and is taken back: nothing runs, and stopping the program owes Desktop nothing.
+ */
+function forgetReplayedTurn(ledger: Ledger): void {
+  if (ledger.isOnlyReplayed) {
+    ledger.isTurnStarted = false;
+    ledger.isOnlyReplayed = false;
   }
 }
 
@@ -220,83 +244,15 @@ function readOutput(ledger: Ledger, line: string, read: SeatLine): TurnUsage["ki
   return undefined;
 }
 
-/** The answer Desktop gets for a request the stopped program left: an interrupt did stop the turn; the rest failed. */
-function answerOf(
-  frames: DesktopTurnFrames,
-  answer: { readonly requestId: string; readonly subtype: string; readonly error: string },
-): DesktopRecord {
-  const { requestId, subtype, error } = answer;
-  if (subtype === INTERRUPT_SUBTYPE) {
-    return frames.controlOk(requestId);
-  }
-  return frames.controlError(requestId, error);
-}
-
-/** Writes what `ledger`'s program owes Desktop, if it still owes it. */
-function payOwedOf(stdout: StdoutRelay, ledger: Ledger): void {
-  for (const line of ledger.owed.splice(0)) {
-    stdout.insertLine(line);
-  }
-}
-
-function settleControls(stdout: StdoutRelay, ledger: Ledger, frames: DesktopTurnFrames, error: string): void {
-  for (const { requestId, subtype } of ledger.desktopAsked.values()) {
-    stdout.insertLine(JSON.stringify(answerOf(frames, { requestId, subtype, error })));
-  }
-  for (const requestId of ledger.programAsked) {
-    stdout.insertLine(JSON.stringify(frames.controlCancelRequest(requestId)));
-  }
-  ledger.desktopAsked.clear();
-  ledger.programAsked.clear();
-}
-
-function closeOut(
-  stdout: StdoutRelay,
-  ledger: Ledger,
-  closing: { uuid(): string; readonly words: ClosingWords; readonly frames: DesktopTurnFrames },
-): void {
-  const { uuid, words, frames } = closing;
-  payOwedOf(stdout, ledger);
-  settleControls(stdout, ledger, frames, words.unanswered);
-  if (!isLedgerOpen(ledger)) {
-    return;
-  }
-  endTurn(ledger);
-  const context = { sessionId: stdout.sessionId() ?? "", uuid };
-  stdout.insertLine(JSON.stringify(frames.errorResultFrame(context, words.turn)));
-  stdout.insertLine(JSON.stringify(frames.sessionStateChangedFrame(context, "idle")));
-}
-
-/** Answers Desktop's request `line` with an error saying `reason`; a line that asks nothing is answered nothing. */
-function refuseRequest(stdout: StdoutRelay, frames: DesktopTurnFrames, line: string, reason: string): void {
-  const asked = seatLineOf(line);
-  if (asked.kind === "request") {
-    stdout.insertLine(JSON.stringify(frames.controlError(asked.requestId, reason)));
-  }
-}
-
-function emitFailedSwitchError(
-  stdout: StdoutRelay,
-  frames: DesktopTurnFrames,
-  failedSwitch: { readonly line: string; readonly model: string },
-): void {
-  const { unanswered } = unstartedWords(failedSwitch.model, "modelChange");
-  refuseRequest(stdout, frames, failedSwitch.line, unanswered);
-}
-
 export type { Ledger, TurnUsage };
 export {
-  closeOut,
-  emitFailedSwitchError,
   endTurn,
+  forgetReplayedTurn,
   hasQueuedInput,
   isLedgerOpen,
   isLedgerStarted,
   newLedger,
   openTurn,
-  payOwedOf,
   readOutput,
-  refuseRequest,
   rememberOnSuccess,
-  settleControls,
 };

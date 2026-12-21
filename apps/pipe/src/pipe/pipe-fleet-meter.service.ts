@@ -46,7 +46,7 @@ function increase(previous: Reading | undefined, current: Reading | undefined): 
  * unidentifiable result, contradictory total or replacement breaks the chain.
  */
 function billResult(state: MeterState, { disposition, frame }: ResultRead): void {
-  if (disposition === "replay" || frame === undefined) {
+  if (disposition === "replay" || disposition === "nested" || frame === undefined) {
     return;
   }
   if (disposition === "unidentified") {

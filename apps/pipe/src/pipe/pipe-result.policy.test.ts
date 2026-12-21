@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { wireOf } from "./_pipe-question-scene.ts";
+import { asEscapedChild, wireOf } from "./_pipe-question-scene.ts";
 import { endsTurn, type ResultDisposition, readResult } from "./pipe-result.policy.ts";
 
 /*
  * Which result lines end a turn: the first sighting of an identity and a result with no identity do; a replay, a copy
- * of an identity already seen and a line Desktop cannot read do not. The launcher decides this once for every launch,
- * so a question asked after a result survives a replay of that result whether or not the daemon meters the seat.
+ * of an identity already seen, a subagent's result however its line is spelled and a line Desktop cannot read do
+ * not. The launcher decides this once for every launch, so a question asked after a result survives a replay of that
+ * result whether or not the daemon meters the seat.
  */
 
 const FIRST = "271fd683-d1cd-4f1a-aecf-c8526ab09319";
@@ -84,6 +85,63 @@ const ROWS: readonly Row[] = [
     disposition: "fresh",
     isTurnEnd: true,
     key: SECOND,
+  },
+  {
+    name: "a subagent's result is nested and ends nothing",
+    seen: [],
+    line: resultLine({ uuid: SECOND, ...wireOf([["parent_tool_use_id", "child"]]) }),
+    disposition: "nested",
+    isTurnEnd: false,
+  },
+  {
+    name: "a subagent's result is nested when its parent key is written with an escape",
+    seen: [],
+    line: asEscapedChild(resultLine({ uuid: SECOND })),
+    disposition: "nested",
+    isTurnEnd: false,
+  },
+  {
+    name: "a parent that is empty or no string is still a parent",
+    seen: [],
+    line: resultLine({ uuid: SECOND, ...wireOf([["parent_tool_use_id", ""]]) }),
+    disposition: "nested",
+    isTurnEnd: false,
+  },
+  {
+    name: "a parent that is a number is still a parent",
+    seen: [],
+    line: resultLine({ uuid: SECOND, ...wireOf([["parent_tool_use_id", 0]]) }),
+    disposition: "nested",
+    isTurnEnd: false,
+  },
+  {
+    name: "a null parent is no parent",
+    seen: [],
+    line: resultLine({ uuid: SECOND, ...wireOf([["parent_tool_use_id", null]]) }),
+    disposition: "fresh",
+    isTurnEnd: true,
+    key: SECOND,
+  },
+  {
+    name: "a sidechain's result is nested",
+    seen: [],
+    line: resultLine({ uuid: SECOND, isSidechain: true }),
+    disposition: "nested",
+    isTurnEnd: false,
+  },
+  {
+    name: "a line whose type reads otherwise in the end is no result",
+    seen: [],
+    line: `{"type":"result","uuid":"${SECOND}","type":"assistant"}`,
+    disposition: "nested",
+    isTurnEnd: false,
+  },
+  {
+    name: "a nested result marked a replay is nested: its identity is never remembered",
+    seen: [],
+    line: resultLine({ uuid: SECOND, isReplay: true, isSidechain: true }),
+    disposition: "nested",
+    isTurnEnd: false,
   },
   {
     name: "a line that starts as a result and is no JSON object ends nothing",

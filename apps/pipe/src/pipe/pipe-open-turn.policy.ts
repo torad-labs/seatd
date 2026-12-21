@@ -266,6 +266,11 @@ function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): Anonymou
   return undefined;
 }
 
+/** Whether a user line is an echo the program marked a replay: a message it shows again, taken now or long ago. */
+function isReplayedEcho(line: string): boolean {
+  return line.includes('"isReplay"') && parsed(line)?.isReplay === true;
+}
+
 /** A program no longer owes Desktop an answer to its request `line`: the request leaves `asked`. */
 function forgetAsked(asked: { delete(requestId: string): boolean }, line: string): void {
   const read = seatLineOf(line);
@@ -279,6 +284,7 @@ export {
   anonymousEchoOf,
   forgetAsked,
   inputKeyOf,
+  isReplayedEcho,
   parsed as parsedSeatLine,
   recordOf,
   resultOwnerOf,
