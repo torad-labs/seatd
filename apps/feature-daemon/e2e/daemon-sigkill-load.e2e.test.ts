@@ -27,7 +27,15 @@ interface Ledger {
   readonly acknowledged: Map<string, Set<string>>;
   /** Lines whose write failed or was cut off by a kill, by seat: they may or may not have reached the program. */
   readonly uncertain: Map<string, Set<string>>;
+  /** The seats a write was acknowledged for in each load window: before the first kill, and after each restart. */
+  readonly windows: Map<number, Set<string>>;
   sent: number;
+}
+
+/** Where the run is: the load window writes are counted in, none while a kill and restart are under way. */
+interface Load {
+  isStopped: boolean;
+  window: number | undefined;
 }
 
 function seatAt(index: number): string {
@@ -57,22 +65,27 @@ async function launch(rig: HolderActivityRig): Promise<ReadonlyMap<string, numbe
       }),
     );
     const status = unwrap(await rig.host.status(seat));
-    pids.set(seat, status.process?.pid ?? 0);
+    const { pid } = status.process;
+    if (pid === undefined) {
+      throw new Error(`${seat} started no process`);
+    }
+    pids.set(seat, pid);
   }
   return pids;
 }
 
-function note(map: Map<string, Set<string>>, seat: string, line: string): void {
+function note<Key>(map: Map<Key, Set<string>>, seat: Key, line: string): void {
   const lines = map.get(seat) ?? new Set();
   lines.add(line);
   map.set(seat, lines);
 }
 
-/** One client's paced writes, round the seats, until `stop` is set. Every line is unique. */
-async function writeUntil(rig: HolderActivityRig, ledger: Ledger, stop: { isSet: boolean }): Promise<void> {
-  while (!stop.isSet) {
+/** One client's paced writes, round the seats, until the load stops. Every line is unique. */
+async function writeUntil(rig: HolderActivityRig, ledger: Ledger, load: Load): Promise<void> {
+  while (!load.isStopped) {
     const seat = seatAt(ledger.sent % SEATS);
     const line = `line-${ledger.sent}`;
+    const { window } = load;
     ledger.sent += 1;
     try {
       const written = await rig.host.write({ seat, bytes: `${line}${NEWLINE}` });
@@ -81,6 +94,10 @@ async function writeUntil(rig: HolderActivityRig, ledger: Ledger, stop: { isSet:
         kept = ledger.acknowledged;
       }
       note(kept, seat, line);
+      // Counted only when the window it began in is still the one under way: no kill cut across it.
+      if (written.ok && window !== undefined && window === load.window) {
+        note(ledger.windows, window, seat);
+      }
     } catch (error) {
       ledger.thrown.add(String(error));
       note(ledger.uncertain, seat, line);
@@ -97,7 +114,7 @@ async function killAndRecover(rig: HolderActivityRig, pids: ReadonlyMap<string, 
   for (const [seat, pid] of pids) {
     await until(async () => {
       const status = await rig.host.status(seat);
-      return (status.ok && status.value.process?.pid === pid && !status.value.process.hasExited) || undefined;
+      return (status.ok && status.value.process.pid === pid && !status.value.process.hasExited) || undefined;
     }, `${seat} back with pid ${pid}`);
   }
   return performance.now() - killedAt;
@@ -197,18 +214,30 @@ test(
     const rig = await holderActivityRig();
     try {
       const pids = await launch(rig);
-      const ledger: Ledger = { thrown: new Set(), acknowledged: new Map(), uncertain: new Map(), sent: 0 };
-      const stop = { isSet: false };
-      const writing = writeUntil(rig, ledger, stop);
+      const ledger: Ledger = {
+        thrown: new Set(),
+        acknowledged: new Map(),
+        uncertain: new Map(),
+        windows: new Map(),
+        sent: 0,
+      };
+      const load: Load = { isStopped: false, window: 0 };
+      const writing = writeUntil(rig, ledger, load);
       const recoveries: number[] = [];
       for (let kill = 0; kill < KILLS; kill += 1) {
         await Bun.sleep(LOAD_MS);
+        load.window = undefined;
         recoveries.push(await killAndRecover(rig, pids));
+        load.window = kill + 1;
       }
       await Bun.sleep(LOAD_MS);
-      stop.isSet = true;
+      load.isStopped = true;
       await writing;
       const verdict = verdictOf(ledger, await settledLines(rig, ledger));
+      const seatsWritten = Array.from(
+        { length: KILLS + 1 },
+        (_, window) => ledger.windows.get(window)?.size ?? 0,
+      );
       const acknowledged = [...ledger.acknowledged.values()].reduce((sum, lines) => sum + lines.size, 0);
       await keepEvidence({
         seats: SEATS,
@@ -220,10 +249,13 @@ test(
         lost: verdict.lost.length,
         duplicated: verdict.duplicated.length,
         unknown: verdict.unknown.length,
+        seatsWrittenPerWindow: seatsWritten,
         recoveryMs: recoveries.map(Math.round),
         thrown: [...ledger.thrown],
       });
-      expect(acknowledged).toBeGreaterThan(0);
+      // Every seat took writes in every window, the one after the last restart among them: a daemon that came back
+      // refusing them would leave every later line uncertain, and pass the line checks with nothing to check.
+      expect(seatsWritten).toEqual(Array.from({ length: KILLS + 1 }, () => SEATS));
       expect(verdict).toMatchObject({ lost: [], duplicated: [], unknown: [] });
       for (const recovery of recoveries) {
         expect(recovery).toBeLessThan(RECOVERY_LIMIT_MS);

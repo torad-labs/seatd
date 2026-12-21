@@ -8,7 +8,8 @@
  * holder and daemon start first and launch N seats whose programs append each line they read to their own file.
  * Then, keeping the holder: the release daemon stops and this tree's daemon starts over the same root (the upgrade);
  * this tree's daemon stops and the release's starts again (the rollback); and this tree's starts once more. After
- * each step it checks that every seat still runs the process it had and that a line written to it lands once. It
+ * each step it checks that every seat still runs the process it had, and that its file reads every line written to it
+ * so far, each once and in order. It
  * prints a table of the steps and exits 1 if any check failed. Linux and macOS.
  */
 
@@ -16,6 +17,7 @@ import { createSeatdClient, type SeatdClient } from "../packages/client/src/seat
 import { DATABASE_SCHEMA } from "../packages/protocol/src/database-schema.ts";
 import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 import { runCommand } from "./systemd-acceptance/systemd-scope-rig.ts";
+import { type Fleet, launch, seatsHold, textOf, until } from "./upgrade-rollback-seats.ts";
 
 const TRAILING_SLASH = /\/$/u;
 const HERE = Bun.fileURLToPath(new URL("..", import.meta.url)).replace(TRAILING_SLASH, "");
@@ -31,8 +33,6 @@ const NEWER_DATABASE = /seatd\.db is at schema (?<schema>\d+), newer than this s
 const DECIMAL = /^\d+$/u;
 const DEFAULT_SEATS = 8;
 const WAIT_MS = 20_000;
-const POLL_MS = 50;
-const NEWLINE = "\n";
 /** The caller's root and screen library would point both builds elsewhere; a service's own variables are not theirs. */
 const OMITTED_ENV: readonly string[] = [
   ...[SEATD_VARIABLE.root, SEATD_VARIABLE.screenEngineLibrary].flatMap((variable) => [
@@ -66,10 +66,10 @@ function runOf(args: readonly string[]): Run {
   let seats = DEFAULT_SEATS;
   if (seatsAt >= 0) {
     const value = args[seatsAt + 1] ?? "";
-    if (!DECIMAL.test(value)) {
+    seats = Number(value);
+    if (!DECIMAL.test(value) || seats < 1 || !Number.isSafeInteger(seats)) {
       throw new Error(USAGE);
     }
-    seats = Number(value);
   }
   if (!args.includes("--from") || from === undefined || from.startsWith("--")) {
     throw new Error(USAGE);
@@ -84,22 +84,6 @@ function runOf(args: readonly string[]): Run {
   env.HOME = home;
   env[SEATD_VARIABLE.root.current] = `${home}/state`;
   return { home, root: `${home}/state`, env, from: from.replace(TRAILING_SLASH, ""), seats };
-}
-
-async function until<T>(read: () => Promise<T | undefined>, what: string): Promise<T> {
-  const deadline = Date.now() + WAIT_MS;
-  const attempt = async (): Promise<T> => {
-    const value = await read();
-    if (value !== undefined) {
-      return value;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for ${what}`);
-    }
-    await Bun.sleep(POLL_MS);
-    return await attempt();
-  };
-  return await attempt();
 }
 
 function start(run: Run, tree: string, entry: string, log: string): Bun.Subprocess {
@@ -128,72 +112,6 @@ async function connect(run: Run, daemon: Bun.Subprocess): Promise<SeatdClient> {
   }, "the daemon's socket");
 }
 
-function seatAt(index: number): string {
-  return `upgrade-${index}`;
-}
-
-function linesFile(run: Run, seat: string): string {
-  return `${run.home}/work/${seat}.lines`;
-}
-
-async function launch(run: Run, host: SeatdClient): Promise<Map<string, number>> {
-  const program = 'stty -echo; while IFS= read -r line; do printf "%s\\n" "$line" >> "$1"; done';
-  const seats = Array.from({ length: run.seats }, (_, index) => seatAt(index));
-  const pids = await Promise.all(
-    seats.map(async (seat) => {
-      const spawned = await host.spawn({
-        seat,
-        provider: "/bin/sh",
-        extraArgs: ["-c", program, "sh", linesFile(run, seat)],
-        workDir: `${run.home}/work`,
-      });
-      if (!spawned.ok) {
-        throw new Error(`Could not launch ${seat}: ${JSON.stringify(spawned.error)}`);
-      }
-      const status = await host.status(seat);
-      return [seat, (status.ok && status.value.process?.pid) || 0] as const;
-    }),
-  );
-  return new Map(pids);
-}
-
-/** Every seat answers with the process it had, and a line written to each lands in its file exactly once. */
-async function seatsHold(
-  run: Run,
-  host: SeatdClient,
-  expected: { pids: Map<string, number>; line: string },
-): Promise<string> {
-  const startedAt = performance.now();
-  await Promise.all(
-    [...expected.pids].map(([seat, pid]) =>
-      until(async () => {
-        const status = await host.status(seat);
-        return (
-          (status.ok && status.value.process?.pid === pid && !status.value.process.hasExited) || undefined
-        );
-      }, `${seat} with pid ${pid}`),
-    ),
-  );
-  const backMs = Math.round(performance.now() - startedAt);
-  await Promise.all(
-    [...expected.pids.keys()].map(async (seat) => {
-      const written = await host.write({ seat, bytes: `${expected.line}${NEWLINE}` });
-      if (!written.ok) {
-        throw new Error(`${seat} refused ${expected.line}: ${JSON.stringify(written.error)}`);
-      }
-      await until(async () => {
-        const lines = (await textOf(linesFile(run, seat))).split(NEWLINE);
-        const count = lines.filter((line) => line === expected.line).length;
-        if (count > 1) {
-          throw new Error(`${seat} read ${expected.line} ${count} times`);
-        }
-        return count === 1 || undefined;
-      }, `${expected.line} in ${seat}'s file`);
-    }),
-  );
-  return `${expected.pids.size} seats back in ${backMs} ms, same processes; one line each landed once`;
-}
-
 async function stopDaemon(host: SeatdClient | undefined, daemon: Bun.Subprocess): Promise<number> {
   host?.close();
   daemon.kill("SIGTERM");
@@ -207,15 +125,6 @@ async function step(steps: Step[], name: string, body: () => Promise<string>): P
   } catch (error) {
     steps.push({ step: name, isPassed: false, detail: String(error) });
   }
-}
-
-/** A file's text, or nothing while it has not been written yet. */
-async function textOf(path: string): Promise<string> {
-  const file = Bun.file(path);
-  if (!(await file.exists())) {
-    return "";
-  }
-  return await file.text();
 }
 
 async function rollback(run: Run, steps: Step[]): Promise<void> {
@@ -240,33 +149,56 @@ async function rollback(run: Run, steps: Step[]): Promise<void> {
   });
 }
 
+/** The daemon running now and the client connected to it, which the run stops however it ends. */
+interface Running {
+  daemon: Bun.Subprocess | undefined;
+  host: SeatdClient | undefined;
+}
+
+async function runDaemon(
+  run: Run,
+  running: Running,
+  from: { tree: string; log: string },
+): Promise<SeatdClient> {
+  running.daemon = start(run, from.tree, DAEMON_ENTRY, from.log);
+  running.host = await connect(run, running.daemon);
+  return running.host;
+}
+
+async function endDaemon(running: Running): Promise<void> {
+  const { daemon, host } = running;
+  running.daemon = undefined;
+  running.host = undefined;
+  if (daemon !== undefined) {
+    await stopDaemon(host, daemon);
+  }
+}
+
 async function check(run: Run): Promise<readonly Step[]> {
   const steps: Step[] = [];
   await runCommand(["mkdir", "-m", "700", "-p", run.root, `${run.home}/work`]);
   const holder = start(run, run.from, HOLDER_ENTRY, "holder.log");
+  const running: Running = { daemon: undefined, host: undefined };
   try {
     await until(
       async () => (await textOf(`${run.home}/holder.log`)).includes(HOLDER_READY) || undefined,
       "the release's holder",
     );
-    const release = start(run, run.from, DAEMON_ENTRY, "daemon-release.log");
-    let host = await connect(run, release);
-    const pids = await launch(run, host);
-    await step(steps, "release daemon", () => seatsHold(run, host, { pids, line: "release" }));
-    await stopDaemon(host, release);
-    let upgraded = start(run, HERE, DAEMON_ENTRY, "daemon-upgraded.log");
-    host = await connect(run, upgraded);
-    await step(steps, "upgrade to this tree", () => seatsHold(run, host, { pids, line: "upgraded" }));
-    await stopDaemon(host, upgraded);
+    let host = await runDaemon(run, running, { tree: run.from, log: "daemon-release.log" });
+    const fleet: Fleet = { pids: await launch(run, host), written: new Map() };
+    await step(steps, "release daemon", () => seatsHold(run, host, { fleet, marker: "release" }));
+    await endDaemon(running);
+    host = await runDaemon(run, running, { tree: HERE, log: "daemon-upgraded.log" });
+    await step(steps, "upgrade to this tree", () => seatsHold(run, host, { fleet, marker: "upgraded" }));
+    await endDaemon(running);
     await rollback(run, steps);
-    upgraded = start(run, HERE, DAEMON_ENTRY, "daemon-again.log");
-    host = await connect(run, upgraded);
+    host = await runDaemon(run, running, { tree: HERE, log: "daemon-again.log" });
     await step(steps, "this tree again after the refused rollback", () =>
-      seatsHold(run, host, { pids, line: "again" }),
+      seatsHold(run, host, { fleet, marker: "again" }),
     );
-    await Promise.all([...pids.keys()].map((seat) => host.kill(seat)));
-    await stopDaemon(host, upgraded);
+    await Promise.all([...fleet.pids.keys()].map((seat) => host.kill(seat)));
   } finally {
+    await endDaemon(running);
     holder.kill("SIGTERM");
     await holder.exited;
   }
