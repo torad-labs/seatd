@@ -1,5 +1,5 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
-import type { CardOutcome } from "../acp/acp-card-decision.policy.ts";
+import type { CancelledBy, CardOutcome } from "../acp/acp-card-decision.policy.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlCancelRequest, mcpMessageRequest } from "../acp/acp-control-frames.policy.ts";
 import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
@@ -32,11 +32,28 @@ function settleApproval(state: CodexLineState, questionId: string, outcome: Card
   return true;
 }
 
-/** Withdraws every open approval card, declined to the Codex that asked, and tells Desktop to drop each. */
-function dropApprovals(state: CodexState): void {
+/** Withdraws every open approval card for `by`, declined to the Codex that asked, and tells Desktop to drop each. */
+function dropApprovals(state: CodexLineState, by: CancelledBy = "turn-ended"): void {
   for (const questionId of [...state.pendingApprovals.keys()]) {
-    settleApproval(state, questionId, { kind: "cancelled", by: "turn-ended" });
+    settleApproval(state, questionId, { kind: "cancelled", by });
     state.deps.writeLine(controlCancelRequest(questionId));
+  }
+}
+
+/**
+ * Codex says its request `requestId` on `connection` was resolved without the session's answer: its card is let go and
+ * Desktop told to drop it. Codex is not answered again, so an allow arriving later finds no card and accepts nothing.
+ */
+function retireResolvedApproval(
+  state: CodexLineState,
+  connection: CodexConnection,
+  requestId: unknown,
+): void {
+  for (const [questionId, approval] of [...state.pendingApprovals]) {
+    if (approval.connection === connection && approval.rpcId === requestId) {
+      state.pendingApprovals.delete(questionId);
+      state.deps.writeLine(controlCancelRequest(questionId));
+    }
   }
 }
 
@@ -124,6 +141,7 @@ export {
   dropApprovals,
   forwardSdkToDesktop,
   JSON_RPC_INTERNAL_ERROR,
+  retireResolvedApproval,
   settleApproval,
   settlePendingMcp,
 };
