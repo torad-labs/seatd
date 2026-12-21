@@ -123,7 +123,9 @@ describe("news kept for a launcher", () => {
     await askedAndLetGo(world, desk);
     await startChild(world, "parent");
     const lost = AbortSignal.abort();
-    expect(await answerNow(ask(world, desk, ["child-seats-changed"], { connectionLost: lost }))).toEqual(NOTHING);
+    expect(await answerNow(ask(world, desk, ["child-seats-changed"], { connectionLost: lost }))).toEqual(
+      NOTHING,
+    );
     expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
   });
 
@@ -139,7 +141,29 @@ describe("news kept for a launcher", () => {
     expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
   });
 
-  test("ends with its process: the next process under the seat is owed nothing of it", async () => {
+  test("is not lost when it comes before the launcher's first ask", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const desk = await started(world);
+    await startChild(world, "parent");
+    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
+  });
+
+  test("is kept when the connection of the ask it would have answered is lost as it comes", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const desk = await started(world);
+    const child = await startChild(world, "parent");
+    await answerNow(ask(world, desk, ["child-seats-changed"]));
+    const connection = new AbortController();
+    const held = ask(world, desk, ["child-seats-changed"], { connectionLost: connection.signal });
+    expect(await answerNow(held)).toBe(HELD);
+    // The news answers the held ask, and its connection is gone before the answer is written.
+    world.events.activityChanged(child.seat, "idle");
+    connection.abort();
+    expect(await held).toEqual(NOTHING);
+    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
+  });
+
+  test("is not sent to the next process under the seat", async () => {
     const world = createSeatWorld({ isCapping: true });
     const desk = await started(world);
     await askedAndLetGo(world, desk);

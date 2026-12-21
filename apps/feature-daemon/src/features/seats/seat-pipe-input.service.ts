@@ -256,41 +256,44 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
     generation,
     lastId: 0,
   };
-  return withChildNudges({ waiters: lanes.waiters, runningOf: deps.runningOf, controls: lanes.controls }, {
-    offer: (seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> =>
-      offer(lanes, seat, line, sent),
-    offerControl: (seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn> =>
-      offerControl(lanes, seat, command),
-    ...createInputTargets(
-      lanes.deps.runningOf,
-      lanes.waiters,
-      () => lanes.deps.clock.monotonicMs(),
-      PIPE_GONE_AFTER_MS,
-    ),
-    sessionOf: (seat: SeatName): SentLineOptions["session"] => lanes.deps.runningOf(seat)?.session,
-    takeInput: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> =>
-      takeInput(lanes, seat, ask),
-    take: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>> =>
-      takeLineOnly(lanes, seat, ask),
-    isReady: (seat: SeatName): boolean => isReady(lanes, seat),
-    isStarting: (seat: SeatName): boolean => {
-      const running = lanes.deps.runningOf(seat);
-      return running !== undefined && !lanes.waiters.hasAsked(seat, running.token);
+  return withChildNudges(
+    { waiters: lanes.waiters, runningOf: deps.runningOf, controls: lanes.controls },
+    {
+      offer: (seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> =>
+        offer(lanes, seat, line, sent),
+      offerControl: (seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn> =>
+        offerControl(lanes, seat, command),
+      ...createInputTargets(
+        lanes.deps.runningOf,
+        lanes.waiters,
+        () => lanes.deps.clock.monotonicMs(),
+        PIPE_GONE_AFTER_MS,
+      ),
+      sessionOf: (seat: SeatName): SentLineOptions["session"] => lanes.deps.runningOf(seat)?.session,
+      takeInput: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeTakeResult, string>> =>
+        takeInput(lanes, seat, ask),
+      take: (seat: SeatName, ask: PipeAsk): Promise<Result<PipeLineOut | undefined, string>> =>
+        takeLineOnly(lanes, seat, ask),
+      isReady: (seat: SeatName): boolean => isReady(lanes, seat),
+      isStarting: (seat: SeatName): boolean => {
+        const running = lanes.deps.runningOf(seat);
+        return running !== undefined && !lanes.waiters.hasAsked(seat, running.token);
+      },
+      isLauncherPresent: (seat: SeatName): boolean => {
+        const token = lanes.deps.runningOf(seat)?.token;
+        return lanes.waiters.isPresent(seat, { token, slackMs: PIPE_RECONNECT_SLACK_MS });
+      },
+      hasCapability: (seat: SeatName, capability: PipeControlCapabilityName): boolean => {
+        const running = lanes.deps.runningOf(seat);
+        return (
+          running !== undefined &&
+          isReady(lanes, seat) &&
+          lanes.controls.hasCapability(seat, { token: running.token, capability })
+        );
+      },
+      onSeatEnded: (seat: SeatName, token: string): void => endSeat(lanes, seat, token),
     },
-    isLauncherPresent: (seat: SeatName): boolean => {
-      const token = lanes.deps.runningOf(seat)?.token;
-      return lanes.waiters.isPresent(seat, { token, slackMs: PIPE_RECONNECT_SLACK_MS });
-    },
-    hasCapability: (seat: SeatName, capability: PipeControlCapabilityName): boolean => {
-      const running = lanes.deps.runningOf(seat);
-      return (
-        running !== undefined &&
-        isReady(lanes, seat) &&
-        lanes.controls.hasCapability(seat, { token: running.token, capability })
-      );
-    },
-    onSeatEnded: (seat: SeatName, token: string): void => endSeat(lanes, seat, token),
-  });
+  );
 }
 
 export type { PipeInputs } from "./seat-pipe-input.types.ts";

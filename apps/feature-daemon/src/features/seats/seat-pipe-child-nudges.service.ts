@@ -9,11 +9,13 @@ import type { PipeAsk, PipeInputs, PipeInputsDeps, PipeTakeResult } from "./seat
  * the roster when that happens rather than on a clock (32-pipe-seats.md). Only a launcher that asked for the news
  * (`child-seats-changed`) hears it, so a launcher of an earlier build is sent nothing new.
  *
- * The news is kept for the process that asked for it, by its token, until an answer it reads carries it: an ask held
- * when it comes is answered at once, and one that comes after, from the same process, is answered at once with it,
- * even after a reconnect that took longer than the daemon waits to call a launcher ready. A control report's reply
- * and an answer to a connection already lost are not read, so they never carry it. A new process under the seat starts
- * from the roster and is owed nothing of the old one's; the news ends with the process.
+ * The news is kept for the seat's running process, by its token, until an answer it reads carries it, whether or not
+ * that process has asked for it yet: a launcher reads the roster when it connects and asks after, and a change between
+ * the two is not lost. An ask held when news comes is answered at once if its process asked for the news, and an ask
+ * that comes after and asks for it is answered at once with it, even after a reconnect that took longer than the
+ * daemon waits to call a launcher ready. Only an ask that lists `child-seats-changed` is ever sent it. A control
+ * report's reply and an answer to a connection lost by then are not read, so they never carry it. A new process under
+ * the seat starts from the roster and is owed nothing of the old one's, and a process's news is let go when it ends.
  */
 
 interface NudgeLanes {
@@ -22,13 +24,9 @@ interface NudgeLanes {
   readonly controls: Pick<PipeControlQueue, "hasCapability">;
 }
 
-/** The token of `seat`'s running process when that process asked for the news, whether or not it asks now. */
-function askingTokenOf(lanes: NudgeLanes, seat: SeatName): string | undefined {
-  const token = lanes.runningOf(seat)?.token;
-  if (token !== undefined && lanes.controls.hasCapability(seat, { token, capability: "child-seats-changed" })) {
-    return token;
-  }
-  return undefined;
+/** Whether `token`'s process has asked for the news, so an ask it holds is answered early with it. */
+function hasAskedForNews(lanes: NudgeLanes, seat: SeatName, token: string): boolean {
+  return lanes.controls.hasCapability(seat, { token, capability: "child-seats-changed" });
 }
 
 /** Whether `ask`'s answer is read by a process the news is kept for: its own ask, not a report, and still connected. */
@@ -50,9 +48,12 @@ function withChildNudges(lanes: NudgeLanes, inputs: Omit<PipeInputs, "childSeats
   return {
     ...inputs,
     childSeatsChanged: (seat: SeatName): void => {
-      const token = askingTokenOf(lanes, seat);
-      if (token !== undefined) {
-        owed.set(seat, token);
+      const token = lanes.runningOf(seat)?.token;
+      if (token === undefined) {
+        return;
+      }
+      owed.set(seat, token);
+      if (hasAskedForNews(lanes, seat, token)) {
         lanes.waiters.wake(seat, EMPTY_INPUT);
       }
     },
