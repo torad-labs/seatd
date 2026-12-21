@@ -1,5 +1,4 @@
 import {
-  anonymousEchoOf,
   type DesktopRequest,
   type InputKey,
   type RequestAnswer,
@@ -8,7 +7,7 @@ import {
   seatLineOf,
   uuidOfUserLine,
 } from "./pipe-open-turn.policy.ts";
-import { replayedEchoOf } from "./pipe-replayed-echo.policy.ts";
+import { anonymousEchoOf, replayedEchoOf, shownEchoOf } from "./pipe-replayed-echo.policy.ts";
 
 /**
  * Reads lines for one program under a Desktop pipe seat (`pipe-open-turn.service.ts`) into what it has open with
@@ -132,8 +131,8 @@ function isShownAgain(echoes: Set<string>, line: string): boolean {
 /**
  * A line of a turn. A user line that pays for no message held here, at a point where only it would open a turn, is
  * history when the launch saw that echo before; any other line of a turn is work. Echoes are remembered for the
- * launch either way, each by the identity its whole line gives (`pipe-replayed-echo.policy.ts`); a line that pays for
- * a message Desktop named and gives no identity of its own, by that name.
+ * launch either way, each by the identity its whole line gives (`pipe-replayed-echo.policy.ts`): a line that only
+ * begins like the echo of a message it pays for is remembered as nothing.
  */
 function noteTurnLine(
   ledger: Ledger,
@@ -154,11 +153,7 @@ function noteTurnLine(
     ledger.isOnlyReplayed = isShownAgain(echoes, line);
     return;
   }
-  // An echo is known by the identity its whole line gives; a line that gives none, by the name Desktop paid under.
-  let shown = replayedEchoOf(line);
-  if (typeof echoed === "string") {
-    shown ??= echoed;
-  }
+  const shown = shownEchoOf(line, echoed);
   if (shown !== undefined) {
     echoes.add(shown);
   }
