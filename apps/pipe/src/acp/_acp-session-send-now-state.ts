@@ -27,20 +27,12 @@ interface Pressed {
   first: OpenTurn | undefined;
 }
 
-/**
- * A `too_late` on the next message to run but for steers Desktop was shown and `agy` refused at the door, which wait
- * again only if a later turn gives them: its verdict waits for their next give.
- */
-interface PendingTooLate {
-  readonly uuid: string;
-  /** The refused steers sent before it, not given again yet. */
-  readonly refused: Set<string>;
-  /** The turn open as Desktop was answered. */
-  readonly turn: OpenTurn | undefined;
-}
-
 interface SendNowWalk {
-  readonly pendingTooLate: PendingTooLate[];
+  /** The trace event being walked, counted from one. */
+  at: number;
+  /** Where each message was sent, and each change a message sent now may not pass (`BARRIERS`). */
+  readonly sentAt: Map<string, number>;
+  readonly barriers: Map<string, number>;
   /** The last prompt that carried each message, over the whole run. */
   readonly lastPromptOf: ReadonlyMap<string, number>;
   readonly sent: string[];
@@ -109,44 +101,31 @@ function onTooLate(walk: SendNowWalk, uuid: string): void {
   if (!isWaiting(walk, uuid) || walk.sent.find(isAhead) !== uuid || canBeTaken || walk.hooked.has(uuid)) {
     return;
   }
-  const refused = walk.sent
-    .slice(0, walk.sent.indexOf(uuid))
-    .filter((message) => isRefusedSteer(walk, message));
-  if (refused.length === 0) {
+  const isBarredAhead = (message: string): boolean =>
+    isRefusedSteer(walk, message) && isBarrierBetween(walk, message, uuid);
+  if (!walk.sent.slice(0, walk.sent.indexOf(uuid)).some(isBarredAhead)) {
     report(walk, TOO_LATE, uuid);
-    return;
   }
-  walk.pendingTooLate.push({ uuid, refused: new Set(refused), turn: walk.open });
 }
 
-/** A steer Desktop was shown whose last give `agy` refused at the door, still to run. */
+/** A steer Desktop was shown whose last give `agy` refused unread: it waits in the queue again, still to run. */
 function isRefusedSteer(walk: SendNowWalk, message: string): boolean {
   return (
     walk.shown.has(message) &&
     !walk.settled.has(message) &&
+    !walk.read.has(message) &&
     message !== walk.open?.opener &&
     isLastGiveRefused(walk, message)
   );
 }
 
-/**
- * `message` is given to `agy`, before its prompt's turn is opened, settling a pending `too_late`: a refused steer given
- * in a later turn waited ahead, so the answer was right; one given again in the turn open at the press was that turn's
- * work, not ahead. Once every one is given so, or the pressed message is given first, the answer was wrong.
- */
-function onGivenAfterTooLate(walk: SendNowWalk, message: string): void {
-  for (const pending of [...walk.pendingTooLate]) {
-    const isSameTurn = walk.open !== undefined && walk.open === pending.turn;
-    if (pending.refused.has(message) && !isSameTurn) {
-      walk.pendingTooLate.splice(walk.pendingTooLate.indexOf(pending), 1);
-    } else if (message === pending.uuid || pending.refused.has(message)) {
-      pending.refused.delete(message);
-      if (message === pending.uuid || pending.refused.size === 0) {
-        walk.pendingTooLate.splice(walk.pendingTooLate.indexOf(pending), 1);
-        report(walk, TOO_LATE, pending.uuid);
-      }
-    }
-  }
+/** Whether a change still unanswered, which the moved message may not pass, was sent between `ahead` and `moved`. */
+function isBarrierBetween(walk: SendNowWalk, ahead: string, moved: string): boolean {
+  const from = walk.sentAt.get(ahead) ?? Number.POSITIVE_INFINITY;
+  const to = walk.sentAt.get(moved) ?? Number.NEGATIVE_INFINITY;
+  return [...walk.barriers].some(
+    ([id, at]: readonly [string, number]): boolean => walk.unanswered.has(id) && at > from && at < to,
+  );
 }
 
 /**
@@ -182,10 +161,8 @@ export {
   isWaiting,
   type OpenTurn,
   onApplied,
-  onGivenAfterTooLate,
   onTooLate,
   type Pressed,
   report,
   type SendNowWalk,
-  TOO_LATE,
 };

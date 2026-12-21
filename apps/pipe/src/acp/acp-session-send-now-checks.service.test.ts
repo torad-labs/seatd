@@ -59,7 +59,7 @@ function unstopped(beforeAnswer: readonly TraceEvent[], afterEnd: readonly Trace
 }
 
 function subjectsOf(trace: Trace): readonly string[] {
-  return sendNowViolations(trace, { isEnd: true }).map((violation) => violation.subject);
+  return sendNowViolations(trace).map((violation) => violation.subject);
 }
 
 test("an applied Send now whose turn ends unstopped is reported, unless the moved message's hooks still decide", () => {

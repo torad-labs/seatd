@@ -12,12 +12,10 @@ import {
   isNothingTaken,
   isWaiting,
   onApplied,
-  onGivenAfterTooLate,
   onTooLate,
   type Pressed,
   report,
   type SendNowWalk,
-  TOO_LATE,
 } from "./_acp-session-send-now-state.ts";
 import { createAgyActivity } from "./_acp-session-stop-checks.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
@@ -33,9 +31,10 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
  *   `agy` refused at the door and given again later waits again until then; one never given again answers to the
- *   outcome rule, not to a waiting one. A `too_late` with only such refused steers before it waits for their next
- *   give: given in a later turn, it waited ahead; given in the turn open at the press, or never, it did not.
- *   The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
+ *   outcome rule, not to a waiting one. A steer shown and then refused, not read, waits again in the queue in the order
+ *   sent, so a `too_late` behind it was right only if a change still unanswered at the press (of mode, model or
+ *   effort: `sendNowBarrierOf`) waits between them, which the moved message may not pass: else it went ahead of the
+ *   steer. The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
  *   again itself; only once the turn ends without that does it wait.
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
  *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
@@ -105,7 +104,6 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
   if (message === undefined) {
     return;
   }
-  onGivenAfterTooLate(walk, message);
   walk.carried.set(event.prompt, message);
   walk.promptLaunch.set(event.prompt, event.launch);
   walk.promptMessages.set(event.prompt, [message, ...(event.joined ?? [])]);
@@ -189,6 +187,9 @@ function onStop(walk: SendNowWalk): void {
   }
 }
 
+/** Desktop's changes a message sent now may not pass while they wait their turn (`sendNowBarrierOf`). */
+const BARRIERS: ReadonlySet<string> = new Set(["set_permission_mode", "set_model", "apply_flag_settings"]);
+
 function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: "control" }>): void {
   const subtype = stringField(event.request, "subtype");
   const uuid = stringField(event.request, "message_uuid");
@@ -197,6 +198,9 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
     return;
   }
   walk.unanswered.add(event.id);
+  if (BARRIERS.has(subtype ?? "")) {
+    walk.barriers.set(event.id, walk.at);
+  }
   if (subtype === "interrupt") {
     onStop(walk);
   } else if (subtype === "cancel_async_message" && uuid !== undefined) {
@@ -242,9 +246,11 @@ function onAgyEvent(walk: SendNowWalk, event: TraceEvent): void {
 }
 
 function onEvent(walk: SendNowWalk, event: TraceEvent): void {
+  walk.at += 1;
   walk.agy.note(event, walk.open !== undefined);
   if (event.kind === "user") {
     walk.sent.push(event.uuid);
+    walk.sentAt.set(event.uuid, walk.at);
   } else if (event.kind === "control") {
     onControl(walk, event);
   } else if (event.kind === "frame") {
@@ -257,9 +263,11 @@ function onEvent(walk: SendNowWalk, event: TraceEvent): void {
 }
 
 /** Each `applied` whose message was not the next given to `agy` or whose turn was not stopped; each `too_late` on the next to run. */
-function sendNowViolations(trace: Trace, options: { readonly isEnd: boolean }): readonly Violation[] {
+function sendNowViolations(trace: Trace): readonly Violation[] {
   const walk: SendNowWalk = {
-    pendingTooLate: [],
+    at: 0,
+    sentAt: new Map(),
+    barriers: new Map(),
     lastPromptOf: lastPromptsOf(trace),
     sent: [],
     given: new Set(),
@@ -285,12 +293,6 @@ function sendNowViolations(trace: Trace, options: { readonly isEnd: boolean }): 
   };
   for (const event of trace) {
     onEvent(walk, event);
-  }
-  if (options.isEnd) {
-    // A refused steer never given again was taken, as the outcome rule has it: nothing waited ahead.
-    for (const pending of walk.pendingTooLate) {
-      report(walk, TOO_LATE, pending.uuid);
-    }
   }
   return walk.found;
 }
