@@ -151,6 +151,9 @@ async function classifySocketPath(options: {
 
 type RefusedDisposition = Exclude<PathDisposition, "absent" | "staleOwned">;
 
+/** What sits at a path that no lease could have put there: a program that is not seatd, another user's, or no socket. */
+const NEVER_SEATDS: ReadonlySet<PathDisposition> = new Set(["livePeer", "foreignOwner", "notASocket"]);
+
 /** What the lease says when the path holds something that is never removed. */
 function refusalDetail(disposition: RefusedDisposition, socketPath: string): string {
   switch (disposition) {
@@ -219,6 +222,20 @@ export function socketPathRefusal(socketPath: string, limitBytes: number): Lease
     reason: "tooLong",
     detail: `the socket path ${socketPath} is ${bytes} bytes, longer than the ${limitBytes} this host binds; nothing was bound`,
   };
+}
+
+/**
+ * The refusal of a path that holds something no seatd put there, found without the lease and without changing
+ * anything, or undefined when the path is clear, stale or unreadable and only the lease can decide. A lease whose
+ * mark is not there yet asks this first, so a root another program uses is refused before the lease writes into it.
+ */
+export async function foreignPathRefusal(socketPath: string): Promise<LeaseRefused | undefined> {
+  const isLive = await probeSocketLiveness(socketPath);
+  const disposition = await classifySocketPath({ socketPath, isLive });
+  if (disposition === "absent" || disposition === "staleOwned" || !NEVER_SEATDS.has(disposition)) {
+    return undefined;
+  }
+  return { reason: disposition, detail: refusalDetail(disposition, socketPath) };
 }
 
 /**
