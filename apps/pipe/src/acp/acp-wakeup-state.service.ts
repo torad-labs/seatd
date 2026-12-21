@@ -40,6 +40,8 @@ interface WakeupState {
   acpStepText: string;
   /** Every text ACP drew in the turn `agy` began on its own, across its steps. */
   acpTurnText: string;
+  /** A prompt was read after this turn's call began and before its first word. */
+  hasReadBeforeOwnText?: boolean;
   hasAcpTextOutput: boolean;
   lastSeenStepIndex: number | undefined;
   /** The `agy` conversation whose transcript `lastSeenStepIndex` counts in. */
@@ -165,6 +167,7 @@ function openSelfTurn(state: WakeupState, source: "wakeup" | "transcript" | "acp
     state.selfTurnStartedAt = state.session.deps.now();
     state.acpStepText = "";
     state.acpTurnText = "";
+    state.hasReadBeforeOwnText = false;
     state.hasAcpTextOutput = false;
     // A card `agy` asked before its transcript said it is at work still waits for the person, and says so.
     tellSessionState(state.session, live);

@@ -117,6 +117,14 @@ function observeStepRead(state: WakeupState, step: WakeupTranscriptStep): string
   // A message waiting to be given again that `agy` read after all is withdrawn as it is shown (`noteSteerRead`).
   noteSteerRead(state.session, readPrompt);
   noteJoinedRead(state.session, seen?.joined ?? []);
+  if (
+    readPrompt !== undefined &&
+    state.selfTurnSource === "acp" &&
+    state.openAcpTools.size > 0 &&
+    state.acpTurnText.length === 0
+  ) {
+    state.hasReadBeforeOwnText = true;
+  }
   return readPrompt;
 }
 
