@@ -2,7 +2,9 @@ import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import {
   APPROVAL_REFUSAL,
+  askAcpStart,
   CHANGE_REFUSAL,
+  callMetaOf,
   completeMcp,
   INPUT,
   OK_RESULT,
@@ -11,8 +13,10 @@ import {
   reply,
   requests,
   SERVER,
+  toolUseIdOf,
 } from "./_acp-start-approval.ts";
 import { waitUntil } from "./_acp-wait.ts";
+import { TOOL_USE_ID_META_KEY } from "./acp-desktop-tools.policy.ts";
 import { recordField, wireObject } from "./acp-json.policy.ts";
 
 const SETTINGS = { key: "auto_archive_on_pr_close", value: "false" };
@@ -23,11 +27,18 @@ const NON_APPROVAL_REFUSAL = "The window could not be read (it is not this one).
 test("an approval-class refusal is presented as a card and retried once on allow", async () => {
   const started = await openWorld(undefined, [SERVER, SETTINGS_SERVER]);
   try {
-    const calling = started.call(SETTINGS, { server: SETTINGS_SERVER, tool: SETTINGS_TOOL });
+    const calling = started.call(SETTINGS, {
+      server: SETTINGS_SERVER,
+      tool: SETTINGS_TOOL,
+      meta: { [TOOL_USE_ID_META_KEY]: "caller-spoof", "trace/id": "keep-me" },
+    });
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
+    expect(callMetaOf(requests(started.emitted, "mcp_message")[0])).toEqual({ "trace/id": "keep-me" });
     refuseMcp(started, requests(started.emitted, "mcp_message")[0], APPROVAL_REFUSAL);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
     const [card] = requests(started.emitted, "can_use_tool");
+    const cardToolUseId = toolUseIdOf(card);
+    expect(cardToolUseId.length).toBeGreaterThan(0);
     expect(recordField(card, "request")).toMatchObject(
       wireObject([
         ["tool_name", "mcp__ccd_settings__set_setting"],
@@ -38,6 +49,10 @@ test("an approval-class refusal is presented as a card and retried once on allow
     );
     started.stdin.push(reply(card, { behavior: "allow" }));
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 2);
+    expect(callMetaOf(requests(started.emitted, "mcp_message")[1])).toEqual({
+      "trace/id": "keep-me",
+      [TOOL_USE_ID_META_KEY]: cardToolUseId,
+    });
     completeMcp(started, requests(started.emitted, "mcp_message")[1]);
     expect(await calling).toMatchObject({ result: OK_RESULT });
     expect(requests(started.emitted, "mcp_message")).toHaveLength(2);
@@ -193,36 +208,24 @@ test("a refusal that is not about approval never presents a card", async () => {
 test("a place whose banked approval Desktop no longer honours gets a fresh card and runs on allow", async () => {
   const started = await openWorld();
   try {
-    // The person approved the ACP permission card for this exact place; the MCP call consumes it once.
-    started.agy.emit({
-      jsonrpc: "2.0",
-      id: "acp-place",
-      method: "session/request_permission",
-      params: {
-        toolCall: {
-          toolCallId: "start-place",
-          name: "call_mcp_tool",
-          rawInput: wireObject([
-            ["ServerName", SERVER],
-            ["ToolName", "start_session"],
-            ["Arguments", INPUT],
-          ]),
-        },
-        options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
-      },
-    });
+    askAcpStart(started);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
+    const firstToolUseId = toolUseIdOf(requests(started.emitted, "can_use_tool")[0]);
     started.stdin.push(
       reply(requests(started.emitted, "can_use_tool")[0], { behavior: "allow", updatedInput: INPUT }),
     );
     await waitUntil(() => started.acpAnswer() !== undefined);
-
     const calling = started.call();
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
-    // Desktop no longer honours the consumed place: nothing approves this call.
+    expect(callMetaOf(requests(started.emitted, "mcp_message")[0])).toEqual({
+      [TOOL_USE_ID_META_KEY]: firstToolUseId,
+    });
     refuseMcp(started, requests(started.emitted, "mcp_message")[0]);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 2);
     const [, fresh] = requests(started.emitted, "can_use_tool");
+    const freshToolUseId = toolUseIdOf(fresh);
+    expect(freshToolUseId.length).toBeGreaterThan(0);
+    expect(freshToolUseId).not.toBe(firstToolUseId);
     expect(recordField(fresh, "request")).toMatchObject(
       wireObject([
         ["tool_name", "mcp__ccd_session__start_session"],
@@ -232,6 +235,9 @@ test("a place whose banked approval Desktop no longer honours gets a fresh card 
     );
     started.stdin.push(reply(fresh, { behavior: "allow" }));
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 2);
+    expect(callMetaOf(requests(started.emitted, "mcp_message")[1])).toEqual({
+      [TOOL_USE_ID_META_KEY]: freshToolUseId,
+    });
     completeMcp(started, requests(started.emitted, "mcp_message")[1]);
     expect(await calling).toMatchObject({ result: OK_RESULT });
     expect(requests(started.emitted, "mcp_message")).toHaveLength(2);

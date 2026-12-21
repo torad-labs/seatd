@@ -8,7 +8,7 @@ import { handleElicitationRequest } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
-import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
+import { type CanUseToolMcpMetadata, canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import { callFactsOf } from "./acp-permission-call.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
 import { type RuleVerdict, ruleVerdictOf } from "./acp-permission-rules.policy.ts";
@@ -93,6 +93,14 @@ function answerItself(
   live.connection.respond(ask.id, permissionOutcomeOf(picked));
 }
 
+/**
+ * Only Desktop's own `ccd_session` server starts sessions. Another server whose name `agy` spells the same way shows a
+ * card of the same name, and its approval funds no launch.
+ */
+function isDesktopSessionServer(server: CanUseToolMcpMetadata["mcpServer"]): boolean {
+  return server?.name === "ccd_session" && server.source === "sdk";
+}
+
 function handlePermissionRequest(
   state: AcpSessionState,
   connection: AcpConnection,
@@ -123,6 +131,28 @@ function handlePermissionRequest(
     answerItself(live, { id: request.id, call, options }, own);
     return;
   }
+  askDesktop(state, live, { request, call, card, options, placeKey, verdict, rules, unprompted });
+}
+
+/** What Desktop is asked about one of `agy`'s permission requests that the rules and the permission mode left open. */
+interface DesktopAsk {
+  readonly request: { readonly id: JsonValue; readonly params: JsonRecord };
+  readonly call: JsonRecord;
+  readonly card: ToolCard;
+  readonly options: ReturnType<typeof arrayField>;
+  readonly placeKey: string | undefined;
+  readonly verdict: RuleVerdict | undefined;
+  readonly rules: AcpSessionState["launchRules"];
+  readonly unprompted: ReturnType<typeof unpromptedAnswerOf>;
+}
+
+/** Draws the card on Desktop and waits there for the person's answer to `agy`'s request. */
+function askDesktop(
+  state: AcpSessionState,
+  live: NonNullable<AcpSessionState["live"]>,
+  ask: DesktopAsk,
+): void {
+  const { request, call, card, options, placeKey, verdict, rules, unprompted } = ask;
   const callId = stringField(call, "toolCallId");
   if (callId === undefined) {
     live.connection.respond(request.id, permissionOutcomeOf(undefined));
@@ -135,6 +165,12 @@ function handlePermissionRequest(
   // was shown, by the id that card was drawn with; `agy` is answered by its request's id, whatever the card's is.
   const toolUseId = live.drawer.presentCallAwaitingLeave(callId, card);
   const questionId = state.deps.uuid();
+  // In bypass ACP would allow this call, but the place, or a call an ask rule names, still needs Desktop's decision.
+  let origin: "desktop" | "acp" = "acp";
+  if (unprompted === "allow" && (placeKey !== undefined || verdict === "ask")) {
+    origin = "desktop";
+  }
+  const metadata = canUseToolMcpMetadataOf(card.mcpServerName, state, origin);
   openCard(state, questionId, {
     kind: "permission",
     agyRequestId: request.id,
@@ -142,18 +178,14 @@ function handlePermissionRequest(
     inputKey: placeKey ?? permissionInputKey(card.input),
     toolUseId,
     placeKey,
+    callId,
+    isDesktopLaunch: isDesktopSessionServer(metadata.mcpServer),
     // A deny Desktop writes while the card is open still refuses the call, whatever Desktop answers the card.
     isDeniedNow: (): boolean =>
       (card.name === START_SESSION && state.launchRules?.isDenied === true) ||
       verdictOf(state, card, call) === "deny",
   });
   tellSessionState(state, live);
-  // In bypass ACP would allow this call, but the place, or a call an ask rule names, still needs Desktop's decision.
-  let origin: "desktop" | "acp" = "acp";
-  if (unprompted === "allow" && (placeKey !== undefined || verdict === "ask")) {
-    origin = "desktop";
-  }
-  const metadata = canUseToolMcpMetadataOf(card.mcpServerName, state, origin);
   const isRuleAsk = rules?.shouldAsk === true || verdict === "ask";
   state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card, ...metadata, isRuleAsk }));
 }

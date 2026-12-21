@@ -187,6 +187,8 @@ async function handleSetModelControl(
     take: (live: LiveSession): void => {
       state.currentModel = model;
       live.drawer.setModel(model);
+      // An approval the earlier model was given funds no launch the next one asks for.
+      state.approvedSessionPlaces.drop();
     },
     stage: (): StagedChange => stageModel(state, model),
   });
@@ -209,7 +211,7 @@ async function handleApplyFlagSettings(
       state.launchPlaces ??= folderPlacesOf([cwd, ...launch.addDirs], realPlaceOf);
       state.permissionPlaces = [...state.launchPlaces, ...folderPlacesOf(scope.folders, realPlaceOf)];
       state.launchRules = launchRulesOf(scope);
-      state.approvedSessionPlaces.clear();
+      state.approvedSessionPlaces.drop();
       state.deps.writeLine(controlOk(requestId));
       return;
     }
