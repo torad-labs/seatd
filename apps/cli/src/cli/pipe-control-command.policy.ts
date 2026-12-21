@@ -13,6 +13,12 @@ interface SetModelCommand {
   readonly model: string;
 }
 
+interface SetEffortCommand {
+  readonly name: "setEffort";
+  readonly seat: string;
+  readonly effort: string;
+}
+
 interface AnswerCommand {
   readonly name: "answer";
   readonly seat: string;
@@ -23,7 +29,7 @@ interface AnswerCommand {
   readonly message?: string | undefined;
 }
 
-type PipeControlCommand = SetModelCommand | AnswerCommand;
+type PipeControlCommand = SetModelCommand | SetEffortCommand | AnswerCommand;
 
 function parseJsonFlag(raw: string, flag: string): Result<JsonValue, string> {
   try {
@@ -96,6 +102,15 @@ function buildSetModelCommand(tokens: CommandTokens): Result<SetModelCommand, st
   return ok({ name: "setModel", seat, model });
 }
 
+function buildSetEffortCommand(tokens: CommandTokens): Result<SetEffortCommand, string> {
+  const seat = operandAt(tokens, 0);
+  const effort = operandAt(tokens, 1).trim();
+  if (effort.length === 0) {
+    return err("effort must not be empty");
+  }
+  return ok({ name: "setEffort", seat, effort });
+}
+
 /** An answer allows with --answers (and --annotations) or denies with --deny (and --message), never a mix. */
 function mixedAnswerFlags(given: {
   readonly isDeny: boolean;
@@ -155,11 +170,14 @@ function buildAnswerCommand(tokens: CommandTokens): Result<AnswerCommand, string
 }
 
 function buildPipeControlCommand(
-  name: "setModel" | "answer",
+  name: "setModel" | "setEffort" | "answer",
   tokens: CommandTokens,
 ): Result<PipeControlCommand, string> {
   if (name === "setModel") {
     return buildSetModelCommand(tokens);
+  }
+  if (name === "setEffort") {
+    return buildSetEffortCommand(tokens);
   }
   return buildAnswerCommand(tokens);
 }
@@ -191,5 +209,11 @@ function jsonOutputLine(payload: JsonObject): string {
   return JSON.stringify(payload);
 }
 
-export type { AnswerCommand, PipeControlAnsweredStatus, PipeControlCommand, SetModelCommand };
+export type {
+  AnswerCommand,
+  PipeControlAnsweredStatus,
+  PipeControlCommand,
+  SetEffortCommand,
+  SetModelCommand,
+};
 export { buildPipeControlCommand, jsonOutputLine, pipeControlErrorCode, pipeControlFailureStatus };

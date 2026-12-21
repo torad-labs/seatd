@@ -4,7 +4,7 @@ import type { CliEnvironment } from "./cli-environment.types.ts";
 import { COMMAND_SPECS, isCommandName } from "./command-spec.policy.ts";
 import { EXIT_CODE_MEANINGS } from "./exit-code-meanings.policy.ts";
 import { EXIT_CODE } from "./exit-codes.policy.ts";
-import { exitCodesOf } from "./help-content.policy.ts";
+import { exitCodesOf } from "./help-exit-codes.policy.ts";
 import { runSeatd } from "./seatd-run.service.ts";
 
 /*

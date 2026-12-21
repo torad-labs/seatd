@@ -45,7 +45,7 @@ This is the complete reference for seatd's command-line programs. For a guided f
   - [--remote over SSH](#--remote-over-ssh)
   - [seatd-web](#seatd-web)
 - [Pipe seats: seatd-pipe](#pipe-seats-seatd-pipe)
-  - [set-model and answer](#set-model-and-answer)
+  - [set-model, set-effort and answer](#set-model-set-effort-and-answer)
   - [Agent checks: seatd-pipe --check](#agent-checks-seatd-pipe---check)
 - [Maintenance](#maintenance)
   - [doctor](#doctor) · [version](#version) · [upgrade](#upgrade) · [logOutput](#logoutput) · [legacy](#legacy)
@@ -1782,15 +1782,18 @@ still runs.
 A leading `--acp` or `--codex` selects a Desktop bridge mode instead; a leading `--sync-agy [--watch]` mirrors
 transcripts without launching a pipe seat, leaving out conversations held in an agent check's own folder. See the [Desktop Pipe Seats](https://github.com/torad-labs/seatd/wiki/Desktop-Pipe-Seats) wiki page.
 
-### set-model and answer
+### set-model, set-effort and answer
 
 ```
 seatd set-model SEAT MODEL
+seatd set-effort SEAT EFFORT
 seatd answer SEAT [--tool-use ID] (--answers JSON [--annotations JSON] | --deny [--message TEXT])
 ```
 
-Both act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
+All three act on a live Desktop pipe seat, named by seat name, alias or Desktop `local_…` session id, through the
 `pipeControl` verb; a daemon that does not advertise `pipe-control` is not asked, and the answer is `unsupported`.
+`set-effort` needs `pipe-control-effort` as well, so a daemon that predates it is told apart from a seat that refused
+the level.
 
 `set-model` (also `setModel`) asks the target seat's own Desktop connection to call
 `set_session_model` for `self`. Desktop applies its normal consent rules. On success the model chip and
@@ -1798,6 +1801,15 @@ stored model follow (`"via":"desktop"`, `"persistedInDesktop":true`). A launcher
 switch locally instead (`"via":"pipe"`, `"persistedInDesktop":false`); Desktop still shows and restores its
 stored model. A refusal ends the operation. A switch sent but not confirmed returns `"status":"uncertain"`
 and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it through another session or path.
+
+`set-effort` (also `setEffort`) sets the thinking effort the seat runs at. `EFFORT` is the level the program itself
+names (`low`, `medium`, `high`, `max`, whatever that program offers): seatd carries the word and holds no list of
+levels, so a program's new level needs no seatd release, and a level the program does not offer is refused in the
+program's own words. A launcher with Desktop control asks the seat's own Desktop session
+(`set_session_effort` for `self`), so Desktop keeps the level (`"via":"desktop"`, `"persistedInDesktop":true`); one
+without it writes the level to the program alone (`"via":"pipe"`, `"persistedInDesktop":false`), which takes effect at
+once and lasts until Desktop next pushes its own. A write waits for an open turn to end, as a model switch does, and
+one sent but not confirmed returns `"status":"uncertain"`.
 
 `answer` answers or denies the program's pending `AskUserQuestion` and closes Desktop's dialog. `--tool-use` (or
 `--tool-use-id`) picks one prompt when more than one is open, by a unique tool use id or request id.
@@ -1812,6 +1824,8 @@ may still land, so a caller does not answer again blindly.
 {"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
 {"ok":true,"command":"setModel","seat":"eli","model":"claude-opus-4-6","via":"pipe","persistedInDesktop":false,"note":"…","mayStillLand":true,"result":{…}}
 {"ok":false,"command":"setModel","status":"uncertain","seat":"eli","error":"UNCERTAIN","reason":"…","result":{…}}
+{"ok":true,"command":"setEffort","seat":"eli","effort":"high","via":"desktop","persistedInDesktop":true,"note":"…","result":{…}}
+{"ok":false,"command":"setEffort","status":"unsupported","seat":"eli","error":"UNSUPPORTED","reason":"…","result":{…}}
 {"ok":true,"command":"answer","status":"answered","seat":"eli","requestId":"…","toolUseId":"toolu_…","behavior":"allow","result":{…}}
 {"ok":false,"command":"answer","status":"not-pending","seat":"eli","error":"NOT_PENDING","reason":"no pending AskUserQuestion on seat","result":{…}}
 {"ok":false,"command":"answer","status":"uncertain","seat":"eli","error":"UNCERTAIN","reason":"…","result":{…}}

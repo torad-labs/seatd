@@ -2,25 +2,27 @@ import type {
   PipeControlCapability,
   PipeControlCommand,
   PipeControlOutcome,
+  PipeDesktopSetEffortCommand,
   PipeDesktopSetModelCommand,
 } from "@seatd/protocol/pipe-control-wire";
 import {
   type LocalSwitchPorts,
   PIPE_SET_MODEL_TIMEOUT_MS,
+  runPipeSetEffort,
   runPipeSetModel,
 } from "./pipe-control-local.service.ts";
-import type { DesktopRecord, DesktopStartSession } from "./pipe-desktop.port.ts";
+import { type DesktopCall, type DesktopMcpChannel, runDesktopCall } from "./pipe-desktop-control.service.ts";
 import type { QuestionTracker } from "./pipe-questions.service.ts";
 import type { Relay } from "./pipe-relay.types.ts";
-import { answerOfReply } from "./pipe-start-call.policy.ts";
-import { type JsonObject, pickerFormOf } from "./pipe-start-model.policy.ts";
-import { type PipeTimer, SYSTEM_TIMER, within } from "./pipe-timer.service.ts";
+import { pickerFormOf } from "./pipe-start-model.policy.ts";
+import { type PipeTimer, SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /*
  * Executes daemon-delivered `pipeInput` control commands in `seatd-pipe`:
- * - `desktopSetModel`: calls Claude Desktop's `ccd_session_mgmt.set_session_model` over this seat's
- *   upstream MCP channel (works whether this seat runs native Claude, `--acp` Gemini, or Codex).
- * - `pipeSetModel`: switches in `seatd-pipe` alone (`pipe-control-local.service.ts`).
+ * - `desktopSetModel` and `desktopSetEffort`: call Claude Desktop's `ccd_session_mgmt` tools over this seat's
+ *   upstream MCP channel (`pipe-desktop-control.service.ts`), so Desktop keeps the change; this works whether the
+ *   seat runs native Claude, `--acp` Gemini, or Codex.
+ * - `pipeSetModel` and `pipeSetEffort`: change it in `seatd-pipe` alone (`pipe-control-local.service.ts`).
  * - `answerQuestion`: delegates to `QuestionTracker`.
  */
 
@@ -30,15 +32,6 @@ interface PipeControlRunner {
   capabilities(): readonly PipeControlCapability[];
   execute(command: PipeControlCommand): Promise<PipeControlOutcome>;
   stop(): void;
-}
-
-interface DesktopMcpChannel {
-  readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
-  forwardMcp(
-    serverName: string,
-    message: DesktopRecord,
-    options?: { readonly timeoutMs?: number },
-  ): Promise<JsonObject | undefined>;
 }
 
 interface PipeControlOptions extends LocalSwitchPorts {
@@ -62,170 +55,67 @@ interface RunnerState {
   isStopped: boolean;
 }
 
-type FirstLineWait =
-  | { readonly ready: true }
-  | { readonly ready: false; readonly outcome: PipeControlOutcome };
-
-async function waitForFirstLine(
-  state: RunnerState,
-  relay: Pick<Relay, "hasFirstLine" | "waitForFirstLine">,
-  command: PipeDesktopSetModelCommand,
-  budgetMs: number,
-): Promise<FirstLineWait> {
-  if (relay.hasFirstLine()) {
-    return { ready: true };
-  }
-  const abort = new AbortController();
-  const stopped = Promise.withResolvers<"stopped">();
-  const wake = (): void => stopped.resolve("stopped");
-  state.stopWaiters.add(wake);
-  let bounded: Awaited<ReturnType<typeof within<boolean | "stopped">>>;
-  try {
-    bounded = await within(
-      state.timer,
-      Promise.race([relay.waitForFirstLine({ signal: abort.signal }), stopped.promise]),
-      { milliseconds: budgetMs, cancels: state.activeTimers },
-    );
-  } finally {
-    abort.abort();
-    state.stopWaiters.delete(wake);
-  }
-  if (state.isStopped || (bounded.kind === "value" && bounded.value === "stopped")) {
-    return {
-      ready: false,
-      outcome: {
-        id: command.id,
-        ok: false,
-        reason: "Desktop MCP channel is unavailable",
-        errorKind: "transport",
-      },
-    };
-  }
-  if (bounded.kind === "timeout") {
-    return {
-      ready: false,
-      outcome: {
-        id: command.id,
-        ok: false,
-        reason: `Desktop did not send its first line within ${budgetMs} ms; the model was not switched`,
-        errorKind: "transport",
-      },
-    };
-  }
-  if (bounded.value === false) {
-    return {
-      ready: false,
-      outcome: {
-        id: command.id,
-        ok: false,
-        reason: "Desktop closed input before sending its first line; the model was not switched",
-        errorKind: "transport",
-      },
-    };
-  }
-  return { ready: true };
-}
-
-async function runDesktopSetModel(
-  state: RunnerState,
-  command: PipeDesktopSetModelCommand,
-): Promise<PipeControlOutcome> {
-  const channel = state.options.desktopMcp;
-  if (state.isStopped || channel === undefined) {
-    return {
-      id: command.id,
-      ok: false,
-      reason: "Desktop MCP channel is unavailable",
-      errorKind: "transport",
-    };
-  }
-  const { bridge } = channel;
+function desktopSetModelCall(command: PipeDesktopSetModelCommand): DesktopCall | undefined {
   const pickerModel = pickerFormOf(command.model);
   if (pickerModel.length === 0) {
-    return {
-      id: command.id,
-      ok: false,
-      reason: `"${command.model}" names no model once its context-window suffix is removed`,
-      errorKind: "refused",
-    };
+    return undefined;
   }
-  const startedAt = state.timer.now();
-  const { relay } = state.options;
-  if (relay !== undefined && !relay.hasFirstLine()) {
-    // Reserve half the budget for `set_session_model` so a late first line never triggers a 1 ms uncertain call.
-    const firstLineBudgetMs = Math.floor(state.desktopTimeoutMs / 2);
-    const first = await waitForFirstLine(state, relay, command, firstLineBudgetMs);
-    if (!first.ready) {
-      return first.outcome;
-    }
-  }
-  if (state.isStopped) {
-    return {
-      id: command.id,
-      ok: false,
-      reason: "Desktop MCP channel is unavailable",
-      errorKind: "transport",
-    };
-  }
-  const remainingMs = Math.max(1, state.desktopTimeoutMs - Math.max(0, state.timer.now() - startedAt));
-  const rpcId = `seatd-set-model-${state.uuid()}`;
-  const reply = await channel.forwardMcp(
-    "ccd_session_mgmt",
-    {
-      jsonrpc: "2.0",
-      id: rpcId,
-      method: "tools/call",
-      params: {
-        name: "set_session_model",
-        arguments: {
-          ...bridge.wireObject([["session_id", command.hostSession]]),
-          model: pickerModel,
-        },
-      },
-    },
-    { timeoutMs: remainingMs },
-  );
-  if (reply === undefined) {
-    // The call went to Desktop; only its answer is missing, so Desktop may still make the switch.
-    return {
-      id: command.id,
-      ok: false,
-      reason: `Desktop did not answer ccd_session_mgmt.set_session_model within ${remainingMs} ms; it may still switch the model`,
-      errorKind: "uncertain",
-    };
-  }
-  return modelOutcome(command, rpcId, reply);
+  return {
+    id: command.id,
+    tool: "set_session_model",
+    subject: "model",
+    does: "switch the model",
+    unchanged: "the model was not switched",
+    hostSession: command.hostSession,
+    arguments: { model: pickerModel },
+  };
 }
 
-function modelOutcome(
-  command: PipeDesktopSetModelCommand,
-  rpcId: string,
-  reply: JsonObject,
-): PipeControlOutcome {
-  const answer = answerOfReply(reply);
-  if (
-    (reply.id !== undefined && reply.id !== rpcId) ||
-    (!answer.isError && (reply.id !== rpcId || answer.text.length === 0))
-  ) {
-    return {
-      id: command.id,
-      ok: false,
-      reason: "Desktop returned an unmatched or incomplete model reply; the switch may still take effect",
-      errorKind: "uncertain",
-    };
+function desktopSetEffortCall(command: PipeDesktopSetEffortCommand): DesktopCall {
+  return {
+    id: command.id,
+    tool: "set_session_effort",
+    subject: "effort",
+    does: "set the effort",
+    unchanged: "the effort was not set",
+    hostSession: command.hostSession,
+    arguments: { effort: command.effort },
+  };
+}
+
+function executeCommand(state: RunnerState, command: PipeControlCommand): Promise<PipeControlOutcome> {
+  const { questions } = state.options;
+
+  if (command.kind === "desktopSetModel") {
+    const call = desktopSetModelCall(command);
+    if (call === undefined) {
+      return Promise.resolve({
+        id: command.id,
+        ok: false,
+        reason: `"${command.model}" names no model once its context-window suffix is removed`,
+        errorKind: "refused",
+      });
+    }
+    return runDesktopCall(state, call);
   }
-  if (answer.isError) {
-    // A tool error says why in its text; a JSON-RPC error says why in `error.message`.
-    const said = answer.text.trim();
-    return {
+  if (command.kind === "desktopSetEffort") {
+    return runDesktopCall(state, desktopSetEffortCall(command));
+  }
+  if (command.kind === "pipeSetModel") {
+    return runPipeSetModel(state, command);
+  }
+  if (command.kind === "pipeSetEffort") {
+    return runPipeSetEffort(state, command);
+  }
+  if (questions === undefined) {
+    return Promise.resolve({
       id: command.id,
       ok: false,
-      reason: [said, "Desktop refused set_session_model"].find((text) => text.length > 0) ?? said,
+      reason: "AskUserQuestion tracking is unavailable on this seat",
       errorKind: "refused",
-    };
+    });
   }
-  const note = answer.text.trim();
-  return { id: command.id, ok: true, via: "desktop", ...(note.length > 0 && { note }) };
+  return questions.answer(command);
 }
 
 function createPipeControl(options: PipeControlOptions): PipeControlRunner {
@@ -244,35 +134,19 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
       const caps: PipeControlCapability[] = [];
       // Desktop's answers arrive on stdin once Desktop's first line reaches the program untouched; advertise
       // upfront when a relay exists so callers right after takeover do not hit `unsupported`, and wait for that
-      // first line inside `runDesktopSetModel` before forwarding.
+      // first line inside `runDesktopCall` before forwarding.
       if (options.desktopMcp !== undefined && options.relay !== undefined) {
-        caps.push("desktop-set-model");
+        caps.push("desktop-set-model", "desktop-set-effort");
       }
       if (options.desktopMcp === undefined && options.relay !== undefined && options.stdout !== undefined) {
-        caps.push("pipe-set-model");
+        caps.push("pipe-set-model", "pipe-set-effort");
       }
       if (options.questions !== undefined && options.relay !== undefined && options.stdout !== undefined) {
         caps.push("answer-question");
       }
       return caps;
     },
-    execute: (command: PipeControlCommand): Promise<PipeControlOutcome> => {
-      if (command.kind === "desktopSetModel") {
-        return runDesktopSetModel(state, command);
-      }
-      if (command.kind === "pipeSetModel") {
-        return runPipeSetModel(state, command);
-      }
-      if (options.questions === undefined) {
-        return Promise.resolve({
-          id: command.id,
-          ok: false,
-          reason: "AskUserQuestion tracking is unavailable on this seat",
-          errorKind: "refused",
-        });
-      }
-      return options.questions.answer(command);
-    },
+    execute: (command: PipeControlCommand): Promise<PipeControlOutcome> => executeCommand(state, command),
     stop: (): void => {
       state.isStopped = true;
       for (const cancel of [...state.activeTimers]) {
@@ -286,5 +160,5 @@ function createPipeControl(options: PipeControlOptions): PipeControlRunner {
   };
 }
 
-export type { DesktopMcpChannel, PipeControlOptions, PipeControlRunner };
+export type { PipeControlOptions, PipeControlRunner };
 export { createPipeControl };

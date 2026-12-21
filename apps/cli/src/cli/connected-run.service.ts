@@ -19,6 +19,7 @@ import { deliveryStatusCommand, sendMessageCommand } from "../commands/messaging
 import { renameCommand } from "../commands/rename.handler.ts";
 import { screenStateCommand } from "../commands/screen-state.handler.ts";
 import { sessionIdentityCommand } from "../commands/session-identity.handler.ts";
+import { setEffortCommand } from "../commands/set-effort.handler.ts";
 import { setModelCommand } from "../commands/set-model.handler.ts";
 import { subscribeCommand } from "../commands/subscribe.handler.ts";
 import { taskSignalsCommand } from "../commands/task-signals.handler.ts";
@@ -126,14 +127,15 @@ function runGroups(
   return groupStatusCommand(command, context);
 }
 
-/** A message and its delivery, a seat's own Done and a run's result, and a seat's name and model. */
-function runMessaging(
-  command: Extract<
-    ConnectedCommand,
-    { readonly name: "sendMessage" | "deliveryStatus" | "done" | "result" | "rename" | "setModel" }
-  >,
-  context: CommandContext,
-): Promise<number> {
+/** A message and its delivery, a seat's own Done and a run's result, and a seat's name, model and effort. */
+type MessagingCommand = Extract<
+  ConnectedCommand,
+  {
+    readonly name: "sendMessage" | "deliveryStatus" | "done" | "result" | "rename" | "setModel" | "setEffort";
+  }
+>;
+
+function runMessaging(command: MessagingCommand, context: CommandContext): Promise<number> {
   switch (command.name) {
     case "sendMessage":
       return sendMessageCommand(command, context);
@@ -145,9 +147,25 @@ function runMessaging(
       return resultCommand(command, context);
     case "rename":
       return renameCommand(command, context);
-    default:
+    case "setModel":
       return setModelCommand(command, context);
+    default:
+      return setEffortCommand(command, context);
   }
+}
+
+const MESSAGING_COMMANDS: ReadonlySet<ConnectedCommand["name"]> = new Set([
+  "sendMessage",
+  "deliveryStatus",
+  "done",
+  "result",
+  "rename",
+  "setModel",
+  "setEffort",
+]);
+
+function isMessagingCommand(command: ConnectedCommand): command is MessagingCommand {
+  return MESSAGING_COMMANDS.has(command.name);
 }
 
 function unknownConnected(command: never): never {
@@ -158,6 +176,9 @@ function unknownConnected(command: never): never {
 function runConnected(command: ConnectedCommand, context: ConnectedContext): Promise<number> {
   if (isInspectionCommand(command)) {
     return runInspection(command, context);
+  }
+  if (isMessagingCommand(command)) {
+    return runMessaging(command, context);
   }
   switch (command.name) {
     case "declare":
@@ -186,13 +207,6 @@ function runConnected(command: ConnectedCommand, context: ConnectedContext): Pro
     case "sessionBind":
     case "sessionClear":
       return runTerminalTools(command, context);
-    case "sendMessage":
-    case "deliveryStatus":
-    case "done":
-    case "result":
-    case "rename":
-    case "setModel":
-      return runMessaging(command, context);
     case "answer":
     case "resize":
     case "sendKey":

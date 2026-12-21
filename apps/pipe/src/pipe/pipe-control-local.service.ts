@@ -1,12 +1,18 @@
-import type { PipeControlOutcome, PipeLocalSetModelCommand } from "@seatd/protocol/pipe-control-wire";
+import type {
+  PipeControlOutcome,
+  PipeLocalSetEffortCommand,
+  PipeLocalSetModelCommand,
+} from "@seatd/protocol/pipe-control-wire";
+import { type LocalWrite, setEffortWrite, setModelWrite } from "./pipe-control-writes.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { Insertion, Relay } from "./pipe-relay.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 import { type PipeTimer, within } from "./pipe-timer.service.ts";
 
 /*
- * `pipeSetModel`, a model switch made in `seatd-pipe` alone: waits for any open turn to end, routes a synthetic
- * `set_model` `control_request` through the stdin relay's control-line handler as if Desktop had sent it, and absorbs
+ * `pipeSetModel` and `pipeSetEffort`, a model switch or a thinking-effort change made in `seatd-pipe` alone: waits
+ * for any open turn to end, routes a synthetic `set_model` or `apply_flag_settings` `control_request` through the
+ * stdin relay's control-line handler as if Desktop had sent it, and absorbs
  * the `control_response` before Desktop ever sees it. Once the request may have reached the program, its answer stays
  * absorbed however late it comes: the program answers it, or the launcher does when the program is replaced first,
  * and Desktop, which never asked, sees neither. The wait for an open turn takes at most half the budget, so a request
@@ -16,9 +22,6 @@ import { type PipeTimer, within } from "./pipe-timer.service.ts";
 
 /** The whole pipe-local switch, inside the daemon's window for its result. */
 const PIPE_SET_MODEL_TIMEOUT_MS = 30_000;
-const PIPE_FALLBACK_NOTE =
-  "Switched in seatd-pipe only (this launcher did not offer Desktop model control); Desktop's chip and a Desktop process restart will revert to Desktop's stored model.";
-
 interface LocalSwitchPorts {
   readonly relay?: Pick<Relay, "insertControl" | "isOpen" | "hasFirstLine"> | undefined;
   readonly stdout?: Pick<StdoutRelay, "absorbResponse"> | undefined;
@@ -67,28 +70,29 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseControlResponseOutcome(id: string, rawLine: string): PipeControlOutcome {
+function parseControlResponseOutcome(write: LocalWrite, rawLine: string): PipeControlOutcome {
+  const { id, label } = write;
   try {
     const parsed: unknown = JSON.parse(rawLine);
     if (!isRecord(parsed)) {
-      return failed(id, "invalid set_model control_response JSON", "refused");
+      return failed(id, `invalid ${label} control_response JSON`, "refused");
     }
     const { response } = parsed;
     if (!isRecord(response)) {
-      return failed(id, "missing response in set_model control_response", "refused");
+      return failed(id, `missing response in ${label} control_response`, "refused");
     }
     const { subtype, error } = response;
     if (subtype === "success") {
-      return { id, ok: true, via: "pipe", note: PIPE_FALLBACK_NOTE };
+      return { id, ok: true, via: "pipe", note: write.note };
     }
-    let reason = "child refused set_model";
+    let reason = `child refused ${label}`;
     if (typeof error === "string" && error.trim().length > 0) {
       reason = error.trim();
     }
     return failed(id, reason, "refused");
   } catch (error: unknown) {
     if (error instanceof SyntaxError) {
-      return failed(id, "unparseable set_model control_response", "refused");
+      return failed(id, `unparseable ${label} control_response`, "refused");
     }
     throw error;
   }
@@ -97,7 +101,7 @@ function parseControlResponseOutcome(id: string, rawLine: string): PipeControlOu
 /** Undefined once no turn is open; otherwise why the switch went no further. */
 async function waitForIdleTurn(
   state: LocalSwitchState,
-  command: PipeLocalSetModelCommand,
+  write: LocalWrite,
 ): Promise<PipeControlOutcome | undefined> {
   const { openTurn } = state.options;
   if (openTurn?.isTurnOpen() !== true) {
@@ -114,12 +118,12 @@ async function waitForIdleTurn(
   );
   giveUp.abort();
   if (idle === undefined) {
-    return failed(command.id, "the seat's launcher stopped before set_model was sent", "transport");
+    return failed(write.id, `the seat's launcher stopped before ${write.label} was sent`, "transport");
   }
   if (idle.kind === "timeout" || !idle.value) {
     return failed(
-      command.id,
-      `the open turn did not end within ${idleWaitMs} ms, so set_model was not sent and the model is unchanged`,
+      write.id,
+      `the open turn did not end within ${idleWaitMs} ms, so ${write.label} was not sent and nothing changed`,
       "refused",
     );
   }
@@ -133,10 +137,10 @@ interface WriteProgress {
 }
 
 /**
- * Puts set_model in, and waits for it to be written no longer than the deadline. Once the wait gives up, the relay
+ * Puts the request in, and waits for it to be written no longer than the deadline. Once the wait gives up, the relay
  * drops the line instead of writing it, unless its write had already begun.
  */
-async function writeSetModel(
+async function writeRequest(
   state: LocalSwitchState,
   input: { readonly line: string; readonly relay: Pick<Relay, "insertControl">; readonly deadline: number },
 ): Promise<Insertion | "timeout" | "timeout-writing" | "stopped" | "stopped-writing"> {
@@ -171,60 +175,61 @@ async function writeSetModel(
   return "timeout";
 }
 
-/** Why a set_model that was not cleanly written went no further; undefined once it was. */
+/** Why a request that was not cleanly written went no further; undefined once it was. */
 function unwrittenOutcome(
   state: LocalSwitchState,
-  id: string,
-  written: Awaited<ReturnType<typeof writeSetModel>>,
+  write: LocalWrite,
+  written: Awaited<ReturnType<typeof writeRequest>>,
 ): PipeControlOutcome | undefined {
-  const may = "; the switch may still take effect";
+  const { id, label } = write;
+  const may = "; the change may still take effect";
   switch (written) {
     case "written":
       return undefined;
     case "timeout":
       return failed(
         id,
-        `set_model could not be written to the program within ${state.pipeTimeoutMs} ms, so it was not sent and the model is unchanged`,
+        `${label} could not be written to the program within ${state.pipeTimeoutMs} ms, so it was not sent and nothing changed`,
         "transport",
       );
     case "timeout-writing":
       return failed(
         id,
-        `set_model was still being written when ${state.pipeTimeoutMs} ms ran out${may}`,
+        `${label} was still being written when ${state.pipeTimeoutMs} ms ran out${may}`,
         "uncertain",
       );
     case "stopped":
-      return failed(id, "the seat's launcher stopped before set_model was sent", "transport");
+      return failed(id, `the seat's launcher stopped before ${label} was sent`, "transport");
     case "stopped-writing":
-      return failed(id, `the seat's launcher stopped while set_model was being written${may}`, "uncertain");
+      return failed(id, `the seat's launcher stopped while ${label} was being written${may}`, "uncertain");
     case "uncertain":
       // It may have reached a program, and a swap it set off answers it if that fails: the absorb stays.
-      return failed(id, `writing set_model to the program failed part way${may}`, "uncertain");
+      return failed(id, `writing ${label} to the program failed part way${may}`, "uncertain");
     default:
-      return failed(id, "seat input closed before set_model could be sent", "transport");
+      return failed(id, `seat input closed before ${label} could be sent`, "transport");
   }
 }
 
-async function sendSetModel(
+async function sendRequest(
   state: LocalSwitchState,
   input: {
-    readonly command: PipeLocalSetModelCommand;
+    readonly write: LocalWrite;
     readonly relay: Pick<Relay, "insertControl">;
     readonly stdout: Pick<StdoutRelay, "absorbResponse">;
     readonly deadline: number;
   },
 ): Promise<PipeControlOutcome> {
-  const { command, relay, stdout, deadline } = input;
-  const requestId = `seatd-pipe-set-model-${state.uuid()}`;
+  const { write, relay, stdout, deadline } = input;
+  const requestId = `seatd-pipe-${write.label.replaceAll("_", "-")}-${state.uuid()}`;
   const response = Promise.withResolvers<string>();
   const cancelAbsorb = stdout.absorbResponse(requestId, (line: string): void => response.resolve(line));
   const request = JSON.stringify({
     type: "control_request",
     ...Object.fromEntries([["request_id", requestId]]),
-    request: { subtype: "set_model", model: command.model },
+    request: write.request,
   });
-  const written = await writeSetModel(state, { line: request, relay, deadline });
-  const unwritten = unwrittenOutcome(state, command.id, written);
+  const written = await writeRequest(state, { line: request, relay, deadline });
+  const unwritten = unwrittenOutcome(state, write, written);
   if (unwritten !== undefined) {
     if (unwritten.ok === false && unwritten.errorKind === "transport") {
       cancelAbsorb();
@@ -239,32 +244,42 @@ async function sendSetModel(
     }),
   );
   if (answered === undefined) {
-    const reason =
-      "the seat's launcher stopped before the program answered set_model; the switch may still take effect";
-    return failed(command.id, reason, "uncertain");
+    const reason = `the seat's launcher stopped before the program answered ${write.label}; the change may still take effect`;
+    return failed(write.id, reason, "uncertain");
   }
   if (answered.kind === "timeout") {
-    const reason = `set_model was sent but the program did not answer within ${state.pipeTimeoutMs} ms; the switch may still take effect`;
-    return failed(command.id, reason, "uncertain");
+    const reason = `${write.label} was sent but the program did not answer within ${state.pipeTimeoutMs} ms; the change may still take effect`;
+    return failed(write.id, reason, "uncertain");
   }
-  return parseControlResponseOutcome(command.id, answered.value);
+  return parseControlResponseOutcome(write, answered.value);
 }
 
-async function runPipeSetModel(
-  state: LocalSwitchState,
-  command: PipeLocalSetModelCommand,
-): Promise<PipeControlOutcome> {
+async function runLocalWrite(state: LocalSwitchState, write: LocalWrite): Promise<PipeControlOutcome> {
   const { relay, stdout } = state.options;
   if (state.isStopped || relay === undefined || stdout === undefined || !relay.isOpen()) {
-    return failed(command.id, "seat pipe relay is closed", "transport");
+    return failed(write.id, "seat pipe relay is closed", "transport");
   }
   const deadline = state.timer.now() + state.pipeTimeoutMs;
-  const unsent = await waitForIdleTurn(state, command);
+  const unsent = await waitForIdleTurn(state, write);
   if (unsent !== undefined) {
     return unsent;
   }
-  return await sendSetModel(state, { command, relay, stdout, deadline });
+  return await sendRequest(state, { write, relay, stdout, deadline });
+}
+
+function runPipeSetModel(
+  state: LocalSwitchState,
+  command: PipeLocalSetModelCommand,
+): Promise<PipeControlOutcome> {
+  return runLocalWrite(state, setModelWrite(command));
+}
+
+function runPipeSetEffort(
+  state: LocalSwitchState,
+  command: PipeLocalSetEffortCommand,
+): Promise<PipeControlOutcome> {
+  return runLocalWrite(state, setEffortWrite(command));
 }
 
 export type { LocalSwitchPorts };
-export { PIPE_FALLBACK_NOTE, PIPE_SET_MODEL_TIMEOUT_MS, runPipeSetModel };
+export { PIPE_SET_MODEL_TIMEOUT_MS, runPipeSetEffort, runPipeSetModel };
