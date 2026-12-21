@@ -26,7 +26,7 @@ function newMessage(
     isNow: false,
     unconfirmedUntil: undefined,
     isRestoredInSession: false,
-    shouldReadFromOwnMark: false,
+    ownMark: undefined,
     queuedSince: undefined,
     queuedAfterMs: 0,
     cancel: undefined,
@@ -70,7 +70,7 @@ function backInSession(state: PipeState, message: PipeMessage, seam: PipeFacts):
   message.write = seam.write;
   message.handedAt = seam.mark;
   message.isRestoredInSession = true;
-  message.shouldReadFromOwnMark = true;
+  message.ownMark = seam.mark;
   if (seam.write !== "written") {
     message.unconfirmedUntil = state.clock.now();
   }

@@ -92,6 +92,7 @@ function judgeCancel(state: PipeState, message: PipeMessage): void {
   message.status = "waiting";
   message.write = "none";
   message.handedAt = undefined;
+  message.ownMark = undefined;
   message.nowAsker = cancel;
   // Its new uuid is stored before its line is handed over, and again with the `handed` mark.
   keepOrLog(state, message);
