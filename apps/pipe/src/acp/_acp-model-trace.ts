@@ -284,7 +284,9 @@ function cancelledCardOf(line: JsonRecord): string | undefined {
  * Whether `agy` on `read.launch` had been given a prompt whose text is the read's (`carriedOf`, the messages each prompt
  * carried): the same messages for a whole read, the same first one for a read cut short. The translator tells a read
  * of an `agy`'s own only by the text of a prompt it gave that `agy` (`isAgyWatched`), so the read of a copy a lost `agy`
- * kept is one too when this one was given that text again.
+ * kept is one too when this one was given that text again: that very text, even for a read cut short. A cut read of
+ * the copy that only opens like a prompt this one was given fits the copy as well, and the translator does not take it
+ * as this `agy`'s own (`isCompetingLostStep`).
  */
 function isOwnRead(
   read: { readonly launch: number; readonly prompt: number; readonly isCut: boolean },
@@ -292,8 +294,9 @@ function isOwnRead(
   carriedOf: (prompt: number) => readonly (string | undefined)[],
 ): boolean {
   const text = carriedOf(read.prompt);
+  const isCopy = launchOf.get(read.prompt) !== read.launch;
   const isSameText = (given: readonly (string | undefined)[]): boolean => {
-    if (read.isCut) {
+    if (read.isCut && !isCopy) {
       return given[0] === text[0];
     }
     return given.length === text.length && given.every((message, at) => message === text[at]);
