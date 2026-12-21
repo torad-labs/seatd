@@ -27,6 +27,7 @@ import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { nudgingParents } from "./child-seat-nudges.ts";
 import type { Containment } from "./containment.ts";
 import { createSeatCredentials } from "./daemon-access.ts";
 import type { RootBase } from "./daemon-base.ts";
@@ -210,7 +211,11 @@ export interface SeatsGraph {
  */
 export function buildSeats(deps: SeatsDeps): SeatsGraph {
   const { config, base } = deps;
-  const events = createEventService({ limits: config.eventLimits, logger: base.logger });
+  let seatsOrUndefined: SeatService | undefined;
+  const events = nudgingParents(
+    createEventService({ limits: config.eventLimits, logger: base.logger }),
+    () => seatsOrUndefined,
+  );
   const replies = createReplySlot();
   const screens = createSeatScreenService({
     engines: base.screenEngines,
@@ -241,6 +246,7 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
     cleanupRecoveryScopes,
   });
   replies.sink = seats;
+  seatsOrUndefined = seats;
   const harnessOf = (seat: SeatName): HarnessProfile | undefined =>
     harnessOfSeat(seat, { seats, harnesses: config.harnesses });
   const submits = seatSubmitsOf({

@@ -3,6 +3,7 @@ import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { type AskWaiters, createAskWaiters, EMPTY_INPUT } from "./seat-pipe-ask.service.ts";
+import { withChildNudges } from "./seat-pipe-child-nudges.service.ts";
 import { createPipeControlQueue, type PipeControlQueue } from "./seat-pipe-control-queue.service.ts";
 import type {
   PipeAsk,
@@ -255,7 +256,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
     generation,
     lastId: 0,
   };
-  return {
+  return withChildNudges(lanes.waiters, {
     offer: (seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer> =>
       offer(lanes, seat, line, sent),
     offerControl: (seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn> =>
@@ -289,7 +290,7 @@ function createPipeInputs(deps: PipeInputsDeps): PipeInputs {
       );
     },
     onSeatEnded: (seat: SeatName, token: string): void => endSeat(lanes, seat, token),
-  };
+  });
 }
 
 export type { PipeInputs } from "./seat-pipe-input.types.ts";

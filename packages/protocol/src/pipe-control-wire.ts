@@ -14,7 +14,13 @@ import { requireString, stringOrUndefined } from "./result-field-readers.ts";
  * `set_session_model`, pipe-local `set_model`, and `AskUserQuestion` answering) and their outcomes.
  */
 
-const PIPE_CONTROL_CAPABILITIES = ["desktop-set-model", "pipe-set-model", "answer-question"] as const;
+/** `child-seats-changed`: the launcher shows the seats its program starts, and its ask may be answered when they change. */
+const PIPE_CONTROL_CAPABILITIES = [
+  "desktop-set-model",
+  "pipe-set-model",
+  "answer-question",
+  "child-seats-changed",
+] as const;
 type PipeControlCapability = (typeof PIPE_CONTROL_CAPABILITIES)[number];
 
 interface PipeDesktopSetModelCommand {
@@ -66,7 +72,8 @@ type PipeControlOutcome =
     };
 
 function isPipeControlCapability(value: unknown): value is PipeControlCapability {
-  return value === "desktop-set-model" || value === "pipe-set-model" || value === "answer-question";
+  const names: readonly unknown[] = PIPE_CONTROL_CAPABILITIES;
+  return names.includes(value);
 }
 
 function parseCapabilities(
