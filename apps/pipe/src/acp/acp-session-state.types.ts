@@ -1,4 +1,5 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import type { CardOutcome } from "./acp-card-decision.policy.ts";
 import type { PendingElicitation } from "./acp-elicitation.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 
@@ -27,16 +28,11 @@ type PendingPermission =
       readonly isDeniedNow?: (() => boolean) | undefined;
     }
   | {
-      readonly kind: "place";
+      /** A card of the translator's own (`acp-own-card.service.ts`), about a place or a change. */
+      readonly kind: "place" | "change";
       readonly inputKey: string;
       readonly toolUseId: string;
-      resolve(decision: true | string): void;
-    }
-  | {
-      readonly kind: "change";
-      readonly inputKey: string;
-      readonly toolUseId: string;
-      resolve(decision: true | string): void;
+      resolve(outcome: CardOutcome): void;
     }
   | PendingElicitation;
 

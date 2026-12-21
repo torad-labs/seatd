@@ -37,6 +37,8 @@ interface ApprovalWorld {
   readonly emitted: readonly JsonRecord[];
   readonly stdin: ReturnType<typeof createLineStream>;
   acpAnswer(): JsonRecord | undefined;
+  /** Ends the running turn; the next prompt `agy` is given stays open until this is called again. */
+  endTurn(): void;
   call(
     input?: JsonRecord,
     options?: { readonly server?: string; readonly tool?: string },
@@ -44,14 +46,14 @@ interface ApprovalWorld {
   close(): Promise<void>;
 }
 
-/** A scripted `agy` whose `session/prompt` stays open until `turn` resolves, answering `respond` with `answer`. */
+/** A scripted `agy` whose `session/prompt` stays open until its turn ends, answering `respond` with `answer`. */
 function agyThatAnswers(
-  turn: PromiseWithResolvers<void>,
+  turnEnded: () => Promise<void>,
   onAnswer: (answer: JsonRecord) => void,
 ): ReturnType<typeof createFakeAgy> & { connection: { respond(_id: unknown, answer: JsonRecord): boolean } } {
   const fake = createFakeAgy(async (method) => {
     if (method === "session/prompt") {
-      await turn.promise;
+      await turnEnded();
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
     return { kind: "result", result: ROSTER_RESULT };
@@ -90,10 +92,13 @@ async function openWorld(
 ): Promise<ApprovalWorld> {
   let bridge: SdkBridgeHandle | undefined;
   let acpAnswer: JsonRecord | undefined;
-  const turn = Promise.withResolvers<void>();
-  const agy = agyThatAnswers(turn, (answer) => {
-    acpAnswer = answer;
-  });
+  let turn = Promise.withResolvers<void>();
+  const agy = agyThatAnswers(
+    () => turn.promise,
+    (answer) => {
+      acpAnswer = answer;
+    },
+  );
   const harness = createSessionHarness({ agy, argv: ["--permission-mode=bypassPermissions"] });
   const { emitted } = harness;
   const stdin = createLineStream();
@@ -128,6 +133,11 @@ async function openWorld(
     emitted,
     stdin,
     acpAnswer: (): JsonRecord | undefined => acpAnswer,
+    endTurn: (): void => {
+      const ended = turn;
+      turn = Promise.withResolvers<void>();
+      ended.resolve();
+    },
     async close(): Promise<void> {
       turn.resolve();
       stdin.end();
