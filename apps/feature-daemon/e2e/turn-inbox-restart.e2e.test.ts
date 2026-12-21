@@ -73,9 +73,14 @@ test.each(["SIGTERM", "SIGKILL"] as const)("a waiting turn survives daemon exit 
       "the recovered turn to enter",
     );
     const turns = Bun.file(`${rig.home}/work/inbox-turns.json`);
+    // A read has come back empty on a check machine even with the program moving its list into place whole, so only
+    // a whole list is taken, as `_fleet-recovery.ts` takes it.
     const taken = await until(async () => {
       if (await turns.exists()) {
-        return await turns.text();
+        const written = await turns.text();
+        if (written.endsWith("]")) {
+          return written;
+        }
       }
     }, "the PTY program's submitted turn");
     expect(JSON.parse(taken)).toEqual([TEXT]);
