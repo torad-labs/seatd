@@ -141,9 +141,10 @@ test("fleet meter deduplicates measurements and resets cumulative baselines per 
     initialOwner: { attemptId: "att-1", owner: "worker-a" },
     baselineMode: "observe-first",
   });
+  const duplicate = spendFact("u2", 1, { scope: "sess-a", quantity: COST_NEXT_A });
   const readings = [
     spendFact("u1", 1, { scope: "sess-a", quantity: COST_BASE_A }),
-    spendFact("u2", 1, { scope: "sess-a", quantity: COST_NEXT_A }),
+    duplicate,
     spendFact("u3", 1, { scope: "sess-b", quantity: COST_BASE_B }),
     spendFact("u4", 1, { scope: "sess-b", quantity: COST_NEXT_B }),
     spendFact("u5", 2, { scope: "sess-a", quantity: COST_GEN2_BASE }),
@@ -155,10 +156,9 @@ test("fleet meter deduplicates measurements and resets cumulative baselines per 
     expect(meter.consumeFact(reading, clock)).toBe(true);
     clock += STEP_TEN;
   }
-  const [, duplicate] = readings;
   expect(meter.consumeFact(duplicate, clock)).toBe(false);
   const attempt = meter.snapshot(clock).attempts["att-1"];
-  expect(attempt.spendUsd).toBeCloseTo(EXPECTED_CUMULATIVE_USD, FLOAT_PRECISION);
+  expect(attempt?.spendUsd).toBeCloseTo(EXPECTED_CUMULATIVE_USD, FLOAT_PRECISION);
 });
 
 test("fleet meter never bills context snapshots as spend or token burn", () => {

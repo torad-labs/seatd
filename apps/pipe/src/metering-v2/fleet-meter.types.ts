@@ -46,7 +46,7 @@ interface AttemptMeterTotals {
 interface MeterSnapshot {
   readonly activeOwner: SeatOwnerBinding | undefined;
   readonly generation: number;
-  readonly attempts: Readonly<Record<string, AttemptMeterTotals>>;
+  readonly attempts: Readonly<Record<string, AttemptMeterTotals | undefined>>;
   readonly records: readonly MeterUsageRecord[];
   readonly rejections: readonly MeterRejection[];
 }

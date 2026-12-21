@@ -109,7 +109,7 @@ test("fleet meter tracks overlapping prompt wait intervals and consumes real cla
     openQuestions: 0,
     openApprovals: 0,
   });
-  expect(finalAttempt.spendUsd).toBeCloseTo(CLAUDE_COST_USD, FLOAT_PRECISION);
-  expect(finalAttempt.humanWaitMs).toBeGreaterThan(0);
+  expect(finalAttempt?.spendUsd).toBeCloseTo(CLAUDE_COST_USD, FLOAT_PRECISION);
+  expect(finalAttempt?.humanWaitMs).toBeGreaterThan(0);
   await adapter.driver.close();
 });
