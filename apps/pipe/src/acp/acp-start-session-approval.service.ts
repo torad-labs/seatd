@@ -1,4 +1,4 @@
-import type { JsonRecord, ToolCard } from "./acp.types.ts";
+import type { CallApproval, JsonRecord, ToolCard } from "./acp.types.ts";
 import { permissionInputKey } from "./acp-card-decision.policy.ts";
 import { recordField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
@@ -29,7 +29,7 @@ function placeKeyOfCard(card: ToolCard, ask = false): string | undefined {
 function requestPlaceApproval(
   state: AcpSessionState,
   { input, inputKey, signal }: { input: JsonRecord; inputKey: string; signal: AbortSignal },
-): Promise<true | string> {
+): Promise<CallApproval> {
   const card: ToolCard = {
     name: START_SESSION,
     title: "Start a Desktop session",
@@ -52,7 +52,7 @@ function requestPlaceApproval(
 function approveStartPlace(
   state: AcpSessionState,
   request: { readonly serverName: string; readonly message: JsonRecord; readonly signal: AbortSignal },
-): Promise<true | string> {
+): Promise<CallApproval> {
   const { serverName, message, signal } = request;
   const params = recordField(message, "params");
   if (serverName !== "ccd_session" || params?.name !== "start_session") {
@@ -78,8 +78,10 @@ function approveStartPlace(
   if (state.permissionMode === "dontAsk") {
     return Promise.resolve("Session location requires Desktop approval, but dontAsk prevents a request.");
   }
-  if (state.approvedSessionPlaces.delete(key)) {
-    return Promise.resolve(true);
+  const approvedToolUseId = state.approvedSessionPlaces.get(key);
+  if (approvedToolUseId !== undefined) {
+    state.approvedSessionPlaces.delete(key);
+    return Promise.resolve({ approved: true, toolUseId: approvedToolUseId });
   }
   return requestPlaceApproval(state, { input, inputKey: key, signal });
 }

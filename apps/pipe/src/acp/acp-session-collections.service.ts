@@ -13,7 +13,7 @@ function createSessionCollections(): Pick<
 > {
   return {
     pendingPermissions: createOpenCards(),
-    approvedSessionPlaces: new Set(),
+    approvedSessionPlaces: new Map(),
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),
     relayedListings: new Map(),

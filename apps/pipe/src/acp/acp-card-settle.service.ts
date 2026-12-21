@@ -35,7 +35,7 @@ function settlePermission(state: AcpSessionState, pending: PermissionCard, outco
   }
   if (isAllowed && picked !== undefined) {
     if (state.isTurnRunning && pending.placeKey !== undefined) {
-      state.approvedSessionPlaces.add(pending.placeKey);
+      state.approvedSessionPlaces.set(pending.placeKey, pending.toolUseId);
     }
     // `agy` is told it may run the call: from here the command may be running, whatever more is heard of it.
     state.live?.drawer.noteLeaveGiven(pending.toolUseId);

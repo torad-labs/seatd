@@ -1,4 +1,4 @@
-import type { JsonRecord, ToolCard } from "./acp.types.ts";
+import type { CallApproval, JsonRecord, ToolCard } from "./acp.types.ts";
 import { permissionInputKey } from "./acp-card-decision.policy.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { askOwnCard } from "./acp-own-card.service.ts";
@@ -55,7 +55,7 @@ function isApprovalRefusal(reply: JsonRecord | undefined): boolean {
   return text !== undefined && MISSING_APPROVAL_SIGNAL.test(text);
 }
 
-/** Presents the refused call's card to Desktop; resolves true once the person approves it. */
+/** Presents the refused call's card to Desktop; resolves the card's approval once the person approves it. */
 function requestChangeApproval(
   state: AcpSessionState,
   options: {
@@ -64,7 +64,7 @@ function requestChangeApproval(
     readonly input: JsonRecord;
     readonly signal: AbortSignal;
   },
-): Promise<true | string> {
+): Promise<CallApproval> {
   if (state.permissionMode === "dontAsk") {
     return Promise.resolve("This call requires Desktop approval, but dontAsk prevents a request.");
   }
@@ -93,7 +93,7 @@ function cardTitleOf(serverName: string, toolName: string): string {
 function approveRefusedCall(
   state: AcpSessionState,
   request: { readonly serverName: string; readonly message: JsonRecord; readonly signal: AbortSignal },
-): Promise<true | string> {
+): Promise<CallApproval> {
   const params = recordField(request.message, "params");
   const toolName = stringField(params, "name");
   const input = recordField(params, "arguments");

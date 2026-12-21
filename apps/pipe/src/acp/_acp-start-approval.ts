@@ -9,7 +9,7 @@ import {
 } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
-import { isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
+import { isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
@@ -41,7 +41,7 @@ interface ApprovalWorld {
   endTurn(): void;
   call(
     input?: JsonRecord,
-    options?: { readonly server?: string; readonly tool?: string },
+    options?: { readonly server?: string; readonly tool?: string; readonly meta?: JsonRecord },
   ): Promise<JsonRecord>;
   close(): Promise<void>;
 }
@@ -145,7 +145,7 @@ async function openWorld(
     },
     call: (
       input: JsonRecord = INPUT,
-      options: { readonly server?: string; readonly tool?: string } = {},
+      options: { readonly server?: string; readonly tool?: string; readonly meta?: JsonRecord } = {},
     ): Promise<JsonRecord> => callStart({ urlPrefix, token }, input, options),
   };
 }
@@ -153,11 +153,15 @@ async function openWorld(
 async function callStart(
   bridge: Pick<SdkBridgeHandle, "urlPrefix" | "token">,
   input: JsonRecord,
-  options: { readonly server?: string; readonly tool?: string },
+  options: { readonly server?: string; readonly tool?: string; readonly meta?: JsonRecord },
 ): Promise<JsonRecord> {
   const server = options.server ?? SERVER;
   const tool = options.tool ?? "start_session";
   const { urlPrefix, token } = bridge;
+  let params: JsonRecord = { name: tool, arguments: input };
+  if (options.meta !== undefined) {
+    params = { name: tool, arguments: input, _meta: options.meta };
+  }
   const response = await fetch(`${urlPrefix}/${server}`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -165,7 +169,7 @@ async function callStart(
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: tool, arguments: input },
+      params,
     }),
   });
   const body: unknown = await response.json();
@@ -199,10 +203,40 @@ function refuseMcp(world: ApprovalWorld, request: JsonRecord | undefined, text =
   world.stdin.push(reply(request, wireObject([["mcp_response", answer]])));
 }
 
+function callMetaOf(request: JsonRecord | undefined): JsonRecord | undefined {
+  return recordField(recordField(recordField(recordField(request, "request"), "message"), "params"), "_meta");
+}
+
+function toolUseIdOf(request: JsonRecord | undefined): string {
+  return stringField(recordField(request, "request"), "tool_use_id") ?? "";
+}
+
+function askAcpStart(world: ApprovalWorld): void {
+  world.agy.emit({
+    jsonrpc: "2.0",
+    id: "acp-place",
+    method: "session/request_permission",
+    params: {
+      toolCall: {
+        toolCallId: "start-place",
+        name: "call_mcp_tool",
+        rawInput: wireObject([
+          ["ServerName", SERVER],
+          ["ToolName", "start_session"],
+          ["Arguments", INPUT],
+        ]),
+      },
+      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
+    },
+  });
+}
+
 export type { ApprovalWorld };
 export {
   APPROVAL_REFUSAL,
+  askAcpStart,
   CHANGE_REFUSAL,
+  callMetaOf,
   completeMcp,
   INPUT,
   OK_RESULT,
@@ -211,4 +245,5 @@ export {
   reply,
   requests,
   SERVER,
+  toolUseIdOf,
 };

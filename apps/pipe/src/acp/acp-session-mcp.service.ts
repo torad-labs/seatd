@@ -57,7 +57,8 @@ interface AcpSessionState {
   ownedSchedules?: OwnedSchedules | undefined;
   /** The cards open on Desktop, read-only here: one opens or closes only through `acp-card-close.service.ts`. */
   readonly pendingPermissions: ReadonlyMap<string, PendingPermission>;
-  readonly approvedSessionPlaces: Set<string>;
+  /** One-time ACP-approved place keys mapped to the `can_use_tool` `tool_use_id` Desktop stored consent under. */
+  readonly approvedSessionPlaces: Map<string, string>;
   launchRules?: LaunchRules;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;

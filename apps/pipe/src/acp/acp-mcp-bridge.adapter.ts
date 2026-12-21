@@ -1,9 +1,18 @@
 import type { JsonRecord, JsonValue, SdkBridgeHandle, SdkBridgeOptions } from "./acp.types.ts";
-import { prepareDesktopToolCall, withDesktopToolReply } from "./acp-desktop-tools.policy.ts";
+import {
+  prepareDesktopToolCall,
+  withApprovedToolUseId,
+  withDesktopToolReply,
+} from "./acp-desktop-tools.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { createExternalMcpProxy } from "./acp-external-mcp.adapter.ts";
 import { isJsonRecord, stringField } from "./acp-json.policy.ts";
-import { forwardOnce, logBridge, withApprovalRetry } from "./acp-mcp-approval-retry.adapter.ts";
+import {
+  approvedToolUseIdOf,
+  forwardOnce,
+  logBridge,
+  withApprovalRetry,
+} from "./acp-mcp-approval-retry.adapter.ts";
 import {
   isAuthorized,
   isLoopbackHostHeader,
@@ -93,12 +102,20 @@ async function forwardPost(
   if (prepared.kind === "refused") {
     return jsonResponse(prepared.reply);
   }
+  let messageToForward = prepared.message;
   if (method === "tools/call" && state.bridge.approveCall !== undefined) {
-    let decision = await state.bridge.approveCall(serverName, prepared.message, { signal });
+    const decision = await state.bridge.approveCall(serverName, prepared.message, { signal });
     if (signal.aborted) {
-      decision = "Session approval cancelled: the caller disconnected.";
+      return jsonResponse({
+        jsonrpc: "2.0",
+        id: parsed.id ?? null,
+        result: {
+          isError: true,
+          content: [{ type: "text", text: "Session approval cancelled: the caller disconnected." }],
+        },
+      });
     }
-    if (decision !== true) {
+    if (typeof decision === "string") {
       return jsonResponse({
         jsonrpc: "2.0",
         id: parsed.id ?? null,
@@ -108,8 +125,9 @@ async function forwardPost(
         },
       });
     }
+    messageToForward = withApprovedToolUseId(prepared.message, approvedToolUseIdOf(decision));
   }
-  const first = await forwardOnce(state.bridge, serverName, prepared.message);
+  const first = await forwardOnce(state.bridge, serverName, messageToForward);
   const reply = await withApprovalRetry(first, state.bridge, {
     serverName,
     message: prepared.message,
