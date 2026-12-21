@@ -230,42 +230,6 @@ function inputKeyOf(line: string | undefined): InputKey {
   return { signature: signatureOf(parsed(line ?? "")) };
 }
 
-/** Prefer an exact message and origin. Only a streamed head with no visible UUID or full message needs FIFO. */
-function matchingAnonymous(
-  pending: ReadonlySet<InputKey>,
-  signature: bigint | undefined,
-): AnonymousInput | undefined {
-  let partial: AnonymousInput | undefined;
-  for (const key of pending) {
-    if (typeof key === "object") {
-      if (key.signature === signature) {
-        return key;
-      }
-      if (key.signature === undefined) {
-        partial ??= key;
-      }
-    }
-  }
-  return partial;
-}
-
-/** An unfamiliar UUID can belong to a generated echo, a tool result or a replay unrelated to this queue. */
-function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): AnonymousInput | undefined {
-  if (!line.includes('"isReplay"')) {
-    return undefined;
-  }
-  for (const key of pending) {
-    if (typeof key === "object") {
-      const frame = parsed(line);
-      if (frame?.isReplay === true) {
-        return matchingAnonymous(pending, signatureOf(frame));
-      }
-      return undefined;
-    }
-  }
-  return undefined;
-}
-
 /**
  * Whether the program still owes an answer under the id of Desktop's request `line`: `asked` holds what it owes. No
  * answer can then be told to be this request's own.
@@ -283,9 +247,8 @@ function forgetAsked(asked: { delete(requestId: string): boolean }, line: string
   }
 }
 
-export type { DesktopRequest, InputKey, RequestAnswer, SeatLine };
+export type { AnonymousInput, DesktopRequest, InputKey, RequestAnswer, SeatLine };
 export {
-  anonymousEchoOf,
   forgetAsked,
   inputKeyOf,
   isAsked,
@@ -293,5 +256,6 @@ export {
   recordOf,
   resultOwnerOf,
   seatLineOf,
+  signatureOf,
   uuidOfUserLine,
 };

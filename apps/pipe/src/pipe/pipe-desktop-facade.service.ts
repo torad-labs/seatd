@@ -188,7 +188,7 @@ function createDesktopOutputFacade(
   const openTurn = createOpenTurnWatch(stdout, {
     frames: desktop.frames,
     onTurn: meter?.onTurn,
-    acceptResult: meter?.acceptResult,
+    onResult: meter?.onResult,
     onCurrentLine: (line: string): void => questions.onChildLine(line),
     onUsage: meter?.onUsage,
   });

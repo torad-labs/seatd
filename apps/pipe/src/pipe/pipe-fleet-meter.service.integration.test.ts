@@ -19,6 +19,9 @@ import { BRIEF, INITIALIZE, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scen
 
 const REPLACEMENT_RESULTS = 4;
 const TRANSLATED_RESULTS = 3;
+const WINDOW_TOKENS = 8;
+const SHOWN_MESSAGE = "0d1e2f30-0000-4000-8000-0000000000c3";
+const SHOWN = `{"type":"user","uuid":"${SHOWN_MESSAGE}","isReplay":true,"message":{"role":"user","content":"hi"}}`;
 const CONTEXT = '{"type":"control_request","request_id":"c","request":{"subtype":"get_context_usage"}}';
 const WINDOW =
   '{"type":"control_response","response":{"request_id":"c","subtype":"success","response":{"totalTokens":8}}}';
@@ -183,6 +186,36 @@ test("translator results can measure the window without charging it, or carry an
     await until(() => latest()?.results === TRANSLATED_RESULTS, "duplicates and invalid readings processed");
     expect(latest()).toMatchObject({ tokens: 27, contextTokens: 120, isMetered: true });
     expect(latest()).not.toHaveProperty("costUsd");
+    expect(await finish()).toBe(0);
+  });
+});
+
+test("a finished turn shown again while a question waits leaves the turn open for the question", async () => {
+  await inScene({ pipeSpawn: PLAN, fleetMeter: ACCEPTED }, async (scene) => {
+    const { finish, latest } = launch(scene);
+    const { host } = scene;
+    await until(() => latest()?.questions === 0, "a registered child with no questions");
+    const [child] = host.started;
+    host.send(`${INITIALIZE}\n`);
+    child?.say(SHOWN);
+    child?.say(RESULT);
+    child?.say(ASK);
+    await until(() => latest()?.questions === 1 && latest()?.results === 1, "a question after the turn");
+    expect(latest()).toMatchObject({ isTurnOpen: true, tokens: FIRST_TOKENS });
+    // The program shows the finished turn again, echo and result. The question still waits on a person.
+    child?.say(SHOWN);
+    child?.say(RESULT);
+    host.send(`${CONTEXT}\n`);
+    await until(() => child?.read?.join("").includes(CONTEXT) === true, "Desktop asked about context");
+    child?.say(WINDOW);
+    await until(() => latest()?.contextTokens === WINDOW_TOKENS, "a snapshot after the turn was shown again");
+    // The daemon charges a task only while its turn is open: closed here, the question's wait would go unbilled.
+    expect(latest()).toMatchObject({ isTurnOpen: true, questions: 1, results: 1, tokens: FIRST_TOKENS });
+    host.send(`${desktopReplyLine("ask", "allow")}\n`);
+    await until(() => latest()?.questions === 0, "Desktop answered");
+    child?.say(NEXT);
+    await until(() => latest()?.tokens === BOTH_TOKENS, "the question's own turn ended");
+    expect(latest()).toMatchObject({ isTurnOpen: false, results: 2 });
     expect(await finish()).toBe(0);
   });
 });
