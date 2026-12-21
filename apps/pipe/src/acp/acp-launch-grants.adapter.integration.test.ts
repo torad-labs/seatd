@@ -28,8 +28,8 @@ import { START_SESSION } from "./acp-launch-rules.policy.ts";
 
 const SETTINGS = { key: "auto_archive_on_pr_close", value: "false" };
 const SETTINGS_SERVER = "ccd_settings";
-/** A launch that found no approval waiting: Desktop was asked again, on card two, and nothing was forwarded. */
-const ASKED_AGAIN = { ended: { result: { isError: true } }, forwarded: 0, asked: 2 };
+/** A launch that found no approval waiting: Desktop was asked again, on one new card, and nothing was forwarded. */
+const ASKED_AGAIN = { ended: { result: { isError: true } }, forwarded: 0, asked: 1 };
 
 /** The person approves `agy`'s card number `index` for exactly the launch it showed; answers its tool-use id. */
 async function approveAcpCard(world: ApprovalWorld, index: number): Promise<string> {
@@ -40,17 +40,19 @@ async function approveAcpCard(world: ApprovalWorld, index: number): Promise<stri
   return toolUseIdOf(card);
 }
 
-/** A launch with the same arguments, refused if Desktop is asked about it: how it ended and what it reached. */
+/** A launch with the same arguments, refused if Desktop is asked about it: how it ended and what it newly reached. */
 async function launchAgain(
   world: ApprovalWorld,
-  cards: number,
 ): Promise<{ readonly ended: JsonRecord; readonly forwarded: number; readonly asked: number }> {
+  const cards = requests(world.emitted, "can_use_tool").length;
+  const forwards = requests(world.emitted, "mcp_message").length;
   const calling = world.call();
   await waitUntil(
     () =>
-      requests(world.emitted, "can_use_tool").length + requests(world.emitted, "mcp_message").length > cards,
+      requests(world.emitted, "can_use_tool").length + requests(world.emitted, "mcp_message").length >
+      cards + forwards,
   );
-  const [forwarded] = requests(world.emitted, "mcp_message");
+  const forwarded = requests(world.emitted, "mcp_message")[forwards];
   // Either path is released, so a forward that should not have happened cannot hold the fixture open.
   if (forwarded === undefined) {
     world.stdin.push(
@@ -61,8 +63,8 @@ async function launchAgain(
   }
   return {
     ended: await calling,
-    forwarded: requests(world.emitted, "mcp_message").length,
-    asked: requests(world.emitted, "can_use_tool").length,
+    forwarded: requests(world.emitted, "mcp_message").length - forwards,
+    asked: requests(world.emitted, "can_use_tool").length - cards,
   };
 }
 
@@ -79,20 +81,21 @@ test("a card of the same name from another server funds no Desktop launch", asyn
   try {
     askAcpStart(world, { server: "ccd.session" });
     await approveAcpCard(world, 0);
-    expect(await launchAgain(world, 1)).toMatchObject(ASKED_AGAIN);
+    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
   }
 });
 
-test("two approved launches with the same arguments each reach Desktop under their own card", async () => {
+test("launches approved one after another each reach Desktop under their own card", async () => {
   const world = await openWorld();
   try {
     askAcpStart(world, { callId: "launch-1" });
     const first = await approveAcpCard(world, 0);
+    const ended = [await launchOnGrant(world, 0)];
     askAcpStart(world, { callId: "launch-2" });
     const second = await approveAcpCard(world, 1);
-    const ended = [await launchOnGrant(world, 0), await launchOnGrant(world, 1)];
+    ended.push(await launchOnGrant(world, 1));
     expect(ended).toMatchObject([{ result: OK_RESULT }, { result: OK_RESULT }]);
     expect(first).not.toBe(second);
     expect(requests(world.emitted, "mcp_message").map(callMetaOf)).toEqual([
@@ -100,6 +103,50 @@ test("two approved launches with the same arguments each reach Desktop under the
       { "claudecode/toolUseId": second },
     ]);
     expect(requests(world.emitted, "can_use_tool")).toHaveLength(2);
+  } finally {
+    await world.close();
+  }
+});
+
+test("two approvals waiting for the same arguments cannot be told apart, so the launch asks again", async () => {
+  const world = await openWorld();
+  try {
+    askAcpStart(world, { callId: "launch-1" });
+    await approveAcpCard(world, 0);
+    askAcpStart(world, { callId: "launch-2" });
+    await approveAcpCard(world, 1);
+    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
+  } finally {
+    await world.close();
+  }
+});
+
+test("a call approved twice funds one launch", async () => {
+  const world = await openWorld();
+  try {
+    askAcpStart(world);
+    await approveAcpCard(world, 0);
+    askAcpStart(world, { requestId: "acp-start-place-again" });
+    await approveAcpCard(world, 1);
+    expect(await launchOnGrant(world, 0)).toMatchObject({ result: OK_RESULT });
+    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
+  } finally {
+    await world.close();
+  }
+});
+
+test("an approval that lands after its call already ended funds no launch", async () => {
+  const world = await openWorld();
+  try {
+    askAcpStart(world);
+    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
+    const drawn = world.emitted.length;
+    world.agy.emit(
+      updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "start-place", status: "failed" }),
+    );
+    await waitUntil(() => world.emitted.length > drawn);
+    await approveAcpCard(world, 0);
+    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
   }
@@ -115,7 +162,7 @@ test("an approved launch whose call ended before reaching Desktop leaves no appr
       updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "start-place", status: "failed" }),
     );
     await waitUntil(() => world.emitted.length > drawn);
-    expect(await launchAgain(world, 1)).toMatchObject(ASKED_AGAIN);
+    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
   }
@@ -131,7 +178,7 @@ test("a model change drops the approval the earlier model was given", async () =
     );
     await waitUntil(() => findControlReply(world.emitted, "model") !== undefined);
     expect(recordField(findControlReply(world.emitted, "model"), "response")?.subtype).toBe("success");
-    expect(await launchAgain(world, 1)).toMatchObject(ASKED_AGAIN);
+    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
   }

@@ -222,12 +222,12 @@ function toolUseIdOf(request: JsonRecord | undefined): string {
 /** `agy` asks leave to call `start_session` with `INPUT`, as its call `callId`, on the server it names `server`. */
 function askAcpStart(
   world: ApprovalWorld,
-  ask: { readonly server?: string; readonly callId?: string } = {},
+  ask: { readonly server?: string; readonly callId?: string; readonly requestId?: string } = {},
 ): void {
   const callId = ask.callId ?? "start-place";
   world.agy.emit({
     jsonrpc: "2.0",
-    id: `acp-${callId}`,
+    id: ask.requestId ?? `acp-${callId}`,
     method: "session/request_permission",
     params: {
       toolCall: {
