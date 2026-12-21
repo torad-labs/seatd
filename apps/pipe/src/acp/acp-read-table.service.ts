@@ -40,7 +40,13 @@ function startReadsOf(state: AcpSessionState, live: LiveSession): void {
   const isSameConversation = owner?.conversation === live.acpSessionId;
   let lost: SentPrompt[] = [];
   if (isSameConversation) {
-    lost = [...steer.lostCopies, ...steer.reads.sent];
+    // A prompt refused at the door was never held. It cannot compete with a later transcript step.
+    // Only its last send was refused; an earlier accepted copy of the same message may still be waiting.
+    const held = steer.reads.sent.filter(
+      (sent, at, all) =>
+        !steer.turnedAway.has(sent.uuid) || at !== all.findLastIndex((other) => other.uuid === sent.uuid),
+    );
+    lost = [...steer.lostCopies, ...held];
   }
   steer.lostCopies = lost;
   steer.reads = createPromptReads();
