@@ -1,5 +1,5 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { forgetAsked, type RequestAnswer, seatLineOf } from "./pipe-open-turn.policy.ts";
+import { forgetAsked, isAsked, type RequestAnswer, seatLineOf } from "./pipe-open-turn.policy.ts";
 import { admitInput } from "./pipe-open-turn-admission.service.ts";
 import { settleAccepted, settleUnwritten } from "./pipe-open-turn-exit.service.ts";
 import {
@@ -45,6 +45,7 @@ interface AttachChildOptions {
 interface OpenTurnWatch {
   onChildLine(line: string): void;
   onControlLine(line: string, isPassed: boolean): void;
+  isAsked(line: string): boolean;
   /** Desktop's request `line` went to the program; `answer` says what is done once the program answers it. */
   onAccepted(line: string, answer: RequestAnswer): void;
   /** A user message went to the running program: its text, or as much of it as has gone, when known. */
@@ -278,6 +279,7 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
       waitForIdle(state, waitOptions?.signal),
     clearProgramRequest: (requestId: string): void => clearRequest(state, requestId),
     onAccepted: (line: string, answer: RequestAnswer): void => rememberOnSuccess(state.running, line, answer),
+    isAsked: (line: string): boolean => isAsked(state.running.desktopAsked, line),
     onControlLine: (line: string, isPassed: boolean): void => {
       const read = seatLineOf(line);
       if (read.kind === "request" && isPassed) {
@@ -286,11 +288,9 @@ function createOpenTurnWatch(stdout: StdoutRelay, options: WatchOptions): OpenTu
         clearRequest(state, read.requestId);
       }
     },
-    attach: (child: PipeChild, attachOptions?: AttachChildOptions): void =>
-      attachWatchChild(state, child, attachOptions),
+    attach: (child: PipeChild, how?: AttachChildOptions): void => attachWatchChild(state, child, how),
     payOwed: (): (() => void) | undefined => payerOfOwed(state),
-    endUnstarted: (line: string, ending: UnstartedEnding): Promise<void> =>
-      endUnstartedIn(state, line, ending),
+    endUnstarted: (line: string, end: UnstartedEnding): Promise<void> => endUnstartedIn(state, line, end),
     drain: (): Promise<void> => drainOnExit(state),
     untilOutputRead: (): Promise<void> => untilOutputReadIn(state),
   };

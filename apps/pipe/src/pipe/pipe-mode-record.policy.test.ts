@@ -238,7 +238,7 @@ const ROWS: readonly Row[] = [
     carried: undefined,
   },
   {
-    name: "a request asked again under the same id is one request",
+    name: "a request asked again under the same id leaves the earlier one refused: a bypass is dropped",
     launched: "default",
     events: [
       ["ask", "a", "bypassPermissions"],
@@ -246,6 +246,16 @@ const ROWS: readonly Row[] = [
       ["refuse", "a"],
     ],
     carried: undefined,
+  },
+  {
+    name: "a request asked again under the same id leaves the earlier one refused: a move to plan is kept",
+    launched: "default",
+    events: [
+      ["ask", "a", "plan"],
+      ["ask", "a", "bypassPermissions"],
+      ["refuse", "a"],
+    ],
+    carried: "plan",
   },
 ];
 

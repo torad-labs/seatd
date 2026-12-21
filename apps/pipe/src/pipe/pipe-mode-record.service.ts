@@ -3,6 +3,7 @@ import {
   modeCarried,
   modeRequested,
   modeSaid,
+  modeUnanswerable,
   newModeRecord,
 } from "./pipe-mode-record.policy.ts";
 import { permissionModeOfControlLine } from "./pipe-model-switch.policy.ts";
@@ -40,18 +41,23 @@ function noteModeSaid(state: SwitchState): void {
 
 /**
  * Desktop's control `line` is on its way to the running program, and the turn watch has it. A `set_permission_mode`
- * is recorded as asked, and settled by what the program answers. Where nobody reads the program's answers the mode
- * counts by its asking, as it did before outcomes were read.
+ * is recorded as asked, and settled by what the program answers. One no answer can be matched to counts as refused:
+ * it has no id, or `isAskedAgain`, the program still owed an answer under its id when it came. Where nobody reads
+ * the program's answers the mode counts by its asking, as it did before outcomes were read.
  */
-function noteModeAsked(state: SwitchState, line: string): void {
+function noteModeAsked(state: SwitchState, line: string, isAskedAgain: boolean): void {
   noteModeSaid(state);
   const mode = permissionModeOfControlLine(line);
   if (mode === undefined) {
     return;
   }
-  const asked = seatLineOf(line);
-  if (asked.kind !== "request" || state.openTurn === undefined) {
+  if (state.openTurn === undefined) {
     state.modes = modeSaid(state.modes, mode);
+    return;
+  }
+  const asked = seatLineOf(line);
+  if (asked.kind !== "request" || isAskedAgain) {
+    state.modes = modeUnanswerable(state.modes, mode);
     return;
   }
   const { requestId } = asked;

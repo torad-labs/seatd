@@ -140,8 +140,9 @@ function decideControl(state: SwitchState, line: string): ControlDecision {
   }
   const model = modelOfControlLine(line);
   if (model === undefined) {
+    const isAskedAgain = state.openTurn?.isAsked(line) === true;
     state.openTurn?.onControlLine(line, true);
-    noteModeAsked(state, line);
+    noteModeAsked(state, line, isAskedAgain);
     return stopHeldMessages(state, line) ?? "pass";
   }
   const waiting = behindSwap(state, line);

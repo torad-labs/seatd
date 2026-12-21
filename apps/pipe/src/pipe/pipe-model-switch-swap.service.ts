@@ -268,6 +268,8 @@ async function goBack(
     await abortIfSignalled(state);
     await tellDaemon(state, { kind: "replacing" });
     await stopOutgoingChild(state.deps, state.current);
+    // What the replacement accepted, said or left unanswered counts for the program started again.
+    carryModes(state);
     const reason = `the program for ${request.model} did not take the switch`;
     state.deps.err(`seatd-pipe: ${reason}; starting the program it replaced again`);
     return await rollBack(state, request, {
