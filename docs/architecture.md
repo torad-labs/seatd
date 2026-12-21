@@ -447,6 +447,21 @@ subscriber that changes a seat while the fact is fanned out can move what a late
 re-reading a failed launch's `killing` row sees its leader's pid as the list shows it, until waits judge the
 fact they are given rather than reread the views.
 
+### Readers
+
+A client that shows or waits on seat state is a reader: it follows what the daemon publishes and never
+changes a decision. Where the daemon publishes nothing it needs, a reader re-reads by key on a clock, and that
+clock is bounded; it never issues another command. A reader checks the daemon's capability before sending a
+stream argument the daemon might not know, since an older daemon ignores unknown arguments, and without it
+keeps its keyed reads. A snapshot read beside a stream is never taken for its history: a fact the stream
+delivers while a read is in flight wins over that read's answer, and a loss the stream reports is filled by
+reading again.
+
+| Reader | Follows | Re-reads by key | Why that clock stays |
+| --- | --- | --- | --- |
+| Workspace viewer, pane activity (`apps/cli/src/workspace/workspace-activity.service.ts`) | One `subscribe-events` stream for all seats: `activity`, `spawned`, `output` and `exit` carry each pane seat's activity | A pane seat's `status` once when it appears or the stream opens, and every pane seat after a `diverged` notice, then again on the next tick | The stream carries no snapshot. Without `subscribe-events` the viewer reads every pane's status each second, as before |
+| Workspace viewer, layout | Nothing: the daemon publishes no workspace change | `workspaceGet` every 5 s while the stream is live, every second without it; a closed connection is reopened on the same tick | Another client's layout edit has no event; the viewer's own edits apply from their reply at once |
+
 ## Disposable resource generations
 
 Wire 1 advertises `isolated-seats-v1`. Its three verbs are host-only before parsing. A separate launch verb

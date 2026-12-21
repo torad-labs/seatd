@@ -17,7 +17,6 @@ import {
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
 const SETTLE_MS = 20;
-const REFRESH_MS = 1100;
 const RESIZE_SETTLE_MS = 30;
 const SLOW_TIMEOUT_MS = 20_000;
 test(
@@ -96,7 +95,7 @@ test(
   async () => {
     const { daemon, recording } = await recordedPair(cleanups);
     const workspace = await workspaceFor(daemon);
-    const { tty, ended } = await viewer({ daemon, workspace, cleanups });
+    const { tty, screen, ended } = await viewer({ daemon, workspace, cleanups });
     await until(() => tty.written.join("").includes("ready"), "complete initial paint");
     await Bun.sleep(SETTLE_MS);
     tty.type(`${CSI}200~first`);
@@ -111,7 +110,8 @@ test(
         edit: { kind: "closePane", paneId: root.first.id },
       }),
     );
-    await Bun.sleep(REFRESH_MS);
+    // The daemon announces no layout change: the viewer adopts it on its layout clock's next read.
+    await until(() => !screen.frame().includes("left |"), "the closed pane leaving the viewer");
     tty.type(`second${CSI}201~`);
     expect(recording.typedInto("right").join("")).not.toContain("second");
     tty.delayOutput();
