@@ -1,7 +1,8 @@
 import type { PipeAnswerQuestionCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import type { DesktopStartSession, DesktopTurnFrames } from "./pipe-desktop.port.ts";
-import { parsedSeatLine, seatLineOf } from "./pipe-open-turn.policy.ts";
+import { parsedSeatLine, type SeatFrame, seatLineOf, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
 import type { OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
 import { type PendingQuestion, responseLineOf, selectPending } from "./pipe-questions.policy.ts";
 import type { Insertion } from "./pipe-relay.types.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
@@ -23,7 +24,7 @@ const ASK_USER_QUESTION_TOOL = "AskUserQuestion";
 const ANSWER_TIMEOUT_MS = 7000;
 
 interface QuestionTracker {
-  onChildLine(line: string): void;
+  onChildLine(line: string, decoded?: DecodedChildLine): void;
   tryInterceptStdin(line: string): boolean;
   onChildReplaced(): void;
   bindInsert(insert: (line: string, isCurrent: () => boolean) => Promise<Insertion>): void;
@@ -65,13 +66,12 @@ function clearPrompts(state: TrackerState): void {
   notifyCounts(state);
 }
 
-function observePermission(state: TrackerState, line: string, requestId: string): void {
-  const parsed = parsedSeatLine(line);
+function observePermission(state: TrackerState, frame: SeatFrame, requestId: string): void {
   const { bridge } = state;
-  if (!bridge.isJsonRecord(parsed)) {
+  if (!bridge.isJsonRecord(frame)) {
     return;
   }
-  const request = bridge.recordField(parsed, "request");
+  const request = bridge.recordField(frame, "request");
   const tool = bridge.stringField(request, "tool_name");
   if (tool === undefined || tool.trim().length === 0) {
     return;
@@ -93,17 +93,28 @@ function observePermission(state: TrackerState, line: string, requestId: string)
   notifyCounts(state);
 }
 
-function observeChildLine(state: TrackerState, line: string): void {
-  if (state.isStopped || !(line.includes("control_") || line.includes('"result"'))) {
+function observeChildLine(state: TrackerState, line: string, decoded?: DecodedChildLine): void {
+  if (state.isStopped) {
     return;
   }
-  const read = seatLineOf(line);
+  let current = decoded;
+  if (current === undefined) {
+    if (!(line.includes("control_") || line.includes('"result"'))) {
+      return;
+    }
+    const frame = parsedSeatLine(line);
+    if (frame === undefined) {
+      return;
+    }
+    current = { read: seatLineOfFrame(frame), frame };
+  }
+  const { read, frame } = current;
   if (read.kind === "result") {
     clearPrompts(state);
   } else if (read.kind === "cancel") {
     closePrompt(state, read.requestId);
   } else if (read.kind === "request" && read.subtype === "can_use_tool") {
-    observePermission(state, line, read.requestId);
+    observePermission(state, frame, read.requestId);
   }
 }
 
@@ -270,7 +281,7 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
     isStopped: false,
   };
   return {
-    onChildLine: (line: string): void => observeChildLine(state, line),
+    onChildLine: (line: string, decoded?: DecodedChildLine): void => observeChildLine(state, line, decoded),
     tryInterceptStdin: (line: string): boolean => interceptStdinLine(state, line),
     onChildReplaced: (): void => {
       state.generation += 1;

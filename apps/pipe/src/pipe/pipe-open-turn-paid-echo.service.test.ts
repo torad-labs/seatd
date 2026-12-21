@@ -16,7 +16,6 @@ const OTHER_MESSAGE = "0d1e2f30-0000-4000-8000-0000000000f6";
 const BODY = '"message":{"role":"user","content":"hello"}';
 const UNNAMED = `{"type":"user",${BODY}}`;
 const NAMED = `{"type":"user","uuid":"${MESSAGE}",${BODY}}`;
-const TWICE_NAMED = `{"type":"user","uuid":"${MESSAGE}","uuid":"${OTHER_MESSAGE}","isReplay":true,${BODY}}`;
 const ESCAPED_NAME = ["", "0075uid"].join("\\u");
 const ESCAPED_MARK = ["is", "0052eplay"].join("\\u");
 const PEER = `{"type":"user","uuid":"${OTHER_MESSAGE}","isReplay":true,"message":{"role":"user","content":"peer"}}`;
@@ -59,7 +58,11 @@ describe.each([
     sent: UNNAMED,
     echo: shadowed(`"uuid":"${MESSAGE}"`),
   },
-  { name: "a message sent under a uuid, naming another after it", sent: NAMED, echo: TWICE_NAMED },
+  {
+    name: "a message sent under a uuid, naming its own after another",
+    sent: NAMED,
+    echo: shadowed(`"uuid":"${MESSAGE}"`),
+  },
 ])("an echo paying for $name", ({ sent, echo }) => {
   test("is history when its program shows it again while it drains: nothing is added", async () => {
     const seat = createSeat();

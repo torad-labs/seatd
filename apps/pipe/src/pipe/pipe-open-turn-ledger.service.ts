@@ -2,12 +2,17 @@ import {
   type DesktopRequest,
   type InputKey,
   type RequestAnswer,
-  resultOwnerOf,
+  resultOwnerOfFrame,
+  type SeatFrame,
   type SeatLine,
   seatLineOf,
-  uuidOfUserLine,
 } from "./pipe-open-turn.policy.ts";
-import { anonymousEchoOf, replayedEchoOf, shownEchoOf } from "./pipe-replayed-echo.policy.ts";
+import {
+  anonymousEchoOfFrame,
+  ownUserUuidOf,
+  replayedEchoOfFrame,
+  shownEchoOfFrame,
+} from "./pipe-replayed-echo.policy.ts";
 
 /**
  * Reads lines for one program under a Desktop pipe seat (`pipe-open-turn.service.ts`) into what it has open with
@@ -115,11 +120,11 @@ function takeEcho(ledger: Ledger, key: InputKey, uuid: string | undefined): void
 }
 
 /**
- * Whether the user line shows again an echo this launch has seen: history, not a message taken now. An echo seen for
+ * Whether the user frame shows again an echo this launch has seen: history, not a message taken now. An echo seen for
  * the first time is remembered.
  */
-function isShownAgain(echoes: Set<string>, line: string): boolean {
-  const echo = replayedEchoOf(line);
+function isShownAgain(echoes: Set<string>, frame: SeatFrame): boolean {
+  const echo = replayedEchoOfFrame(frame);
   if (echo === undefined) {
     return false;
   }
@@ -129,14 +134,13 @@ function isShownAgain(echoes: Set<string>, line: string): boolean {
 }
 
 /**
- * A line of a turn. A user line that pays for no message held here, at a point where only it would open a turn, is
+ * A line of a turn. A user frame that pays for no message held here, at a point where only it would open a turn, is
  * history when the launch saw that echo before; any other line of a turn is work. Echoes are remembered for the
- * launch either way, each by the identity its whole line gives (`pipe-replayed-echo.policy.ts`): a line that only
- * begins like the echo of a message it pays for is remembered as nothing.
+ * launch either way, each by the identity its decoded frame gives (`pipe-replayed-echo.policy.ts`).
  */
 function noteTurnLine(
   ledger: Ledger,
-  line: string,
+  frame: SeatFrame,
   read: {
     readonly isUser: boolean;
     readonly echoed: InputKey | undefined;
@@ -150,34 +154,38 @@ function noteTurnLine(
     return;
   }
   if (echoed === undefined && couldOpen) {
-    ledger.isOnlyReplayed = isShownAgain(echoes, line);
+    ledger.isOnlyReplayed = isShownAgain(echoes, frame);
     return;
   }
-  const shown = shownEchoOf(line, echoed);
+  const shown = shownEchoOfFrame(frame, echoed);
   if (shown !== undefined) {
     echoes.add(shown);
   }
 }
 
-function readTurnLine(ledger: Ledger, line: string, read: { isUser: boolean; echoes: Set<string> }): void {
+function readTurnLine(
+  ledger: Ledger,
+  frame: SeatFrame,
+  read: { isUser: boolean; echoes: Set<string> },
+): void {
   const { isUser, echoes } = read;
   let echoed: InputKey | undefined;
   let uuid: string | undefined;
   if (isUser && ledger.pending.size > 0) {
-    uuid = uuidOfUserLine(line);
+    uuid = ownUserUuidOf(frame);
     if (uuid !== undefined && ledger.taken.has(uuid)) {
       return;
     }
     if (uuid !== undefined && ledger.pending.has(uuid)) {
       echoed = uuid;
     } else {
-      echoed = anonymousEchoOf(line, ledger.pending);
+      echoed = anonymousEchoOfFrame(frame, ledger.pending);
     }
     if (uuid !== undefined && echoed !== undefined) {
       ledger.taken.add(uuid);
     }
   }
-  noteTurnLine(ledger, line, { isUser, echoed, echoes });
+  noteTurnLine(ledger, frame, { isUser, echoed, echoes });
   if (!ledger.isTurnStarted) {
     ledger.isTurnStarted = true;
     ledger.first = echoed;
@@ -191,8 +199,8 @@ function readTurnLine(ledger: Ledger, line: string, read: { isUser: boolean; ech
 }
 
 /** A source-attributed result pays only its own input; legacy results rely on observed order. */
-function readResult(ledger: Ledger, line: string): void {
-  const owner = resultOwnerOf(line);
+function readResult(ledger: Ledger, frame: SeatFrame): void {
+  const owner = resultOwnerOfFrame(frame);
   if (owner === undefined) {
     let key = ledger.first;
     if (!ledger.isTurnStarted) {
@@ -259,10 +267,10 @@ function readResponse(
   return undefined;
 }
 
-/** Reads one line of the program's output. `echoes` are the launch's: every echo seen, whichever program showed it. */
+/** Reads one decoded frame of the program's output. `echoes` are the launch's: every echo seen, whichever program showed it. */
 function readOutput(
   ledger: Ledger,
-  line: string,
+  frame: SeatFrame,
   read: SeatLine,
   echoes: Set<string>,
 ): TurnUsage["kind"] | undefined {
@@ -273,11 +281,11 @@ function readOutput(
     return undefined;
   }
   if (read.kind === "turn") {
-    readTurnLine(ledger, line, { isUser: read.isUser === true, echoes });
+    readTurnLine(ledger, frame, { isUser: read.isUser === true, echoes });
     return "turn";
   }
   if (read.kind === "result") {
-    readResult(ledger, line);
+    readResult(ledger, frame);
     return "result";
   }
   if (read.kind === "request") {

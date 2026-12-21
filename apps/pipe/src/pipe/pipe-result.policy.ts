@@ -1,4 +1,4 @@
-import { parsedSeatLine } from "./pipe-open-turn.policy.ts";
+import { isOwnFrame, parsedSeatLine, type SeatFrame } from "./pipe-open-turn.policy.ts";
 
 /*
  * Whether a top-level `result` line ends a turn. A program replays history when it resumes, and a relay can hand the
@@ -44,17 +44,12 @@ function resultKeyOf(frame: Readonly<Record<string, unknown>>): string | undefin
 }
 
 /** Whether the decoded line is the seat's own top-level result, and not a subagent's or another kind of line. */
-function isOwnResult(frame: Readonly<Record<string, unknown>>): boolean {
-  const parent = frame.parent_tool_use_id;
-  return frame.type === "result" && frame.isSidechain !== true && (parent === undefined || parent === null);
+function isOwnResult(frame: SeatFrame): boolean {
+  return frame.type === "result" && isOwnFrame(frame);
 }
 
-/**
- * Reads a result line against the identities `seen` on this launch. The turn watch keeps them for the launch's life,
- * across a program replaced under the seat: a resumed conversation replays results of the program before it.
- */
-function readResult(seen: ReadonlySet<string>, line: string): ResultRead {
-  const frame = parsedSeatLine(line);
+/** Reads an already-decoded result frame against the identities `seen` on this launch. */
+function readResultFrame(seen: ReadonlySet<string>, frame: SeatFrame | undefined): ResultRead {
   if (frame === undefined) {
     return { disposition: "unreadable", frame };
   }
@@ -74,6 +69,14 @@ function readResult(seen: ReadonlySet<string>, line: string): ResultRead {
   return { disposition: "fresh", frame, key };
 }
 
+/**
+ * Reads a result line against the identities `seen` on this launch. The turn watch keeps them for the launch's life,
+ * across a program replaced under the seat: a resumed conversation replays results of the program before it.
+ */
+function readResult(seen: ReadonlySet<string>, line: string): ResultRead {
+  return readResultFrame(seen, parsedSeatLine(line));
+}
+
 /** Whether a result of this disposition ends a turn, and with it the questions asked in it. */
 function endsTurn(disposition: ResultDisposition): boolean {
   return disposition === "fresh" || disposition === "unidentified";
@@ -85,4 +88,4 @@ function isHistory(disposition: ResultDisposition): boolean {
 }
 
 export type { ResultDisposition, ResultRead };
-export { endsTurn, isHistory, readResult };
+export { endsTurn, isHistory, readResult, readResultFrame };
