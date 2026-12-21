@@ -10,6 +10,7 @@ import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { ScopedEventFields, SeatEventMessage } from "./messages.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { readSilenceEvent } from "./seat-silence.ts";
 import type { ViewportInput } from "./viewport-input.ts";
 
 const MAX_VIEWPORT_ORIGIN = 100_000;
@@ -302,6 +303,9 @@ export function readEventFrame(frame: JsonObject): ParseResult<SeatEventMessage>
   }
   if (eventName === SEAT_EVENT_KIND.activity) {
     return readScopedKind(frame, seat, "activity");
+  }
+  if (eventName === SEAT_EVENT_KIND.silent || eventName === SEAT_EVENT_KIND.resumed) {
+    return readSilenceEvent(frame, { seat, kind: eventName });
   }
   return ok({ kind: "unrecognized", eventName, seat });
 }

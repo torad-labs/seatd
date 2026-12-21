@@ -68,6 +68,19 @@ export interface ScopedEventFields {
   readonly seq?: number;
 }
 
+/**
+ * A subscriber's silence watch (`silent-for`): `silent` once the seat printed nothing for the subscriber's
+ * threshold, with what the daemon last sampled of its processes, and `resumed` when it prints again.
+ */
+export interface SeatSilenceMessage {
+  readonly kind: "silent" | "resumed";
+  readonly seat: string;
+  readonly silentForMs: number;
+  readonly lastOutputAt: number | null;
+  readonly processCount?: number | null;
+  readonly cpuDeltaTicks?: number | null;
+}
+
 export type SeatEventMessage =
   | ({
       readonly kind: "output";
@@ -97,6 +110,7 @@ export type SeatEventMessage =
   | ({ readonly kind: "diverged"; readonly seat: string } & ScopedEventFields)
   | ({ readonly kind: "spawned"; readonly seat: string } & ScopedEventFields)
   | ({ readonly kind: "activity"; readonly seat: string } & ScopedEventFields)
+  | SeatSilenceMessage
   /** A kind this build does not know. A client ignores it rather than failing, so a daemon may
    *  add one without breaking an old peer. `unknown` is the legacy's own fallback for an event
    *  with no type (`server/SocketServer.kt:1230`). */

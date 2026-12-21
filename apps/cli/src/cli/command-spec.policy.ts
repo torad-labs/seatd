@@ -137,11 +137,15 @@ const SPEC_TABLE = {
   // `subscribe <seat>`, `subscribe --group <group>`, or `subscribe --all`: target is checked by the command.
   subscribe: spec({
     isOperandList: true,
-    valueFlags: ["--group"],
+    valueFlags: ["--group", "--silent-for"],
     switchFlags: ["--all", "--until-stdin-closes"],
   }),
   // `wait <seat>`, or `wait --capacity` with no seat: the seat is checked by the command, not the spec.
-  wait: spec({ isOperandList: true, valueFlags: ["--until", "--timeout"], switchFlags: ["--capacity"] }),
+  wait: spec({
+    isOperandList: true,
+    valueFlags: ["--until", "--timeout", "--silent-for"],
+    switchFlags: ["--capacity"],
+  }),
   sendKey: spec({ operands: ["seat", "key"] }),
   sendKeys: spec({ operands: ["seat"], isVariadic: true }),
   type: spec({ operands: ["seat"], isVariadic: true, switchFlags: ["--paste", "--enter"], tail: "words" }),
