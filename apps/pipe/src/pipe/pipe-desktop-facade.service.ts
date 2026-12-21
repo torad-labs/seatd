@@ -15,6 +15,7 @@ import { createModeWatch, launchModes, type ModeWatch } from "./pipe-mode-watch.
 import { initialProgramOf, modelOfArgs } from "./pipe-model-switch.policy.ts";
 import type { ChildStartedOptions } from "./pipe-model-switch-swap.types.ts";
 import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import type { DecodedChildLine } from "./pipe-open-turn-output.service.ts";
 import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import type { PipeChild, PipeRunDeps, Registration } from "./pipe-run.types.ts";
@@ -189,7 +190,7 @@ function createDesktopOutputFacade(
     frames: desktop.frames,
     onTurn: meter?.onTurn,
     onResult: meter?.onResult,
-    onCurrentLine: (line: string): void => questions.onChildLine(line),
+    onCurrentLine: (line: string, decoded?: DecodedChildLine): void => questions.onChildLine(line, decoded),
     onUsage: meter?.onUsage,
   });
   const calls = createDesktopCalls({

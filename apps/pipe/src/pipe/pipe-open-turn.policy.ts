@@ -22,7 +22,6 @@ const TURN_LINE_TYPES: ReadonlySet<string> = new Set(["user", "stream_event", "a
 const RESULT_LINE_PREFIX = '{"type":"result"';
 const TYPE_MARKER = '"type"';
 const CONTROL_MARKER = '"control_';
-const SESSION_STATE_MARKER = '"session_state_changed"';
 const PARENT_MARKER = '"parent_tool_use_id"';
 const SIDECHAIN_MARKER = '"isSidechain"';
 
@@ -60,8 +59,16 @@ type SeatLine =
 
 const OTHER: SeatLine = { kind: "other" };
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+type SeatFrame = Readonly<Record<string, unknown>>;
+
+function isRecord(value: unknown): value is SeatFrame {
   return typeof value === "object" && value !== null;
+}
+
+/** Whether a decoded frame is the seat's own top-level frame, not a subagent's or sidechain's. */
+function isOwnFrame(frame: SeatFrame): boolean {
+  const parent = frame.parent_tool_use_id;
+  return frame.isSidechain !== true && (parent === undefined || parent === null);
 }
 
 function stringOf(record: Readonly<Record<string, unknown>> | undefined, key: string): string | undefined {
@@ -99,12 +106,10 @@ function parsed(line: string): Readonly<Record<string, unknown>> | undefined {
 }
 
 /** null is the translator's positive statement that this result belongs to no user, not a missing legacy field. */
-function resultOwnerOf(line: string): string | null | undefined {
-  if (line.includes('"user_message_uuid"')) {
-    const owner = parsed(line)?.user_message_uuid;
-    if (owner === null || typeof owner === "string") {
-      return owner;
-    }
+function resultOwnerOfFrame(frame: SeatFrame | undefined): string | null | undefined {
+  const owner = frame?.user_message_uuid;
+  if (owner === null || typeof owner === "string") {
+    return owner;
   }
   return undefined;
 }
@@ -169,6 +174,27 @@ function sessionStateOf(record: Readonly<Record<string, unknown>>): SeatLine {
   return OTHER;
 }
 
+/** Classifies one already-decoded top-level frame using the single own-frame rule across all child stdout readers. */
+function seatLineOfFrame(frame: SeatFrame): SeatLine {
+  const type = stringOf(frame, "type");
+  if (type !== undefined && (type === "result" || TURN_LINE_TYPES.has(type))) {
+    if (!isOwnFrame(frame)) {
+      return OTHER;
+    }
+    if (type === "result") {
+      return { kind: "result" };
+    }
+    if (type === "user") {
+      return { kind: "turn", isUser: true };
+    }
+    return { kind: "turn" };
+  }
+  if (type === "system" && stringOf(frame, "subtype") === "session_state_changed") {
+    return sessionStateOf(frame);
+  }
+  return controlLineOf(frame);
+}
+
 /** Reads one line, in either direction; handles any JSON key order while keeping a fast path for common lines. */
 function seatLineOf(line: string): SeatLine {
   if (line.startsWith(RESULT_LINE_PREFIX)) {
@@ -185,18 +211,7 @@ function seatLineOf(line: string): SeatLine {
   if (record === undefined) {
     return OTHER;
   }
-  const type = stringOf(record, "type");
-  if (type !== undefined && (type === "result" || TURN_LINE_TYPES.has(type))) {
-    return turnLineOf(line, type, record);
-  }
-  if (
-    type === "system" &&
-    line.includes(SESSION_STATE_MARKER) &&
-    stringOf(record, "subtype") === "session_state_changed"
-  ) {
-    return sessionStateOf(record);
-  }
-  return controlLineOf(record);
+  return seatLineOfFrame(record);
 }
 
 /** The uuid of a user message, its own top-level field, from its text or as much of it as has come. */
@@ -247,15 +262,17 @@ function forgetAsked(asked: { delete(requestId: string): boolean }, line: string
   }
 }
 
-export type { AnonymousInput, DesktopRequest, InputKey, RequestAnswer, SeatLine };
+export type { AnonymousInput, DesktopRequest, InputKey, RequestAnswer, SeatFrame, SeatLine };
 export {
   forgetAsked,
   inputKeyOf,
   isAsked,
+  isOwnFrame,
   parsed as parsedSeatLine,
   recordOf,
-  resultOwnerOf,
+  resultOwnerOfFrame,
   seatLineOf,
+  seatLineOfFrame,
   signatureOf,
   uuidOfUserLine,
 };
