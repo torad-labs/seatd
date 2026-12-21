@@ -9,7 +9,9 @@
  * - a launch takes the grant for its exact arguments only when it is the one grant waiting for them: two waiting for
  *   the same arguments cannot be told apart, so both are dropped and each launch asks Desktop again;
  * - a grant whose call ended without reaching the bridge is retired with that call;
- * - the session drops them all when the turn, the permission mode, the launch rules or the model changes.
+ * - a change of the permission mode, the launch rules or the model drops every grant waiting, and still remembers
+ *   which calls were granted or ended: a card left open across the change banks nothing for such a call;
+ * - the turn's end withdraws every card, so only then are the calls forgotten with the grants.
  */
 
 interface PlaceGrant {
@@ -28,6 +30,9 @@ interface PlaceGrants {
   take(placeKey: string): string | undefined;
   /** `agy`'s call `callId` ended: a grant it never used is retired with it, and it is granted nothing later. */
   retireCall(callId: string): void;
+  /** A change inside the turn: no grant waits any more, and the calls granted or ended stay closed. */
+  drop(): void;
+  /** The turn ended, its cards withdrawn with it: no grant waits, and no call is remembered. */
   clear(): void;
 }
 
@@ -56,6 +61,9 @@ function createPlaceGrants(): PlaceGrants {
     retireCall: (callId: string): void => {
       closedCalls.add(callId);
       waiting = waiting.filter((grant) => grant.callId !== callId);
+    },
+    drop: (): void => {
+      waiting = [];
     },
     clear: (): void => {
       waiting = [];

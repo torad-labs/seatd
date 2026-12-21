@@ -34,7 +34,7 @@ async function handleSetPermissionMode(
     }
   }
   state.permissionMode = mode;
-  state.approvedSessionPlaces.clear();
+  state.approvedSessionPlaces.drop();
   if (mode === "dontAsk" && state.pendingPermissions.size > 0) {
     dropPendingPermissions(state, true);
     if (state.pendingPermissions.size === 0 && live !== undefined && !state.isClosed) {

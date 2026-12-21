@@ -68,6 +68,24 @@ async function launchAgain(
   };
 }
 
+/** `agy` reports the launch's call as failed, and the session has taken that in. */
+async function failCall(world: ApprovalWorld): Promise<void> {
+  const drawn = world.emitted.length;
+  world.agy.emit(
+    updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "start-place", status: "failed" }),
+  );
+  await waitUntil(() => world.emitted.length > drawn);
+}
+
+/** Desktop changes the model inside the turn; answers how the session replied. */
+async function changeModel(world: ApprovalWorld): Promise<unknown> {
+  world.stdin.push(
+    controlLine("model", { subtype: "set_model", model: "claude-antigravity--gemini-4-argon" }),
+  );
+  await waitUntil(() => findControlReply(world.emitted, "model") !== undefined);
+  return recordField(findControlReply(world.emitted, "model"), "response")?.subtype;
+}
+
 /** The launch numbered `index` runs to its end on the approval waiting for it. */
 async function launchOnGrant(world: ApprovalWorld, index: number): Promise<JsonRecord> {
   const calling = world.call();
@@ -140,12 +158,36 @@ test("an approval that lands after its call already ended funds no launch", asyn
   try {
     askAcpStart(world);
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
-    const drawn = world.emitted.length;
-    world.agy.emit(
-      updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "start-place", status: "failed" }),
-    );
-    await waitUntil(() => world.emitted.length > drawn);
+    await failCall(world);
     await approveAcpCard(world, 0);
+    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
+  } finally {
+    await world.close();
+  }
+});
+
+test("a model change does not reopen a call that ended while its card was open", async () => {
+  const world = await openWorld();
+  try {
+    askAcpStart(world);
+    await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
+    await failCall(world);
+    expect(await changeModel(world)).toBe("success");
+    await approveAcpCard(world, 0);
+    expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
+  } finally {
+    await world.close();
+  }
+});
+
+test("a model change does not let a call it took the approval from be approved again", async () => {
+  const world = await openWorld();
+  try {
+    askAcpStart(world);
+    await approveAcpCard(world, 0);
+    expect(await changeModel(world)).toBe("success");
+    askAcpStart(world, { requestId: "acp-start-place-again" });
+    await approveAcpCard(world, 1);
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
@@ -157,11 +199,7 @@ test("an approved launch whose call ended before reaching Desktop leaves no appr
   try {
     askAcpStart(world);
     await approveAcpCard(world, 0);
-    const drawn = world.emitted.length;
-    world.agy.emit(
-      updateEnvelope({ sessionUpdate: "tool_call_update", toolCallId: "start-place", status: "failed" }),
-    );
-    await waitUntil(() => world.emitted.length > drawn);
+    await failCall(world);
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();
@@ -173,11 +211,7 @@ test("a model change drops the approval the earlier model was given", async () =
   try {
     askAcpStart(world);
     await approveAcpCard(world, 0);
-    world.stdin.push(
-      controlLine("model", { subtype: "set_model", model: "claude-antigravity--gemini-4-argon" }),
-    );
-    await waitUntil(() => findControlReply(world.emitted, "model") !== undefined);
-    expect(recordField(findControlReply(world.emitted, "model"), "response")?.subtype).toBe("success");
+    expect(await changeModel(world)).toBe("success");
     expect(await launchAgain(world)).toMatchObject(ASKED_AGAIN);
   } finally {
     await world.close();

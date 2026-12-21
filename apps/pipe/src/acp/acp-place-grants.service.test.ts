@@ -3,7 +3,8 @@ import { createPlaceGrants } from "./acp-place-grants.service.ts";
 
 /*
  * A grant reaches the launch it was given for or none: it is taken once, for exactly its arguments, only when no
- * other grant waits for them; a call is granted once and never after it ended; and a cleared set grants nothing.
+ * other grant waits for them; a call is granted once and never after it ended; a change inside the turn
+ * drops what waits and reopens no call; and only the turn's end forgets the calls.
  */
 
 test("the one approval waiting for a launch's arguments is taken once", () => {
@@ -61,7 +62,19 @@ test("a call approved twice is granted once, before and after its approval is us
   expect([first, grants.take("place")]).toEqual(["card-1", undefined]);
 });
 
-test("clearing leaves no approval to take and lets a call be granted again", () => {
+test("dropping leaves no approval to take and reopens no call that was granted or ended", () => {
+  const grants = createPlaceGrants();
+  grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "granted" });
+  grants.retireCall("ended");
+  grants.drop();
+  const dropped = grants.take("place");
+  grants.bank({ placeKey: "place", toolUseId: "card-2", callId: "granted" });
+  grants.bank({ placeKey: "place", toolUseId: "card-3", callId: "ended" });
+
+  expect([dropped, grants.take("place")]).toEqual([undefined, undefined]);
+});
+
+test("the turn's end leaves no approval to take and lets a call be granted again", () => {
   const grants = createPlaceGrants();
   grants.bank({ placeKey: "place", toolUseId: "card-1", callId: "call-1" });
   grants.clear();
