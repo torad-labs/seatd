@@ -1,4 +1,5 @@
 import { desktopOf, type Held, startingHeld } from "./_acp-model-config.ts";
+import type { ConfigEvent } from "./_acp-model-config-event.ts";
 import { answeredIdOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { isTeardownClose, openConfigTracker } from "./_acp-session-config-opens.ts";
 import type { JsonRecord } from "./acp.types.ts";
@@ -21,14 +22,12 @@ type AgentStand =
   | "open failed"
   | "agy running";
 
-interface Refusal {
-  readonly launch: number;
-  readonly option: string;
-  readonly value: string;
+/** A request `agy` refused (`isHeld` when it ended without giving the refusal), in its `words`. */
+type Refusal = ConfigEvent & {
   readonly words: string;
   /** An open's own request (`_acp-session-config-opens.ts`), which one made of a running `agy` is not. */
   readonly isAtOpen: boolean;
-}
+};
 
 interface PickerRequest {
   readonly id: string;

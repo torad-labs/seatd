@@ -1,4 +1,4 @@
-import { END_TURN } from "./_acp-model-launch.ts";
+import { END_TURN } from "./_acp-model-answers.ts";
 import {
   closeInput,
   finishPrompt,
