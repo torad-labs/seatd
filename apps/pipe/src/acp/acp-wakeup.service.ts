@@ -180,6 +180,7 @@ function handleUnsolicitedAcpUpdate(state: WakeupState, update: JsonRecord): voi
   }
   if (isFinalizingTurn) {
     state.pendingPostTurnEvents.push({ kind: "update", update });
+    steer.nextOutput?.resolve();
     return;
   }
   drawUnsolicitedLine(state, update);

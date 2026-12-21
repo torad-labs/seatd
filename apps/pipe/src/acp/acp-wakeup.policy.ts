@@ -103,8 +103,11 @@ function parsePlanner(record: JsonRecord): WakeupTranscriptStep {
   const toolCalls = toolCallsFromPlannerRecord(record);
   const usage = usageFromPlannerRecord(record);
   const isBlank = toolCalls.length === 0 && (content + thinking).trim().length === 0;
-  const isDiscarded = isBlank || stringField(record, "status")?.toUpperCase() === "ERROR";
-  return { kind: "planner", thinking, content, toolCalls, usage, ...(isDiscarded && { isDiscarded }) };
+  const status = stringField(record, "status")?.toUpperCase();
+  const isCancelled = status === "CANCELED" || status === "CANCELLED";
+  const isDiscarded = isBlank || status === "ERROR";
+  const step = { kind: "planner", thinking, content, toolCalls, usage } as const;
+  return { ...step, ...(isDiscarded && { isDiscarded }), ...(isCancelled && { isCancelled }) };
 }
 
 function timeOf(isoTime: string | undefined): number | undefined {

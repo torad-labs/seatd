@@ -17,14 +17,10 @@ import type { Observation, SentMessage } from "./check-timeline.types.ts";
  * Counts are taken over the whole run, so a command the agent ran twice, or an echo shown twice, is seen however late.
  * A Stop the agent had read the messages before asks nothing.
  *
- * Not yet run as part of `--check` on a real agent: it was written from the session model and from two real runs of
- * the translator outside the check, and its first real run is owed.
- *
  * The same is asked of one message held as the agent ends, killed as a person's kill ends it (`exitHolding`): the
  * translator starts the agent again on the conversation and gives it the message again. Whether that agent also reads
  * the copy the one before kept is not known, so only what the person sees is judged: the message run once and shown
- * once, and one result for it. An agent that read the message before it ended asks nothing. Not yet run on a real
- * agent either.
+ * once, and one result for it. An agent that read the message before it ended asks nothing.
  */
 
 const RESULT = "one result for the held messages";

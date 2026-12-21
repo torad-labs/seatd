@@ -11,7 +11,7 @@ import { folderPlacesOf } from "./acp-permission-rules.policy.ts";
 import { launchRulesOf, permissionScopeOf, permissionsRefusalOf } from "./acp-permission-scope.policy.ts";
 import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 import { releaseServedChange } from "./acp-served-change.service.ts";
-import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
+import { detachDeadAcpSession, waitForFinalization } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import {
   applyWithoutAgent,
@@ -37,7 +37,12 @@ interface Change {
  * (`applyWithoutAgent`).
  */
 async function makeChange(state: AcpSessionState, requestId: string, change: Change): Promise<void> {
-  const opening = state.liveOpening;
+  // A finalizing turn still owns the dead connection. Retrying the same change on it would
+  // starve the finalizer. Wait for detachment, then make the change on the next owner.
+  let opening: Promise<unknown> | undefined = state.liveOpening;
+  if (state.pendingDeadConnection !== undefined && !state.isClosed) {
+    opening = waitForFinalization(state);
+  }
   if (state.isClosed) {
     state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
     return;
@@ -168,7 +173,7 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
   const subtype = stringField(request, "subtype");
   // A read of what the agent holds needs the agent. A model or effort change does not: with none connected it is
   // kept and `agy` is started with it (`applyWithoutAgent`).
-  if (subtype === "get_settings" && state.live === undefined) {
+  if (subtype === "get_settings" && (state.live === undefined || state.pendingDeadConnection !== undefined)) {
     state.deps.writeLine(controlError(requestId, state.unusableReason ?? AGENT_NOT_RUNNING));
     return;
   }

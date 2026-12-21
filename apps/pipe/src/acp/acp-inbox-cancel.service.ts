@@ -5,7 +5,7 @@ import { wireObject } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { type PromptRead, withPromptSent, withRead } from "./acp-prompt-reads.policy.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
-import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
+import { timerOf, waitOnTimer } from "./acp-timer.service.ts";
 import { queueOperationLineOf } from "./acp-transcript.policy.ts";
 import type { QueueOperationRecord } from "./acp-turn-drawer.types.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -203,9 +203,18 @@ function observePromptRead(
  * about a tenth of a second after its prompt is sent), so the transcript is looked at only once that time has
  * passed. An `agy` that is gone writes no more, and is looked at as it is.
  */
-async function readSettled(state: AcpSessionState, answer: AcpAnswer): Promise<void> {
+async function readSettled(state: AcpSessionState, answer: AcpAnswer, until?: Promise<void>): Promise<void> {
   if (answer.kind !== "ended" && !state.isClosed) {
-    await sleepOnTimer(timerOf(state.deps), state.deps.readSettleMs ?? DEFAULT_READ_SETTLE_MS);
+    const wait = waitOnTimer(timerOf(state.deps), state.deps.readSettleMs ?? DEFAULT_READ_SETTLE_MS);
+    try {
+      if (until === undefined) {
+        await wait.done;
+      } else {
+        await Promise.race([wait.done, until]);
+      }
+    } finally {
+      wait.cancel();
+    }
   }
   await state.wakeup?.reconcileNow();
 }

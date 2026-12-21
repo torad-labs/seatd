@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
@@ -89,6 +90,58 @@ function backgroundRun(endAt: number): ScenarioRun {
 function answerOf(timeline: readonly Observation[], endAt: number): ReturnType<typeof answerQuestion> {
   return answerQuestion(timeline, { check: CHECK, run: backgroundRun(endAt) });
 }
+
+/** The background command finishes while the step already choosing its status call is still thinking. */
+function delayedStatus(options: {
+  readonly plannedAt: number;
+  readonly task: string;
+  readonly delay: number;
+}): ReturnType<typeof answerQuestion> {
+  const at = { start: 2000, given: 12_000, backgroundEnd: 47_000, status: 85_000, end: 140_000 };
+  const status = { id: "wait", title: "task status" };
+  const call = { name: "manage_task", args: wireObject([["TaskId", JSON.stringify(options.task)]]) };
+  const update = {
+    sessionUpdate: "tool_call",
+    toolCallId: status.id,
+    title: status.title,
+    name: call.name,
+    rawInput: wireObject([["TaskId", "background"]]),
+  };
+  const planner = wireObject([
+    ["type", "PLANNER_RESPONSE"],
+    ["created_at", new Date(options.plannedAt).toISOString()],
+    ["tool_calls", [call]],
+    ["status", "DONE"],
+  ]);
+  return answerQuestion(
+    [
+      sent(0, FIRST),
+      stepStarted(at.start),
+      sent(at.given, LATER),
+      given(at.given, LATER),
+      stepEnded(at.backgroundEnd),
+      seen(at.status, "fromAgent", { method: "session/update", params: { update } }),
+      seen(at.status + 1, "transcript", planner),
+      stepEnded(at.status + 2, status),
+      read(at.status + 2 + options.delay, LATER),
+    ],
+    { check: CHECK, run: { ...backgroundRun(at.end), name: "midTurnWaiting" } },
+  );
+}
+
+test("a background exit does not end the planner step already choosing the wait, but a late read still fails", () => {
+  const held = { plannedAt: 3000, task: "background", delay: 200 };
+  const later = { ...held, plannedAt: 80_000 };
+  const lateRead = { ...held, delay: CHECK.bounds.afterStepMs + 1 };
+  expect(delayedStatus(held).measures[1]).toMatchObject({
+    verdict: "passed",
+    name: 'read after the agent\'s "task status" ended',
+    ms: held.delay,
+  });
+  expect(delayedStatus(lateRead).verdict).toBe("failed");
+  expect(delayedStatus(later).verdict).toBe("failed");
+  expect(delayedStatus({ ...held, task: "another" }).verdict).toBe("failed");
+});
 
 test("a message read soon after the agent's long command ended passes, its time from the send shown only", () => {
   const at = {

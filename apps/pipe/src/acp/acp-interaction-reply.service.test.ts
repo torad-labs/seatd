@@ -9,6 +9,7 @@ import {
   endedTurns,
   type InteractionScene,
   interactionScene,
+  readStep,
   results,
   say,
   send,
@@ -25,6 +26,7 @@ import type { AcpAnswer, WakeupTranscriptStep } from "./acp.types.ts";
  */
 
 const A = "5eed0000-0000-4000-8000-0000000000a1";
+const STEER = "5eed0000-0000-4000-8000-0000000000b2";
 const REFUSED: AcpAnswer = { kind: "result", result: { stopReason: "refusal" } };
 
 function plannerStep(content: string, isDiscarded = false): WakeupTranscriptStep {
@@ -92,6 +94,43 @@ test("the transcript's copy of the answer is its evidence, and a late copy over 
     reply: { text: "The answer is 42.", evidence: "transcript" },
   });
   expect(assistantTexts(scene).join("")).toBe("The answer is 42.");
+});
+
+test.each([
+  ["571", "\n\nPONG", "\n\nPONG"],
+  ["57", "\n\nPONG", "\n\nPONG"],
+  ["57", "1\n\nPONG", "\n\nPONG"],
+  ["57", "1 more", "1 more"],
+  ["571\n\nPO", "NG", "\n\nPONG"],
+  ["Earlier words\n\n571", "\n\nPONG", "\n\nPONG"],
+])("a steer read between %j and %j leaves just the follow-up %j", async (first, last, text) => {
+  const scene = await interactionScene();
+  const [agy] = scene.agys;
+  try {
+    send(scene, A);
+    await waitUntil(() => scene.prompts.length === 1, "A given");
+    scene.wakeup.emit(readStep(scene, 1));
+    send(scene, STEER);
+    await waitUntil(() => scene.prompts.length === 2, "steer given");
+    say(agy, first);
+    await barrier(agy);
+    scene.wakeup.emit(plannerStep("571"));
+    scene.wakeup.emit(readStep(scene, 2));
+    say(agy, last);
+    await barrier(agy);
+    scene.wakeup.emit(plannerStep(text.trimStart()));
+    scene.prompts[1]?.resolve(END_TURN);
+    await waitUntil(() => results(scene).length === 1, "turn ended");
+  } finally {
+    await closeScene(scene);
+  }
+  expect(assistantTexts(scene)).toEqual([first, last]);
+  expect(endedTurns(scene)[0]).toMatchObject({
+    opener: A,
+    contributors: [{ input: STEER, evidence: "read" }],
+    outcome: "succeeded",
+    reply: { text, evidence: "transcript" },
+  });
 });
 
 test("a turn stopped or refused has no reply, whatever agy had said", async () => {

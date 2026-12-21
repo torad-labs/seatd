@@ -46,6 +46,7 @@ function createTurnSteerState(): TurnSteerState {
     unshown: [],
     readSteers: new Set(),
     isFinishedByAgy: false,
+    isPlannerCancelled: false,
     readAtFinish: new Set(),
     turnedAway: new Set(),
     turnedAwayGive: new Set(),
@@ -265,6 +266,7 @@ function beginSteerableTurn(state: AcpSessionState, answer: Promise<AcpAnswer>, 
   const opener: ActivePrompt = { uuid, answer, previous: undefined };
   state.steer.activePrompt = opener;
   state.steer.isFinishedByAgy = false;
+  state.steer.isPlannerCancelled = false;
   state.steer.readAtFinish = new Set();
   watchFinish(state, opener);
   void answer.then(

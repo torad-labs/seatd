@@ -1885,7 +1885,9 @@ measured from the end of the step the agent was in when the message was given (`
 ended`), against `afterStepMs`, and it must also come before the agent went on without it: before it started a step
 after that one ended, before the turn's reply, and before the turn's end. A read that comes only after one of these
 fails, saying which came first, whatever its time. The time from the send is printed beside it as information and
-never judged, so a long command of the agent's own never fails a question. A message given while the agent was in
+never judged, so a long command of the agent's own never fails a question. A background command can end while the agent is still
+choosing a status call. When the planner step was already underway at handover and matches the next ACP call by
+name, arguments and time, the read is measured from that call's end, not from the background exit. A message given while the agent was in
 no step is measured from when it was given. The agent writes its transcript in batches at a step's boundary, so a
 read seen within `times.sameMomentMs` of a step started at that boundary counts as the same moment. No such allowance
 holds against the reply and the turn's end: an idle agent reads a message handed to it at the turn's end a fraction
@@ -1904,18 +1906,19 @@ send to the read is printed as information, with the step it waited behind.
 marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
 time: each message's command started exactly once, Desktop shown each message as taken in exactly once, and one result
 for the turn they make, naming the first of them, not an error, with the agent's answer shown to Desktop before it. A
-run in which the agent read either message before the Stop asks nothing and is unanswered. This question has not yet
-been run on a real agent.
+run in which the agent read either message before the Stop asks nothing and is unanswered.
 
 `exit-holding` sends one such message 4 s into the same thought and, 2 s later, before the agent reads it, ends the
 agent as a person's kill would: a stop signal to the recorder, which passes it on. The translator starts the agent
 again on the conversation and gives it the message again. It is judged as `held-at-stop` is, by counts: the message's
 command started exactly once, Desktop shown it as taken in exactly once, and one result naming it, not an error, with
 the agent's answer shown before it. A run in which the agent read the message before it ended asks nothing. Whether an
-agent started again also reads the copy the one before it kept is not known, so it is not judged. This question has
-not yet been run on a real agent.
+agent started again also reads the copy the one before it kept is not judged. On shutdown agy 1.6.1 can answer
+`end_turn` without usage even though it cancelled its planner step and exited before reading the message. The bridge
+checks that evidence before counting the message as read.
 
-A run takes one agent conversation; how many prompts and minutes it takes is not yet measured on a real agent. The agent
+One complete run with agy 1.6.1 took about ten minutes in one conversation, with 19 user messages and 23 ACP
+prompt requests including the restart. Counts and durations vary with the agent. The agent
 runs only `sleep` and `echo` commands. It runs in a private folder of its own, with its own Claude config folder. When it ends, its lock is given back and every
 process it started is ended, and that folder is removed unless `--keep DIR` keeps it or a process of the run outlived its
 end. The first stop signal is acknowledged on stderr, and the run ends as usual. A second stop signal ends the run at once: it kills every process of the run it has seen (each as it was seen, by
