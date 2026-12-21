@@ -7,6 +7,7 @@ import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { handleElicitationRequest } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
+import { refuseLetGo, refuseUnknown } from "./acp-let-go-request.service.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { type CanUseToolMcpMetadata, canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import { callFactsOf } from "./acp-permission-call.policy.ts";
@@ -25,7 +26,6 @@ import type { ToolCard } from "./acp-subagent.types.ts";
  * `session/request_permission` and `elicitation/create`, and refuses any unknown request method with -32601.
  */
 
-const JSON_RPC_METHOD_NOT_FOUND = -32_601;
 /** `agy` withdrawing a request of its own that it no longer waits on (ACP's request cancellation). */
 const WITHDRAWAL = "$/cancel_request";
 
@@ -258,33 +258,6 @@ function handleIncomingAcp(
     return;
   }
   refuseUnknown(connection, message.id, method);
-}
-
-/**
- * A request from an `agy` the session has let go, a lost one or the one a closing session is ending, is still answered
- * on its own connection, as nobody will: a card is cancelled, a question declined, anything else refused. Its
- * notifications are dropped.
- */
-function refuseLetGo(connection: AcpConnection, message: JsonRecord): void {
-  const { id } = message;
-  if (id === undefined) {
-    return;
-  }
-  const method = stringField(message, "method") ?? "";
-  if (method === "session/request_permission") {
-    connection.respond(id, permissionOutcomeOf(undefined));
-  } else if (method === "elicitation/create") {
-    connection.respond(id, { action: "cancel" });
-  } else {
-    refuseUnknown(connection, id, method);
-  }
-}
-
-function refuseUnknown(connection: AcpConnection, id: JsonValue, method: string): void {
-  connection.refuse(id, {
-    code: JSON_RPC_METHOD_NOT_FOUND,
-    message: `Unsupported ACP request method: ${method}`,
-  });
 }
 
 function drainIncomingAcp(
