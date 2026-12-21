@@ -1,8 +1,10 @@
 import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
 import { createHarnessProfilesFile } from "#adapters/host-files/harness-profiles-file.adapter.ts";
-import { absolute, load } from "./_daemon-config-rig.ts";
+import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
+import { absolute, type EnvEntry, load } from "./_daemon-config-rig.ts";
 import { loadLiveHarnesses } from "./harness-profiles.ts";
 import { createModelSwitchSource, type ModelSwitchSource } from "./model-switch-source.ts";
+import { profilesCheckWithSwitches } from "./model-switch-wiring.ts";
 
 /*
  * What the model switch tests share: a home of each test's own under /tmp, holding Splice's map at the path the
@@ -15,7 +17,7 @@ const MAP_IN_HOME = ".splice/state/desktop-harnesses.json";
 
 export const CLAUDE = absolute("/usr/local/bin/claude");
 export const AGY_PREFIX = "claude-antigravity--";
-/** The prefixes the shipped Claude profile gives Codex, longest first. */
+/** Opt-in Codex prefixes for `harness-profiles.json` override tests, longest first. */
 export const CODEX_PREFIXES: readonly string[] = ["claude-openai--", "claude-codex--", "claude-oai--"];
 
 /** The shared fixture's bytes. */
@@ -44,10 +46,14 @@ export interface Home {
   write(relative: string, text: string): Promise<void>;
   /** The source over this home's files, its maps read once. */
   source(): Promise<ModelSwitchSource>;
+  /** Both the source and the `seatd doctor` profiles check wired over it, as `daemon-root.ts` wires them. */
+  wired(): Promise<{ readonly source: ModelSwitchSource; readonly check: HarnessProfilesCheck }>;
 }
 
-/** A new home, with `profiles` as its `harness-profiles.json` when given. */
-export async function newHome(options: { readonly profiles?: unknown } = {}): Promise<Home> {
+/** A new home, with `profiles` as its `harness-profiles.json` and extra `env` entries when given. */
+export async function newHome(
+  options: { readonly profiles?: unknown; readonly env?: readonly EnvEntry[] } = {},
+): Promise<Home> {
   const path = `/tmp/seatd-model-switches-${crypto.randomUUID()}`;
   const profilesPath = absolute(`${path}/harness-profiles.json`);
   const write = async (relative: string, text: string): Promise<void> => {
@@ -57,29 +63,34 @@ export async function newHome(options: { readonly profiles?: unknown } = {}): Pr
   if (options.profiles !== undefined) {
     await write("harness-profiles.json", JSON.stringify(options.profiles));
   }
+  const wired = async (): Promise<{
+    readonly source: ModelSwitchSource;
+    readonly check: HarnessProfilesCheck;
+  }> => {
+    const config = load(["HOME", path], ...(options.env ?? []));
+    const live = await loadLiveHarnesses({
+      fixed: config.harnesses,
+      trustSettings: config.trustSettings,
+      file: createHarnessProfilesFile(profilesPath),
+    });
+    if (!live.ok) {
+      throw new Error(live.error);
+    }
+    const source = createModelSwitchSource({
+      harnesses: live.value,
+      fixed: config.harnesses,
+      homeDir: config.trustSettings.homeDir,
+    });
+    source.refresh();
+    return { source, check: profilesCheckWithSwitches(live.value, source) };
+  };
   return {
     path,
     mapPath: `${path}/${MAP_IN_HOME}`,
     writeMap: (text: string): Promise<void> => write(MAP_IN_HOME, text),
     write,
-    source: async (): Promise<ModelSwitchSource> => {
-      const config = load(["HOME", path]);
-      const live = await loadLiveHarnesses({
-        fixed: config.harnesses,
-        trustSettings: config.trustSettings,
-        file: createHarnessProfilesFile(profilesPath),
-      });
-      if (!live.ok) {
-        throw new Error(live.error);
-      }
-      const source = createModelSwitchSource({
-        harnesses: live.value,
-        fixed: config.harnesses,
-        homeDir: config.trustSettings.homeDir,
-      });
-      source.refresh();
-      return source;
-    },
+    source: async (): Promise<ModelSwitchSource> => (await wired()).source,
+    wired,
   };
 }
 
