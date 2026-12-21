@@ -169,12 +169,15 @@ test.each<[string, (queue: readonly QueuedAction[]) => unknown]>([
     (queue: readonly QueuedAction[]): unknown => Array.prototype.push.call(queue, message("x")),
   ],
   [
-    "Reflect.set replaces a member",
-    (queue: readonly QueuedAction[]): unknown => Reflect.set(queue, 0, message("x")),
+    "an index written through a cast replaces a member",
+    (queue: readonly QueuedAction[]): unknown => {
+      (queue as QueuedAction[])[0] = message("x");
+      return queue;
+    },
   ],
   [
-    "Reflect.deleteProperty drops a member",
-    (queue: readonly QueuedAction[]): unknown => Reflect.deleteProperty(queue, 0),
+    "a borrowed splice drops a member",
+    (queue: readonly QueuedAction[]): unknown => Array.prototype.splice.call(queue, 0, 1),
   ],
   [
     "Object.defineProperty replaces a member",
