@@ -1,8 +1,6 @@
-import type { LeaseRefused } from "@seatd/host/socket-lease.port";
 import { createHarnessProfilesFile } from "#adapters/host-files/harness-profiles-file.adapter.ts";
 import type { ProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import type { DaemonExitCode, DaemonService } from "#features/daemon/daemon.service.ts";
-import { ROOT_REFUSED_EXIT } from "#features/daemon/daemon.types.ts";
 import {
   createDaemonLifecycle,
   type DaemonLifecycle,
@@ -51,6 +49,7 @@ import {
 import type { ModelSwitchSource } from "./model-switch-source.ts";
 import { profilesCheckWithSwitches, reloadWithMaps, switchSourceFor } from "./model-switch-wiring.ts";
 import { buildRecovery } from "./recovery-wiring.ts";
+import { type RootExitCode, refusedExitOf } from "./root-lease.ts";
 
 type LauncherFactory = () => SeatLauncher;
 type HolderFactory = () => TerminalHolder;
@@ -169,31 +168,6 @@ function seatsForRoot(options: {
     episodes: extensions.episodes,
     modelSwitches: switches,
   });
-}
-
-/** What a run ends with: the daemon's own code, or the code of a start refused on a root that is not its own. */
-type RootExitCode = DaemonExitCode | typeof ROOT_REFUSED_EXIT;
-
-/** What sits at the socket in these refusals stays there until a person acts, since the daemon never removes it. */
-const NOT_OURS: ReadonlySet<LeaseRefused["reason"]> = new Set(["livePeer", "foreignOwner", "notASocket"]);
-
-/**
- * The code a start refused its lease exits with, so the service manager starts it again only when that can help. A
- * lease another seatd holds is let go when that process ends, so it exits 1 and is tried again. A root whose socket is
- * not seatd's exits `ROOT_REFUSED_EXIT`, which seatd.service's RestartPreventExitStatus names; launchd has no such key
- * and starts a KeepAlive job again after any code but 0, so a daemon launchd runs exits 0 there, and its log says why.
- */
-function refusedExitOf(
-  refused: LeaseRefused,
-  host: { readonly platform: RootHost["platform"]; readonly service: { readonly isManaged: boolean } },
-): RootExitCode {
-  if (!NOT_OURS.has(refused.reason)) {
-    return 1;
-  }
-  if (host.platform === "darwin" && host.service.isManaged) {
-    return 0;
-  }
-  return ROOT_REFUSED_EXIT;
 }
 
 function refusedRoot(stack: AsyncDisposableStack, exitCode: RootExitCode): DaemonRoot {
@@ -321,5 +295,6 @@ async function createDaemonRoot(config: DaemonConfig, parts: DaemonRootParts): P
 }
 
 export type { DaemonExtensions } from "./daemon-supervision.ts";
-export type { DaemonRoot, DaemonRootParts, RootExitCode };
-export { createDaemonRoot, refusedExitOf };
+export type { RootExitCode } from "./root-lease.ts";
+export type { DaemonRoot, DaemonRootParts };
+export { createDaemonRoot };

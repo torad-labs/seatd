@@ -100,19 +100,6 @@ async function busAt(address: string): Promise<UserBus> {
 /** Where a Mac's per-user launch agents are installed, under the home folder (docs/deployment.md). */
 const LAUNCH_AGENTS = "Library/LaunchAgents";
 
-/** Whether both launch agents are in the home folder's LaunchAgents; undefined without an absolute HOME. */
-export async function launchAgentsIn(home: string | undefined): Promise<InstalledServices | undefined> {
-  if (home === undefined || !home.startsWith("/")) {
-    return undefined;
-  }
-  const folder = `${home}/${LAUNCH_AGENTS}`;
-  const [isHolderInstalled, isDaemonInstalled] = await Promise.all([
-    Bun.file(`${folder}/${SERVICE_FILES.darwin.holder}`).exists(),
-    Bun.file(`${folder}/${SERVICE_FILES.darwin.daemon}`).exists(),
-  ]);
-  return { isHolderInstalled, isDaemonInstalled };
-}
-
 /** Whether the user manager knows both units; undefined when there is no systemctl or it could not ask. */
 async function userUnitsOf(env: Environment): Promise<InstalledServices | undefined> {
   const program = systemctlIn(systemctlFolders({ env }));
@@ -142,6 +129,19 @@ type UserBus =
   | { readonly kind: "noSystemdRun" }
   | { readonly kind: "unreachable"; readonly reason: string }
   | { readonly kind: "reachable"; readonly via: string };
+
+/** Whether both launch agents are in the home folder's LaunchAgents; undefined without an absolute HOME. */
+export async function launchAgentsIn(home: string | undefined): Promise<InstalledServices | undefined> {
+  if (home === undefined || !home.startsWith("/")) {
+    return undefined;
+  }
+  const folder = `${home}/${LAUNCH_AGENTS}`;
+  const [isHolderInstalled, isDaemonInstalled] = await Promise.all([
+    Bun.file(`${folder}/${SERVICE_FILES.darwin.holder}`).exists(),
+    Bun.file(`${folder}/${SERVICE_FILES.darwin.daemon}`).exists(),
+  ]);
+  return { isHolderInstalled, isDaemonInstalled };
+}
 
 export function hostFacts(): HostFacts {
   return { platform: hostPlatformName(), arch: process.arch, bun: Bun.version };

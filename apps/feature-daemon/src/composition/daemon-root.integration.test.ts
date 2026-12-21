@@ -2,14 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { createHostServiceMemory } from "@seatd/host/host-service.memory";
 import { createSocketLeaseMemory } from "@seatd/host/socket-lease.memory";
 import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
-import { ROOT_REFUSED_EXIT } from "#features/daemon/daemon.types.ts";
 import { nextPumpLook, pumpFailureFields } from "#features/messaging/messaging-pump.service.ts";
 import { createMemoryScreenEngineFactory } from "#features/screen/screen-engine-factory.memory.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { buildBase } from "./daemon-base.ts";
 import { type DaemonConfig, loadDaemonConfig } from "./daemon-config.ts";
-import { refusedExitOf } from "./daemon-root.ts";
 import { reloadWithMaps } from "./model-switch-wiring.ts";
 import { platformHost } from "./platform.ts";
 
@@ -177,9 +175,20 @@ function configAt(rootDir: AbsolutePath, host: ReturnType<typeof platformHost>):
   });
 }
 
+/** A folder anyone may read, as another program's root may be; the daemon makes its own owner-only. */
+const OPEN_FOLDER_MODE = "755";
+const PERMISSION_BITS = 0o777;
+const OCTAL = 8;
+
+/** The permission bits of the folder at `path`, in octal. */
+async function folderModeOf(path: string): Promise<string> {
+  return ((await Bun.file(path).stat()).mode % (PERMISSION_BITS + 1)).toString(OCTAL);
+}
+
 describe("single-instance lease precedes SQLite migrations", () => {
-  test("a held lease refuses startup before opening or creating seatd.db", async () => {
+  test("a held lease refuses startup before opening or creating seatd.db or tightening the root folder", async () => {
     const rootDir = absolute(`/tmp/seatd-lease-before-db-${crypto.randomUUID()}`);
+    Bun.spawnSync(["mkdir", "-m", OPEN_FOLDER_MODE, rootDir]);
     const host = platformHost();
     const config = configAt(rootDir, host);
     const lease = createSocketLeaseMemory();
@@ -202,6 +211,7 @@ describe("single-instance lease precedes SQLite migrations", () => {
       expect(built.ok).toBe(false);
       expect(await Bun.file(config.databasePath).exists()).toBe(false);
       expect(logger.errors()).toContain("socket lease refused");
+      expect(await folderModeOf(rootDir)).toBe(OPEN_FOLDER_MODE);
     } finally {
       await first.value[Symbol.asyncDispose]();
       Bun.spawnSync(["rm", "-rf", rootDir]);
@@ -209,72 +219,10 @@ describe("single-instance lease precedes SQLite migrations", () => {
   });
 });
 
-/** A folder anyone may read, as another program's root may be; the daemon makes its own 0700. */
-const OPEN_FOLDER_MODE = 0o755;
-const OWNER_ONLY_FOLDER_MODE = 0o700;
-const PERMISSION_BITS = 0o777;
-
-/** The permission bits of the folder at `path`. */
-async function folderModeOf(path: string): Promise<number> {
-  return (await Bun.file(path).stat()).mode & PERMISSION_BITS;
-}
-
-describe("the root folder's mode follows the lease", () => {
-  for (const { isAnswered, isBuilt, mode } of [
-    { isAnswered: true, isBuilt: false, mode: OPEN_FOLDER_MODE },
-    { isAnswered: false, isBuilt: true, mode: OWNER_ONLY_FOLDER_MODE },
-  ]) {
-    test(`a root folder that is there is made owner-only only once its lease is taken (another program answers: ${isAnswered})`, async () => {
-      const rootDir = absolute(`/tmp/seatd-lease-before-mode-${crypto.randomUUID()}`);
-      Bun.spawnSync(["mkdir", "-m", OPEN_FOLDER_MODE.toString(8), rootDir]);
-      const host = platformHost();
-      const config = configAt(rootDir, host);
-      const lease = createSocketLeaseMemory();
-      if (isAnswered) {
-        lease.place(config.socketPath, "listening");
-      }
-      await using stack = new AsyncDisposableStack();
-      try {
-        const built = await buildBase(config, {
-          edges: {
-            host: { ...host, lease, service: createHostServiceMemory() },
-            screenEngines: createMemoryScreenEngineFactory(),
-            storage: "memory",
-            logger: createMemoryLogger(),
-          },
-          stack,
-        });
-
-        expect(built.ok).toBe(isBuilt);
-        expect(await folderModeOf(rootDir)).toBe(mode);
-      } finally {
-        Bun.spawnSync(["rm", "-rf", rootDir]);
-      }
-    });
-  }
-});
-
-describe("the code a refused start exits with", () => {
-  const unmanaged = { isManaged: false };
-  const managed = { isManaged: true };
-  test.each([
-    ["held", "linux", managed, 1],
-    ["held", "darwin", managed, 1],
-    ["livePeer", "linux", unmanaged, ROOT_REFUSED_EXIT],
-    ["livePeer", "linux", managed, ROOT_REFUSED_EXIT],
-    ["foreignOwner", "darwin", unmanaged, ROOT_REFUSED_EXIT],
-    ["notASocket", "darwin", managed, 0],
-    ["livePeer", "darwin", managed, 0],
-    ["tooLong", "linux", managed, 1],
-    ["unreadable", "darwin", managed, 1],
-  ] as const)("%s on %s (%o) exits %d", (reason, platform, service, code) => {
-    expect(refusedExitOf({ reason, detail: "" }, { platform, service })).toBe(code);
-  });
-});
-
 describe("single-instance lease release on startup teardown", () => {
   test("when startup holds the lease, disposing stack releases it so the next start succeeds", async () => {
     const rootDir = absolute(`/tmp/seatd-lease-release-${crypto.randomUUID()}`);
+    Bun.spawnSync(["mkdir", "-m", OPEN_FOLDER_MODE, rootDir]);
     const host = platformHost();
     const config = configAt(rootDir, host);
     const lease = createSocketLeaseMemory();
@@ -292,6 +240,7 @@ describe("single-instance lease release on startup teardown", () => {
       });
       expect(built.ok).toBe(true);
       expect(lease.isHeld(config.socketPath)).toBe(true);
+      expect(await folderModeOf(rootDir)).toBe("700");
       await stack.disposeAsync();
       expect(lease.isHeld(config.socketPath)).toBe(false);
     } finally {

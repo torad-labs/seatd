@@ -4,10 +4,9 @@ import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
-import type { HeldLease, LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
+import type { LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
 import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
-import { ensureRootFolder, prepareRootFolder } from "#adapters/host-files/root-folder.adapter.ts";
 import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
@@ -34,8 +33,8 @@ import { err, ok, type Result } from "#kernel/result.ts";
 import { createDaemonAccess, createRevocationPost, type RevocationPost } from "./daemon-access.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { openStorage, type Storage } from "./daemon-storage.ts";
-import { deferStep } from "./disposal-steps.ts";
 import { holderLaunch } from "./own-build.ts";
+import { leaseRoot } from "./root-lease.ts";
 import { droppedEnvironmentDenylistDefaultsOf } from "./runtime-settings.ts";
 import { createSeatProcessLog, type SeatProcessLog } from "./seat-process-log.ts";
 import { type LeaderStart, leaderStartOfHost, leaderStartOfObserver } from "./seat-process-start.ts";
@@ -132,45 +131,6 @@ function announceStart(config: DaemonConfig, edges: BaseEdges, logger: Logger): 
   }
 }
 
-function idempotentLease(inner: HeldLease): HeldLease {
-  let isReleased = false;
-  return {
-    [Symbol.asyncDispose]: async (): Promise<void> => {
-      if (isReleased) {
-        return;
-      }
-      isReleased = true;
-      await inner[Symbol.asyncDispose]();
-    },
-  };
-}
-
-/**
- * Hands the single-instance lease already acquired ahead of storage to the daemon lifecycle once,
- * and ensures stack disposal releases it if startup fails or the daemon exits without releasing it.
- */
-function createPreAcquiredLease(held: HeldLease, stack: AsyncDisposableStack): SocketLease {
-  const box = { lease: idempotentLease(held) };
-  let isHandedOver = false;
-  deferStep(stack, "the single-instance lease", async (): Promise<void> => {
-    await box.lease[Symbol.asyncDispose]();
-  });
-  return {
-    acquire: (socketPath: string): Promise<Result<HeldLease, LeaseRefused>> => {
-      if (!isHandedOver) {
-        isHandedOver = true;
-        return Promise.resolve(ok(box.lease));
-      }
-      return Promise.resolve(
-        err({
-          reason: "held",
-          detail: `the single-instance lease for ${socketPath} was already handed to this daemon`,
-        }),
-      );
-    },
-  };
-}
-
 /**
  * The host the daemon runs on: how it reads processes, the machine's facts, the one-daemon lease and the service
  * manager. The entry builds it from composition/platform.ts; a test hands in memory ones where it needs them.
@@ -261,10 +221,9 @@ export function isDaemonReady(slot: DaemonSlot): boolean {
 /**
  * The infrastructure, in the order the daemon needs it. The screen library opens first: a daemon that
  * could not draw a seat's screen fails here, with the place it looked and why, before it touches its
- * root folder or database, takes the lease, binds the socket or publishes a token. The single-instance lease is
- * taken before anything in the root changes, so a start refused on a root another program holds leaves that folder's
- * mode as it was (#157); the folder is owner-only once the lease is held, before the socket binds. The lease is held
- * BEFORE SQLite opens and runs migrations so two concurrent starts can never race migrations.
+ * root folder or database, takes the lease, binds the socket or publishes a token. The lease is taken before anything
+ * in the root changes, and held BEFORE SQLite opens and runs migrations so two concurrent starts can never race
+ * migrations.
  */
 export async function buildBase(
   config: DaemonConfig,
@@ -281,17 +240,11 @@ export async function buildBase(
       libraryPath: config.screenEngineLibrary,
       scrollback: config.scrollbackLines,
     });
-  ensureRootFolder(config.rootDir);
-  const acquired = await edges.host.lease.acquire(config.socketPath);
-  if (!acquired.ok) {
-    logger.error("socket lease refused", {
-      reason: acquired.error.reason,
-      detail: acquired.error.detail,
-    });
-    return err(acquired.error);
+  const leased = await leaseRoot(config, { leases: edges.host.lease, logger, stack });
+  if (!leased.ok) {
+    return err(leased.error);
   }
-  const lease = createPreAcquiredLease(acquired.value, stack);
-  prepareRootFolder(config.rootDir);
+  const lease = leased.value;
   const now = (): number => clock.now();
   const storage = openStorage({ kind: edges.storage, databasePath: config.databasePath, logger, now }, stack);
   const terminals = seatTerminalsOf(config, edges, { clock, logger });

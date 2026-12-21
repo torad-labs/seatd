@@ -14,7 +14,8 @@ import { makeFolders, removeFolder } from "./_scratch-folder.ts";
 
 const ROOT = Bun.fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/u, "");
 /** What could point the daemon at another root, principal or service manager, left out of its environment. */
-const FOREIGN = /^(?:SEATD_|TORAD_|NOTIFY_SOCKET$|WATCHDOG_|INVOCATION_ID$|XPC_SERVICE_NAME$|CODEX_HOME$|CLAUDE_CONFIG_DIR$)/u;
+const FOREIGN =
+  /^(?:SEATD_|TORAD_|NOTIFY_SOCKET$|WATCHDOG_|INVOCATION_ID$|XPC_SERVICE_NAME$|CODEX_HOME$|CLAUDE_CONFIG_DIR$)/u;
 const EXIT_WAIT_MS = 20_000;
 /** How many characters of a UUID tell two runs' folders apart, keeping the socket path short. */
 const UNIQUE_LENGTH = 8;
@@ -101,6 +102,20 @@ async function isPresent(path: string): Promise<boolean> {
   }
 }
 
+/** The lines a daemon logged as errors. */
+function errorsIn(stderr: string): LogLine[] {
+  return stderr
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line): LogLine => JSON.parse(line))
+    .filter((line) => line.level === "error");
+}
+
+/** The permission bits of the folder at `path`, in octal. */
+async function modeOf(path: string): Promise<string> {
+  return ((await Bun.file(path).stat()).mode % (PERMISSION_BITS + 1)).toString(OCTAL);
+}
+
 /** Registers the case for one start of the daemon. */
 function refusedStartTest(start: Start): void {
   test(
@@ -132,11 +147,7 @@ function refusedStartTest(start: Start): void {
         const [stderr, exit] = await Promise.all([new Response(daemon.stderr).text(), daemon.exited]);
 
         expect(exit, stderr).toBe(start.exit);
-        const errors = stderr
-          .split("\n")
-          .filter((line) => line.startsWith("{"))
-          .map((line): LogLine => JSON.parse(line))
-          .filter((line) => line.level === "error");
+        const errors = errorsIn(stderr);
         expect(errors).toHaveLength(1);
         expect(errors[0]?.reason).toBe("livePeer");
         expect(errors[0]?.detail).toContain(socketPath);
@@ -149,7 +160,7 @@ function refusedStartTest(start: Start): void {
           ["host.token", "seatd.db"].map((name) => isPresent(`${root}/${name}`)),
         );
         expect(written).toEqual([false, false]);
-        expect(((await Bun.file(root).stat()).mode & PERMISSION_BITS).toString(OCTAL)).toBe(OTHER_ROOT_MODE);
+        expect(await modeOf(root)).toBe(OTHER_ROOT_MODE);
       } finally {
         other.stop();
         await removeFolder(dir);
