@@ -138,6 +138,24 @@ const SWEEP_REGRESSIONS: readonly Regression[] = [
     ],
     flags: { ...DEFAULT_FLAGS, effort: "low", agentVariant: "steer_done", isLostCopyRead: false },
   },
+  {
+    name:
+      "seed -507643213: a model change waiting behind an effort change while agy reopens, when the session closes, " +
+      "is answered by the close as never answered",
+    ops: [
+      LATER,
+      SLOW_OPEN,
+      { kind: "set_model", isOffered: false, pick: 0 },
+      { kind: "effort", level: "low" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "set_model", isOffered: false, pick: 0 },
+      { kind: "close_input" },
+      { kind: "advance", milliseconds: 1000 },
+      { kind: "advance", milliseconds: 1000 },
+    ],
+    flags: { ...DEFAULT_FLAGS, agentVariant: "steer_cancelled", isLostCopyRead: false },
+  },
 ];
 
 const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [
