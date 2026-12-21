@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FABLE, GEMINI, inputOf, typed } from "./_pipe-clear-scene.ts";
+import { FABLE, GEMINI, inputOf, resumingArgsOf, SET_FABLE, typed } from "./_pipe-clear-scene.ts";
 import type { FakeProcess } from "./_pipe-host.ts";
 import { until } from "./_pipe-scene.ts";
 import {
@@ -17,6 +17,7 @@ import {
   TO_ARGON,
   TO_GEMINI,
 } from "./_pipe-switch-answer-scene.ts";
+import { acceptSwitch } from "./_pipe-switch-scene.ts";
 
 /*
  * What a person sees when they switch a Desktop session's model and the program started for the new model answers
@@ -77,7 +78,7 @@ async function afterRefusal(scene: AnswerScene, requestId = "to-argon"): Promise
     isReplacementStopped: translator?.signals.includes("SIGTERM") === true,
     model: modelOf(restarted),
     isTranslator: restarted.argv.includes("--acp"),
-    isOwnConversation: restarted.argv.includes(`--resume=${FORKED_ID}`),
+    isOwnConversation: resumingArgsOf(restarted).join(" ") === `--resume=${FORKED_ID}`,
     restarted,
   };
 }
@@ -133,6 +134,26 @@ test("a switch the replacement accepts stands: Desktop is told so and the next m
     expect(modelOf(host.started[1])).toBe(GEMINI);
     await translators[0]?.stop();
     expect(await endWith(scene, host.started[1])).toBe(0);
+  });
+});
+
+test("returning from agy to Claude Code resumes the live fork without forking it again", async () => {
+  await onClaudeSession(async (scene) => {
+    const { host, seen, native } = scene;
+    expect(native?.argv).toContain("--fork-session");
+    host.send(`${TO_GEMINI}\n${NEXT}\n`);
+    await until(() => resultsFor(seen(), "next-1").length > 0, "agy answered in the fork");
+    const later = typed("after the switch", "", "next-2");
+    host.send(`${SET_FABLE}\n${later}\n`);
+    await until(() => host.started.length === THIRD, "Claude Code restarted");
+    const [, translator, returned] = host.started;
+    await acceptSwitch(returned, "r-fable");
+    await until(() => inputOf(returned).includes(later), "the held message reached Claude Code");
+    expect(resumingArgsOf(translator)).toEqual([`--resume=${FORKED_ID}`]);
+    expect(resumingArgsOf(returned)).toEqual([`--resume=${FORKED_ID}`]);
+    expect(inputOf(returned)).not.toContain(NEXT_WORDS);
+    expect(inputOf(returned).split(later)).toHaveLength(2);
+    expect(await endWith(scene, returned)).toBe(0);
   });
 });
 

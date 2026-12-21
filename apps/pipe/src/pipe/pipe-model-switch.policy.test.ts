@@ -133,6 +133,16 @@ test("resuming updates --resume, turns --session-id into --resume, or appends --
   expect(withResume(["--x"], "s1")).toEqual(["--x", "--resume=s1"]);
 });
 
+test.each([["--resume-session-at=checkpoint"], ["--resume-session-at", "checkpoint"]])(
+  "a replacement never replays the parent's rewind at %s on its fork or a fresh session",
+  (...checkpoint) => {
+    const args = ["--resume=parent", "--fork-session", ...checkpoint, "--verbose"];
+    expect(withResume(args, "fork")).toEqual(["--resume=fork", "--verbose"]);
+    expect(withSessionId(args, "fresh")).toEqual(["--session-id=fresh", "--verbose"]);
+    expect(withResume(args, "parent")).toEqual(args);
+  },
+);
+
 test("withSessionId updates --session-id, replaces --resume, or appends --session-id for fresh zero-turn swaps", () => {
   expect(withSessionId(["--session-id=s1", "--x"], "s1")).toEqual(["--session-id=s1", "--x"]);
   expect(withSessionId(["--session-id", "old", "--x"], "s1")).toEqual(["--session-id=s1", "--x"]);
