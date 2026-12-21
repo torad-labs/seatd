@@ -185,7 +185,7 @@ function violationsOf(trace: Trace, options: { readonly isEnd: boolean }): reado
     ...giveBackViolations(trace),
     ...joinViolations(trace),
     ...changeOrderViolations(trace),
-    ...sendNowViolations(trace),
+    ...sendNowViolations(trace, options),
     ...configViolations(trace),
   ];
 }

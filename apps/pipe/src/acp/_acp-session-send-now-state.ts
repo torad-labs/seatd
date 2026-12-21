@@ -27,6 +27,8 @@ interface Pressed {
 }
 
 interface SendNowWalk {
+  /** Whether the trace is whole: before then, a message refused at the door may still be given again. */
+  readonly isEnd: boolean;
   /** The last prompt that carried each message, over the whole run. */
   readonly lastPromptOf: ReadonlyMap<string, number>;
   readonly sent: string[];
@@ -83,9 +85,18 @@ function isWaiting(walk: SendNowWalk, message: string): boolean {
   return !(walk.given.has(message) || walk.settled.has(message));
 }
 
+function isLastGiveRefused(walk: SendNowWalk, message: string): boolean {
+  const last = walk.gives.get(message)?.at(-1);
+  return last !== undefined && walk.endings.get(last) === "refused";
+}
+
 function onTooLate(walk: SendNowWalk, uuid: string): void {
+  // Shown and taken: no longer before it. Shown, then refused and given again later, waits again; until the trace is
+  // whole, one whose last give so far was refused may yet be given again, so it is not counted as taken.
+  const isTaken = (message: string): boolean =>
+    walk.shown.has(message) && walk.given.has(message) && (walk.isEnd || !isLastGiveRefused(walk, message));
   const isAhead = (message: string): boolean =>
-    !(walk.shown.has(message) || walk.settled.has(message) || message === walk.open?.opener);
+    !(isTaken(message) || walk.settled.has(message) || message === walk.open?.opener);
   const canBeTaken = walk.open === undefined && (!walk.isAgyOpen || walk.unanswered.size > 0);
   if (isWaiting(walk, uuid) && walk.sent.find(isAhead) === uuid && !canBeTaken && !walk.hooked.has(uuid)) {
     report(walk, "it was answered too late while it was the next message to run", uuid);

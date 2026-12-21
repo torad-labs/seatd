@@ -31,8 +31,9 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
  *   `agy` refused at the door and given again later waits again until then; one never given again answers to the
- *   outcome rule, not to a waiting one. The message that opened the open turn stays taken while that turn is open,
- *   refused or not: the turn gives it again itself; only once the turn ends without that does it wait.
+ *   outcome rule, not to a waiting one, which only the whole trace can say: until it is whole, one refused waits.
+ *   The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
+ *   again itself; only once the turn ends without that does it wait.
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
  *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
  * It no longer binds once Desktop changes what it asked (a Stop, a withdrawal, a later Send now answered `applied`), or
@@ -252,8 +253,9 @@ function onEvent(walk: SendNowWalk, event: TraceEvent): void {
 }
 
 /** Each `applied` whose message was not the next given to `agy` or whose turn was not stopped; each `too_late` on the next to run. */
-function sendNowViolations(trace: Trace): readonly Violation[] {
+function sendNowViolations(trace: Trace, options: { readonly isEnd: boolean }): readonly Violation[] {
   const walk: SendNowWalk = {
+    isEnd: options.isEnd,
     lastPromptOf: lastPromptsOf(trace),
     sent: [],
     given: new Set(),

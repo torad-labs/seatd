@@ -14,6 +14,7 @@ import { launchFlagsArb, type ModelOp, modelOpArb } from "./_acp-session-model-o
 import { QUESTION_REGRESSIONS } from "./_acp-session-model-question-regressions.ts";
 import { REGRESSIONS } from "./_acp-session-model-regressions.ts";
 import { EXCUSED_RESENT_REGRESSIONS, RESENT_REGRESSIONS } from "./_acp-session-model-resent-regressions.ts";
+import { RETURNED_SEND_NOW_REGRESSIONS } from "./_acp-session-model-returned-send-now-regressions.ts";
 import { SEND_NOW_REGRESSIONS } from "./_acp-session-model-send-now-regressions.ts";
 import { SWEEP_EXCUSED_REGRESSIONS, SWEEP_REGRESSIONS } from "./_acp-session-model-sweep-regressions.ts";
 import { TWICE_REGRESSIONS } from "./_acp-session-model-twice-regressions.ts";
@@ -149,6 +150,7 @@ test.each(
     ...JOINED_REGRESSIONS,
     ...CLOSE_REGRESSIONS,
     ...ECHO_REGRESSIONS,
+    ...RETURNED_SEND_NOW_REGRESSIONS,
   ].map((regression) => [regression.name, regression] as const),
 )("%s: the sequence that showed it holds every invariant", async (_name, regression) => {
   // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
