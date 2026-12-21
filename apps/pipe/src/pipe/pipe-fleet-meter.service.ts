@@ -233,7 +233,8 @@ function createFleetMeter(registration: Registration, deps: MeterDeps): FleetMet
         state.results += 1;
         publish();
       } else if (kind !== "context") {
-        onTurn(isOpen);
+        // A prompt waiting on a person keeps the turn open whatever the turn watch says of the program's lines.
+        onTurn(isOpen || state.questions + state.approvals > 0);
       } else if (state.canMeterUsage) {
         const used = contextOf(line);
         if (used !== undefined && used !== state.contextTokens) {

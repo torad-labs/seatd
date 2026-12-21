@@ -116,8 +116,8 @@ function takeEcho(ledger: Ledger, key: InputKey, uuid: string | undefined): void
 }
 
 /**
- * Whether the user line shows again an echo this launch has seen: history, not a message taken now. It is read only
- * where it could open a turn, since deciding it parses the whole line; an echo seen for the first time is remembered.
+ * Whether the user line shows again an echo this launch has seen: history, not a message taken now. An echo seen for
+ * the first time is remembered.
  */
 function isShownAgain(echoes: Set<string>, line: string): boolean {
   const echo = replayedEchoOf(line);
@@ -132,7 +132,7 @@ function isShownAgain(echoes: Set<string>, line: string): boolean {
 /**
  * A line of a turn. A user line that pays for no message held here, at a point where only it would open a turn, is
  * history when the launch saw that echo before; any other line of a turn is work. Echoes are remembered for the
- * launch either way: one that pays for a message by its identity, and one read mid-turn that spells its mark plainly.
+ * launch either way: one that pays for a message, by the identity it paid under, and one read mid-turn, by its mark.
  */
 function noteTurnLine(
   ledger: Ledger,
@@ -154,11 +154,13 @@ function noteTurnLine(
     ledger.isOnlyReplayed = isShownAgain(echoes, line);
     return;
   }
-  if (echoed !== undefined || line.includes('"isReplay"')) {
-    const uuid = read.uuid ?? uuidOfUserLine(line);
-    if (uuid !== undefined) {
-      echoes.add(uuid);
-    }
+  // A line that pays for a message is known by the identity it paid under; any other is an echo only by its mark.
+  let { uuid } = read;
+  if (echoed === undefined) {
+    uuid = replayedEchoOf(line);
+  }
+  if (uuid !== undefined) {
+    echoes.add(uuid);
   }
 }
 

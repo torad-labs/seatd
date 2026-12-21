@@ -7,6 +7,9 @@ import { createStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 const encoder = new TextEncoder();
 const LAST_LINE_WAIT_MS = 2000;
+const CANCELLED = '{"type":"control_cancel_request"';
+const STOPPED = '{"type":"result","subtype":"error_during_execution","is_error":true';
+const IDLE = '{"type":"system","subtype":"session_state_changed","state":"idle"';
 
 interface Program {
   readonly child: PipeChild;
@@ -89,9 +92,25 @@ function createSeat(): Seat {
   };
 }
 
+/** Each line Desktop was handed, with the two lines the launcher adds for a stopped turn named. */
+function handed(lines: readonly string[]): readonly string[] {
+  return lines.map((line) => {
+    if (line.startsWith(STOPPED)) {
+      return "stopped";
+    }
+    if (line.startsWith(IDLE)) {
+      return "idle";
+    }
+    if (line.startsWith(CANCELLED)) {
+      return "cancelled";
+    }
+    return line;
+  });
+}
+
 async function settle(): Promise<void> {
   await Bun.sleep(1);
 }
 
 export type { Program };
-export { createProgram, createSeat, settle };
+export { createProgram, createSeat, handed, settle };

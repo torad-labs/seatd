@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createProgram, createSeat, settle } from "./_pipe-watch-seat.ts";
+import { createProgram, createSeat, handed, settle } from "./_pipe-watch-seat.ts";
 
 /*
  * What a program's history, coming by again, does to the turns Desktop is told of. A result ends a turn once. A copy
@@ -20,25 +20,6 @@ const OWN_MESSAGE = "0d1e2f30-0000-4000-8000-0000000000b2";
 const OWN_ECHO = `{"type":"user","uuid":"${OWN_MESSAGE}","isReplay":true,"message":{"role":"user","content":"peer"}}`;
 const RUNNING = '{"type":"system","subtype":"session_state_changed","state":"running","session_id":"s-1"}';
 const ASKED = '{"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool"}}';
-const CANCELLED = '{"type":"control_cancel_request"';
-const STOPPED = '{"type":"result","subtype":"error_during_execution","is_error":true';
-const IDLE = '{"type":"system","subtype":"session_state_changed","state":"idle"';
-
-/** Each line Desktop was handed, with the two lines the launcher adds for a stopped turn named. */
-function handed(lines: readonly string[]): readonly string[] {
-  return lines.map((line) => {
-    if (line.startsWith(STOPPED)) {
-      return "stopped";
-    }
-    if (line.startsWith(IDLE)) {
-      return "idle";
-    }
-    if (line.startsWith(CANCELLED)) {
-      return "cancelled";
-    }
-    return line;
-  });
-}
 
 test("a copy of an earlier result ends no turn: the replaced program's open turn is closed for Desktop, once", async () => {
   const seat = createSeat();

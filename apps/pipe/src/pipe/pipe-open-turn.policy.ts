@@ -1,4 +1,4 @@
-import { topLevelStringOf } from "./pipe-json-field.policy.ts";
+import { topLevelStringOf, topLevelTrueOf } from "./pipe-json-field.policy.ts";
 
 /*
  * What one stream-json line says about what a pipe seat's program has open with Desktop (32-pipe-seats.md section
@@ -267,15 +267,15 @@ function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): Anonymou
 }
 
 /**
- * The identity of an echo the program marked a replay (a message it shows, taken now or long ago), read from the
- * decoded line, since the key may be spelled with an escape. None when the line is no such echo or names no identity.
+ * The identity of an echo the program marked a replay (a message it shows, taken now or long ago). Its mark and its
+ * identity are the line's own fields, read as a JSON reader reads them, since a name may be spelled with an escape,
+ * and without parsing the rest: an echo may carry megabytes. None when the line is no such echo or names no identity.
  */
 function replayedEchoOf(line: string): string | undefined {
-  const frame = parsed(line);
-  if (frame?.isReplay !== true) {
+  if (!topLevelTrueOf(line, "isReplay")) {
     return undefined;
   }
-  return stringOf(frame, "uuid");
+  return topLevelStringOf(line, "uuid");
 }
 
 /** A program no longer owes Desktop an answer to its request `line`: the request leaves `asked`. */
