@@ -72,9 +72,16 @@ function handlePromptFact(
   host: DesktopFactHost,
   fact: Extract<CoreFact, { readonly name: "promptOpened" | "promptSettled" }>,
 ): string[] {
+  // A replacement may reuse a native ID. Only the card the client actually saw may answer.
+  const requestId = JSON.stringify([
+    fact.generation,
+    fact.payload.prompt,
+    fact.payload.native,
+    fact.payload.call,
+  ]);
   if (fact.name === "promptOpened") {
     const { prompt, native, call, kind, tool, title, input, callFingerprint } = fact.payload;
-    host.openCards.set(native, {
+    host.openCards.set(requestId, {
       prompt,
       native,
       call,
@@ -85,15 +92,15 @@ function handlePromptFact(
       ...(callFingerprint !== undefined && { callFingerprint }),
     });
     return [
-      canUseToolFrame({ requestId: native, toolUseId: call, kind, promptId: prompt, tool, title, input }),
+      canUseToolFrame({ requestId, toolUseId: call, kind, promptId: prompt, tool, title, input }),
       sessionStateFrame(host.sessionId, "requires_action", { uuid: host.nextUuid() }),
     ];
   }
-  const { native, outcome } = fact.payload;
-  const wasOpen = host.openCards.delete(native);
+  const { outcome } = fact.payload;
+  const wasOpen = host.openCards.delete(requestId);
   const frames: string[] = [];
   if (wasOpen && (outcome === "withdrawn" || outcome === "lost")) {
-    frames.push(cancelCardFrame(native));
+    frames.push(cancelCardFrame(requestId));
   }
   if (host.openCards.size === 0) {
     let nextState: "running" | "idle" = "idle";

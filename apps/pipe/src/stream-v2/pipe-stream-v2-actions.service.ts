@@ -3,6 +3,8 @@ import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
+import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2";
+import type { PipeActionFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
 import { connectManagedActions } from "../actions-v2/managed-actions.service.ts";
 import type { Registration } from "../actions-v2/managed-launch.service.ts";
 import { launchJournal, writeActionOwnerToken } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
@@ -30,30 +32,31 @@ interface OpenManagedActionsOptions {
 
 type Receiver = ReturnType<typeof connectManagedActions>;
 
+function actionBody(action: PipeAction, generation: number, catalogRev: number): PipeActionFrameBody {
+  const { payload } = action;
+  let args: JsonObject = { value: payload };
+  if (isJsonObjectValue(payload)) {
+    args = payload;
+  }
+  return {
+    kind: "action",
+    catalogRev,
+    generation,
+    actionId: action.id,
+    sender: action.sender,
+    action: action.kind,
+    args,
+    ...(action.targetEntity !== undefined && { entity: action.targetEntity.id }),
+  };
+}
+
 function record(options: OpenManagedActionsOptions, receipt: ActionReceipt, admitted?: PipeAction): void {
   const { journal } = options;
   const { catalogRev } = journal.identity();
-  const { generation, id, sender, outcome } = receipt;
+  const { generation, id, outcome } = receipt;
   const meta = { child: generation, at: options.now() };
   if (admitted !== undefined) {
-    const { payload } = admitted;
-    let args: JsonObject = { value: payload };
-    if (isJsonObjectValue(payload)) {
-      args = payload;
-    }
-    const result = journal.append(
-      {
-        kind: "action",
-        catalogRev,
-        generation,
-        actionId: id,
-        sender,
-        action: admitted.kind,
-        args,
-        ...(admitted.targetEntity !== undefined && { entity: admitted.targetEntity.id }),
-      },
-      meta,
-    );
+    const result = journal.append(actionBody(admitted, generation, catalogRev), meta);
     if (!result.ok) {
       throw new Error(result.reason);
     }
@@ -109,6 +112,17 @@ class StreamV2ManagedActions {
     return connectManagedActions(directory, {
       lease: pathLease,
       driver,
+      canPublish(action: PipeAction, generation: number): boolean {
+        // Admission is durable. Reserve room for the entire NDJSON envelope before committing it.
+        return encodePipeStreamV2Frame({
+          ...actionBody(action, generation, journal.identity().catalogRev),
+          v: 2,
+          source,
+          child: generation,
+          seq: Number.MAX_SAFE_INTEGER,
+          at: Number.MAX_SAFE_INTEGER,
+        }).ok;
+      },
       publish(receipt: ActionReceipt, admitted?: PipeAction): void {
         record(options, receipt, admitted);
         driver.published(receipt);

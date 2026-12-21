@@ -213,6 +213,30 @@ test("a dispatched turn belongs to the owner at confirmed entry", () => {
   });
   const opening = makeFact("opened", "turnOpened", { payload: { turn: "turn", opener: "in" } });
   expect(meter.consumeFact(opening, TIME_HUNDRED)).toBe(true);
+  const usage = makeFact("pre-entry", "usage", {
+    parents: ["opened"],
+    payload: {
+      quantity: TOKENS_BURNED,
+      measurement: "tokens",
+      unit: "tokens",
+      scope: "session",
+      mode: "incremental",
+      provenance: "session/prompt",
+    },
+  });
+  const context = makeFact("context", "usage", {
+    payload: {
+      quantity: CONTEXT_TOKENS,
+      measurement: "context",
+      unit: "tokens",
+      scope: "turn",
+      mode: "snapshot",
+      provenance: "usage_update",
+    },
+  });
+  expect(meter.consumeFact(usage, TIME_HUNDRED)).toBe(true);
+  expect(meter.consumeFact(context, TIME_HUNDRED)).toBe(true);
+  expect(meter.snapshot().records).toEqual([]);
   const owner = { attemptId: "current", owner: "worker-b", workId: "work-2" };
   meter.setActiveOwner(owner);
   const entry = makeFact("entry", "input", {
@@ -222,6 +246,12 @@ test("a dispatched turn belongs to the owner at confirmed entry", () => {
   expect(meter.recordTurnEntry(entry)).toEqual(owner);
   expect(meter.consumeFact(entry, TIME_ONE_TEN)).toBe(true);
   const { attempts } = meter.snapshot(TIME_ONE_TWENTY);
-  expect(attempts.current?.turnsOpened).toBe(1);
+  expect(attempts.current).toMatchObject({
+    turnsOpened: 1,
+    tokens: TOKENS_BURNED,
+    contextTokens: CONTEXT_TOKENS,
+  });
+  expect(meter.consumeFact(usage, TIME_ONE_THIRTY)).toBe(false);
+  expect(meter.snapshot().records.map((record) => record.owner)).toEqual(["worker-b", "worker-b"]);
   expect(attempts.early).toBeUndefined();
 });

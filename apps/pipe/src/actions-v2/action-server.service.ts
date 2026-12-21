@@ -33,6 +33,7 @@ import {
 interface ActionPorts {
   readonly journal: ActionLedger;
   readonly driver: ActionDriver;
+  canPublish?(action: PipeAction, generation: number): boolean;
   publish(receipt: ActionReceipt, admitted?: PipeAction): void;
   fault(cause: unknown): void;
 }
@@ -180,6 +181,9 @@ class ActionServer {
     }
     if (grant.sender !== action.sender) {
       return { error: "forbidden" };
+    }
+    if (this.#ports.canPublish?.(action, this.#ledger.generation) === false) {
+      return { error: "invalid" };
     }
     const refusal = permits(this.#authority, action, {
       grant,

@@ -81,7 +81,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     const insertLine = (line: string, isCurrent?: () => boolean): ReturnType<Relay["insert"]> =>
       attached.insert(line, isCurrent);
     facade?.bindInput(insertLine);
-    activeDeps.bindManagedRelay?.(insertLine);
+    activeDeps.bindManagedRelay?.(attached.insertManaged);
     relay = attached;
   }
   let pipeControl: PipeControlRunner | undefined;

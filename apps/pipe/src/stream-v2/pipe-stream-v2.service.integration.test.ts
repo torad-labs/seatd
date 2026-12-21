@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
-import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
+import { decodeOutputFrameBytes, MAX_PIPE_V2_LINE_BYTES } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
+import { type Answer, scriptedDaemon } from "../pipe/_pipe-scripted-daemon.ts";
+import { submitInput } from "./_stream-v2-input.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
 const OVERSIZE_BYTES = 20_000;
@@ -195,68 +195,41 @@ test("seatd-pipe --read-v2 live late subscription receives historical catch-up a
   }
 });
 
-async function submitSocketAction(socketPath: string, payload: JsonValue): Promise<JsonValue> {
-  const encoded = encodeFrame(payload);
-  if (!encoded.ok) {
-    throw new Error("failed to encode action frame");
-  }
-  const reply = Promise.withResolvers<JsonValue>();
-  const decoder = new FrameDecoder({ maxFramesPerPush: 1 });
-  await Bun.connect({
-    unix: socketPath,
-    socket: {
-      open(socket: Bun.Socket): void {
-        socket.write(encoded.value);
-      },
-      data(_socket: Bun.Socket, chunk: Uint8Array): void {
-        const [first] = decoder.push(chunk).frames;
-        if (first?.kind === "payload") {
-          reply.resolve(first.payload);
-        }
-      },
-      close(): void {
-        reply.reject(new Error("no action receipt"));
-      },
-      error(_socket: Bun.Socket, error: Error): void {
-        reply.reject(error);
-      },
-    },
-  });
-  return await reply.promise;
-}
-
-test("seatd-pipe --stream-v2 routes managed actions over actions.sock into the child and durable journal", async () => {
+test.each([false, true])("socket input without caller bytes, registered: %p", async (registered) => {
   const dir = `${await realPathOf("/tmp")}/pipe-v2-act-${crypto.randomUUID()}`;
-  const script = 'printf "ready\\n"; IFS= read -r line; printf "got:%s\\n" "$line"';
+  const argv = ["/bin/sh", "-c", 'printf "ready\\n"; IFS= read -r line; printf "got:%s\\n" "$line"; cat'];
+  const daemon = await scriptedDaemon((verb: string): Answer => {
+    if (verb === "pipeSpawn") {
+      return { ok: true, result: { seat: "host", token: "fixture", argv, env: baseEnv() } };
+    }
+    if (verb === "pipeInput") {
+      return "hold";
+    }
+    return { ok: true, result: {} };
+  });
+  let root = `${dir}-absent`;
+  if (registered) {
+    ({ root } = daemon);
+  }
   try {
-    const launcher = Bun.spawn(
-      [process.execPath, ENTRY, "--root", `${dir}-absent`, "--stream-v2", dir, "--", "/bin/sh", "-c", script],
-      { env: baseEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" },
-    );
-    const readyReader = launcher.stdout.getReader();
-    const first = await readyReader.read();
-    expect(new TextDecoder().decode(first.value)).toBe("ready\n");
-
-    const token = (await Bun.file(`${dir}/owner.token`).text()).trim();
-    const identity: { readonly source: string } = await Bun.file(`${dir}/identity.json`).json();
-    const receipt = await submitSocketAction(`${dir}/actions.sock`, {
-      token,
-      action: {
-        sender: "host",
-        id: "act-sock-1",
-        source: identity.source,
-        expectedGeneration: 1,
-        class: "ordinary",
-        kind: "input",
-        payload: { text: "via-action-socket" },
-      },
+    const launcher = Bun.spawn([process.execPath, ENTRY, "--root", root, "--stream-v2", dir, "--", ...argv], {
+      env: baseEnv(),
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
     });
+    expect(new TextDecoder().decode(await firstChunk(launcher.stdout))).toBe("ready\n");
+
+    expect(await submitInput(dir, "x".repeat(MAX_PIPE_V2_LINE_BYTES))).toEqual({ error: "invalid" });
+    // The rejected payload must not reserve its sender/id or kill the receiver.
+    const receipt = await submitInput(dir, "via-action-socket");
     expect(receipt).toMatchObject({ id: "act-sock-1", outcome: "accepted" });
 
-    const second = await readyReader.read();
+    const response = await firstChunk(launcher.stdout);
     await launcher.stdin.end();
-    readyReader.releaseLock();
-    expect(new TextDecoder().decode(second.value)).toBe("got:via-action-socket\n");
+    expect(new TextDecoder().decode(response)).toBe("got:via-action-socket\n");
+    expect(await Array.fromAsync(launcher.stdout)).toEqual([]);
+    expect(daemon.heard.includes("pipeReport:started")).toBe(registered);
     expect(await launcher.exited).toBe(0);
 
     const after = await runReadV2(dir, ["--after", "0"]);
@@ -268,6 +241,7 @@ test("seatd-pipe --stream-v2 routes managed actions over actions.sock into the c
       ),
     ).toBe(true);
   } finally {
+    daemon.end();
     removeTree(dir);
   }
 });

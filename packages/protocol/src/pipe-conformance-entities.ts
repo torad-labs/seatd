@@ -40,11 +40,6 @@ class Entities {
   }
   readonly tasks: Map<string, TaskStart> = new Map<string, TaskStart>();
   readonly started: Set<string> = new Set<string>();
-  clearUnverifiedOnLauncherClose(isComplete: boolean): void {
-    if (isComplete) {
-      this.unverified.clear();
-    }
-  }
   prompt(fact: Extract<CoreFact, { name: "promptOpened" | "promptSettled" }>): void {
     const { prompt, native } = fact.payload;
     if (fact.name === "promptOpened") {

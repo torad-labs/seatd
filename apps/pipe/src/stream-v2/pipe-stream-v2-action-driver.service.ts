@@ -110,11 +110,10 @@ class StreamActionDriver implements ActionDriver {
     if (action.kind !== "input" || !isJsonObjectValue(payload) || typeof payload.text !== "string") {
       return { outcome: "refused", detail: "expected raw input with text" };
     }
-    const line = terminatedLine(payload.text);
     if (this.insert !== undefined) {
-      return this.insert(line, () => this.child === child).then(insertionOutcome);
+      return this.insert(payload.text, () => this.child === child).then(insertionOutcome);
     }
-    await child.input.write(new TextEncoder().encode(line));
+    await child.input.write(new TextEncoder().encode(terminatedLine(payload.text)));
     return { outcome: "applied" };
   }
 

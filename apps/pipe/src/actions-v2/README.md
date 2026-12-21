@@ -10,8 +10,11 @@ subscription nor possession of a seat name is an action grant.
 accepts protocol-framed requests on `actions.sock`. Read the token from `owner.token` and source from
 `identity.json`. The sender is the requested seat name or `host` when no name was supplied. Keep the
 directory private. An owner can send an ordinary `input` with payload `{"text":"hello"}` or an
-`interrupt` control. Keep caller stdin open while delivering socket input. The raw driver adds a missing
-newline and reports `applied` for a successful pipe write. It cannot attest to a model turn, settlement or safe handover.
+`interrupt` control. Keep caller stdin open; you need not send a first line. Socket input waits for a
+line boundary and adds a newline only if missing. An action that cannot fit a 65,536-byte journal
+line including its envelope returns `invalid` before admission, without reserving the action ID.
+The raw driver reports `applied` for a successful pipe write. It cannot attest to a model turn,
+settlement or safe handover.
 The existing daemon's relay lines and control requests share this ledger when recording is enabled.
 The standalone launcher creates no daemon supervision scope. Desktop still uses its existing bridges.
 

@@ -23,6 +23,8 @@ const TERMINAL_STATUSES: ReadonlySet<string> = new Set([
   "lost",
   "replaced",
   "settled",
+  "answered",
+  "stopped",
   "allowed",
   "denied",
   "withdrawn",
@@ -88,13 +90,14 @@ function applyFactFrame(
   if (bucket === undefined || frame.entity === undefined) {
     return;
   }
+  const key = `${frame.generation}:${frame.entity}`;
   const status = frame.status ?? "open";
   if (TERMINAL_STATUSES.has(status)) {
-    bucket.delete(frame.entity);
+    bucket.delete(key);
     return;
   }
-  const existing = bucket.get(frame.entity);
-  bucket.set(frame.entity, {
+  const existing = bucket.get(key);
+  bucket.set(key, {
     id: frame.entity,
     child: frame.child,
     generation: frame.generation,

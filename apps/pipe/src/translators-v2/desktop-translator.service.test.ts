@@ -150,16 +150,45 @@ test("desktopTranslator opens permission cards once and ignores duplicate late a
   );
   expect(parseFrames(permOpen.frames).map((frame) => frame.type)).toEqual(["control_request", "system"]);
 
-  const answerLine = JSON.stringify({
-    type: "control_response",
-    response: wireObject([
-      ["request_id", "req-perm"],
-      ["response", { behavior: "allow" }],
-    ]),
-  });
+  const answer = (requestId: unknown): string =>
+    JSON.stringify({
+      type: "control_response",
+      response: wireObject([
+        ["request_id", requestId],
+        ["response", { behavior: "allow" }],
+      ]),
+    });
+  const oldId = parseFrames(permOpen.frames)[0]?.request_id;
+  const cancelled = await session.replace(2, DESKTOP_FULL_CATALOG);
+  expect(parseFrames(cancelled.frames)[0]?.request_id).toBe(oldId);
+  const reopened = await session.onStream(
+    factEvent(
+      makeFact("f5", "promptOpened", {
+        generation: 2,
+        payload: {
+          prompt: "2:p1",
+          native: "req-perm",
+          call: "call-2",
+          kind: "permission",
+          owner: "desktop",
+          callFingerprint: "new",
+        },
+      }),
+      SEQ_FIVE,
+    ),
+  );
+  const currentId = parseFrames(reopened.frames)[0]?.request_id;
+  expect(currentId).not.toBe(oldId);
+  expect((await session.onClient(answer(oldId))).actions).toEqual([]);
+  const answerLine = answer(currentId);
   const permAction = requireAction((await session.onClient(answerLine)).actions);
   expect(permAction.name).toBe("permission");
-  expect(permAction.payload.decision).toBe("allow");
+  expect(permAction.payload).toMatchObject({
+    decision: "allow",
+    native: "req-perm",
+    call: "call-2",
+    callFingerprint: "new",
+  });
   expect((await session.onClient(answerLine)).actions).toEqual([]);
   await session.close();
 });

@@ -69,20 +69,13 @@ class FleetMeterState implements FleetMeterConsumer {
       return;
     }
     if (fact.name === "turnOpened") {
-      const binding = this.ownership.bindTurnEntry(fact, this.activeOwner) ?? UNASSIGNED_OWNER;
-      this.ownership.ensureAttempt(binding).turnsOpened += 1;
+      this.ownership.bindTurnEntry(fact, this.activeOwner);
       return;
     }
-    let fromOpener: SeatOwnerBinding | undefined;
-    if (fact.payload.opener !== null) {
-      fromOpener = this.ownership.inputBindings.get(fact.payload.opener);
-    }
+    const key = turnKey(fact.generation, fact.payload.turn);
     const binding =
-      this.ownership.turnBindings.get(turnKey(fact.generation, fact.payload.turn)) ??
-      this.ownership.resolveParent(fact.parents) ??
-      fromOpener ??
-      UNASSIGNED_OWNER;
-    this.ownership.bindTurn(fact.generation, fact.payload.turn, { binding, isConfirmed: true });
+      this.ownership.turnBindings.get(key) ?? this.ownership.resolveParent(fact.parents) ?? UNASSIGNED_OWNER;
+    this.ownership.bindTurn(key, binding);
     this.ownership.factBindings.set(fact.id, binding);
     this.ownership.ensureAttempt(binding).turnsEnded += 1;
   }
@@ -148,28 +141,40 @@ class FleetMeterState implements FleetMeterConsumer {
     }
     this.seenMeasurements.add(fact.id);
     const { quantity, unit, scope, mode, measurement, provenance } = fact.payload;
-    const binding =
-      this.ownership.resolveParent(fact.parents) ??
-      this.ownership.turnBindings.get(turnKey(fact.generation, scope)) ??
-      this.ownership.turnScopeBindings.get(scope) ??
-      this.activeOwner ??
-      UNASSIGNED_OWNER;
-    this.ownership.factBindings.set(fact.id, binding);
-    const attempt = this.ownership.ensureAttempt(binding);
-    attempt.provenances.add(provenance);
-    if (measurement === "context") {
-      attempt.contextTokens = quantity;
-      this.pushUsageRecord(fact, binding, 0);
-      return;
-    }
+    // Advance cumulative baselines in observation order, even if entry is pending.
     let delta = quantity;
-    if (mode === "cumulative") {
+    if (measurement === "context") {
+      delta = 0;
+    } else if (mode === "cumulative") {
       const key = baselineKeyString({ generation: fact.generation, scope, measurement, unit, provenance });
       const stepped = computeCumulativeDelta(this.baselines.get(key), quantity, {
         baselineMode: this.baselineMode,
       });
       this.baselines.set(key, stepped.nextBaseline);
       ({ delta } = stepped);
+    }
+    const apply = (owner: SeatOwnerBinding): void => this.accountUsage(fact, owner, delta);
+    if (!this.ownership.defer(fact, apply)) {
+      apply(
+        this.ownership.resolveParent(fact.parents) ??
+          this.ownership.turnBindings.get(turnKey(fact.generation, scope)) ??
+          this.activeOwner ??
+          UNASSIGNED_OWNER,
+      );
+    }
+  }
+
+  accountUsage(
+    fact: Extract<MeterCoreFact, { readonly name: "usage" }>,
+    binding: SeatOwnerBinding,
+    delta: number,
+  ): void {
+    const { quantity, unit, measurement, provenance } = fact.payload;
+    this.ownership.factBindings.set(fact.id, binding);
+    const attempt = this.ownership.ensureAttempt(binding);
+    attempt.provenances.add(provenance);
+    if (measurement === "context") {
+      attempt.contextTokens = quantity;
     }
     if (measurement === "tokens") {
       attempt.tokens += delta;
@@ -197,13 +202,18 @@ class FleetMeterState implements FleetMeterConsumer {
     this.seenFacts.add(fact.id);
     if (fact.generation > this.generation) {
       this.generation = fact.generation;
+      for (const key of this.ownership.waitingTurns.keys()) {
+        this.ownership.bindTurn(key, UNASSIGNED_OWNER);
+      }
       this.ownership.closeOpenPrompts(at);
     }
     const core = validated.fact;
     if (core.name === "input" || core.name === "turnOpened" || core.name === "turnEnded") {
       this.applyTurnFact(core);
     } else if (core.name === "promptOpened" || core.name === "promptSettled") {
-      this.applyPromptFact(core, at);
+      if (!this.ownership.defer(core, () => this.applyPromptFact(core, at))) {
+        this.applyPromptFact(core, at);
+      }
     } else {
       this.applyUsageFact(core);
     }

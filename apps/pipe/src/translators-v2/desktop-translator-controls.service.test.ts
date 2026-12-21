@@ -84,7 +84,7 @@ test("desktopTranslator tracks multi-producer tasks and stop_task capabilities",
   await session.close();
 });
 
-test("desktopTranslator settles model refusal and effort update control requests", async () => {
+test("desktopTranslator settles only its own model control requests", async () => {
   const session = await openDesktop("sess-ctrl");
   const modelLine = JSON.stringify(
     wireObject([
@@ -94,6 +94,14 @@ test("desktopTranslator settles model refusal and effort update control requests
     ]),
   );
   expect(requireAction((await session.onClient(modelLine)).actions).name).toBe("set_model");
+  const foreign = await session.onStream({
+    kind: "outcome",
+    child: 1,
+    seq: 1,
+    at: STEP_MS,
+    receipt: { sender: "other", id: "m-1", generation: 1, seq: 1, outcome: "applied" },
+  });
+  expect(foreign.frames).toEqual([]);
   for (const outcome of ["accepted", "uncertain"] as const) {
     const pending = await session.onStream({
       kind: "outcome",
@@ -121,6 +129,11 @@ test("desktopTranslator settles model refusal and effort update control requests
   });
   expect(fieldOfFirst(modelRefused.frames, "response", "subtype")).toBe("error");
 
+  await session.close();
+});
+
+test("desktopTranslator acknowledges applied effort changes", async () => {
+  const session = await openDesktop("sess-effort");
   const effortLine = JSON.stringify(
     wireObject([
       ["type", "control_request"],

@@ -191,7 +191,7 @@ test("acpTranslator handles session/cancel and fails open prompts on generation 
     throw new Error(opened.negotiation.reason);
   }
   const { session } = opened;
-  await session.onClient(
+  const pending = await session.onClient(
     JSON.stringify({
       jsonrpc: "2.0",
       id: RPC_CANCEL_PROMPT_ID,
@@ -199,6 +199,20 @@ test("acpTranslator handles session/cancel and fails open prompts on generation 
       params: { sessionId: "acp-sess-2", prompt: [{ type: "text", text: "work" }] },
     }),
   );
+  const foreign = await session.onStream({
+    kind: "outcome",
+    child: 1,
+    seq: 1,
+    at: 1,
+    receipt: {
+      sender: "other",
+      id: requireAction(pending.actions).id,
+      generation: 1,
+      seq: 1,
+      outcome: "refused",
+    },
+  });
+  expect(foreign.frames).toEqual([]);
   await session.onStream(
     factEvent(makeFact("f1", "turnOpened", { payload: { turn: "1:t1", opener: "acp-input:1:1" } }), 1),
   );

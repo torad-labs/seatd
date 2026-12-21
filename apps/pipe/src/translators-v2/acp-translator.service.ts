@@ -223,6 +223,9 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
 
   onStream(event: TranslatorStreamEvent): TranslatorOutput {
     if (event.kind === "outcome") {
+      if (event.receipt.sender !== this.context?.actor) {
+        return emptyTranslatorOutput();
+      }
       return { frames: this.handleOutcome(event.receipt), actions: [] };
     }
     if (event.kind !== "fact" || !isCoreFact(event.fact)) {

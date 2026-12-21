@@ -74,9 +74,6 @@ class Trace {
       case "outputClosed":
       case "launcherClosed":
         this.processes.check(fact);
-        if (fact.name === "launcherClosed") {
-          this.entities.clearUnverifiedOnLauncherClose(fact.payload.isComplete);
-        }
         return;
       case "taskStarted":
       case "taskEnded":

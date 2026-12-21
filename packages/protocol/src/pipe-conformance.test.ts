@@ -258,14 +258,17 @@ test("an inferred task end cannot clear a controllable task for handover", () =>
   };
   const inferred: AdapterFact = { ...finish, evidence: "inferred", id: "hint" };
   const handover = fact("h", "drain", { barrier: "handover" });
-  expect(verdict("drain@1", [controlled, inferred, handover])).toContain("surviving");
-  expect(verdict("drain@1", [controlled, inferred, finish, handover])).toBe("passed");
-  expect(verdict("drain@1", [{ ...start, evidence: "transcript" }, inferred, handover])).toContain(
+  const observed: AdapterFact = { ...start, evidence: "transcript" };
+  expect(verdict("drain@1", [root, observed, inferred, exit, output, close, handover])).toContain(
     "surviving",
   );
-  expect(verdict("drain@1", [{ ...start, evidence: "transcript" }, inferred, finish, handover])).toBe(
+  expect(verdict("drain@1", [root, observed, inferred, finish, exit, output, close, handover])).toBe(
     "passed",
   );
+  expect(verdict("drain@1", [controlled, inferred, handover])).toContain("surviving");
+  expect(verdict("drain@1", [controlled, inferred, finish, handover])).toBe("passed");
+  expect(verdict("drain@1", [observed, inferred, handover])).toContain("surviving");
+  expect(verdict("drain@1", [observed, inferred, finish, handover])).toBe("passed");
 });
 
 test("queue events alone never exercise a drain barrier", () => {

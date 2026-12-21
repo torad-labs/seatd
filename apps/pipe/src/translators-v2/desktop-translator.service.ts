@@ -167,6 +167,9 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
 
   onStream(event: TranslatorStreamEvent): TranslatorOutput {
     if (event.kind === "outcome") {
+      if (event.receipt.sender !== this.context?.actor) {
+        return emptyTranslatorOutput();
+      }
       return { frames: handleDesktopControlOutcome(this, event.receipt), actions: [] };
     }
     if (event.kind !== "fact" || !isCoreFact(event.fact)) {

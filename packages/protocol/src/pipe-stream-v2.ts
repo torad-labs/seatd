@@ -1,6 +1,7 @@
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { AdapterFact, Fields } from "./pipe-interfaces.types.ts";
+import { isCoreFact } from "./pipe-interfaces-core.ts";
 import type {
   PipeFactFrameBody,
   PipeOutputFrameBody,
@@ -105,12 +106,35 @@ function jsonObjectOf(fields: Fields): JsonObject {
   return Object.fromEntries(entries);
 }
 
+function lifecycleOf(fact: AdapterFact): Pick<PipeFactFrameBody, "entityKind" | "entity" | "status"> {
+  if (!isCoreFact(fact)) {
+    return {};
+  }
+  switch (fact.name) {
+    case "turnOpened":
+      return { entityKind: "turn", entity: fact.payload.turn, status: "opened" };
+    case "turnEnded":
+      return { entityKind: "turn", entity: fact.payload.turn, status: fact.payload.status };
+    case "promptOpened":
+      return { entityKind: "prompt", entity: fact.payload.prompt, status: "opened" };
+    case "promptSettled":
+      return { entityKind: "prompt", entity: fact.payload.prompt, status: fact.payload.outcome };
+    case "taskStarted":
+      return { entityKind: "task", entity: fact.payload.task, status: "started" };
+    case "taskEnded":
+      return { entityKind: "task", entity: fact.payload.task, status: fact.payload.status };
+    default:
+      return {};
+  }
+}
+
 /** Converts an `AdapterFact` into a lossless `PipeFactFrameBody` for journal persistence. */
 function factBodyFromAdapterFact(fact: AdapterFact, catalogRev = 1): PipeFactFrameBody {
   return {
     kind: "fact",
     catalogRev,
     generation: fact.generation,
+    ...lifecycleOf(fact),
     factId: fact.id,
     revision: fact.revision,
     fact: fact.name,
