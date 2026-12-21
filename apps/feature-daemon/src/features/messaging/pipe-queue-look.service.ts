@@ -1,7 +1,7 @@
 import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
 import { judge } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
-import type { PipeRead } from "./pipe-session.port.ts";
+import type { PipeMark, PipeRead } from "./pipe-session.port.ts";
 
 /** If the active transcript moved during a swap, consume any last verdict in the original before closing the item. */
 function readForMessage(
@@ -62,18 +62,11 @@ function isTargetLost(
 }
 
 /**
- * A restored line is read on its own cursor, by its uuid alone, so neither another line's mark nor a record half
- * written when the daemon looked can hide what it shows; a lost target falls back to its original transcript.
+ * A restored line's read on its own cursor, by its uuid alone, so neither another line's mark nor a record half written
+ * when the daemon looked can hide what it shows.
  */
-function evidenceFor(
-  state: PipeState,
-  message: PipeMessage,
-  outcome: { readonly read: PipeRead; readonly hasLostTarget: boolean },
-): PipeRead {
-  const { ownMark, uuid } = message;
-  if (ownMark === undefined) {
-    return readForMessage(state, message, outcome);
-  }
+function ownRead(state: PipeState, message: PipeMessage, ownMark: PipeMark): PipeRead {
+  const { uuid } = message;
   const read = state.session.read(state.seat, {
     from: ownMark,
     uuids: [uuid],
@@ -81,7 +74,7 @@ function evidenceFor(
     uuidOnly: [uuid],
   });
   message.ownMark = read.mark;
-  return readForMessage(state, message, { read, hasLostTarget: outcome.hasLostTarget });
+  return read;
 }
 
 function look(state: PipeState): void {
@@ -95,25 +88,30 @@ function look(state: PipeState): void {
   const target = state.session.target?.(state.seat);
   const isPending = state.session.isTargetPending?.(state.seat) === true;
   const lost = open.filter((message) => isTargetLost(state, message, { target, isPending }));
-  // Restored lines are judged on their own cursors, but their uuids stay in this watch, uuid only, so a record of
-  // theirs is never taken by words for another line's.
+  // Restored lines are read on their own cursors first, then everything since the shared mark with their uuids still
+  // watched, uuid only: a record of theirs that lands between the reads is claimed by its uuid, never taken by words
+  // for another line's, and the shared mark passes it only once its own read has seen it.
+  const own = new Map<PipeMessage, PipeRead>();
+  for (const message of open) {
+    if (message.ownMark !== undefined) {
+      own.set(message, ownRead(state, message, message.ownMark));
+    }
+  }
   const read = state.session.read(state.seat, {
     from: state.mark ?? state.session.mark(state.seat),
     uuids: open.map((message) => message.uuid),
     texts: open.map((message) => message.text),
     uuidOnly: open
       .filter(
-        (message) =>
-          message.target?.cancelScope !== undefined ||
-          message.ownMark !== undefined ||
-          lost.includes(message),
+        (message) => message.target?.cancelScope !== undefined || own.has(message) || lost.includes(message),
       )
       .map((message) => message.uuid),
   });
   state.mark = read.mark;
   for (const message of open) {
     const hasLostTarget = lost.includes(message);
-    judge(state, message, { read: evidenceFor(state, message, { read, hasLostTarget }), hasLostTarget });
+    const evidence = readForMessage(state, message, { read: own.get(message) ?? read, hasLostTarget });
+    judge(state, message, { read: evidence, hasLostTarget });
   }
 }
 
