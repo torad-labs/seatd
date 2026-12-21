@@ -2,15 +2,19 @@ import { expect, test } from "bun:test";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { SeatName } from "#kernel/seat-name.ts";
 import {
+  drainTransport,
   errorOf,
   eventsRead,
+  okResult,
   onlyResponse,
   type Peer,
   settled,
+  stallTransport,
   subscribeAckOf,
   untilUnread,
+  utf8,
 } from "./_connection-peer.ts";
-import { hostPeer, liveSeat, printed, startedWorld, type World } from "./_connection-world.ts";
+import { hostPeer, liveSeat, printed, seatNamed, startedWorld, type World } from "./_connection-world.ts";
 
 /*
  * `subscribe` with `silentForMs` (`silent-for`): the subscriber hears `silent` once the seat printed nothing that
@@ -34,6 +38,10 @@ const UNDER_A_SECOND_MS = 999;
 const FRACTIONAL_MS = 1500.5;
 /** Thresholds the daemon refuses: under a second, a fraction, a duration string, and null. */
 const REFUSED_THRESHOLDS: readonly JsonValue[] = [UNDER_A_SECOND_MS, FRACTIONAL_MS, "10m", null];
+/** Lines enough to fill a stalled subscriber's queue, so it diverges and its output events are dropped. */
+const OVERFLOWING_OUTPUTS = 300;
+/** Writes a stalled peer takes nothing of, enough that the queue behind them fills. */
+const STALLED_WRITES = 600;
 
 async function subscribedQuietly(world: World, seat: SeatName, silentForMs: number): Promise<Peer> {
   const peer = await hostPeer(world);
@@ -75,14 +83,14 @@ test("the seat is reported silent once it printed nothing for the threshold, and
   expect(peer.unreadCount()).toBe(0);
 
   await printed(process, "done");
-  const [resumed, ...rest] = eventsRead(peer);
-  expect(resumed).toEqual({
+  const events = eventsRead(peer);
+  expect(events.find((event) => event.kind === "resumed")).toEqual({
     kind: "resumed",
     seat: "agent-1",
     silentForMs: QUIET_IN_ALL_MS,
     lastOutputAt: world.clock.now(),
   });
-  expect(rest.map((event) => event.kind)).toEqual(["output", "screen-hash-change"]);
+  expect(events.map((event) => event.kind).toSorted()).toEqual(["output", "resumed", "screen-hash-change"]);
 
   // The watch starts over from the new output.
   await afterMs(world, THRESHOLD_MS);
@@ -134,6 +142,48 @@ test("a plain subscription hears no silence, and the seat's exit ends a watching
   await afterMs(world, ALREADY_QUIET_MS);
   expect(plain.unreadCount()).toBe(0);
   expect(watching.unreadCount()).toBe(0);
+  await world.server.close();
+});
+
+test("a subscriber that stopped reading and dropped its output events still hears the seat resume", async () => {
+  const world = await startedWorld();
+  const { seat, process } = await liveSeat(world, "agent-1");
+  await printed(process, "building");
+  const peer = await subscribedQuietly(world, seat, THRESHOLD_MS);
+  stallTransport(peer, STALLED_WRITES);
+  for (let index = 0; index < OVERFLOWING_OUTPUTS; index += 1) {
+    process.emit(utf8(`line-${index}`));
+  }
+  await settled();
+  await afterMs(world, THRESHOLD_MS);
+  // Printed while the subscriber still reads nothing: its output event is dropped, the screen still draws it.
+  await printed(process, "done");
+  drainTransport(peer);
+  await settled();
+  const kinds = eventsRead(peer).map((event) => event.kind);
+  // The stalled subscriber dropped output events: fewer reached it than the seat printed.
+  expect(kinds.filter((kind) => kind === "output").length).toBeLessThan(OVERFLOWING_OUTPUTS);
+  expect(kinds.filter((kind) => kind === "silent" || kind === "resumed")).toEqual(["silent", "resumed"]);
+  await world.server.close();
+});
+
+test("a seat whose process exited is never reported silent, though its screen remains", async () => {
+  const world = await startedWorld();
+  const host = await hostPeer(world);
+  host.verb("spawn", { seat: "kept", provider: "claude", remainOnExit: true });
+  await untilUnread(host, 1);
+  okResult(onlyResponse(host.messages()));
+  const [process] = world.features.launcher.processes;
+  if (process === undefined) {
+    throw new Error("The spawn started no process.");
+  }
+  await printed(process, "final output");
+  process.exit({ code: 0, signal: undefined });
+  await settled();
+  const peer = await subscribedQuietly(world, seatNamed("kept"), THRESHOLD_MS);
+  await afterMs(world, ALREADY_QUIET_MS);
+  await afterMs(world, LONG_QUIET_MS);
+  expect(eventsRead(peer).map((event) => event.kind)).not.toContain("silent");
   await world.server.close();
 });
 

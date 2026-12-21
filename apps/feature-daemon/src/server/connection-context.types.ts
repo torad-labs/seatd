@@ -109,6 +109,8 @@ export interface SilenceWatch {
   silentSince: number | undefined;
   /** A `silent` is waiting on its evidence; the watch neither rearms nor sends another meanwhile. */
   isAnnouncing: boolean;
+  /** Ends the screen revision watch that, while the seat is silent, says when it draws again. */
+  unwatch: (() => void) | undefined;
 }
 
 /** A per-seat stream is its own `SeatObserver`: the events service delivers to it and reports its drain through it. */

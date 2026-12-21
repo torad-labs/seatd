@@ -19,7 +19,7 @@ function nullableCount(frame: JsonObject, key: string): ParseResult<number | nul
   if (value === undefined || value === null || isCount(value)) {
     return ok(value);
   }
-  return malformed(`${String(frame.event)} ${key} is not a count or null`);
+  return malformed(`silence event ${key} is not a count or null`);
 }
 
 /** Offered behind this capability: `subscribe`'s `silentForMs` and the `silent` and `resumed` events it sends. */

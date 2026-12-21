@@ -216,9 +216,9 @@ async function settledExitedSeat(
 async function settledByStatus(
   command: SeatWaitCommand,
   context: CommandContext,
-  budget: Budget,
-  silence: SilenceSeen,
+  wait: { readonly budget: Budget; readonly silence: SilenceSeen },
 ): Promise<number | undefined> {
+  const { budget, silence } = wait;
   const answer = await boundedBy(context.client.status(command.seat), budget);
   if (answer.kind === "timedOut") {
     return abandonExchange(context, command);
@@ -247,7 +247,7 @@ async function waitLoop(
   wake: { readonly pump: EventPump; readonly options: WakeOptions; readonly silence: SilenceSeen },
 ): Promise<number> {
   const budget: Budget = { clock: wake.options.clock, deadlineMs: wake.options.deadlineMs };
-  const first = await settledByStatus(command, context, budget, wake.silence);
+  const first = await settledByStatus(command, context, { budget, silence: wake.silence });
   if (first !== undefined) {
     return first;
   }
@@ -258,7 +258,7 @@ async function waitLoop(
     if (signal === "closed") {
       return reportClosed(command, context, wake.pump.closedReason);
     }
-    const settled = await settledByStatus(command, context, budget, wake.silence);
+    const settled = await settledByStatus(command, context, { budget, silence: wake.silence });
     if (settled !== undefined) {
       return settled;
     }
