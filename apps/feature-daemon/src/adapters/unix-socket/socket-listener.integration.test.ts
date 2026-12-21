@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type {
@@ -12,8 +12,11 @@ import { createUnixSocketListener } from "./socket-listener.adapter.ts";
 
 /** How many characters of a UUID tell runs and sockets apart. */
 const UNIQUE_SUFFIX_LENGTH = 8;
-const RUN = crypto.randomUUID().slice(0, UNIQUE_SUFFIX_LENGTH);
-const ROOT = "/tmp/unix-socket-adapter";
+/**
+ * A folder of this run's own, removed when the file's tests are done. A name fixed under /tmp is shared by every run
+ * on the machine, and one a different user's run left there cannot be written to.
+ */
+const ROOT: string = ownRoot();
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -33,6 +36,18 @@ const IDLE_HOOKS: ConnectionHooks = {
 };
 const IDLE_HANDLER: ServerConnectionHandler = { opened: (): ConnectionHooks => IDLE_HOOKS };
 
+function ownRoot(): string {
+  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-usock.XXXXXX"]);
+  if (made.exitCode !== 0) {
+    throw new Error(`no folder for the test sockets: ${made.stderr.toString().trim()}`);
+  }
+  return made.stdout.toString().trim();
+}
+
+afterAll(() => {
+  Bun.spawnSync(["rm", "-rf", "--", ROOT]);
+});
+
 function absolute(raw: string): AbsolutePath {
   const parsed = parseAbsolutePath(raw);
   if (!parsed.ok) {
@@ -44,7 +59,7 @@ function absolute(raw: string): AbsolutePath {
 /** Each test owns a path of its own, so the concurrent integration tests never share a name. */
 function socketPathFor(caseName: string): AbsolutePath {
   const unique = crypto.randomUUID().slice(0, UNIQUE_SUFFIX_LENGTH);
-  return absolute(`${ROOT}/${RUN}/${caseName}/${unique}.sock`);
+  return absolute(`${ROOT}/${caseName}/${unique}.sock`);
 }
 
 /** `Bun.write` creates the parent folders, so one sibling file ensures the test's directory. */

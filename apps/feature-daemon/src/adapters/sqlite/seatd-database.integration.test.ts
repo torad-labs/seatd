@@ -3,6 +3,7 @@ import type { DaemonRunId } from "#features/daemon/daemon-run.repository.ts";
 import type { EpisodeRepository, TerminalStamp } from "#features/seats/episode.repository.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { createDaemonRunRepositorySqlite } from "./daemon-run.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "./episode.sqlite.ts";
 import { createJournalRepositorySqlite } from "./journal.sqlite.ts";
@@ -11,7 +12,6 @@ import { mintJournalSeq } from "./row-values.policy.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 
 /** File-backed coverage: WAL needs a file, and so does surviving a restart. Each test owns its file. */
-const ADAPTER_TEMPORARY_ROOT = "/tmp/sqlite-adapter";
 
 /** Two readings of the wall clock, in ms, the earlier one first. The runs and journals here are stamped with them. */
 const EARLIER_NOW = 1000;
@@ -43,12 +43,11 @@ function seatNamed(raw: string): SeatName {
 }
 
 function freshDatabasePath(): string {
-  Bun.spawnSync(["mkdir", "-p", ADAPTER_TEMPORARY_ROOT]);
-  return `${ADAPTER_TEMPORARY_ROOT}/seatd-${crypto.randomUUID()}.db`;
+  return ownDatabasePath("sqlite-adapter");
 }
 
 function removeDatabase(path: string): void {
-  Bun.spawnSync(["rm", "-f", path, `${path}-wal`, `${path}-shm`]);
+  removeOwnDatabase(path);
 }
 
 function withDatabaseFile(run: (path: string) => void): void {

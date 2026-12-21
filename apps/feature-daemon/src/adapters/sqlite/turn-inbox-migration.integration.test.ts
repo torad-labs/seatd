@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 import { TURN_INBOX_MIGRATION_SQL } from "./turn-inbox.sqlite.ts";
@@ -8,7 +9,6 @@ import { TURN_INBOX_MIGRATION_SQL } from "./turn-inbox.sqlite.ts";
 const BEFORE_TURN_INBOX = 20;
 const TURN_INBOX_VERSION: number = BEFORE_TURN_INBOX + 1;
 /** Each test owns a file of its own under this folder. */
-const TEMPORARY_ROOT = "/tmp/sqlite-turn-inbox-migration";
 /** The outbox rows the schema-20 store holds, and the row id of the one episode it holds, its seat's. */
 const OUTBOX_ROWS = 3;
 const SEAT_EPISODE: number = 1;
@@ -34,12 +34,11 @@ interface IndexFacts {
 }
 
 function withDatabaseFile(run: (path: string) => void): void {
-  Bun.spawnSync(["mkdir", "-p", TEMPORARY_ROOT]);
-  const path = `${TEMPORARY_ROOT}/seatd-${crypto.randomUUID()}.db`;
+  const path = ownDatabasePath("sqlite-turn-inbox-migration");
   try {
     run(path);
   } finally {
-    Bun.spawnSync(["rm", "-f", path, `${path}-wal`, `${path}-shm`]);
+    removeOwnDatabase(path);
   }
 }
 
