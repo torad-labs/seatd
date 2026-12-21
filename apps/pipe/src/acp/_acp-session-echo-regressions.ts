@@ -16,6 +16,22 @@ const EXIT: ModelOp = { kind: "exit", isPromptFirst: false };
 
 const ECHO_REGRESSIONS: readonly Regression[] = [
   {
+    name: "seed 1424672463: a tool finishing after a refused steer retries cannot echo it before its read",
+    flags: { ...DEFAULT_FLAGS, effort: "low", isLostCopyRead: false, agentVariant: "queue" },
+    ops: [
+      USER,
+      { kind: "update", update: "tool_call" },
+      USER,
+      USER,
+      READ,
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "finish", end: "end_turn" },
+      { kind: "finish", end: "failed" },
+      { kind: "withdraw", pick: 0 },
+      { kind: "update", update: "tool_call_update" },
+    ],
+  },
+  {
     name: "seed -1322043893: a cut read of lost user-1 does not echo the unrelated user-10",
     flags: { ...DEFAULT_FLAGS, effort: "low", isLostCopyRead: true, agentVariant: "steer_cancelled" },
     ops: [
