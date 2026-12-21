@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with **`seatd doctor`**. It runs five checks in order and, under every failed one, prints the next step. Then
+Start with **`seatd doctor`**. It runs eight checks in order and, under every failed one, prints the next step. Then
 look at the daemon's log:
 
 | Platform | Daemon log | Holder log |
@@ -29,11 +29,15 @@ root (for example with a legacy `~/.torad` or `XDG_STATE_HOME`). Log lines are J
     → check that the socket belongs to a seatd daemon, and read its log
 ○ capabilities  needs the hello
 ✓ profiles      …
-✗ 1 of 5 checks failed
+✓ holder        /home/you/.local/state/seatd/holder.sock
+✓ systemd       user manager at …
+○ build         needs the hello
+✗ 1 of 8 checks failed
 ```
 
 A check that depends on a failed one is **skipped** (`○`), not failed: fix the first ✗. Exit code is 0 when all pass,
-4 otherwise. `seatd --json doctor` puts the five checks at `.result.checks[]`; each has `name`, `status`, and
+4 otherwise. A `seatd-pipe` installed beside `seatd` adds its agent check lines after these and counts them in the last
+line. `seatd --json doctor` puts the checks at `.result.checks[]`; each has `name`, `status`, and
 `detail`. A failed check makes the envelope `ok:false` with `error:"DOCTOR_FAILED"` (and exit 4).
 
 | Check | What it verifies | When it fails, it means | Fix |
@@ -43,9 +47,12 @@ A check that depends on a failed one is **skipped** (`○`), not failed: fix the
 | `hello` | Connects and authenticates with protocol 1. | `PRINCIPAL_DENIED`: the token is stale or belongs to another daemon. `host.token` is rewritten at every daemon start; a surviving seat keeps its seat token through takeover, but a token copied from an ended seat no longer works. A transport error: the socket is dead or not seatd's. `a daemon that is not seatd answers on this root's socket, …`: another program holds this root's socket, often an older daemon in a root such as `~/.torad` that the CLI picks because a `host.token` is there. | Re-run; if a stale `SEATD_SEAT_TOKEN` is exported in your shell, unset it. Check the daemon log. For a daemon that is not seatd: give seatd a root of its own (`SEATD_ROOT`, set alike for the services and your shell), or retire that program, then install or start the seatd service ([deployment.md](../docs/deployment.md)). A seatd daemon started on that root refuses to start. `PROTOCOL: unsupported protocol version: N`: the CLI and the daemon come from different releases; install both from the same one. |
 | `capabilities` | The daemon advertises every capability this CLI needs. | `missing …`: the daemon is older than the CLI. | Restart the daemon on the new build (`systemctl --user restart seatd`, or `launchctl kickstart -k gui/$(id -u)/ai.torad.seatd`). |
 | `profiles` | `harness-profiles.json` (and `SEATD_HARNESS_PROFILES`) would load. Asks the daemon when possible; otherwise reads them locally and says `read here: no daemon answered`. | The file is invalid JSON or a field is wrong; the detail names it. | Fix the file, then reload: `systemctl --user reload seatd` or `launchctl kill SIGHUP gui/$(id -u)/ai.torad.seatd`. A missing file is fine. |
+| `holder` | The terminal holder answers at `<root>/holder.sock`. | `no holder at …`: it fails when no daemon answers either. With a daemon answering it only warns: that daemon runs without a holder, and its seats end when it stops. | Start the holder before the daemon (`systemctl --user enable --now seatd-holder`, or bootstrap `ai.torad.seatd-holder`). Where `doctor` says its service is not installed, install it first ([deployment.md](../docs/deployment.md)). |
+| `systemd` | On Linux, this shell reaches the user's systemd, which every seat's scope is started through. A Mac needs none. | It only warns: `systemd-run is not installed` (seats cannot be capped), or this shell cannot reach the user's systemd. The daemon starts scopes from its own environment, so this matters only if `seatd start` fails. | Run from a login session, or see [deployment.md](../docs/deployment.md#reaching-the-users-systemd). |
+| `build` | The daemon that answers, and its holder, are this `seatd`'s own build. Skipped without a hello. | A warning names both builds: the daemon still runs an older install. | Restart the daemon on the new build, as its step says. |
 
-`doctor` doesn't check the holder, systemd, or spawn a test seat. `seatd version` shows the CLI build and the
-daemon's protocol and capabilities (or why it's unreachable).
+`doctor` doesn't spawn a test seat. `seatd version` shows the CLI build and the daemon's protocol and capabilities
+(or why it's unreachable).
 
 ## Can't reach the daemon
 
@@ -72,7 +79,7 @@ failed (`seatd attach` exits 1 on setup failure). Start with the `socket`, `toke
 | It can't open the screen library | `libseatd_screen.so` (`.dylib` on macOS) must sit beside `seatd-daemon` in `~/.local/lib/seatd/`, or `SEATD_SCREEN_ENGINE_LIBRARY` must name it. Reinstall both together. |
 | A bad `harness-profiles.json` | At start, a bad file refuses the start, naming the file and the profile. Fix or move it. (On reload, a bad file is ignored and the last good profiles stay.) |
 | The socket path is too long | Socket paths are limited to 107 bytes (Linux) / 103 (macOS). Use a shorter root. |
-| `a live program that is not seatd answers at …/seatd.sock` | Another program holds this root's socket. Nothing was removed. Give seatd a root of its own (`SEATD_ROOT`), or retire that program first. |
+| `a live program that is not seatd answers at …/seatd.sock` | Another program holds this root's socket. Nothing was removed and the root folder's mode is unchanged. The daemon exits 73 on Linux, which `seatd.service` does not restart, and 0 under its launchd agent, so it stays stopped rather than looping. Give seatd a root of its own (`SEATD_ROOT`), or retire that program first ([Replacing an older daemon](../docs/deployment.md#replacing-an-older-daemon)), then start the service again. |
 | `seatd-holder.service is not running` (Linux) / `ai.torad.seatd-holder is not loaded` (macOS) | See [Holder problems](#holder-problems). |
 
 ## CLI and daemon use different roots

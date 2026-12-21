@@ -7,7 +7,7 @@ import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { HeldLease, LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
 import { createCryptoIdSource } from "#adapters/crypto-id-source/crypto-id-source.adapter.ts";
-import { prepareRootFolder } from "#adapters/host-files/root-folder.adapter.ts";
+import { ensureRootFolder, prepareRootFolder } from "#adapters/host-files/root-folder.adapter.ts";
 import { createJsonLogger } from "#adapters/json-logger/json-logger.adapter.ts";
 import { createRioScreenEngineFactory } from "#adapters/rio-screen/rio-screen.adapter.ts";
 import { createSystemClock } from "#adapters/system-clock/system-clock.adapter.ts";
@@ -261,9 +261,10 @@ export function isDaemonReady(slot: DaemonSlot): boolean {
 /**
  * The infrastructure, in the order the daemon needs it. The screen library opens first: a daemon that
  * could not draw a seat's screen fails here, with the place it looked and why, before it touches its
- * root folder or database, takes the lease, binds the socket or publishes a token. The root folder is
- * owner-only before the single-instance lease is acquired, and the lease is held BEFORE SQLite opens
- * and runs migrations so two concurrent starts can never race migrations.
+ * root folder or database, takes the lease, binds the socket or publishes a token. The single-instance lease is
+ * taken before anything in the root changes, so a start refused on a root another program holds leaves that folder's
+ * mode as it was (#157); the folder is owner-only once the lease is held, before the socket binds. The lease is held
+ * BEFORE SQLite opens and runs migrations so two concurrent starts can never race migrations.
  */
 export async function buildBase(
   config: DaemonConfig,
@@ -280,7 +281,7 @@ export async function buildBase(
       libraryPath: config.screenEngineLibrary,
       scrollback: config.scrollbackLines,
     });
-  prepareRootFolder(config.rootDir);
+  ensureRootFolder(config.rootDir);
   const acquired = await edges.host.lease.acquire(config.socketPath);
   if (!acquired.ok) {
     logger.error("socket lease refused", {
@@ -290,6 +291,7 @@ export async function buildBase(
     return err(acquired.error);
   }
   const lease = createPreAcquiredLease(acquired.value, stack);
+  prepareRootFolder(config.rootDir);
   const now = (): number => clock.now();
   const storage = openStorage({ kind: edges.storage, databasePath: config.databasePath, logger, now }, stack);
   const terminals = seatTerminalsOf(config, edges, { clock, logger });

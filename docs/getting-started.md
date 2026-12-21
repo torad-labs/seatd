@@ -221,19 +221,27 @@ prints something like this:
 ✓ all 8 checks passed
 ```
 
-`<n>` is the number of capabilities your daemon build advertises. With no daemon running, the first failing check says what to do,
+`<n>` is the number of capabilities your daemon build advertises. With no daemon running, each failing check says what to do,
 and the checks that depend on it are skipped (`○`). Exit status is 4:
 
 ```
 ✗ socket        no socket at /home/you/.local/state/seatd/seatd.sock; is the daemon running?
-    → start the daemon, or pass --root the folder it runs in
+    → start the daemon, holder first: systemctl --user enable --now seatd-holder seatd; or pass --root the folder it runs in
 ✗ token         no host token at /home/you/.local/state/seatd/host.token
-    → run as the user the daemon runs as, or set SEATD_SEAT_TOKEN to a seat's token
+    → start the daemon, which writes host.token; run as the user it runs as, or set SEATD_SEAT_TOKEN to a seat's token
 ○ hello         needs the socket
 ○ capabilities  needs the hello
-✓ profiles      ... (read here: no daemon answered to judge them)
-✗ 2 of 5 checks failed
+✓ profiles      built-in profiles (no harness-profiles.json) (read here: no daemon answered to judge them)
+✗ holder        no holder at /home/you/.local/state/seatd/holder.sock; seatd-holder starts first, then seatd-daemon
+    → start the terminal holder before the daemon: systemctl --user enable --now seatd-holder
+✓ systemd       user manager at <bus>
+○ build         needs the hello
+✗ 3 of 8 checks failed
 ```
+
+Where the service is not installed, the step under `socket` and `holder` says so and points at
+[deployment.md](deployment.md) instead of naming a unit or launch agent that is not there. Every other command that
+finds no daemon ends with the same next step.
 
 Most non-interactive commands accept `--json` before the command (`seatd --json doctor`) and print one success or
 error envelope. `seatd --json subscribe` prints an acknowledgement and then one JSON line per event. Interactive
@@ -390,7 +398,7 @@ Start with `seatd doctor`. Each failing check prints the next step under it. Com
 | `socket` fails: `no socket at ...; is the daemon running?` | The daemon isn't running, or it uses another root. Start it, or check that the daemon and the CLI see the same `SEATD_ROOT` / `XDG_STATE_HOME`. A systemd user service may not have your login shell's `XDG_STATE_HOME`: set it in `~/.config/environment.d/`, or set `SEATD_ROOT` for both. |
 | `token` fails | You are running as a different user from the daemon, or the root is wrong. Tokens are owner-only files. |
 | `socket` or `holder` says the seatd service is not installed | The holder's or the daemon's unit (Linux) or launch agent (macOS) is not there. Install them as [deployment.md](deployment.md) says, holder first. |
-| `hello` fails: `a daemon that is not seatd ... answers on this root's socket` | Another program holds the socket in the root the CLI chose, for example an older daemon in `~/.torad`. Give seatd a root of its own (`SEATD_ROOT`, set alike for the services and your shell), or retire that program, then install or start the seatd service. |
+| `hello` fails: `a daemon that is not seatd ... answers on this root's socket` | Another program holds the socket in the root the CLI chose, for example an older daemon in `~/.torad`. Give seatd a root of its own (`SEATD_ROOT`, set alike for the services and your shell), or retire that program ([on a Mac](deployment.md#replacing-an-older-daemon)), then install or start the seatd service. |
 | `capabilities` fails: `missing ...` | The daemon is older than the CLI. Install the new daemon and restart it. |
 | `profiles` fails | `harness-profiles.json` in the root has a JSON or field error. Fix it, then reload; see [harness-profiles.md](harness-profiles.md). |
 | The daemon exits at start naming `libseatd_screen` | The library is not beside `seatd-daemon`. Copy it there, or set `SEATD_SCREEN_ENGINE_LIBRARY`. |

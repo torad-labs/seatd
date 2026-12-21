@@ -101,7 +101,7 @@ async function busAt(address: string): Promise<UserBus> {
 const LAUNCH_AGENTS = "Library/LaunchAgents";
 
 /** Whether both launch agents are in the home folder's LaunchAgents; undefined without an absolute HOME. */
-async function launchAgentsIn(home: string | undefined): Promise<InstalledServices | undefined> {
+export async function launchAgentsIn(home: string | undefined): Promise<InstalledServices | undefined> {
   if (home === undefined || !home.startsWith("/")) {
     return undefined;
   }

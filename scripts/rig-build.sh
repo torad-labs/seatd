@@ -21,7 +21,8 @@ esac
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/seatd-release-lane.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 lane=$scratch/seatd-oss-release-$platform
-mkdir -p "$lane/source"
+# Every folder the lane uses, made by one process: each start costs more than the work on a loaded Mac (#163).
+mkdir -p "$lane/source" "$scratch/template" "$scratch/receive" "$scratch/full" "$scratch/slim"
 cp -pRP "$exported/." "$lane/source/"
 # A caller's Git hooks or environment cannot attach the transport to their object database.
 while IFS= read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
@@ -30,8 +31,10 @@ export GIT_AUTHOR_NAME="seatd release builder" GIT_AUTHOR_EMAIL="seatd-build@exa
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 export GIT_AUTHOR_DATE="2000-01-01T00:00:00Z"
 export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
-git -C "$lane" init -q --template= --initial-branch=transport
-git -C "$lane" config commit.gpgSign false
+# The template holds only the repository's config, which Git copies in at init: no caller's hooks, and a runner's
+# snapshot commit is not signed even when a global setting asks for that.
+printf '[commit]\n\tgpgSign = false\n' > "$scratch/template/config"
+git -C "$lane" init -q --template="$scratch/template" --initial-branch=transport
 git -C "$lane" add -f -- source
 tree=$(git -C "$lane" write-tree)
 git -C "$lane" update-ref HEAD "$(git -C "$lane" commit-tree "$tree" -m "Release source snapshot")"
@@ -137,7 +140,6 @@ if [ "$members" != "$(printf "%s\n" "$full.tar.gz" "$slim.tar.gz")" ]; then
   printf "rig-build: unexpected files in the %s transfer\n" "$platform" >&2
   exit 1
 fi
-mkdir "$scratch/receive"
 tar -xf "$wire" -C "$scratch/receive" "$full.tar.gz" "$slim.tar.gz"
 for archive in "$full.tar.gz" "$slim.tar.gz"; do
   if [ ! -f "$scratch/receive/$archive" ] || [ -L "$scratch/receive/$archive" ]; then
@@ -153,17 +155,31 @@ case "$platform" in
   darwin-arm64) kind='Mach-O 64-bit*arm64*'; library=libseatd_screen.dylib ;;
   darwin-x86_64) kind='Mach-O 64-bit*x86_64*'; library=libseatd_screen.dylib ;;
 esac
-check_binary() {
-  local path=$1 description
-  if [ ! -f "$path" ] || [ -L "$path" ]; then
-    printf 'rig-build: %s is not a regular file\n' "$path" >&2
+# One file(1) reads every binary, a line each in the order given; each must be a regular file first.
+check_binaries() {
+  local path description listing index=0 descriptions=()
+  for path in "$@"; do
+    if [ ! -f "$path" ] || [ -L "$path" ]; then
+      printf 'rig-build: %s is not a regular file\n' "$path" >&2
+      return 1
+    fi
+  done
+  listing=$(LC_ALL=C file -b -- "$@") || return
+  while IFS= read -r description; do
+    descriptions+=("$description")
+  done <<< "$listing"
+  if [ "${#descriptions[@]}" -ne "$#" ]; then
+    printf 'rig-build: file(1) did not describe every binary of %s\n' "$platform" >&2
     return 1
   fi
-  description=$(LC_ALL=C file -b -- "$path") || return
-  case "$description" in
-    $kind) printf 'rig-build: %s: %s\n' "${path##*/}" "$description" >&2 ;;
-    *) printf 'rig-build: %s is not a %s binary: %s\n' "${path##*/}" "$platform" "$description" >&2; return 1 ;;
-  esac
+  for path in "$@"; do
+    description=${descriptions[$index]}
+    index=$((index + 1))
+    case "$description" in
+      $kind) printf 'rig-build: %s: %s\n' "${path##*/}" "$description" >&2 ;;
+      *) printf 'rig-build: %s is not a %s binary: %s\n' "${path##*/}" "$platform" "$description" >&2; return 1 ;;
+    esac
+  done
 }
 check_tar_archive() {
   local archive=$1 allow_applet_links=${2:-0} line mode target
@@ -197,7 +213,6 @@ check_tar_archive() {
 }
 check_tar_archive "$scratch/receive/$full.tar.gz" 1
 check_tar_archive "$scratch/receive/$slim.tar.gz" 0
-mkdir "$scratch/full" "$scratch/slim"
 tar -xzf "$scratch/receive/$full.tar.gz" -C "$scratch/full"
 tar -xzf "$scratch/receive/$slim.tar.gz" -C "$scratch/slim"
 full_tree=$scratch/full/$full
@@ -216,11 +231,15 @@ for member in seatd "$library"; do
     exit 1
   fi
 done
+# One find(1) names every link in the folder whose target is exactly seatd, in place of a readlink(1) for each.
+linked=$'\n'$(cd -- "$full_tree" && find . -mindepth 1 -maxdepth 1 -type l -lname seatd)$'\n'
 for member in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web; do
-  if [ ! -L "$full_tree/$member" ] || [ "$(readlink "$full_tree/$member")" != seatd ]; then
-    printf 'rig-build: %s must be a relative symlink to seatd in %s\n' "$member" "$full.tar.gz" >&2
-    exit 1
-  fi
+  case $linked in
+    *$'\n'"./$member"$'\n'*) ;;
+    *)
+      printf 'rig-build: %s must be a relative symlink to seatd in %s\n' "$member" "$full.tar.gz" >&2
+      exit 1 ;;
+  esac
 done
 for member in seatd-pipe LICENSE THIRD_PARTY_NOTICES.md; do
   if [ ! -f "$slim_tree/$member" ] || [ -L "$slim_tree/$member" ]; then
@@ -228,6 +247,7 @@ for member in seatd-pipe LICENSE THIRD_PARTY_NOTICES.md; do
     exit 1
   fi
 done
+binaries=()
 for artifact in "$full_tree/"* "${slim_members[@]}"; do
   case "${artifact##*/}" in
     LICENSE | THIRD_PARTY_NOTICES.md | *.plist | *.service)
@@ -237,6 +257,7 @@ for artifact in "$full_tree/"* "${slim_members[@]}"; do
     seat | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web)
       if [ "$artifact" != "$slim_tree/seatd-pipe" ]; then continue; fi ;;
   esac
-  check_binary "$artifact"
+  binaries+=("$artifact")
 done
+check_binaries "${binaries[@]}"
 mv "$scratch/receive/$full.tar.gz" "$scratch/receive/$slim.tar.gz" "$pending/"

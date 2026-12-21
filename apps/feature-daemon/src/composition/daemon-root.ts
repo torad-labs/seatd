@@ -1,6 +1,8 @@
+import type { LeaseRefused } from "@seatd/host/socket-lease.port";
 import { createHarnessProfilesFile } from "#adapters/host-files/harness-profiles-file.adapter.ts";
 import type { ProcessObserver } from "#adapters/transcripts/process-observation.adapter.ts";
 import type { DaemonExitCode, DaemonService } from "#features/daemon/daemon.service.ts";
+import { ROOT_REFUSED_EXIT } from "#features/daemon/daemon.types.ts";
 import {
   createDaemonLifecycle,
   type DaemonLifecycle,
@@ -169,9 +171,34 @@ function seatsForRoot(options: {
   });
 }
 
-function refusedRoot(stack: AsyncDisposableStack): DaemonRoot {
+/** What a run ends with: the daemon's own code, or the code of a start refused on a root that is not its own. */
+type RootExitCode = DaemonExitCode | typeof ROOT_REFUSED_EXIT;
+
+/** What sits at the socket in these refusals stays there until a person acts, since the daemon never removes it. */
+const NOT_OURS: ReadonlySet<LeaseRefused["reason"]> = new Set(["livePeer", "foreignOwner", "notASocket"]);
+
+/**
+ * The code a start refused its lease exits with, so the service manager starts it again only when that can help. A
+ * lease another seatd holds is let go when that process ends, so it exits 1 and is tried again. A root whose socket is
+ * not seatd's exits `ROOT_REFUSED_EXIT`, which seatd.service's RestartPreventExitStatus names; launchd has no such key
+ * and starts a KeepAlive job again after any code but 0, so a daemon launchd runs exits 0 there, and its log says why.
+ */
+function refusedExitOf(
+  refused: LeaseRefused,
+  host: { readonly platform: RootHost["platform"]; readonly service: { readonly isManaged: boolean } },
+): RootExitCode {
+  if (!NOT_OURS.has(refused.reason)) {
+    return 1;
+  }
+  if (host.platform === "darwin" && host.service.isManaged) {
+    return 0;
+  }
+  return ROOT_REFUSED_EXIT;
+}
+
+function refusedRoot(stack: AsyncDisposableStack, exitCode: RootExitCode): DaemonRoot {
   return {
-    run: (): Promise<DaemonExitCode> => Promise.resolve(1),
+    run: (): Promise<RootExitCode> => Promise.resolve(exitCode),
     // A root that never built has no daemon, so no force deadline: its disposal is the few steps the build made.
     deadline: { isPassed: (): boolean => false, passed: new Promise<void>(() => undefined) },
     unfinished: (): UnfinishedSteps => unfinishedSteps(stack),
@@ -189,7 +216,7 @@ async function buildRoot(
   const { host, plan } = await resolveContainmentHost(config, parts);
   const built = await buildBase(config, { edges: { ...parts, host }, stack });
   if (!built.ok) {
-    return refusedRoot(stack);
+    return refusedRoot(stack, refusedExitOf(built.error, host));
   }
   const base = built.value;
   const switches = switchSourceFor(loaded, harnesses, base.logger);
@@ -245,7 +272,7 @@ function rootOf(service: DaemonService, lifecycle: DaemonLifecycle, stack: Async
 }
 
 interface DaemonRoot extends AsyncDisposable {
-  run(): Promise<DaemonExitCode>;
+  run(): Promise<RootExitCode>;
   /**
    * The daemon's one force deadline, armed at the drain or at the exit and left armed through the disposal: whether
    * it has passed, and a promise that settles when it does.
@@ -294,5 +321,5 @@ async function createDaemonRoot(config: DaemonConfig, parts: DaemonRootParts): P
 }
 
 export type { DaemonExtensions } from "./daemon-supervision.ts";
-export type { DaemonRoot, DaemonRootParts };
-export { createDaemonRoot };
+export type { DaemonRoot, DaemonRootParts, RootExitCode };
+export { createDaemonRoot, refusedExitOf };

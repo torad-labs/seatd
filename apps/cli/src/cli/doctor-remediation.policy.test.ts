@@ -22,6 +22,19 @@ describe("the next step when no daemon answers", () => {
     );
   });
 
+  test("on a Mac whose launch agents are not installed says to install them, naming the ones missing", () => {
+    expect(startDaemonHint("darwin", { isHolderInstalled: false, isDaemonInstalled: false })).toBe(
+      "the seatd service is not installed here (missing: seatd-holder, seatd); install it as docs/deployment.md " +
+        "says, holder first; or run 'seatd doctor' to see what is missing",
+    );
+    expect(startDaemonHint("darwin", { isHolderInstalled: true, isDaemonInstalled: false })).toContain(
+      "(missing: seatd);",
+    );
+    expect(startDaemonHint("darwin", { isHolderInstalled: true, isDaemonInstalled: true })).toBe(
+      startDaemonHint("darwin"),
+    );
+  });
+
   test("anywhere else names the order to start them by hand", () => {
     expect(startDaemonHint(undefined)).toBe(
       "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing",
