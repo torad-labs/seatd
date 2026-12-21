@@ -54,6 +54,7 @@ export type ModelSwitchDeps = Pick<
   | "membershipOf"
   | "releaseScope"
   | "sessionIdOfPid"
+  | "realPlaceOf"
 >;
 
 /** What `seatd-pipe` runs over: its process's environment and folder, the daemon, and the program. */
@@ -118,6 +119,8 @@ export interface PipeRunDeps {
   sessionIdOfPid(pid: number): Promise<string | undefined>;
   /** Whether a non-empty Claude transcript file already exists on disk for `sessionId` in `cwd`. */
   hasTranscript?(sessionId: string, env?: Readonly<Record<string, string | undefined>>): Promise<boolean>;
+  /** A path's real place, links followed; undefined when it cannot be known. */
+  realPlaceOf?(path: string): string | undefined;
   /** Stops lingering descendants and unloads a transient scope unit before a swap reuses its unit name. */
   releaseScope?(scope: string, env: Record<string, string>): Promise<void>;
   sleep(ms: number): Promise<void>;

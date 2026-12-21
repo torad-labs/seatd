@@ -52,3 +52,12 @@ export const EPISODE_CLASSIFICATION_MIGRATION_SQL = `
   ALTER TABLE episodes ADD COLUMN is_ephemeral INTEGER NOT NULL DEFAULT 0 CHECK (is_ephemeral IN (0, 1));
   ALTER TABLE episodes ADD COLUMN seat_tags TEXT NOT NULL DEFAULT '{}';
 `;
+
+/**
+ * Migration 32: a seat's open episodes are found through an index of the open ones by seat (#112). Migration 1's
+ * `episodes_open` is ordered by id alone, so each read of one seat's open episodes, which status reads and the
+ * activity sweep make for every seat, walked every open episode in the file.
+ */
+export const OPEN_EPISODES_BY_SEAT_MIGRATION_SQL = `
+  CREATE INDEX episodes_open_seat ON episodes(seat, id) WHERE end_reason IS NULL;
+`;

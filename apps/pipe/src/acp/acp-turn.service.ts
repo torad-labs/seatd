@@ -203,6 +203,7 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "ac
  */
 function finishTurn(state: DrawerState, end: TurnEnd): void {
   const { isSilent } = state;
+  const isToolCut = state.unansweredToolUses.size > 0;
   state.isTurnActive = false;
   state.isSilent = false;
   if (isSilent) {
@@ -223,7 +224,7 @@ function finishTurn(state: DrawerState, end: TurnEnd): void {
   }
   endCompactingShown(state, "over");
   closeMessage(state, reason);
-  state.deps.writeLine(resultFrame(state.frameContext, end));
+  state.deps.writeLine(resultFrame(state.frameContext, { ...end, isToolCut }));
 }
 
 function presentToolCardInTurn(state: DrawerState, toolCallId: string, card: ToolCard): string {

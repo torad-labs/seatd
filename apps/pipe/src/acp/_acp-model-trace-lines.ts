@@ -49,10 +49,12 @@ function stoppedResult(uuid: string): TraceEvent {
   return frame(
     wireObject([
       ["type", "result"],
-      ["subtype", "success"],
+      ["subtype", "error_during_execution"],
       ["user_message_uuid", uuid],
-      ["is_error", false],
+      ["is_error", true],
+      ["errors", ["interrupted"]],
       ["stop_reason", "cancelled"],
+      ["terminal_reason", "aborted_streaming"],
     ]),
   );
 }

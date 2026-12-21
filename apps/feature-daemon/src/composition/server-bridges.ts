@@ -14,6 +14,7 @@ import type { ScreenService } from "#features/screen/screen.service.ts";
 import type {
   NoScreen,
   RawPaintState,
+  ScreenActivity,
   ScreenCapture,
   ScreenPaintOptions,
   ScreenText,
@@ -38,10 +39,10 @@ import type {
   ServerDaemon,
   ServerDeclarations,
   ServerKnownSeats,
-  ServerScreens,
   ServerSeats,
   VerbExtensionFactory,
 } from "#server/feature-ports.port.ts";
+import type { ServerScreens } from "#server/server-screens.port.ts";
 import { createServerAccess, type RevocationPost } from "./daemon-access.ts";
 import type { DaemonSlot } from "./daemon-base.ts";
 import { verbHandlersOf } from "./daemon-blocks.ts";
@@ -75,6 +76,7 @@ function createServerScreens(screens: ScreenService): ServerScreens {
     ): Result<ViewportPaint, NoScreen> => screens.paint(seat, viewport, options),
     watchRevision: (seat: SeatName, onRevision: (revision: number) => void): (() => void) =>
       screens.watchRevision(seat, onRevision),
+    activityOf: (seat: SeatName): ScreenActivity | undefined => screens.activityOf(seat),
   };
 }
 

@@ -34,9 +34,14 @@ function bankLaunchGrant(state: AcpSessionState, pending: PermissionCard): void 
   state.approvedSessionPlaces.bank({ placeKey, toolUseId, callId });
 }
 
-/** Answers `agy`'s permission request: only an approval of the exact call, not forbidden by launch rules, allows it. */
+/**
+ * Answers `agy`'s permission request: only an approval of the exact call, not forbidden by launch rules or by a deny
+ * Desktop wrote while the card was open (`isDeniedNow`), allows it.
+ */
 function settlePermission(state: AcpSessionState, pending: PermissionCard, outcome: CardOutcome): void {
-  const isForbidden = pending.placeKey !== undefined && state.launchRules?.isDenied === true;
+  const isForbidden =
+    (pending.placeKey !== undefined && state.launchRules?.isDenied === true) ||
+    pending.isDeniedNow?.() === true;
   const isAllowed = outcome.kind === "approved" && !isForbidden;
   let choice: "allow" | "reject" = "reject";
   if (isAllowed) {

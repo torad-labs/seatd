@@ -1,6 +1,7 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { CommandTokens } from "./command-tokens.policy.ts";
 import { parseDurationMs } from "./duration.policy.ts";
+import { parseSilentFor } from "./silent-for.policy.ts";
 
 /*
  * `seatd wait <seat> [--until <states>] [--timeout <duration>]`: blocks on seat events until the seat reaches
@@ -8,13 +9,16 @@ import { parseDurationMs } from "./duration.policy.ts";
  * `seatd wait --capacity [--timeout <duration>]`: blocks until a spawn would be admitted, naming no seat.
  */
 
-type WaitTargetState = "idle" | "waiting" | "working" | "dead";
+/** `silent` is no activity state: the seat printed nothing for `--silent-for`, whatever its processes do. */
+type WaitTargetState = "idle" | "waiting" | "working" | "dead" | "silent";
 
 interface SeatWaitCommand {
   readonly name: "wait";
   readonly seat: string;
   readonly until: readonly WaitTargetState[];
   readonly timeoutMs: number | undefined;
+  /** `--silent-for`, which `--until ...,silent` needs and nothing else takes. */
+  readonly silentForMs?: number | undefined;
 }
 
 /** `wait --capacity`: no seat, only how long to wait at most. */
@@ -33,7 +37,7 @@ function normalizeTargetState(word: string): WaitTargetState | undefined {
   if (trimmed === "exited" || trimmed === "dead") {
     return "dead";
   }
-  if (trimmed === "idle" || trimmed === "waiting" || trimmed === "working") {
+  if (trimmed === "idle" || trimmed === "waiting" || trimmed === "working" || trimmed === "silent") {
     return trimmed;
   }
   return undefined;
@@ -47,7 +51,7 @@ function parseUntilStates(raw: string | undefined): Result<readonly WaitTargetSt
   for (const part of raw.split(",")) {
     const normalized = normalizeTargetState(part);
     if (normalized === undefined) {
-      return err("--until states must be drawn from idle, waiting, working, dead (or exited)");
+      return err("--until states must be drawn from idle, waiting, working, dead (or exited), silent");
     }
     if (!chosen.includes(normalized)) {
       chosen.push(normalized);
@@ -73,8 +77,8 @@ function buildCapacityWait(tokens: CommandTokens): Result<CapacityWaitCommand, s
   if (extra !== undefined) {
     return err(`unexpected argument ${extra}; wait --capacity names no seat`);
   }
-  if (tokens.values.has("--until")) {
-    return err("--until waits on a seat; wait --capacity waits for a slot");
+  if (tokens.values.has("--until") || tokens.values.has("--silent-for")) {
+    return err("--until and --silent-for wait on a seat; wait --capacity waits for a slot");
   }
   const timeoutMs = parseTimeout(tokens);
   if (!timeoutMs.ok) {
@@ -99,11 +103,23 @@ function buildSeatWait(tokens: CommandTokens): Result<SeatWaitCommand, string> {
   if (!timeoutMs.ok) {
     return timeoutMs;
   }
+  const silentForMs = parseSilentFor(tokens);
+  if (!silentForMs.ok) {
+    return silentForMs;
+  }
+  const isWaitingOnSilence = until.value.includes("silent");
+  if (isWaitingOnSilence && silentForMs.value === undefined) {
+    return err("--until silent needs --silent-for <duration>");
+  }
+  if (!isWaitingOnSilence && silentForMs.value !== undefined) {
+    return err("--silent-for needs silent among the --until states");
+  }
   return ok({
     name: "wait",
     seat,
     until: until.value,
     timeoutMs: timeoutMs.value,
+    ...(silentForMs.value !== undefined && { silentForMs: silentForMs.value }),
   });
 }
 

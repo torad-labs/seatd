@@ -1,0 +1,49 @@
+import { expect, test } from "bun:test";
+import type { TurnEnd } from "./acp.types.ts";
+import { resultFrame } from "./acp-frames.policy.ts";
+import { wireObject } from "./acp-json.policy.ts";
+import { isStoppedResult } from "./acp-stop-reason.policy.ts";
+
+/*
+ * A stopped turn's result, as the translator writes it, is what Claude Code writes for a stopped turn (#90), and a
+ * result is read as stopped only when its `terminal_reason` says the turn was aborted, as Desktop reads one.
+ */
+
+const CONTEXT = { sessionId: "s-1", uuid: (): string => "r-1" };
+const USAGE = { inputTokens: 1, outputTokens: 1, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
+
+function endOf(fields: Partial<TurnEnd>): TurnEnd {
+  return {
+    stopReason: "cancelled",
+    error: undefined,
+    durationMs: 5,
+    usage: USAGE,
+    model: "m",
+    window: 1000,
+    ...fields,
+  };
+}
+
+test.each([
+  ["a turn stopped while a tool call ran", true, "aborted_tools"],
+  ["a turn stopped while it wrote", false, "aborted_streaming"],
+] as const)("%s ends as a stopped turn", (_name, isToolCut, terminalReason) => {
+  const frame = resultFrame(CONTEXT, endOf({ isToolCut, error: "agy's own error" }));
+  expect(frame).toMatchObject(
+    wireObject([
+      ["subtype", "error_during_execution"],
+      ["is_error", true],
+      ["errors", ["interrupted", "agy's own error"]],
+      ["terminal_reason", terminalReason],
+      ["stop_reason", "cancelled"],
+    ]),
+  );
+  expect(isStoppedResult(frame)).toBe(true);
+});
+
+test("a result is not read as stopped without an aborted terminal reason", () => {
+  const frame = resultFrame(CONTEXT, endOf({ isToolCut: false }));
+  expect(isStoppedResult({ ...frame, ...wireObject([["terminal_reason", "completed"]]) })).toBe(false);
+  expect(isStoppedResult({ ...frame, ...wireObject([["terminal_reason", null]]) })).toBe(false);
+  expect(isStoppedResult(resultFrame(CONTEXT, endOf({ stopReason: "end_turn" })))).toBe(false);
+});

@@ -3,6 +3,7 @@ import type { Boundary } from "../translator-drain.policy.ts";
 import type { InitialProgram } from "./pipe-model-switch.policy.ts";
 import type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
+import type { FolderBinding } from "./pipe-permission-replay.policy.ts";
 import type { SwapResult } from "./pipe-relay.types.ts";
 import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
@@ -97,6 +98,8 @@ interface SwitchState {
   cancelScope: string | undefined;
   sessionId: string | undefined;
   permissionMode: string | undefined;
+  /** The folders of the permissions write kept for replay, bound when it was taken (`pipe-permission-replay`). */
+  folderBinding?: FolderBinding | undefined;
   readonly firstLaunchSuffix: readonly string[];
   isNoSessionSaid: boolean;
   failedExit: ChildExit | undefined;
