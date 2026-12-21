@@ -14,7 +14,10 @@ interface ModeSaidBuffer {
   take(): string | undefined;
   /** The program has been replaced: nothing its draining output says from here is the session's mode. */
   end(): void;
-  /** A replacement's own output begins: it has said nothing yet, and what the program after it says counts. */
+  /**
+   * A program's own output begins: it has said nothing yet, and what it says counts once no replacement is still
+   * owed the start of its own output.
+   */
   restart(): void;
 }
 
@@ -23,13 +26,14 @@ function createModeSaidBuffer(): ModeSaidBuffer {
   /*
    * How many programs the record has moved on to whose own output has not begun yet. Replacements can stack: the
    * stream read here is still the first program's while a second and a third have already been started, and each
-   * one's `attachStream` accounts for one of them. A word counts only once none is owed, so the stream being read
-   * is the program the record is of.
+   * one's `attachStream` accounts for one of them. A word counts only once no start is owed, so the stream being
+   * read is the program the record is of. Not to be confused with the frames the launcher owes Desktop
+   * (`ledger.owed`): this counts programs, not frames.
    */
-  let owed = 0;
+  let owedStarts = 0;
   return {
     note: (line: string): void => {
-      if (owed === 0) {
+      if (owedStarts === 0) {
         said = permissionModeSaidBy(line) ?? said;
       }
     },
@@ -40,11 +44,11 @@ function createModeSaidBuffer(): ModeSaidBuffer {
     },
     end: (): void => {
       said = undefined;
-      owed += 1;
+      owedStarts += 1;
     },
     restart: (): void => {
       said = undefined;
-      owed = Math.max(owed - 1, 0);
+      owedStarts = Math.max(owedStarts - 1, 0);
     },
   };
 }

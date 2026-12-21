@@ -62,6 +62,14 @@ describe("the word a program says of its mode", () => {
     expect(buffer.take()).toBeUndefined();
   });
 
+  test("is not admitted later by the start that clears the last replacement owed one", () => {
+    const buffer = createModeSaidBuffer();
+    buffer.end();
+    buffer.note(saidLine(BYPASS));
+    buffer.restart();
+    expect(buffer.take()).toBeUndefined();
+  });
+
   test("is dropped, not kept for the replacement, when the record moves on before it is taken", () => {
     const buffer = createModeSaidBuffer();
     buffer.note(saidLine(BYPASS));
