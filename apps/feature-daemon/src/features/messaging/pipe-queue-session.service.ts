@@ -7,6 +7,9 @@ import { keepOrLog } from "./turn-queue-store.service.ts";
 const WRITE_UNCONFIRMED = "write-unconfirmed";
 const ALREADY_ENTERED = "already-entered";
 const ALREADY_FINAL = "already-final";
+const NEVER_SHOWN = "the launcher never said it wrote the line, and the transcript never showed it";
+const NEVER_SHOWN_ACROSS_RESTART =
+  "seatd restarted, and the transcript never showed the line it had handed over";
 
 /** An action's refusal, keyed by the action's own name. */
 function refusal(
@@ -150,6 +153,13 @@ function judgeOutcome(
   return false;
 }
 
+function neverShownDetail(message: PipeMessage): string {
+  if (message.isRestoredInSession) {
+    return NEVER_SHOWN_ACROSS_RESTART;
+  }
+  return NEVER_SHOWN;
+}
+
 function judge(
   state: PipeState,
   message: PipeMessage,
@@ -176,11 +186,7 @@ function judge(
     return;
   }
   if (message.unconfirmedUntil !== undefined && state.clock.now() >= message.unconfirmedUntil) {
-    endUnconfirmed(
-      state,
-      message,
-      "the launcher never said it wrote the line, and the transcript never showed it",
-    );
+    endUnconfirmed(state, message, neverShownDetail(message));
   }
 }
 

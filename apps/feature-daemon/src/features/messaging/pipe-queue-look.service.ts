@@ -1,4 +1,4 @@
-import { samePipeTarget } from "#kernel/pipe-target.ts";
+import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
 import { judge } from "./pipe-queue-session.service.ts";
 import type { PipeMessage, PipeState } from "./pipe-queue-state.service.ts";
 import type { PipeRead } from "./pipe-session.port.ts";
@@ -30,6 +30,20 @@ function readForMessage(
   return read;
 }
 
+/**
+ * Whether the program its line went to was replaced. A restarted daemon knows no launcher's child until the launcher
+ * next asks for input, so for a line restored in the session, an unknown target is not yet a replaced one.
+ */
+function isTargetLost(
+  message: PipeMessage,
+  now: { readonly target: PipeTarget | undefined; readonly isPending: boolean },
+): boolean {
+  if (now.isPending || samePipeTarget(now.target, message.target)) {
+    return false;
+  }
+  return !(message.isRestoredInSession && now.target === undefined);
+}
+
 function look(state: PipeState): void {
   const open = state.messages.filter(
     (message) => message.phase === "inSession" || message.phase === "cancelling",
@@ -40,7 +54,7 @@ function look(state: PipeState): void {
   }
   const target = state.session.target?.(state.seat);
   const isPending = state.session.isTargetPending?.(state.seat) === true;
-  const lost = open.filter((message) => !(isPending || samePipeTarget(target, message.target)));
+  const lost = open.filter((message) => isTargetLost(message, { target, isPending }));
   const read = state.session.read(state.seat, {
     from: state.mark ?? state.session.mark(state.seat),
     uuids: open.map((message) => message.uuid),

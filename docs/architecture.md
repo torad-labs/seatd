@@ -100,6 +100,8 @@ an agent notification is never a Desktop control request. Model and effort readb
 applied values, not host configuration files.
 
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
+A pipe line handed over before a daemon restart is restored in the session from its row's transcript mark and judged
+from the transcript, never handed again; one the launcher never confirmed and the transcript never shows is `uncertain`.
 The daemon uses the target launcher's own Desktop capability for a model change. A missing answer is
 uncertain, not permission to switch again on a different connection.
 
