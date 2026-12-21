@@ -45,7 +45,7 @@ function decideHeldLine(
   host: RelayControlHost,
   options: RelayOptions,
   held: { readonly text: string; readonly isUser: boolean },
-): ControlDecision | Promise<ControlDecision> {
+): ControlDecision | Promise<() => ControlDecision> {
   try {
     if (held.isUser && options.decideUserLine !== undefined) {
       return options.decideUserLine(held.text);
@@ -141,15 +141,15 @@ async function runSwapDecision(
 async function preparedDecision(
   host: RelayControlHost,
   line: Uint8Array,
-  deciding: Promise<ControlDecision>,
+  deciding: Promise<() => ControlDecision>,
 ): Promise<ControlDecision> {
   host.preparing(line);
   try {
-    const decision = await deciding;
+    const decide = await deciding;
     if (host.isClosed()) {
       return "consume";
     }
-    return decision;
+    return decide();
   } finally {
     host.preparing(undefined);
   }

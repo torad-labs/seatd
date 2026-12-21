@@ -128,7 +128,6 @@ interface SwapRequest {
   /** A new conversation the replacement begins, resuming none; the rollback, if any, resumes the one left. */
   readonly freshSessionId?: string | undefined;
   readonly openingLines?: OpeningLines | undefined;
-  cancelScopeOf(argv: readonly string[]): string | undefined;
   watch(child: PipeChild): void;
   /** The replacement became the program the seat runs: the swap happened, whatever fails after. */
   onTakenOver?(): void;

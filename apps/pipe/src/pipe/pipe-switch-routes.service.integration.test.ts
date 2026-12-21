@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import { hostDeps } from "./_pipe-host.ts";
-import { CALLER_ENV, inScene, PROGRAM, PROGRAM_ARGS, until, WRAPPER } from "./_pipe-scene.ts";
+import { CALLER_ENV, inScene, PROGRAM, PROGRAM_ARGS, SCOPE, until, WRAPPER } from "./_pipe-scene.ts";
 import { cliArgv, switchPlan, TRANSLATOR, wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
+import { CONTROL_PREFIXES } from "./pipe-model-switch.policy.ts";
+import { type ControlDecision, createRelay } from "./pipe-relay.service.ts";
 import { runPipe } from "./pipe-run.service.ts";
 import { PEER_SOCKET_ON } from "./pipe-translator-args.policy.ts";
 
@@ -107,6 +109,90 @@ test("a bad fresh plan rejects the change rather than launching a stale translat
     expect(host.started).toHaveLength(1);
     expect(host.started[0]?.read?.join("")).not.toContain(SET_TRANSLATOR);
     host.started[0]?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});
+
+test("an ordinary seat with a capable daemon still forwards incomplete lines immediately", async () => {
+  await inScene({ routes: { current: [] } }, async ({ daemon, host, deps }) => {
+    wireHost(host);
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, PROGRAM_ARGS), deps);
+    const bytes = '{"hello":1}';
+    host.send(bytes);
+    await until(() => host.started[0]?.read?.join("") === bytes, "bytes delivered before newline");
+    expect(daemon.sent("pipeModelSwitches")).toEqual([]);
+    host.started[0]?.end({ code: 0, signal: undefined });
+    expect(await running).toBe(0);
+  });
+});
+
+test("a route result arriving after relay closure cannot answer an unwritten switch again", async () => {
+  const queried = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<() => ControlDecision>();
+  const answers: string[] = [];
+  const relay = createRelay(
+    { write: () => undefined, end: () => undefined },
+    {
+      controlPrefixes: CONTROL_PREFIXES,
+      onControlLine: () => {
+        queried.resolve();
+        return pending.promise;
+      },
+      onHeldUnwritten: () => {
+        answers.push("unwritten");
+      },
+    },
+  );
+  const pumping = relay.pump(
+    new ReadableStream<Uint8Array>({
+      start(controller: ReadableStreamDefaultController<Uint8Array>): void {
+        controller.enqueue(new TextEncoder().encode(`${INITIALIZE}\n${SET_TRANSLATOR}\n`));
+        controller.close();
+      },
+    }),
+  );
+  await queried.promise;
+  relay.stop();
+  pending.resolve(() => {
+    answers.push("refused");
+    return "consume";
+  });
+  await pumping;
+  expect(answers).toEqual(["unwritten"]);
+});
+
+test("rollback to a removed custom ACP translator still advertises a new cancellation scope", async () => {
+  const args = [...PROGRAM_ARGS, "--model", TRANSLATOR_MODEL, `--resume=${SESSION_ID}`];
+  const custom = {
+    prefix: "claude-antigravity--",
+    translator: "/custom/translator",
+    translatorArgs: ["--acp"],
+    standInFlag: "--stands-in-for",
+  };
+  const pipeSpawn = switchPlan(PROGRAM, args, { modelSwitches: [custom] });
+  await inScene({ pipeSpawn, routes: { current: [] }, pipeInput: [] }, async ({ daemon, host, deps }) => {
+    wireHost(host);
+    host.onStart((child, index) => {
+      if (index === 1) {
+        child.end({ code: 1, signal: undefined });
+        return;
+      }
+      child.moveTo(SCOPE);
+    });
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, args), deps);
+    host.send(`${INITIALIZE}\n`);
+    await until(() => daemon.sent("pipeInput").length === 1, "initial scope");
+    const before = daemon.sent("pipeInput")[0]?.cancelScope;
+    expect(typeof before).toBe("string");
+    host.send(`${SET_TRANSLATOR}\n${AFTER}\n`);
+    await until(() => host.started[2]?.read?.join("").includes(AFTER) === true, "rollback");
+    expect(host.started[2]?.argv).toContain(custom.translator);
+    daemon.offer({ ok: true, result: {} });
+    await until(() => daemon.sent("pipeInput").length === 2, "rollback scope");
+    const after = daemon.sent("pipeInput")[1]?.cancelScope;
+    expect(typeof after).toBe("string");
+    expect(after).not.toBe(before);
+    host.started[2]?.end({ code: 0, signal: undefined });
     expect(await running).toBe(0);
   });
 });

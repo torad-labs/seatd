@@ -131,13 +131,12 @@ async function performSwap(
     nextSwitch,
     line: asked.line,
     cause: "modelChange",
-    cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
     watch: (child: PipeChild): void => watchChild(state, child),
     onTakenOver: asked.onTakenOver,
   });
 }
 
-function decideControl(state: SwitchState, line: string): ControlDecision | Promise<ControlDecision> {
+function decideControl(state: SwitchState, line: string): ControlDecision | Promise<() => ControlDecision> {
   if (state.onInterceptControl?.(line) === true) {
     state.openTurn?.onControlLine(line, false);
     return "consume";
@@ -185,7 +184,7 @@ function switchDecision(
 function relayOptionsOf(state: SwitchState): RelayOptions {
   return {
     controlPrefixes: CONTROL_PREFIXES,
-    onControlLine: (line: string): ControlDecision | Promise<ControlDecision> =>
+    onControlLine: (line: string): ControlDecision | Promise<() => ControlDecision> =>
       decideAnswered(state, line) ?? decideControl(state, line),
     onError: state.deps.err,
     isInitLine: isInitializeControlLine,
@@ -206,7 +205,6 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
 
 function clearHooksOf(state: SwitchState): ClearHooks {
   return {
-    cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
     watch: (child: PipeChild): void => watchChild(state, child),
     settleFailed: (clearLine: string, ending: ClearEnding): void => {
       void settleFailedSwap(state, clearLine, { ...ending, by: "clear" }).catch((error: unknown) => {

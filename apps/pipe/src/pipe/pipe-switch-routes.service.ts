@@ -7,6 +7,7 @@ import {
 } from "@seatd/protocol/verb-pipe-model-switches";
 import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
+import { modelSwitchesOf } from "@seatd/protocol/verb-pipe-seat-results";
 import { readHarnessMap } from "./pipe-harness-map.adapter.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 import { afterQueuedTurns, behindSwap, finishSwapWait } from "./pipe-model-switch-wait.service.ts";
@@ -65,17 +66,14 @@ function switchRefreshOf(
   refreshSwitches?(): Promise<readonly PipeModelSwitch[] | undefined>;
 } {
   const isLocal = registration.client === undefined;
-  if (isLocal && options.harnessMap === undefined && registration.hostSession === undefined) {
-    return {};
-  }
-  let hadLiveRoutes = registration.client?.hasCapability(PIPE_MODEL_SWITCHES_CAPABILITY) === true;
   if (
-    !(isLocal || hadLiveRoutes) &&
+    options.harnessMap === undefined &&
     registration.hostSession === undefined &&
-    options.harnessMap === undefined
+    modelSwitchesOf(registration.plan).length === 0
   ) {
     return {};
   }
+  let hadLiveRoutes = registration.client?.hasCapability(PIPE_MODEL_SWITCHES_CAPABILITY) === true;
   return {
     async refreshSwitches(): Promise<readonly PipeModelSwitch[] | undefined> {
       const { client, plan, executable } = registration;
@@ -111,7 +109,7 @@ function routeModel(
   line: string,
   model: string,
   replace: Replace,
-): ControlDecision | Promise<ControlDecision> {
+): ControlDecision | Promise<() => ControlDecision> {
   const waiting = behindSwap(state, line);
   if (waiting !== undefined) {
     return waiting;
@@ -134,16 +132,19 @@ function routeModel(
     return afterQueuedTurns(state, line) ?? replace(state, line, model, next);
   };
   return (
-    state.refreshSwitches?.().then(decide, (error: unknown): ControlDecision => {
-      const reason = `The model was not changed: cannot refresh model routes (${String(error)}).`;
-      if (state.openTurn === undefined) {
-        state.deps.err(`seatd-pipe: no Desktop reply channel; keeping the last plan (${String(error)})`);
-        return decide();
-      }
-      finishSwapWait(state, line);
-      state.openTurn.rejectControl(line, reason);
-      return "consume";
-    }) ?? decide()
+    state.refreshSwitches?.().then(
+      (current) => () => decide(current),
+      (error: unknown) => (): ControlDecision => {
+        const reason = `The model was not changed: cannot refresh model routes (${String(error)}).`;
+        if (state.openTurn === undefined) {
+          state.deps.err(`seatd-pipe: no Desktop reply channel; keeping the last plan (${String(error)})`);
+          return decide();
+        }
+        finishSwapWait(state, line);
+        state.openTurn.rejectControl(line, reason);
+        return "consume";
+      },
+    ) ?? decide()
   );
 }
 
