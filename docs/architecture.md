@@ -354,8 +354,12 @@ the call even if Desktop approves the card. The launch tool `mcp__ccd_session__s
 never decided by a general rule: its exact-name deny and ask rules are launch rules, deny winning
 and ask also covering suggestions with no location. Desktop's `disableBypassPermissionsMode` and
 SSH `workingDirectoriesAsGiven` keys are refused by name. A model switch keeps permission writes
-separate from effort changes, and a settings write that is not a permission write or exactly
-`{ effortLevel }` is refused. A refusal names what it did not apply: the write's top-level keys,
+separate from effort changes. An effort write is `{ effortLevel }`, alone or with `ultracode`
+beside it, as Desktop pushes an effort with the session's Ultracode setting; `ultracode` alone is
+taken too. `agy` has no Ultracode, so the key is taken as Claude Code takes it for a model that
+cannot run it, asked and not in effect, and `get_settings` reports `ultracode: false` and
+`ultracodeAvailable: false`, which Desktop reads to stop offering it. Any other settings write
+that is not a permission write is refused whole. A refusal names what it did not apply: the write's top-level keys,
 the permission kinds, and whether a kind or a rule inside an accepted kind was refused. It gives
 names only, sorted, cut and capped; stripping can make two keys print alike, so the list is not a
 count of distinct keys. No rule text, folder or setting value is in the reply, because Desktop logs
