@@ -32,8 +32,17 @@ function unwrap<T>(
   }
   return result.value;
 }
-async function until<T>(read: () => Promise<T | undefined>, what: string): Promise<T> {
-  const deadline = Date.now() + WAIT_MS;
+/**
+ * Polls until `read` gives a value. `budgetMs` is for a wait the usual one is too short for: a program's own write
+ * after a daemon restart, where the holder reattaches the PTY and the program is scheduled before it is seen. The
+ * case's own 30 s limit still bounds it.
+ */
+async function until<T>(
+  read: () => Promise<T | undefined>,
+  what: string,
+  budgetMs: number = WAIT_MS,
+): Promise<T> {
+  const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
     const value = await read();
     if (value !== undefined) {

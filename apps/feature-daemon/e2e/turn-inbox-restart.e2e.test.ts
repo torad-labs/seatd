@@ -8,6 +8,8 @@ const ID = "kept-note";
 const TEXT = "Continue after the daemon restart.";
 const DRAFT_LENGTH: number = "unfinished draft".length;
 const BOX = `${import.meta.dir}/_durable-inbox-box.ts`;
+/** Within the case's own 30 s limit, with room for the program's write after a restart on a loaded runner. */
+const TURN_WAIT_MS = 20_000;
 
 async function launchBox(rig: HolderActivityRig): Promise<number> {
   const provider = `${rig.home}/work/claude`;
@@ -37,6 +39,35 @@ async function held(socket: InboxSocket): Promise<void> {
       ),
     "the draft hold",
   );
+}
+
+/** What the program wrote, or, if it wrote nothing in time, its screen, which says whether the turn reached it. */
+async function submittedTurn(rig: HolderActivityRig): Promise<string> {
+  try {
+    return await until(
+      async () => {
+        // The list is moved into place, so each poll opens the path again: a handle taken before the move reads
+        // the file the move replaced. Only a whole list is taken, as `_fleet-recovery.ts` takes it, since a read
+        // has come back empty on a check machine.
+        const turns = Bun.file(`${rig.home}/work/inbox-turns.json`);
+        if (await turns.exists()) {
+          const written = await turns.text();
+          if (written.endsWith("]")) {
+            return written;
+          }
+        }
+      },
+      "the PTY program's submitted turn",
+      TURN_WAIT_MS,
+    );
+  } catch (error: unknown) {
+    const screen = await rig.host.readScreen(SEAT);
+    let shown = JSON.stringify(screen);
+    if (screen.ok && "frame" in screen.value) {
+      shown = screen.value.frame;
+    }
+    throw new Error(`the program wrote no turn; the seat's screen was:\n${shown}`, { cause: error });
+  }
 }
 
 test.each(["SIGTERM", "SIGKILL"] as const)("a waiting turn survives daemon exit by %s", async (signal) => {
@@ -72,17 +103,12 @@ test.each(["SIGTERM", "SIGKILL"] as const)("a waiting turn survives daemon exit 
         Promise.resolve(following.receiptsOf(ID).includes("entered") || undefined),
       "the recovered turn to enter",
     );
-    const turns = Bun.file(`${rig.home}/work/inbox-turns.json`);
-    // A read has come back empty on a check machine even with the program moving its list into place whole, so only
-    // a whole list is taken, as `_fleet-recovery.ts` takes it.
-    const taken = await until(async () => {
-      if (await turns.exists()) {
-        const written = await turns.text();
-        if (written.endsWith("]")) {
-          return written;
-        }
-      }
-    }, "the PTY program's submitted turn");
+    // The list is moved into place, so each poll opens the path again: a handle taken before the move reads the
+    // file the move replaced. Only a whole list is taken, as `_fleet-recovery.ts` takes it, since a read has come
+    // back empty on a check machine. The wait is longer than the rig's usual one because the program writes only
+    // once the holder has carried the daemon's keystrokes across the restart, which a loaded macOS runner has taken
+    // past ten seconds to do.
+    const taken = await submittedTurn(rig);
     expect(JSON.parse(taken)).toEqual([TEXT]);
     following.close();
   } finally {
