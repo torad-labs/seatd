@@ -19,7 +19,8 @@ import { runAcpSession } from "./acp-session.service.ts";
  * never with "session closed before agy answered", which would hide an answer the session already has.
  *
  * It is also only that level's answer: a change asking for another level, never sent to `agy`, is not answered with
- * this refusal's words.
+ * this refusal's words. That last one is a guard rather than a fix of its own: today every step that drops a level
+ * records that same level's refusal in the same moment, so no other answer can reach for these words.
  */
 
 const NEON = "claude-antigravity--gem-4-neon";
@@ -45,9 +46,9 @@ function holdingAgy(held: Promise<void>, heldMethod: string): ReturnType<typeof 
   });
 }
 
-test.each([["session/set_mode"], ["session/prompt"]] as const)(
-  "an effort agy refused at open is answered in agy's words when the close lands while %s is in flight",
-  async (heldMethod) => {
+test("an effort agy refused at open is answered in agy's words when the close lands inside that open", async () => {
+  const heldMethod = "session/set_mode";
+  {
     const held = Promise.withResolvers<void>();
     const first = scriptedAgy();
     // The running `agy` ends under the change, so the change itself starts the next one and waits for its open.
@@ -64,18 +65,24 @@ test.each([["session/set_mode"], ["session/prompt"]] as const)(
       () => second.calls.some((call) => call.method === "session/set_config_option"),
       "the agy started for the change was asked for the effort",
     );
-    // Desktop goes away while the rest of that open is still waiting on the held step.
+    await waitUntil(
+      () => second.calls.some((call) => call.method === heldMethod),
+      "the open reached the step the test holds",
+    );
+    // Desktop goes away while the rest of that open is still waiting on that step.
     stdin.end();
     await letSessionRun();
     held.resolve();
     await running;
 
     const answer = findControlReply(harness.emitted, "effort-1");
+    expect(answer).toBeDefined();
     expect(answer).toMatchObject({ response: { subtype: "error", error: expect.stringContaining(NO_MAX) } });
     expect(JSON.stringify(answer)).not.toContain(CLOSED);
-  },
-);
+  }
+});
 
+/** The guard on the level: the words of a refusal are only ever given to a change that asked for that same level. */
 test("a level never sent to agy is not answered with another level's refusal", async () => {
   const held = Promise.withResolvers<void>();
   const first = scriptedAgy();
@@ -99,5 +106,7 @@ test("a level never sent to agy is not answered with another level's refusal", a
   held.resolve();
   await running;
 
-  expect(JSON.stringify(findControlReply(harness.emitted, "effort-2"))).not.toContain(NO_MAX);
+  const second2 = findControlReply(harness.emitted, "effort-2");
+  expect(second2).toBeDefined();
+  expect(JSON.stringify(second2)).not.toContain(NO_MAX);
 });

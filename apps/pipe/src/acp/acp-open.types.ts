@@ -77,7 +77,7 @@ interface OpenSessionOptions {
    * Called the moment `agy` answers the effort request, before the open awaits anything else, so a session closed
    * during the rest of the open still answers the change with `agy`'s own words.
    */
-  onEffortRefused?: ((refusal: EffortRefusal) => void) | undefined;
+  readonly onEffortRefused?: ((refusal: EffortRefusal) => void) | undefined;
   readonly permissionMode: string;
   readonly resumeSessionId?: string | undefined;
   readonly shouldSkipSystemInit?: boolean | undefined;

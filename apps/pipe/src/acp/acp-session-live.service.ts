@@ -105,6 +105,36 @@ async function spawnLiveAcp(
   }
 }
 
+/**
+ * An open that adopted no `agy` leaves the session as it found it, so the level it was holding is asked for again at
+ * the next open: a refusal recorded during an open that then failed is no reason to stop asking, which is the rule
+ * `rollbackFailedAdoption` keeps for an open that failed after adopting. A closed session keeps the refusal, which
+ * is the answer its own change is given.
+ */
+function takeEffortBack(state: AcpSessionState, snapshot: Pick<OpenedSnapshot, "openedEffort">): void {
+  if (state.isClosed || state.currentEffort !== undefined) {
+    return;
+  }
+  if (state.effortRefusal?.effort === snapshot.openedEffort) {
+    state.currentEffort = snapshot.openedEffort;
+    state.effortRefusal = undefined;
+  }
+}
+
+/** The spawn, with the level put back when it throws, so a failed open leaves the session as it found it. */
+async function openOrTakeEffortBack(
+  state: AcpSessionState,
+  wakeup: WakeupCoordinator,
+  options: Parameters<typeof spawnLiveAcp>[2],
+): Promise<OpenedAcpResult> {
+  try {
+    return await spawnLiveAcp(state, wakeup, options);
+  } catch (error: unknown) {
+    takeEffortBack(state, options);
+    throw error;
+  }
+}
+
 async function openAndAdoptLiveSession(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
@@ -140,7 +170,7 @@ async function openAndAdoptLiveSession(
     openedPermissionMode: state.permissionMode,
   };
   const opening: JsonRecord[] = [];
-  const opened = await spawnLiveAcp(state, wakeup, { ...snapshot, servers, acpServers, opening });
+  const opened = await openOrTakeEffortBack(state, wakeup, { ...snapshot, servers, acpServers, opening });
   if (state.isClosed) {
     opened.live?.connection.close();
     return undefined;
@@ -148,13 +178,13 @@ async function openAndAdoptLiveSession(
   if (state.currentModel === snapshot.openedModel) {
     state.currentModel = opened.currentModel;
   }
-  // `agy` kept its own effort: the session stops holding, and telling Desktop, the level it did not take. The
-  // refusal itself was recorded as it arrived (`onEffortRefused`); this is where the session gives the level up.
+  // `agy` kept its own effort: the session stopped holding the level, and telling Desktop about it, the moment
+  // `agy` refused it (`onEffortRefused`). An `agy` that took it leaves no refusal to report.
   if (opened.effortRefusal === undefined) {
     state.effortRefusal = undefined;
-  } else if (state.currentEffort === snapshot.openedEffort) {
-    state.currentEffort = undefined;
-    state.effortRefusal = opened.effortRefusal;
+  }
+  if (opened.live === undefined) {
+    takeEffortBack(state, snapshot);
   }
   if (opened.pendingHandoff !== undefined) {
     state.pendingHandoff = opened.pendingHandoff;
