@@ -11,11 +11,12 @@
  */
 
 /**
- * Tenths of a second the reaper gives the holder to end on SIGTERM before it kills it. A holder stopping ends its
- * terminals first and may take fourteen seconds over it (`HOLDER_STOP_BUDGET_MS` in the holder's stop service);
- * killed sooner, it would leave a terminal that ignores the hang-up running with no holder.
+ * Seconds the reaper gives the holder to end on SIGTERM before it kills it. A holder stopping ends its terminals
+ * first and may take fourteen seconds over it (`HOLDER_STOP_BUDGET_MS` in the holder's stop service); killed sooner,
+ * it would leave a terminal that ignores the hang-up running with no holder. The reaper waits by the clock, so a
+ * loaded machine, where each look costs more than the pause between them, does not cut the wait short.
  */
-const KILL_AFTER_TENTHS = 160;
+const KILL_AFTER_SECONDS = 16;
 
 /** A shell function printing the start of the process `$pid`, and nothing when no process has it. */
 const SHOWN = `shown() {
@@ -31,8 +32,8 @@ cat >/dev/null
 same() { now=$(shown); [ -n "$now" ] && [ "$now" = "$start" ]; }
 same || exit 0
 kill -TERM "$pid" 2>/dev/null
-tries=0
-while same && [ "$tries" -lt ${KILL_AFTER_TENTHS} ]; do sleep 0.1; tries=$((tries + 1)); done
+deadline=$(($(date +%s) + ${KILL_AFTER_SECONDS}))
+while same && [ "$(date +%s)" -lt "$deadline" ]; do sleep 0.1; done
 same && kill -KILL "$pid" 2>/dev/null
 exit 0`;
 
@@ -54,9 +55,14 @@ async function letGoOnceEnded(
   await reaper.stdin.end();
 }
 
-function startReaper(holder: Bun.Subprocess): Bun.Subprocess<"pipe", "ignore", "ignore"> {
+/** Starts the reaper for a holder still running, and answers none for a holder already gone. */
+function startReaper(holder: Bun.Subprocess): Bun.Subprocess<"pipe", "ignore", "ignore"> | undefined {
   const start = startShown(holder.pid);
   if (start.length === 0) {
+    // A holder that crashed on start may already be gone, and its own failure is what the caller should hear.
+    if (holder.exitCode !== null || holder.signalCode !== null) {
+      return undefined;
+    }
     throw new Error("the host showed no start for the holder");
   }
   return Bun.spawn(["/bin/sh", "-c", REAPER, "reaper", String(holder.pid), start], {
@@ -75,7 +81,7 @@ export function reapWithThisRun(holder: Bun.Subprocess): void {
   if (holder.exitCode !== null || holder.signalCode !== null) {
     return;
   }
-  let reaper: Bun.Subprocess<"pipe", "ignore", "ignore">;
+  let reaper: Bun.Subprocess<"pipe", "ignore", "ignore"> | undefined;
   try {
     reaper = startReaper(holder);
   } catch (error: unknown) {
@@ -83,6 +89,9 @@ export function reapWithThisRun(holder: Bun.Subprocess): void {
     throw new Error(`the holder could not be given a reaper, so the holder was ended: ${String(error)}`, {
       cause: error,
     });
+  }
+  if (reaper === undefined) {
+    return;
   }
   reaper.unref();
   letGoOnceEnded(holder.exited, reaper).catch((error: unknown): void => {

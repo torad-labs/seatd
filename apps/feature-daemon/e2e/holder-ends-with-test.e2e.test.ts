@@ -12,6 +12,10 @@ const LEFT_BY_A_THROW = `${import.meta.dir}/_holder-left-by-a-throw.ts`;
 const HOLDER = /^holder (?<identity>(?<pid>\d+)@\S+)$/mu;
 const ONE_FAILURE = /^ 1 fail$/mu;
 const HOME = /^home (?<dir>\/tmp\/\S+)$/mu;
+/** The fixture's own test waits up to 8 s for its holder to listen, which Bun's 5 s default would cut short. */
+const FIXTURE_TIMEOUT_MS = 15_000;
+/** Each case's own time: the fixture's run, the wait for its holder to go, and the stop that follows. */
+const CASE_TIMEOUT_MS = 60_000;
 /**
  * How long a holder whose run has exited may take to end: longer than its reaper waits before it kills, and inside
  * the test's own time. A holder with no terminal ends on the reaper's first signal, a moment after the run exits.
@@ -29,7 +33,7 @@ interface FixtureRun {
 }
 
 async function runFixture(isEarlierCleanupFailing: boolean): Promise<FixtureRun> {
-  const run = Bun.spawn([process.execPath, "test", LEFT_BY_A_THROW], {
+  const run = Bun.spawn([process.execPath, "test", LEFT_BY_A_THROW, `--timeout=${FIXTURE_TIMEOUT_MS}`], {
     env: {
       ...Bun.env,
       ...Object.fromEntries([
@@ -72,42 +76,50 @@ async function settled(run: FixtureRun): Promise<void> {
 }
 
 describe("a real holder a test starts does not outlive the run", () => {
-  test("a test that throws before stopping its holder has it stopped by the holder's own cleanup", async () => {
-    const run = await runFixture(false);
-    try {
-      expect({
-        code: run.code,
-        failedAsIntended: run.output.includes("setup failed after the holder started"),
-        failedOnce: ONE_FAILURE.test(run.output),
-        stoppedByItsOwnCleanup: run.output.includes("after its own cleanup the holder is running: false"),
-        holder: holderState(run),
-      }).toEqual({
-        code: 1,
-        failedAsIntended: true,
-        failedOnce: true,
-        stoppedByItsOwnCleanup: true,
-        holder: "gone",
-      });
-    } finally {
-      await cleared(run);
-    }
-  });
+  test(
+    "a test that throws before stopping its holder has it stopped by the holder's own cleanup",
+    async () => {
+      const run = await runFixture(false);
+      try {
+        expect({
+          code: run.code,
+          failedAsIntended: run.output.includes("setup failed after the holder started"),
+          failedOnce: ONE_FAILURE.test(run.output),
+          stoppedByItsOwnCleanup: run.output.includes("after its own cleanup the holder is running: false"),
+          holder: holderState(run),
+        }).toEqual({
+          code: 1,
+          failedAsIntended: true,
+          failedOnce: true,
+          stoppedByItsOwnCleanup: true,
+          holder: "gone",
+        });
+      } finally {
+        await cleared(run);
+      }
+    },
+    CASE_TIMEOUT_MS,
+  );
 
-  test("when an earlier cleanup fails and the holder's own never runs, the holder still ends with the run", async () => {
-    const run = await runFixture(true);
-    try {
-      // The holder's reaper ends it once the run's process has gone, a moment after the run exits.
-      await settled(run);
-      expect({
-        code: run.code,
-        earlierCleanupFailed: run.output.includes("an earlier cleanup failed"),
-        // Were the holder's own cleanup to run after all, it would end the holder and this case would say nothing of
-        // the reaper: the cleanup registered after it prints this line, and Bun skips both.
-        laterCleanupsRan: run.output.includes("after its own cleanup the holder is running"),
-        holder: holderState(run),
-      }).toEqual({ code: 1, earlierCleanupFailed: true, laterCleanupsRan: false, holder: "gone" });
-    } finally {
-      await cleared(run);
-    }
-  });
+  test(
+    "when an earlier cleanup fails and the holder's own never runs, the holder still ends with the run",
+    async () => {
+      const run = await runFixture(true);
+      try {
+        // The holder's reaper ends it once the run's process has gone, a moment after the run exits.
+        await settled(run);
+        expect({
+          code: run.code,
+          earlierCleanupFailed: run.output.includes("an earlier cleanup failed"),
+          // Were the holder's own cleanup to run after all, it would end the holder and this case would say nothing of
+          // the reaper: the cleanup registered after it prints this line, and Bun skips both.
+          laterCleanupsRan: run.output.includes("after its own cleanup the holder is running"),
+          holder: holderState(run),
+        }).toEqual({ code: 1, earlierCleanupFailed: true, laterCleanupsRan: false, holder: "gone" });
+      } finally {
+        await cleared(run);
+      }
+    },
+    CASE_TIMEOUT_MS,
+  );
 });
