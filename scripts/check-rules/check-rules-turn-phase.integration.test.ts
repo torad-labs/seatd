@@ -26,6 +26,13 @@ const CASES: readonly SourceLine[] = [
   { code: "s.session.isTurnRunning = false;", reports: 1 },
   { code: "s.isTurnRunning ||= true;", reports: 1 },
   { code: "s.codexTurn.isRunning = true;" },
+  { code: "Object.assign(s, { isTurnRunning: true });", reports: 1 },
+  { code: "Object.assign(s, { isFinalizingTurn });", reports: 1 },
+  { code: 'Reflect.set(s, "isTurnRunning", true);', reports: 1 },
+  { code: 'Object.defineProperty(s, "isFinalizingTurn", { value: true });', reports: 1 },
+  { code: "Object.assign(s, { hasTurnDrawnOutput: true });" },
+  { code: "const fresh = { isTurnRunning: false, isFinalizingTurn: false };" },
+  { code: "go({ ...s, isTurnRunning: false });" },
 ];
 
 const COVERED = ["apps/pipe/src/acp/sample-cases.service.ts"];
