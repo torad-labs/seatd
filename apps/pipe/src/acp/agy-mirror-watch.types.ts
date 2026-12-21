@@ -53,6 +53,8 @@ interface WatchState {
   lookAgainAt: number | undefined;
   /** The last pass threw, so the next comes on the old clock, never at once. */
   hasFailedPass: boolean;
+  /** A full pass has begun, so a later one finding the summaries changed unannounced makes their watch again. */
+  hasRunFullPass: boolean;
 }
 
 export type { Closable, MirrorWatch, MirrorWatchEdges, WatchCallbacks, WatchState };

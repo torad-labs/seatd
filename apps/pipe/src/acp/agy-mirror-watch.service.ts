@@ -82,22 +82,35 @@ async function attach(state: WatchState, conversationId: string): Promise<void> 
   state.unwatched.delete(conversationId);
 }
 
+/** Watches the summaries when no watch holds; only the held watch's own end lets it go. */
 async function watchSummaries(state: WatchState): Promise<void> {
+  if (state.summaries !== undefined) {
+    return;
+  }
+  let hasEnded = false;
+  let made: Closable | undefined;
   try {
-    state.summaries ??= await state.edges.watchSummaries({
+    made = await state.edges.watchSummaries({
       onEvent: (): void => {
         state.lookAgainAt = state.edges.now() + SETTLE_LOOK_MS;
         state.wake();
       },
       onError: (): void => {
-        state.summaries = undefined;
-        state.wake();
+        hasEnded = true;
+        if (made !== undefined && state.summaries === made) {
+          state.summaries = undefined;
+          state.wake();
+        }
       },
     });
   } catch (error: unknown) {
     state.deps.warn?.(`cannot watch agy's summaries; looking every five seconds: ${String(error)}`);
-    state.summaries = undefined;
   }
+  if (hasEnded) {
+    made?.close();
+    return;
+  }
+  state.summaries = made;
 }
 
 /** Watches what is not watched yet, and names the conversations this pass syncs, with those owners let go. */
@@ -182,12 +195,15 @@ async function runFullPass(
     readonly startedAt: number;
   },
 ): Promise<AgyMirrorStats> {
-  const isFirst = state.nextFullAt === undefined;
+  const isFirst = !state.hasRunFullPass;
+  state.hasRunFullPass = true;
   state.nextFullAt = pass.startedAt + FULL_PASS_MS;
   if (!isFirst && pass.summaryNamed > 0) {
-    state.summaries?.close();
+    // The new watch opens before the old one closes, so no write falls between them.
+    const silent = state.summaries;
     state.summaries = undefined;
     await watchSummaries(state);
+    silent?.close();
   }
   prune(state, pass.conversations);
   try {
@@ -258,6 +274,7 @@ function createMirrorWatch(deps: AgyMirrorDeps, edges: MirrorWatchEdges, wake: (
     nextFullAt: undefined,
     lookAgainAt: undefined,
     hasFailedPass: false,
+    hasRunFullPass: false,
   };
   return {
     runPass: async (): Promise<AgyMirrorStats | undefined> => {

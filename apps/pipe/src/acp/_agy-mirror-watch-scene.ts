@@ -48,13 +48,17 @@ interface WatchScene {
   summaries: WatchCallbacks | undefined;
   /** How many summaries watches the mirror has made. */
   summaryWatches: number;
+  /** Summaries watches opened and closed, in order, as `open <n>` and `close <n>`. */
+  readonly summaryLog: string[];
   /** Whether reading `agy`'s list of conversations fails now. */
   isListBroken: boolean;
+  /** Whether reading `agy`'s MCP catalog fails now, which fails a whole pass. */
+  isCatalogBroken: boolean;
   clock: number;
   wakes: number;
 }
 
-/** `deps` with each transcript read failing while its conversation is `unreadable`, and the list while it is broken. */
+/** `deps` whose transcript reads fail while `unreadable`, and whose list or catalog fails while broken. */
 function failingReads(deps: AgyMirrorDeps, scene: () => WatchScene): AgyMirrorDeps {
   return {
     ...deps,
@@ -63,6 +67,12 @@ function failingReads(deps: AgyMirrorDeps, scene: () => WatchScene): AgyMirrorDe
         return Promise.reject(new Error("the summaries cannot be read"));
       }
       return deps.listConversations();
+    },
+    listMcpServerNames: (): Promise<readonly string[]> => {
+      if (scene().isCatalogBroken) {
+        return Promise.reject(new Error("the catalog cannot be read"));
+      }
+      return deps.listMcpServerNames();
     },
     readAgyTranscriptSize: (id: string): Promise<number> => {
       if (scene().unreadable.has(id)) {
@@ -83,7 +93,13 @@ function edgesOf(scene: () => WatchScene, canSeeWrites: boolean): MirrorWatchEdg
     watchSummaries: (callbacks: WatchCallbacks): Promise<Closable> => {
       scene().summaries = callbacks;
       scene().summaryWatches += 1;
-      return Promise.resolve({ close: (): void => undefined });
+      const made = scene().summaryWatches;
+      scene().summaryLog.push(`open ${made}`);
+      return Promise.resolve({
+        close: (): void => {
+          scene().summaryLog.push(`close ${made}`);
+        },
+      });
     },
     watchTranscript: (id: string, callbacks: WatchCallbacks): Promise<Closable | undefined> => {
       if (scene().unwatchable.has(id)) {
@@ -130,7 +146,9 @@ function openWatchScene(options: { readonly canSeeWrites?: boolean } = {}): Watc
     ),
     summaries: undefined,
     summaryWatches: 0,
+    summaryLog: [],
     isListBroken: false,
+    isCatalogBroken: false,
     clock: 0,
     wakes: 0,
   };

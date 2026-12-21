@@ -160,8 +160,24 @@ test("the full pass makes the summaries watch again when a change there went una
   scene.clock = FULL_PASS_MS;
   expect(await scene.watch.runPass()).toMatchObject({ mirrored: 1 });
   expect(scene.world.claudeLogs.get(TWO)).toContain("missed by the summaries watch");
-  expect(scene.summaryWatches).toBe(2);
+  expect(scene.summaryLog).toEqual(["open 1", "open 2", "close 1"]);
   expect(scene.summaries).not.toBe(silent);
+  // The old watch's end, coming late, leaves the new one alone.
+  silent?.onError();
+  expect(scene.wakes).toBe(0);
+  expect(scene.watch.sleepMs()).toBe(FULL_PASS_MS);
+});
+
+test("a full pass that failed still counts, so the next one makes a silent summaries watch again", async () => {
+  const scene = openWatchScene();
+  scene.isCatalogBroken = true;
+  await expect(scene.watch.runPass()).rejects.toThrow("the catalog cannot be read");
+  scene.isCatalogBroken = false;
+  scene.conversations.push(summaryOf(TWO, "Two"));
+  scene.agyLogs.set(TWO, userLine("missed after a failed pass"));
+  expect(await scene.watch.runPass()).toMatchObject({ mirrored: 2 });
+  expect(scene.world.claudeLogs.get(TWO)).toContain("missed after a failed pass");
+  expect(scene.summaryWatches).toBe(2);
 });
 
 test("a failed read of agy's list is tried again within five seconds, and forgets nothing", async () => {
