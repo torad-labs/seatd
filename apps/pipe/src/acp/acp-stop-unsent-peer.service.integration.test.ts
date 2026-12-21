@@ -71,7 +71,7 @@ test("a message a Stop reached while a peer's message waited is not steered into
       "the stopped message's result, or the message given to agy",
     );
     expect(prompts()).toEqual([expect.stringContaining("the peer's task")]);
-    expect(resultOf("u-1")).toBe("false cancelled");
+    expect(resultOf("u-1")).toBe("true cancelled");
     // The Stop left the peer's message to run, and its sender is told it was delivered.
     expect(await sender.receipt).toMatchObject(deliveredReceiptOf("p-1"));
   } finally {

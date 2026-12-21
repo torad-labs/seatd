@@ -28,6 +28,8 @@ type PendingPermission =
       readonly callId?: string | undefined;
       /** The card asks Desktop's own `ccd_session` server to start a session, so its approval may fund that launch. */
       readonly isDesktopLaunch?: boolean | undefined;
+      /** Whether Desktop's rules deny the call now, so an approval given after a newer deny is refused. */
+      readonly isDeniedNow?: (() => boolean) | undefined;
     }
   | {
       /** A card of the translator's own (`acp-own-card.service.ts`), about a place or a change. */

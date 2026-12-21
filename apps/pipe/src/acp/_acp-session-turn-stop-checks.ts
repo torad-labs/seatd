@@ -129,7 +129,7 @@ function onResult(
   if (!isLostHoldingTurn(turns, opener)) {
     return;
   }
-  if (result.isStopped && !result.isError) {
+  if (result.isStopped) {
     tellLost(turns, opener, isPresented);
     return;
   }
@@ -219,7 +219,7 @@ function noteSendNow(
   if (!turns.stoppedForNow.delete(opener)) {
     return;
   }
-  if (isLostHoldingTurn(turns, opener) && result.isStopped && !result.isError) {
+  if (isLostHoldingTurn(turns, opener) && result.isStopped) {
     tellLost(turns, opener, isPresented);
   }
 }

@@ -141,6 +141,7 @@ export function runSubscribe(context: ServerVerbContext, args: SubscribeArgument
     kind: "subscribeStream",
     seat: seat.value,
     isExitDetailed: args.isExitDetailed,
+    ...(args.silentForMs !== undefined && { silentForMs: args.silentForMs }),
   });
 }
 

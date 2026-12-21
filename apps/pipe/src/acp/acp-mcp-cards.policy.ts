@@ -185,4 +185,4 @@ function canUseToolMcpMetadataOf(
 }
 
 export type { CanUseToolMcpMetadata };
-export { canUseToolMcpMetadataOf, directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf };
+export { canUseToolMcpMetadataOf, DIRECT_MCP_PREFIX, directMcpCardOf, mcpToolCardOf, unmatchedMcpCardOf };

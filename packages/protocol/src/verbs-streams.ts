@@ -1,6 +1,7 @@
 import { argumentsOf, isJsonObjectValue, rawField } from "./field-readers.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { parseSilentForMs } from "./seat-silence.ts";
 import type { RawGridArguments } from "./verbs-seat-input.ts";
 
 /**
@@ -22,6 +23,11 @@ export interface SubscribeArguments {
    * and labels, and the seat's retained exit follows the ack (17-evaluation-layer.md section 4).
    */
   readonly isExitDetailed: boolean;
+  /**
+   * `silentForMs`, behind `silent-for`: the subscriber is sent `silent` once the seat has printed nothing for this
+   * long, and `resumed` when it prints again (seat-silence.ts).
+   */
+  readonly silentForMs?: number | undefined;
 }
 
 export interface AttachArguments {
@@ -86,5 +92,12 @@ export function parseSubscribe(args: JsonObject | undefined): ParseResult<Subscr
   if (exitDetail !== undefined && typeof exitDetail !== "boolean") {
     return malformed("subscribe exitDetail must be a boolean");
   }
-  return ok({ seat: seat.value, isExitDetailed: exitDetail === true });
+  const silentForMs = parseSilentForMs(rawField(argumentsOf(args), "silentForMs"), "subscribe");
+  if (!silentForMs.ok) {
+    return silentForMs;
+  }
+  if (silentForMs.value === undefined) {
+    return ok({ seat: seat.value, isExitDetailed: exitDetail === true });
+  }
+  return ok({ seat: seat.value, isExitDetailed: exitDetail === true, silentForMs: silentForMs.value });
 }

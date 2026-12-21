@@ -11,6 +11,7 @@ import type { Look } from "../style/look.policy.ts";
 import { toned } from "../style/paint.policy.ts";
 import type { Block, Line } from "../style/rich-line.types.ts";
 import { endedOf, isUnknownSeat, reportEnded } from "./wait-ended.service.ts";
+import { noteSilence, reportSilent, type SilenceSeen } from "./wait-silence.service.ts";
 import {
   type EventPump,
   pumpOf,
@@ -25,7 +26,9 @@ import {
  * Event-driven `seatd wait <seat>`: subscribes to the seat's daemon events before checking `status` so no
  * transition is missed, then reads the status again on each event (a burst of output counts once), and every
  * `STATUS_RECHECK_MS` while waiting on a state that may change without an event, until a target state (`idle`,
- * `waiting`, `working`, `dead`) is reached or `--timeout` elapses.
+ * `waiting`, `working`, `dead`) is reached or `--timeout` elapses. `silent` is the daemon's word, not a status read:
+ * the subscription asks for it with `--silent-for`, and the seat's `silent` event, unless a `resumed` follows it in
+ * the same burst, settles the wait.
  */
 
 /** How long a quiet stream goes before the status is read again (see `recheckMsFor`). */
@@ -130,7 +133,7 @@ function reportClosed(command: SeatWaitCommand, context: CommandContext, detail:
  * a process sample or a pipe transcript can change the assessment without any new terminal output.
  */
 function recheckMsFor(until: readonly WaitTargetState[]): typeof STATUS_RECHECK_MS | undefined {
-  if (until.some((state) => state !== "dead")) {
+  if (until.some((state) => state !== "dead" && state !== "silent")) {
     return STATUS_RECHECK_MS;
   }
   return undefined;
@@ -213,8 +216,9 @@ async function settledExitedSeat(
 async function settledByStatus(
   command: SeatWaitCommand,
   context: CommandContext,
-  budget: Budget,
+  wait: { readonly budget: Budget; readonly silence: SilenceSeen },
 ): Promise<number | undefined> {
+  const { budget, silence } = wait;
   const answer = await boundedBy(context.client.status(command.seat), budget);
   if (answer.kind === "timedOut") {
     return abandonExchange(context, command);
@@ -231,16 +235,19 @@ async function settledByStatus(
   if (observed !== undefined && command.until.includes(observed)) {
     return reportMatched(context, { matched: observed, status: current.value });
   }
+  if (silence.latest !== undefined && observed !== "dead") {
+    return reportSilent(context, { silence: silence.latest, status: current.value });
+  }
   return undefined;
 }
 
 async function waitLoop(
   command: SeatWaitCommand,
   context: CommandContext,
-  wake: { readonly pump: EventPump; readonly options: WakeOptions },
+  wake: { readonly pump: EventPump; readonly options: WakeOptions; readonly silence: SilenceSeen },
 ): Promise<number> {
   const budget: Budget = { clock: wake.options.clock, deadlineMs: wake.options.deadlineMs };
-  const first = await settledByStatus(command, context, budget);
+  const first = await settledByStatus(command, context, { budget, silence: wake.silence });
   if (first !== undefined) {
     return first;
   }
@@ -251,7 +258,7 @@ async function waitLoop(
     if (signal === "closed") {
       return reportClosed(command, context, wake.pump.closedReason);
     }
-    const settled = await settledByStatus(command, context, budget);
+    const settled = await settledByStatus(command, context, { budget, silence: wake.silence });
     if (settled !== undefined) {
       return settled;
     }
@@ -272,7 +279,11 @@ async function waitCommand(
     return reportTimeout(command, context);
   }
   const budget: Budget = { clock, deadlineMs };
-  const subscription = await boundedBy(context.client.subscribe(command.seat), budget);
+  let subscribeOptions: { readonly silentForMs: number } | undefined;
+  if (command.silentForMs !== undefined) {
+    subscribeOptions = { silentForMs: command.silentForMs };
+  }
+  const subscription = await boundedBy(context.client.subscribe(command.seat, subscribeOptions), budget);
   if (subscription.kind === "timedOut") {
     return abandonExchange(context, command);
   }
@@ -286,7 +297,8 @@ async function waitCommand(
     }
     return reportFailure(context.report, { failure: failureOf(subscribed.error) });
   }
-  const pump = pumpOf(context.client.events()[Symbol.asyncIterator]());
+  const silence: SilenceSeen = { latest: undefined };
+  const pump = pumpOf(noteSilence(context.client.events(), silence)[Symbol.asyncIterator]());
   const options: WakeOptions = {
     clock,
     deadlineMs,
@@ -294,7 +306,7 @@ async function waitCommand(
     coalesceMs: BURST_COALESCE_MS,
   };
   try {
-    return await waitLoop(command, context, { pump, options });
+    return await waitLoop(command, context, { pump, options, silence });
   } finally {
     await releasePump(pump);
   }

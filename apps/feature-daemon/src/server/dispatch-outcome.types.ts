@@ -30,6 +30,8 @@ export type DispatchOutcome =
       readonly kind: "subscribeStream";
       readonly seat: SeatName;
       readonly isExitDetailed: boolean;
+      /** Behind `silent-for`: the subscriber hears `silent` after this long without output, and `resumed`. */
+      readonly silentForMs?: number | undefined;
       /** The name the stream's frames carry, the call's own for a renamed seat; absent, `seat`. */
       readonly label?: SeatName | undefined;
     }
