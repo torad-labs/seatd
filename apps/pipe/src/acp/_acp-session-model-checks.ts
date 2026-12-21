@@ -95,11 +95,29 @@ function agentKeyOf(launch: number, id: JsonValue): string {
   return JSON.stringify([launch, id]);
 }
 
-/** A launch of `agy` that exited is owed nothing more: nothing can reach it. */
+/**
+ * Whether a request is owed nothing: a launch of `agy` that exited is owed nothing more, as nothing can reach it; nor
+ * is a request the session first read after it closed that launch's connection, as no answer to it can reach `agy`.
+ */
+function unowedIn(trace: Trace): (key: string, launch: number | undefined) => boolean {
+  const exited = new Set<number>();
+  const unreadAtClose = new Set<string>();
+  for (const event of trace) {
+    if (event.kind === "exited") {
+      exited.add(event.launch);
+    } else if (event.kind === "closed") {
+      for (const id of event.unread ?? []) {
+        unreadAtClose.add(agentKeyOf(event.launch, id));
+      }
+    }
+  }
+  return (key: string, launch: number | undefined): boolean =>
+    exited.has(launch ?? -1) || unreadAtClose.has(key);
+}
+
 function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[] {
   const ledger = newLedger();
   const launchOf = new Map<string, number>();
-  const exited = new Set<number>();
   const found: Violation[] = [];
   for (const event of trace) {
     if (event.kind === "ask") {
@@ -107,8 +125,6 @@ function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[
       bump(ledger.sent, key);
       ledger.names.set(key, event.method);
       launchOf.set(key, event.launch);
-    } else if (event.kind === "exited") {
-      exited.add(event.launch);
     } else if (event.kind === "reply") {
       const key = agentKeyOf(event.launch, event.id);
       if (ledger.names.has(key) && isAnswerTooMany(ledger, key)) {
@@ -121,7 +137,8 @@ function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[
     }
   }
   if (isEnd) {
-    const isLive = (key: string): boolean => !exited.has(launchOf.get(key) ?? -1);
+    const isUnowed = unowedIn(trace);
+    const isLive = (key: string): boolean => !isUnowed(key, launchOf.get(key));
     for (const request of owed(ledger, isLive)) {
       found.push({ invariant: "an agent request is answered by the end", ...request });
     }

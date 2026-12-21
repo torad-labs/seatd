@@ -159,6 +159,41 @@ function readQuestions(launch: Pick<Questioned, "agent" | "unread">): void {
   }
 }
 
+/**
+ * The translator reads, as it closes the connection, what `agy` wrote that it had not read: the ids of the requests
+ * among them, which no answer reaches.
+ */
+function readQuestionsAtClose(launch: Pick<Questioned, "agent" | "unread">): readonly JsonValue[] {
+  const ids: JsonValue[] = [];
+  for (const line of launch.unread) {
+    if (line.method !== undefined && line.id !== undefined) {
+      ids.push(line.id);
+    }
+  }
+  readQuestions(launch);
+  return ids;
+}
+
+/**
+ * Notes the translator's reply on `launch`, a result or else a refusal, unless its connection is closed: then it
+ * reaches nothing, and is none.
+ */
+function noteReply(
+  trace: TraceEvent[],
+  launch: { readonly index: number; readonly isClosed: boolean },
+  reply: { readonly id: JsonValue; readonly result: JsonRecord | undefined },
+): boolean {
+  if (launch.isClosed) {
+    return false;
+  }
+  let answers: string | undefined;
+  if (reply.result !== undefined) {
+    answers = answeredMethodOf(reply.result);
+  }
+  trace.push({ kind: "reply", launch: launch.index, id: reply.id, answers });
+  return true;
+}
+
 /** Whether a question `agy` asked on this launch is still unanswered: one it withdrew is, until it is answered. */
 function isAsking(trace: Trace, launch: number): boolean {
   return unansweredQuestions(trace, launch).length > 0;
@@ -166,13 +201,14 @@ function isAsking(trace: Trace, launch: number): boolean {
 
 export type { Outstanding };
 export {
-  answeredMethodOf,
   isAsking,
+  noteReply,
   noteRequest,
   outstandingAfter,
   QUESTIONS,
   questionParams,
   readQuestions,
+  readQuestionsAtClose,
   withdrawQuestion,
   writeQuestion,
 };

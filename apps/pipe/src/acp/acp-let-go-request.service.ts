@@ -16,10 +16,11 @@ const JSON_RPC_METHOD_NOT_FOUND = -32_601;
  */
 function refuseLetGo(connection: AcpConnection, message: JsonRecord): void {
   const { id } = message;
-  if (id === undefined) {
+  const method = stringField(message, "method");
+  // A response of `agy`'s own (no method) is no request, and is answered by nothing.
+  if (id === undefined || method === undefined) {
     return;
   }
-  const method = stringField(message, "method") ?? "";
   if (method === "session/request_permission") {
     connection.respond(id, permissionOutcomeOf(undefined));
   } else if (method === "elicitation/create") {
