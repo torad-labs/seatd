@@ -86,7 +86,29 @@ const A_REPLY_THAT_REPEATS_A_DRAWN_REPLY: readonly QuietOp[] = [
   { kind: "quiet" },
 ];
 
+/**
+ * A person's message queued behind the running turn begins its own turn in the same operation the first ends: that
+ * turn's words are its own alone, the first turn's recorded at its end. `agy`'s own reply of the first turn's words,
+ * after the queued turn said others, is no record of the queued turn, so it is the own turn's reply (the review of
+ * #443).
+ */
+const A_REPLY_AFTER_A_QUEUED_TURN: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "say", word: 0 },
+  { kind: "user", priority: "later" },
+  { kind: "finish", end: "end_turn" },
+  { kind: "read" },
+  { kind: "say", word: 1 },
+  { kind: "finish", end: "end_turn" },
+  { kind: "update", update: "tool_call" },
+  { kind: "say", word: 0 },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
 export {
+  A_REPLY_AFTER_A_QUEUED_TURN,
   A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD,
   A_REPLY_OF_OTHER_WORDS,
   A_REPLY_OF_WORDS_A_STEP_IN_THE_TURN_RECORDED,

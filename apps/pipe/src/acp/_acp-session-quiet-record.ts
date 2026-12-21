@@ -1,4 +1,4 @@
-import type { Trace } from "./_acp-model-trace.ts";
+import { resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
 
 /*
@@ -11,6 +11,8 @@ import { replyTailOf, textPastStep } from "./acp-turn-reply.policy.ts";
  * - a step read at rest consumes it (`pastRecentTurn`): a step of words among it is passed over and leaves what was
  *   awaited past them, and any other step, a step of no words included, leaves nothing awaited;
  * - a turn of `agy`'s own that its reply ends records what it said since its last call, or that reply's words.
+ * A person's turn ends at its result and the next begins at its first prompt, each where the trace has it, so a queued
+ * turn that begins in the same operation the last one ended starts from its own words alone.
  */
 
 interface DedupModel {
@@ -32,8 +34,6 @@ interface RecordWatch {
   seenTo: number;
   wasPersonTurn: boolean;
   wasOwnTurn: boolean;
-  /** How many person's turns had begun when the last operation was applied. */
-  turnsSeen: number;
 }
 
 /** A step `agy` writes: its words, and whether it is a reply or a step of calls. */
@@ -89,7 +89,24 @@ function onCall(watch: RecordWatch): void {
   }
 }
 
-/** Follows the trace written since the last operation: words said, calls begun, and `agy` gone. */
+/** A person's turn begins or ends at `event`, as Desktop is shown (`desktopViewOf`), if it does. */
+function onTurnEdge(watch: RecordWatch, event: TraceEvent): void {
+  if (event.kind === "prompt" && event.message !== undefined && !watch.wasPersonTurn) {
+    restart(watch.dedup, watch.wasOwnTurn);
+    watch.wasPersonTurn = true;
+    return;
+  }
+  if (event.kind !== "frame" || !watch.wasPersonTurn) {
+    return;
+  }
+  const result = resultOf(event.line);
+  if (result !== undefined && result.uuid !== null) {
+    endPersonTurn(watch.dedup);
+    watch.wasPersonTurn = false;
+  }
+}
+
+/** Follows the trace written since the last operation, in order: turns begun and ended, words, calls, `agy` gone. */
 function catchUp(watch: RecordWatch, trace: Trace): void {
   for (const event of trace.slice(watch.seenTo)) {
     if (event.kind === "said") {
@@ -98,6 +115,8 @@ function catchUp(watch: RecordWatch, trace: Trace): void {
       onCall(watch);
     } else if (event.kind === "exited") {
       restart(watch.dedup, watch.wasOwnTurn);
+    } else {
+      onTurnEdge(watch, event);
     }
   }
   watch.seenTo = trace.length;
@@ -157,24 +176,10 @@ function readInTurn(dedup: DedupModel, step: WrittenStep): void {
 
 /**
  * Brings the record up to the operation about to be applied, then reads `step`, the step it writes, if any: whether
- * the translator passes that step over as an ended turn's record. `view` is what Desktop was shown so far.
+ * the translator passes that step over as an ended turn's record.
  */
-function noteRecord(
-  watch: RecordWatch,
-  trace: Trace,
-  view: { readonly personTurn: string | undefined; readonly turnsBegun: number },
-  step: WrittenStep | undefined,
-): boolean {
-  if (view.turnsBegun > watch.turnsSeen) {
-    restart(watch.dedup, watch.wasOwnTurn);
-    watch.wasPersonTurn = true;
-  }
-  watch.turnsSeen = view.turnsBegun;
+function noteRecord(watch: RecordWatch, trace: Trace, step: WrittenStep | undefined): boolean {
   catchUp(watch, trace);
-  if (watch.wasPersonTurn && view.personTurn === undefined) {
-    endPersonTurn(watch.dedup);
-  }
-  watch.wasPersonTurn = view.personTurn !== undefined;
   if (step === undefined) {
     return false;
   }

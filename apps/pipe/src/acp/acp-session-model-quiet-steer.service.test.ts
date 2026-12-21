@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import {
+  A_REPLY_AFTER_A_QUEUED_TURN,
   A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD,
   A_REPLY_OF_OTHER_WORDS,
   A_REPLY_OF_WORDS_A_STEP_IN_THE_TURN_RECORDED,
@@ -38,6 +39,7 @@ test.each([
   ["other words than an ended turn a message was steered into said", A_STEER_BEFORE_A_REPLY_OF_OTHER_WORDS],
   ["the words of an ended turn its own step recorded", A_REPLY_OF_WORDS_A_STEP_IN_THE_TURN_RECORDED],
   ["an ended turn's words, after a step of none read at rest", A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD],
+  ["a turn's words, after a queued turn that began as it ended said others", A_REPLY_AFTER_A_QUEUED_TURN],
 ])("agy's own reply of %s is its turn's reply: checked, it ends that turn once quiet", async (_name, ops) => {
   const found = await runQuietModel(ops);
   const opsEnd = found.trace.findIndex((event) => event.kind === "ops_end");

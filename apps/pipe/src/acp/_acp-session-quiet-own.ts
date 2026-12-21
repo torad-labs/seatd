@@ -78,7 +78,7 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
   const view = desktopViewOf(quiet.run.world.trace);
   noteCopy(quiet, op, view.personTurn === undefined && isHolding(quiet.run.world));
   // A person's message, a Stop, `agy` gone or the transcript's reply of the turn's words ends a turn of `agy`'s own.
-  const isPassedOver = noteRecord(quiet.recordWatch, quiet.run.world.trace, view, stepOf(quiet, op));
+  const isPassedOver = noteRecord(quiet.recordWatch, quiet.run.world.trace, stepOf(quiet, op));
   const isOwnReply = op.kind === "reply" && quiet.hasOwnTurnWords && !isPassedOver;
   if (OWN_TURN_ENDS.has(op.kind) || isOwnReply) {
     quiet.isOwnTurnSaid = false;
