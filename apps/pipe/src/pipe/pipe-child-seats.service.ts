@@ -37,9 +37,16 @@ import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
  * A task ends on one thing only: an exit someone observed, told either by the roster or by the daemon's answer to the
  * Stop, which may be the only place an exit is told when the seat is reaped the moment it ends. A delivered Stop is
  * acknowledged to Desktop and ends nothing by itself. Each task ends once, whichever source tells of its exit first.
+ *
+ * The roster is read every one and a half seconds, as it always was, unless the daemon tells the launcher's held ask
+ * of each change to a seat the program started (`pipe-child-seats-changed`). Then it is read on that news, once when
+ * the news begins (on every new connection), and on a thirty-second safety pass while no task is running. While a task
+ * runs the old clock stays, since the daemon reads a seat's activity afresh only when it is asked, so a change of what
+ * a task is doing is noticed as soon as before. A read that fails or cannot run keeps the old clock until one succeeds.
  */
 
 const POLL_INTERVAL_MS = 1500;
+const SAFETY_PASS_MS = 30_000;
 
 /** A colon cannot occur in a seat name, including legacy names. Only episode keys authorize Stop. */
 function childKeyOf(row: SeatRow): string {
@@ -134,8 +141,13 @@ function reconcileRows(state: WatcherState, sessionId: string, rows: readonly Se
   }
 }
 
+/** Reads the roster; asked while a read runs, it reads once more after it, so no news is left unread. */
 async function pollChildren(state: WatcherState): Promise<void> {
-  if (state.isStopped || state.isPolling || state.source.isDone) {
+  if (state.isPolling) {
+    state.hasPendingPoll = true;
+    return;
+  }
+  if (state.isStopped || state.source.isDone) {
     return;
   }
   const sessionId = state.stdout.sessionId();
@@ -144,16 +156,54 @@ async function pollChildren(state: WatcherState): Promise<void> {
     return;
   }
   state.isPolling = true;
+  state.hasPendingPoll = false;
   try {
     const seats = await client.listSeats();
     if (seats !== undefined && !state.isStopped) {
       reconcileRows(state, sessionId, seats);
+      state.isCaughtUp = !state.hasPendingPoll;
     }
   } catch (error: unknown) {
     state.onError?.(`seatd-pipe: child-seat list failed: ${describeError(error)}`);
   } finally {
     state.isPolling = false;
   }
+  if (state.hasPendingPoll) {
+    await pollChildren(state);
+  }
+}
+
+/** How long until the next read: the safety pass only while the news holds, is read up, and no task runs. */
+function nextReadMs(
+  state: WatcherState,
+  timing: { readonly pollMs: number; readonly safetyPassMs: number },
+): number {
+  if (state.isHearingNews && state.isCaughtUp && state.active.size === 0) {
+    return timing.safetyPassMs;
+  }
+  return timing.pollMs;
+}
+
+/** The watcher's reads: on its clock, which each read sets again, and at once on news. */
+function readsOf(
+  state: WatcherState,
+  timing: { readonly pollMs: number; readonly safetyPassMs: number },
+): { readNow(): void; reschedule(): void; stop(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const reschedule = (): void => {
+    clearTimeout(timer);
+    if (!state.isStopped) {
+      timer = setTimeout(readNow, nextReadMs(state, timing));
+    }
+  };
+  function readNow(): void {
+    void pollChildren(state)
+      .finally(reschedule)
+      .catch((error: unknown) =>
+        state.onError?.(`seatd-pipe: child-seat poll failed: ${describeError(error)}`),
+      );
+  }
+  return { readNow, reschedule, stop: (): void => clearTimeout(timer) };
 }
 
 function clientOfSeatd(client: SeatdClient): ChildSeatClient {
@@ -189,6 +239,7 @@ function createChildSeatWatcher(options: {
   readonly source: ChildSeatSource;
   readonly stdout: StdoutRelay;
   readonly pollMs?: number;
+  readonly safetyPassMs?: number;
   onError?(line: string): void;
   uuid?(): string;
 }): ChildSeatWatcher {
@@ -204,18 +255,37 @@ function createChildSeatWatcher(options: {
     uuid: options.uuid ?? ((): string => crypto.randomUUID()),
     isStopped: false,
     isPolling: false,
+    hasPendingPoll: false,
+    isHearingNews: false,
+    isCaughtUp: false,
   };
-  const timer = setInterval(() => {
-    void pollChildren(state).catch((error: unknown) =>
-      state.onError?.(`seatd-pipe: child-seat poll failed: ${describeError(error)}`),
-    );
-  }, options.pollMs ?? POLL_INTERVAL_MS);
+  const reads = readsOf(state, {
+    pollMs: options.pollMs ?? POLL_INTERVAL_MS,
+    safetyPassMs: options.safetyPassMs ?? SAFETY_PASS_MS,
+  });
+  reads.reschedule();
   return {
     tryInterceptControl: (line: string): boolean => interceptStopSeat(state, line),
     pollOnce: (): Promise<void> => pollChildren(state),
+    hearsNews: (isHearing: boolean): void => {
+      if (isHearing === state.isHearingNews) {
+        return;
+      }
+      state.isHearingNews = isHearing;
+      state.isCaughtUp = false;
+      if (isHearing) {
+        reads.readNow();
+      } else {
+        reads.reschedule();
+      }
+    },
+    onNews: (): void => {
+      state.isCaughtUp = false;
+      reads.readNow();
+    },
     stop: (): void => {
       state.isStopped = true;
-      clearInterval(timer);
+      reads.stop();
     },
   };
 }

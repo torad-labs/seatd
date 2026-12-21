@@ -7,6 +7,7 @@ import {
   pipeInputArgumentsOf,
   readPipeInputResult,
 } from "@seatd/protocol/verb-pipe-input";
+import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { RECONNECT_MS } from "./pipe-registration.service.ts";
 import type { Insertion, Relay } from "./pipe-relay.service.ts";
@@ -105,6 +106,8 @@ interface Asking {
   readonly asker: Asker;
   readonly program: Pick<ModelSwitchController, "childId" | "cancelScope" | "replacement">;
   readonly pipeControl?: PipeControlRunner | undefined;
+  /** What shows the program's seats as tasks, told of the daemon's news of them on these asks. */
+  readonly childSeats?: ChildSeatNews | undefined;
 }
 
 async function acknowledgeUnwritten(deps: PipeRunDeps, asking: Asking, unwrittenId: string): Promise<void> {
@@ -184,7 +187,13 @@ async function pollOneTurn(
   const childId = program.childId();
   const cancelScope = program.cancelScope();
   const replacement = program.replacement?.();
-  const toldOfControl = controlFieldsFor(client, asking, pendingAck);
+  const toldOfControl = controlFieldsFor(
+    client,
+    { ...asking, isShowingChildSeats: asking.childSeats !== undefined },
+    pendingAck,
+  );
+  // News is heard from the moment an ask asks for it, until an ask fails or stops asking for it.
+  asking.childSeats?.hearsNews(toldOfControl.capabilities?.includes("child-seats-changed") === true);
   const asked = await client.call("pipeInput", {
     args: pipeInputArgumentsOf({
       seat: plan.seat,
@@ -200,12 +209,16 @@ async function pollOneTurn(
     read: readPipeInputResult,
   });
   if (!asked.ok) {
+    asking.childSeats?.hearsNews(false);
     return afterFailedAsk(deps, asking, {
       failure: asked.error,
       unsent: { ...pendingAck, ...toldOfControl },
     });
   }
   const { next } = asked.value;
+  if (asked.value.childSeatsChanged === true) {
+    asking.childSeats?.onNews();
+  }
   launchControlCommand(deps, asking, asked.value.control);
   if (next === undefined) {
     return { kind: "continue", next: NO_ACK };
@@ -258,6 +271,8 @@ function carryTurns(deps: PipeRunDeps, input: Omit<Asking, "asker">): () => void
   const asker: Asker = { client: undefined, isStopped: false, completedControls: [] };
   void askForLines(deps, { ...input, asker })
     .finally(() => {
+      // Once no ask carries the news, the program's seats are read on the old clock again.
+      input.childSeats?.hearsNews(false);
       asker.client?.close();
     })
     .catch((error: unknown) => {
