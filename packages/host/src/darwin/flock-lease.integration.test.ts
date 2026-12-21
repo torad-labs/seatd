@@ -129,23 +129,25 @@ async function namesIn(folder: string): Promise<string[]> {
 
 describe("the lock-file lease: a root another program answers in", () => {
   for (const mode of ["755", "555"]) {
-    test.serial(`with no lock file there, a folder at ${mode} is refused as livePeer and nothing is made in it`, () =>
-      inWorld(async (world) => {
-        const path = await world.path("other");
-        const folder = path.slice(0, path.lastIndexOf("/"));
-        const other = Bun.listen({ unix: path, socket: IDLE_SOCKET_HANDLER });
-        const before = await namesIn(folder);
-        expect(before).toContain("other");
-        await run(["chmod", mode, folder]);
-        try {
-          const acquired = await createFlockLease().acquire(path);
-          expect(refusalOf(acquired)?.reason, JSON.stringify(acquired)).toBe("livePeer");
-          expect(await namesIn(folder)).toEqual(before);
-        } finally {
-          await run(["chmod", "755", folder]);
-          other.stop(true);
-        }
-      }),
+    test.serial(
+      `with no lock file there, a folder at ${mode} is refused as livePeer and nothing is made in it`,
+      () =>
+        inWorld(async (world) => {
+          const path = await world.path("other");
+          const folder = path.slice(0, path.lastIndexOf("/"));
+          const other = Bun.listen({ unix: path, socket: IDLE_SOCKET_HANDLER });
+          const before = await namesIn(folder);
+          expect(before).toContain("other");
+          await run(["chmod", mode, folder]);
+          try {
+            const acquired = await createFlockLease().acquire(path);
+            expect(refusalOf(acquired)?.reason, JSON.stringify(acquired)).toBe("livePeer");
+            expect(await namesIn(folder)).toEqual(before);
+          } finally {
+            await run(["chmod", "755", folder]);
+            other.stop(true);
+          }
+        }),
     );
   }
 

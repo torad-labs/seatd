@@ -108,7 +108,10 @@ test("refuses a slim pipe archive when out/seatd-pipe is a symlink pointing outs
       // A folder of the same name on CDPATH whose seatd-pipe does link to seatd: the check must read the real one.
       await setUp(["ln", "-s", "seatd", "shadow/out/seatd-pipe"], { cwd: tree });
       const env = withVariable(RUNNING_BUN_ENV, ["CDPATH", `${tree}/shadow`]);
-      const run = await runToEnd([PACKER, "out", "seatd-full", "packed", "seatd-pipe-slim"], { cwd: tree, env });
+      const run = await runToEnd([PACKER, "out", "seatd-full", "packed", "seatd-pipe-slim"], {
+        cwd: tree,
+        env,
+      });
       expect(run.exit).toBe(REFUSED);
       expect((await runToEnd(["test", "-e", "packed"], { cwd: tree })).exit).toBe(1);
     },

@@ -120,7 +120,9 @@ describe("a host token that is not there", () => {
     test("on a Mac with no HOME to look in, names no launch agent", async () => {
       const hint = await connectionHintWith(NO_ENV, await newRoot());
 
-      expect(hint).toBe("start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing");
+      expect(hint).toBe(
+        "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing",
+      );
       expect(hint).not.toContain("LaunchAgents");
     });
   });

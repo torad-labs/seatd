@@ -61,7 +61,10 @@ export async function leaseRoot(
   ensureRootFolder(config.rootDir);
   const acquired = await edges.leases.acquire(config.socketPath);
   if (!acquired.ok) {
-    edges.logger.error("socket lease refused", { reason: acquired.error.reason, detail: acquired.error.detail });
+    edges.logger.error("socket lease refused", {
+      reason: acquired.error.reason,
+      detail: acquired.error.detail,
+    });
     return err(acquired.error);
   }
   const lease = createPreAcquiredLease(acquired.value, edges.stack);
