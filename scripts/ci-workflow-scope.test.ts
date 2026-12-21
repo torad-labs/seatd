@@ -71,9 +71,11 @@ test("test-only, Linux-systemd-only, and lint-config PRs run CI but skip macOS a
   });
 });
 
-test("Desktop Stop product check files, _helpers, launchd plists, build scripts, and production sources run packaged checks", () => {
+test("Desktop Stop product check files, _helpers, harness map, skipped-tests, launchd plists, and build scripts run packaged checks", () => {
   expect(isNonPackagedPath("apps/pipe/src/acp/acp-stop-product-rows.integration.test.ts")).toBe(false);
   expect(isNonPackagedPath("apps/pipe/src/acp/_acp-ownership-rivals-sweep.ts")).toBe(false);
+  expect(isNonPackagedPath("fixtures/splice-harness-map/desktop-harnesses.v1.json")).toBe(false);
+  expect(isNonPackagedPath("scripts/skipped-tests.ts")).toBe(false);
   expect(isNonPackagedPath("apps/pipe/src/main.ts")).toBe(false);
   expect(isNonPackagedPath("packages/screen-engine/native/src/lib.rs")).toBe(false);
   expect(isNonPackagedPath("packaging/launchd/ai.torad.seatd.plist")).toBe(false);

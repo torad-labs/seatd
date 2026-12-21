@@ -182,6 +182,9 @@ function readerGateFinding(
   if (!namesOf(mappingOf(reader).needs).includes(gate)) {
     return `\`${readerName}\` needs gated \`${job}\` without also needing its gate \`${gate}\``;
   }
+  if (!String(mappingOf(reader).if ?? "").includes("always()")) {
+    return `\`${readerName}\` needs gated \`${job}\` without \`always()\` in its \`if\`, so a failed \`${gate}\` could skip it`;
+  }
   const hasGateAudit =
     jobMentions(reader, `needs.${gate}.result`) && jobMentions(reader, `needs.${gate}.outputs`);
   if (!hasGateAudit) {

@@ -50,7 +50,8 @@ test("a green Bun exit with no matching property is not a successful sweep", asy
 });
 
 test("the first failing seed stops remaining and in-flight sibling seeds instead of waiting out the batch", async () => {
-  const marker = "first.failed";
+  const startedDir = "sibling.started";
+  const failedDir = "first.failed";
   const files = {
     [script]: await Bun.file(root + script).text(),
     [sizing]: await Bun.file(root + sizing).text(),
@@ -59,15 +60,21 @@ test("the first failing seed stops remaining and in-flight sibling seeds instead
       'const seed = Bun.env.ACP_MODEL_SEED ?? "0";',
       'const runs = Bun.env.ACP_MODEL_RUNS ?? "1";',
       'test("every invariant holds (ACP_MODEL_SEED=" + seed + ", " + runs + " orderings)", async () => {',
-      `  const hasClaimed = await Bun.file("${marker}").exists();`,
-      "  if (!hasClaimed) {",
-      `    await Bun.write("${marker}", seed);`,
+      "  if (navigator.hardwareConcurrency > 1) {",
+      `    const hasClaimedSibling = Bun.spawnSync(["mkdir", "${startedDir}"]).exitCode === 0;`,
+      "    if (hasClaimedSibling) {",
+      "      await Bun.sleep(25_000);",
+      "      return;",
+      "    }",
+      "  }",
+      `  const hasClaimedFailure = Bun.spawnSync(["mkdir", "${failedDir}"]).exitCode === 0;`,
+      "  if (hasClaimedFailure) {",
       '    console.error("Counterexample: [\\"fast-fail\\"]");',
       '    console.error("Replay: ACP_MODEL_SEED=" + seed);',
       '    throw new Error("boom");',
       "  }",
       "  await Bun.sleep(25_000);",
-      "});",
+      "}, 30_000);",
     ].join("\n"),
   };
   await withTree(files, async (cwd) => {
@@ -75,6 +82,10 @@ test("the first failing seed stops remaining and in-flight sibling seeds instead
     const run = await runToEnd([process.execPath, script], { cwd, env });
     const elapsed = performance.now() - started;
     expect(run.exit).toBe(1);
+    const hasStartedSibling =
+      navigator.hardwareConcurrency <= 1 ||
+      Bun.spawnSync(["test", "-d", `${cwd}/${startedDir}`]).exitCode === 0;
+    expect(hasStartedSibling).toBe(true);
     expect(run.stdout).toContain("FAILED");
     expect(run.stdout).toContain("Counterexample:");
     expect(elapsed).toBeLessThan(FAIL_FAST_BOUND_MS);

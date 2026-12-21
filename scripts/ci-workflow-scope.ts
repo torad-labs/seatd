@@ -54,7 +54,6 @@ const NON_PACKAGED_EXACT: ReadonlySet<string> = new Set([
   "scripts/pre-review-tests.ts",
   "scripts/remote-check.sh",
   "scripts/review-scope.ts",
-  "scripts/skipped-tests.ts",
   "scripts/sweep-acp-model.ts",
   "scripts/test-command.ts",
   "scripts/test-file-times.ts",
@@ -113,7 +112,11 @@ function isUnconsumedProse(path: string): boolean {
 }
 
 function isNonPackagedPath(path: string): boolean {
-  if (PRODUCT_FILE_SET.has(path) || path === "THIRD_PARTY_NOTICES.md") {
+  if (
+    PRODUCT_FILE_SET.has(path) ||
+    path === "THIRD_PARTY_NOTICES.md" ||
+    path.startsWith("fixtures/splice-harness-map/")
+  ) {
     return false;
   }
   if (NON_PACKAGED_EXACT.has(path)) {
@@ -223,10 +226,15 @@ async function evaluatePullRequestScope(
   if (!(COMMIT_SHA.test(baseSha) && COMMIT_SHA.test(headSha))) {
     return { ci: "full", packaged: "run", reason: "pull request base or head SHA is absent" };
   }
-  const baseResult = await runGit(cwd, ["merge-base", baseSha, headSha]);
-  const mergeBase = baseResult.stdout.trim();
-  if (baseResult.exit !== 0 || !COMMIT_SHA.test(mergeBase)) {
-    return { ci: "full", packaged: "run", reason: "merge base could not be resolved" };
+  const baseResult = await runGit(cwd, ["merge-base", "--all", baseSha, headSha]);
+  const bases = baseResult.stdout
+    .trim()
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const [mergeBase = ""] = bases;
+  if (baseResult.exit !== 0 || bases.length !== 1 || !COMMIT_SHA.test(mergeBase)) {
+    return { ci: "full", packaged: "run", reason: "unique merge base could not be resolved" };
   }
   const diffResult = await runGit(cwd, ["diff", "--raw", "-z", "--no-renames", mergeBase, headSha, "--"]);
   if (diffResult.exit !== 0) {

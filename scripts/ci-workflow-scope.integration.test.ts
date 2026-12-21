@@ -116,6 +116,49 @@ test("deleting a test, renaming code to prose, or replacing prose with a symlink
   });
 });
 
+test("a criss-cross merge history with multiple merge bases falls back conservatively to full checks", async () => {
+  await withTree(BASE_TREE, async (root) => {
+    await commitOnMain(root);
+    const forkSha = await revParse(root, "main");
+
+    // Sibling A edits only prose.
+    await setUpGit(root, "checkout", "-qb", "side-a", forkSha);
+    await Bun.write(`${root}/docs/architecture.md`, "# Architecture\n\nSide A prose.\n");
+    await setUpGit(root, "add", "-A");
+    await setUpGit(root, "commit", "-qm", "docs: side a");
+    const sideA = await revParse(root, "HEAD");
+
+    // Sibling B adds runtime code.
+    await setUpGit(root, "checkout", "-qb", "side-b", forkSha);
+    await Bun.write(`${root}/apps/cli/src/runtime-added.ts`, "export const added = 1;\n");
+    await setUpGit(root, "add", "-A");
+    await setUpGit(root, "commit", "-qm", "feat: side b");
+    const sideB = await revParse(root, "HEAD");
+
+    // Base merges A and B, retaining both changes.
+    await setUpGit(root, "checkout", "-q", "main");
+    await setUpGit(root, "reset", "--hard", sideA);
+    await setUpGit(root, "merge", "--no-ff", "-qm", "merge b into main", sideB);
+    const baseSha = await revParse(root, "main");
+
+    // Head independently merges B with -s ours (dropping runtime-added.ts) and adds a prose guide.
+    await setUpGit(root, "checkout", "-qb", "criss-cross", sideA);
+    await setUpGit(root, "merge", "-s", "ours", "--no-ff", "-qm", "ours merge b", sideB);
+    await Bun.write(`${root}/docs/guide.md`, "# Guide\n");
+    await setUpGit(root, "add", "-A");
+    await setUpGit(root, "commit", "-qm", "docs: guide");
+    const headSha = await revParse(root, "HEAD");
+
+    const bases = (await setUpGit(root, "merge-base", "--all", baseSha, headSha)).trim().split("\n");
+    expect(bases.length).toBe(2);
+
+    expect(await evaluatePullRequestScope({ cwd: root, baseSha, headSha })).toMatchObject({
+      ci: "full",
+      packaged: "run",
+    });
+  });
+});
+
 test("missing or unreachable base SHAs fall back conservatively to full checks", async () => {
   await withTree(BASE_TREE, async (root) => {
     await commitOnMain(root);
