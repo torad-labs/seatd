@@ -169,11 +169,8 @@ test.each<[string, (queue: readonly QueuedAction[]) => unknown]>([
     (queue: readonly QueuedAction[]): unknown => Array.prototype.push.call(queue, message("x")),
   ],
   [
-    "an index written through a cast replaces a member",
-    (queue: readonly QueuedAction[]): unknown => {
-      (queue as QueuedAction[])[0] = message("x");
-      return queue;
-    },
+    "a borrowed fill overwrites its members",
+    (queue: readonly QueuedAction[]): unknown => Array.prototype.fill.call(queue, message("x")),
   ],
   [
     "a borrowed splice drops a member",
