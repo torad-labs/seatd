@@ -33,7 +33,7 @@ import {
 interface ActionPorts {
   readonly journal: ActionLedger;
   readonly driver: ActionDriver;
-  publish(receipt: ActionReceipt): void;
+  publish(receipt: ActionReceipt, admitted?: PipeAction): void;
   fault(cause: unknown): void;
 }
 function digest(value: unknown): string {
@@ -201,7 +201,11 @@ class ActionServer {
       this.#revision += 1;
       this.#ledger = next;
       for (const row of next.rows.filter((candidate) => candidate.receipt.seq > previous)) {
-        this.#ports.publish(structuredClone(row.receipt));
+        let admitted: PipeAction | undefined;
+        if (row.admission === row.receipt.seq) {
+          admitted = structuredClone(row.action);
+        }
+        this.#ports.publish(structuredClone(row.receipt), admitted);
       }
     } catch (error) {
       this.#lifetime.abort(error);

@@ -3,7 +3,7 @@ import { ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
-import { openPipeStreamV2 } from "../stream-v2/pipe-stream-v2.service.ts";
+import { launchWithStream } from "../stream-v2/pipe-stream-launch.service.ts";
 import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.service.ts";
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
@@ -254,38 +254,16 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
     deps.err(PIPE_USAGE);
     return USAGE_EXIT;
   }
-  if (asked.events === undefined && asked.streamV2 === undefined) {
-    return await launch(asked, deps);
-  }
   if (asked.streamV2 !== undefined) {
-    let streamV2: ReturnType<typeof openPipeStreamV2>;
-    try {
-      streamV2 = openPipeStreamV2({
-        directory: asked.streamV2,
-        signals: deps.signals,
-        timer: deps.timer,
-        ...(asked.name !== undefined && { seat: asked.name }),
-        callerInput: deps.callerInput,
-        parentPid: deps.launcher?.pid ?? null,
-      });
-    } catch (error) {
-      deps.err(`seatd-pipe: --stream-v2 needs a new private absolute directory: ${describeError(error)}`);
-      return USAGE_EXIT;
-    }
-    let code: number | undefined;
-    try {
-      code = await launch(asked, { ...deps, start: streamV2.start });
-      return code;
-    } finally {
-      await streamV2.close(code);
-    }
+    return await launchWithStream(asked, asked.streamV2, deps, launch);
   }
-  if (asked.events === undefined) {
+  const eventsDir = asked.events;
+  if (eventsDir === undefined) {
     return await launch(asked, deps);
   }
   let observer: ReturnType<typeof openPipeObservation>;
   try {
-    observer = openPipeObservation(asked.events, deps.signals, deps.timer);
+    observer = openPipeObservation(eventsDir, deps.signals, deps.timer);
   } catch (error) {
     deps.err(`seatd-pipe: --events needs a new private absolute directory: ${describeError(error)}`);
     return USAGE_EXIT;

@@ -198,6 +198,8 @@ keeps it running through a daemon restart and can re-register it, if admitted, w
 which is how Claude Desktop's Code sessions become seats. The target launcher handles messages, questions and
 model changes without borrowing another session. Desktop receives the program's task list together with any
 child seats launched from it.
+For opt-in recording, [Pipe Stream v2](docs/cli-reference.md#pipe-seats-seatd-pipe) journals stdout, stderr, direct
+child events and action receipts for replay after exit. Its private directory contains sensitive data and a control token.
 For sessions using `agy`, see [Desktop permissions](docs/architecture.md#desktop-permissions)
 for the difference between a permission mode, a launch rule and a one-time approval.
 

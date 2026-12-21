@@ -94,6 +94,16 @@ test("desktopTranslator settles model refusal and effort update control requests
     ]),
   );
   expect(requireAction((await session.onClient(modelLine)).actions).name).toBe("set_model");
+  for (const outcome of ["accepted", "uncertain"] as const) {
+    const pending = await session.onStream({
+      kind: "outcome",
+      child: 1,
+      seq: 1,
+      at: STEP_MS,
+      receipt: { sender: "desktop", id: "m-1", generation: 1, seq: 1, outcome },
+    });
+    expect(pending.frames).toEqual([]);
+  }
   const modelRefused = await session.onStream({
     kind: "outcome",
     child: 1,
@@ -138,7 +148,15 @@ test("desktopTranslator runs /clear replacement handshake across generations", a
     origin: { kind: "human" },
     message: { role: "user", content: "/clear" },
   });
-  expect(requireAction((await session.onClient(clearLine)).actions).name).toBe("clear");
+  const clear = requireAction((await session.onClient(clearLine)).actions);
+  expect(clear.name).toBe("clear");
+  await session.onStream({
+    kind: "outcome",
+    child: 1,
+    seq: 1,
+    at: STEP_MS,
+    receipt: { sender: "desktop", id: clear.id, generation: 1, seq: 1, outcome: "applied" },
+  });
   const clearFrames = parseFrames((await session.replace(2, DESKTOP_FULL_CATALOG)).frames);
   expect(clearFrames.map((frame) => frame.type)).toEqual(["conversation_reset", "system", "user", "result"]);
   expect(clearFrames[0]?.user_message_uuid).toBe("u-clear");

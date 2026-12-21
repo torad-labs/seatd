@@ -10,6 +10,10 @@ interface OpenPromptCard {
   readonly native: string;
   readonly call: string;
   readonly kind: "permission" | "question";
+  readonly tool?: string;
+  readonly title?: string;
+  readonly input?: Fields;
+  readonly callFingerprint?: string;
 }
 
 interface PendingControl {

@@ -10,6 +10,7 @@ interface DesktopClearRequest {
   readonly uuid: string;
   readonly line: string;
   readonly oldSessionId: string;
+  readonly fromGeneration: number;
 }
 
 function desktopTextOf(content: unknown): string {
@@ -28,7 +29,11 @@ function desktopTextOf(content: unknown): string {
   return parts.join("");
 }
 
-function parseDesktopClear(line: string, record: Fields, sessionId: string): DesktopClearRequest | undefined {
+function parseDesktopClear(
+  line: string,
+  options: { readonly record: Fields; readonly sessionId: string; readonly generation: number },
+): DesktopClearRequest | undefined {
+  const { record, sessionId, generation } = options;
   if (record.type !== "user" || typeof record.uuid !== "string" || record.uuid.length === 0) {
     return undefined;
   }
@@ -42,7 +47,7 @@ function parseDesktopClear(line: string, record: Fields, sessionId: string): Des
   if (matched === undefined || !CLEAR_COMMAND_NAMES.has(matched)) {
     return undefined;
   }
-  return { uuid: record.uuid, line, oldSessionId: sessionId };
+  return { uuid: record.uuid, line, oldSessionId: sessionId, fromGeneration: generation };
 }
 
 function controlOkFrame(requestId: string, response: Fields = {}): string {
@@ -175,11 +180,23 @@ function canUseToolFrame(options: {
   readonly toolUseId: string;
   readonly kind: "permission" | "question";
   readonly promptId: string;
+  readonly tool?: string | undefined;
+  readonly title?: string | undefined;
+  readonly input?: Fields | undefined;
 }): string {
   let toolName = "ToolPermission";
   if (options.kind === "question") {
     toolName = "AskUserQuestion";
   }
+  if (options.tool !== undefined) {
+    toolName = options.tool;
+  }
+  const toolInput =
+    options.input ??
+    wireObject([
+      ["prompt", options.promptId],
+      ["title", options.title],
+    ]);
   return framedWire(
     wireObject([
       ["type", "control_request"],
@@ -190,7 +207,7 @@ function canUseToolFrame(options: {
           ["subtype", "can_use_tool"],
           ["tool_name", toolName],
           ["tool_use_id", options.toolUseId],
-          ["input", { prompt: options.promptId }],
+          ["input", toolInput],
         ]),
       ],
     ]),

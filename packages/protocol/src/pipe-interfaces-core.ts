@@ -85,6 +85,10 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
     prompt(p) &&
     isName(p.owner) &&
     optional(p.delegate) &&
+    optional(p.tool) &&
+    optional(p.title) &&
+    optional(p.callFingerprint) &&
+    (p.input === undefined || (typeof p.input === "object" && p.input !== null && !Array.isArray(p.input))) &&
     (p.delegate === undefined) === (p.capability === undefined),
   promptSettled: (p: Fields): boolean =>
     prompt(p) && optional(p.actor) && one(p.outcome, "allowed", "denied", "answered", "withdrawn", "lost"),

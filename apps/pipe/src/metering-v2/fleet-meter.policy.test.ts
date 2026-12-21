@@ -52,6 +52,8 @@ test("validateMeterFact accepts valid context snapshots and rejects context bill
   expect(validateMeterFact(validContext, CATALOG).ok).toBe(true);
   expect(validateMeterFact(bogusSpend, CATALOG).ok).toBe(false);
   expect(validateMeterFact(tokenSpend, CATALOG).ok).toBe(false);
+  const euros = usageFact("c4", { ...tokenSpend.payload, unit: "EUR", provenance: "usage.cost" });
+  expect(validateMeterFact(euros, CATALOG).ok).toBe(false);
 });
 
 test("computeCumulativeDelta guards pre-resume spend in observe-first mode and resets on decrease", () => {

@@ -15,7 +15,38 @@ interface Request {
 interface Card {
   identity: Request;
   input: Fields;
+  callFingerprint: string;
   id: string;
+}
+function promptDetailsOf(request: Fields): {
+  readonly tool?: string;
+  readonly title?: string;
+  readonly callFingerprint: string;
+} {
+  let tool: string | undefined;
+  if (isName(request.tool_name)) {
+    tool = request.tool_name;
+  }
+  let input: Fields = {};
+  if (isObject(request.input)) {
+    ({ input } = request);
+  }
+  let title = tool;
+  if (tool !== undefined && isName(input.command)) {
+    title = `${tool}: ${input.command}`;
+  } else if (tool !== undefined && isName(input.description)) {
+    title = `${tool}: ${input.description}`;
+  }
+  const callFingerprint = Bun.CryptoHasher.hash(
+    "sha256",
+    JSON.stringify([tool ?? "", request.tool_use_id, input]),
+    "hex",
+  );
+  return {
+    ...(tool !== undefined && { tool }),
+    ...(title !== undefined && { title }),
+    callFingerprint,
+  };
 }
 function answerOf(card: Card, payload: Fields): Fields | undefined {
   const tool = Object.fromEntries([["toolUseID", card.identity.call]]);
@@ -69,8 +100,19 @@ class ClaudeRequests {
       call: request.tool_use_id,
       prompt: `${this.source.generation}:prompt:${this.sequence}`,
     };
-    const fact = this.source.fact("promptOpened", { ...identity, owner: this.owner }, { parents });
-    this.cards.set(native, { identity, input: request.input, id: fact.id });
+    const details = promptDetailsOf(request);
+    const clonedInput = structuredClone(request.input);
+    const fact = this.source.fact(
+      "promptOpened",
+      { ...identity, ...details, input: clonedInput, owner: this.owner },
+      { parents },
+    );
+    this.cards.set(native, {
+      identity,
+      input: clonedInput,
+      callFingerprint: details.callFingerprint,
+      id: fact.id,
+    });
     return [fact];
   }
   settle(card: Card, settlement: Fields): AdapterFact {
@@ -98,6 +140,7 @@ class ClaudeRequests {
       actor !== this.owner ||
       payload.prompt !== card.identity.prompt ||
       payload.call !== card.identity.call ||
+      (payload.callFingerprint !== undefined && payload.callFingerprint !== card.callFingerprint) ||
       name !== card.identity.kind
     ) {
       return refused("stale or unauthorized prompt answer");

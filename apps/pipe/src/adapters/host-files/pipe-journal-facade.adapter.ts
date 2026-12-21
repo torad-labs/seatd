@@ -1,6 +1,6 @@
 import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { advanceConsumerWatermark } from "../../stream-v2/pipe-identity.policy.ts";
-import { canAdmitPipeInput } from "../../stream-v2/pipe-journal.machine.ts";
+import { advanceConsumerWatermark, applyIdentityPatch } from "../../stream-v2/pipe-identity.policy.ts";
+import { canAdmitPipeInput, transitionPipeJournal } from "../../stream-v2/pipe-journal.machine.ts";
 import type {
   PipeJournal,
   PipeJournalAppendResult,
@@ -17,7 +17,11 @@ import type {
   PipeStreamSnapshot,
 } from "../../stream-v2/pipe-journal.types.ts";
 import type { JournalBroker } from "../../stream-v2/pipe-journal-broker.memory.ts";
-import { type JournalPaths, writeWatermarksReceiptSync } from "./pipe-journal-dir.adapter.ts";
+import {
+  type JournalPaths,
+  writeIdentityReceiptSync,
+  writeWatermarksReceiptSync,
+} from "./pipe-journal-dir.adapter.ts";
 import { sliceFramesAfter, sliceFramesRange, snapshotFramesAt } from "./pipe-journal-reader.adapter.ts";
 
 interface FileJournalOptions {
@@ -49,6 +53,7 @@ interface LiveJournalStore {
   clock(): number;
   state: PipeJournalState;
   identity: PipeIdentityMapping;
+  pendingGapDetail: string | undefined;
   isFdClosed: boolean;
 }
 
@@ -128,5 +133,66 @@ function buildFileJournalFacade(hooks: JournalFacadeHooks): PipeJournal {
   };
 }
 
+function isTerminalStoreState(state: PipeJournalState): boolean {
+  return state.kind === "sealed" || state.kind === "closedUnsealed";
+}
+
+function isAllowedStoreClosedFrame(store: LiveJournalStore, body: PipeStreamV2Body): boolean {
+  if (body.kind !== "closed") {
+    return true;
+  }
+  if (store.state.kind !== "sealing") {
+    return false;
+  }
+  const canSeal = store.state.openDescriptors === 0 && !store.state.isUnhealthy;
+  return body.isSealed === canSeal;
+}
+
+function syncStoreIdentity(
+  store: LiveJournalStore,
+  patch: PipeIdentityPatch,
+  options: { readonly at: number; readonly isPersisted: boolean },
+): PipeIdentityMapping {
+  store.identity = applyIdentityPatch(store.identity, patch, {
+    state: store.state,
+    lastSeq: store.frames.length,
+    at: options.at,
+  });
+  if (options.isPersisted) {
+    try {
+      writeIdentityReceiptSync(store.paths.identityFile, store.identity);
+    } catch (error: unknown) {
+      if (error instanceof Error) {
+        process.stderr.write(`seatd-pipe: could not update identity receipt: ${error.message}\n`);
+      }
+    }
+  }
+  return store.identity;
+}
+
+function applyStoreTransition(
+  store: LiveJournalStore,
+  input: Parameters<typeof transitionPipeJournal>[1],
+  at: number,
+): void {
+  const previousKind = store.state.kind;
+  const { state: nextState, effects } = transitionPipeJournal(store.state, input);
+  store.state = nextState;
+  syncStoreIdentity(store, {}, { at, isPersisted: previousKind !== store.state.kind });
+  for (const effect of effects) {
+    if (effect.kind === "markPipeUnhealthy") {
+      store.options.onUnhealthy?.(effect.reason);
+    } else if (effect.kind === "recordGap") {
+      store.pendingGapDetail = effect.detail;
+    }
+  }
+}
+
 export type { FileJournalOptions, JournalFacadeHooks, LiveJournalStore, OpenedFileJournal };
-export { buildFileJournalFacade };
+export {
+  applyStoreTransition,
+  buildFileJournalFacade,
+  isAllowedStoreClosedFrame,
+  isTerminalStoreState,
+  syncStoreIdentity,
+};

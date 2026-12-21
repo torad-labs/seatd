@@ -21,7 +21,10 @@ interface Subscription {
   open(owner: string, signal?: AbortSignal): Promise<PipeAdapter | undefined>;
   close(): void;
 }
-function selection(profile: unknown): Selection {
+function selection(
+  profile: unknown,
+  verifyRevision: (identity: string, definition: string) => void,
+): Selection {
   if (!isObject(profile)) {
     throw new Error("expected profile");
   }
@@ -41,21 +44,33 @@ function selection(profile: unknown): Selection {
   if (!isObject(spec)) {
     throw new Error("invalid pipeAdapter");
   }
+  const definition = JSON.stringify(spec);
   if (
     spec.kind === "executable" &&
     Array.isArray(spec.argv) &&
     spec.argv.length > 0 &&
     spec.argv.every(isName)
   ) {
-    const argv: string[] = spec.argv;
-    return { open: (_owner: string, signal?: AbortSignal) => executableAdapter(argv, signal) };
+    const argv: string[] = [...spec.argv];
+    return {
+      open: async (_owner: string, signal?: AbortSignal): Promise<PipeAdapter> => {
+        const adapter = await executableAdapter(argv, signal);
+        const identity = JSON.stringify([adapter.catalog.adapter, adapter.catalog.revision]);
+        try {
+          verifyRevision(identity, JSON.stringify([definition, adapter.catalog]));
+        } catch (error: unknown) {
+          await adapter.driver.close();
+          throw error;
+        }
+        return adapter;
+      },
+    };
   }
   const { catalog, field } = spec;
   if (!isAdapterCatalog(catalog)) {
     throw new Error("invalid profile catalog");
   }
   const identity = JSON.stringify([catalog.adapter, catalog.revision]);
-  const definition = JSON.stringify(spec);
   if (spec.kind === "jsonl" && isName(field)) {
     return { identity, definition, open: () => Promise.resolve(jsonlAdapter(catalog, field)) };
   }
@@ -69,14 +84,17 @@ function selection(profile: unknown): Selection {
 /** Subscribe at the composition edge. read supplies one resolved JSON profile, without sharing mutable objects. */
 function watchAdapterProfile(source: ProfileSource): Subscription {
   const revisions = new Map<string, string>();
+  function verifyRevision(identity: string, definition: string): void {
+    if (revisions.has(identity) && revisions.get(identity) !== definition) {
+      throw new Error("changed adapter needs new revision");
+    }
+    revisions.set(identity, definition);
+  }
   function read(): Selection {
-    const next = selection(structuredClone(source.read()));
+    const next = selection(structuredClone(source.read()), verifyRevision);
     const { identity, definition } = next;
     if (identity !== undefined && definition !== undefined) {
-      if (revisions.has(identity) && revisions.get(identity) !== definition) {
-        throw new Error("changed adapter needs new revision");
-      }
-      revisions.set(identity, definition);
+      verifyRevision(identity, definition);
     }
     return next;
   }

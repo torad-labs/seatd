@@ -1,4 +1,5 @@
 import type { CorePayloads, EvidenceKind, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { JsonRecord } from "../../acp/acp.types.ts";
 import type { DriverAction } from "../pipe-adapter.types.ts";
@@ -25,10 +26,71 @@ interface ConnectionOptions {
 }
 interface Card {
   identity: { prompt: string; native: string; call: string; kind: Kind };
+  callFingerprint: string;
   grant: Grant | undefined;
   id: string;
   wire: string | number;
   result(payload: Fields): Fields | undefined;
+}
+function rpcToolAndTitleOf(
+  kind: Kind,
+  params: JsonRecord,
+  toolCall: Fields | undefined,
+): { readonly tool?: string; readonly title?: string } {
+  let tool: string | undefined;
+  if (isName(toolCall?.kind)) {
+    tool = toolCall.kind;
+  } else if (isName(params.tool)) {
+    ({ tool } = params);
+  } else if (kind === "question") {
+    tool = "AskUserQuestion";
+  } else if (isName(params.command)) {
+    tool = "Bash";
+  }
+  let title = tool;
+  if (isName(toolCall?.title)) {
+    ({ title } = toolCall);
+  } else if (isName(params.message)) {
+    title = params.message;
+  } else if (isName(params.command)) {
+    title = params.command;
+  } else if (isName(params.reason)) {
+    title = params.reason;
+  }
+  return {
+    ...(tool !== undefined && { tool }),
+    ...(title !== undefined && { title }),
+  };
+}
+function rpcPromptDetailsOf(
+  kind: Kind,
+  call: string,
+  options: { readonly params: JsonRecord },
+): {
+  readonly tool?: string;
+  readonly title?: string;
+  readonly input: Fields;
+  readonly callFingerprint: string;
+} {
+  const { params } = options;
+  let toolCall: Fields | undefined;
+  if (isObject(params.toolCall)) {
+    ({ toolCall } = params);
+  }
+  let input: Fields = structuredClone(params);
+  if (isObject(toolCall?.rawInput)) {
+    input = structuredClone(toolCall.rawInput);
+  } else if (isObject(toolCall?.input)) {
+    input = structuredClone(toolCall.input);
+  } else if (isObject(params.input)) {
+    input = structuredClone(params.input);
+  }
+  const callFingerprint = Bun.CryptoHasher.hash("sha256", JSON.stringify([kind, call, params]), "hex");
+  return {
+    ...rpcToolAndTitleOf(kind, params, toolCall),
+    input,
+    callFingerprint,
+  };
 }
 function nativeOf(value: unknown): string | undefined {
   if (isName(value) || Number.isSafeInteger(value)) {
@@ -66,6 +128,7 @@ class Entities {
       throw new Error("ambiguous live request");
     }
     const identity = { native, call, kind, prompt: this.key("prompt") };
+    const details = rpcPromptDetailsOf(kind, call, { params });
     const grant = this.options.grant?.({
       ...identity,
       generation: this.events.source.generation,
@@ -73,10 +136,23 @@ class Entities {
     });
     const id = this.events.emit(
       "promptOpened",
-      { ...identity, ...grant, owner: this.options.owner, params: structuredClone(params) },
+      {
+        ...identity,
+        ...details,
+        ...grant,
+        owner: this.options.owner,
+        params: structuredClone(params),
+      },
       this.events.parents,
     );
-    this.cards.set(native, { identity, wire, grant, id, result });
+    this.cards.set(native, {
+      identity,
+      callFingerprint: details.callFingerprint,
+      wire,
+      grant,
+      id,
+      result,
+    });
   }
   settle(card: Card, fields: Fields): void {
     this.cards.delete(card.identity.native);
@@ -94,7 +170,7 @@ class Entities {
     }
   }
   answer(action: DriverAction): string | undefined {
-    const { actor, payload, name } = action;
+    const { payload, name } = action;
     if (!isName(payload.native)) {
       return undefined;
     }
@@ -103,11 +179,16 @@ class Entities {
       card === undefined ||
       card.identity.call !== payload.call ||
       card.identity.prompt !== payload.prompt ||
+      (payload.callFingerprint !== undefined && payload.callFingerprint !== card.callFingerprint) ||
       card.identity.kind !== name ||
       (payload.kind !== undefined && payload.kind !== name)
     ) {
       return undefined;
     }
+    return this.answerCard(card, action);
+  }
+  answerCard(card: Card, action: DriverAction): string | undefined {
+    const { actor, payload, name } = action;
     let credentials: Fields = { actor };
     if (actor !== this.options.owner) {
       if (card.grant?.delegate !== actor || card.grant.capability !== payload.capability) {

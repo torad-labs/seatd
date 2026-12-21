@@ -34,11 +34,17 @@ class Entities {
   readonly prompts: Map<string, OpenPrompt> = new Map<string, OpenPrompt>();
   readonly seen: Set<string> = new Set<string>();
   readonly lost: Set<string> = new Set<string>();
+  readonly unverified: Map<string, TaskStart> = new Map<string, TaskStart>();
   get hasSurvivor(): boolean {
-    return this.lost.size > 0 || this.tasks.size > 0;
+    return this.lost.size > 0 || this.tasks.size > 0 || this.unverified.size > 0;
   }
   readonly tasks: Map<string, TaskStart> = new Map<string, TaskStart>();
   readonly started: Set<string> = new Set<string>();
+  clearUnverifiedOnLauncherClose(isComplete: boolean): void {
+    if (isComplete) {
+      this.unverified.clear();
+    }
+  }
   prompt(fact: Extract<CoreFact, { name: "promptOpened" | "promptSettled" }>): void {
     const { prompt, native } = fact.payload;
     if (fact.name === "promptOpened") {
@@ -73,7 +79,12 @@ class Entities {
       this.tasks.set(task, fact);
       return;
     }
-    const start = this.tasks.get(task);
+    this.endTask(fact);
+  }
+  endTask(fact: Extract<CoreFact, { name: "taskEnded" }>): void {
+    const { task } = fact.payload;
+    const controls = authoritative(fact);
+    const start = this.tasks.get(task) ?? this.unverified.get(task);
     if (start === undefined || !fact.parents.includes(start.id)) {
       throw new Error("no matching task");
     }
@@ -82,9 +93,13 @@ class Entities {
     }
     if (fact.payload.status === "lost") {
       this.lost.add(task);
-    } else if (!controls && authoritative(start)) {
-      // A display update cannot establish quiescence. Keep waiting for authoritative closure.
+      this.unverified.delete(task);
+    } else if (controls) {
+      this.unverified.delete(task);
+    } else if (authoritative(start)) {
       return;
+    } else {
+      this.unverified.set(task, start);
     }
     this.tasks.delete(task);
   }

@@ -34,7 +34,7 @@ type NegotiationResult =
 
 type OutputDescriptor = "stdout" | "stderr";
 
-type TranslatorStreamEvent =
+type TranslatorOutputEvent =
   | {
       readonly kind: "output";
       readonly child: number;
@@ -42,8 +42,22 @@ type TranslatorStreamEvent =
       readonly at: number;
       readonly descriptor: OutputDescriptor;
       readonly text: string;
+      readonly base64?: undefined;
       readonly isPartial?: boolean;
     }
+  | {
+      readonly kind: "output";
+      readonly child: number;
+      readonly seq: number;
+      readonly at: number;
+      readonly descriptor: OutputDescriptor;
+      readonly base64: string;
+      readonly text?: undefined;
+      readonly isPartial?: boolean;
+    };
+
+type TranslatorStreamEvent =
+  | TranslatorOutputEvent
   | {
       readonly kind: "fact";
       readonly child: number;
@@ -93,6 +107,7 @@ interface TranslatorOutput {
   readonly frames: readonly string[];
   readonly actions: readonly TranslatorAction[];
   readonly rawInput?: readonly string[];
+  readonly rawBytes?: readonly Uint8Array[];
 }
 
 export type {

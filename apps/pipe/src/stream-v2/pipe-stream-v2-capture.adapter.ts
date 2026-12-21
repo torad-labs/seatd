@@ -1,5 +1,9 @@
 import { PipeLineFramer } from "@seatd/protocol/pipe-line-framer";
-import type { PipeOutputFrameBody, PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream-v2.types";
+import type {
+  PipeOutputFrameBody,
+  PipeProcessCoverage,
+  PipeStreamV2Descriptor,
+} from "@seatd/protocol/pipe-stream-v2.types";
 import {
   createExitPatience,
   type ExitPatience,
@@ -37,6 +41,7 @@ interface StreamV2CaptureRun {
   readonly timer: PipeTimer;
   readonly quietFlushMs: number;
   readonly parentPid: number | null;
+  readonly coverage?: PipeProcessCoverage;
   generation: number;
 }
 
@@ -77,7 +82,7 @@ class ChildV2Capture {
         parentPid: run.parentPid,
         command: proc.command,
         cwd: proc.cwd,
-        coverage: "complete",
+        coverage: run.coverage ?? "partial",
       },
       { child: this.#child, at: run.timer.now() },
     );
@@ -152,7 +157,7 @@ class ChildV2Capture {
           parentPid: this.#run.parentPid,
           command: this.#command,
           cwd: this.#cwd,
-          coverage: "complete",
+          coverage: this.#run.coverage ?? "partial",
           code: code ?? null,
           signal: signal ?? null,
         },

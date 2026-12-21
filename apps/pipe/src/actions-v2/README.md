@@ -4,6 +4,17 @@ This is the opt-in receiver for a supervised launcher. It leaves the wire 1 rela
 scheduler in place. The daemon must authenticate its caller before forwarding a request. Neither a stream
 subscription nor possession of a seat name is an action grant.
 
+## Using the v2 launcher
+
+`seatd-pipe --stream-v2 NEW_DIR -- PROGRAM ...` registers the direct child after spawn. The launcher
+accepts protocol-framed requests on `actions.sock`. Read the token from `owner.token` and source from
+`identity.json`. The sender is the requested seat name or `host` when no name was supplied. Keep the
+directory private. An owner can send an ordinary `input` with payload `{"text":"hello"}` or an
+`interrupt` control. Keep caller stdin open while delivering socket input. The raw driver adds a missing
+newline and reports `applied` for a successful pipe write. It cannot attest to a model turn, settlement or safe handover.
+The existing daemon's relay lines and control requests share this ledger when recording is enabled.
+The standalone launcher creates no daemon supervision scope. Desktop still uses its existing bridges.
+
 ## Wiring
 
 Use a private, persistent directory per managed session under the launcher's trusted root. Give

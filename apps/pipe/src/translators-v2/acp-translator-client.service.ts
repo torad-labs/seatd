@@ -23,6 +23,10 @@ interface OpenAcpPrompt {
   readonly native: string;
   readonly call: string;
   readonly kind: "permission" | "question";
+  readonly tool?: string;
+  readonly title?: string;
+  readonly input?: Fields;
+  readonly callFingerprint?: string;
 }
 
 interface PendingAcpConfig {
@@ -58,11 +62,11 @@ function handleSetConfig(host: AcpClientHost, id: RpcId, params: Fields): Transl
     };
   }
   let actionName = "set_model";
-  let payload: Fields = { model: value };
+  let payload: Fields = { value, model: value };
   let targetId = "model";
   if (configId === "thought_level") {
     actionName = "set_effort";
-    payload = { effort: value };
+    payload = { value, effort: value };
     targetId = "effort";
   }
   if (!host.hasAction(actionName)) {
@@ -153,7 +157,13 @@ function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields)
       frames: [],
       actions: [
         host.makeAction(actionId, "question", {
-          payload: { native: open.native, prompt: open.prompt, call: open.call, answers },
+          payload: {
+            native: open.native,
+            prompt: open.prompt,
+            call: open.call,
+            ...(open.callFingerprint !== undefined && { callFingerprint: open.callFingerprint }),
+            answers,
+          },
           target: { kind: "prompt", id: open.prompt },
         }),
       ],
@@ -171,7 +181,13 @@ function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields)
     frames: [],
     actions: [
       host.makeAction(actionId, "permission", {
-        payload: { native: open.native, prompt: open.prompt, call: open.call, decision },
+        payload: {
+          native: open.native,
+          prompt: open.prompt,
+          call: open.call,
+          ...(open.callFingerprint !== undefined && { callFingerprint: open.callFingerprint }),
+          decision,
+        },
         target: { kind: "prompt", id: open.prompt },
       }),
     ],

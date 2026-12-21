@@ -2,7 +2,6 @@ import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, openSync, wr
 import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { applyIdentityPatch, createIdentityMapping } from "../../stream-v2/pipe-identity.policy.ts";
-import { transitionPipeJournal } from "../../stream-v2/pipe-journal.machine.ts";
 import type { PipeJournalAppendResult } from "../../stream-v2/pipe-journal.port.ts";
 import type {
   PipeIdentityMapping,
@@ -13,10 +12,14 @@ import { createJournalBroker } from "../../stream-v2/pipe-journal-broker.memory.
 import { openOwnedSync, writeAllBytesSync } from "./append-file.adapter.ts";
 import { writeIdentityReceiptSync } from "./pipe-journal-dir.adapter.ts";
 import {
+  applyStoreTransition,
   buildFileJournalFacade,
   type FileJournalOptions,
+  isAllowedStoreClosedFrame,
+  isTerminalStoreState,
   type LiveJournalStore,
   type OpenedFileJournal,
+  syncStoreIdentity,
 } from "./pipe-journal-facade.adapter.ts";
 import { loadJournalDiskState, stateFromJournalFrames } from "./pipe-journal-reader.adapter.ts";
 
@@ -43,50 +46,23 @@ function truncateTailSync(journalFile: string, validBytes: number): void {
   }
 }
 
-function isTerminal(state: PipeJournalState): boolean {
-  return state.kind === "sealed" || state.kind === "closedUnsealed";
-}
-
-function syncStoreIdentity(
-  store: LiveJournalStore,
-  patch: PipeIdentityPatch,
-  options: { readonly at: number; readonly isPersisted: boolean },
-): PipeIdentityMapping {
-  store.identity = applyIdentityPatch(store.identity, patch, {
-    state: store.state,
-    lastSeq: store.frames.length,
-    at: options.at,
-  });
-  if (options.isPersisted) {
-    try {
-      writeIdentityReceiptSync(store.paths.identityFile, store.identity);
-    } catch (error: unknown) {
-      if (error instanceof Error) {
-        process.stderr.write(`seatd-pipe: could not update identity receipt: ${error.message}\n`);
-      }
+function rollbackFailedTail(fd: number, sizeBefore: number): string | undefined {
+  try {
+    ftruncateSync(fd, sizeBefore);
+    fsyncSync(fd);
+    return undefined;
+  } catch (truncateError: unknown) {
+    if (truncateError instanceof Error) {
+      return truncateError.message;
     }
-  }
-  return store.identity;
-}
-
-function applyStoreTransition(
-  store: LiveJournalStore,
-  input: Parameters<typeof transitionPipeJournal>[1],
-  at: number,
-): void {
-  const previousKind = store.state.kind;
-  const { state: nextState, effects } = transitionPipeJournal(store.state, input);
-  store.state = nextState;
-  syncStoreIdentity(store, {}, { at, isPersisted: previousKind !== store.state.kind });
-  for (const effect of effects) {
-    if (effect.kind === "markPipeUnhealthy") {
-      store.options.onUnhealthy?.(effect.reason);
-    }
+    return String(truncateError);
   }
 }
 
 function commitEncodedFrame(store: LiveJournalStore, bytes: Uint8Array, at: number): string | undefined {
+  let sizeBefore: number | undefined;
   try {
+    sizeBefore = fstatSync(store.fd).size;
     writeAllBytesSync(bytes, {
       filePath: store.paths.journalFile,
       writeChunk: (slice: Uint8Array): number => writeSync(store.fd, slice),
@@ -98,9 +74,65 @@ function commitEncodedFrame(store: LiveJournalStore, bytes: Uint8Array, at: numb
     if (error instanceof Error) {
       reason = error.message;
     }
+    if (sizeBefore !== undefined) {
+      const rollbackFailure = rollbackFailedTail(store.fd, sizeBefore);
+      if (rollbackFailure !== undefined) {
+        store.isFdClosed = true;
+        closeSync(store.fd);
+        reason = `${reason}; rollback failed: ${rollbackFailure}`;
+      }
+    }
     applyStoreTransition(store, { kind: "appendFailed", reason, isPersistent: true }, at);
     return reason;
   }
+}
+
+function writeOneStoreFrame(
+  store: LiveJournalStore,
+  body: PipeStreamV2Body,
+  options: { readonly child: number; readonly at: number },
+): PipeJournalAppendResult {
+  const seq = store.frames.length + 1;
+  const frame: PipeStreamV2Frame = {
+    v: 2,
+    source: store.identity.source,
+    child: options.child,
+    seq,
+    at: options.at,
+    ...body,
+  };
+  const encoded = encodePipeStreamV2Frame(frame);
+  if (!encoded.ok) {
+    applyStoreTransition(
+      store,
+      { kind: "appendFailed", reason: encoded.error.reason, isPersistent: false },
+      options.at,
+    );
+    return { ok: false, reason: encoded.error.reason };
+  }
+  const writeFailure = commitEncodedFrame(store, encoded.value, options.at);
+  if (writeFailure !== undefined) {
+    return { ok: false, reason: writeFailure };
+  }
+  store.frames.push(frame);
+  const shouldPersist =
+    frame.kind === "closed" || frame.kind === "catalog" || options.child > store.identity.child;
+  if (frame.kind === "closed") {
+    applyStoreTransition(
+      store,
+      { kind: "closedCommitted", seq, exitCode: frame.code, isSealed: frame.isSealed },
+      options.at,
+    );
+  } else {
+    applyStoreTransition(store, { kind: "frameCommitted", seq, isGap: frame.kind === "gap" }, options.at);
+  }
+  syncStoreIdentity(
+    store,
+    { child: options.child, ...(frame.kind === "catalog" && { catalogRev: frame.catalogRev }) },
+    { at: options.at, isPersisted: shouldPersist },
+  );
+  store.broker.publish(frame, encoded.value.byteLength);
+  return { ok: true, frame };
 }
 
 function appendToStore(
@@ -109,8 +141,11 @@ function appendToStore(
   appendOptions?: { readonly child?: number; readonly at?: number },
 ): PipeJournalAppendResult {
   const at = appendOptions?.at ?? store.clock();
-  if (isTerminal(store.state) || store.isFdClosed) {
+  if (isTerminalStoreState(store.state) || store.isFdClosed) {
     return { ok: false, reason: "journal is closed" };
+  }
+  if (!isAllowedStoreClosedFrame(store, body)) {
+    return { ok: false, reason: "closed frame requires validated seal transition" };
   }
   const fault = store.options.failAppend?.();
   if (fault !== undefined) {
@@ -121,35 +156,21 @@ function appendToStore(
     );
     return { ok: false, reason: fault.reason };
   }
-  const child = appendOptions?.child ?? store.identity.child;
-  const seq = store.frames.length + 1;
-  const frame: PipeStreamV2Frame = { v: 2, source: store.identity.source, child, seq, at, ...body };
-  const encoded = encodePipeStreamV2Frame(frame);
-  if (!encoded.ok) {
-    return { ok: false, reason: encoded.error.reason };
-  }
-  const writeFailure = commitEncodedFrame(store, encoded.value, at);
-  if (writeFailure !== undefined) {
-    return { ok: false, reason: writeFailure };
-  }
-  store.frames.push(frame);
-  const shouldPersist = frame.kind === "closed" || frame.kind === "catalog" || child > store.identity.child;
-  if (frame.kind === "closed") {
-    applyStoreTransition(
+  if (store.pendingGapDetail !== undefined && body.kind !== "gap") {
+    const detail = store.pendingGapDetail;
+    store.pendingGapDetail = undefined;
+    const gapWrite = writeOneStoreFrame(
       store,
-      { kind: "closedCommitted", seq, exitCode: frame.code, isSealed: frame.isSealed },
-      at,
+      { kind: "gap", reason: "append-failed", stream: "journal", detail },
+      { child: 0, at },
     );
-  } else {
-    applyStoreTransition(store, { kind: "frameCommitted", seq, isGap: frame.kind === "gap" }, at);
+    if (!gapWrite.ok) {
+      store.pendingGapDetail = detail;
+      return gapWrite;
+    }
   }
-  syncStoreIdentity(
-    store,
-    { child, ...(frame.kind === "catalog" && { catalogRev: frame.catalogRev }) },
-    { at, isPersisted: shouldPersist },
-  );
-  store.broker.publish(frame, encoded.value.byteLength);
-  return { ok: true, frame };
+  const child = appendOptions?.child ?? store.identity.child;
+  return writeOneStoreFrame(store, body, { child, at });
 }
 
 function sealStore(
@@ -158,7 +179,7 @@ function sealStore(
   sealOptions?: { readonly at?: number },
 ): PipeJournalAppendResult {
   const at = sealOptions?.at ?? store.clock();
-  if (isTerminal(store.state)) {
+  if (isTerminalStoreState(store.state)) {
     return { ok: false, reason: "journal is closed" };
   }
   if (store.state.kind !== "sealing") {
@@ -207,6 +228,7 @@ function initStore(
     options,
     state,
     identity: applyIdentityPatch(baseIdentity, {}, { state, lastSeq: scanned.frames.length, at: clock() }),
+    pendingGapDetail: undefined,
     isFdClosed: false,
   };
   writeIdentityReceiptSync(paths.identityFile, store.identity);
@@ -218,7 +240,7 @@ function openPipeJournalFiles(options: FileJournalOptions): OpenedFileJournal {
   const clock = options.now ?? ((): number => Date.now());
   const { store, truncatedBytes } = initStore(options, clock);
   let gapFrame: PipeStreamV2Frame | undefined;
-  if (truncatedBytes > 0 && !isTerminal(store.state)) {
+  if (truncatedBytes > 0 && !isTerminalStoreState(store.state)) {
     const gap = appendToStore(
       store,
       {

@@ -11,7 +11,12 @@ import type {
 } from "@seatd/protocol/pipe-translators.types";
 import { Lines } from "../adapters-v2/pipe-lines.policy.ts";
 import type { PipeTranslator, ReplacementNotice, TranslatorSessionContext } from "./pipe-translator.port.ts";
-import { buildTranslatorAction, emptyTranslatorOutput, framedWire } from "./translator-wire.policy.ts";
+import {
+  buildTranslatorAction,
+  emptyTranslatorOutput,
+  framedWire,
+  parseTargetEntity,
+} from "./translator-wire.policy.ts";
 
 type Child = Bun.Subprocess<"pipe", "pipe", "ignore">;
 type Replies = AsyncGenerator<unknown, void>;
@@ -50,6 +55,11 @@ function parseExecutableActions(
     if (context === undefined) {
       throw new Error("translator action before open");
     }
+    const targetEntity = parseTargetEntity(entry.targetEntity);
+    if (entry.targetEntity !== undefined && targetEntity === undefined) {
+      throw new Error("invalid translator action targetEntity");
+    }
+    const { workId } = entry;
     const built = buildTranslatorAction({
       id: entry.id,
       source: context.source,
@@ -57,6 +67,8 @@ function parseExecutableActions(
       generation,
       name: entry.name,
       payload: entry.payload,
+      ...(targetEntity !== undefined && { targetEntity }),
+      ...(isName(workId) && { workId }),
     });
     if (!readPipeAction(built.pipeAction).ok) {
       throw new Error("executable translator emitted invalid pipe action");

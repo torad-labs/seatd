@@ -114,7 +114,7 @@ function applyFrameToSnapshot(acc: SnapshotAccumulator, frame: PipeStreamV2Frame
   }
   switch (frame.kind) {
     case "catalog":
-      acc.catalogRev = Math.max(acc.catalogRev, frame.catalogRev);
+      acc.catalogRev = frame.catalogRev;
       return;
     case "process":
       applyProcessFrame(acc.processes, frame);
@@ -152,16 +152,17 @@ function projectPipeSnapshot(input: {
   readonly health: PipeJournalHealthKind;
   readonly watermarks: Readonly<Record<string, PipeConsumerWatermark>>;
 }): PipeStreamSnapshot {
+  const isAtTip = input.atSeq >= input.frames.length;
   const acc: SnapshotAccumulator = {
     turns: new Map(),
     prompts: new Map(),
     tasks: new Map(),
     processes: new Map(),
-    catalogRev: input.identity.catalogRev,
+    catalogRev: 0,
     child: 0,
     hasGap: false,
     isSealed: false,
-    health: input.health,
+    health: "active",
   };
   let lastSeq = 0;
   for (const frame of input.frames) {
@@ -170,6 +171,16 @@ function projectPipeSnapshot(input: {
     }
     applyFrameToSnapshot(acc, frame);
     lastSeq = frame.seq;
+  }
+  if (isAtTip) {
+    if (acc.catalogRev === 0) {
+      acc.catalogRev = input.identity.catalogRev;
+    }
+    if (acc.health === "active") {
+      acc.health = input.health;
+    }
+  } else if (acc.catalogRev === 0) {
+    acc.catalogRev = 1;
   }
   let childValue = acc.child;
   if (input.atSeq === input.identity.lastSeq) {

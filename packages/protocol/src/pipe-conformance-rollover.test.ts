@@ -2,6 +2,13 @@ import { expect, test } from "bun:test";
 import { verifyInterfaceConformance } from "./pipe-conformance.ts";
 import type { AdapterFact, Fields } from "./pipe-interfaces.types.ts";
 
+import {
+  adapterFactFromFrame,
+  encodePipeStreamV2Frame,
+  factBodyFromAdapterFact,
+  parsePipeStreamV2Line,
+} from "./pipe-stream-v2.ts";
+
 type EventOf = (id: string, name: string, payload: Fields, ...parents: string[]) => AdapterFact;
 function generationOf(generation: number): EventOf {
   return (id: string, name: string, payload: Fields, ...parents: string[]): AdapterFact => ({
@@ -43,6 +50,13 @@ test("unentered steers retain their causal parent through replacement and enter 
   }
 });
 
+test("a new turn may name the carried input directly", () => {
+  const direct = { ...next, parents: ["r"] };
+  expect(
+    verifyInterfaceConformance([...previous, direct, retry, entered, completed], ["conversation@1"]),
+  ).toMatchObject({ ok: true });
+});
+
 test("only the exact requeue parent may cross generations and turn identity never resets", () => {
   for (const parents of [["sent"], ["r", "sent"]]) {
     const trace = [...previous, { ...retry, parents }, next, entered, completed];
@@ -80,4 +94,32 @@ test("deferred input survives transport drain but blocks settlement and end of t
     reason: "Error: unsettled interaction or deferred input",
   });
   expect(verifyInterfaceConformance([...trace, withdrawn, settlement], ["drain@1"]).ok).toBe(true);
+});
+
+test("a journal round trip preserves adapter identity, read evidence, parents and string revision", () => {
+  const fact = {
+    id: "entered",
+    name: "input",
+    evidence: "read",
+    generation: 1,
+    revision: "acp.17",
+    parents: ["sent"],
+    payload: { input: "line", status: "entered", turn: "turn" },
+  } as const;
+  const encoded = encodePipeStreamV2Frame({
+    v: 2,
+    source: "source",
+    child: 1,
+    seq: 1,
+    at: 0,
+    ...factBodyFromAdapterFact(fact),
+  });
+  if (!encoded.ok) {
+    throw new Error(encoded.error.reason);
+  }
+  const parsed = parsePipeStreamV2Line(encoded.value.subarray(0, -1));
+  if (!parsed.ok || parsed.value.kind !== "fact") {
+    throw new Error("missing journal fact");
+  }
+  expect(adapterFactFromFrame(parsed.value)).toEqual(fact);
 });

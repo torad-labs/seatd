@@ -45,10 +45,14 @@ class Adoption {
   configure(action: DriverAction): boolean {
     const key = configKey(action.name);
     const { session } = this.host;
-    if (key === undefined || key === "mcp" || !isName(action.payload.value) || session === undefined) {
+    if (key === undefined || key === "mcp" || session === undefined) {
       return false;
     }
-    this.stage({ [key]: action.payload.value });
+    const candidate = action.payload.value ?? action.payload[key];
+    if (!isName(candidate)) {
+      return false;
+    }
+    this.stage({ [key]: candidate });
     this.apply(session);
     return true;
   }

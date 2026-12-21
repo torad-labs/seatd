@@ -71,12 +71,14 @@ function pipeHost(): PipeHost {
   }
   const membership = membershipOn(platform);
   const linuxLauncherPid = hostLinuxPid();
+  const pathLease = hostFolderLease();
   return {
     membershipOf: (scope: string, pid: number): Membership =>
       membership.membership({ id: scope, leader: pid }, pid),
     signals: signalNumbersOf(platform),
     launcher: ownIdentity(),
     ...(linuxLauncherPid !== undefined && { linuxLauncherPid }),
+    ...(pathLease !== undefined && { pathLease }),
   };
 }
 

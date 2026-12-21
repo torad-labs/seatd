@@ -142,6 +142,7 @@ test("filterTranslator keeps only declared interfaces/facts and allowed actions"
 });
 
 test("passthroughTranslator forwards raw stdout and stdin untouched while keeping observation live", async () => {
+  const BinarySeq = 3;
   const observed: string[] = [];
   const opened = await openTranslator(
     passthroughTranslator({
@@ -174,7 +175,16 @@ test("passthroughTranslator forwards raw stdout and stdin untouched while keepin
   expect(stderrOut.frames).toEqual([]);
   const clientRaw = await opened.session.onClient('{"type":"user","raw":true}\n');
   expect(clientRaw.rawInput).toEqual(['{"type":"user","raw":true}\n']);
-  expect(observed).toEqual(["output", "output"]);
+  const binary = await opened.session.onStream({
+    kind: "output",
+    descriptor: "stdout",
+    child: 1,
+    seq: BinarySeq,
+    at: TIME_TWENTY,
+    base64: "/wA=",
+  });
+  expect(binary.rawBytes).toEqual([Uint8Array.fromBase64("/wA=")]);
+  expect(observed).toEqual(["output", "output", "output"]);
   expect(PASSTHROUGH_REQUIREMENTS.requiredInterfaces).toEqual([]);
   await opened.session.close();
 });

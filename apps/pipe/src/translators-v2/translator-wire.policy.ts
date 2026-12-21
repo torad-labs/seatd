@@ -15,6 +15,28 @@ const CONTROL_KINDS: ReadonlyMap<string, string> = new Map([
   ["drain", "drain"],
 ]);
 
+const TARGET_ENTITY_KINDS: ReadonlySet<string> = new Set(["turn", "prompt", "task", "config", "session"]);
+
+function isTargetEntityKind(value: unknown): value is TargetEntity["kind"] {
+  return typeof value === "string" && TARGET_ENTITY_KINDS.has(value);
+}
+
+function parseTargetEntity(value: unknown): TargetEntity | undefined {
+  if (!(isObject(value) && isTargetEntityKind(value.kind))) {
+    return undefined;
+  }
+  if (typeof value.id !== "string" || value.id.trim().length === 0) {
+    return undefined;
+  }
+  if (value.expectedState !== undefined) {
+    if (typeof value.expectedState !== "string" || value.expectedState.trim().length === 0) {
+      return undefined;
+    }
+    return { kind: value.kind, id: value.id, expectedState: value.expectedState };
+  }
+  return { kind: value.kind, id: value.id };
+}
+
 function wireObject(entries: readonly (readonly [string, unknown])[]): Fields {
   const present: [string, unknown][] = [];
   for (const [key, value] of entries) {
@@ -127,17 +149,23 @@ function mergeTranslatorOutputs(outputs: readonly TranslatorOutput[]): Translato
   const frames: string[] = [];
   const actions: TranslatorAction[] = [];
   const rawInput: string[] = [];
+  const rawBytes: Uint8Array[] = [];
   for (const output of outputs) {
     frames.push(...output.frames);
     actions.push(...output.actions);
     if (output.rawInput !== undefined) {
       rawInput.push(...output.rawInput);
     }
+    if (output.rawBytes !== undefined) {
+      rawBytes.push(...output.rawBytes);
+    }
   }
-  if (rawInput.length > 0) {
-    return { frames, actions, rawInput };
-  }
-  return { frames, actions };
+  return {
+    frames,
+    actions,
+    ...(rawInput.length > 0 && { rawInput }),
+    ...(rawBytes.length > 0 && { rawBytes }),
+  };
 }
 
 export type { ActionBuildOptions };
@@ -146,6 +174,7 @@ export {
   emptyTranslatorOutput,
   framedWire,
   mergeTranslatorOutputs,
+  parseTargetEntity,
   parseWireLine,
   wireObject,
 };

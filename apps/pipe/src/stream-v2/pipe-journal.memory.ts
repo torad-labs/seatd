@@ -41,6 +41,7 @@ interface MemoryStore {
   clock(): number;
   state: PipeJournalState;
   identity: PipeIdentityMapping;
+  pendingGapDetail: string | undefined;
 }
 
 function isTerminalState(state: PipeJournalState): boolean {
@@ -67,8 +68,58 @@ function applyMemoryTransition(
   for (const effect of effects) {
     if (effect.kind === "markPipeUnhealthy") {
       store.options.onUnhealthy?.(effect.reason);
+    } else if (effect.kind === "recordGap") {
+      store.pendingGapDetail = effect.detail;
     }
   }
+}
+
+function isAllowedMemoryClosed(store: MemoryStore, body: PipeStreamV2Body): boolean {
+  if (body.kind !== "closed") {
+    return true;
+  }
+  if (store.state.kind !== "sealing") {
+    return false;
+  }
+  const canSeal = store.state.openDescriptors === 0 && !store.state.isUnhealthy;
+  return body.isSealed === canSeal;
+}
+
+function commitMemoryFrame(
+  store: MemoryStore,
+  body: PipeStreamV2Body,
+  options: { readonly child: number; readonly at: number },
+): PipeJournalAppendResult {
+  const seq = store.frames.length + 1;
+  const frame: PipeStreamV2Frame = {
+    v: 2,
+    source: store.identity.source,
+    child: options.child,
+    seq,
+    at: options.at,
+    ...body,
+  };
+  const validated = encodePipeStreamV2Frame(frame);
+  if (!validated.ok) {
+    return { ok: false, reason: validated.error.reason };
+  }
+  store.frames.push(frame);
+  if (frame.kind === "closed") {
+    applyMemoryTransition(
+      store,
+      { kind: "closedCommitted", seq, exitCode: frame.code, isSealed: frame.isSealed },
+      options.at,
+    );
+  } else {
+    applyMemoryTransition(store, { kind: "frameCommitted", seq, isGap: frame.kind === "gap" }, options.at);
+  }
+  syncMemoryIdentity(
+    store,
+    { child: options.child, ...(frame.kind === "catalog" && { catalogRev: frame.catalogRev }) },
+    options.at,
+  );
+  store.broker.publish(frame, validated.value.byteLength);
+  return { ok: true, frame };
 }
 
 function appendMemoryFrame(
@@ -80,6 +131,9 @@ function appendMemoryFrame(
   if (isTerminalState(store.state)) {
     return { ok: false, reason: "journal is already closed" };
   }
+  if (!isAllowedMemoryClosed(store, body)) {
+    return { ok: false, reason: "closed frame requires validated seal transition" };
+  }
   const fault = store.options.failAppend?.();
   if (fault !== undefined) {
     applyMemoryTransition(
@@ -89,26 +143,17 @@ function appendMemoryFrame(
     );
     return { ok: false, reason: fault.reason };
   }
-  const child = appendOptions?.child ?? store.identity.child;
-  const seq = store.frames.length + 1;
-  const frame: PipeStreamV2Frame = { v: 2, source: store.identity.source, child, seq, at, ...body };
-  const validated = encodePipeStreamV2Frame(frame);
-  if (!validated.ok) {
-    return { ok: false, reason: validated.error.reason };
-  }
-  store.frames.push(frame);
-  if (frame.kind === "closed") {
-    applyMemoryTransition(
+  if (store.pendingGapDetail !== undefined && body.kind !== "gap") {
+    const detail = store.pendingGapDetail;
+    store.pendingGapDetail = undefined;
+    commitMemoryFrame(
       store,
-      { kind: "closedCommitted", seq, exitCode: frame.code, isSealed: frame.isSealed },
-      at,
+      { kind: "gap", reason: "append-failed", stream: "journal", detail },
+      { child: 0, at },
     );
-  } else {
-    applyMemoryTransition(store, { kind: "frameCommitted", seq, isGap: frame.kind === "gap" }, at);
   }
-  syncMemoryIdentity(store, { child, ...(frame.kind === "catalog" && { catalogRev: frame.catalogRev }) }, at);
-  store.broker.publish(frame, validated.value.byteLength);
-  return { ok: true, frame };
+  const child = appendOptions?.child ?? store.identity.child;
+  return commitMemoryFrame(store, body, { child, at });
 }
 
 function rangeOfMemory(store: MemoryStore, fromSeq: number, toSeq: number): readonly PipeStreamV2Frame[] {
@@ -194,6 +239,7 @@ function createMemoryPipeJournal(options: MemoryJournalOptions): PipeJournal {
       ...(options.catalogRev !== undefined && { catalogRev: options.catalogRev }),
       at: clock(),
     }),
+    pendingGapDetail: undefined,
   };
 
   return {

@@ -16,6 +16,7 @@ import {
   type RpcId,
   requestPermissionRpcFrame,
   SERVER_ERROR_CODE,
+  taskFrame,
   taskUpdateFrame,
 } from "./acp-translator.policy.ts";
 import {
@@ -130,13 +131,41 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   onPromptOpened(fact: Extract<CoreFact, { readonly name: "promptOpened" }>): string[] {
     this.rpcSeq += 1;
     const rpcId = `seatd-acp-${this.generation}-${this.rpcSeq}`;
-    const { prompt, native, call, kind } = fact.payload;
-    this.openRequests.set(rpcId, { rpcId, prompt, native, call, kind });
+    const { prompt, native, call, kind, tool, title, input, callFingerprint } = fact.payload;
+    this.openRequests.set(rpcId, {
+      rpcId,
+      prompt,
+      native,
+      call,
+      kind,
+      ...(tool !== undefined && { tool }),
+      ...(title !== undefined && { title }),
+      ...(input !== undefined && { input }),
+      ...(callFingerprint !== undefined && { callFingerprint }),
+    });
     this.openRequestsByNative.set(native, rpcId);
     if (kind === "question") {
-      return [elicitationRpcFrame({ rpcId, sessionId: this.sessionId, promptId: prompt, callId: call })];
+      return [
+        elicitationRpcFrame({
+          rpcId,
+          sessionId: this.sessionId,
+          promptId: prompt,
+          callId: call,
+          message: title,
+          input,
+        }),
+      ];
     }
-    return [requestPermissionRpcFrame({ rpcId, sessionId: this.sessionId, callId: call, title: native })];
+    return [
+      requestPermissionRpcFrame({
+        rpcId,
+        sessionId: this.sessionId,
+        callId: call,
+        title: title ?? tool ?? native,
+        kind: tool,
+        rawInput: input,
+      }),
+    ];
   }
 
   onPromptSettled(fact: Extract<CoreFact, { readonly name: "promptSettled" }>): string[] {
@@ -160,15 +189,27 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
   }
 
   handleOutcome(receipt: ActionReceipt): string[] {
+    const promptRpcId = this.pendingPrompts.get(receipt.id);
+    if (promptRpcId !== undefined) {
+      if (receipt.outcome === "refused") {
+        this.pendingPrompts.delete(receipt.id);
+        return [
+          jsonRpcError(promptRpcId, SERVER_ERROR_CODE, {
+            message: receipt.detail ?? receipt.reason ?? "input refused",
+          }),
+        ];
+      }
+      return [];
+    }
     const pending = this.pendingConfigs.get(receipt.id);
-    if (pending === undefined) {
+    if (pending === undefined || (receipt.outcome !== "applied" && receipt.outcome !== "refused")) {
       return [];
     }
     this.pendingConfigs.delete(receipt.id);
     if (receipt.outcome === "refused") {
       return [
         jsonRpcError(pending.rpcId, SERVER_ERROR_CODE, {
-          message: receipt.detail ?? receipt.reason ?? "refused",
+          message: receipt.detail ?? receipt.reason ?? receipt.outcome,
         }),
       ];
     }
@@ -199,31 +240,8 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
       case "promptSettled":
         return { frames: this.onPromptSettled(fact), actions: [] };
       case "taskStarted":
-        return {
-          frames: [
-            taskUpdateFrame({
-              sessionId: this.sessionId,
-              taskId: fact.payload.task,
-              kind: fact.payload.kind,
-              status: "in_progress",
-            }),
-          ],
-          actions: [],
-        };
-      case "taskEnded": {
-        let status: "completed" | "failed" | "cancelled" = "cancelled";
-        if (fact.payload.status === "succeeded") {
-          status = "completed";
-        } else if (fact.payload.status === "failed") {
-          status = "failed";
-        }
-        return {
-          frames: [
-            taskUpdateFrame({ sessionId: this.sessionId, taskId: fact.payload.task, kind: "task", status }),
-          ],
-          actions: [],
-        };
-      }
+      case "taskEnded":
+        return { frames: [taskFrame(this.sessionId, fact)], actions: [] };
       default:
         return emptyTranslatorOutput();
     }
@@ -233,7 +251,11 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
     const frames = Array.from(this.pendingPrompts.values(), (rpcId) =>
       jsonRpcError(rpcId, SERVER_ERROR_CODE, { message: reason }),
     );
+    for (const pending of this.pendingConfigs.values()) {
+      frames.push(jsonRpcError(pending.rpcId, SERVER_ERROR_CODE, { message: reason }));
+    }
     this.pendingPrompts.clear();
+    this.pendingConfigs.clear();
     this.openRequests.clear();
     this.openRequestsByNative.clear();
     this.activeTurn = undefined;

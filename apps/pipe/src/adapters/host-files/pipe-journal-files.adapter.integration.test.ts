@@ -124,7 +124,8 @@ test("durable file journal truncates a torn tail at the last whole LF-terminated
       "output",
       "closed",
     ]);
-    expect(afterRecovery.reader.identity().isSealed).toBe(true);
+    expect(afterRecovery.reader.identity().isSealed).toBe(false);
+    expect(afterRecovery.reader.identity().health).toBe("closedUnsealed");
   } finally {
     sandbox.dispose();
   }

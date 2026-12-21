@@ -21,6 +21,8 @@ import {
   waitDuration,
 } from "./fleet-meter-ownership.service.ts";
 
+const MS_PER_SECOND = 1000;
+
 class FleetMeterState implements FleetMeterConsumer {
   catalog: AdapterCatalog;
   activeOwner: SeatOwnerBinding | undefined;
@@ -67,7 +69,7 @@ class FleetMeterState implements FleetMeterConsumer {
       return;
     }
     if (fact.name === "turnOpened") {
-      const binding = this.ownership.bindEntry(fact, this.activeOwner) ?? UNASSIGNED_OWNER;
+      const binding = this.ownership.bindTurnEntry(fact, this.activeOwner) ?? UNASSIGNED_OWNER;
       this.ownership.ensureAttempt(binding).turnsOpened += 1;
       return;
     }
@@ -80,7 +82,7 @@ class FleetMeterState implements FleetMeterConsumer {
       this.ownership.resolveParent(fact.parents) ??
       fromOpener ??
       UNASSIGNED_OWNER;
-    this.ownership.bindTurn(fact.generation, fact.payload.turn, binding);
+    this.ownership.bindTurn(fact.generation, fact.payload.turn, { binding, isConfirmed: true });
     this.ownership.factBindings.set(fact.id, binding);
     this.ownership.ensureAttempt(binding).turnsEnded += 1;
   }
@@ -174,7 +176,11 @@ class FleetMeterState implements FleetMeterConsumer {
     } else if (measurement === "spend") {
       attempt.spendUsd += delta;
     } else if (measurement === "time") {
-      attempt.timeMs += delta;
+      if (unit === "s") {
+        attempt.timeMs += delta * MS_PER_SECOND;
+      } else {
+        attempt.timeMs += delta;
+      }
     }
     this.pushUsageRecord(fact, binding, delta);
   }

@@ -181,17 +181,32 @@ function isEnvelopeBase(value: unknown): value is Readonly<Record<string, unknow
   );
 }
 
+const BASE64_PATTERN =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/u;
+
+function isValidOutputPayload(value: Readonly<Record<string, unknown>>): boolean {
+  const hasText = typeof value.text === "string";
+  const hasBase64 =
+    typeof value.base64 === "string" && value.base64.length > 0 && BASE64_PATTERN.test(value.base64);
+  if (hasText === hasBase64) {
+    return false;
+  }
+  if (value.text !== undefined && !hasText) {
+    return false;
+  }
+  if (value.base64 !== undefined && !hasBase64) {
+    return false;
+  }
+  return value.isPartial === undefined || typeof value.isPartial === "boolean";
+}
+
 function isTranslatorStreamEvent(value: unknown): value is TranslatorStreamEvent {
   if (!isEnvelopeBase(value)) {
     return false;
   }
   switch (value.kind) {
     case "output":
-      return (
-        (value.descriptor === "stdout" || value.descriptor === "stderr") &&
-        typeof value.text === "string" &&
-        (value.isPartial === undefined || typeof value.isPartial === "boolean")
-      );
+      return (value.descriptor === "stdout" || value.descriptor === "stderr") && isValidOutputPayload(value);
     case "fact":
       return isAdapterFact(value.fact);
     case "outcome":

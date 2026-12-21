@@ -1,5 +1,5 @@
 import { lstatSync } from "node:fs";
-import { writePrivateFile } from "@seatd/host/files/private-file";
+import { replacePrivateFile, writePrivateFile } from "@seatd/host/files/private-file";
 import type { Ledger } from "../../actions-v2/action-ledger.machine.ts";
 import type { ActionLedger, Journal, Snapshot } from "../../actions-v2/action-ledger.port.ts";
 import type { LaunchReceipt } from "../../actions-v2/managed-launch.service.ts";
@@ -107,4 +107,19 @@ function launchJournal(directory: string): Journal<LaunchReceipt> {
   });
 }
 
-export { actionJournal, launchJournal };
+const TOKEN_MODE = 0o600;
+
+function writeActionOwnerToken(directory: string, token: string): string {
+  checkFolder(directory);
+  const path = `${directory}/owner.token`;
+  const written = replacePrivateFile(path, encoder.encode(`${token}\n`), {
+    mode: TOKEN_MODE,
+    unique: crypto.randomUUID(),
+  });
+  if (!written.ok) {
+    throw written.error.cause;
+  }
+  return path;
+}
+
+export { actionJournal, launchJournal, writeActionOwnerToken };

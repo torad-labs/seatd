@@ -54,10 +54,16 @@ class ConversationTrace {
     );
   }
   carries(fact: CoreFact, parent: string): boolean {
-    if (fact.name !== "input") {
+    let key: string | undefined;
+    if (fact.name === "input") {
+      key = fact.payload.input;
+    } else if (fact.name === "turnOpened" && fact.payload.opener !== null) {
+      key = fact.payload.opener;
+    }
+    if (key === undefined) {
       return false;
     }
-    const prior = this.inputs.get(fact.payload.input);
+    const prior = this.inputs.get(key);
     return prior?.payload.status === "requeued" && prior.id === parent;
   }
   advance(): void {

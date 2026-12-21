@@ -42,8 +42,14 @@ function validateUsageFact(fact: Extract<CoreFact, { readonly name: "usage" }>):
   if (provenance === "seatd_context_tokens") {
     return { ok: false, reason: "context token provenance cannot be billed as spend or burn" };
   }
-  if (measurement === "spend" && unit === "tokens") {
-    return { ok: false, reason: "spend measurement cannot use token units" };
+  if (measurement === "tokens" && unit !== "tokens") {
+    return { ok: false, reason: "token measurement requires tokens unit" };
+  }
+  if (measurement === "spend" && unit.toLowerCase() !== "usd") {
+    return { ok: false, reason: "spend measurement requires USD unit" };
+  }
+  if (measurement === "time" && unit !== "ms" && unit !== "s") {
+    return { ok: false, reason: "time measurement requires ms or s unit" };
   }
   return { ok: true, fact };
 }

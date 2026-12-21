@@ -78,10 +78,10 @@ function handleModelOrEffort(
   }
   host.pendingControls.set(requestId, { requestId, subtype: options.subtype, requestedValue: options.value });
   let targetId = "model";
-  let payload: Fields = { model: options.value };
+  let payload: Fields = { value: options.value, model: options.value };
   if (options.subtype === "set_effort") {
     targetId = "effort";
-    payload = { effort: options.value };
+    payload = { value: options.value, effort: options.value };
   }
   return {
     frames: [],
@@ -188,7 +188,13 @@ function handleDesktopControlResponse(host: DesktopControlHost, record: Fields):
       frames: [],
       actions: [
         host.makeAction(actionId, "question", {
-          payload: { native: card.native, prompt: card.prompt, call: card.call, answers },
+          payload: {
+            native: card.native,
+            prompt: card.prompt,
+            call: card.call,
+            ...(card.callFingerprint !== undefined && { callFingerprint: card.callFingerprint }),
+            answers,
+          },
           target: { kind: "prompt", id: card.prompt },
         }),
       ],
@@ -202,7 +208,13 @@ function handleDesktopControlResponse(host: DesktopControlHost, record: Fields):
     frames: [],
     actions: [
       host.makeAction(actionId, "permission", {
-        payload: { native: card.native, prompt: card.prompt, call: card.call, decision },
+        payload: {
+          native: card.native,
+          prompt: card.prompt,
+          call: card.call,
+          ...(card.callFingerprint !== undefined && { callFingerprint: card.callFingerprint }),
+          decision,
+        },
         target: { kind: "prompt", id: card.prompt },
       }),
     ],
@@ -211,17 +223,18 @@ function handleDesktopControlResponse(host: DesktopControlHost, record: Fields):
 
 function handleDesktopControlOutcome(host: DesktopControlHost, receipt: ActionReceipt): string[] {
   const pending = host.pendingControls.get(receipt.id);
-  if (pending === undefined) {
+  if (pending === undefined || (receipt.outcome !== "applied" && receipt.outcome !== "refused")) {
     return [];
   }
   host.pendingControls.delete(receipt.id);
+  const isFailed = receipt.outcome === "refused";
   if (pending.subtype === "clear") {
-    if (receipt.outcome !== "refused" || host.pendingClear === undefined) {
+    if (!isFailed || host.pendingClear === undefined) {
       return [];
     }
     const clear = host.pendingClear;
     host.pendingClear = undefined;
-    const status = receipt.detail ?? receipt.reason ?? "clear_refused";
+    const status = receipt.detail ?? receipt.reason ?? receipt.outcome;
     return [
       turnResultFrame({
         sessionId: host.sessionId,
@@ -234,8 +247,8 @@ function handleDesktopControlOutcome(host: DesktopControlHost, receipt: ActionRe
       }),
     ];
   }
-  if (receipt.outcome === "refused") {
-    return [controlErrorFrame(pending.requestId, receipt.detail ?? receipt.reason ?? "refused")];
+  if (isFailed) {
+    return [controlErrorFrame(pending.requestId, receipt.detail ?? receipt.reason ?? receipt.outcome)];
   }
   if (pending.subtype === "set_model" && pending.requestedValue !== undefined) {
     host.model = pending.requestedValue;

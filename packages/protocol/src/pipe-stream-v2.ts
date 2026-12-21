@@ -1,6 +1,8 @@
 import { isJsonObjectValue } from "./field-readers.ts";
-import type { JsonValue } from "./json-value.types.ts";
+import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import type { AdapterFact, Fields } from "./pipe-interfaces.types.ts";
 import type {
+  PipeFactFrameBody,
   PipeOutputFrameBody,
   PipeStreamV2End,
   PipeStreamV2Failure,
@@ -69,6 +71,66 @@ function decodeOutputFrameBytes(frame: PipeOutputFrameBody): Uint8Array {
     return textEncoder.encode(frame.text);
   }
   return Uint8Array.fromBase64(frame.base64);
+}
+
+function jsonValueOf(value: unknown): JsonValue {
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((fieldValue) => jsonValueOf(fieldValue));
+  }
+  if (typeof value === "object" && value !== null) {
+    const entries: [string, JsonValue][] = [];
+    for (const [key, fieldValue] of Object.entries(value)) {
+      if (fieldValue !== undefined) {
+        entries.push([key, jsonValueOf(fieldValue)]);
+      }
+    }
+    return Object.fromEntries(entries);
+  }
+  return null;
+}
+
+function jsonObjectOf(fields: Fields): JsonObject {
+  const entries: [string, JsonValue][] = [];
+  for (const [key, fieldValue] of Object.entries(fields)) {
+    if (fieldValue !== undefined) {
+      entries.push([key, jsonValueOf(fieldValue)]);
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+/** Converts an `AdapterFact` into a lossless `PipeFactFrameBody` for journal persistence. */
+function factBodyFromAdapterFact(fact: AdapterFact, catalogRev = 1): PipeFactFrameBody {
+  return {
+    kind: "fact",
+    catalogRev,
+    generation: fact.generation,
+    factId: fact.id,
+    revision: fact.revision,
+    fact: fact.name,
+    evidence: fact.evidence,
+    ...(fact.parents.length > 0 && { parents: [...fact.parents] }),
+    payload: jsonObjectOf(fact.payload),
+  };
+}
+
+/** Reconstructs the exact `AdapterFact` from a journaled `fact` frame. */
+function adapterFactFromFrame(frame: Extract<PipeStreamV2Frame, { readonly kind: "fact" }>): AdapterFact {
+  return {
+    id: frame.factId ?? `seq:${frame.seq}`,
+    generation: frame.generation,
+    revision: frame.revision ?? String(frame.catalogRev),
+    parents: frame.parents ?? [],
+    evidence: frame.evidence,
+    name: frame.fact,
+    payload: frame.payload,
+  };
 }
 
 /** Incremental NDJSON decoder for one v2 stream connection. First failure is sticky. */
@@ -187,8 +249,10 @@ class PipeStreamV2Decoder {
 }
 
 export {
+  adapterFactFromFrame,
   decodeOutputFrameBytes,
   encodePipeStreamV2Frame,
+  factBodyFromAdapterFact,
   MAX_PIPE_V2_LINE_BYTES,
   PipeStreamV2Decoder,
   parsePipeStreamV2Line,

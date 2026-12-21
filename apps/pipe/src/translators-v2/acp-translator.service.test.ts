@@ -154,16 +154,18 @@ test("acpTranslator drives claudeStreamAdapter end to end over @1 facts and acti
     });
     const frames1 = await feedFacts(session, [...driverAct.facts, ...obs1.facts], counter);
     const permRpc = frames1.find((frame) => frame.method === "session/request_permission");
-    expect(permRpc?.method).toBe("session/request_permission");
+    expect(permRpc?.params).toMatchObject({ toolCall: { rawInput: { command: "ls" } } });
 
     const allowLine = JSON.stringify({
       jsonrpc: "2.0",
       id: permRpc?.id,
       result: { outcome: { outcome: "selected", optionId: "allow_once" } },
     });
-    expect(
-      (await adapter.driver.act(requireAction((await session.onClient(allowLine)).actions))).outcome,
-    ).toBe("accepted");
+    const approval = requireAction((await session.onClient(allowLine)).actions);
+    const prompt = obs1.facts.find((fact) => fact.name === "promptOpened");
+    expect(prompt?.payload.callFingerprint).toBeString();
+    expect(approval.pipeAction.payload).toMatchObject({ callFingerprint: prompt?.payload.callFingerprint });
+    expect((await adapter.driver.act(approval)).outcome).toBe("accepted");
 
     const obs2 = await adapter.driver.receive({ generation: 1, chunk: claudeFinishChunk(inputAction.id) });
     const frames2 = await feedFacts(session, obs2.facts, counter);

@@ -37,7 +37,10 @@ class PassthroughTranslatorState implements PipeTranslator {
   onStream(event: TranslatorStreamEvent): TranslatorOutput {
     this.options.onObserve?.(event);
     if (event.kind === "output" && event.descriptor === "stdout") {
-      return { frames: [event.text], actions: [] };
+      if ("text" in event && event.text !== undefined) {
+        return { frames: [event.text], actions: [] };
+      }
+      return { frames: [], actions: [], rawBytes: [Uint8Array.fromBase64(event.base64)] };
     }
     return emptyTranslatorOutput();
   }

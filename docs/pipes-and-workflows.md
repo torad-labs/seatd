@@ -506,12 +506,14 @@ workflow running end to end before anything is generalized.
 2. **The v2 stream and journal**: the envelope, lossless line framing per descriptor with the quiet-period flush, the
    stdio contract, process facts with each platform's coverage, catalogs and revisions, the identity mapping, the three
    reads, capture health and sealing, discoverability after exit, v1 untouched. *Check:* late subscription, restart, a
-   torn tail, a full disk, slow readers and explicit loss. *Built: `packages/protocol/src/pipe-stream-v2.ts`,
+   torn tail, a full disk, slow readers and explicit loss. *Opt-in recording with direct-child coverage only: `packages/protocol/src/pipe-stream-v2.ts`,
    `packages/protocol/src/pipe-line-framer.ts`, and `apps/pipe/src/stream-v2/`.*
 3. **Actions and managed launch**: the two-way socket, capabilities from the owner's claim, the action ledger across
    both routes, the ordered queue with control classes, managed first input, managed launch, the typed action path,
    the three drain barriers, lineage, retirement. *Check:* daemon death at every boundary, a program that says nothing
-   until commanded, and one that asks permission while ordinary input is pending. *Built:
+   until commanded, and one that asks permission while ordinary input is pending. The opt-in launcher shares one
+   ledger across its action socket and existing daemon relay. Daemon-supervised launch, lineage and retirement
+   verbs remain to be integrated. *Receiver and launch contracts:
    `packages/protocol/src/pipe-actions.ts` and [apps/pipe/src/actions-v2/README.md](../apps/pipe/src/actions-v2/README.md).*
 4. **A thin vertical slice**: a minimal coordinator with durable ingress, one real workflow on the agy driver, one
    checker activity, one gate, bounded retry, durable decisions and effects, and no reporting call from the worker.

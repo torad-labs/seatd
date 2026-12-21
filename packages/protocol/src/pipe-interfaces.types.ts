@@ -73,7 +73,15 @@ interface CorePayloads {
     reply: string | null;
   };
   interruptAcknowledged: { turn: string };
-  promptOpened: PromptIdentity & { owner: string; delegate?: string; capability?: string };
+  promptOpened: PromptIdentity & {
+    owner: string;
+    delegate?: string;
+    capability?: string;
+    tool?: string;
+    title?: string;
+    input?: Fields;
+    callFingerprint?: string;
+  };
   promptSettled: PromptIdentity & {
     outcome: "answered" | "allowed" | "denied" | "withdrawn" | "lost";
     actor?: string;

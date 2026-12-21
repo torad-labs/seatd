@@ -73,10 +73,19 @@ function handlePromptFact(
   fact: Extract<CoreFact, { readonly name: "promptOpened" | "promptSettled" }>,
 ): string[] {
   if (fact.name === "promptOpened") {
-    const { prompt, native, call, kind } = fact.payload;
-    host.openCards.set(native, { prompt, native, call, kind });
+    const { prompt, native, call, kind, tool, title, input, callFingerprint } = fact.payload;
+    host.openCards.set(native, {
+      prompt,
+      native,
+      call,
+      kind,
+      ...(tool !== undefined && { tool }),
+      ...(title !== undefined && { title }),
+      ...(input !== undefined && { input }),
+      ...(callFingerprint !== undefined && { callFingerprint }),
+    });
     return [
-      canUseToolFrame({ requestId: native, toolUseId: call, kind, promptId: prompt }),
+      canUseToolFrame({ requestId: native, toolUseId: call, kind, promptId: prompt, tool, title, input }),
       sessionStateFrame(host.sessionId, "requires_action", { uuid: host.nextUuid() }),
     ];
   }

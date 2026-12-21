@@ -1,13 +1,15 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Membership } from "@seatd/host/containment-membership.port";
+import type { PathLease } from "@seatd/host/path-lease.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
+import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import type { Result } from "@seatd/protocol/protocol-result";
 import type { SeatKind } from "@seatd/protocol/seat-classification";
 import type { Environment } from "@seatd/protocol/variable-names";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import type { DesktopOutput } from "./pipe-desktop.port.ts";
-import type { RelayOptions, RelaySink } from "./pipe-relay.service.ts";
+import type { Insertion, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
 
@@ -115,6 +117,21 @@ export interface PipeRunDeps {
   membershipOf(scope: string, pid: number): Membership;
   /** The host's signals by name, each with its number there (`@seatd/host/signal-numbers`). */
   readonly signals: ReadonlyMap<string, number>;
+  /** Single-writer path lease for managed action sockets on `--stream-v2` directories. */
+  readonly pathLease?: PathLease | undefined;
+  /** Binds the active relayed stdin inserter into the Stream v2 managed action driver. */
+  bindManagedRelay?(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
+  /** Routes daemon `pipeInput` lines through the Stream v2 durable action ledger. */
+  putManagedLine?(input: {
+    readonly id: string;
+    readonly line: string;
+    isCurrent(): boolean;
+  }): Promise<Insertion>;
+  /** Routes daemon `pipeInput` control commands through the Stream v2 durable action ledger. */
+  runManagedControl?(
+    command: PipeControlCommand,
+    runner: { execute(command: PipeControlCommand): Promise<PipeControlOutcome> },
+  ): Promise<PipeControlOutcome>;
   /** The session id the running process recorded for `pid`, when the launch argv named no session to resume. */
   sessionIdOfPid(pid: number): Promise<string | undefined>;
   /** Whether a non-empty Claude transcript file already exists on disk for `sessionId` in `cwd`. */
@@ -127,7 +144,7 @@ export interface PipeRunDeps {
 }
 
 /** What the launcher asks of the host it runs on, chosen for its platform once, at its start. */
-export interface PipeHost extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals"> {
+export interface PipeHost extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals" | "pathLease"> {
   readonly linuxLauncherPid?: number;
 }
 

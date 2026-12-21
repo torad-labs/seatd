@@ -119,18 +119,19 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
   }
 
   handleUserLine(line: string, record: Fields): TranslatorOutput {
-    const clear = parseDesktopClear(line, record, this.sessionId);
-    if (clear !== undefined) {
+    const clear = parseDesktopClear(line, {
+      record,
+      sessionId: this.sessionId,
+      generation: this.generation,
+    });
+    if (clear !== undefined && this.hasAction("clear")) {
       this.pendingClear = clear;
       const actionId = this.nextActionId("clear");
-      if (this.hasAction("clear")) {
-        this.pendingControls.set(actionId, { requestId: clear.uuid, subtype: "clear" });
-        return {
-          frames: [],
-          actions: [this.makeAction(actionId, "clear", { payload: { trigger: "clear" } })],
-        };
-      }
-      return emptyTranslatorOutput();
+      this.pendingControls.set(actionId, { requestId: clear.uuid, subtype: "clear" });
+      return {
+        frames: [],
+        actions: [this.makeAction(actionId, "clear", { payload: { trigger: "clear" } })],
+      };
     }
     let uuid = this.nextActionId("user");
     if (isName(record.uuid)) {
@@ -190,20 +191,26 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
     if (this.pendingClear !== undefined) {
       const clear = this.pendingClear;
       this.pendingClear = undefined;
-      this.pendingInputs.clear();
-      this.tasks.clear();
-      this.sessionId = `${clear.oldSessionId}:g${notice.generation}`;
-      frames.push(
-        ...clearHandshakeFrames(clear, {
-          newSessionId: this.sessionId,
-          model: this.model,
-          permissionMode: this.permissionMode,
-          capabilities: notice.negotiation.available.actions,
-          timestamp: this.options.timestamp?.() ?? "1970-01-01T00:00:00.000Z",
-          nextUuid: (): string => this.nextUuid(),
-        }),
+      const isPending = Array.from(this.pendingControls.values()).some(
+        (control) => control.subtype === "clear",
       );
+      if (!isPending && notice.generation === clear.fromGeneration + 1) {
+        this.pendingInputs.clear();
+        this.tasks.clear();
+        this.sessionId = `${clear.oldSessionId}:g${notice.generation}`;
+        frames.push(
+          ...clearHandshakeFrames(clear, {
+            newSessionId: this.sessionId,
+            model: this.model,
+            permissionMode: this.permissionMode,
+            capabilities: notice.negotiation.available.actions,
+            timestamp: this.options.timestamp?.() ?? "1970-01-01T00:00:00.000Z",
+            nextUuid: (): string => this.nextUuid(),
+          }),
+        );
+      }
     }
+    this.pendingControls.clear();
     return { frames, actions: [] };
   }
 

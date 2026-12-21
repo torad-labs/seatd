@@ -6,7 +6,12 @@ function objectWith(...required: string[]): PayloadSchema {
 const ANSWER = {
   type: "object",
   required: ["native", "prompt", "call"],
-  properties: { native: { type: "string" }, prompt: { type: "string" }, call: { type: "string" } },
+  properties: {
+    native: { type: "string" },
+    prompt: { type: "string" },
+    call: { type: "string" },
+    callFingerprint: { type: "string" },
+  },
 } as const;
 const CATALOG: AdapterCatalog = {
   adapter: "claude-stream",

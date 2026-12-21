@@ -27,24 +27,44 @@ import {
 const SOURCE_PATTERN = /^[A-Za-z0-9._:@/-]{1,128}$/u;
 const ENVELOPE_KEYS = 5;
 
+function parseOptionalFactStrings(fields: JsonObject): {
+  readonly isValid: boolean;
+  readonly factId?: string;
+  readonly revision?: string;
+  readonly entity?: string;
+  readonly status?: string;
+} {
+  const { factId, revision, entity, status } = fields;
+  const isInvalid =
+    (factId !== undefined && !isNonEmptyString(factId)) ||
+    (revision !== undefined && !isNonEmptyString(revision)) ||
+    (entity !== undefined && !isNonEmptyString(entity)) ||
+    (status !== undefined && !isNonEmptyString(status));
+  if (isInvalid) {
+    return { isValid: false };
+  }
+  return {
+    isValid: true,
+    ...(factId !== undefined && { factId }),
+    ...(revision !== undefined && { revision }),
+    ...(entity !== undefined && { entity }),
+    ...(status !== undefined && { status }),
+  };
+}
+
 function parseFactBody(fields: JsonObject): PipeFactFrameBody | undefined {
-  const { catalogRev, generation, fact, evidence, entity, entityKind, status, parents, payload } = fields;
+  const { catalogRev, generation, fact, evidence, entityKind, parents, payload } = fields;
   const isValidHeader =
     isPositive(catalogRev) &&
     isWhole(generation) &&
     isNonEmptyString(fact) &&
     isFactEvidence(evidence) &&
     isJsonObjectValue(payload);
-  if (!isValidHeader) {
-    return undefined;
-  }
-  if (entity !== undefined && !isNonEmptyString(entity)) {
+  const strings = parseOptionalFactStrings(fields);
+  if (!(isValidHeader && strings.isValid)) {
     return undefined;
   }
   if (entityKind !== undefined && !isEntityKind(entityKind)) {
-    return undefined;
-  }
-  if (status !== undefined && !isNonEmptyString(status)) {
     return undefined;
   }
   let parsedParents: readonly string[] | undefined;
@@ -58,11 +78,13 @@ function parseFactBody(fields: JsonObject): PipeFactFrameBody | undefined {
     kind: "fact",
     catalogRev,
     generation,
+    ...(strings.factId !== undefined && { factId: strings.factId }),
+    ...(strings.revision !== undefined && { revision: strings.revision }),
     fact,
     evidence,
-    ...(entity !== undefined && { entity }),
+    ...(strings.entity !== undefined && { entity: strings.entity }),
     ...(entityKind !== undefined && { entityKind }),
-    ...(status !== undefined && { status }),
+    ...(strings.status !== undefined && { status: strings.status }),
     ...(parsedParents !== undefined && { parents: parsedParents }),
     payload,
   };

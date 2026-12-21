@@ -8,9 +8,9 @@ function schema(...required: string[]): PayloadSchema {
 function catalogOf(adapter: "acp" | "codex"): AdapterCatalog {
   const settings: Record<string, PayloadSchema> = {};
   if (adapter === "acp") {
-    for (const action of ["set_mode", "set_model", "set_effort"]) {
-      settings[action] = schema("value");
-    }
+    settings.set_mode = { type: "object", properties: { value: TEXT, mode: TEXT } };
+    settings.set_model = { type: "object", properties: { value: TEXT, model: TEXT } };
+    settings.set_effort = { type: "object", properties: { value: TEXT, effort: TEXT } };
   } else {
     settings.stop_queued = schema("input");
   }

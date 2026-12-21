@@ -10,11 +10,18 @@ type PipeProcessEventKind = "started" | "exited" | "snapshot";
 
 type PipeProcessCoverage = "complete" | "sampled" | "partial";
 
-type PipeFactEvidence = "protocol" | "transcript" | "process" | "inferred";
+type PipeFactEvidence = "protocol" | "transcript" | "process" | "inferred" | "read";
 
 type PipeEntityKind = "turn" | "prompt" | "task" | "process" | "input" | "session";
 
-type PipeOutcomeStatus = "accepted" | "completed" | "refused" | "failed" | "uncertain";
+type PipeOutcomeStatus =
+  | "accepted"
+  | "entered"
+  | "applied"
+  | "completed"
+  | "refused"
+  | "failed"
+  | "uncertain";
 
 type PipeGapReason =
   | "torn-tail"
@@ -72,6 +79,8 @@ interface PipeFactFrameBody {
   readonly kind: "fact";
   readonly catalogRev: number;
   readonly generation: number;
+  readonly factId?: string;
+  readonly revision?: string;
   readonly fact: string;
   readonly evidence: PipeFactEvidence;
   readonly entity?: string;

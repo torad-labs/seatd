@@ -1,4 +1,4 @@
-import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import type { CoreFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { framedWire, wireObject } from "./translator-wire.policy.ts";
 
@@ -59,11 +59,18 @@ function requestPermissionRpcFrame(options: {
   readonly sessionId: string;
   readonly callId: string;
   readonly title: string;
+  readonly kind?: string | undefined;
+  readonly rawInput?: Fields | undefined;
 }): string {
   return jsonRpcRequest(options.rpcId, "session/request_permission", {
     params: {
       sessionId: options.sessionId,
-      toolCall: { toolCallId: options.callId, title: options.title },
+      toolCall: wireObject([
+        ["toolCallId", options.callId],
+        ["title", options.title],
+        ["kind", options.kind],
+        ["rawInput", options.rawInput],
+      ]),
       options: [
         { optionId: "allow_once", name: "Allow", kind: "allow_once" },
         { optionId: "reject_once", name: "Deny", kind: "reject_once" },
@@ -77,13 +84,17 @@ function elicitationRpcFrame(options: {
   readonly sessionId: string;
   readonly promptId: string;
   readonly callId: string;
+  readonly message?: string | undefined;
+  readonly input?: Fields | undefined;
 }): string {
   return jsonRpcRequest(options.rpcId, "elicitation/create", {
-    params: {
-      sessionId: options.sessionId,
-      promptId: options.promptId,
-      toolCallId: options.callId,
-    },
+    params: wireObject([
+      ["sessionId", options.sessionId],
+      ["promptId", options.promptId],
+      ["toolCallId", options.callId],
+      ["message", options.message],
+      ["input", options.input],
+    ]),
   });
 }
 
@@ -111,6 +122,23 @@ function acpConfigOptionsOf(model: string, effort: string): readonly Fields[] {
   ];
 }
 
+function taskFrame(
+  sessionId: string,
+  fact: Extract<CoreFact, { name: "taskStarted" | "taskEnded" }>,
+): string {
+  const taskId = fact.payload.task;
+  if (fact.name === "taskStarted") {
+    return taskUpdateFrame({ sessionId, taskId, kind: fact.payload.kind, status: "in_progress" });
+  }
+  let status: "completed" | "failed" | "cancelled" = "cancelled";
+  if (fact.payload.status === "succeeded") {
+    status = "completed";
+  } else if (fact.payload.status === "failed") {
+    status = "failed";
+  }
+  return taskUpdateFrame({ sessionId, taskId, kind: "task", status });
+}
+
 export type { RpcId };
 export {
   ACP_PROTOCOL_VERSION,
@@ -127,5 +155,6 @@ export {
   requestPermissionRpcFrame,
   SERVER_ERROR_CODE,
   sessionUpdateFrame,
+  taskFrame,
   taskUpdateFrame,
 };

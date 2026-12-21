@@ -227,6 +227,69 @@ function runPipeJournalContract(name: string, harness: JournalContractHarness): 
   testReadsAndWatermarks(name, harness);
   testManyReadersAndSlowCutoff(name, harness);
   testPersistentAppendFailure(name, harness);
+  test(`PipeJournal (${name}): historical snapshots and stalled readers stay at a contiguous prefix`, () => {
+    const opened = harness.open();
+    try {
+      const { journal } = opened;
+      const seen: number[] = [];
+      const blocked = new Set([1]);
+      const sub = journal.subscribe(
+        { kind: "after", cursorSeq: 0 },
+        {
+          onFrame(frame: PipeStreamV2Frame): boolean {
+            if (blocked.has(frame.seq)) {
+              return false;
+            }
+            seen.push(frame.seq);
+            return true;
+          },
+        },
+      );
+      const catalog = {
+        kind: "catalog",
+        catalogRev: 1,
+        adapter: "raw",
+        facts: {},
+        actions: {},
+        interfaces: [],
+      } as const;
+      journal.descriptorOpened();
+      expect(journal.append({ kind: "closed", code: 0, isSealed: true }).ok).toBe(false);
+      expect(journal.append(catalog).ok).toBe(true);
+      expect(sub.lastDeliveredSeq).toBe(0);
+      blocked.clear();
+      expect(journal.append({ ...catalog, catalogRev: SEQ_TWO }).ok).toBe(true);
+      expect(seen).toEqual([1, SEQ_TWO]);
+      journal.descriptorSettled();
+      expect(journal.seal(0).ok).toBe(true);
+      expect(journal.snapshotAt(1)).toMatchObject({
+        health: "active",
+        identity: { catalogRev: 1, isSealed: false },
+      });
+    } finally {
+      opened.dispose?.();
+    }
+  });
+  test(`PipeJournal (${name}): a transient failure leaves durable loss evidence before closure`, () => {
+    let shouldFail = true;
+    const opened = harness.open({
+      failAppend: () => {
+        if (shouldFail) {
+          return { reason: "disk busy", isPersistent: false };
+        }
+      },
+    });
+    try {
+      const { journal } = opened;
+      expect(journal.append({ kind: "output", descriptor: "stdout", text: "lost" }).ok).toBe(false);
+      shouldFail = false;
+      expect(journal.seal(0).ok).toBe(true);
+      expect(journal.after(0).map((frame) => frame.kind)).toEqual(["gap", "closed"]);
+      expect(journal.snapshotAt().hasGap).toBe(true);
+    } finally {
+      opened.dispose?.();
+    }
+  });
 }
 
 export type { JournalContractHarness, JournalContractOpenOptions };

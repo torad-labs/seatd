@@ -47,7 +47,13 @@ function isProcessCoverage(value: JsonValue | undefined): value is PipeProcessCo
 }
 
 function isFactEvidence(value: JsonValue | undefined): value is PipeFactEvidence {
-  return value === "protocol" || value === "transcript" || value === "process" || value === "inferred";
+  return (
+    value === "protocol" ||
+    value === "transcript" ||
+    value === "process" ||
+    value === "inferred" ||
+    value === "read"
+  );
 }
 
 function isEntityKind(value: JsonValue | undefined): value is PipeEntityKind {
@@ -64,6 +70,8 @@ function isEntityKind(value: JsonValue | undefined): value is PipeEntityKind {
 function isOutcomeStatus(value: JsonValue | undefined): value is PipeOutcomeStatus {
   return (
     value === "accepted" ||
+    value === "entered" ||
+    value === "applied" ||
     value === "completed" ||
     value === "refused" ||
     value === "failed" ||

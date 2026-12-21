@@ -205,3 +205,23 @@ test("fleet meter never bills context snapshots as spend or token burn", () => {
   expect(snap.attempts["att-1"]).toMatchObject({ tokens: 0, spendUsd: 0, contextTokens: CONTEXT_TOKENS });
   expect(snap.rejections.map((entry) => entry.factId)).toEqual(["c2", "c3"]);
 });
+
+test("a dispatched turn belongs to the owner at confirmed entry", () => {
+  const meter = createFleetMeterConsumer({
+    catalog: METER_CATALOG,
+    initialOwner: { attemptId: "early", owner: "worker-a", workId: "work-1" },
+  });
+  const opening = makeFact("opened", "turnOpened", { payload: { turn: "turn", opener: "in" } });
+  expect(meter.consumeFact(opening, TIME_HUNDRED)).toBe(true);
+  const owner = { attemptId: "current", owner: "worker-b", workId: "work-2" };
+  meter.setActiveOwner(owner);
+  const entry = makeFact("entry", "input", {
+    parents: ["opened"],
+    payload: { input: "in", turn: "turn", status: "entered" },
+  });
+  expect(meter.recordTurnEntry(entry)).toEqual(owner);
+  expect(meter.consumeFact(entry, TIME_ONE_TEN)).toBe(true);
+  const { attempts } = meter.snapshot(TIME_ONE_TWENTY);
+  expect(attempts.current?.turnsOpened).toBe(1);
+  expect(attempts.early).toBeUndefined();
+});

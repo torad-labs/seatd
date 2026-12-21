@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
@@ -127,6 +129,7 @@ test("seatd-pipe --stream-v2 fast-exiting command is discoverable after exit wit
     const after = await runReadV2(dir, ["--after", "0"]);
     expect(after.code).toBe(0);
     const frames = parseNdjsonLines(after.text);
+    expect(frames.find((frame) => frame.kind === "process")).toMatchObject({ coverage: "partial" });
     expect(collectOutputBytes(frames, "stdout")).toEqual(rawStdout);
     expect(collectOutputBytes(frames, "stderr")).toEqual(textEncoder.encode("err-tail"));
     expect(summarizeCapturedFrames(frames)).toEqual({
@@ -187,6 +190,83 @@ test("seatd-pipe --read-v2 live late subscription receives historical catch-up a
     const frames = parseNdjsonLines(readerText);
     expect(new TextDecoder().decode(collectOutputBytes(frames, "stdout"))).toBe("before\nafter\n");
     expect(frames.at(-1)).toMatchObject({ kind: "closed", code: 0, sealed: true });
+  } finally {
+    removeTree(dir);
+  }
+});
+
+async function submitSocketAction(socketPath: string, payload: JsonValue): Promise<JsonValue> {
+  const encoded = encodeFrame(payload);
+  if (!encoded.ok) {
+    throw new Error("failed to encode action frame");
+  }
+  const reply = Promise.withResolvers<JsonValue>();
+  const decoder = new FrameDecoder({ maxFramesPerPush: 1 });
+  await Bun.connect({
+    unix: socketPath,
+    socket: {
+      open(socket: Bun.Socket): void {
+        socket.write(encoded.value);
+      },
+      data(_socket: Bun.Socket, chunk: Uint8Array): void {
+        const [first] = decoder.push(chunk).frames;
+        if (first?.kind === "payload") {
+          reply.resolve(first.payload);
+        }
+      },
+      close(): void {
+        reply.reject(new Error("no action receipt"));
+      },
+      error(_socket: Bun.Socket, error: Error): void {
+        reply.reject(error);
+      },
+    },
+  });
+  return await reply.promise;
+}
+
+test("seatd-pipe --stream-v2 routes managed actions over actions.sock into the child and durable journal", async () => {
+  const dir = `${await realPathOf("/tmp")}/pipe-v2-act-${crypto.randomUUID()}`;
+  const script = 'printf "ready\\n"; IFS= read -r line; printf "got:%s\\n" "$line"';
+  try {
+    const launcher = Bun.spawn(
+      [process.execPath, ENTRY, "--root", `${dir}-absent`, "--stream-v2", dir, "--", "/bin/sh", "-c", script],
+      { env: baseEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+    );
+    const readyReader = launcher.stdout.getReader();
+    const first = await readyReader.read();
+    expect(new TextDecoder().decode(first.value)).toBe("ready\n");
+
+    const token = (await Bun.file(`${dir}/owner.token`).text()).trim();
+    const identity: { readonly source: string } = await Bun.file(`${dir}/identity.json`).json();
+    const receipt = await submitSocketAction(`${dir}/actions.sock`, {
+      token,
+      action: {
+        sender: "host",
+        id: "act-sock-1",
+        source: identity.source,
+        expectedGeneration: 1,
+        class: "ordinary",
+        kind: "input",
+        payload: { text: "via-action-socket" },
+      },
+    });
+    expect(receipt).toMatchObject({ id: "act-sock-1", outcome: "accepted" });
+
+    const second = await readyReader.read();
+    await launcher.stdin.end();
+    readyReader.releaseLock();
+    expect(new TextDecoder().decode(second.value)).toBe("got:via-action-socket\n");
+    expect(await launcher.exited).toBe(0);
+
+    const after = await runReadV2(dir, ["--after", "0"]);
+    const frames = parseNdjsonLines(after.text);
+    expect(frames.some((frame) => frame.kind === "action" && frame.actionId === "act-sock-1")).toBe(true);
+    expect(
+      frames.some(
+        (frame) => frame.kind === "outcome" && frame.actionId === "act-sock-1" && frame.status === "applied",
+      ),
+    ).toBe(true);
   } finally {
     removeTree(dir);
   }

@@ -10,11 +10,17 @@ import type { PipeStreamSnapshot } from "./pipe-journal.types.ts";
 const DEFAULT_MAX_PENDING_FRAMES = 1024;
 const DEFAULT_MAX_PENDING_BYTES = 262_144;
 
+interface QueuedFrame {
+  readonly frame: PipeStreamV2Frame;
+  readonly byteLength: number;
+}
+
 interface SubscriberEntry {
   readonly id: string;
   readonly listener: PipeJournalListener;
   readonly maxPendingFrames: number;
   readonly maxPendingBytes: number;
+  readonly backlog: QueuedFrame[];
   isActive: boolean;
   lastDeliveredSeq: number;
   pendingFrames: number;
@@ -49,24 +55,47 @@ function frameByteLengthOf(frame: PipeStreamV2Frame, provided?: number): number 
   return 0;
 }
 
+function drainBacklog(entry: SubscriberEntry): boolean {
+  while (entry.backlog.length > 0) {
+    const [head] = entry.backlog;
+    if (head === undefined || !entry.listener.onFrame(head.frame)) {
+      return false;
+    }
+    entry.backlog.shift();
+    entry.lastDeliveredSeq = head.frame.seq;
+    entry.pendingFrames -= 1;
+    entry.pendingBytes -= head.byteLength;
+  }
+  return true;
+}
+
 function deliverToEntry(entry: SubscriberEntry, frame: PipeStreamV2Frame, byteLength: number): boolean {
   if (!entry.isActive) {
     return false;
   }
-  if (entry.listener.onFrame(frame)) {
+  if (drainBacklog(entry) && entry.listener.onFrame(frame)) {
     entry.lastDeliveredSeq = frame.seq;
-    entry.pendingFrames = 0;
-    entry.pendingBytes = 0;
     return true;
   }
+  entry.backlog.push({ frame, byteLength });
   entry.pendingFrames += 1;
   entry.pendingBytes += byteLength;
   if (entry.pendingFrames > entry.maxPendingFrames || entry.pendingBytes > entry.maxPendingBytes) {
+    entry.backlog.length = 0;
     entry.isActive = false;
     entry.listener.onCutOff?.("reader fell behind pending bound", entry.lastDeliveredSeq);
     return false;
   }
   return true;
+}
+
+function finishReader(entry: SubscriberEntry): void {
+  entry.isActive = false;
+  if (entry.backlog.length > 0) {
+    entry.listener.onCutOff?.("reader has pending frames at end", entry.lastDeliveredSeq);
+    return;
+  }
+  entry.listener.onEnd?.();
 }
 
 function pendingLimitsOf(request: PipeJournalReadRequest): {
@@ -139,6 +168,7 @@ function createJournalBroker(prefix: string): JournalBroker {
       listener,
       maxPendingFrames: limits.maxPendingFrames,
       maxPendingBytes: limits.maxPendingBytes,
+      backlog: [],
       isActive: true,
       lastDeliveredSeq: 0,
       pendingFrames: 0,
@@ -151,8 +181,7 @@ function createJournalBroker(prefix: string): JournalBroker {
       }
     }
     if (request.kind === "range" || source.isClosed) {
-      entry.isActive = false;
-      listener.onEnd?.();
+      finishReader(entry);
     } else {
       subscribers.set(id, entry);
     }
@@ -168,8 +197,7 @@ function createJournalBroker(prefix: string): JournalBroker {
     }
     if (frame.kind === "closed") {
       for (const entry of subscribers.values()) {
-        entry.isActive = false;
-        entry.listener.onEnd?.();
+        finishReader(entry);
       }
       subscribers.clear();
     }

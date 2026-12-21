@@ -11,6 +11,7 @@ import {
   buildTranslatorAction,
   emptyTranslatorOutput,
   framedWire,
+  parseTargetEntity,
   parseWireLine,
 } from "./translator-wire.policy.ts";
 
@@ -133,6 +134,14 @@ class FilterTranslatorState implements PipeTranslator {
     if (isObject(record.payload)) {
       ({ payload } = record);
     }
+    const targetEntity = parseTargetEntity(record.targetEntity);
+    if (record.targetEntity !== undefined && targetEntity === undefined) {
+      throw new Error("invalid filter action targetEntity");
+    }
+    let workId: string | undefined;
+    if (isName(record.workId)) {
+      ({ workId } = record);
+    }
     const action = buildTranslatorAction({
       id,
       source: this.context.source,
@@ -140,6 +149,8 @@ class FilterTranslatorState implements PipeTranslator {
       generation: this.generation,
       name: record.name,
       payload,
+      ...(targetEntity !== undefined && { targetEntity }),
+      ...(workId !== undefined && { workId }),
     });
     return { frames: [], actions: [action] };
   }

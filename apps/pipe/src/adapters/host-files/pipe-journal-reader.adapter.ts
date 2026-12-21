@@ -100,6 +100,9 @@ function stateFromJournalFrames(
   if (receipt?.health === "unhealthy") {
     return { kind: "unhealthy", openDescriptors: 0, reason: "recorded unhealthy", hasGap: true };
   }
+  if (frames.length > 0 || receipt !== undefined) {
+    return { kind: "unhealthy", openDescriptors: 0, reason: "recovered unclosed journal", hasGap: true };
+  }
   return { ...INITIAL_JOURNAL_STATE, hasGap };
 }
 

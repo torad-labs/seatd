@@ -16,10 +16,19 @@ interface MutableAttempt {
   readonly provenances: Set<string>;
 }
 
+interface TentativeTurn {
+  readonly binding: SeatOwnerBinding;
+  readonly factId: string;
+}
+
 const UNASSIGNED_OWNER: SeatOwnerBinding = { attemptId: "unassigned", owner: "unassigned" };
 
 function turnKey(generation: number, turn: string): string {
   return `${generation}:${turn}`;
+}
+
+function openerKey(generation: number, opener: string): string {
+  return `${generation}:${opener}`;
 }
 
 function waitDuration(attempt: MutableAttempt, at: number | undefined): number {
@@ -29,12 +38,33 @@ function waitDuration(attempt: MutableAttempt, at: number | undefined): number {
   return attempt.waitedMs + Math.max(0, at - attempt.waitingSince);
 }
 
+function isUntouchedAttempt(attempt: MutableAttempt): boolean {
+  return (
+    attempt.turnsOpened === 0 &&
+    attempt.turnsEnded === 0 &&
+    attempt.tokens === 0 &&
+    attempt.spendUsd === 0 &&
+    attempt.timeMs === 0 &&
+    attempt.contextTokens === undefined &&
+    attempt.openQuestions.size === 0 &&
+    attempt.openApprovals.size === 0 &&
+    attempt.waitingSince === undefined &&
+    attempt.waitedMs === 0 &&
+    attempt.provenances.size === 0
+  );
+}
+
 class MeterOwnershipTable {
   readonly attempts = new Map<string, MutableAttempt>();
   readonly turnBindings = new Map<string, SeatOwnerBinding>();
   readonly turnScopeBindings = new Map<string, SeatOwnerBinding>();
+  readonly confirmedTurns = new Set<string>();
+  readonly tentativeTurns = new Map<string, TentativeTurn>();
+  readonly openerToTurn = new Map<string, string>();
   readonly inputBindings = new Map<string, SeatOwnerBinding>();
+  readonly confirmedInputs = new Set<string>();
   readonly factBindings = new Map<string, SeatOwnerBinding>();
+  readonly tentativeFactIds = new Set<string>();
   readonly promptBindings = new Map<
     string,
     { readonly attempt: SeatOwnerBinding; readonly kind: "permission" | "question" }
@@ -73,12 +103,55 @@ class MeterOwnershipTable {
     return undefined;
   }
 
-  bindTurn(generation: number, turn: string, binding: SeatOwnerBinding): void {
-    const key = turnKey(generation, turn);
-    if (!this.turnBindings.has(key)) {
-      this.turnBindings.set(key, binding);
-      this.turnScopeBindings.set(turn, binding);
+  resolveConfirmedParent(parents: readonly string[]): SeatOwnerBinding | undefined {
+    for (const parentId of parents) {
+      if (!this.tentativeFactIds.has(parentId)) {
+        const bound = this.factBindings.get(parentId);
+        if (bound !== undefined) {
+          return bound;
+        }
+      }
     }
+    return undefined;
+  }
+
+  bindTurn(
+    generation: number,
+    turn: string,
+    options: { readonly binding: SeatOwnerBinding; readonly isConfirmed: boolean },
+  ): void {
+    const key = turnKey(generation, turn);
+    if (this.confirmedTurns.has(key)) {
+      return;
+    }
+    this.turnBindings.set(key, options.binding);
+    this.turnScopeBindings.set(turn, options.binding);
+    if (options.isConfirmed) {
+      this.confirmedTurns.add(key);
+    }
+  }
+
+  confirmTurnFromInput(generation: number, turn: string, binding: SeatOwnerBinding): void {
+    const key = turnKey(generation, turn);
+    const tentative = this.tentativeTurns.get(key);
+    if (tentative !== undefined) {
+      this.tentativeTurns.delete(key);
+      this.tentativeFactIds.delete(tentative.factId);
+      this.factBindings.set(tentative.factId, binding);
+      if (tentative.binding.attemptId !== binding.attemptId) {
+        const previousAttempt = this.attempts.get(tentative.binding.attemptId);
+        if (previousAttempt !== undefined && previousAttempt.turnsOpened > 0) {
+          previousAttempt.turnsOpened -= 1;
+          if (isUntouchedAttempt(previousAttempt)) {
+            this.attempts.delete(tentative.binding.attemptId);
+          }
+        }
+        this.ensureAttempt(binding).turnsOpened += 1;
+      }
+    }
+    this.turnBindings.set(key, binding);
+    this.turnScopeBindings.set(turn, binding);
+    this.confirmedTurns.add(key);
   }
 
   bindInputEntry(
@@ -88,22 +161,32 @@ class MeterOwnershipTable {
     if (core.payload.status !== "entered" && core.payload.status !== "absorbed") {
       return undefined;
     }
-    let existingTurn: SeatOwnerBinding | undefined;
-    if (core.payload.turn !== undefined) {
-      existingTurn = this.turnBindings.get(turnKey(core.generation, core.payload.turn));
+    const associatedTurn =
+      core.payload.turn ?? this.openerToTurn.get(openerKey(core.generation, core.payload.input));
+    const prior = this.inputBindings.get(core.payload.input);
+    if (prior !== undefined && this.confirmedInputs.has(core.payload.input)) {
+      this.factBindings.set(core.id, prior);
+      if (
+        associatedTurn !== undefined &&
+        !this.confirmedTurns.has(turnKey(core.generation, associatedTurn))
+      ) {
+        this.confirmTurnFromInput(core.generation, associatedTurn, prior);
+      }
+      return prior;
     }
-    const binding =
-      existingTurn ??
-      this.inputBindings.get(core.payload.input) ??
-      this.resolveParent(core.parents) ??
-      activeOwner;
+    let confirmedTurnBinding: SeatOwnerBinding | undefined;
+    if (associatedTurn !== undefined && this.confirmedTurns.has(turnKey(core.generation, associatedTurn))) {
+      confirmedTurnBinding = this.turnBindings.get(turnKey(core.generation, associatedTurn));
+    }
+    const binding = confirmedTurnBinding ?? activeOwner ?? this.resolveConfirmedParent(core.parents);
     if (binding === undefined) {
       return undefined;
     }
+    this.confirmedInputs.add(core.payload.input);
     this.inputBindings.set(core.payload.input, binding);
     this.factBindings.set(core.id, binding);
-    if (core.payload.turn !== undefined) {
-      this.bindTurn(core.generation, core.payload.turn, binding);
+    if (associatedTurn !== undefined) {
+      this.confirmTurnFromInput(core.generation, associatedTurn, binding);
     }
     return binding;
   }
@@ -112,29 +195,42 @@ class MeterOwnershipTable {
     core: Extract<MeterCoreFact, { readonly name: "turnOpened" }>,
     activeOwner: SeatOwnerBinding | undefined,
   ): SeatOwnerBinding | undefined {
-    let fromOpener: SeatOwnerBinding | undefined;
+    const key = turnKey(core.generation, core.payload.turn);
     if (core.payload.opener !== null) {
-      fromOpener = this.inputBindings.get(core.payload.opener);
+      this.openerToTurn.set(openerKey(core.generation, core.payload.opener), core.payload.turn);
     }
+    if (this.confirmedTurns.has(key)) {
+      const confirmed = this.turnBindings.get(key);
+      if (confirmed !== undefined) {
+        this.factBindings.set(core.id, confirmed);
+      }
+      return confirmed;
+    }
+    let confirmedOpener: SeatOwnerBinding | undefined;
+    if (core.payload.opener !== null && this.confirmedInputs.has(core.payload.opener)) {
+      confirmedOpener = this.inputBindings.get(core.payload.opener);
+    }
+    const isConfirmed = confirmedOpener !== undefined || core.payload.opener === null;
     const binding =
-      this.turnBindings.get(turnKey(core.generation, core.payload.turn)) ??
-      fromOpener ??
-      this.resolveParent(core.parents) ??
+      confirmedOpener ??
+      this.turnBindings.get(key) ??
+      this.resolveConfirmedParent(core.parents) ??
       activeOwner;
     if (binding === undefined) {
       return undefined;
     }
-    this.bindTurn(core.generation, core.payload.turn, binding);
+    this.bindTurn(core.generation, core.payload.turn, { binding, isConfirmed });
     this.factBindings.set(core.id, binding);
+    if (!isConfirmed) {
+      this.tentativeTurns.set(key, { binding, factId: core.id });
+      this.tentativeFactIds.add(core.id);
+    }
     return binding;
   }
 
   bindEntry(core: MeterCoreFact, activeOwner: SeatOwnerBinding | undefined): SeatOwnerBinding | undefined {
     if (core.name === "input") {
       return this.bindInputEntry(core, activeOwner);
-    }
-    if (core.name === "turnOpened") {
-      return this.bindTurnEntry(core, activeOwner);
     }
     return undefined;
   }
