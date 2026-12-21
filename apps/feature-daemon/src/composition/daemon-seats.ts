@@ -27,6 +27,7 @@ import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
+import { nudgingParents } from "./child-seat-nudges.ts";
 import type { Containment } from "./containment.ts";
 import { createSeatCredentials } from "./daemon-access.ts";
 import type { RootBase } from "./daemon-base.ts";
@@ -135,12 +136,13 @@ function createSeats(parts: SeatServiceParts): SeatService {
     holding: base.holding,
     scopes: parts.scopes,
     membership: parts.membership,
-    registry: seatChanges.registryOf(createSeatRepositoryMemory()),
+    registry: createSeatRepositoryMemory(),
     episodes: base.seatProcesses.episodes,
     journal: base.storage.journal,
     storage: base.storage.seatStorage,
     credentials: parts.credentials,
-    screens: seatChanges.screensOf(seatScreensOf(screens)),
+    screens: seatScreensOf(screens),
+    facts: seatChanges,
     // What the extensions answer for an episode, the spawn reply appends after the core's keys.
     extensions: parts.episodes,
     notices: seatNoticesOf(events),
@@ -210,7 +212,11 @@ export interface SeatsGraph {
  */
 export function buildSeats(deps: SeatsDeps): SeatsGraph {
   const { config, base } = deps;
-  const events = createEventService({ limits: config.eventLimits, logger: base.logger });
+  let seatsOrUndefined: SeatService | undefined;
+  const events = nudgingParents(
+    createEventService({ limits: config.eventLimits, logger: base.logger }),
+    () => seatsOrUndefined,
+  );
   const replies = createReplySlot();
   const screens = createSeatScreenService({
     engines: base.screenEngines,
@@ -241,6 +247,7 @@ export function buildSeats(deps: SeatsDeps): SeatsGraph {
     cleanupRecoveryScopes,
   });
   replies.sink = seats;
+  seatsOrUndefined = seats;
   const harnessOf = (seat: SeatName): HarnessProfile | undefined =>
     harnessOfSeat(seat, { seats, harnesses: config.harnesses });
   const submits = seatSubmitsOf({

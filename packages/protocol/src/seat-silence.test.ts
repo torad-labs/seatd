@@ -8,6 +8,7 @@ import {
   MIN_SILENT_FOR_MS,
   SILENT_FOR_CAPABILITY,
 } from "./seat-silence.ts";
+import { CHILD_SEATS_CHANGED_CAPABILITY } from "./verb-pipe-input.ts";
 import { VERB_CAPABILITIES } from "./verbs.ts";
 import { parseSubscribe } from "./verbs-streams.ts";
 
@@ -34,7 +35,7 @@ const MALFORMED_THRESHOLDS: readonly JsonValue[] = [
 
 test("the daemon's hello offers silent-for after the capabilities offered before it", () => {
   const hello = helloCapabilities(VERB_CAPABILITIES);
-  expect(hello.at(-1)).toBe(SILENT_FOR_CAPABILITY);
+  expect(hello.slice(hello.indexOf(SILENT_FOR_CAPABILITY) + 1)).toEqual([CHILD_SEATS_CHANGED_CAPABILITY]);
 });
 
 test("a subscription without silentForMs reads as protocol 1 reads it", () => {

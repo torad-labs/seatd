@@ -185,6 +185,7 @@ function portOf(state: SessionState): PipeSession {
     },
     target: (): PipeTarget | undefined => state.target,
     isTargetPending: (): boolean => state.isTargetPending,
+    isReady: (): boolean => state.hasLauncherAsked,
     interrupt: (): Promise<PipeWrite> => Promise.resolve(interrupt(state)),
     running: (): readonly string[] => [...state.tools],
     detach: (_seat: SeatName, toolUse: string): Promise<PipeWrite> => Promise.resolve(detach(state, toolUse)),
@@ -202,6 +203,7 @@ function setupOf(
   | "setHasLines"
   | "setTarget"
   | "setTargetPending"
+  | "setLauncherAsked"
   | "setShowsDequeue"
   | "setShowsQueuedWords"
   | "setShowsCancelRemoval"
@@ -219,6 +221,9 @@ function setupOf(
     },
     setTargetPending: (isPending: boolean): void => {
       state.isTargetPending = isPending;
+    },
+    setLauncherAsked: (hasAsked: boolean): void => {
+      state.hasLauncherAsked = hasAsked;
     },
     setShowsDequeue: (isShown: boolean): void => {
       state.isDequeueShown = isShown;
@@ -250,6 +255,7 @@ function createPipeSessionMemory(): PipeSessionMemory {
     cancelAnswerHeld: undefined,
     target: undefined,
     isTargetPending: false,
+    hasLauncherAsked: true,
     tools: [],
     queue: [],
     facts: [],

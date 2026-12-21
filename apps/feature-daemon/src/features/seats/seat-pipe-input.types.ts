@@ -49,7 +49,11 @@ interface PipeLineOut {
   readonly isPinned?: true | undefined;
 }
 
-type PipeControlCapabilityName = "desktop-set-model" | "pipe-set-model" | "answer-question";
+type PipeControlCapabilityName =
+  | "desktop-set-model"
+  | "pipe-set-model"
+  | "answer-question"
+  | "child-seats-changed";
 
 interface PipeQuestionAnnotation {
   readonly notes?: string | undefined;
@@ -91,6 +95,8 @@ type PipeControlOutcomeIn =
 interface PipeTakeResult {
   readonly next: PipeLineOut | undefined;
   readonly control?: PipeControlCommandOut | undefined;
+  /** A seat the program started began, changed activity or ended since the launcher last heard (`childSeatsChanged`). */
+  readonly childSeatsChanged?: true | undefined;
 }
 
 /**
@@ -177,6 +183,8 @@ interface PipeInputs {
   hasCapability(seat: SeatName, capability: PipeControlCapabilityName): boolean;
   /** Settle any pending lines or control commands when a pipe seat's process ends. */
   onSeatEnded(seat: SeatName, token: string): void;
+  /** A seat `seat`'s program started began, changed activity or ended: its launcher hears so on its ask, if it asked to. */
+  childSeatsChanged(seat: SeatName): void;
 }
 
 interface SentLineOptions {

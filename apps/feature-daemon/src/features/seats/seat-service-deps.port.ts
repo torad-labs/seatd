@@ -23,6 +23,7 @@ import type { ProviderTrustSettings } from "./provider-trust.policy.ts";
 import type { SeatRepository } from "./seat.repository.ts";
 import type { EpisodeEnd, ScopeStopLimits, SeatExit } from "./seat.types.ts";
 import type { SeatCredentials } from "./seat-credentials.port.ts";
+import type { SeatFacts } from "./seat-facts.port.ts";
 import type { SeatForeground } from "./seat-foreground.port.ts";
 import type { SeatHolding } from "./seat-holding.port.ts";
 import type { SeatLauncher } from "./seat-launcher.port.ts";
@@ -95,6 +96,8 @@ export interface SeatServiceDeps {
   readonly screens: SeatScreens;
   readonly extensions: EpisodeExtensions;
   readonly notices: SeatNotices;
+  /** Who hears each committed seat transition and change of screen (`seat-facts.port.ts`). */
+  readonly facts: SeatFacts;
   readonly trust: ProviderTrust;
   readonly clock: Clock;
   readonly logger: Logger;
