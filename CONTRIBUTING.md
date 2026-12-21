@@ -188,6 +188,27 @@ the project's runner, `bun --bun x --no-install <tool>`, so a package's `node`
 shebang runs on Bun and a tool missing from `node_modules` fails instead of
 being fetched at an unpinned version.
 
+### Before independent review
+
+Run `bun run pre-review` on the candidate, or use the green
+`Pre-review (ubuntu-latest)` result for that head. Don't request or start
+review on a failed, missing or older result. Include the checked commit
+and result in the handoff. One pass is enough; don't repeat a green run
+on identical inputs.
+
+This runs the frozen install, whole-tree Biome, dependency-cruiser, knip,
+the shard check, ast-grep, both type checks and unit tests. It needs no
+native build, browser or system services. The three ACP models use 50
+orderings each per generated property at a fixed seed here, alongside
+their pinned regressions and coverage cases. CI runs this unit pass in
+the existing Linux static job. The full suite, its normal generated
+draws, platform checks and any required deep sweep still run separately.
+
+For a state change, exercise a late or duplicate event after replacement
+or close. For a checker, remove or duplicate the expected event and show
+that the test catches it. For a readiness test, show that the condition
+stays false without the action. These are behavioral checks, not lint.
+
 ### The full check
 
 ```sh
@@ -706,8 +727,9 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
 
 - Fill in the pull request template and link the issue it closes.
 - Aim to merge within ten minutes of finishing the change, including the
-  push, independent review and CI. Start them together. The full check must
-  pass on Linux and macOS in CI; a second local pass isn't required.
+  push, independent review and CI. Start review as soon as the pre-review
+  check passes, while the rest of CI runs. The full check must pass on
+  Linux and macOS in CI; a second local pass isn't required.
 - Resolve review findings and any required model sweep before merging the
   reviewed head. Don't wait for unrelated work. If a check fails, fix or
   diagnose that failure immediately; the budget never overrides a gate.

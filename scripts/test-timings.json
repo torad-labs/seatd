@@ -837,7 +837,7 @@
     "apps/pipe/src/acp/acp-wakeup-background-labels.test.ts": 20,
     "apps/pipe/src/codex/codex-session-lifecycle.service.test.ts": 20,
     "apps/pipe/src/pipe/pipe-seat-environment.service.integration.test.ts": 20,
-    "apps/cli/src/commands/diagnostics-ux.test.ts": 19,
+    "apps/cli/src/commands/diagnostics-ux.integration.test.ts": 19,
     "apps/feature-daemon/src/adapters/transcripts/transcript-locator-known-session.integration.test.ts": 19,
     "apps/feature-daemon/src/composition/seat-process-start.integration.test.ts": 19,
     "apps/feature-daemon/src/composition/server-world/server-connection-input-modes.service.test.ts": 19,

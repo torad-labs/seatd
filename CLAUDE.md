@@ -84,8 +84,12 @@ a daemon crash; reboot recovery is proven separately; and live messaging and the
   unrelated changes in the tree.
 - Work lands on `main` by a pull request, with the whole check green and a fresh, independent review resolved.
 - **Ten minutes from the last substantive edit to merge.** Include commit, push, checks and review in that
-  budget. Open the PR promptly. Start independent review as soon as the diff is reviewable, alongside CI and
-  any required ACP sweep, not after them. An unanswered proposal is not a running review.
+  budget. Open the PR promptly and start any required ACP sweep alongside CI.
+- **Before requesting or starting a review**, require a green `bun run pre-review` on the candidate or
+  `Pre-review (ubuntu-latest)` on that PR head. Fix failures first. Give the reviewer the checked SHA and
+  result; if missing or stale, run the check before reviewing. Start review on green, not after the full CI.
+- For state changes, test a late or repeated event against the next owner. For a checker or readiness test,
+  prove it rejects the broken case. A passing happy path alone does not cover either.
 - One owner drives the PR through merge. On a correction, review the delta and affected behavior. Don't
   re-run a green suite on the same inputs, refresh an unrelated base or repush for optional polish.
 - On each completion, land the reviewed head as soon as the required checks and applicable proofs pass,
