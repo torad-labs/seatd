@@ -17,6 +17,7 @@ import { rawInitialPaint, sendRawPaint } from "./raw-initial-paint.service.ts";
 import { startScopedStreamFlow } from "./scoped-stream-start.service.ts";
 import { deliverToStream } from "./stream-delivery.service.ts";
 import { removeStream } from "./stream-registry.service.ts";
+import { startSilenceWatch } from "./stream-silence.service.ts";
 import { applyPaint, computePaint, type PreparedPaint, paintViewport } from "./viewport-paint.service.ts";
 import { observerCapFailure } from "./wire-errors.policy.ts";
 
@@ -215,6 +216,13 @@ function releaseHeld(ctx: ConnectionContext, stream: SeatStream): void {
   }
 }
 
+/** A subscriber that asked to hear when its seat goes silent starts its watch once its ack and replay are queued. */
+function watchSilenceAsked(ctx: ConnectionContext, stream: SeatStream, outcome: SeatStreamOutcome): void {
+  if (outcome.kind === "subscribeStream" && outcome.silentForMs !== undefined && !stream.isGone) {
+    startSilenceWatch(ctx, stream, { silentForMs: outcome.silentForMs });
+  }
+}
+
 /** The outcome of a verb that opens a stream: an attach, a subscribe, or a scoped subscribe. */
 export type StreamOutcome = Extract<
   DispatchOutcome,
@@ -274,6 +282,7 @@ export function startStreamFlow(ctx: ConnectionContext, outcome: StreamOutcome):
     applyPaint(ctx, { stream, prepared: initialPaint });
   }
   releaseHeld(ctx, stream);
+  watchSilenceAsked(ctx, stream, outcome);
   if (!(ctx.isEnded || ctx.hasReleased) && ctx.streams.length === 0 && ctx.state.kind === "streaming") {
     ctx.steer.feed({ kind: "lastObserverGone" });
   }

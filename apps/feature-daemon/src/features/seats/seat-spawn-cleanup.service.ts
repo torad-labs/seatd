@@ -91,19 +91,6 @@ function releaseAttemptProcess(
   }
 }
 
-function closeAttemptScreen(generation: SeatGeneration, scope: ScopeName | undefined): void {
-  const { core, seat, runtime } = generation;
-  if (!runtime.isScreenOpen) {
-    return;
-  }
-  runtime.isScreenOpen = false;
-  try {
-    core.deps.screens.close(seat);
-  } catch (error) {
-    core.deps.logger.warn("spawn cleanup could not close its screen", { seat, scope, error: String(error) });
-  }
-}
-
 /**
  * Defensive: no live record exists to drive (the registry write itself failed), so reap only this
  * attempt's child as best effort. The name cannot be held without a record.
@@ -138,10 +125,25 @@ function reapOrphanAttempt(
         core.deps.credentials.revoke(seat);
       }
       core.deps.registry.remove(seat);
+      core.facts.committed({ kind: "removed", seat, episode: record?.episode });
       core.runtimes.delete(seat);
       // The record left without a transition, so the slot it held is announced here.
       releaseAfterChange(core);
     }
+  }
+}
+
+/** Closes the screen a launch attempt opened, if it is still open; a close that throws is only logged. */
+export function closeAttemptScreen(generation: SeatGeneration, scope: ScopeName | undefined): void {
+  const { core, seat, runtime } = generation;
+  if (!runtime.isScreenOpen) {
+    return;
+  }
+  runtime.isScreenOpen = false;
+  try {
+    core.deps.screens.close(seat);
+  } catch (error) {
+    core.deps.logger.warn("spawn cleanup could not close its screen", { seat, scope, error: String(error) });
   }
 }
 

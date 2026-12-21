@@ -738,7 +738,7 @@ Item receipts include `accepted` (with `ahead`), `held` (with a reason), `enteri
 receipt. Control replies use `done` or `refused`. `send` normally returns on `accepted`; `--wait` returns on `entered`
 or an earlier final receipt, not on the agent's reply. A `now` promotion can be refused while the item stays queued.
 In `pending`, `count` counts non-final items while `messages` holds receipt records and can contain more entries.
-Cancelling a returned PTY item leaves its words in the input box. Disconnecting does not cancel a queued item. Over
+Cancelling a returned PTY item leaves its words in the input box. Disconnecting does not cancel a queued item. A daemon restart does not end a pipe item whose line was already handed to the program: the next daemon reads the program's transcript from where it stood before the line went and answers `entered`, `cancelled`, or `uncertain` if the transcript never shows the line, and it never sends the line again. Over
 the main socket, `inboxStatus(seat, id)` (capability `durable-inbox`) replays stored answers even after the seat has
 ended. From TypeScript use `@seatd/client/inbox`. Continuing from the earlier TypeScript example, after checking
 `root.ok`:

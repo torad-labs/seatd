@@ -12,6 +12,8 @@ export const SEAT_EVENT_KIND = {
   diverged: "diverged",
   spawned: "spawned",
   activity: "activity",
+  silent: "silent",
+  resumed: "resumed",
 } as const;
 
 export type SeatEventKind = (typeof SEAT_EVENT_KIND)[keyof typeof SEAT_EVENT_KIND];

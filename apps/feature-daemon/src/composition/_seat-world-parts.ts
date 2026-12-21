@@ -1,3 +1,4 @@
+import { nudgingParents } from "#composition/child-seat-nudges.ts";
 import {
   type AccessService,
   createAccessService,
@@ -42,7 +43,13 @@ import type { ManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { seatCapCeilingsOf } from "./cap-ceilings.ts";
-import { createReplySlot, createSeatScreenService, seatNoticesOf, seatScreensOf } from "./seat-bridges.ts";
+import {
+  createReplySlot,
+  createSeatChangeFeed,
+  createSeatScreenService,
+  seatNoticesOf,
+  seatScreensOf,
+} from "./seat-bridges.ts";
 
 /*
  * The parts of the seat world that need nothing of its own types: the counting ids, the trust and
@@ -213,7 +220,11 @@ export interface SeatServices {
 export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
   const { clock, logger } = wiring;
   const access = createWorldAccess(wiring);
-  const events = createEventService({ limits: DEFAULT_EVENT_LIMITS, logger });
+  let seatsOrUndefined: SeatService | undefined;
+  const events = nudgingParents(
+    createEventService({ limits: DEFAULT_EVENT_LIMITS, logger }),
+    () => seatsOrUndefined,
+  );
   const replies = createReplySlot();
   const screens = createSeatScreenService({ engines: wiring.engines, events, replies, clock, logger });
   const seatInput = createSeatInputGate();
@@ -228,6 +239,7 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
     storage: wiring.storage,
     credentials: credentialsOf(access),
     screens: seatScreensOf(screens),
+    facts: createSeatChangeFeed(logger),
     extensions: wiring.extensions ?? NO_EPISODE_EXTENSIONS,
     notices: seatNoticesOf(events),
     trust: PROVIDER_TRUST,
@@ -238,6 +250,7 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
     ...wiring.names,
   });
   replies.sink = seats;
+  seatsOrUndefined = seats;
   return { access, events, screens, seatInput, seats };
 }
 

@@ -106,6 +106,14 @@ an agent notification is never a Desktop control request. Model and effort readb
 applied values, not host configuration files.
 
 A first inbox message stays accepted until its launcher asks for input. A write is not proof of entry.
+A pipe line handed over before a daemon restart is restored in the session and judged from the transcript, never
+handed again; one the launcher never confirmed and the transcript never shows is `uncertain`. Each restored line is
+read on its own cursor, from its row's mark, by its uuid alone and record by whole record, until it is judged, so
+neither another line's mark nor a record half written when the daemon looked can hide it; a line whose child was
+replaced is read from its original transcript. The restarted daemon knows no launcher's child until the launcher
+asks for input, so an unknown or pending target spares a restored line within the first poll's window, and a pending
+one after it only while the launcher still asks; once it has asked and names no child, or another, or has stopped
+asking, the line's bridge was replaced.
 The daemon uses the target launcher's own Desktop capability for a model change. A missing answer is
 uncertain, not permission to switch again on a different connection.
 
@@ -417,6 +425,42 @@ paths testable without spinning up an operating system service.
 | Closed-loop submit and turn entry | Decide when the terminal is ready to take input and how to observe, submit or refuse a typed turn. |
 | Message delivery | Tracks the progress and outcome of a queued message. |
 
+### Seat facts
+
+The seat service is the one writer of a seat's record, and it says what it committed through one port,
+`features/seats/seat-facts.port.ts`, wired in composition (`seat-bridges.ts`). Nothing else publishes seat
+changes: no reader learns of a change from a registry or screen write.
+
+| Fact | Says | Keys |
+| --- | --- | --- |
+| `entered` | The seat moved from one lifecycle phase to another (`spawning`, `live`, `killing`, `exitedAwaitingScope`, `settled`, `stuck`). | `seat`, `episode`, `pid`, `from`, `phase` |
+| `leaderReplaced` | A live seat's program was replaced under the same episode. | `seat`, `episode`, `pid`, `previousPid` |
+| `removed` | The seat's record is gone. | `seat`, `episode` |
+| `screen` | The seat's screen was `opened`, `restored`, `reset`, `truncated`, `frozen` or `closed`. | `seat`, `change` |
+
+A fact is published only after the transition it names has run all its effects and the registry holds the
+result, and only once the outermost seat operation has returned, so no reader runs inside a transition. A
+transition whose effect throws publishes the record its earlier effects left in the registry, since the
+registry holds it. A launch's success path runs tentatively: its facts are numbered only if the launch
+answers success, so a spawn whose bookkeeping fails, or that was cancelled, is never heard to go live or open
+a screen, and its screen is closed unheard before its cleanup's facts (`killing`, `removed`) are published.
+Only the launching seat's facts are tentative: another seat the operation changes (an extension that stops
+one, say) is heard whether the launch succeeds or not.
+Each fact carries a `revision` that orders the facts of one daemon process without gaps; key reads by
+`seat` and `episode`, never by `revision` across a restart. `episode` is undefined only before a seat's
+first episode opens. A record change that names none of these (a stop retried, a stamp noted) is
+bookkeeping and publishes nothing.
+
+Readers cannot change a decision. The feed hands each fact first to every subscriber of all seats (the fleet
+observer), then to the watchers of that seat (`ServerSeatChanges`: waiting extension calls, attempt leases,
+task signals), who read the seat again. No fact is merged into another, so a lease watcher hears every loss
+of its generation. A reader or watcher that throws is logged; the seat service and the readers after it go
+on. Each subscriber and watcher is disposed on its own. Facts are in-process and volatile; durable answers
+come from the stores that hold them. Watchers still read the registry and the screen when told, so a
+subscriber that changes a seat while the fact is fanned out can move what a later watcher reads, and a wait
+re-reading a failed launch's `killing` row sees its leader's pid as the list shows it, until waits judge the
+fact they are given rather than reread the views.
+
 ## Disposable resource generations
 
 Wire 1 advertises `isolated-seats-v1`. Its three verbs are host-only before parsing. A separate launch verb
@@ -469,7 +513,7 @@ admission capacity refuses new work. See [consumer obligations](agent-integratio
 
 ## Fleet supervision
 
-The compiled `fleet-v1` extension observes the seat registry, renames, existing activity readings and
+The compiled `fleet-v1` extension reads the [seat facts](#seat-facts), renames, existing activity readings and
 content-free Desktop pipe counters. It does not run a separate sampler per viewer. A watch returns a
 complete snapshot and bounded changes from this daemon lifetime; a cursor from another lifetime resets.
 The [task ledger](cli-reference.md#fleet) is a separate, lazily opened SQLite file. Its task machine

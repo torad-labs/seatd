@@ -1,4 +1,5 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { SubscribeEventsFilter } from "@seatd/protocol/subscribe-events-filter";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { GridSize } from "#kernel/grid-size.ts";
 import type { Principal } from "#kernel/principal.ts";
@@ -30,6 +31,8 @@ export type DispatchOutcome =
       readonly kind: "subscribeStream";
       readonly seat: SeatName;
       readonly isExitDetailed: boolean;
+      /** Behind `silent-for`: the subscriber hears `silent` after this long without output, and `resumed`. */
+      readonly silentForMs?: number | undefined;
       /** The name the stream's frames carry, the call's own for a renamed seat; absent, `seat`. */
       readonly label?: SeatName | undefined;
     }
@@ -37,6 +40,8 @@ export type DispatchOutcome =
       readonly kind: "subscribeEventsStream";
       readonly scope: "all" | "group";
       readonly group?: string | undefined;
+      /** What the subscriber narrowed its stream to (`subscribe-events-filter`); absent, everything. */
+      readonly filter?: SubscribeEventsFilter | undefined;
     }
   | { readonly kind: "viewportResize"; readonly seat: SeatName; readonly viewport: GridSize };
 
