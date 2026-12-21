@@ -29,7 +29,57 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: Scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      packaged: ${{ steps.scope.outputs.packaged }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      NO_COLOR: "1"
+    steps:
+      - name: Check out pull request history
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Read the Bun pin
+        if: ${{ github.event_name == 'pull_request' }}
+        id: bun-pin
+        run: |
+          version=$(sh scripts/bun-pin.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Bun
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.bun-pin.outputs.version }}
+
+      - name: Classify workflow scope
+        id: scope
+        env:
+          PULL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PULL_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "packaged=run" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git cat-file -e "${PULL_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_BASE_SHA"
+          git cat-file -e "${PULL_HEAD_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_HEAD_SHA"
+          bun scripts/ci-workflow-scope-check.ts
+
   packaged:
+    needs: scope
+    if: ${{ needs.scope.outputs.packaged != 'skip' }}
     name: Packaged (${{ matrix.label }})
     runs-on: macos-15
     timeout-minutes: 45

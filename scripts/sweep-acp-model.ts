@@ -7,9 +7,8 @@
  *   bun run sweep:acp-model
  *
  * `ACP_SWEEP_SEEDS` fresh seeds (20 by default), each run for `ACP_SWEEP_RUNS` orderings (50,000 by default) through
- * the property itself (`ACP_MODEL_SEED`, `ACP_MODEL_RUNS`): about a minute a seed on the build box. Each seed prints a
- * line; a failing one prints what broke and the command that replays it. Exits 1 when any seed failed, 2 when the
- * environment names no positive count. It is not part of `bun run check`.
+ * the property itself (`ACP_MODEL_SEED`, `ACP_MODEL_RUNS`). Stops remaining and in-flight seeds on the first failure
+ * unless `ACP_SWEEP_KEEP_GOING=1` asks for a full survey. Exits 1 when any seed failed, 2 on invalid counts.
  */
 
 import { workerCountOf } from "./host-sizing.ts";
@@ -28,6 +27,19 @@ const ROOT: string = new URL("..", import.meta.url).pathname;
 /** How the lines of a failing run worth keeping begin: what broke, the shrunk sequence, and its replay command. */
 const REPORTED: readonly string[] = ["Counterexample:", "Replay:", '+   "'];
 
+interface ActiveSweep {
+  readonly shouldKeepGoing: boolean;
+  readonly children: Set<Bun.Subprocess>;
+  hasFailed: boolean;
+}
+
+type SeedOutcome = "passed" | "failed" | "aborted";
+
+interface SeedCounts {
+  readonly passed: number;
+  readonly failed: number;
+}
+
 /** The positive whole number `name` gives, its default when unset, or none when it gives anything else. */
 function countOf(name: string, fallback: number): number | undefined {
   const text = Bun.env[name];
@@ -41,8 +53,35 @@ function countOf(name: string, fallback: number): number | undefined {
   return count;
 }
 
-/** Runs the property from `seed` for `runs` orderings; what it reported when it failed, or none when it held. */
-async function sweepSeed(seed: number, runs: number): Promise<string | undefined> {
+function abortActive(active: ActiveSweep): void {
+  active.hasFailed = true;
+  if (!active.shouldKeepGoing) {
+    for (const child of active.children) {
+      child.kill();
+    }
+  }
+}
+
+function failureLinesOf(output: string, code: number, seed: number): string {
+  const reported = output
+    .split("\n")
+    .filter((line) => REPORTED.some((start) => line.trim().startsWith(start)));
+  if (reported.length === 0) {
+    return `  the property test exited ${code} without a report; run it with ACP_MODEL_SEED=${seed} to see why`;
+  }
+  return reported.map((line) => `  ${line.trim()}`).join("\n");
+}
+
+/** Runs the property from `seed` for `runs` orderings; returns what broke, `"aborted"`, or undefined when it held. */
+async function sweepSeed(
+  seed: number,
+  runs: number,
+  options: { readonly active: ActiveSweep },
+): Promise<{ readonly kind: SeedOutcome; readonly report?: string }> {
+  const { active } = options;
+  if (active.hasFailed && !active.shouldKeepGoing) {
+    return { kind: "aborted" };
+  }
   // Do not reload the replay path from .env.test after removing it from the inherited environment.
   const command = [
     process.execPath,
@@ -66,40 +105,53 @@ async function sweepSeed(seed: number, runs: number): Promise<string | undefined
     stdout: "pipe",
     stderr: "pipe",
   });
+  active.children.add(child);
   const [out, err, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
   ]);
+  active.children.delete(child);
+  if (code !== EXIT_CLEAN && active.hasFailed && !active.shouldKeepGoing) {
+    return { kind: "aborted" };
+  }
   const output = `${out}\n${err}`;
   if (code === EXIT_CLEAN) {
     // A filter that matched no test also exits zero. Require this seed and count on the passing property.
     const marker = `${PROPERTY_NAME} (ACP_MODEL_SEED=${seed}, ${runs} orderings)`;
     if (output.split("\n").some((line) => line.startsWith("(pass) ") && line.includes(marker))) {
-      return undefined;
+      return { kind: "passed" };
     }
-    return `  no passing property reported for ${marker}`;
+    abortActive(active);
+    return { kind: "failed", report: `  no passing property reported for ${marker}` };
   }
-  const reported = output
-    .split("\n")
-    .filter((line) => REPORTED.some((start) => line.trim().startsWith(start)));
-  if (reported.length === 0) {
-    return `  the property test exited ${code} without a report; run it with ACP_MODEL_SEED=${seed} to see why`;
-  }
-  return reported.map((line) => `  ${line.trim()}`).join("\n");
+  abortActive(active);
+  return { kind: "failed", report: failureLinesOf(output, code, seed) };
 }
 
-/** Sweeps `seed` and reports it, adding one to `failed` when it failed. */
-async function sweepAndReport(seed: number, runs: number, failed: number): Promise<number> {
+async function sweepAndReport(
+  seed: number,
+  runs: number,
+  options: { readonly active: ActiveSweep },
+): Promise<SeedOutcome> {
   const started = performance.now();
-  const report = await sweepSeed(seed, runs);
+  const outcome = await sweepSeed(seed, runs, options);
   const seconds = ((performance.now() - started) / MS_PER_SECOND).toFixed(1);
-  if (report === undefined) {
+  if (outcome.kind === "passed") {
     console.log(`seed ${seed}: ${runs} orderings hold every invariant (${seconds} s)`);
-    return failed;
+  } else if (outcome.kind === "failed") {
+    console.log(`seed ${seed}: FAILED (${seconds} s)\n${outcome.report ?? ""}`);
   }
-  console.log(`seed ${seed}: FAILED (${seconds} s)\n${report}`);
-  return failed + 1;
+  return outcome.kind;
+}
+
+function drawDistinctSeeds(seeds: number): Set<number> {
+  const drawn = new Set(crypto.getRandomValues(new Int32Array(seeds)));
+  while (drawn.size < seeds) {
+    const [seed = 0] = crypto.getRandomValues(new Int32Array(1));
+    drawn.add(seed);
+  }
+  return drawn;
 }
 
 async function main(): Promise<number> {
@@ -109,26 +161,36 @@ async function main(): Promise<number> {
     console.error(`ACP_SWEEP_SEEDS (max ${MAX_SEEDS}) and ACP_SWEEP_RUNS must be positive whole numbers`);
     return EXIT_USAGE;
   }
-  // Each property has a process of its own. Workers share only the queue, never a failure counter.
-  const drawn = new Set(crypto.getRandomValues(new Int32Array(seeds)));
-  while (drawn.size < seeds) {
-    const [seed = 0] = crypto.getRandomValues(new Int32Array(1));
-    drawn.add(seed);
-  }
-  const waiting = drawn.values();
-  const worker = async (failures: number): Promise<number> => {
+  const active: ActiveSweep = {
+    shouldKeepGoing: Bun.env.ACP_SWEEP_KEEP_GOING === "1",
+    children: new Set(),
+    hasFailed: false,
+  };
+  const waiting = drawDistinctSeeds(seeds).values();
+  const worker = async (counts: SeedCounts): Promise<SeedCounts> => {
+    if (active.hasFailed && !active.shouldKeepGoing) {
+      return counts;
+    }
     const next = waiting.next();
     if (next.done === true) {
-      return failures;
+      return counts;
     }
-    return await worker(await sweepAndReport(next.value, runs, failures));
+    const kind = await sweepAndReport(next.value, runs, { active });
+    let { passed, failed } = counts;
+    if (kind === "passed") {
+      passed += 1;
+    } else if (kind === "failed") {
+      failed += 1;
+    }
+    return await worker({ passed, failed });
   };
   const cpus = Math.max(1, navigator.hardwareConcurrency);
   const width = Math.min(seeds, cpus, workerCountOf({ asked: undefined, cpus }));
-  const results = await Promise.all(Array.from({ length: width }, () => worker(0)));
-  const failed = results.reduce((sum, count) => sum + count, 0);
-  console.log(`${seeds - failed} of ${seeds} seeds held at ${runs} orderings each`);
-  if (failed > 0) {
+  const results = await Promise.all(Array.from({ length: width }, () => worker({ passed: 0, failed: 0 })));
+  const passed = results.reduce((sum, counts) => sum + counts.passed, 0);
+  const failed = results.reduce((sum, counts) => sum + counts.failed, 0);
+  console.log(`${passed} of ${seeds} seeds held at ${runs} orderings each`);
+  if (failed > 0 || active.hasFailed || passed !== seeds) {
     return EXIT_FAILED;
   }
   return EXIT_CLEAN;
