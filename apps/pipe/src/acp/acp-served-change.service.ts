@@ -80,7 +80,11 @@ function carryServedChanges(state: AcpSessionState, at: number, sentAt: number):
   const carried = state.queuedActions
     .slice(at, sentAt)
     .filter((action) => action.kind === "control" && action.serving !== undefined);
-  const rest = state.queuedActions.filter((action) => !carried.includes(action));
+  if (carried.length === 0) {
+    return at;
+  }
+  const moving = new Set(carried);
+  const rest = state.queuedActions.filter((action) => !moving.has(action));
   reorderQueue(state, [...rest.slice(0, at), ...carried, ...rest.slice(at)]);
   return at + carried.length;
 }

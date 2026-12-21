@@ -78,6 +78,15 @@ test.each<[string, (members: readonly QueuedAction[]) => readonly QueuedAction[]
     ],
   ],
   ["names a copy of a member", withFirstCopied],
+  [
+    "leaves a hole where a member was",
+    (members: readonly QueuedAction[]): readonly QueuedAction[] => {
+      // The others in a new order, and one place never written: no member stands there, not even `undefined`.
+      const order = new Array<QueuedAction>(members.length);
+      order.splice(0, members.length - 1, ...members.slice(1));
+      return order;
+    },
+  ],
 ])("a reorder that %s is refused and changes nothing", (_name, orderOf) => {
   const state = queueOf(message("a"), message("b"), message("c"));
 
@@ -132,4 +141,52 @@ test("a message taken but not given waits again at its place", () => {
 
 test("a queue not made here is refused rather than written", () => {
   expect(() => admitToQueue({ queuedActions: [] }, message("a"))).toThrow("createQueue");
+});
+
+test("a queue deeper than any argument list still loses only what is taken out, and reorders whole", () => {
+  const depth = 2 ** 20;
+  const first = message("first");
+  const last = message("last");
+  const filler = control("filler");
+  const state = queueOf(first);
+  for (let count = 0; count < depth; count += 1) {
+    admitToQueue(state, filler);
+  }
+  admitToQueue(state, last);
+
+  expect(withdrawQueuedWhere(state, (action) => action === first)).toEqual([first]);
+  expect(reorderQueue(state, [last, ...state.queuedActions.slice(0, depth)])).toBe(true);
+  expect(state.queuedActions).toHaveLength(depth + 1);
+  expect(state.queuedActions[0]).toBe(last);
+  expect(state.queuedActions[depth]).toBe(filler);
+});
+
+test.each<[string, (queue: readonly QueuedAction[]) => unknown]>([
+  [
+    "Object.assign empties it",
+    (queue: readonly QueuedAction[]): unknown => Object.assign(queue, { length: 0 }),
+  ],
+  [
+    "a borrowed push adds to it",
+    (queue: readonly QueuedAction[]): unknown => Array.prototype.push.call(queue, message("x")),
+  ],
+  [
+    "Reflect.set replaces a member",
+    (queue: readonly QueuedAction[]): unknown => Reflect.set(queue, 0, message("x")),
+  ],
+  [
+    "Reflect.deleteProperty drops a member",
+    (queue: readonly QueuedAction[]): unknown => Reflect.deleteProperty(queue, 0),
+  ],
+  [
+    "Object.defineProperty replaces a member",
+    (queue: readonly QueuedAction[]): unknown => Object.defineProperty(queue, 0, { value: message("x") }),
+  ],
+])("the queue the session holds refuses a write that does not go through its owner: %s", (_name, write) => {
+  const state = queueOf(message("a"), message("b"));
+
+  expect(() => write(state.queuedActions)).toThrow();
+  expect(namesIn(state)).toEqual(["a", "b"]);
+  admitToQueue(state, message("c"));
+  expect(namesIn(state)).toEqual(["a", "b", "c"]);
 });
