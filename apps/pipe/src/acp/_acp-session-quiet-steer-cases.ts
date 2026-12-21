@@ -36,8 +36,61 @@ const A_REPLY_OF_OTHER_WORDS: readonly QuietOp[] = A_STEER_BEFORE_A_REPLY_OF_OTH
   (_op: QuietOp, at: number): boolean => at !== STEER_AT,
 );
 
+/**
+ * The words of the ended turn its own reply step recorded, with later words said after it: the translator awaits a
+ * record only of those later words, so `agy`'s own reply of the first is its turn's reply (the review of #443).
+ */
+const A_REPLY_OF_WORDS_A_STEP_IN_THE_TURN_RECORDED: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "say", word: 0 },
+  { kind: "reply" },
+  { kind: "say", word: 1 },
+  { kind: "finish", end: "end_turn" },
+  { kind: "update", update: "tool_call" },
+  { kind: "say", word: 0 },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
+/**
+ * The ended turn's words still awaited when `agy`'s own turn begins, then a step of no words read at rest, which
+ * leaves nothing awaited: `agy`'s own reply of those words is its turn's reply (the review of #443).
+ */
+const A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "say", word: 0 },
+  { kind: "finish", end: "end_turn" },
+  { kind: "update", update: "tool_call" },
+  { kind: "work" },
+  { kind: "say", word: 0 },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
+/**
+ * The model's find (`ACP_QUIET_SEED=-642734768`, shrunk): the person's turn ends at a reply the transcript wrote that
+ * ACP said none of, so the translator drew it whole and awaits its record; ACP's late copy of it passes, and `agy`'s own
+ * reply of its first words is read as that record. The turn of `agy`'s own stays running until a person's message.
+ */
+const A_REPLY_THAT_REPEATS_A_DRAWN_REPLY: readonly QuietOp[] = [
+  { kind: "user" },
+  { kind: "read" },
+  { kind: "reply" },
+  { kind: "quiet" },
+  { kind: "echo" },
+  { kind: "update", update: "tool_call" },
+  { kind: "say", word: 0 },
+  { kind: "reply" },
+  { kind: "quiet" },
+];
+
 export {
+  A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD,
   A_REPLY_OF_OTHER_WORDS,
+  A_REPLY_OF_WORDS_A_STEP_IN_THE_TURN_RECORDED,
+  A_REPLY_THAT_REPEATS_A_DRAWN_REPLY,
   A_STEER_BEFORE_A_REPLY_OF_OTHER_WORDS,
   A_STEER_BEFORE_A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
 };

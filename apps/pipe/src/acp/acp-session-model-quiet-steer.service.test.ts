@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import { desktopViewOf } from "./_acp-session-quiet-checks.ts";
 import { runQuietModel } from "./_acp-session-quiet-model.ts";
 import {
+  A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD,
   A_REPLY_OF_OTHER_WORDS,
+  A_REPLY_OF_WORDS_A_STEP_IN_THE_TURN_RECORDED,
+  A_REPLY_THAT_REPEATS_A_DRAWN_REPLY,
   A_STEER_BEFORE_A_REPLY_OF_OTHER_WORDS,
   A_STEER_BEFORE_A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
 } from "./_acp-session-quiet-steer-cases.ts";
@@ -12,28 +15,33 @@ import {
  * record once the turn ends, as they do with no steer (`acp-session-model-quiet.service.test.ts`).
  */
 
-test("agy's own reply that repeats the words of an ended turn a message was steered into is read as their record: the turn stays running until a person's message", async () => {
-  const open = await runQuietModel(A_STEER_BEFORE_A_REPLY_THAT_REPEATS_UNRECORDED_WORDS);
-  const opsEnd = open.trace.findIndex((event) => event.kind === "ops_end");
-  expect(open.broken).toEqual([]);
-  expect(desktopViewOf(open.trace.slice(0, opsEnd)).told).toBe("running");
-  const ended = await runQuietModel([
-    ...A_STEER_BEFORE_A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
-    { kind: "user" },
-  ]);
-  expect(ended.broken).toEqual([]);
-});
-
 test.each([
-  ["", A_REPLY_OF_OTHER_WORDS],
-  [" a message was steered into", A_STEER_BEFORE_A_REPLY_OF_OTHER_WORDS],
+  [
+    "the words of an ended turn a message was steered into",
+    A_STEER_BEFORE_A_REPLY_THAT_REPEATS_UNRECORDED_WORDS,
+  ],
+  ["a reply the ended turn drew from the transcript", A_REPLY_THAT_REPEATS_A_DRAWN_REPLY],
 ])(
-  "agy's own reply of other words than an ended turn%s said is its turn's reply: checked, it ends that turn once quiet",
+  "agy's own reply that repeats %s is read as their record: the turn stays running until a person's message",
   async (_name, ops) => {
-    const found = await runQuietModel(ops);
-    const opsEnd = found.trace.findIndex((event) => event.kind === "ops_end");
-    expect(found.broken).toEqual([]);
-    expect(found.checked).toBeGreaterThan(0);
-    expect(desktopViewOf(found.trace.slice(0, opsEnd)).told).toBe("idle");
+    const open = await runQuietModel(ops);
+    const opsEnd = open.trace.findIndex((event) => event.kind === "ops_end");
+    expect(open.broken).toEqual([]);
+    expect(desktopViewOf(open.trace.slice(0, opsEnd)).told).toBe("running");
+    const ended = await runQuietModel([...ops, { kind: "user" }]);
+    expect(ended.broken).toEqual([]);
   },
 );
+
+test.each([
+  ["other words than an ended turn said", A_REPLY_OF_OTHER_WORDS],
+  ["other words than an ended turn a message was steered into said", A_STEER_BEFORE_A_REPLY_OF_OTHER_WORDS],
+  ["the words of an ended turn its own step recorded", A_REPLY_OF_WORDS_A_STEP_IN_THE_TURN_RECORDED],
+  ["an ended turn's words, after a step of none read at rest", A_REPLY_AFTER_A_STEP_CLEARED_THE_RECORD],
+])("agy's own reply of %s is its turn's reply: checked, it ends that turn once quiet", async (_name, ops) => {
+  const found = await runQuietModel(ops);
+  const opsEnd = found.trace.findIndex((event) => event.kind === "ops_end");
+  expect(found.broken).toEqual([]);
+  expect(found.checked).toBeGreaterThan(0);
+  expect(desktopViewOf(found.trace.slice(0, opsEnd)).told).toBe("idle");
+});

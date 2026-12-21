@@ -25,6 +25,7 @@ import {
   type OwnTurn,
 } from "./_acp-session-quiet-own.ts";
 import { noteReached } from "./_acp-session-quiet-reached.ts";
+import { newDedup } from "./_acp-session-quiet-record.ts";
 import {
   echoReply,
   givenCount,
@@ -274,9 +275,7 @@ async function runQuietModel(
     isOwnTurnSaid: false,
     hasOwnTurnText: false,
     hasOwnTurnWords: false,
-    unrecordedFrom: 0,
-    textBeforeTurn: "",
-    turnsSeen: 0,
+    recordWatch: { dedup: newDedup(), seenTo: 0, wasPersonTurn: false, wasOwnTurn: false, turnsSeen: 0 },
     ownTurnFrom: 0,
     promptsSeen: 0,
   };
