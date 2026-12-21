@@ -54,13 +54,23 @@ async function readUnlockedSummaries(
   }
 }
 
-/** Lists all non-empty root `agy` conversations ordered by most recently modified. */
-async function readAgyConversationSummaries(dbPath: string | undefined): Promise<readonly AgySummaryRow[]> {
+/**
+ * Lists all non-empty root `agy` conversations ordered by most recently modified, or throws when the database is
+ * there but cannot be read, so a caller can tell a failed read from no conversations.
+ */
+async function readAgyConversationSummariesOrThrow(
+  dbPath: string | undefined,
+): Promise<readonly AgySummaryRow[]> {
   if (dbPath === undefined || !(await Bun.file(dbPath).exists())) {
     return [];
   }
+  return await readUnlockedSummaries(dbPath);
+}
+
+/** Lists all non-empty root `agy` conversations ordered by most recently modified; a failed read lists none. */
+async function readAgyConversationSummaries(dbPath: string | undefined): Promise<readonly AgySummaryRow[]> {
   try {
-    return await readUnlockedSummaries(dbPath);
+    return await readAgyConversationSummariesOrThrow(dbPath);
   } catch (error) {
     process.stderr.write(`[seatd-pipe --sync-agy] failed to read ${dbPath}: ${String(error)}\n`);
     return [];
@@ -68,4 +78,4 @@ async function readAgyConversationSummaries(dbPath: string | undefined): Promise
 }
 
 export type { AgySummaryRow };
-export { readAgyConversationSummaries };
+export { readAgyConversationSummaries, readAgyConversationSummariesOrThrow };

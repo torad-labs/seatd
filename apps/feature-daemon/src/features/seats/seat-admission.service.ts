@@ -213,6 +213,7 @@ function registerAdmitted(
   core.deps.registry.put(record);
   const effected = runAdmissionEffects(generation, { record, effects: admission.effects });
   core.deps.registry.put(effected);
+  core.facts.changed({ ...record, state: { kind: "absent", seat } }, effected);
   return ok({ runtime });
 }
 

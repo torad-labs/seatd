@@ -1,3 +1,4 @@
+import { formatPrincipal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { newSeatNameRefusal, type SeatName } from "#kernel/seat-name.ts";
@@ -14,7 +15,12 @@ import type { ExternalLaunch } from "./seat-pipe.port.ts";
 import { logRefusal, refusalKindOf } from "./seat-refusal-log.service.ts";
 import type { ScopeLaunch } from "./seat-scopes.port.ts";
 import type { SpawnedSeat, SpawnFailure } from "./seat-service-deps.port.ts";
-import { errorReasonOf, failSpawnedAttempt, retryScopeStop } from "./seat-spawn-cleanup.service.ts";
+import {
+  closeAttemptScreen,
+  errorReasonOf,
+  failSpawnedAttempt,
+  retryScopeStop,
+} from "./seat-spawn-cleanup.service.ts";
 import { listen, openSpawnLog } from "./seat-spawn-output.service.ts";
 import { capRefusalOf, prepareScope, recordRecoveryScope } from "./seat-spawn-scope.service.ts";
 
@@ -89,8 +95,41 @@ async function launchProcess(
   return err({ kind: "launchFailed", reason: launched.error.reason });
 }
 
-/** Everything after the process exists: announce it, listen to it, and run the machine's success path. */
+/**
+ * Everything after the process exists: announce it, listen to it, and run the machine's success path. Readers hear
+ * none of it until the launch has answered, and a launch that answers failure was never live to them.
+ */
 function finishLaunch(
+  generation: SeatGeneration,
+  seatProcess: SeatProcess,
+  context: LaunchContext,
+): Result<SpawnedSeat, SpawnFailure> {
+  return generation.core.facts.within(() => answerLaunch(generation, seatProcess, context));
+}
+
+/**
+ * The launch's success path, tentatively: readers hear the seat went live and opened its screen only if it all holds.
+ * On a throw, the screen this attempt opened was never heard of, so it closes unheard too, before the cleanup's kill.
+ */
+function goLive(generation: SeatGeneration, seatProcess: SeatProcess, scope: ScopeName | undefined): void {
+  const { core, seat } = generation;
+  core.facts.tentatively(seat, () => {
+    try {
+      dispatch(generation, {
+        kind: "spawnSucceeded",
+        at: core.deps.clock.monotonicMs(),
+        pid: seatProcess.pid,
+        scope,
+      });
+      bindIsolatedProcess(generation, seatProcess, scope);
+    } catch (error) {
+      closeAttemptScreen(generation, scope);
+      throw error;
+    }
+  });
+}
+
+function answerLaunch(
   generation: SeatGeneration,
   seatProcess: SeatProcess,
   context: LaunchContext,
@@ -104,13 +143,7 @@ function finishLaunch(
   runtime.process = seatProcess;
   recordLeader(generation, seatProcess.pid);
   try {
-    dispatch(generation, {
-      kind: "spawnSucceeded",
-      at: core.deps.clock.monotonicMs(),
-      pid: seatProcess.pid,
-      scope,
-    });
-    bindIsolatedProcess(generation, seatProcess, scope);
+    goLive(generation, seatProcess, scope);
   } catch (bookkeepingError) {
     // A throw from the episode's stamp, the screen or an extension leaves this attempt's child running. Stop and
     // reap only it before the spawn answers (`server/Dispatch.kt:688-696`); its exit settles the kill it asks for.
@@ -128,6 +161,7 @@ function finishLaunch(
     pid: seatProcess.pid,
     group: runtime.request?.group,
     isPipe: runtime.external !== undefined,
+    requester: requesterOf(runtime),
   });
   listen(generation, seatProcess);
   // A drain that began while the launcher was answering found this seat still spawning, so it neither stamped nor
@@ -242,6 +276,18 @@ async function spawnOnce(
     logRefusal(core, { requester: request.requester, kind: "launchFailed" });
   }
   return launched;
+}
+
+/**
+ * Who asked for this generation's launch, as a scoped subscriber's requester filter names it. A process its caller
+ * registers again after a restart carries the token it ran with: that caller did not launch it, so who did is unknown.
+ */
+function requesterOf(runtime: SeatRuntime): string | null {
+  const requester = runtime.request?.requester;
+  if (requester === undefined || runtime.external?.token !== undefined) {
+    return null;
+  }
+  return formatPrincipal(requester);
 }
 
 /**

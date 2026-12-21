@@ -1,11 +1,37 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import type { SubscribeEventsFilter } from "@seatd/protocol/subscribe-events-filter";
 import type { CommandTokens } from "./command-tokens.policy.ts";
 import { parseSilentFor } from "./silent-for.policy.ts";
+import { parseSubscribeFilter } from "./subscribe-filter.policy.ts";
+
+interface Narrowing {
+  readonly silentForMs: number | undefined;
+  readonly filter: SubscribeEventsFilter | undefined;
+}
+
+/** `--silent-for`, which watches one seat, and the filter, which narrows a group or the fleet. */
+function narrowingOf(tokens: CommandTokens, seat: string | undefined): Result<Narrowing, string> {
+  const silentForMs = parseSilentFor(tokens);
+  if (!silentForMs.ok) {
+    return silentForMs;
+  }
+  if (silentForMs.value !== undefined && seat === undefined) {
+    return err("subscribe --silent-for watches one seat; name it instead of --group or --all");
+  }
+  const filter = parseSubscribeFilter(tokens);
+  if (!filter.ok) {
+    return filter;
+  }
+  if (filter.value !== undefined && seat !== undefined) {
+    return err("subscribe --events and --requester narrow --group or --all, not one seat");
+  }
+  return ok({ silentForMs: silentForMs.value, filter: filter.value });
+}
 
 export type SubscribeTarget =
   | { readonly kind: "seat"; readonly seat: string }
-  | { readonly kind: "group"; readonly group: string }
-  | { readonly kind: "all" };
+  | { readonly kind: "group"; readonly group: string; readonly filter?: SubscribeEventsFilter | undefined }
+  | { readonly kind: "all"; readonly filter?: SubscribeEventsFilter | undefined };
 
 export interface SubscribeCommand {
   readonly name: "subscribe";
@@ -31,26 +57,25 @@ export function buildSubscribe(tokens: CommandTokens): Result<SubscribeCommand, 
   if (selected > 1) {
     return err("subscribe takes only one of <seat>, --group, or --all");
   }
-  const silentForMs = parseSilentFor(tokens);
-  if (!silentForMs.ok) {
-    return silentForMs;
+  const narrowing = narrowingOf(tokens, seat);
+  if (!narrowing.ok) {
+    return narrowing;
   }
-  if (silentForMs.value !== undefined && seat === undefined) {
-    return err("subscribe --silent-for watches one seat; name it instead of --group or --all");
-  }
+  const { silentForMs, filter } = narrowing.value;
+  const narrowed = { ...(filter !== undefined && { filter }) };
   if (isAll) {
-    return ok({ name: "subscribe", target: { kind: "all" }, isUntilStdinCloses });
+    return ok({ name: "subscribe", target: { kind: "all", ...narrowed }, isUntilStdinCloses });
   }
   if (group !== undefined) {
     if (group.length === 0) {
       return err("subscribe --group requires a non-empty group");
     }
-    return ok({ name: "subscribe", target: { kind: "group", group }, isUntilStdinCloses });
+    return ok({ name: "subscribe", target: { kind: "group", group, ...narrowed }, isUntilStdinCloses });
   }
   return ok({
     name: "subscribe",
     target: { kind: "seat", seat: seat ?? "" },
     isUntilStdinCloses,
-    ...(silentForMs.value !== undefined && { silentForMs: silentForMs.value }),
+    ...(silentForMs !== undefined && { silentForMs }),
   });
 }
