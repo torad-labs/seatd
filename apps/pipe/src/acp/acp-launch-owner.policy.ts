@@ -23,6 +23,11 @@ import type { NamedLaunch } from "./acp-task-lifecycle.types.ts";
  * its turn has not ended over it: `agy` may use the id again once the turn is over, and what the id finds after
  * that may be the id's next use's (`acp-task-launch.service.ts`).
  *
+ * `agy` may leave two calls running under one task name, each announced at that task's step. The name then finds no
+ * one launch, and says nothing of whose either is; each launch's own record still names its call. So while the task's
+ * name finds more than one launch, an invocation takes, or keeps, only the launch its call's own id finds, announced as
+ * that task, and is refused when its id finds none such: what the task's name alone would say is never taken.
+ *
  * An invocation `agy` gave no call id that is known here (a task told of by its name alone) is shown, and never
  * takes a launch.
  *
@@ -109,13 +114,31 @@ function refusalOf(claim: LaunchClaim, callId: string): LaunchOwnership | undefi
   return undefined;
 }
 
+/**
+ * Whether, while its task's name finds more than one launch, the invocation's own call id finds the one launch that is
+ * its: recorded for its call, announced as its task, and the one it holds when it holds one.
+ */
+function isOwnAmidShared(claim: LaunchClaim): boolean {
+  const { underCall } = claim;
+  return (
+    isRecorded(underCall) &&
+    claim.task !== undefined &&
+    underCall.callId === claim.callId &&
+    underCall.task === claim.task &&
+    (claim.held === undefined || claim.held === underCall.token)
+  );
+}
+
 /** Whose the launch recorded under an invocation's names is, by those names and that launch's own record alone. */
 function launchOwnershipOf(claim: LaunchClaim): LaunchOwnership {
-  const { callId, held, underCall, underTask } = claim;
-  if (underTask === "ambiguous") {
-    // Two launches claim its task's name: which of them the task is, nothing says.
-    return { kind: "refused", rival: undefined };
+  if (claim.underTask === "ambiguous") {
+    // More than one launch claims its task's name: only its call's own id can say which, if any, is its.
+    if (!isOwnAmidShared(claim)) {
+      return { kind: "refused", rival: undefined };
+    }
+    return launchOwnershipOf({ ...claim, underTask: undefined });
   }
+  const { callId, held, underCall, underTask } = claim;
   if (callId === undefined) {
     return { kind: "none" };
   }

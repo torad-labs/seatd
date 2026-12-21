@@ -1,3 +1,4 @@
+import { readCallBindingSync } from "../adapters/host-files/launch-call-binding-files.adapter.ts";
 import {
   readLaunchBindingSync,
   readLaunchCallSync,
@@ -59,6 +60,7 @@ function launchBindingsOf(
     callOf: (taskName: string): NamedPart => read(taskName, readLaunchCallSync),
     tokenOf: (name: string): NamedPart => read(name, readLaunchTokenSync),
     bindingOf: (name: string): NamedLaunch => read(name, readLaunchBindingSync),
+    callBindingOf: (callId: string): NamedLaunch => read(callId, readCallBindingSync),
   };
 }
 

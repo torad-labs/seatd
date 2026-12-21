@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs";
+import { forgetLaunchesSync } from "./launch-stop-ledger-files.adapter.ts";
 import { mintLaunchTokenSync } from "./launch-token.adapter.ts";
 import {
   appendPrivateRecordSync,
@@ -256,8 +257,22 @@ function readLaunchRecordSync(dir: string, name: string): LaunchRecord | "ambigu
   };
 }
 
+/**
+ * Removes a folder. What its stops did is kept outside it and stays: a launch of it may still run, and a copy of the
+ * folder put back would otherwise show nothing of a stop that signalled it.
+ */
 function removeLaunchWitnessDirSync(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
+}
+
+/**
+ * Removes a folder whose launches `ended` were each verified ended, with what its stops did to those alone: no
+ * launch of them is left that a copy put back could signal again, and one that came into the folder after they were
+ * read keeps its own.
+ */
+function removeEndedLaunchDirSync(dir: string, ended: readonly string[]): void {
+  rmSync(dir, { recursive: true, force: true });
+  forgetLaunchesSync(dir, ended);
 }
 
 export type { AnnouncedCall };
@@ -270,5 +285,6 @@ export {
   readLaunchRecordSync,
   readLaunchTokenSync,
   recordLaunchArrivalSync,
+  removeEndedLaunchDirSync,
   removeLaunchWitnessDirSync,
 };
