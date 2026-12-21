@@ -56,10 +56,28 @@ function paint(peer: Peer): void {
     // The client associates the acknowledged local viewport generation with this event.
   });
 }
-function status(seat: string, state: string | undefined): JsonValue {
+/**
+ * A status reply whose activity says `assessed` the way the daemon does: the evidence carries the assessed word,
+ * and protocol 1's `state` reports an unknown assessment as working.
+ */
+function status(seat: string, assessed: string | undefined): JsonValue {
   let activity: JsonValue = null;
-  if (state !== undefined) {
-    activity = { state, source: "process", observedAt: Date.now(), lastOutputAt: null };
+  if (assessed !== undefined) {
+    let state = assessed;
+    if (assessed === "unknown") {
+      state = "working";
+    }
+    const evidence = {
+      state: assessed,
+      reason: "the test said so",
+      coverage: "tree",
+      sampledAt: Date.now(),
+      processCount: 1,
+      cpuDeltaTicks: null,
+      terminalInputCount: 0,
+      uncertainties: [],
+    };
+    activity = { state, source: "process", observedAt: Date.now(), lastOutputAt: null, evidence };
   }
   return {
     ok: true,
@@ -85,12 +103,17 @@ function status(seat: string, state: string | undefined): JsonValue {
 class WorkspaceDaemon implements Disposable {
   workspace: Workspace = INITIAL_WORKSPACE;
   capabilities: string[] = [];
-  /** Each seat's activity as `status` reports it; a seat not here reports none. */
+  /** Each seat's assessed activity as `status` reports it; a seat not here reports none. */
   readonly activities = new Map<string, string>();
   readonly requests: JsonObject[] = [];
   readonly writes: Array<{ readonly seat: string; readonly text: string }> = [];
   readonly heldStatuses: Array<() => void> = [];
-  readonly state: { shouldHoldStatuses: boolean } = { shouldHoldStatuses: false };
+  readonly state: { shouldHoldStatuses: boolean; subscribes: "answer" | "hold" | "refuse" } = {
+    shouldHoldStatuses: false,
+    subscribes: "answer",
+  };
+  /** Subscribes held while `subscribes` is `hold`, each answered by calling it. */
+  readonly heldSubscribes: Array<() => void> = [];
   private readonly heldEdits: Array<() => void> = [];
   private readonly peers = new Map<Bun.Socket<undefined>, Peer>();
   private readonly socketPath = `/tmp/seatd-workspace-${crypto.randomUUID()}.sock`;
@@ -133,6 +156,18 @@ class WorkspaceDaemon implements Disposable {
   drop(seat: string): void {
     for (const peer of this.peers.values()) {
       if (peer.seat === seat) {
+        peer.socket.end();
+      }
+    }
+  }
+  /** The connections open now, of every kind. */
+  get connections(): number {
+    return this.peers.size;
+  }
+  /** Ends every `subscribe-events` stream, as a daemon restart would. */
+  endStreams(): void {
+    for (const peer of this.peers.values()) {
+      if (peer.isScoped) {
         peer.socket.end();
       }
     }
@@ -183,8 +218,7 @@ class WorkspaceDaemon implements Disposable {
         send(peer, { ok: true, result: { workspace: snapshot(this.workspace) } });
         break;
       case "subscribeEvents":
-        peer.isScoped = true;
-        send(peer, { ok: true, result: { subscribed: true, scope: "all" } });
+        this.subscribe(peer);
         break;
       case "status": {
         const seat = textOf(args.seat);
@@ -209,6 +243,21 @@ class WorkspaceDaemon implements Disposable {
       }
       default:
         send(peer, { ok: false, error: "MALFORMED", reason: "unsupported test request" });
+    }
+  }
+  private subscribe(peer: Peer): void {
+    if (this.state.subscribes === "refuse") {
+      send(peer, { ok: false, error: "BACKEND_DENIED", reason: "scoped observer limit reached" });
+      return;
+    }
+    const reply = (): void => {
+      peer.isScoped = true;
+      send(peer, { ok: true, result: { subscribed: true, scope: "all" } });
+    };
+    if (this.state.subscribes === "hold") {
+      this.heldSubscribes.push(reply);
+    } else {
+      reply();
     }
   }
   private edit(peer: Peer, args: JsonObject): void {

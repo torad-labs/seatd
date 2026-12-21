@@ -1,89 +1,73 @@
 import { expect, test } from "bun:test";
-import { RioScreen } from "@seatd/screen-engine";
-import type { CliEnvironment } from "../cli/cli-environment.types.ts";
-import { createFakeTerminal, type FakeTerminal, until } from "../session/_fake-terminal.ts";
+import { until } from "../session/_fake-terminal.ts";
 import { startWorkspaceDaemon } from "./_workspace-daemon.ts";
-import { runWorkspaceSession } from "./workspace-session.service.ts";
+import { closeViewer, openViewer, requestsOf, shows, streamingDaemon } from "./_workspace-viewer.ts";
 
-/** What the daemon lists when it offers its scoped activity stream. */
-const STREAM = "subscribe-events";
-const PREFIX = "\u0001";
 /** Two of the one-second clock's ticks, and some slack: long enough for a polling viewer to read again. */
 const QUIET_MS = 2500;
 /** These tests wait out clock ticks, and a viewer without the stream never passes them. */
 const TIMEOUT_MS = 30_000;
-const ENVIRONMENT: CliEnvironment = {
-  cwd: "/tmp",
-  env: {},
-  isStdinTty: true,
-  readStdin: async () => "",
-  output: { out: () => undefined, err: () => undefined },
-};
-type WorkspaceDaemon = ReturnType<typeof startWorkspaceDaemon>;
-interface Viewer {
-  readonly tty: FakeTerminal;
-  readonly screen: RioScreen;
-  readonly ended: Promise<void>;
-}
-
-async function openViewer(daemon: WorkspaceDaemon): Promise<Viewer> {
-  const screen = new RioScreen({ cols: 80, rows: 24 });
-  const tty = createFakeTerminal({
-    onOutput: (bytes: string): void => {
-      screen.feed(new TextEncoder().encode(bytes));
-    },
-  });
-  const ended = runWorkspaceSession({
-    workspace: daemon.workspace,
-    client: await daemon.open(),
-    tty,
-    prefix: PREFIX,
-    isReadOnly: false,
-    environment: ENVIRONMENT,
-    open: () => daemon.open(),
-  });
-  return { tty, screen, ended };
-}
-async function closeViewer(viewer: Viewer): Promise<void> {
-  viewer.tty.signal();
-  await viewer.ended;
-  viewer.screen[Symbol.dispose]();
-}
-function shows(viewer: Viewer, label: string): boolean {
-  return viewer.screen.frame().includes(label);
-}
-function statusReads(daemon: WorkspaceDaemon): number {
-  return daemon.requests.filter((request) => request.verb === "status").length;
-}
-function streamingDaemon(): WorkspaceDaemon {
-  const daemon = startWorkspaceDaemon();
-  daemon.capabilities = [STREAM];
-  daemon.activities.set("left", "working");
-  daemon.activities.set("right", "working");
-  return daemon;
-}
 
 test(
   "a pane shows the activity the daemon announces, and the viewer stops reading status every second",
   async () => {
-    using daemon = streamingDaemon();
+    using daemon = streamingDaemon(startWorkspaceDaemon());
     const viewer = await openViewer(daemon);
     try {
-      await until(() => shows(viewer, "left | working") && shows(viewer, "right | working"), "first reads");
+      await until(() => shows(viewer, "left | idle") && shows(viewer, "right | idle"), "first reads");
       await until(() => daemon.scopedStreams === 1, "the activity stream");
-      daemon.publish({ event: "activity", seat: "left", activity: "idle", seq: 1 });
-      await until(() => shows(viewer, "left | idle"), "the announced activity");
-      const reads = statusReads(daemon);
+      daemon.publish({ event: "activity", seat: "left", activity: "waiting", seq: 1 });
+      await until(() => shows(viewer, "left | waiting"), "the announced activity");
+      const reads = requestsOf(daemon, "status");
       await Bun.sleep(QUIET_MS);
-      expect(statusReads(daemon)).toBe(reads);
-      expect(shows(viewer, "left | idle")).toBe(true);
+      expect(requestsOf(daemon, "status")).toBe(reads);
+      expect(shows(viewer, "left | waiting")).toBe(true);
     } finally {
       await closeViewer(viewer);
     }
-    const requests = daemon.requests.length;
-    await until(() => daemon.scopedStreams === 0, "the stream closed with the viewer");
-    await Bun.sleep(QUIET_MS);
-    expect(daemon.requests).toHaveLength(requests);
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "a quiet seat the daemon assesses as unknown shows unknown, though the stream calls it working",
+  async () => {
+    using daemon = streamingDaemon(startWorkspaceDaemon());
+    daemon.activities.set("left", "unknown");
+    const viewer = await openViewer(daemon);
+    try {
+      await until(() => shows(viewer, "left | unknown") && shows(viewer, "right | idle"), "first reads");
+      await until(() => daemon.scopedStreams === 1, "the activity stream");
+      daemon.publish({ event: "output", seat: "left", activity: "working", seq: 1 });
+      daemon.publish({ event: "activity", seat: "right", activity: "waiting", seq: 2 });
+      await until(() => shows(viewer, "right | waiting"), "the events after left's output");
+      expect(shows(viewer, "left | unknown")).toBe(true);
+    } finally {
+      await closeViewer(viewer);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "a seat that starts working while the stream still calls it working shows working within the slower clock",
+  async () => {
+    using daemon = streamingDaemon(startWorkspaceDaemon());
+    daemon.activities.set("left", "unknown");
+    const viewer = await openViewer(daemon);
+    try {
+      await until(() => shows(viewer, "left | unknown"), "first reads");
+      await until(() => daemon.scopedStreams === 1, "the activity stream");
+      // Past the reads the stream's opening makes, so only the slower clock reads the seat again.
+      await Bun.sleep(QUIET_MS);
+      const reads = requestsOf(daemon, "status");
+      // The daemon sends nothing here: its word for the seat was working and stays working.
+      daemon.activities.set("left", "working");
+      await until(() => shows(viewer, "left | working"), "the slower clock's read");
+      expect(requestsOf(daemon, "status")).toBeGreaterThan(reads);
+    } finally {
+      await closeViewer(viewer);
+    }
   },
   TIMEOUT_MS,
 );
@@ -96,11 +80,11 @@ test(
     const viewer = await openViewer(daemon);
     try {
       await until(() => shows(viewer, "left | idle") && shows(viewer, "right | unknown"), "status reads");
-      const reads = statusReads(daemon);
+      const reads = requestsOf(daemon, "status");
       daemon.activities.set("right", "waiting");
       await until(() => shows(viewer, "right | waiting"), "the next second's read");
-      expect(statusReads(daemon)).toBeGreaterThan(reads);
-      expect(daemon.requests.filter((request) => request.verb === "subscribeEvents")).toEqual([]);
+      expect(requestsOf(daemon, "status")).toBeGreaterThan(reads);
+      expect(requestsOf(daemon, "subscribeEvents")).toBe(0);
     } finally {
       await closeViewer(viewer);
     }
@@ -111,15 +95,15 @@ test(
 test(
   "after the daemon reports dropped activity events, the viewer reads every pane's status again",
   async () => {
-    using daemon = streamingDaemon();
+    using daemon = streamingDaemon(startWorkspaceDaemon());
     const viewer = await openViewer(daemon);
     try {
-      await until(() => shows(viewer, "left | working") && shows(viewer, "right | working"), "first reads");
+      await until(() => shows(viewer, "left | idle") && shows(viewer, "right | idle"), "first reads");
       await until(() => daemon.scopedStreams === 1, "the activity stream");
       daemon.activities.set("left", "waiting");
-      daemon.publish({ event: "diverged", seat: "right", activity: "working", seq: 2 });
+      daemon.publish({ event: "diverged", seat: "right", activity: "idle", seq: 2 });
       await until(() => shows(viewer, "left | waiting"), "the re-read after the loss");
-      expect(shows(viewer, "right | working")).toBe(true);
+      expect(shows(viewer, "right | idle")).toBe(true);
     } finally {
       await closeViewer(viewer);
     }
@@ -130,47 +114,18 @@ test(
 test(
   "an activity event heard while a status read is in flight outlives that read's older answer",
   async () => {
-    using daemon = streamingDaemon();
+    using daemon = streamingDaemon(startWorkspaceDaemon());
     daemon.state.shouldHoldStatuses = true;
     const viewer = await openViewer(daemon);
     try {
       await until(() => daemon.scopedStreams === 1 && daemon.heldStatuses.length > 0, "a read in flight");
-      daemon.publish({ event: "activity", seat: "left", activity: "idle", seq: 1 });
-      await until(() => shows(viewer, "left | idle"), "the announced activity");
+      daemon.publish({ event: "activity", seat: "left", activity: "waiting", seq: 1 });
+      await until(() => shows(viewer, "left | waiting"), "the announced activity");
       daemon.releaseStatuses();
-      await until(() => shows(viewer, "right | working"), "the held reads answered");
-      expect(shows(viewer, "left | idle")).toBe(true);
+      await until(() => shows(viewer, "right | idle"), "the held reads answered");
+      expect(shows(viewer, "left | waiting")).toBe(true);
     } finally {
       await closeViewer(viewer);
-    }
-  },
-  TIMEOUT_MS,
-);
-
-test(
-  "two viewers, one stalled, show the same activity and neither polls status",
-  async () => {
-    using daemon = streamingDaemon();
-    const live = await openViewer(daemon);
-    const stalled = await openViewer(daemon);
-    try {
-      await until(
-        () => [live, stalled].every((viewer) => shows(viewer, "left | working")),
-        "both viewers' first reads",
-      );
-      await until(() => daemon.scopedStreams === 2, "both activity streams");
-      stalled.tty.delayOutput();
-      daemon.publish({ event: "activity", seat: "left", activity: "idle", seq: 1 });
-      await until(() => shows(live, "left | idle"), "the live viewer's activity");
-      const reads = statusReads(daemon);
-      await Bun.sleep(QUIET_MS);
-      expect(statusReads(daemon)).toBe(reads);
-      stalled.tty.completeOutput();
-      await until(() => shows(stalled, "left | idle"), "the stalled viewer catching up");
-      expect(shows(live, "left | idle")).toBe(true);
-    } finally {
-      await closeViewer(live);
-      await closeViewer(stalled);
     }
   },
   TIMEOUT_MS,
