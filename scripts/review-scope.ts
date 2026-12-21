@@ -5,7 +5,8 @@ import { mainBase } from "./lint-scope/main-changes.ts";
 import { rootGit } from "./lint-scope/tree-texts.ts";
 import { toolCommand } from "./tool-command.ts";
 
-const PROSE = /^(?:README|CONTRIBUTING|SECURITY|CLAUDE|docs\/.+)\.md$/u;
+const PROSE =
+  /^(?:README|CONTRIBUTING|SECURITY|CLAUDE|CODE_OF_CONDUCT|\.github\/PULL_REQUEST_TEMPLATE|(?:docs|wiki)\/.+)\.md$/u;
 const SOURCE = /^(?<workspace>(?:apps|packages)\/[\w-]+)\/(?:src|e2e)\/[\w./-]+\.ts$/u;
 const SCRIPT = /^scripts\/[\w./-]+\.ts$/u;
 const SLOW = /\.(?:integration|e2e)\.test\.ts$/u;
@@ -65,7 +66,7 @@ async function typeCheck(project: string, paths: readonly string[]): Promise<Com
 }
 
 /** The graph lists changed files first, then their transitive importers, including other workspaces. */
-export function reviewScope(scope: DrawnScope): ReviewScope {
+function reviewScope(scope: DrawnScope): ReviewScope {
   if (scope.kind !== "paths") {
     return { kind: "all", why: scope.why };
   }
@@ -92,14 +93,15 @@ export function reviewScope(scope: DrawnScope): ReviewScope {
     return { kind: "all", why: "affected paths are too long for a command line" };
   }
   const units = sources.filter((path) => path.endsWith(".test.ts") && !SLOW.test(path));
-  if (units.length === 0) {
+  const isSlowTestsOnly = sources.every((path) => SLOW.test(path));
+  if (units.length === 0 && !isSlowTestsOnly) {
     return { kind: "all", why: "no affected unit tests could be identified" };
   }
   return { kind: "affected", workspaces: [...workspaces], paths: sources, units };
 }
 
 /** Called after the frozen install: drawing the scope needs the workspace's TypeScript. */
-export async function affectedPlan(root: string): Promise<Plan | undefined> {
+async function affectedPlan(root: string): Promise<Plan | undefined> {
   const drawn = await drawnScope(root);
   if (drawn.kind === "undrawn") {
     throw new Error(drawn.why);
@@ -130,8 +132,11 @@ export async function affectedPlan(root: string): Promise<Plan | undefined> {
   if (packages.length > 0) {
     independent.push(await typeCheck("packages/tsconfig.json", packages));
   }
-  return {
-    independent,
-    tests: [{ name: "affected units", command: ["bun", "scripts/pre-review-tests.ts", ...units] }],
-  };
+  const tests: Command[] = [];
+  if (units.length > 0) {
+    tests.push({ name: "affected units", command: ["bun", "scripts/pre-review-tests.ts", ...units] });
+  }
+  return { independent, tests };
 }
+
+export { affectedPlan, reviewScope };

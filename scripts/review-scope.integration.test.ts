@@ -66,6 +66,12 @@ test("changing a tool alongside a unit file cannot masquerade as a reached tool"
   expect(scope.kind).toBe("all");
 });
 
+test("editing an integration or e2e test alone runs scoped static checks without unrelated unit suites", async () => {
+  const e2e = "apps/b/e2e/make.e2e.test.ts";
+  const scope = await candidate((root) => Bun.write(`${root}/${e2e}`, `${tree[e2e]}\n`));
+  expect(scope).toEqual({ kind: "affected", paths: [e2e], workspaces: ["apps/b"], units: [] });
+});
+
 test("a source without known unit coverage keeps the whole gate", async () => {
   const scope = await candidate((root) => Bun.write(`${root}/apps/b/src/alone.ts`, "export const x = 1;"));
   expect(scope.kind).toBe("all");

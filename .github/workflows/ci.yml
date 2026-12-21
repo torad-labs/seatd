@@ -13,12 +13,64 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Classifies the whole pull-request diff against its merge base before starting the 13 platform VMs. Pure unconsumed
+  # prose PRs run `git diff --check` here and skip `parts`; pushes and every other PR run the full matrix.
+  scope:
+    name: Scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ci: ${{ steps.scope.outputs.ci }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      NO_COLOR: "1"
+    steps:
+      - name: Check out pull request history
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Read the Bun pin
+        if: ${{ github.event_name == 'pull_request' }}
+        id: bun-pin
+        run: |
+          version=$(sh scripts/bun-pin.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Bun
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.bun-pin.outputs.version }}
+
+      - name: Classify workflow scope
+        id: scope
+        env:
+          PULL_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PULL_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "ci=full" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git cat-file -e "${PULL_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_BASE_SHA"
+          git cat-file -e "${PULL_HEAD_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none origin "$PULL_HEAD_SHA"
+          bun scripts/ci-workflow-scope-check.ts
+
   # Each OS runs the check as the static checks and parity (`static`) plus its own test shards, all at once. Bun cuts
   # the shards itself, by the durations in scripts/test-timings.json. A shard is a contiguous range in path order and
   # no cut ever splits a file, so the slowest single file sets a floor no count can go under; the other floor is the
   # platform's own static job, which no amount of sharding touches. Each platform is cut until its slowest test leg
   # reaches about that floor and no further, since a leg past it buys wall time nobody waits for.
   parts:
+    needs: scope
+    if: ${{ needs.scope.outputs.ci != 'prose' }}
     name: ${{ matrix.part == 'static' && matrix.os == 'ubuntu-latest' && 'Pre-review' || matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # A hung test holds a leg for GitHub's six-hour default, and a hang looks exactly like honest work from outside:
@@ -289,7 +341,7 @@ jobs:
   # that ran.
   check:
     name: Check (${{ matrix.os }})
-    needs: parts
+    needs: [scope, parts]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -300,7 +352,14 @@ jobs:
     steps:
       - name: Every static check and test shard passed
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          CI_MODE: ${{ needs.scope.outputs.ci }}
           RESULT: ${{ needs.parts.result }}
         run: |
-          echo "static checks and test shards: $RESULT"
-          test "$RESULT" = success
+          echo "scope: $SCOPE_RESULT (mode: ${CI_MODE:-unknown}), static checks and test shards: $RESULT"
+          test "$SCOPE_RESULT" = success
+          if [ "$CI_MODE" = prose ]; then
+            test "$RESULT" = skipped
+          else
+            test "$RESULT" = success
+          fi

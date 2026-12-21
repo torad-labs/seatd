@@ -205,7 +205,9 @@ with `origin/main` (or local `main`) and follows imports through callers,
 including type imports and re-exports. For app and package TypeScript it
 runs Biome, ast-grep, dependency-cruiser and TypeScript on that set, knip
 on affected workspaces and only the unit files reached. Each selected
-file must report cases. Integration and end-to-end tests stay in CI.
+file must report cases. Edits confined to integration or end-to-end test
+files still run those scoped static and type checks without running
+unrelated unit suites; integration and end-to-end execution stays in CI.
 
 Markdown guides alone get a whitespace check. Missing history, deletions,
 renames, global types, configuration, tooling or no identifiable unit
@@ -246,11 +248,19 @@ bun it starts is the one running it, never another found on `PATH`.
 
 CI (`.github/workflows/ci.yml`) runs the same gates on Linux and macOS,
 with whole-tree Biome on both. Each platform splits the suite across runners.
-Every shard checks its own JUnit report for skipped and todo tests. Both
-platform checks must pass before merging.
+Every shard checks its own JUnit report for skipped and todo tests. Pull
+requests whose entire diff against their merge base touches only unconsumed
+prose guides validate the prose diff and satisfy both required `Check (…)`
+verdicts without launching the 13-part matrix; Markdown files read by tests
+or packed into archives (`README.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`,
+`docs/harness-profiles.md`) and any ambiguous diff keep the full matrix.
+Both platform checks must pass before merging.
 
-The macOS packaged check (`.github/workflows/macos-packaged.yml`) also runs
-on every pull request, and by hand. On `macos-15` it builds the
+The macOS packaged check (`.github/workflows/macos-packaged.yml`) runs on
+pull requests that can affect shipped macOS archives or the Desktop Stop
+product check, and by hand (`workflow_dispatch`). Pull requests confined to
+documentation, non-product tests, lint rules, CI tooling, or Linux systemd
+units skip the archive builds. On `macos-15` it builds the
 `darwin-arm64` and `darwin-x86_64` archives with the release's own
 `scripts/build-pinned.sh`, unpacks them, and runs the Desktop Stop product
 check (see [Tests](#tests)) through `scripts/product-check.ts` against both

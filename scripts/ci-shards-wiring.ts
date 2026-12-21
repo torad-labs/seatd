@@ -170,6 +170,71 @@ function excusedLegFindings(
   return findings;
 }
 
+/** Every upstream job referenced as `needs.<job>` in a condition. */
+const NEEDED_GATES = /\bneeds\.(?<gate>[A-Za-z_][\w-]*)\b/gu;
+
+function readerGateFinding(
+  readerEntry: readonly [string, unknown],
+  job: string,
+  gate: string,
+): string | undefined {
+  const [readerName, reader] = readerEntry;
+  if (!namesOf(mappingOf(reader).needs).includes(gate)) {
+    return `\`${readerName}\` needs gated \`${job}\` without also needing its gate \`${gate}\``;
+  }
+  if (!String(mappingOf(reader).if ?? "").includes("always()")) {
+    return `\`${readerName}\` needs gated \`${job}\` without \`always()\` in its \`if\`, so a failed \`${gate}\` could skip it`;
+  }
+  const hasGateAudit =
+    jobMentions(reader, `needs.${gate}.result`) && jobMentions(reader, `needs.${gate}.outputs`);
+  if (!hasGateAudit) {
+    return `\`${readerName}\` needs gated \`${job}\` without reading both \`needs.${gate}.result\` and \`needs.${gate}.outputs\``;
+  }
+  return undefined;
+}
+
+/**
+ * If the sharded job itself carries an `if`, it must read an upstream gate job, and every aggregator that needs the
+ * sharded job must also need that gate and read both its `.result` and `.outputs` before excusing a skipped matrix.
+ */
+function jobGateFindings(
+  jobs: Readonly<Record<string, unknown>>,
+  job: string,
+  readers: readonly (readonly [string, unknown])[],
+): string[] {
+  const condition = String(mappingOf(jobs[job]).if ?? "").trim();
+  if (condition === "") {
+    return [];
+  }
+  const findings: string[] = [];
+  const named = condition.match(SPELLED_SHARDS) ?? [];
+  if (named.length > 0) {
+    findings.push(`\`${job}\` names ${named.join(", ")} in its job \`if\``);
+  }
+  const gates = [...new Set([...condition.matchAll(NEEDED_GATES)].flatMap((m) => m.groups?.gate ?? []))];
+  if (gates.length === 0) {
+    findings.push(
+      `\`${job}\` carries an \`if\` (${condition}) tied to no \`needs.<job>\` gate, so a skipped matrix cannot be audited`,
+    );
+    return findings;
+  }
+  const jobNeeds = namesOf(mappingOf(jobs[job]).needs);
+  for (const gate of gates) {
+    if (!jobNeeds.includes(gate)) {
+      findings.push(
+        `\`${job}\` reads \`needs.${gate}\` in its \`if\` without listing \`${gate}\` in \`needs\``,
+      );
+    }
+    for (const reader of readers) {
+      const finding = readerGateFinding(reader, job, gate);
+      if (finding !== undefined) {
+        findings.push(finding);
+      }
+    }
+  }
+  return findings;
+}
+
 /** What is wrong with how a part reaches Bun, and with the jobs that read the matrix's result. */
 function wiringFindings(jobs: Readonly<Record<string, unknown>>, job: string): string[] {
   const steps = stepsOfJob(jobs[job]);
@@ -193,7 +258,7 @@ function wiringFindings(jobs: Readonly<Record<string, unknown>>, job: string): s
   );
   if (readers.length === 0) {
     findings.push(`no job needs \`${job}\`, so nothing reads whether its jobs passed`);
-    return findings;
+    return [...findings, ...jobGateFindings(jobs, job, readers)];
   }
   for (const [name, reader] of readers) {
     const readsResult =
@@ -202,7 +267,7 @@ function wiringFindings(jobs: Readonly<Record<string, unknown>>, job: string): s
       findings.push(`\`${name}\` needs \`${job}\` but no step of it reads \`needs.${job}.result\``);
     }
   }
-  return findings;
+  return [...findings, ...jobGateFindings(jobs, job, readers)];
 }
 
 export { wiringFindings };

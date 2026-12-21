@@ -187,5 +187,5 @@ async function sweptOver(entry: Entry, host: Killer): Promise<Swept> {
   return { entry, violations: [...new Set(violations)], said };
 }
 
-export type { Entry, Rivalry, Swept };
+export type { Asker, Entry, Rivalry, Swept };
 export { entriesOf, sweptOver };
