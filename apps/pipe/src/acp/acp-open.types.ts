@@ -4,7 +4,6 @@ import type {
   AcpSessionMapping,
   AgyCommand,
   AgyRoster,
-  EffortRefusal,
   JsonRecord,
   SessionRecord,
   TranscriptStore,
@@ -38,6 +37,12 @@ interface LiveSession {
   readonly brief: { sent: string | undefined };
   /** The length of the notice that opened this process's first turn; none when no notice was sent. */
   readonly noticeChars: number | undefined;
+}
+
+/** What `agy` said when it would not run at a level, and the level it refused. */
+interface EffortRefusal {
+  readonly effort: string;
+  readonly message: string;
 }
 
 interface OpenedAcpResult {
@@ -112,4 +117,4 @@ interface Handshaken {
   readonly opened: { readonly agyStartedAt: number; readonly since: number };
 }
 
-export type { Handshaken, LiveSession, OpenedAcpResult, OpenSessionOptions };
+export type { EffortRefusal, Handshaken, LiveSession, OpenedAcpResult, OpenSessionOptions };

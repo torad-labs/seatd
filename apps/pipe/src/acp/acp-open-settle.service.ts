@@ -1,7 +1,7 @@
-import type { AcpSessionDeps, AgyRoster, EffortRefusal } from "./acp.types.ts";
+import type { AcpSessionDeps, AgyRoster } from "./acp.types.ts";
 import { unwaitedWatchOf, watchesOf } from "./acp-mcp-status.policy.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
-import type { Handshaken } from "./acp-open.types.ts";
+import type { EffortRefusal, Handshaken } from "./acp-open.types.ts";
 import { type McpFolderSettled, settleMcpFolder } from "./acp-open-gate.service.ts";
 import { applyInitialConfig } from "./acp-open-handshake.service.ts";
 

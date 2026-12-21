@@ -280,12 +280,6 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly observeInteraction?: InteractionObserver | undefined;
 }
 
-/** What `agy` said when it would not run at a level, and the level it refused. */
-interface EffortRefusal {
-  readonly effort: string;
-  readonly message: string;
-}
-
 export type { McpRegistration } from "./acp-delivery.types.ts";
 export type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 export type { AcpMcpServer, NameValuePair, RemoteMcpServer } from "./acp-mcp-transport.types.ts";
@@ -313,7 +307,6 @@ export type {
   AgyModelEntry,
   AgyRoster,
   ClaudeLaunchArgs,
-  EffortRefusal,
   ParsedMcpServers,
   SessionLook,
   SessionRecord,

@@ -4,7 +4,6 @@ import type {
   AcpMcpServer,
   AcpSessionDeps,
   AgyRoster,
-  EffortRefusal,
   JsonRecord,
 } from "./acp.types.ts";
 import { desktopModelOf, upstreamModelOf } from "./acp-args.policy.ts";
@@ -12,6 +11,7 @@ import { isAuthRequired } from "./acp-control.policy.ts";
 import { antigravitySystemPromptMetaOf } from "./acp-guidance.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { acpMcpServerRecordsOf } from "./acp-mcp.policy.ts";
+import type { EffortRefusal } from "./acp-open.types.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
 
 /*

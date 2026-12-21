@@ -5,7 +5,6 @@ import type {
   AcpSessionMapping,
   AgyCommand,
   DiscoveredSkills,
-  EffortRefusal,
   JsonRecord,
   ParsedMcpServers,
   SdkBridgeHandle,
@@ -25,6 +24,7 @@ import type { McpEvidence } from "./acp-mcp-readback.service.ts";
 import type { ExternalHttpReadback } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import type { EffortRefusal } from "./acp-open.types.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
 import type { OwnedSchedules } from "./acp-owned-schedules.service.ts";
 import type { PermissionScope } from "./acp-permission-scope.policy.ts";
@@ -125,10 +125,7 @@ interface AcpSessionState {
   mcpRefreshChain: Promise<void>;
   currentModel: string;
   currentEffort: string | undefined;
-  /**
-   * What `agy` said when it refused an effort, and the level it refused: a refusal belongs to the request that
-   * elicited it, so a later change is never answered with another level's words. None when `agy` took it.
-   */
+  /** Only a refusal of the requested level can answer the change that asked for it. */
   effortRefusal?: EffortRefusal | undefined;
   permissionMode: string;
   /** Ordered Desktop mode changes that must settle before admitting the next Desktop or peer prompt. */
