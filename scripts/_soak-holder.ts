@@ -1,5 +1,5 @@
 /**
- * bun scripts/soak-holder.ts [minutes] > evidence.jsonl
+ * bun scripts/_soak-holder.ts [minutes] > evidence.jsonl
  * Each minute is a checkpoint. A new invocation starts a new run, never joins two
  * short samples into a day. Only an uninterrupted run ends with a verdict.
  */
