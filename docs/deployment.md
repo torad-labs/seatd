@@ -294,7 +294,7 @@ going back is only unloading seatd's agents:
 
    ```sh
    root=~/.torad   # the older daemon's root
-   label=$(launchctl list | awk -v pid="$(lsof -t -- "$root/seatd.sock")" '$1 == pid { print $3 }')
+   label=$(launchctl list | awk -v pid="$(lsof -t -- "$root/seatd.sock" | head -n 1)" '$1 == pid { print $3 }')
    if [ -n "$label" ]; then
      echo "retiring $label"
      launchctl bootout gui/$(id -u)/$label
