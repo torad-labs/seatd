@@ -1,7 +1,7 @@
 import { givenAt, readAt } from "./check-events.policy.ts";
 import { information, type Judging, measured, sentOf, unanswered } from "./check-measure.policy.ts";
 import type { Measure } from "./check-result.types.ts";
-import { stepAt, stepsOf } from "./check-steps.policy.ts";
+import { type AgentStep, stepAt } from "./check-steps.policy.ts";
 import type { SentMessage } from "./check-timeline.types.ts";
 import { seconds } from "./check-waiting.policy.ts";
 import { wentOnWithout } from "./check-went-on.policy.ts";
@@ -59,10 +59,10 @@ function laterMessage(judging: Judging, later: SentMessage | undefined): readonl
 /** The read's time from where it is measured: the end of the agent's step, or the moment it was given. */
 function readTime(
   judging: Judging,
-  input: { readonly given: number; readonly read: number | undefined },
+  input: { readonly given: number; readonly read: number | undefined; readonly step: AgentStep | undefined },
 ): Measure {
   const boundMs = judging.check.bounds.afterStepMs;
-  const step = stepAt(stepsOf(judging.timeline), input.given);
+  const { step } = input;
   const isReadInStep =
     step !== undefined && input.read !== undefined && input.read < (step.endAt ?? Number.POSITIVE_INFINITY);
   if (step === undefined || isReadInStep) {
@@ -90,8 +90,11 @@ function readAfterStep(
   judging: Judging,
   input: { readonly given: number; readonly read: number | undefined; readonly later: SentMessage },
 ): Measure {
-  const measure = readTime(judging, input);
-  const step = stepAt(stepsOf(judging.timeline), input.given);
+  const step = stepAt(judging.timeline, {
+    given: input.given,
+    sameMomentMs: judging.check.times.sameMomentMs,
+  });
+  const measure = readTime(judging, { ...input, step });
   const wentOn = wentOnWithout(judging, { ...input, step });
   if (wentOn === undefined) {
     return measure;

@@ -1,4 +1,6 @@
-import { recordField, stringField } from "../acp/acp-json.policy.ts";
+import { arrayField, isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
+import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { normalizeTranscriptArgs } from "../acp/acp-subagent-transcript.policy.ts";
 import type { Observation } from "./check-timeline.types.ts";
 
 /*
@@ -14,6 +16,7 @@ const ENDED_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "can
 interface AgentStep {
   readonly id: string;
   readonly title: string;
+  readonly call: JsonRecord;
   readonly startAt: number;
   readonly endAt: number | undefined;
 }
@@ -28,9 +31,10 @@ function stepsOf(timeline: readonly Observation[]): readonly AgentStep[] {
     const update = recordField(recordField(seen.record, "params"), "update");
     const id = stringField(update, "toolCallId");
     const before = steps.get(id ?? "");
-    if (id !== undefined && before === undefined && stringField(update, "sessionUpdate") === "tool_call") {
+    if (id !== undefined && before === undefined && update?.sessionUpdate === "tool_call") {
       steps.set(id, {
         id,
+        call: update,
         title: stringField(update, "title") ?? "a command",
         startAt: seen.at,
         endAt: undefined,
@@ -53,12 +57,47 @@ function stepsRunningAt(steps: readonly AgentStep[], at: number): readonly Agent
   return steps.filter((step) => step.startAt <= at && (step.endAt === undefined || step.endAt > at));
 }
 
+/** Only the very call the planner chose: the tool name and every argument must agree across the two records. */
+function choseCall(planner: JsonRecord, step: AgentStep): boolean {
+  const calls = arrayField(planner, "tool_calls");
+  const [call] = calls;
+  const input = recordField(step.call, "rawInput");
+  if (calls.length !== 1 || !isJsonRecord(call) || input === undefined || typeof call.name !== "string") {
+    return false;
+  }
+  const args = recordField(call, "args");
+  return (
+    call.name === step.call.name && args !== undefined && Bun.deepEquals(normalizeTranscriptArgs(args), input)
+  );
+}
+
 /**
- * The step the agent was in when a message reached it at `at`: the latest one started and still running, or, when
- * it was between steps choosing its next one, the first it started after. Undefined when it started none.
+ * A background process may end while the agent is still choosing its wait/status call. That exit is not the
+ * boundary at which it can read a message. Use the first call after handover only if its own planner step was
+ * already underway at handover, not a later decision. Without that evidence keep the original command's deadline.
  */
-function stepAt(steps: readonly AgentStep[], at: number): AgentStep | undefined {
-  return stepsRunningAt(steps, at).at(-1) ?? steps.find((step) => step.startAt > at);
+function stepAt(
+  timeline: readonly Observation[],
+  input: { readonly given: number; readonly sameMomentMs: number },
+): AgentStep | undefined {
+  const steps = stepsOf(timeline);
+  const running = stepsRunningAt(steps, input.given).at(-1);
+  const next = steps.find((step) => step.startAt > input.given);
+  if (running === undefined || next === undefined) {
+    return running ?? next;
+  }
+  const planner = timeline.find(
+    (seen) =>
+      seen.source === "transcript" && seen.at >= input.given && seen.record.type === "PLANNER_RESPONSE",
+  );
+  if (planner?.record.status !== "DONE" || Math.abs(planner.at - next.startAt) > input.sameMomentMs) {
+    return running;
+  }
+  const started = Date.parse(stringField(planner.record, "created_at") ?? "");
+  if (started >= running.startAt && started <= input.given && choseCall(planner.record, next)) {
+    return next;
+  }
+  return running;
 }
 
 export type { AgentStep };

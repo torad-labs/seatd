@@ -94,8 +94,9 @@ async function finishPromptTurn(
     moveTurn(state, "ended");
     flushPendingDeadAcpSession(state);
     endSteerableTurn(state);
-    dropPendingPermissions(state);
+    // The old cards were closed before the result. A new card can already be waiting on Desktop.
     if (!(hasWrittenIdle || state.isClosed)) {
+      dropPendingPermissions(state);
       tellDesktopTurnEnded(state, live);
     }
     if (!hasClearedBusy) {

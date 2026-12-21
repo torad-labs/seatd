@@ -28,7 +28,8 @@ Sending an input never proves it entered. An input is `entered` (the turn's open
 that joined the turn) only on evidence, which the fact names:
 
 - `read`: `agy`'s transcript shows it read that very message, matched by its words, not by order;
-- `protocol`: `agy` ended the turn with its own `end_turn`, having been given the input in this turn;
+- `protocol`: `agy` finished the turn with its own `end_turn`. A bare `end_turn` during shutdown can be contradicted
+  by a cancelled planner step and the connection closing: an unread steer then runs on the replacement;
 - `transcript`: for a reply, `agy`'s transcript recorded the same text as its final step.
 
 A turn's `contributors` are the inputs confirmed to have taken part beside its opener, sealed when it ends;
@@ -38,8 +39,10 @@ relies on a reply says which contributors it accepts.
 ### The reply
 
 A turn's reply is the text `agy` drew after its last tool call, exactly as drawn: never words it said before a tool
-call, never a thought, never an attempt `agy` threw away. When `agy`'s transcript records a final step of different
-text, the turn ends `incomplete` with no reply. ACP ends a normal turn with an empty `result` string, so Desktop's
+call, never a thought, never an attempt `agy` threw away. When a steer is read after an intermediate answer, only
+what follows that answer counts. ACP can prefix the next message with whitespace the transcript omits; comparison
+ignores leading whitespace but the trace keeps the exact text. A disagreement otherwise ends the turn `incomplete`
+with no reply. ACP ends a normal turn with an empty `result` string, so Desktop's
 result line is not the reply, and stays empty.
 
 ### Generations
@@ -83,13 +86,17 @@ never passed.
 Build this tree and run the check against the real `agy` on a machine where it is logged in:
 
 ```
-bun run build
-dist/seatd-pipe --check antigravity --keep /tmp/seatd-identity-run
+bun run build seatd-pipe
+runs=$(mktemp -d)
+dist/seatd-pipe --check antigravity --keep "$runs"
+dist/seatd-pipe --check --answer "$runs"/antigravity-*
 ```
 
 `turn-ends-at-reply` and `parallel-commands` each print the new measure, `the first message's own turn answered it`,
-with what was seen. `dist/seatd-pipe --check --answer /tmp/seatd-identity-run` judges the kept run again and gives the
-same verdict; the kept `timeline.jsonl` holds the `driver` records, with no word of the conversation in them.
+with what was seen. `--keep` names the parent directory; `--answer` takes the **run directory** the check prints
+(the `kept` field with `--json`). The example uses a fresh parent so the glob selects only one run. Replay starts
+no agent and uses the current check rules. The `driver` records contain no reply text, but the rest of the kept
+timeline contains the conversation. Keep it private.
 
 The deterministic tests are `apps/pipe/src/acp/acp-interaction*.test.ts` (the trace, lifetimes, inputs, prompts,
 replies and one whole interaction through the real session, with Desktop's lines compared observed and unobserved)

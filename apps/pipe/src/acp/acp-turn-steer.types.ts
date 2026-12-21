@@ -112,6 +112,10 @@ interface TurnSteerState {
    * one, not a finish, and says nothing of the reads.
    */
   isFinishedByAgy: boolean;
+  /** Whether this turn's last planner step was cancelled, contradicting a bare end_turn on exit. */
+  isPlannerCancelled: boolean;
+  /** New agent output ends the wait for shutdown evidence so it can be drawn in its own turn. */
+  nextOutput?: PromiseWithResolvers<void> | undefined;
   /** The messages `agy` was waiting to read when it finished: a prompt given after its finish is not read by it. */
   readAtFinish: ReadonlySet<string>;
   /**

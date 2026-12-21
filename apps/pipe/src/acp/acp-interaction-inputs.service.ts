@@ -64,6 +64,26 @@ function dispatchInputs(state: TraceState, connection: object, inputs: readonly 
   }
 }
 
+/**
+ * A steer read after a no-tool step continues the same turn. Keep any follow-up already streamed past
+ * that step. If ACP is behind, remember the missing tail in case it arrives after the read.
+ */
+function continueReply(turn: OpenTurn, content: string): void {
+  const step = content.trimStart();
+  const drawn = turn.reply.trimStart();
+  const at = drawn.indexOf(step);
+  if (step.length > 0 && at >= 0) {
+    turn.reply = drawn.slice(at + step.length);
+    turn.priorReplyTail = undefined;
+  } else if (step.startsWith(drawn)) {
+    turn.reply = "";
+    turn.priorReplyTail = step.slice(drawn.length);
+  } else {
+    return;
+  }
+  turn.replyStep = undefined;
+}
+
 /** Moves the confirmed input into its turn: an opener entered it, any other input joined it. Once only. */
 function confirmInput(
   state: TraceState,
@@ -87,6 +107,9 @@ function confirmInput(
   // One given back that `agy` read in the turn after all is that turn's too.
   if (!(removeFrom(turn.unconfirmed, input) || open.status === "requeued")) {
     return;
+  }
+  if (evidence === "read" && turn.replyStep !== undefined) {
+    continueReply(turn, turn.replyStep);
   }
   turn.contributors.push({ input, evidence });
   open.status = "absorbed";
