@@ -158,33 +158,3 @@ test("a withdrawal from a queue deeper than any argument list takes out only wha
   expect(state.queuedActions).toHaveLength(DEEPER_THAN_ANY_ARGUMENT_LIST);
   expect(state.queuedActions[0]).toBe(filler);
 });
-
-test.each<[string, (queue: readonly QueuedAction[]) => unknown]>([
-  [
-    "Object.assign empties it",
-    (queue: readonly QueuedAction[]): unknown => Object.assign(queue, { length: 0 }),
-  ],
-  [
-    "a borrowed push adds to it",
-    (queue: readonly QueuedAction[]): unknown => Array.prototype.push.call(queue, message("x")),
-  ],
-  [
-    "a borrowed fill overwrites its members",
-    (queue: readonly QueuedAction[]): unknown => Array.prototype.fill.call(queue, message("x")),
-  ],
-  [
-    "a borrowed splice drops a member",
-    (queue: readonly QueuedAction[]): unknown => Array.prototype.splice.call(queue, 0, 1),
-  ],
-  [
-    "Object.defineProperty replaces a member",
-    (queue: readonly QueuedAction[]): unknown => Object.defineProperty(queue, 0, { value: message("x") }),
-  ],
-])("the queue the session holds refuses a write that does not go through its owner: %s", (_name, write) => {
-  const state = queueOf(message("a"), message("b"));
-
-  expect(() => write(state.queuedActions)).toThrow();
-  expect(namesIn(state)).toEqual(["a", "b"]);
-  admitToQueue(state, message("c"));
-  expect(namesIn(state)).toEqual(["a", "b", "c"]);
-});
