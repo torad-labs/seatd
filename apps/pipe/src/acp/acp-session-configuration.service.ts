@@ -5,8 +5,9 @@ import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
-import { launchRuleChange, launchRuleRefusalOf } from "./acp-launch-rules.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { folderPlacesOf } from "./acp-permission-rules.policy.ts";
+import { launchRulesOf, permissionScopeOf, permissionsRefusalOf } from "./acp-permission-scope.policy.ts";
 import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 import { releaseServedChange } from "./acp-served-change.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
@@ -186,6 +187,8 @@ async function handleSetModelControl(
     take: (live: LiveSession): void => {
       state.currentModel = model;
       live.drawer.setModel(model);
+      // An approval the earlier model was given funds no launch the next one asks for.
+      state.approvedSessionPlaces.drop();
     },
     stage: (): StagedChange => stageModel(state, model),
   });
@@ -197,16 +200,22 @@ async function handleApplyFlagSettings(
   request: JsonRecord,
 ): Promise<void> {
   const settings = recordField(request, "settings");
-  // A single reply covers the whole write. Don't apply effort while rejecting its permissions.
+  // A single reply covers the whole write. Don't apply effort while rejecting its permissions. A permissions write is
+  // Desktop's whole scope and replaces the one before (`acp-permission-rules.policy.ts`).
   if (settings?.permissions !== undefined) {
-    const change = launchRuleChange(settings);
-    if (change !== undefined) {
-      state.launchRules = { shouldAsk: false, isDenied: false, ...state.launchRules, ...change };
-      state.approvedSessionPlaces.clear();
+    const scope = permissionScopeOf(settings, state.deps.home);
+    if (scope !== undefined) {
+      state.permissionScope = scope;
+      const { cwd, launch, realPlaceOf } = state.deps;
+      // The session's own folders are bound once, at the first write taken: a later write grants them nothing anew.
+      state.launchPlaces ??= folderPlacesOf([cwd, ...launch.addDirs], realPlaceOf);
+      state.permissionPlaces = [...state.launchPlaces, ...folderPlacesOf(scope.folders, realPlaceOf)];
+      state.launchRules = launchRulesOf(scope);
+      state.approvedSessionPlaces.drop();
       state.deps.writeLine(controlOk(requestId));
       return;
     }
-    state.deps.writeLine(unsupportedReplyOf(requestId, launchRuleRefusalOf(settings)));
+    state.deps.writeLine(unsupportedReplyOf(requestId, permissionsRefusalOf(settings, state.deps.home)));
     return;
   }
   const effort = stringField(settings, "effortLevel");

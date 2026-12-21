@@ -42,7 +42,8 @@ import type {
 import type { SeatdConnection } from "./seatd-connection.service.ts";
 import type { SessionIdentityClientVerbs } from "./session-identity.types.ts";
 import { sessionIdentityVerbsOf } from "./session-identity-verbs.service.ts";
-import { argsOf, exitDetailArgOf, launchFieldsOf, placementOf } from "./verb-arguments.policy.ts";
+import { subscribeOn } from "./subscribe-verb.service.ts";
+import { argsOf, launchFieldsOf, placementOf } from "./verb-arguments.policy.ts";
 import { type WorkspaceClientVerbs, workspaceVerbsOf } from "./workspace-verbs.service.ts";
 
 /** What a call answers with: the verb's result, or why the call failed. */
@@ -195,7 +196,7 @@ function sessionVerbsOf(connection: SeatdConnection): SessionVerbs {
       );
     },
     subscribe(seat: string, options?: SubscribeOptions): Reply<SubscribeAck> {
-      return connection.sendVerb("subscribe", argsOf({ seat, exitDetail: exitDetailArgOf(options) }));
+      return subscribeOn(connection, seat, options);
     },
   };
 }

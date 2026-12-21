@@ -224,6 +224,8 @@ function observeTurnUpdate(state: AcpSessionState, update: JsonRecord): void {
     TERMINAL_TOOL_STATUSES.has(stringField(update, "status") ?? "")
   ) {
     state.steer.openForegroundTools.delete(toolCallId);
+    // A launch approved for this call that never reached the bridge is not left for a later call to use.
+    state.approvedSessionPlaces.retireCall(toolCallId);
   }
   showSteered(state);
   state.wakeup?.onTurnReadyToEnd();

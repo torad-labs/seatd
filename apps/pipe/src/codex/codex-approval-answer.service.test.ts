@@ -1,0 +1,175 @@
+import { expect, test } from "bun:test";
+import { controlLine, createLineStream, type FakeAgy } from "../acp/_acp-fake.ts";
+import { waitUntil } from "../acp/_acp-wait.ts";
+import type { AcpConnection, JsonRecord, JsonValue } from "../acp/acp.types.ts";
+import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
+import { recordField, wireObject } from "../acp/acp-json.policy.ts";
+import { createFakeCodex } from "./_codex-fake-server.ts";
+import type { CodexSessionDeps } from "./codex.types.ts";
+import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
+import { runCodexSession } from "./codex-session.service.ts";
+
+/*
+ * Desktop's answer to an approval Codex asked for runs only the call Desktop was shown: an allow of edited input or of
+ * another call is declined, since Codex can run only what it asked for, and a card is answered once.
+ */
+
+const COMMAND = "rm -rf build";
+
+interface AnswerWorld {
+  readonly codex: FakeAgy;
+  readonly emitted: JsonRecord[];
+  readonly answered: { readonly id: JsonValue; readonly result: JsonRecord }[];
+  readonly stdin: ReturnType<typeof createLineStream>;
+  readonly running: Promise<void>;
+}
+
+const TURN_COMPLETED: JsonRecord = {
+  jsonrpc: "2.0",
+  method: "turn/completed",
+  params: { turn: { id: "turn-1", status: "completed" } },
+};
+
+function depsOf(connection: AcpConnection, emitted: JsonRecord[]): CodexSessionDeps {
+  let seq = 0;
+  return {
+    cwd: "/workspace/project",
+    prefix: CODEX_MODEL_PREFIX,
+    launch: parseClaudeArgs(["--model=claude-oai--6.2-sol", "--permission-mode=default"]),
+    now: () => Date.now(),
+    uuid: (): string => {
+      seq += 1;
+      return `c-${seq}`;
+    },
+    writeLine: (line: JsonRecord): void => {
+      emitted.push(line);
+    },
+    log: (): void => undefined,
+    startCodex: () => Promise.resolve({ connection, reason: "" }),
+    startSdkBridge: () =>
+      Promise.resolve({ urlPrefix: "http://127.0.0.1:42000/mcp", token: "t", close: (): void => undefined }),
+    openTranscript: () => ({
+      readExisting: () => Promise.resolve(undefined),
+      appendLine: () => Promise.resolve(),
+    }),
+    openSessionRecord: () => ({ write: () => Promise.resolve(), remove: () => Promise.resolve() }),
+  };
+}
+
+/** A Codex mid-turn that asks approval to run `COMMAND`, the card Desktop was shown for it, and the session. */
+async function askedWorld(): Promise<AnswerWorld & { readonly card: JsonRecord }> {
+  const codex = createFakeCodex((method) => {
+    if (method === "thread/start") {
+      return { kind: "result", result: { thread: { id: "thread-1" } } };
+    }
+    return { kind: "result", result: { turn: { id: "turn-1" } } };
+  });
+  const emitted: JsonRecord[] = [];
+  const answered: { readonly id: JsonValue; readonly result: JsonRecord }[] = [];
+  const connection: AcpConnection = {
+    ...codex.connection,
+    respond: (id: JsonValue, result: JsonRecord): boolean => {
+      answered.push({ id, result });
+      return true;
+    },
+  };
+  const stdin = createLineStream();
+  const running = runCodexSession(depsOf(connection, emitted), stdin.iterable);
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Clean up" } });
+  await waitUntil(() => codex.calls.some((call) => call.method === "turn/start"));
+  codex.emit({
+    jsonrpc: "2.0",
+    id: "approval",
+    method: "item/commandExecution/requestApproval",
+    params: { itemId: "tool-1", command: COMMAND },
+  });
+  await waitUntil(() => cardsIn(emitted).length === 1);
+  const [card] = cardsIn(emitted);
+  if (card === undefined) {
+    throw new Error("Codex's approval reached no card");
+  }
+  return { codex, emitted, answered, stdin, running, card };
+}
+
+function cardsIn(emitted: readonly JsonRecord[]): readonly JsonRecord[] {
+  return emitted.filter((line) => recordField(line, "request")?.subtype === "can_use_tool");
+}
+
+function answerLine(card: JsonRecord, response: JsonRecord): JsonRecord {
+  return {
+    type: "control_response",
+    response: wireObject([...Object.entries(response), ["request_id", card.request_id]]),
+  };
+}
+
+function allowed(body: JsonRecord): JsonRecord {
+  return { subtype: "success", response: { behavior: "allow", ...body } };
+}
+
+/** Lines Desktop wrote are handled in order: once this probe is answered, every earlier line was. */
+async function settled(world: AnswerWorld): Promise<void> {
+  world.stdin.push(controlLine("probe", { subtype: "mcp_status" }));
+  await waitUntil(() => world.emitted.some((line) => recordField(line, "response")?.request_id === "probe"));
+}
+
+async function endSession(world: AnswerWorld): Promise<void> {
+  world.codex.emit(TURN_COMPLETED);
+  world.stdin.end();
+  await world.running;
+}
+
+test.each([
+  [
+    "an allow echoing the card's call is accepted",
+    allowed(
+      wireObject([
+        ["updatedInput", { command: COMMAND }],
+        ["toolUseID", "tool-1"],
+      ]),
+    ),
+    "accept",
+  ],
+  ["an allow naming nothing more is accepted", allowed({}), "accept"],
+  [
+    "an allow of an edited command is declined",
+    allowed({ updatedInput: { command: "rm -rf /" } }),
+    "decline",
+  ],
+  ["an allow of another call is declined", allowed(wireObject([["toolUseID", "tool-2"]])), "decline"],
+  ["a deny is declined", { subtype: "success", response: { behavior: "deny", message: "No" } }, "decline"],
+  ["a failed card is declined", { subtype: "error", error: "Desktop could not ask" }, "decline"],
+  [
+    "an answer neither allow nor deny is declined",
+    { subtype: "success", response: { behavior: "maybe" } },
+    "decline",
+  ],
+] as const)("%s, once", async (_name, response, decision) => {
+  const world = await askedWorld();
+  world.stdin.push(answerLine(world.card, response));
+  // A second answer to the same card finds it settled.
+  world.stdin.push(answerLine(world.card, allowed({})));
+  await settled(world);
+  await endSession(world);
+
+  expect(world.answered).toEqual([{ id: "approval", result: { decision } }]);
+});
+
+test("an allow arriving after the turn ended answers nothing", async () => {
+  const world = await askedWorld();
+  world.codex.emit(TURN_COMPLETED);
+  await waitUntil(() => world.emitted.some((line) => line.type === "result"));
+  world.stdin.push(answerLine(world.card, allowed({})));
+  await settled(world);
+  world.stdin.end();
+  await world.running;
+
+  // The ended turn withdrew the card and declined it; the late allow neither answers again nor accepts.
+  expect(world.answered).toEqual([{ id: "approval", result: { decision: "decline" } }]);
+  expect(world.emitted).toContainEqual(
+    wireObject([
+      ["type", "control_cancel_request"],
+      ["request_id", world.card.request_id],
+    ]),
+  );
+});

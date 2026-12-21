@@ -74,22 +74,30 @@ test("a long list of keys is capped, sorted and counted", async () => {
   expect(answer.text).toMatch(MORE_LEFT_OUT);
 });
 
-test("a permission kind agy does not take is named by kind, with no rule or folder", async () => {
+test("a permission kind the session does not take is named by kind, with no rule or folder", async () => {
   const answer = await answerTo({
-    permissions: { allow: [RULE_TEXT], additionalDirectories: [FOLDER_PATH] },
+    permissions: { allow: [RULE_TEXT], additionalDirectories: [FOLDER_PATH], defaultMode: SETTING_VALUE },
   });
   expect(answer).toMatchObject({ subtype: "error", code: "unsupported_request" });
   expect(answer.text).toStartWith("Unsupported permissions; no settings changed.");
-  expect(answer.text).toContain("additionalDirectories, allow");
-  expect(answer.text).toContain("kinds");
+  expect(answer.text).toContain("Permission kinds refused: defaultMode.");
   expect(leaksIn(answer.text)).toEqual([]);
 });
 
-test("a rule agy does not take inside an accepted kind is named by kind, not by rule", async () => {
-  const answer = await answerTo({ permissions: { ask: [RULE_TEXT] } });
+test("a rule or folder the session cannot honor is named by kind, not by rule or folder", async () => {
+  const answer = await answerTo({
+    permissions: { ask: ["Read(./zq-owner/zq-notes.txt)"], additionalDirectories: ["zq-owner/zq-folder"] },
+  });
   expect(answer.text).toStartWith("Unsupported permissions; no settings changed.");
-  expect(answer.text).toContain("inside an accepted kind: ask");
+  expect(answer.text).toContain("inside an accepted kind: additionalDirectories, ask");
   expect(leaksIn(answer.text)).toEqual([]);
+});
+
+test("Desktop's rules and folder grants are taken whole, and nothing of them is repeated", async () => {
+  const answer = await answerTo({
+    permissions: { allow: [RULE_TEXT], additionalDirectories: [FOLDER_PATH] },
+  });
+  expect(answer).toMatchObject({ subtype: "success" });
 });
 
 test("permissions beside other settings name the other keys and apply nothing", async () => {

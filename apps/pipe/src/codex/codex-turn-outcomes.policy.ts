@@ -51,9 +51,9 @@ const END_OF = readerOf<CodexTurnStatus, EndOf>(
         return { isSuccess: error === undefined, stopReason: "end_turn", error };
       },
     ],
-    // Stopped: a result with stop reason `cancelled`, an error only when Codex gave the stopped turn one. A reason
-    // Codex's `error` notice gave before the stop is not why the turn ended, so a turn the person stops after one
-    // still ends only cancelled.
+    // Stopped: a stopped turn's result (`acp-stop-reason.policy.ts`), carrying the error Codex gave the stopped turn
+    // beside the interruption. A reason Codex's `error` notice gave before the stop is not why the turn ended, so a
+    // turn the person stops after one ends only interrupted.
     [
       "interrupted",
       ({ own }: Reasons): TurnEnd => ({ isSuccess: false, stopReason: "cancelled", error: own }),

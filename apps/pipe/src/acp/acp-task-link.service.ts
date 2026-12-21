@@ -1,3 +1,4 @@
+import { agyTaskOf, ownedTaskNameOf } from "./acp-launch-witness.policy.ts";
 import { isCutOff, launchHolderOf } from "./acp-task-launch.service.ts";
 import { aliasVerdictOf } from "./acp-task-lifecycle.policy.ts";
 import { faceOf, logLifecycle, moveLifecycle } from "./acp-task-lifecycle.service.ts";
@@ -14,6 +15,10 @@ import { backgroundTaskFromText } from "./acp-wakeup.policy.ts";
  * What the witness recorded for a name is one invocation's, not a call id's: the id may have been used again since.
  * While the invocation that holds the launch recorded with the name has not ended, the name is that invocation's
  * (`launchHolderOf`), and is tied to no other use of its id.
+ *
+ * `agy` may leave two calls running under one task name. The name is the first call's; a later call whose own result
+ * names it, while that call holds it, owns a name of its own made from it (`ownedTaskNameOf`), and Desktop is shown a
+ * row of its own for it. Each call's row is then stopped through its own launch alone (`acp-launch-owner.policy.ts`).
  *
  * A command whose turn ended over its open call with no task named (`isCutOff`) is tied to a name only by its own
  * call's result, or as the holder of the name's launch. `agy` may have used its call's id again since, unseen here,
@@ -196,6 +201,33 @@ function witnessedCallOf(state: DrawerState, name: string): string | "ambiguous"
   return witnessed;
 }
 
+/**
+ * A call whose own result names a task that another call of the connection holds, running or ended: the call is tied
+ * to a name of its own made from that one. Nothing when the call cannot take a task, or no such name can be made.
+ */
+function ownedBeside(
+  state: DrawerState,
+  record: TaskLifecycle,
+  holder: TaskLifecycle | undefined,
+  name: string,
+): TaskLifecycle | undefined {
+  // A holder that has ended still was left under the name: what `agy` reports of it may be either call's.
+  if (holder === undefined || holder === record || !holder.hasCall) {
+    return undefined;
+  }
+  const isFree = record.kind === "command" && record.alias === undefined && record.phase !== "ended";
+  if (!isFree || holder.callId === record.callId) {
+    return undefined;
+  }
+  const owned = ownedTaskNameOf(name, record.callId);
+  if (owned === undefined || state.lifecycle.byAlias.has(owned)) {
+    return undefined;
+  }
+  logLifecycle(state, { record, outcome: "task_owned_beside_another" });
+  tieAlias(state, record, owned);
+  return record;
+}
+
 function tieAlias(state: DrawerState, record: TaskLifecycle, name: string): void {
   record.alias = name;
   state.lifecycle.byAlias.set(name, record);
@@ -238,10 +270,14 @@ function linkExternalTask(state: DrawerState, task: ExternalTaskLink): TaskLifec
     return record;
   }
   if (verdict.kind === "refuse") {
-    logLifecycle(state, { record, outcome: `task_refused_${verdict.reason}` });
     if (task.isOwnResult) {
-      return undefined;
+      const owned = ownedBeside(state, record, holder, task.name);
+      if (owned === undefined) {
+        logLifecycle(state, { record, outcome: `task_refused_${verdict.reason}` });
+      }
+      return owned;
     }
+    logLifecycle(state, { record, outcome: `task_refused_${verdict.reason}` });
     return untiedRecord(state, task, witnessed);
   }
   if (verdict.kind === "adopt" && holder?.taskRowId !== undefined) {
@@ -252,5 +288,18 @@ function linkExternalTask(state: DrawerState, task: ExternalTaskLink): TaskLifec
   return record;
 }
 
+/**
+ * Whether `agy`'s task name `name` is one more than one call was ever left under (`ownedBeside`): what `agy` reports
+ * of the name then says nothing of which call's command it means, however late it comes and whichever has ended.
+ */
+function isTaskNameShared(state: DrawerState, name: string): boolean {
+  for (const alias of state.lifecycle.byAlias.keys()) {
+    if (alias !== name && agyTaskOf(alias) === name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export type { ExternalTaskLink };
-export { linkExternalTask, routeOfUpdate };
+export { isTaskNameShared, linkExternalTask, routeOfUpdate };

@@ -1,7 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { findControlReply, taskRowId } from "./_acp-fake.ts";
 import {
-  announced,
   backgrounded,
   COMMAND,
   inSessionScene,
@@ -9,7 +8,7 @@ import {
   served,
   taskOf,
 } from "./_acp-launch-session-scene.ts";
-import { heard, isProcessRunning, ownGroup, recorded, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
+import { heard, isProcessRunning, ownGroup, STEP, waitReady } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { untilGroupGone } from "./_acp-unreaped-processes.ts";
 import { waitUntil } from "./_acp-wait.ts";
@@ -94,27 +93,6 @@ test("a stop of a command no hook announced is refused with no code, listed agai
     expect(stopLogs(world, "stop-1")).toEqual([
       logLine({ event: "answered", rest: "outcome=unidentified reply=error" }),
     ]);
-  });
-});
-
-test("a stop of a task two running commands claim is refused with no code, signals neither, and the row is listed again", async () => {
-  await inSessionScene(async (world) => {
-    const first = await served(world, { callId: "call-a", step: STEP, command: COMMAND });
-    // A second call the hook announced at the same step answers to the same task.
-    const second = world.scene.launch(await announced(world, "call-b", STEP));
-    await recorded(world.scene.witness, "call-b");
-    await Promise.all([waitReady(first), waitReady(second)]);
-    const row = taskRowId(world.emitted, taskOf(STEP));
-    await world.stop(row, "stop-1");
-    expect(replied(world, "stop-1")).toEqual({
-      subtype: "error",
-      ...STOP_1,
-      error: "stop_task: more than one command could belong to this task, so nothing was stopped",
-    });
-    expect(listedAfter(world, "stop-1")).toEqual([row]);
-    expect(isProcessRunning(first.pid)).toBe(true);
-    expect(isProcessRunning(second.pid)).toBe(true);
-    expect(world.ends(STEP)).toEqual([]);
   });
 });
 

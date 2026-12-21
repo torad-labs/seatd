@@ -66,7 +66,7 @@ describe("wait command parsing", () => {
       [["wait", "--capacity", "a"], "unexpected argument a; wait --capacity names no seat"],
       [
         ["wait", "--capacity", "--until", "idle"],
-        "--until waits on a seat; wait --capacity waits for a slot",
+        "--until and --silent-for wait on a seat; wait --capacity waits for a slot",
       ],
     ] as const) {
       expect(parseCommandLine({ argv: [...argv], cwd: CWD })).toMatchObject({ kind: "usage", reason });

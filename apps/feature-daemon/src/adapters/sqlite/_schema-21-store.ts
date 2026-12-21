@@ -1,10 +1,10 @@
 import { Database, type SQLQueryBindings } from "bun:sqlite";
+import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 
 /** Migration 22 gave a delivery its episode, so a store written before it is at 21. */
 const BEFORE_DELIVERY_EPISODES = 21;
 /** Each store is a file of its own under this folder. */
-const TEMPORARY_ROOT = "/tmp/sqlite-schema-21-store";
 
 /** One episode a seatd at schema 21 recorded: its seat, when it began and, once it was over, when it ended. */
 interface OldEpisode {
@@ -85,13 +85,12 @@ function writeOldStore(path: string, store: OldStore): void {
 
 /** Runs `run` on the path of a `seatd.db` as a seatd at schema 21 left it with `store`, and removes the file after. */
 export function withSchema21Store(store: OldStore, run: (path: string) => void): void {
-  Bun.spawnSync(["mkdir", "-p", TEMPORARY_ROOT]);
-  const path = `${TEMPORARY_ROOT}/seatd-${crypto.randomUUID()}.db`;
+  const path = ownDatabasePath("sqlite-schema-21-store");
   try {
     writeOldStore(path, store);
     run(path);
   } finally {
-    Bun.spawnSync(["rm", "-f", path, `${path}-wal`, `${path}-shm`]);
+    removeOwnDatabase(path);
   }
 }
 
