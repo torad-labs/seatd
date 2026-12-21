@@ -1,5 +1,6 @@
 import { CAPABILITY } from "./capabilities.ts";
 import { SEAT_CLASSIFICATION_CAPABILITY } from "./seat-classification.ts";
+import { SILENT_FOR_CAPABILITY, SILENT_FOR_CAPABILITY_PLACE } from "./seat-silence.ts";
 import { ACTIVITY_HISTORY_VERB } from "./verb-activity-history.ts";
 import { BUILDS_VERB } from "./verb-builds.ts";
 import { BYPASS_FIRST_LAUNCH_VERB } from "./verb-bypass-first-launch.ts";
@@ -159,6 +160,9 @@ export const VERB_TABLE: VerbTable = {
     waits: false,
     targetArgument: "seat",
     capability: undefined,
+    addedCapabilities: [
+      { capability: SILENT_FOR_CAPABILITY, place: SILENT_FOR_CAPABILITY_PLACE, optIn: undefined },
+    ],
     parseArguments: parseSubscribe,
     readResult: readSubscribeAck,
   },

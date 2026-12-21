@@ -15,11 +15,22 @@ const POLL_MS = 100;
 
 interface PrivateDaemon {
   readonly home: string;
+  /** The daemon's own process, whose cost a benchmark reads. */
+  readonly pid: number;
   connect(): Promise<SeatdClient>;
 }
 
-function startDaemon(program: readonly string[], home: string, root: string): Bun.Subprocess {
-  // No inherited seat, login, service notification settings, profiles, or detached holder.
+function startDaemon(
+  program: readonly string[],
+  place: {
+    readonly home: string;
+    readonly root: string;
+    readonly settings: Readonly<Record<string, string>>;
+  },
+): Bun.Subprocess {
+  const { home, root, settings } = place;
+  // No inherited seat, login, service notification settings, profiles, or detached holder: only what the
+  // benchmark sets.
   const env = Object.fromEntries([
     ["HOME", home],
     ["PATH", "/usr/bin:/bin"],
@@ -27,6 +38,7 @@ function startDaemon(program: readonly string[], home: string, root: string): Bu
     [SEATD_VARIABLE.terminalHolder.current, "off"],
     ["XDG_RUNTIME_DIR", Bun.env.XDG_RUNTIME_DIR],
     ["DBUS_SESSION_BUS_ADDRESS", Bun.env.DBUS_SESSION_BUS_ADDRESS],
+    ...Object.entries(settings),
   ]);
   return Bun.spawn([...program], { cwd: home, env, stdin: "ignore", stdout: "ignore", stderr: "inherit" });
 }
@@ -91,6 +103,8 @@ interface DaemonOptions {
   readonly program?: readonly string[];
   readonly startupMs?: number;
   readonly exitGraceMs?: number;
+  /** Daemon variables the benchmark sets, such as a seat ceiling above the host's default. */
+  readonly settings?: Readonly<Record<string, string>>;
 }
 
 function connectorOf(
@@ -155,7 +169,7 @@ async function startAndMeasure<Report>(
   const root = `${home}/state`;
   const { limitMs } = options;
   const token = await awaitToken(daemon, root, { signal, limitMs, deadline: Date.now() + limitMs });
-  return options.measure({ home, connect: connectorOf(root, token, { signal, clients }) });
+  return options.measure({ home, pid: daemon.pid, connect: connectorOf(root, token, { signal, clients }) });
 }
 
 async function serve<Report>(
@@ -166,7 +180,7 @@ async function serve<Report>(
 ): Promise<{ report: Report; daemon: Bun.Subprocess }> {
   const clients: SeatdClient[] = [];
   const program = options.program ?? [process.execPath, "--no-env-file", DAEMON];
-  const daemon = startDaemon(program, home, `${home}/state`);
+  const daemon = startDaemon(program, { home, root: `${home}/state`, settings: options.settings ?? {} });
   const unwatch = watchDaemon(daemon, signal);
   const limitMs = options.startupMs ?? STARTUP_MS;
   const outcome = await settled(startAndMeasure(daemon, { home, signal, clients }, { limitMs, measure }));

@@ -230,6 +230,15 @@ function inputKeyOf(line: string | undefined): InputKey {
   return { signature: signatureOf(parsed(line ?? "")) };
 }
 
+/**
+ * Whether the program still owes an answer under the id of Desktop's request `line`: `asked` holds what it owes. No
+ * answer can then be told to be this request's own.
+ */
+function isAsked(asked: { has(requestId: string): boolean }, line: string): boolean {
+  const read = seatLineOf(line);
+  return read.kind === "request" && asked.has(read.requestId);
+}
+
 /** A program no longer owes Desktop an answer to its request `line`: the request leaves `asked`. */
 function forgetAsked(asked: { delete(requestId: string): boolean }, line: string): void {
   const read = seatLineOf(line);
@@ -242,6 +251,7 @@ export type { AnonymousInput, DesktopRequest, InputKey, RequestAnswer, SeatLine 
 export {
   forgetAsked,
   inputKeyOf,
+  isAsked,
   parsed as parsedSeatLine,
   recordOf,
   resultOwnerOf,

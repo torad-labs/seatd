@@ -208,8 +208,8 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["capture", "demo", "--json"],
   ],
   subscribe: [
-    ["subscribe", "demo"],
-    ["subscribe", "--group", "workers", "--json"],
+    ["subscribe", "demo", "--silent-for", "10m"],
+    ["subscribe", "--group", "workers", "--events", "spawned,exit", "--json"],
     ["subscribe", "--all", "--until-stdin-closes", "--json"],
   ],
   ...WAIT_EXAMPLES,

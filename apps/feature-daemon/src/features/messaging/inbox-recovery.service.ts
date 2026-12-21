@@ -2,6 +2,7 @@ import type { InboxMessageAnswer } from "@seatd/protocol/inbox";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { InboxSeat, InboxSeats } from "./inbox-seats.port.ts";
+import { isHandedLine } from "./pipe-queue-message.service.ts";
 import type { TurnInboxRepository } from "./turn-inbox.repository.ts";
 import type { StoredTurnMessage, WallMs } from "./turn-inbox.types.ts";
 import { storedAnswerOf } from "./turn-inbox-answers.service.ts";
@@ -38,7 +39,7 @@ function restoreWaiting(deps: Recovery, seat: InboxSeat): readonly StoredTurnMes
     if (row.run !== seat.run) {
       return false;
     }
-    if (isWaiting(row) && (row.seam.kind === "pipe") === seat.isPipe) {
+    if ((isWaiting(row) || isHandedLine(row)) && (row.seam.kind === "pipe") === seat.isPipe) {
       return true;
     }
     try {

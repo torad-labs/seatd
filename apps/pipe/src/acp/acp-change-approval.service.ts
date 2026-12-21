@@ -1,11 +1,8 @@
-import type { JsonRecord, ToolCard } from "./acp.types.ts";
-import { closeCard, openCard } from "./acp-card-close.service.ts";
-import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
-import { tellSessionState } from "./acp-desktop-state.service.ts";
+import type { CallApproval, JsonRecord, ToolCard } from "./acp.types.ts";
+import { permissionInputKey, refusalWordsOf } from "./acp-card-decision.policy.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
-import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
+import { askOwnCard } from "./acp-own-card.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
-import { afterCardWait, permissionInputKey } from "./acp-start-session-approval.service.ts";
 
 /*
  * The fresh approval Desktop demands for a change of its own (`ccd_settings`, `ccd_session`, any Desktop SDK tool that
@@ -58,7 +55,7 @@ function isApprovalRefusal(reply: JsonRecord | undefined): boolean {
   return text !== undefined && MISSING_APPROVAL_SIGNAL.test(text);
 }
 
-/** Presents the refused call's card to Desktop; resolves true once the person approves it. */
+/** Presents the refused call's card to Desktop; resolves the card's approval once the person approves it. */
 function requestChangeApproval(
   state: AcpSessionState,
   options: {
@@ -67,16 +64,18 @@ function requestChangeApproval(
     readonly input: JsonRecord;
     readonly signal: AbortSignal;
   },
-): Promise<true | string> {
-  const { live } = state;
-  if (live === undefined || state.isClosed || options.signal.aborted) {
-    return Promise.resolve("Session approval cancelled: the requesting session is no longer active.");
+): Promise<CallApproval> {
+  // A launch Desktop's permissions forbid stays forbidden on its second pass, whenever the rule arrived.
+  const isForbidden = (): boolean =>
+    options.serverName === "ccd_session" &&
+    options.toolName === "start_session" &&
+    state.launchRules?.isDenied === true;
+  if (isForbidden()) {
+    return Promise.resolve(refusalWordsOf({ kind: "prohibited" }, "change"));
   }
   if (state.permissionMode === "dontAsk") {
     return Promise.resolve("This call requires Desktop approval, but dontAsk prevents a request.");
   }
-  const requestId = state.deps.uuid();
-  const toolUseId = `change_${requestId}`;
   const card: ToolCard = {
     name: `mcp__${options.serverName}__${options.toolName}`,
     title: cardTitleOf(options.serverName, options.toolName),
@@ -84,51 +83,13 @@ function requestChangeApproval(
     trackedTask: undefined,
     mcpServerName: options.serverName,
   };
-  const deferred = Promise.withResolvers<true | string>();
-  const resolved = (decision: true | string): void => {
-    let outcome = decision;
-    if (options.signal.aborted || state.isClosed || state.live !== live) {
-      outcome = "Session approval cancelled: the requesting session is no longer active.";
-    }
-    let note: string;
-    if (outcome === true) {
-      note = "Approved.";
-    } else {
-      note = outcome;
-    }
-    live.drawer.completeSyntheticToolUse(toolUseId, note, {
-      isError: outcome !== true,
-    });
-    deferred.resolve(outcome);
-  };
-  const inputKey = permissionInputKey(options.input);
-  openCard(state, requestId, { kind: "change", inputKey, toolUseId, resolve: resolved });
-  const cancel = (): void => {
-    if (closeCard(state, requestId) !== undefined) {
-      state.deps.writeLine(controlCancelRequest(requestId));
-      if (!state.isClosed && state.live === live) {
-        tellSessionState(state);
-      }
-      resolved("Desktop change approval timed out.");
-    }
-  };
-  const stopTimer = afterCardWait(state, CHANGE_APPROVAL_TIMEOUT_MS, cancel);
-  options.signal.addEventListener("abort", cancel, { once: true });
-  if (state.isTurnRunning) {
-    state.hasTurnDrawnOutput = true;
-  }
-  live.drawer.presentToolCard(toolUseId, card);
-  tellSessionState(state, live);
-  state.deps.writeLine(
-    canUseToolRequest(requestId, {
-      toolUseId,
-      card,
-      ...canUseToolMcpMetadataOf(options.serverName, state, "desktop"),
-    }),
-  );
-  return deferred.promise.finally((): void => {
-    stopTimer();
-    options.signal.removeEventListener("abort", cancel);
+  return askOwnCard(state, {
+    subject: "change",
+    card,
+    inputKey: permissionInputKey(options.input),
+    signal: options.signal,
+    fallbackTimeoutMs: CHANGE_APPROVAL_TIMEOUT_MS,
+    isForbidden,
   });
 }
 
@@ -140,7 +101,7 @@ function cardTitleOf(serverName: string, toolName: string): string {
 function approveRefusedCall(
   state: AcpSessionState,
   request: { readonly serverName: string; readonly message: JsonRecord; readonly signal: AbortSignal },
-): Promise<true | string> {
+): Promise<CallApproval> {
   const params = recordField(request.message, "params");
   const toolName = stringField(params, "name");
   const input = recordField(params, "arguments");

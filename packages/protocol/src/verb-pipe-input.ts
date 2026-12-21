@@ -30,6 +30,9 @@ declare module "./verb-set.types.ts" {
 
 const CAPABILITY_PLACE = 38;
 const PIPE_INPUT_CAPABILITY = "pipe-input";
+/** The daemon answers a held ask at once when a seat the launcher's program started begins, changes activity or ends. */
+const CHILD_SEATS_CHANGED_CAPABILITY = "pipe-child-seats-changed";
+const CHILD_SEATS_CHANGED_PLACE = 56;
 
 /** Child identity is independent of the optional UUID-cancel capability. Absent fields support older launchers. */
 interface PipeTarget {
@@ -72,6 +75,8 @@ interface PipeLine {
 interface PipeInputResult {
   readonly next: PipeLine | undefined;
   readonly control?: PipeControlCommand | undefined;
+  /** A seat the program started began, changed activity or ended since the launcher last heard of one. */
+  readonly childSeatsChanged?: true | undefined;
 }
 
 function parsePipeTarget(fields: JsonObject): ParseResult<PipeTarget> {
@@ -210,8 +215,16 @@ function readPipeInputResult(result: JsonValue): ParseResult<PipeInputResult> {
     }
     control = parsedControl.value;
   }
+  const { childSeatsChanged } = fields.value;
+  if (childSeatsChanged !== undefined && childSeatsChanged !== true) {
+    return malformed("pipeInput childSeatsChanged must be true when present");
+  }
+  const extras = {
+    ...(control !== undefined && { control }),
+    ...(childSeatsChanged === true && { childSeatsChanged }),
+  };
   if (fields.value.id === undefined) {
-    return ok({ next: undefined, ...(control !== undefined && { control }) });
+    return ok({ next: undefined, ...extras });
   }
   const id = requireString(fields.value, "id");
   if (!id.ok) {
@@ -232,7 +245,7 @@ function readPipeInputResult(result: JsonValue): ParseResult<PipeInputResult> {
     line: line.value,
     ...(fields.value.isPinned === true && { isPinned: true }),
   };
-  return ok({ next, ...(control !== undefined && { control }) });
+  return ok({ next, ...extras });
 }
 
 /** What the daemon answers `pipeInput` with, as `readPipeInputResult` reads it. */
@@ -240,6 +253,9 @@ function pipeInputResultOf(result: PipeInputResult): JsonObject {
   let control: JsonObject = {};
   if (result.control !== undefined) {
     control = { control: pipeControlCommandJson(result.control) };
+  }
+  if (result.childSeatsChanged === true) {
+    control = { ...control, childSeatsChanged: true };
   }
   if (result.next === undefined) {
     return control;
@@ -254,13 +270,17 @@ const PIPE_INPUT_VERB: VerbSpec<PipeInputArguments, PipeInputResult> = {
   waits: false,
   targetArgument: "seat",
   capability: PIPE_INPUT_CAPABILITY,
-  addedCapabilities: [{ capability: PIPE_INPUT_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined }],
+  addedCapabilities: [
+    { capability: PIPE_INPUT_CAPABILITY, place: CAPABILITY_PLACE, optIn: undefined },
+    { capability: CHILD_SEATS_CHANGED_CAPABILITY, place: CHILD_SEATS_CHANGED_PLACE, optIn: undefined },
+  ],
   parseArguments: parsePipeInput,
   readResult: readPipeInputResult,
 };
 
 export type { PipeInputArguments, PipeInputResult, PipeLine };
 export {
+  CHILD_SEATS_CHANGED_CAPABILITY,
   PIPE_INPUT_CAPABILITY,
   PIPE_INPUT_VERB,
   parsePipeInput,

@@ -32,7 +32,7 @@ const ROWS: readonly (readonly [string, Decision])[] = [
   ['{"effortLevel":"high"}', TAKEN],
   // Duplicate keys: the last one is the write.
   ['{"permissions":{"allow":["Bash"]},"permissions":{"ask":["START"]}}', TAKEN],
-  ['{"permissions":{"ask":["START"]},"permissions":{"allow":["Bash"]}}', REFUSED],
+  ['{"permissions":{"ask":["START"]},"permissions":{"mode":["Bash"]}}', REFUSED],
   ['{"effortLevel":"high","effortLevel":""}', REFUSED],
   // Shapes that are not a permissions object.
   ['{"permissions":[]}', REFUSED],
@@ -52,19 +52,26 @@ const ROWS: readonly (readonly [string, Decision])[] = [
   ['{"permissions":{"DENY":["START"]}}', REFUSED],
   ['{"permissions":{"__proto__":["START"]}}', REFUSED],
   ['{"permissions":{"constructor":["START"]}}', REFUSED],
-  ['{"permissions":{"allow":["START"]}}', REFUSED],
-  ['{"permissions":{"additionalDirectories":["/a"]}}', REFUSED],
-  ['{"permissions":{"ask":["START"],"allow":[]}}', REFUSED],
+  // Rules and folder grants (#135); an allow of the launch tool is taken and grants no place.
+  ['{"permissions":{"allow":["START"]}}', TAKEN],
+  ['{"permissions":{"additionalDirectories":["/a"]}}', TAKEN],
+  ['{"permissions":{"ask":["START"],"allow":[]}}', TAKEN],
+  [
+    '{"permissions":{"allow":["Bash(git status:*)","Read(//a/**)","WebFetch(domain:x.io)"],"deny":["Edit"]}}',
+    TAKEN,
+  ],
+  ['{"permissions":{"additionalDirectories":["a"]}}', REFUSED],
+  ['{"permissions":{"allow":["Read(a/**)"]}}', REFUSED],
   ['{"permissions":{"ask":["START"],"defaultMode":"plan"}}', REFUSED],
-  // Rules that are not exactly the launch tool.
+  // Rules that are not a tool's name, or not one this can read.
   ['{"permissions":{"ask":["START "]}}', REFUSED],
   ['{"permissions":{"ask":[" START"]}}', REFUSED],
-  ['{"permissions":{"ask":["START_extra"]}}', REFUSED],
+  ['{"permissions":{"ask":["START_extra"]}}', TAKEN],
   ['{"permissions":{"ask":["START*"]}}', REFUSED],
-  ['{"permissions":{"ask":["mcp__ccd_session__*"]}}', REFUSED],
-  ['{"permissions":{"ask":["start_session"]}}', REFUSED],
-  ['{"permissions":{"ask":["Bash"]}}', REFUSED],
-  ['{"permissions":{"deny":["START","Bash"]}}', REFUSED],
+  ['{"permissions":{"ask":["mcp__ccd_session__*"]}}', TAKEN],
+  ['{"permissions":{"ask":["start_session"]}}', TAKEN],
+  ['{"permissions":{"ask":["Bash"]}}', TAKEN],
+  ['{"permissions":{"deny":["START","Bash"]}}', TAKEN],
   // Extra top-level keys beside permissions or effort.
   ['{"permissions":{"ask":["START"]},"effortLevel":"high"}', REFUSED],
   ['{"permissions":{"ask":["START"]},"other":1}', REFUSED],

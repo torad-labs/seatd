@@ -371,4 +371,9 @@ export interface WaitingCallRequest<Value> {
 
 export interface SubscribeOptions {
   readonly isExitDetailed?: boolean;
+  /**
+   * Behind `silent-for`: the stream also carries `silent` once the seat printed nothing for this many
+   * milliseconds, and `resumed` when it prints again. Refused `BACKEND_DENIED` by a daemon without it.
+   */
+  readonly silentForMs?: number;
 }

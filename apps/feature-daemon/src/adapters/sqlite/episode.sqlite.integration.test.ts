@@ -4,6 +4,7 @@ import { runEpisodeRepositoryContract } from "#features/seats/episode.repository
 import type { EpisodeRepository, NewEpisode } from "#features/seats/episode.repository.ts";
 import { runOpenEpisodesContract } from "#features/seats/episode-open.contract.ts";
 import { parseSeatName } from "#kernel/seat-name.ts";
+import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { createDaemonRunRepositorySqlite } from "./daemon-run.sqlite.ts";
 import { createEpisodeRepositorySqlite } from "./episode.sqlite.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
@@ -42,7 +43,6 @@ runEpisodeRepositoryContract("the SQLite episode repository", sqliteEpisodes);
 runOpenEpisodesContract("the SQLite episode repository", sqliteEpisodes);
 
 /** File-backed: the upgrade tests write an older schema's file, then open it as this seatd does. */
-const EPISODE_TEMPORARY_ROOT = "/tmp/sqlite-adapter";
 
 function labeledEpisode(seat: string, label: string): NewEpisode {
   const parsed = parseSeatName(seat);
@@ -127,8 +127,7 @@ describe("the SQLite episode label", () => {
 
 describe("the SQLite episode label in a database an older seatd wrote", () => {
   test("a database written before migration 5 frees the labels of its ended episodes when it is opened", () => {
-    Bun.spawnSync(["mkdir", "-p", EPISODE_TEMPORARY_ROOT]);
-    const path = `${EPISODE_TEMPORARY_ROOT}/episodes-${crypto.randomUUID()}.db`;
+    const path = ownDatabasePath("sqlite-episodes");
     try {
       // A seatd.db as the seatd before migration 5 left it: a labeled episode that ended, and one
       // still open when that daemon stopped.
@@ -145,13 +144,12 @@ describe("the SQLite episode label in a database an older seatd wrote", () => {
       expect(episodes.hasLabel("ep-open")).toBe(true);
       expect(() => episodes.open(labeledEpisode("eli-3", "ep-open"))).toThrow();
     } finally {
-      Bun.spawnSync(["rm", "-f", path, `${path}-wal`, `${path}-shm`]);
+      removeOwnDatabase(path);
     }
   });
 
   test("a database written before migration 6 reads its episodes back with no labels, and stamps new ones", () => {
-    Bun.spawnSync(["mkdir", "-p", EPISODE_TEMPORARY_ROOT]);
-    const path = `${EPISODE_TEMPORARY_ROOT}/episodes-${crypto.randomUUID()}.db`;
+    const path = ownDatabasePath("sqlite-episodes");
     try {
       writeOlderDatabase(path, SCHEMA_BEFORE_LABELS_COLUMN, [
         { seat: "eli-1", label: "ep-old", isEnded: true },
@@ -168,7 +166,7 @@ describe("the SQLite episode label in a database an older seatd wrote", () => {
       expect(episodes.get(OLDEST_EPISODE)?.label).toBe("ep-old");
       expect(episodes.get(fresh)?.labels).toEqual({ episodeLabel: "ep-new", run: "r-1" });
     } finally {
-      Bun.spawnSync(["rm", "-f", path, `${path}-wal`, `${path}-shm`]);
+      removeOwnDatabase(path);
     }
   });
 });

@@ -5,15 +5,15 @@
 
 export const WAIT_USAGE: Readonly<Record<"wait", readonly [synopsis: string, summary: string]>> = {
   wait: [
-    "wait <seat> [--until <states>] [--timeout <duration>] | wait --capacity [--timeout <duration>]",
-    "subscribe and block at zero polling cost until the seat reaches one of the states (idle, waiting, working, dead/exited; default idle,waiting,dead), returning its status and latest reply; with --capacity, block until a spawn would be admitted, by the daemon's own admission test, and print the count (a hint, not a reservation: the next spawn decides)",
+    "wait <seat> [--until <states>] [--silent-for <duration>] [--timeout <duration>] | wait --capacity [--timeout <duration>]",
+    "subscribe and block at zero polling cost until the seat reaches one of the states (idle, waiting, working, dead/exited; default idle,waiting,dead), returning its status and latest reply; silent, with --silent-for, matches once the seat has printed nothing that long, whatever its processes do; with --capacity, block until a spawn would be admitted, by the daemon's own admission test, and print the count (a hint, not a reservation: the next spawn decides)",
   ],
 };
 
 export const WAIT_EXAMPLES: Readonly<Record<"wait", readonly (readonly string[])[]>> = {
   wait: [
     ["wait", "demo"],
-    ["wait", "demo", "--until", "idle", "--timeout", "5m"],
+    ["wait", "demo", "--until", "dead,silent", "--silent-for", "10m", "--timeout", "1h", "--json"],
     ["wait", "--capacity", "--timeout", "10m", "--json"],
   ],
 };

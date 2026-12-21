@@ -2,6 +2,7 @@ import type { JsonRecord, JsonValue, SessionLook, TurnEnd, TurnUsage } from "./a
 import { hasNonZeroUsage } from "./acp-control.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { DECLARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
+import { STOPPED_REASON, stoppedResultFieldsOf } from "./acp-stop-reason.policy.ts";
 
 /*
  * Turn and session stream-json frames for `seatd-pipe --acp`: `system init`, `user` replay, `stream_event`,
@@ -113,6 +114,23 @@ function toolResultFrame(
   ]);
 }
 
+/**
+ * How the turn ended, as its result says it: a stopped turn as Claude Code ends one (`acp-stop-reason.policy.ts`).
+ */
+function endingOf(end: TurnEnd): {
+  readonly subtype: string;
+  readonly errors: readonly string[] | undefined;
+  readonly terminalReason: string | undefined;
+} {
+  if (end.stopReason === STOPPED_REASON) {
+    return stoppedResultFieldsOf({ error: end.error, isToolCut: end.isToolCut === true });
+  }
+  if (end.error !== undefined) {
+    return { subtype: "success", errors: [end.error], terminalReason: undefined };
+  }
+  return { subtype: "success", errors: undefined, terminalReason: undefined };
+}
+
 function resultFrame(context: FrameContext, end: TurnEnd): JsonRecord {
   const usage = wireObject([
     ["input_tokens", end.usage.inputTokens],
@@ -142,20 +160,18 @@ function resultFrame(context: FrameContext, end: TurnEnd): JsonRecord {
     // A directly launched bridge can carry a previous call's Desktop counters without a context sample.
     promptSource = "unmetered";
   }
-  let errors: readonly string[] | undefined;
-  if (end.error !== undefined) {
-    errors = [end.error];
-  }
+  const { subtype, errors, terminalReason } = endingOf(end);
   return wireObject([
     ["type", "result"],
-    ["subtype", "success"],
+    ["subtype", subtype],
     ["user_message_uuid", end.userMessageUuid],
-    ["is_error", end.error !== undefined],
+    ["is_error", errors !== undefined],
     ["duration_ms", end.durationMs],
     ["duration_api_ms", end.durationMs],
     ["num_turns", 1],
     ["result", end.error ?? ""],
     ["stop_reason", end.stopReason ?? null],
+    ["terminal_reason", terminalReason],
     ["total_cost_usd", 0],
     ["usage", usage],
     ["seatd_usage_source", promptSource],

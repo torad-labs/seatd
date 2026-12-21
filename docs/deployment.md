@@ -84,7 +84,7 @@ expects the programs in `~/.local/lib/seatd` (see
 | Unit | Required | What it runs |
 |---|---|---|
 | [`seatd-holder.service`](../packaging/systemd/seatd-holder.service) | yes | `%h/.local/lib/seatd/seatd-holder`. `Type=notify`, `Restart=on-failure` after 2 s, `KillMode=mixed`, `OOMScoreAdjust=-500`, `CPUWeight=1000`. |
-| [`seatd.service`](../packaging/systemd/seatd.service) | yes | `%h/.local/lib/seatd/seatd-daemon` in `WorkingDirectory=%h`. `Type=notify` with `WatchdogSec=60s`, `Restart=on-failure` after 2 s, `OOMScoreAdjust=-400`, `CPUWeight=1000`. `Wants=` and `After=seatd-holder.service`. `ExecReload` sends SIGHUP. |
+| [`seatd.service`](../packaging/systemd/seatd.service) | yes | `%h/.local/lib/seatd/seatd-daemon` in `WorkingDirectory=%h`. `Type=notify` with `WatchdogSec=60s`, `Restart=on-failure` after 2 s except after exit 73 (`RestartPreventExitStatus=73`, a root another program holds), `OOMScoreAdjust=-400`, `CPUWeight=1000`. `Wants=` and `After=seatd-holder.service`. `ExecReload` sends SIGHUP. |
 | [`seatd-web.service`](../packaging/systemd/seatd-web.service) | optional | The browser gateway, `seatd-web serve` on `127.0.0.1:8789`. See [Remote access](#remote-access). |
 | [`seatd-agy-mirror.service`](../packaging/systemd/seatd-agy-mirror.service) | optional | `seatd-pipe --sync-agy --watch`, which copies standalone `agy` CLI transcripts into `~/.claude/projects/` so tools that read Claude Code transcripts see them. |
 
@@ -179,7 +179,9 @@ Each agent starts at login and when bootstrapped (`RunAtLoad`). After an unsucce
 launchd relaunches it, subject to a two-second launch throttle; a stop that was asked for exits 0 and isn't
 restarted (`KeepAlive` with `SuccessfulExit=false`, `ThrottleInterval=2`). Each runs
 its program through one line of `/bin/sh`, which moves the previous log to `<name>.log.1`. If the program is
-missing, it writes a line naming the folder to install into and exits 78.
+missing, it writes a line naming the folder to install into and exits 78. A daemon whose root's socket belongs to
+another program refuses to start and, under its agent, exits 0, so launchd leaves it stopped rather than starting it
+every two seconds ([Replacing an older daemon](#replacing-an-older-daemon)).
 
 The daemon's 60-second watchdog is a kernel alarm it arms itself from the agent's `WATCHDOG_USEC`, so a hung daemon
 ends and launchd starts it again.
@@ -258,6 +260,90 @@ tail -f ~/.local/state/seatd/daemon.log
 `holder.log` and `web.log` sit beside it. Each start moves the previous file to `.1`, so a crash's lines are still
 there after launchd restarts the job.
 
+### Replacing an older daemon
+
+An older daemon may already answer on the socket of the root seatd would use, often `~/.torad`, which seatd picks
+when a `host.token` is there. seatd's daemon takes no socket it did not make: it logs `socket lease refused` with
+the reason `livePeer` in `daemon.log` and exits 0, so its agent stays stopped, and it changes nothing in that root
+itself: not the folder's mode, and it makes no lock, token or database there. (The agent's line of `sh` writes
+`daemon.log` into `$SEATD_ROOT`, by default `~/.local/state/seatd`, before the daemon starts.) `seatd doctor` says
+the same in its `hello` line. seatd's **holder** is another matter: started on that root, it makes the folder
+owner-only and writes `holder.token` and `holder.sock` there, whatever the daemon does. So start neither seatd agent
+on a root another daemon uses. Give seatd a root of its own instead. The older daemon's root is never touched, so
+going back is only unloading seatd's agents:
+
+1. Put seatd's programs in place as [Install the programs](getting-started.md#install-the-programs) says, if they
+   are not there yet, and each launch agent that is not, from `dist/` or an unpacked release folder. A plist already
+   there is kept, with any change you made to it:
+
+   ```sh
+   install -d ~/Library/LaunchAgents
+   for plist in ai.torad.seatd-holder.plist ai.torad.seatd.plist; do
+     [ -e ~/Library/LaunchAgents/$plist ] || install -m 0644 $plist ~/Library/LaunchAgents/
+   done
+   ```
+
+2. Choose a folder no other daemon uses, such as `~/.local/state/seatd`, and set it as `SEATD_ROOT` in both plists'
+   `EnvironmentVariables` (see [Settings](#settings-1)) and in your shell's profile, so the CLI finds the same root.
+   Without it seatd would choose the older root again, since a `host.token` is there. launchd does not expand `~` or
+   `$HOME`, so the plists name the full path, such as `<key>SEATD_ROOT</key><string>/Users/you/.local/state/seatd</string>`
+   (`echo ~/.local/state/seatd` prints yours); the profile may use `export SEATD_ROOT=~/.local/state/seatd`.
+3. If you are retiring the older daemon, stop it now and keep it from starting at the next login. Seats it runs are
+   its own: this ends them, and seatd cannot take them over; declare the ones you want again under seatd. To leave
+   it running beside seatd, skip this step.
+
+   ```sh
+   root=~/.torad   # the older daemon's root
+   label=$(launchctl list | awk -v pid="$(lsof -t -- "$root/seatd.sock" | head -n 1)" '$1 == pid { print $3 }')
+   if [ -n "$label" ]; then
+     echo "retiring $label"
+     launchctl bootout gui/$(id -u)/$label
+     launchctl disable gui/$(id -u)/$label
+     while launchctl print gui/$(id -u)/$label > /dev/null 2>&1; do sleep 0.2; done
+   else
+     echo "no job answers on $root/seatd.sock: nothing to stop"
+   fi
+   ```
+
+   Write down the label it printed: going back needs it. `bootout` returns before the job has ended, which is why the loop waits.
+4. Load seatd's agents, holder first, so each reads its plist again. On a first install neither runs yet; a holder
+   that already runs ends its terminal seats here.
+
+   ```sh
+   for job in ai.torad.seatd-holder ai.torad.seatd; do
+     launchctl enable gui/$(id -u)/$job
+     launchctl bootout gui/$(id -u)/$job 2> /dev/null
+     while launchctl print gui/$(id -u)/$job > /dev/null 2>&1; do sleep 0.2; done
+     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$job.plist
+   done
+   ```
+
+5. Open a new shell, so `SEATD_ROOT` is set, give the daemon a second to listen, then run `seatd doctor`. It names
+   the new root.
+
+To go back, unload seatd's agents and keep them from starting at login (this ends seatd's terminal seats), take
+`SEATD_ROOT` out of your shell's profile, and, if you retired the older daemon, start its job again. Its root is as
+it left it:
+
+```sh
+for job in ai.torad.seatd ai.torad.seatd-holder; do
+  launchctl bootout gui/$(id -u)/$job
+  launchctl disable gui/$(id -u)/$job
+done
+label=   # the older job's label, as step 3 printed it; leave it empty if you did not retire it
+if [ -n "$label" ]; then
+  launchctl enable gui/$(id -u)/$label
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$label.plist
+fi
+```
+
+seatd's own root stays where you put it, for when you come back.
+
+On Linux the daemon's refusal exits 73, which `seatd.service` does not restart (`RestartPreventExitStatus=73`);
+`systemctl --user status seatd` shows it failed with that code until you act, and `systemctl --user start seatd`
+tries again. `seatd-holder.service` is started before it and changes the root as on a Mac, so set the same
+`SEATD_ROOT` in both units' drop-ins and your shell before either unit starts.
+
 ### Login, sleep and containment
 
 - **No lingering.** The agents run in your login session, where keychain items such as an agent CLI's sign-in can be
@@ -276,6 +362,7 @@ there after launchd restarts the job.
 |---|---|
 | Daemon restart (`systemctl --user restart seatd`) | With the separate holder running, the PTYs it owns keep running: the daemon hands them to the holder, exits within 15 seconds, and the new daemon takes them back. Pipe seats' launchers can re-register them if admitted. |
 | Daemon crash or watchdog kill | With the separate holder running, the PTYs it owns keep running. systemd restarts the daemon after its configured delay (2 seconds in the shipped unit); launchd relaunches it subject to its two-second launch throttle. The new daemon takes the seats over. |
+| Daemon refused at start (another program answers on its root's socket) | The daemon changes nothing in that root: not its mode, and no lock, token or database. seatd's holder, started on the same root, does change it, so give seatd a root of its own before starting either service. The daemon exits 73 on Linux, which the shipped unit does not restart, and 0 under its launchd agent, so neither manager starts it again every two seconds. See [Replacing an older daemon](#replacing-an-older-daemon). |
 | Holder restart (graceful stop: `systemctl --user restart seatd-holder`, or `launchctl bootout` / `kickstart -k` of the holder job) | The PTYs the holder owns end: the holder announces its stop, closes each PTY (SIGHUP to each seat), sends SIGKILL to anything left after 10 seconds, and exits. Pipe seats are not affected. Terminal seats are restored as described below once the new holder answers. |
 | Holder crash (no announced stop) | The PTYs the holder owns end. Nothing resumes automatically. `seatd recover` attempts a fresh start of every declared seat that isn't live. |
 | Reboot or shutdown | On Linux, the daemon detects that the whole user manager is stopping, ends its seats itself, and records the stop. On either platform, the daemon records the kernel boot identity, and a changed boot identity restores eligible interrupted declarations when the next daemon serves. |
@@ -435,6 +522,29 @@ unknown", with its Stop refused, for as long as that translator runs. In a folde
   nobody's, because rows of more than one invocation claimed it: it is one record, no row's record is rewritten
   for it, and nothing removes it but the folder's removal. They hold ids alone: no command line, description or
   prompt is written in them.
+- Each field of `owner.json` is kept as it was read. A field given as blank text (a boot, a pid space, a session or
+  a launcher that is empty or spaces) is unknown wherever it is compared: it matches nothing, another blank
+  included, and a folder whose record has one is never removed by a start's cleanup.
+- A takeover replaces `owner.json` only if it still says what the takeover read. The record is renamed to
+  `owner.json.taken`, read again, and the new record is linked in only if it matched; otherwise the old record is
+  put back. Until the new record is linked, readers take the one at `owner.json.taken` as the folder's owner. A record left as `owner.json.taken` by a translator that ended in between is put back by the next
+  reader. A folder whose record changed during a takeover is left as it is, and its rows are shown as "State
+  unknown": Stop is refused for them there, and the session that holds the folder can still stop them.
+- Outside the folders, `seatd-pipe-stops` in the same recovery root keeps a stop ledger by launch, not by folder:
+  `signalled-<launch>` once a Stop begins on a launch, written after the folder's own mark, and `disputed-<launch>`
+  before the folder's own dispute is written. If the folder's marks were lost, or the folder was put back, at its own
+  name or another, as it was before a Stop, the ledger still has that Stop. The row is then shown as "State unknown",
+  its Stop is refused, and nothing is signalled a second time. A launch's entries go only when its folder is removed
+  after every launch of it was verified ended; a folder removed for any other reason leaves them.
+- A row's record keeps what a Stop on its connection did, as `stop`. It is `signalled` once that Stop's signal
+  reached the command, and `failed` once `agy` reported the command failed after that. If the connection is lost
+  and the command is later found gone, the row ends as failed in the first case, and in the second says "No longer
+  running; an earlier Stop signalled it, and its outcome is not available on this connection." Neither is told as
+  stopped.
+- When `agy` leaves two calls running under one task name, the first call keeps the name. The second gets a row of
+  its own, recorded as `<task>+<call id>`. Each row's Stop acts only on its own call's launch. A report from `agy`
+  that names the shared task ends neither row, because it does not say which call it means; each row ends when its
+  own command is seen gone.
 - A folder has one holder, the translator that has its lease: on Linux an abstract socket name of the folder's
   path, on macOS a lock on `<folder>.lock` beside the folder. The system gives the lease back when the translator
   ends, however it ends, and never because time has passed. Nothing in a kept folder is written, taken over or
@@ -519,6 +629,10 @@ this order. On any doubt, leave it.
    it reads `v1 <pid> <form> <start>`. That command is over only when the system has no process group of that
    number, which `kill -0 -- -<pid>` says with "No such process". A launch file with no such line, a record of an
    older build, or anything that cannot be read this way is not verified.
+
+Remove the entries of the folder's launches from `seatd-pipe-stops` together with the folder, and never on their
+own: without them, a folder put back from a copy would no longer show that a Stop had already signalled its
+commands.
 
 One case needs no check of pids: after a reboot of the very machine a folder was recorded on, none of its commands
 is left. The first condition still applies, and the machine must be proven. On Linux, `origin.pidDomain` names

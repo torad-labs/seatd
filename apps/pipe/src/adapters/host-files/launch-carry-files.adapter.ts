@@ -12,7 +12,8 @@ import { replacePrivateFileSync } from "./replace-file.adapter.ts";
  * folder is of (`owner.json`), one record for each row Desktop is still shown (`rows/<row>.json`), a mark for each
  * launch a stop has begun on (`signalled/<token>`), the record a launch has until then (`unsignalled/<token>`, made
  * when the launch is announced), and one for each launch that is nobody's (`disputed/<token>`). Every write is whole
- * or absent: a record is put in place by rename. Who may write to a folder is decided by its lease, never here
+ * or absent: a record is put in place by rename, and the owner record is replaced only by a compare-and-replace
+ * (`launch-owner-files.adapter.ts`). Who may write to a folder is decided by its lease, never here
  * (`acp-carried-folders.adapter.ts`).
  *
  * Every read is of a private record in a private folder (`private-record.adapter.ts`): nothing follows a link or
@@ -44,12 +45,27 @@ const LAUNCHES_READ = 4096;
 /** What a connection needs of the folder while it runs, and nothing needs after: the hook, the shims, old layouts. */
 const MACHINERY: readonly string[] = [".agents", "bin", "calls", "doubt"];
 
-function writeOwnerSync(dir: string, text: string): void {
-  replacePrivateFileSync(`${dir}/owner.json`, text);
-}
+/** Where an owner record is while it is being replaced (`launch-owner-files.adapter.ts`). */
+const OWNER_TAKEN = "owner.json.taken";
 
+/** How many times both an owner record's names are read before neither is taken to hold one. */
+const OWNER_LOOKS = 3;
+
+/**
+ * A folder's owner record. While a replace has it aside, the one aside is still the folder's owner, until the new one
+ * is linked at the name: a reader in between reads it there, and never takes the folder for nobody's. A replace
+ * keeps a record at one name or the other at every moment, so one missed at both was moved between the two reads,
+ * and both are read again: none is there only when none is found at either, each time.
+ */
 function readOwnerSync(dir: string): RecordRead {
-  return readPrivateRecordSync(`${dir}/owner.json`, RECORD_BYTES);
+  let read: RecordRead = { kind: "absent" };
+  for (let look = 0; look < OWNER_LOOKS && read.kind === "absent"; look += 1) {
+    read = readPrivateRecordSync(`${dir}/owner.json`, RECORD_BYTES);
+    if (read.kind === "absent") {
+      read = readPrivateRecordSync(`${dir}/${OWNER_TAKEN}`, RECORD_BYTES);
+    }
+  }
+  return read;
 }
 
 function writeRowSync(dir: string, rowId: string, text: string): void {
@@ -322,18 +338,23 @@ export {
   listLaunchTokensSync,
   listRowIdsSync,
   listWitnessCandidatesSync,
+  OWNER_TAKEN,
+  PRIVATE_FOLDER,
+  RECORD_BYTES,
   readLaunchSync,
   readOwnerSync,
+  readRecordInSync,
   readRowSync,
   readStopMarkSync,
+  recordNamesSync,
   recoveryRootOf,
   removeRowSync,
   removeStopMarkSync,
   removeUnsignalledSync,
   retireLaunchWitnessDirSync,
+  TOKEN,
   witnessDirStateSync,
   writeDisputedLaunchSync,
-  writeOwnerSync,
   writeRowSync,
   writeStopMarkSync,
   writeUnsignalledSync,

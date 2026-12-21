@@ -164,7 +164,8 @@ With `--json` placed before the command, an ordinary invocation prints one envel
 - A refusal can still carry `result` (for example `doctor`'s checks, the row of a failed delivery, or the detail of a
   `resolve` refusal).
 - A refusal with a known next step adds `"hint"`: `NO_TOKEN` and `UNREACHABLE` name the start order (`seatd-holder`,
-  then `seatd-daemon`) and `seatd doctor`. A `USAGE` refusal for an unknown command adds `"suggestion"`.
+  then `seatd-daemon`) and `seatd doctor`. On a Mac whose launch agents are not in `~/Library/LaunchAgents`, the hint
+  says the service is not installed and points at the install steps instead of naming them. A `USAGE` refusal for an unknown command adds `"suggestion"`.
 - Parsed `workspace` and `inbox` actions add `"action"` (for example `"action":"send"`); family-level usage errors may
   omit it.
 - `result` keys are the daemon's wire names. Some unset fields are `null`; others are omitted.
@@ -781,9 +782,9 @@ final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on
 ### subscribe
 
 ```
-seatd subscribe SEAT [--until-stdin-closes]
-seatd subscribe --group GROUP [--until-stdin-closes]
-seatd subscribe --all [--until-stdin-closes]
+seatd subscribe SEAT [--silent-for DURATION] [--until-stdin-closes]
+seatd subscribe --group GROUP [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
+seatd subscribe --all [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
 ```
 
 Follows seat events so a program need not poll. Exactly one of `SEAT`, `--group GROUP` or `--all` is required;
@@ -827,10 +828,55 @@ $ seatd --json subscribe --group workers --until-stdin-closes
   the subscription dies with it. (Not the default: an already-closed stdin, as under `nohup` or a service, would end it
   immediately.)
 
+**`--silent-for DURATION`** (single seat only, at least `1s`) adds two events for a seat that is alive but prints
+nothing, as one hung inside a foreground subprocess does. `silent` arrives once the seat's screen has had no output for
+`DURATION`, counted from its last output, or from when its screen opened if it never printed, so a seat that was
+already quiet is reported right after the acknowledgement. `resumed` arrives when output starts again, and the watch
+then starts over:
+
+```
+$ seatd --json subscribe worker-1 --silent-for 10m
+{"ok":true,"command":"subscribe","result":{"seat":"worker-1","subscribed":true}}
+{"event":"silent","seat":"worker-1","silentForMs":600000,"lastOutputAt":1797800000000,"processCount":3,"cpuDeltaTicks":0}
+{"event":"resumed","seat":"worker-1","silentForMs":742113,"lastOutputAt":1797800742113}
+```
+
+- `silentForMs` on `silent` is how long the seat had been quiet when it was reported; on `resumed`, how long the silence
+  lasted. `lastOutputAt` is the time of the last output in milliseconds since the epoch (`null` on `silent` if the seat
+  never printed), or of the output that ended the silence on `resumed`.
+- `processCount` and `cpuDeltaTicks` are the seat's process evidence as `status` reads it at that moment (`null` when
+  the daemon has no sample): a silent seat with busy processes is working quietly, one with none spending CPU is
+  likely stuck. Silence is a fact about output, not a verdict.
+- The daemon keeps the watch, one timer per subscription, so a waiting program polls nothing. Plain subscriptions
+  are unchanged and hear neither event. A daemon without the `silent-for` capability is refused with
+  `BACKEND_DENIED`, exit 4, before anything is sent. `--group` and `--all` with `--silent-for` exit 2.
+
+**`--events KINDS`** and **`--requester PRINCIPAL`** (`--group` and `--all` only) narrow the stream, so a watcher that
+needs only part of it is sent only that. `--events` names the kinds wanted, comma-separated, from `spawned`,
+`activity`, `exit` and `output`; `diverged` is always sent. `--requester` keeps only seats that principal launched,
+spelled as `seatd list` shows a seat's requester: `host`, a role's name, or `seat:<name>`. A seat adopted from an
+earlier release that kept no requester matches none. The acknowledgement names the filter the daemon applies:
+
+```
+$ seatd --json subscribe --all --events spawned,exit --requester seat:lead
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"all","kinds":["spawned","exit"],"requester":"seat:lead"}}
+{"event":"spawned","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"working","seq":7}
+{"event":"exit","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"dead","exitCode":0,"signal":null,"seq":19}
+```
+
+- A filter only narrows what the scope and the caller may see: a `--group` subscriber naming a requester whose seats
+  are outside the group is sent nothing of them. Without a filter the stream is exactly as above.
+- Leaving `output` out is what makes a watcher cheap: the daemon builds no output event for a subscriber that does
+  not take it, and such a subscriber can never be marked `diverged` by output. The daemon admits up to 64 subscribers
+  that take output and, counted apart, up to 256 that leave it out.
+- A filter needs the `subscribe-events-filter` capability. An older daemon would ignore it and send everything, so
+  against one the CLI sends nothing and is refused with `BACKEND_DENIED`, exit 4. `--events` or `--requester` with a
+  single `SEAT` exits 2.
+
 ### wait
 
 ```
-seatd wait SEAT [--until STATES] [--timeout DURATION]
+seatd wait SEAT [--until STATES] [--silent-for DURATION] [--timeout DURATION]
 seatd wait --capacity [--timeout DURATION]
 ```
 
@@ -855,6 +901,19 @@ waiting for events and all status reads together. A status arriving after the de
 
 ```sh
 seatd --json wait worker-1 --until idle --timeout 10m
+```
+
+**`--until ...,silent --silent-for DURATION`** also returns when the seat is alive and has printed nothing for
+`DURATION` (at least `1s`), as `subscribe --silent-for` reports it. Each of `silent` and `--silent-for` requires the
+other (exit 2 otherwise), and neither goes with `--capacity`. Another state in `STATES` that holds first wins: a seat
+that exits while quiet matches `dead`, not `silent`. The result adds a `silence` section beside the status summary:
+
+```json
+{"ok":true,"command":"wait","result":{"seat":"worker-1","matched":"silent","silence":{"silentForMs":600000,"lastOutputAt":1797800000000,"processCount":3,"cpuDeltaTicks":0},"status":{...}}}
+```
+
+```sh
+seatd --json wait worker-1 --until dead,silent --silent-for 10m
 ```
 
 **`wait --capacity`** names no seat. It returns once a spawn would be admitted, so a program refused

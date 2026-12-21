@@ -23,6 +23,21 @@ function reasonOf(lookError: unknown): string {
 }
 
 /**
+ * Creates the daemon's root folder, 0700 from the start, when it is not there, and throws unless it is a directory
+ * this user owns and not a link. A folder that is already there keeps its mode: the daemon takes the root's lease
+ * before it changes anything in it, so a start refused on a root another program holds leaves that folder as it was
+ * (#157). `prepareRootFolder` tightens it once the lease is held.
+ */
+export function ensureRootFolder(rootDir: AbsolutePath): void {
+  mkdirSync(rootDir, { recursive: true, mode: OWNER_ONLY_DIRECTORY_MODE });
+  const stat = lstatSync(rootDir);
+  const uid = process.getuid?.();
+  if (stat.isSymbolicLink() || !stat.isDirectory() || (uid !== undefined && stat.uid !== uid)) {
+    throw new Error(`the root folder ${rootDir} must be an owner-owned directory, not a symlink`);
+  }
+}
+
+/**
  * Creates the daemon's root folder and sets it to 0700, before the socket binds and before the
  * database opens: both live in it, and the host token beside them. The legacy tightens the root
  * only after binding (13-decisions-and-open-questions.md records that order as a defect). Throws
@@ -30,12 +45,7 @@ function reasonOf(lookError: unknown): string {
  * can read.
  */
 export function prepareRootFolder(rootDir: AbsolutePath): void {
-  mkdirSync(rootDir, { recursive: true, mode: OWNER_ONLY_DIRECTORY_MODE });
-  const stat = lstatSync(rootDir);
-  const uid = process.getuid?.();
-  if (stat.isSymbolicLink() || !stat.isDirectory() || (uid !== undefined && stat.uid !== uid)) {
-    throw new Error(`the root folder ${rootDir} must be an owner-owned directory, not a symlink`);
-  }
+  ensureRootFolder(rootDir);
   chmodSync(rootDir, OWNER_ONLY_DIRECTORY_MODE);
 }
 

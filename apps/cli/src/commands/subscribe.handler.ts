@@ -1,6 +1,11 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
 import type { ClientEvent } from "@seatd/client/seatd-client";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { SeatSilenceMessage } from "@seatd/protocol/messages.types";
+import {
+  type SubscribeEventsFilter,
+  writeSubscribeEventsFilter,
+} from "@seatd/protocol/subscribe-events-filter";
 import type { SubscribeEventsArguments } from "@seatd/protocol/verb-subscribe-events";
 import type { Output, OutWrite } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
@@ -26,18 +31,54 @@ const EVENT_TONES: Readonly<Record<string, Tone>> = {
   "screen-hash-change": "name",
   exit: "bad",
   diverged: "warn",
+  silent: "warn",
+  resumed: "good",
 };
+
+const MS_PER_SECOND = 1000;
+
+/** What a `silent` or `resumed` line adds: how long the seat was quiet, and what its processes were doing. */
+function silenceJson(event: SeatSilenceMessage): Record<string, JsonValue> {
+  const fields: Record<string, JsonValue> = {
+    silentForMs: event.silentForMs,
+    lastOutputAt: event.lastOutputAt,
+  };
+  if (event.kind === "silent") {
+    fields.processCount = event.processCount ?? null;
+    fields.cpuDeltaTicks = event.cpuDeltaTicks ?? null;
+  }
+  return fields;
+}
+
+function silenceText(event: SeatSilenceMessage): string {
+  const parts = [`for=${Math.round(event.silentForMs / MS_PER_SECOND)}s`];
+  if (event.processCount !== undefined && event.processCount !== null) {
+    parts.push(`processes=${event.processCount}`);
+  }
+  if (event.cpuDeltaTicks !== undefined && event.cpuDeltaTicks !== null) {
+    parts.push(`cpuTicks=${event.cpuDeltaTicks}`);
+  }
+  return ` ${parts.join(" ")}`;
+}
 
 function seatEventLine(event: ClientEvent, isJson: boolean): Printable {
   const name = eventNameOf(event);
+  const isSilence = event.kind === "silent" || event.kind === "resumed";
   if (isJson) {
+    if (isSilence) {
+      return JSON.stringify({ event: name, seat: event.seat, ...silenceJson(event) });
+    }
     return JSON.stringify({ event: name, seat: event.seat });
+  }
+  let suffix = "";
+  if (isSilence) {
+    suffix = silenceText(event);
   }
   const tone = EVENT_TONES[name];
   if (tone === undefined) {
-    return [name, " ", event.seat];
+    return [name, " ", event.seat, suffix];
   }
-  return [toned(tone, name), " ", event.seat];
+  return [toned(tone, name), " ", event.seat, suffix];
 }
 
 function scopedGroupOf(event: ClientEvent): string | null {
@@ -180,10 +221,26 @@ function endingOf(
 function scopedRequestOf(
   target: Exclude<CommandOf<"subscribe">["target"], { readonly kind: "seat" }>,
 ): SubscribeEventsArguments {
+  const narrowed = { ...(target.filter !== undefined && { filter: target.filter }) };
   if (target.kind === "group") {
-    return { scope: "group", group: target.group };
+    return { scope: "group", group: target.group, ...narrowed };
   }
-  return { scope: "all" };
+  return { scope: "all", ...narrowed };
+}
+
+/** What the daemon said it narrows the stream to, as the line after `subscribed to` names it. */
+function filterLabelOf(filter: SubscribeEventsFilter | undefined): string {
+  const parts: string[] = [];
+  if (filter?.kinds !== undefined) {
+    parts.push(`events ${filter.kinds.join(",")}`);
+  }
+  if (filter?.requester !== undefined) {
+    parts.push(`requester ${filter.requester}`);
+  }
+  if (parts.length === 0) {
+    return "";
+  }
+  return ` (${parts.join("; ")})`;
 }
 
 export async function subscribeCommand(
@@ -192,7 +249,11 @@ export async function subscribeCommand(
 ): Promise<number> {
   const { client, report } = context;
   if (command.target.kind === "seat") {
-    const accepted = await client.subscribe(command.target.seat);
+    let options: { readonly silentForMs: number } | undefined;
+    if (command.silentForMs !== undefined) {
+      options = { silentForMs: command.silentForMs };
+    }
+    const accepted = await client.subscribe(command.target.seat, options);
     if (!accepted.ok) {
       return reportFailure(report, { failure: failureOf(accepted.error) });
     }
@@ -216,7 +277,8 @@ export async function subscribeCommand(
     label = `group ${ack.group}`;
     wire = { subscribed: true, scope: "group", group: ack.group };
   }
-  reportSuccess(report, viewOf({ wire, out: [`subscribed to ${label}`] }));
+  wire = { ...wire, ...writeSubscribeEventsFilter(ack.filter) };
+  reportSuccess(report, viewOf({ wire, out: [`subscribed to ${label}${filterLabelOf(ack.filter)}`] }));
   const ending = await endingOf(command, context, true);
   if (ending === "eventsStopped") {
     return reportFailure(report, { failure: streamEndFailure(label, client.failure) });

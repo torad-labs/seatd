@@ -42,6 +42,8 @@ interface SessionState {
   cancelAnswerHeld: Promise<void> | undefined;
   target: PipeTarget | undefined;
   isTargetPending: boolean;
+  /** The launcher has asked for input since the daemon started. */
+  hasLauncherAsked: boolean;
   readonly tools: string[];
   readonly queue: Queued[];
   readonly facts: Fact[];
@@ -94,6 +96,8 @@ interface PipeSessionMemoryControls {
   setTarget(target: PipeTarget | undefined): void;
   /** Whether the daemon is between replacements and awaits a fresh target. */
   setTargetPending(isPending: boolean): void;
+  /** Whether the launcher has asked for input since the daemon started; it has, unless a test says otherwise. */
+  setLauncherAsked(hasAsked: boolean): void;
   /** The lines written to the program's input, in order. */
   written(): readonly WrittenLine[];
   /** The words of every message that started a turn or was taken into one, in order. */

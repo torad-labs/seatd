@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { createDoneRepositorySqlite } from "./done.sqlite.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { mintEpisodeId } from "./row-values.policy.ts";
@@ -9,7 +10,6 @@ import { openSeatdDatabase } from "./seatd-database.ts";
 const SCHEMA_28 = 28;
 const LIVE_EPISODE_ID = 3;
 const PIPE_LIVE_ADOPTION_EPISODE_ID = 7;
-const TMP_ROOT = "/tmp/sqlite-done-keys-migration";
 
 function seatNamed(raw: string): SeatName {
   const parsed = parseSeatName(raw);
@@ -20,12 +20,11 @@ function seatNamed(raw: string): SeatName {
 }
 
 function withDatabaseFile(run: (path: string) => void): void {
-  Bun.spawnSync(["mkdir", "-p", TMP_ROOT]);
-  const path = `${TMP_ROOT}/seatd-${crypto.randomUUID()}.db`;
+  const path = ownDatabasePath("sqlite-done-keys-migration");
   try {
     run(path);
   } finally {
-    Bun.spawnSync(["rm", "-f", path, `${path}-wal`, `${path}-shm`]);
+    removeOwnDatabase(path);
   }
 }
 

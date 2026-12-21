@@ -1,6 +1,7 @@
 import type { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
+import type { SubscribeEventsFilter } from "@seatd/protocol/subscribe-events-filter";
 import type { ScopedSeatEvent, SeatEvent } from "#features/events/event.types.ts";
 import type { EventSubscription } from "#features/events/events.service.ts";
 import type { ScopedSeatObserver, SeatObserver } from "#features/events/seat-observer.port.ts";
@@ -99,6 +100,20 @@ export interface ScopedStreamFlavor {
   readonly kind: "scopedSubscriber";
   readonly scope: "all" | "group";
   readonly group: string | undefined;
+  /** What the subscriber narrowed its stream to; it only ever leaves out what the scope would carry. */
+  readonly filter: SubscribeEventsFilter | undefined;
+}
+
+/** A subscriber's silence watch (stream-silence.service.ts). */
+export interface SilenceWatch {
+  readonly silentForMs: number;
+  timer: TimerId | undefined;
+  /** When the silence the subscriber was last told of began; undefined while it has not been told of one. */
+  silentSince: number | undefined;
+  /** A `silent` is waiting on its evidence; the watch neither rearms nor sends another meanwhile. */
+  isAnnouncing: boolean;
+  /** Ends the screen revision watch that, while the seat is silent, says when it draws again. */
+  unwatch: (() => void) | undefined;
 }
 
 /** A per-seat stream is its own `SeatObserver`: the events service delivers to it and reports its drain through it. */
@@ -111,6 +126,8 @@ export interface SeatStream extends StreamCounters, SeatObserver {
   readonly flavor: SeatStreamFlavor;
   readonly decoder: TextDecoder;
   readonly held: SeatEvent[];
+  /** Present on a subscriber that asked to hear when the seat goes silent (`silent-for`). */
+  silence?: SilenceWatch | undefined;
 }
 
 /** A group-scoped or daemon-wide push stream is its own `ScopedSeatObserver`. */

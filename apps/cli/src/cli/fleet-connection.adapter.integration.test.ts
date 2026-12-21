@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { placeRoot } from "@seatd/client/root-finder";
+import { testsOn } from "@seatd/host/_platform-tests";
 import { startWaitDaemon } from "../commands/_wait-daemon.ts";
 import { hostPlatform } from "../composition/platform.ts";
 import type { Environment } from "./cli-environment.types.ts";
@@ -74,6 +75,16 @@ async function connectionFailureAt(root: string): Promise<CliFailure> {
   return connected.error;
 }
 
+/** The hint a connection to `root` gives from `env`, where nothing listens. */
+async function connectionHintWith(env: Environment, root: string): Promise<string | undefined> {
+  const connected = await connectToDaemon({ env, rootFlag: root });
+  if (connected.ok) {
+    connected.value.close();
+    throw new Error("expected the connection to fail");
+  }
+  return connected.error.hint;
+}
+
 describe("a host token that is not there", () => {
   test("is no token, and the failure asks whether the daemon is running and says how to start it", async () => {
     const root = await newRoot();
@@ -87,6 +98,32 @@ describe("a host token that is not there", () => {
       error: "NO_TOKEN",
       reason: `no host token at ${root}/host.token; is the daemon running?`,
       hint: startDaemonHint(hostPlatform()),
+    });
+  });
+
+  testsOn("darwin", () => {
+    test("on a Mac with no launch agents installed, says to install them rather than naming them", async () => {
+      const root = await newRoot();
+      const env: Environment = Object.fromEntries([["HOME", root]]);
+
+      expect(await connectionHintWith(env, root)).toBe(
+        "the seatd service is not installed here (missing: seatd-holder, seatd); install it as " +
+          "docs/deployment.md says, holder first; or run 'seatd doctor' to see what is missing",
+      );
+      await Bun.write(`${root}/Library/LaunchAgents/ai.torad.seatd-holder.plist`, "");
+      await Bun.write(`${root}/Library/LaunchAgents/ai.torad.seatd.plist`, "");
+      expect(await connectionHintWith(env, root)).toContain(
+        "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd-holder.plist",
+      );
+    });
+
+    test("on a Mac with no HOME to look in, names no launch agent", async () => {
+      const hint = await connectionHintWith(NO_ENV, await newRoot());
+
+      expect(hint).toBe(
+        "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing",
+      );
+      expect(hint).not.toContain("LaunchAgents");
     });
   });
 

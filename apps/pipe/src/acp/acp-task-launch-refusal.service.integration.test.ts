@@ -13,15 +13,7 @@ import {
 } from "./_acp-launch-witness-scene.ts";
 import { startShell } from "./_acp-owned-groups.ts";
 import { type End, endEach, endOwned } from "./_acp-owned-processes.ts";
-import {
-  beginCommand,
-  rowsOf,
-  type Scene,
-  STEP_D,
-  sceneOf,
-  taskName,
-  tellTask,
-} from "./_acp-task-lifecycle-scene.ts";
+import { beginCommand, rowsOf, type Scene, STEP_D, sceneOf, taskName } from "./_acp-task-lifecycle-scene.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
 import type { FolderSession } from "./acp-carried-records.policy.ts";
 import { launchBindingsOf } from "./acp-launch-bindings.adapter.ts";
@@ -37,9 +29,9 @@ import type { WitnessedRow } from "./acp-task-lifecycle.types.ts";
  * between them, and after the last; in each a Stop of every row is refused by the translator that takes the folder
  * over, and the command runs on.
  *
- * Two refusals: the two rows of one command, its call's and its task's, when a second call's hook announces the same
- * task name; and a command's row beside the row of a second call under whose id the same launch comes to be recorded
- * as well. With the real drawer, witnesses, hook, shims, leases, a real shell and the host's own process reads. The
+ * The refusal: a command's row beside the row of a second call under whose id the same launch comes to be recorded
+ * as well. (A second call's hook announcing the same task name refuses nothing: each call keeps its own launch,
+ * `acp-launch-owner.policy.ts`.) With the real drawer, witnesses, hook, shims, leases, a real shell and the host's own process reads. The
  * one thing put in place of the real is the translator's end: from a row on, nothing more of it is written.
  */
 
@@ -168,24 +160,6 @@ function refusedOf(refusal: Refusal): unknown {
 }
 
 /**
- * One command left running as a task: its call's row and its task's row are both bound to its launch. A second
- * call's hook then announces the very same task name, as `agy` names two calls' tasks alike: which launch the task
- * is, nothing says any more, and a Stop of the task's row finds so.
- */
-async function taskNamedTwice(scene: Scene, at: { readonly witness: LaunchWitness }): Promise<Refusal> {
-  beginCommand(scene, { id: CALL, step: STEP, command: SERVE, isAnnounced: false });
-  tellTask(scene, { step: STEP });
-  const callRow = rowOf(scene, CALL);
-  const taskRow = rowOf(scene, TASK);
-  await announcedCommand(at.witness, commandCall(OTHER_CALL, SERVE));
-  return {
-    rows: [callRow, taskRow],
-    bound: [callRow, taskRow],
-    refuse: (): unknown => launchToldOf(scene, taskRow),
-  };
-}
-
-/**
  * One command whose call's row is bound to its launch, and the row of a second call that waits for a launch of its
  * own. The same launch is then recorded under the second call's id as well, as no hook of this build records one:
  * a launch recorded for two invocations is neither's, and a Stop of the second call's row finds so. That row is
@@ -220,19 +194,12 @@ interface Ended {
   readonly stop: string;
 }
 
-const TASK_NAMED_TWICE: Pick<Ended, "dispute" | "disputed"> = {
-  dispute: "its task named by a second launch",
-  disputed: taskNamedTwice,
-};
 const UNDER_TWO_CALLS: Pick<Ended, "dispute" | "disputed"> = {
   dispute: "its launch recorded under a second call's id",
   disputed: launchUnderTwoCalls,
 };
 
 const ENDS: readonly Ended[] = [
-  { ...TASK_NAMED_TWICE, ended: "before any row is recorded again", after: 0, stop: ENDED },
-  { ...TASK_NAMED_TWICE, ended: "between its call's row and its task's", after: 1, stop: ENDED },
-  { ...TASK_NAMED_TWICE, ended: "after both rows", after: undefined, stop: REFUSED },
   { ...UNDER_TWO_CALLS, ended: "before its own row is recorded again", after: 1, stop: ENDED },
   { ...UNDER_TWO_CALLS, ended: "after both rows", after: undefined, stop: REFUSED },
 ];

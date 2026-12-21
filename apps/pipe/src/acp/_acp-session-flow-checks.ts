@@ -165,7 +165,8 @@ function onResult(
   if (open === undefined && state.stops.isStoppedAnswer({ uuid, isStopped }, isTold)) {
     return;
   }
-  if (open === undefined && isError && state.sent.includes(uuid) && isResendable(state, uuid)) {
+  // A stopped result is an error too (`acp-stop-reason.policy.ts`), but never one saying the message could not run.
+  if (open === undefined && isError && !isStopped && state.sent.includes(uuid) && isResendable(state, uuid)) {
     onReported(state, uuid);
     return;
   }

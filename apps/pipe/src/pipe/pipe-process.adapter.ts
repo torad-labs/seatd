@@ -8,6 +8,7 @@ import type { Environment } from "@seatd/protocol/variable-names";
 import { namesHeldBy, readListResult } from "@seatd/protocol/verb-results-roster";
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { createStartRecordStore } from "../adapters/host-files/pipe-start-records.adapter.ts";
+import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeProcessBindings } from "./pipe-launch.port.ts";
 import { writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
@@ -198,6 +199,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     membershipOf: (scope: string, pid: number) => host.membershipOf(scope, pid),
     signals: host.signals,
     sessionIdOfPid: (pid: number) => bindings.sessionIdOfPid(env, pid),
+    realPlaceOf,
     hasTranscript: (sessionId: string, seatEnv?: Readonly<Record<string, string | undefined>>) =>
       bindings.hasTranscript({ env: seatEnv ?? env, cwd, sessionId }),
     releaseScope: (scope: string, seatEnv: Record<string, string>) =>
