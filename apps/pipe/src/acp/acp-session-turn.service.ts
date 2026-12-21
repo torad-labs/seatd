@@ -27,6 +27,7 @@ import { admitToQueue } from "./acp-scheduler.service.ts";
 import { enqueuePriorityNow } from "./acp-send-now.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { recoverBackendDrop } from "./acp-session-recovery.service.ts";
 import { beginPromptTurn } from "./acp-session-turn-begin.service.ts";
 import {
   canReviveEndedPrompt,
@@ -144,17 +145,21 @@ async function dispatchTurnPrompt(
   return { answered, inboxAnswered, joined };
 }
 
+function interruptBackgroundForNow(state: AcpSessionState, entry: QueuedUserAction): void {
+  const isNow = stringField(entry.line, "priority") === "now" && entry.origin?.kind !== "peer";
+  const isBackgroundBusy = state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
+  if (isNow && state.steer.cancellingPrompt === undefined && isBackgroundBusy) {
+    interruptAcpTurn(state);
+  }
+}
+
 async function executePromptTurn(
   state: AcpSessionState,
   live: LiveSession,
   entry: QueuedUserAction,
   pending: InboxPrompt | undefined,
 ): Promise<void> {
-  const isNow = stringField(entry.line, "priority") === "now" && entry.origin?.kind !== "peer";
-  const isBackgroundBusy = state.wakeup?.isSelfTurnActive() === true || isPromptHeld(state);
-  if (isNow && state.steer.cancellingPrompt === undefined && isBackgroundBusy) {
-    interruptAcpTurn(state);
-  }
+  interruptBackgroundForNow(state, entry);
   await state.sessionRecord.setWorking("prompt", true);
   let currentLive = live;
   let hasStartedTurn = false;
@@ -189,6 +194,9 @@ async function executePromptTurn(
       if (retried !== undefined) {
         ({ live: currentLive, answered, answer } = retried);
       }
+    }
+    if (state.promptStop?.warning !== undefined) {
+      answer = await recoverBackendDrop(state, currentLive, answer);
     }
     answer = stoppedAnswerOf(state, currentLive, { answer, entry, pending });
     if (inboxAnswered !== undefined) {

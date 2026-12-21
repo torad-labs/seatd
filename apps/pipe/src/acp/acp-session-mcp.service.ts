@@ -153,6 +153,9 @@ interface AcpSessionState {
     | {
         readonly uuid: string;
         isStopped: boolean;
+        /** A possible terminal backend warning and the wait before a same-session continuation. */
+        warning?: string | undefined;
+        endBackoff?: (() => void) | undefined;
         readonly steersFrom: number;
         steersUntil: number | undefined;
       }
@@ -174,7 +177,7 @@ interface AcpSessionState {
   lastUsage: TurnUsage;
   readonly context: AcpContextState;
   contextWindowOverride: number | undefined;
-  wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive">) | undefined;
+  wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive" | "onTurnAcpUpdate">) | undefined;
   /** True while a Desktop turn is open and drawing. Moved only by `moveTurn` (`acp-turn-phase.service.ts`). */
   readonly isTurnRunning: boolean;
   /**

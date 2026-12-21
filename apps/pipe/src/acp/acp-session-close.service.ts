@@ -168,6 +168,7 @@ async function closeAcpSession(
   // Nothing runs after the close, so a drain the launcher is waiting on is answered now, whatever was still running.
   runCloseStep(log, "answer drains", (): void => answerDrains(state));
   state.isClosed = true;
+  state.promptStop?.endBackoff?.();
   flushPendingDeadAcpSession(state);
   runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
   runCloseStep(log, "wakeup close", (): void => options.wakeup.close());

@@ -62,6 +62,9 @@ function turnOutcomeOf(answer: AcpAnswer): Pick<TurnEnding, "outcome" | "stopRea
     return { outcome: "failed", stopReason: undefined, isOpenerRefused: isPromptNotAdmitted(answer) };
   }
   const stopReason = stopReasonOf(answer.result);
+  if (answer.backendError !== undefined) {
+    return { outcome: "failed", stopReason };
+  }
   let outcome: TurnOutcome = "incomplete";
   if (stopReason === "end_turn") {
     outcome = "succeeded";
@@ -147,7 +150,7 @@ async function endPromptTurn(
     live.drawer.endTurn({
       userMessageUuid: options.uuid,
       stopReason: stopReasonOf(answer.result),
-      error: undefined,
+      error: answer.backendError,
       durationMs,
       ...(await resolveTurnUsage(state, live, answer.result)),
       contextTokens: contextUsedOf(state),

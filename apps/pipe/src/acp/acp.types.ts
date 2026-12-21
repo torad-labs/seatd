@@ -82,7 +82,7 @@ interface TurnEnd {
 }
 
 type AcpAnswer =
-  | { readonly kind: "result"; readonly result: JsonRecord }
+  | { readonly kind: "result"; readonly result: JsonRecord; readonly backendError?: string }
   | { readonly kind: "refused"; readonly code: number; readonly message: string }
   | { readonly kind: "ended" };
 
@@ -267,6 +267,8 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   readonly turnTimer?: PipeTimer | undefined;
   /** How long (ms) a turn waits for `agy` to try again after it threw an attempt at its reply away. */
   readonly retryWaitMs?: number | undefined;
+  /** Only the default agy reports a failed backend call as a warning followed by a normal prompt result. */
+  readonly canRetryAgyDrops?: boolean;
   /** A second `session/prompt` steers a running one (`agy`); `yieldedIdleMs` is the quiet that means waiting. */
   readonly canSteerTurns?: boolean | undefined;
   readonly yieldedIdleMs?: number | undefined;

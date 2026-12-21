@@ -254,6 +254,7 @@ async function runAcpSession(
   options.onPart?.((): void => {
     // No hook starts after a forced end, and every one running is killed with its group, its env file removed.
     state.isClosed = true;
+    state.promptStop?.endBackoff?.();
     state.ownedSchedules?.close();
     state.hookState.ending.abort();
     deps.hooks?.runner.stopSync?.();

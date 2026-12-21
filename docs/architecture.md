@@ -125,6 +125,20 @@ asking, the line's bridge was replaced.
 The daemon uses the target launcher's own Desktop capability for a model change. A missing answer is
 uncertain, not permission to switch again on a different connection.
 
+### Recovering an interrupted agy turn
+
+The default `agy` can end a failed prompt with a normal ACP result after streaming a warning.
+The translator holds a possible final warning until the prompt answers. Further output releases it as
+ordinary text. Only the specific missing-entity 404, backend 500 and 503, deadline and stream-reset
+forms in `acp-agy-recovery.json` qualify. Validation, authentication, permission, quota and cancellation
+failures never trigger recovery. Other ACP servers keep their own behavior.
+
+With all tools and permission requests settled, the translator waits 2, 4, 8, 16, 32 and 64 seconds
+before successive attempts. Each attempt sends a short continuation to the same ACP conversation.
+The original input, tool results and Desktop turn stay in place. Desktop sees one result and the
+session stays busy until success, Stop or final failure. Stop, shutdown and connection loss cancel a
+pending wait. A lost process follows the separate crash recovery path only before any output.
+
 ### What a Gemini session is given
 
 A session on `agy` is given what a Claude session in Claude Desktop is given, with nothing cut to fit:

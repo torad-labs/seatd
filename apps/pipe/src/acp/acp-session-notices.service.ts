@@ -1,4 +1,5 @@
 import type { JsonRecord } from "./acp.types.ts";
+import { couldBeWarning } from "./acp-agy-recovery.policy.ts";
 import { commandsOfUpdate, usageOfSessionUpdate } from "./acp-control.policy.ts";
 import { commandListOf } from "./acp-control-frames.policy.ts";
 import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts";
@@ -68,14 +69,54 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
   }
   observeToolUpdate(state, update);
   if (state.isTurnRunning) {
+    if (holdWarning(state, update)) {
+      return;
+    }
     drawTurnUpdate(state, wakeup, update);
     return;
   }
   wakeup.onUnsolicitedAcpUpdate(update);
 }
 
+/** Hold only a possible final banner. Later model output makes the earlier text ordinary output. */
+function holdWarning(state: AcpSessionState, update: JsonRecord): boolean {
+  const turn = state.promptStop;
+  if (turn === undefined || state.deps.canRetryAgyDrops !== true || !isDrawnTurnUpdate(update)) {
+    return false;
+  }
+  if (update.sessionUpdate === "agent_message_chunk") {
+    const text = stringField(recordField(update, "content"), "text") ?? "";
+    const combined = (turn.warning ?? "") + text;
+    if (couldBeWarning(combined)) {
+      turn.warning = combined;
+      state.hasTurnDrawnOutput = true;
+      return true;
+    }
+  }
+  flushWarning(state);
+  return false;
+}
+
+function flushWarning(state: AcpSessionState): void {
+  const turn = state.promptStop;
+  if (turn?.warning === undefined || state.wakeup === undefined) {
+    return;
+  }
+  const text = turn.warning;
+  turn.warning = undefined;
+  turn.endBackoff?.();
+  drawTurnUpdate(state, state.wakeup, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text },
+  });
+}
+
 /** A line ACP sends in a person's turn is drawn in it. */
-function drawTurnUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, update: JsonRecord): void {
+function drawTurnUpdate(
+  state: AcpSessionState,
+  wakeup: Pick<WakeupCoordinator, "onTurnAcpUpdate">,
+  update: JsonRecord,
+): void {
   if (state.live === undefined) {
     return;
   }
@@ -132,4 +173,4 @@ function handleNotification(
   }
 }
 
-export { handleNotification, isTurnUpdate, takeOpeningCommands };
+export { flushWarning, handleNotification, isTurnUpdate, takeOpeningCommands };

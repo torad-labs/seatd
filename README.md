@@ -200,6 +200,8 @@ model changes without borrowing another session. Desktop receives the program's 
 child seats launched from it.
 For sessions using `agy`, see [Desktop permissions](docs/architecture.md#desktop-permissions)
 for the difference between a permission mode, a launch rule and a one-time approval.
+If the default `agy` reports a [temporary backend failure](docs/architecture.md#recovering-an-interrupted-agy-turn),
+the launcher keeps the turn open and asks the same conversation to continue. Stop cancels the wait.
 
 ## Documentation
 
