@@ -179,7 +179,7 @@ test("compiled seatd-pipe answers its help without a caller environment, includi
   expect(help.exitCode).toBe(0);
   expect(help.stdout).toBe("");
   expect(help.stderr).toBe(
-    "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]\n",
+    "usage: seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--record DIR] [--events NEW_DIR] [--stream-v2 NEW_DIR] [--harness-map FILE] [--extra-settings PATH]... [--agy-reads=session|off] [--] COMMAND [ARGUMENT ...] | seatd-pipe --subscribe DIR | seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]] | seatd-pipe --version|-V | seatd-pipe --check [HARNESS|AGENT] [--json] [--keep DIR] [--root DIR] | seatd-pipe --check --status [--json] [--root DIR] | seatd-pipe --check --answer KEPT_RUN [--json] [--root DIR]\n",
   );
   const isolated = `${root}/multicall-pipe-alone`;
   await Bun.write(`${isolated}/seatd-pipe`, Bun.file(`${out}/seatd`));
