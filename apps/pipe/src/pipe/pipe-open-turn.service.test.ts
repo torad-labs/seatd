@@ -15,6 +15,7 @@ const SHORT_GRACE_MS = 25;
 const GRACE_WAIT_MS = 75;
 const ASSISTANT_LINE = '{"type":"assistant","message":{"role":"assistant","content":[]},"session_id":"s-1"}';
 const RESULT_LINE = '{"type":"result","subtype":"success","is_error":false,"session_id":"s-1"}';
+const EARLIER_RESULT = "271fd683-d1cd-4f1a-aecf-c8526ab09319";
 const INIT_LINE = '{"type":"system","subtype":"init","session_id":"s-1"}';
 
 interface Program {
@@ -182,4 +183,30 @@ test("bounds draining an outgoing child whose stdout is held open by a lingering
   expect(lines[1]).toBe(ASSISTANT_LINE);
   expect(lines.some((line) => line.includes("error_during_execution"))).toBe(true);
   expect(lines.at(-1)).toBe(RESULT_LINE);
+});
+
+test("a copy of an earlier result ends no turn: the replaced program's open turn is still closed for Desktop", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  const second = createProgram(2);
+  const earlier = `{"type":"result","subtype":"success","uuid":"${EARLIER_RESULT}"}`;
+  seat.attach(first);
+  first.say(ASSISTANT_LINE);
+  first.say(earlier);
+  first.say(ASSISTANT_LINE);
+  await settle();
+  seat.attach(second);
+  // The stopped program's last words repeat its earlier result. Its second turn never ended.
+  first.say(earlier.replace(EARLIER_RESULT, EARLIER_RESULT.toUpperCase()));
+  first.say(earlier.replace('{"type"', '{"isReplay":true,"type"'));
+  first.stop();
+  await settle();
+  const closing = seat.lines().slice(-2);
+  expect(closing.map((line) => line.slice(0, RESULT_LINE.indexOf(",")))).toEqual([
+    '{"type":"result"',
+    '{"type":"system"',
+  ]);
+  expect(closing[0]).toContain('"is_error":true');
+  expect(closing[1]).toContain('"state":"idle"');
+  second.stop();
 });

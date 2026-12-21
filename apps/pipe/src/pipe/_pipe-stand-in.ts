@@ -98,8 +98,11 @@ interface StandIn {
   requests(verb: string): readonly Request[];
   /** What each `pipeReport` said became of the program, as the daemon reads it. */
   reports(): readonly PipeReportEvent[];
-  /** Answer the oldest held request (a `pipeSpawn` it left unanswered too), or queue a line for the next pipeInput. */
-  offer(answer: JsonValue): void;
+  /**
+   * Answer the oldest held request (a `pipeSpawn` it left unanswered too), or queue a line for the next pipeInput.
+   * With `verb`, the oldest held request of that verb, whatever else is held.
+   */
+  offer(answer: JsonValue, verb?: string): void;
   /** True while at least one held request (such as `pipeInput`) remains open on the socket. */
   hasHeldAsk(): boolean;
   /** The daemon goes away, closing every connection, and a new one with `script` answers in its place. */
@@ -107,13 +110,18 @@ interface StandIn {
   end(): void;
 }
 
+interface HeldAsk {
+  readonly socket: Bun.Socket<FrameDecoder>;
+  readonly verb: string;
+}
+
 interface StandInState {
   readonly requests: Request[];
   readonly connections: WeakMap<Bun.Socket<FrameDecoder>, number>;
   lastConnection: number;
   script: Script;
-  /** The connections whose ask for a line is held, oldest first. */
-  readonly heldAsks: Bun.Socket<FrameDecoder>[];
+  /** The held requests, oldest first: the connection each came on and its verb. */
+  readonly heldAsks: HeldAsk[];
 }
 
 function answerTo(request: Request, script: Script): JsonValue | "never" {
@@ -162,7 +170,7 @@ function answerOf(
   state.requests.push(request);
   const answer = answerTo(request, state.script);
   if (answer === "never" && HELD_VERBS.includes(request.verb)) {
-    state.heldAsks.push(socket);
+    state.heldAsks.push({ socket, verb: request.verb });
   }
   return answer;
 }
@@ -195,9 +203,8 @@ function listen(root: string, state: StandInState): Bun.UnixSocketListener<Frame
         }
       },
       close(socket: Bun.Socket<FrameDecoder>): void {
-        const index = state.heldAsks.indexOf(socket);
-        if (index !== -1) {
-          state.heldAsks.splice(index, 1);
+        for (const held of state.heldAsks.filter((each) => each.socket === socket)) {
+          state.heldAsks.splice(state.heldAsks.indexOf(held), 1);
         }
       },
     },
@@ -239,13 +246,15 @@ async function standIn(script: Script): Promise<StandIn> {
       requests.filter((request) => request.verb === verb).map((request) => request.args),
     requests: (verb: string): readonly Request[] => requests.filter((request) => request.verb === verb),
     reports: (): readonly PipeReportEvent[] => reportsIn(requests),
-    offer: (answer: JsonValue): void => {
-      const held = state.heldAsks.shift();
-      if (held === undefined) {
+    offer: (answer: JsonValue, verb?: string): void => {
+      const at = state.heldAsks.findIndex((each) => verb === undefined || each.verb === verb);
+      if (at === -1) {
         state.script.pipeInput?.push(answer);
         return;
       }
-      reply(held, answer);
+      for (const held of state.heldAsks.splice(at, 1)) {
+        reply(held.socket, answer);
+      }
     },
     hasHeldAsk: (): boolean => state.heldAsks.length > 0,
     restart: (next: Script): void => {

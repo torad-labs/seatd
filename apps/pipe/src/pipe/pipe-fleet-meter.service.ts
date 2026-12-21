@@ -3,10 +3,12 @@ import { readPipeReportResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { contextOf, type Reading, turnReadingOf } from "./pipe-fleet-usage.policy.ts";
 import { isNativeDesktopProgram } from "./pipe-model-launch.policy.ts";
 import type { TurnUsage } from "./pipe-open-turn-ledger.service.ts";
+import type { ResultRead } from "./pipe-result.policy.ts";
 import type { PipeRunDeps, Registration } from "./pipe-run.types.ts";
 
 interface FleetMeter {
-  acceptResult(line: string): boolean;
+  /** A result the turn watch read, with what it decided of it. The meter bills from it and decides nothing. */
+  onResult(result: ResultRead): void;
   onTurn(isOpen: boolean): void;
   onCount(questions: number, approvals: number): void;
   onUsage(line: string, usage: TurnUsage): void;
@@ -16,7 +18,6 @@ interface FleetMeter {
 interface MeterState {
   readonly canMeterUsage: boolean;
   onError(line: string): void;
-  readonly counted: Set<string>;
   previous: Reading | undefined;
   tokens: number | undefined;
   costUsd: number | undefined;
@@ -44,29 +45,27 @@ function increase(previous: Reading | undefined, current: Reading | undefined): 
  * the same session prove a delta. Replayed copies are not new observations; an
  * unidentifiable result, contradictory total or replacement breaks the chain.
  */
-function acceptResult(state: MeterState, line: string): boolean {
-  const reading = turnReadingOf(line, state);
-  if (reading === undefined) {
-    return false;
+function billResult(state: MeterState, { disposition, frame }: ResultRead): void {
+  if (disposition === "replay" || frame === undefined) {
+    return;
   }
-  const { previous } = state;
-  const { key, tokens, current } = reading;
-  if (key === undefined) {
+  if (disposition === "unidentified") {
+    // A legacy result still settled its turn. Without an identity there is no safe spend to accumulate.
     state.previous = undefined;
-    return true;
+    return;
   }
-  const delta = increase(previous, current);
-  if (state.counted.has(key)) {
+  const { tokens, current, contextTokens } = turnReadingOf(frame, state);
+  const delta = increase(state.previous, current);
+  if (disposition === "duplicate") {
     // An older copy cannot move a cumulative total forward. If it does, the
     // readings disagree; wait for a fresh baseline rather than billing the gap.
     if (delta > 0) {
       state.previous = undefined;
     }
-    return false;
+    return;
   }
-  state.counted.add(key);
-  if (reading.contextTokens !== undefined) {
-    state.contextTokens = reading.contextTokens;
+  if (contextTokens !== undefined) {
+    state.contextTokens = contextTokens;
   }
   if (tokens !== undefined) {
     const sum = (state.tokens ?? 0) + tokens;
@@ -82,7 +81,6 @@ function acceptResult(state: MeterState, line: string): boolean {
       state.costUsd = sum;
     }
   }
-  return true;
 }
 
 /** A single interval covers all overlapping prompts. A snapshot includes the open interval without ending it. */
@@ -192,7 +190,6 @@ function newMeterState(registration: Registration, deps: MeterDeps): MeterState 
   return {
     canMeterUsage,
     onError: deps.err,
-    counted: new Set(),
     previous: undefined,
     tokens: undefined,
     costUsd: undefined,
@@ -220,7 +217,7 @@ function createFleetMeter(registration: Registration, deps: MeterDeps): FleetMet
   }
   return {
     onTurn,
-    acceptResult: (line: string): boolean => acceptResult(state, line),
+    onResult: (result: ResultRead): void => billResult(state, result),
     onCount: (questions: number, approvals: number): void => {
       if (state.questions === questions && state.approvals === approvals) {
         return;
