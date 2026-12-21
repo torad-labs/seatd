@@ -8,8 +8,8 @@ const OWNER_ONLY_SOCKET_MODE = 0o600;
 /** A socket no one may write to, so connecting to it is refused with EACCES while it listens. */
 const NO_PERMISSION_MODE = 0o000;
 const PERMISSION_BITS_MODULUS = 0o1000;
-const RUN = crypto.randomUUID();
-const ROOT = `/tmp/seatd-inbox-folder/${RUN}`;
+/** A folder of this run's own, directly under /tmp: a parent shared by every run may be another user's. */
+const ROOT = `/tmp/seatd-inbox-folder-${crypto.randomUUID()}`;
 const QUIET = { data: (): void => undefined };
 /** The longest socket path each platform binds: sun_path less its NUL. */
 const LINUX_SOCKET_PATH_BYTES = 107;

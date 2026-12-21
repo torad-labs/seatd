@@ -228,4 +228,4 @@ function endCallLate(
   }
 }
 
-export { endCallLate, endUnconfirmedCommand, settleUnfinishedCall };
+export { endCallLate, endUnconfirmedCommand, endUnreported, settleUnfinishedCall };

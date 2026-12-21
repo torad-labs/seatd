@@ -89,7 +89,9 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
     isOwnedSchedule: task.rowId !== undefined,
     isScheduleWorded: isScheduleDescription(task.description),
   });
-  if (record === undefined || isKnown) {
+  // The name the task is known by here: `agy`'s, or one of the call's own beside another call's (`acp-task-link`).
+  const name = record?.alias ?? task.taskId;
+  if (record === undefined || state.trackedTasks.has(name) || state.completedTools.has(name)) {
     return;
   }
   const text = taskTextOf(state, task, record);
@@ -102,8 +104,8 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
     description = `${NATIVE_SCHEDULE_LABEL}: ${description}`;
     finalCommand = undefined;
   }
-  const rowId = task.rowId ?? state.deps.newTaskRowId?.() ?? task.taskId;
-  state.trackedTasks.set(task.taskId, {
+  const rowId = task.rowId ?? state.deps.newTaskRowId?.() ?? name;
+  state.trackedTasks.set(name, {
     rowId,
     taskType: task.taskType,
     description,
@@ -113,11 +115,11 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
     isNativeSchedule,
     scheduleKind: record.scheduleKind,
   });
-  noteRow(state, task.taskId, { rowId, isTask: true });
+  noteRow(state, name, { rowId, isTask: true });
   state.deps.writeLine(
     taskStartedFrame(state.frameContext, {
       taskId: rowId,
-      toolUseId: task.taskId,
+      toolUseId: name,
       taskType: task.taskType,
       description,
       subagentType: undefined,
@@ -126,6 +128,9 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
   );
   if (task.taskType === "local_agent" || task.isBackgrounded) {
     emitBackgroundTasksSnapshot(state);
+  }
+  if (name !== task.taskId) {
+    state.onOwnedBeside?.(name, record);
   }
 }
 
