@@ -4,21 +4,25 @@
  * written to, `mkdir -p` reports nothing of it, and every file-backed test then fails to open its database.
  */
 
-const OWN_FOLDER_PREFIX = "/tmp/seatd-";
+/** The folders made here and not yet removed: only these are ever removed. */
+const made = new Set<string>();
 
 /** The path of a database file not made yet, in a new folder that only this user can read. */
 function ownDatabasePath(label: string): string {
-  const made = Bun.spawnSync(["mktemp", "-d", `${OWN_FOLDER_PREFIX}${label}.XXXXXX`]);
-  if (made.exitCode !== 0) {
-    throw new Error(`no folder for the ${label} database: ${made.stderr.toString().trim()}`);
+  const folder = Bun.spawnSync(["mktemp", "-d", `/tmp/seatd-${label}.XXXXXX`]);
+  if (folder.exitCode !== 0) {
+    throw new Error(`no folder for the ${label} database: ${folder.stderr.toString().trim()}`);
   }
-  return `${made.stdout.toString().trim()}/seatd.db`;
+  const path = folder.stdout.toString().trim();
+  made.add(path);
+  return `${path}/seatd.db`;
 }
 
 /** Removes the file with the folder made for it, its write-ahead log and shared-memory file included. */
 function removeOwnDatabase(path: string): void {
   const folder = path.slice(0, path.lastIndexOf("/"));
-  if (!folder.startsWith(OWN_FOLDER_PREFIX)) {
+  // The name alone proves nothing: a path that only looks like one made here is some other folder.
+  if (!made.delete(folder)) {
     throw new Error(`not a database file made by ownDatabasePath: ${path}`);
   }
   Bun.spawnSync(["rm", "-rf", "--", folder]);
