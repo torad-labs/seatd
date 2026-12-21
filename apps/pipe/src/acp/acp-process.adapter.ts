@@ -8,6 +8,7 @@ import {
   keepFirstOriginalSync,
 } from "../adapters/host-files/first-original-file.adapter.ts";
 import { resolveMcpLaunchInputs } from "../adapters/host-files/mcp-launch-files.adapter.ts";
+import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
 import type {
   AcpSessionDeps,
   ClaudeLaunchArgs,
@@ -207,6 +208,8 @@ async function createAcpProcessDeps(options: AcpProcessOptions): Promise<AcpSess
       process.stdout.write(`${JSON.stringify(line)}\n`);
     },
     log,
+    realPlaceOf,
+    home: Bun.env.HOME,
     carriedLaunches: options.witnesses?.carried,
     ...(await ownSetupOf(options, files)),
     startSdkBridge: startSdkMcpBridge,

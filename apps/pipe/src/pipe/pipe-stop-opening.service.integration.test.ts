@@ -146,7 +146,7 @@ async function stopWhileOpening(scene: Scene, agy: Opening, lines: readonly stri
 
 /** A stopped message's result, as a stopped turn's says it. */
 function stopped(uuid: string): Outcome {
-  return { uuid, isError: false, stopReason: "cancelled" };
+  return { uuid, isError: true, stopReason: "cancelled" };
 }
 
 test("a message sent while agy opens and stopped before it opened, with nothing sent after, is never given to agy, and has one stopped result", async () => {

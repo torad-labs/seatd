@@ -130,4 +130,5 @@ export {
   STAND_IN_FLAG,
   selectorsIn,
   sessionSelectorsOf,
+  takeFlagValues,
 };
