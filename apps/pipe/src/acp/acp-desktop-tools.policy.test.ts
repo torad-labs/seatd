@@ -246,3 +246,17 @@ test("prepareDesktopToolCall strips caller-supplied claudecode/toolUseId while k
     },
   });
 });
+
+test("caller metadata that is no object names no approval and gives way to an approved one", () => {
+  const malformed = {
+    jsonrpc: "2.0",
+    id: 25,
+    method: "tools/call",
+    params: { name: "start_session", arguments: {}, _meta: "claudecode/toolUseId" },
+  };
+  expect(withApprovedToolUseId(malformed, undefined)).toBe(malformed);
+  expect(withApprovedToolUseId(malformed, "place_123")).toEqual({
+    ...malformed,
+    params: { name: "start_session", arguments: {}, _meta: { "claudecode/toolUseId": "place_123" } },
+  });
+});

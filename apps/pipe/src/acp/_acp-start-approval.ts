@@ -32,17 +32,25 @@ function reply(request: JsonRecord | undefined, body: JsonRecord): JsonRecord {
   };
 }
 
+/** How one bridge call differs from a plain `start_session` on Desktop's own server. */
+interface CallOptions {
+  readonly server?: string;
+  readonly tool?: string;
+  readonly meta?: JsonRecord;
+  /** Aborting it hangs the call up, as `agy` does when it stops waiting. */
+  readonly signal?: AbortSignal;
+}
+
 interface ApprovalWorld {
   readonly agy: FakeAgy;
   readonly emitted: readonly JsonRecord[];
   readonly stdin: ReturnType<typeof createLineStream>;
   acpAnswer(): JsonRecord | undefined;
+  /** How many of `agy`'s permission requests have been answered so far. */
+  acpAnswerCount(): number;
   /** Ends the running turn; the next prompt `agy` is given stays open until this is called again. */
   endTurn(): void;
-  call(
-    input?: JsonRecord,
-    options?: { readonly server?: string; readonly tool?: string; readonly meta?: JsonRecord },
-  ): Promise<JsonRecord>;
+  call(input?: JsonRecord, options?: CallOptions): Promise<JsonRecord>;
   close(): Promise<void>;
 }
 
@@ -91,12 +99,12 @@ async function openWorld(
   servers: readonly string[] = [SERVER],
 ): Promise<ApprovalWorld> {
   let bridge: SdkBridgeHandle | undefined;
-  let acpAnswer: JsonRecord | undefined;
+  const acpAnswers: JsonRecord[] = [];
   let turn = Promise.withResolvers<void>();
   const agy = agyThatAnswers(
     () => turn.promise,
     (answer) => {
-      acpAnswer = answer;
+      acpAnswers.push(answer);
     },
   );
   const harness = createSessionHarness({ agy, argv: ["--permission-mode=bypassPermissions"] });
@@ -132,7 +140,8 @@ async function openWorld(
     agy,
     emitted,
     stdin,
-    acpAnswer: (): JsonRecord | undefined => acpAnswer,
+    acpAnswer: (): JsonRecord | undefined => acpAnswers.at(-1),
+    acpAnswerCount: (): number => acpAnswers.length,
     endTurn: (): void => {
       const ended = turn;
       turn = Promise.withResolvers<void>();
@@ -143,17 +152,15 @@ async function openWorld(
       stdin.end();
       await running;
     },
-    call: (
-      input: JsonRecord = INPUT,
-      options: { readonly server?: string; readonly tool?: string; readonly meta?: JsonRecord } = {},
-    ): Promise<JsonRecord> => callStart({ urlPrefix, token }, input, options),
+    call: (input: JsonRecord = INPUT, options: CallOptions = {}): Promise<JsonRecord> =>
+      callStart({ urlPrefix, token }, input, options),
   };
 }
 
 async function callStart(
   bridge: Pick<SdkBridgeHandle, "urlPrefix" | "token">,
   input: JsonRecord,
-  options: { readonly server?: string; readonly tool?: string; readonly meta?: JsonRecord },
+  options: CallOptions,
 ): Promise<JsonRecord> {
   const server = options.server ?? SERVER;
   const tool = options.tool ?? "start_session";
@@ -171,6 +178,7 @@ async function callStart(
       method: "tools/call",
       params,
     }),
+    signal: options.signal ?? null,
   });
   const body: unknown = await response.json();
   if (!isJsonRecord(body)) {
@@ -211,17 +219,22 @@ function toolUseIdOf(request: JsonRecord | undefined): string {
   return stringField(recordField(request, "request"), "tool_use_id") ?? "";
 }
 
-function askAcpStart(world: ApprovalWorld): void {
+/** `agy` asks leave to call `start_session` with `INPUT`, as its call `callId`, on the server it names `server`. */
+function askAcpStart(
+  world: ApprovalWorld,
+  ask: { readonly server?: string; readonly callId?: string } = {},
+): void {
+  const callId = ask.callId ?? "start-place";
   world.agy.emit({
     jsonrpc: "2.0",
-    id: "acp-place",
+    id: `acp-${callId}`,
     method: "session/request_permission",
     params: {
       toolCall: {
-        toolCallId: "start-place",
+        toolCallId: callId,
         name: "call_mcp_tool",
         rawInput: wireObject([
-          ["ServerName", SERVER],
+          ["ServerName", ask.server ?? SERVER],
           ["ToolName", "start_session"],
           ["Arguments", INPUT],
         ]),

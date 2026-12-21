@@ -1,5 +1,5 @@
 import type { CallApproval, JsonRecord, ToolCard } from "./acp.types.ts";
-import { permissionInputKey } from "./acp-card-decision.policy.ts";
+import { permissionInputKey, refusalWordsOf } from "./acp-card-decision.policy.ts";
 import { isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { askOwnCard } from "./acp-own-card.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -65,6 +65,14 @@ function requestChangeApproval(
     readonly signal: AbortSignal;
   },
 ): Promise<CallApproval> {
+  // A launch Desktop's permissions forbid stays forbidden on its second pass, whenever the rule arrived.
+  const isForbidden = (): boolean =>
+    options.serverName === "ccd_session" &&
+    options.toolName === "start_session" &&
+    state.launchRules?.isDenied === true;
+  if (isForbidden()) {
+    return Promise.resolve(refusalWordsOf({ kind: "prohibited" }, "change"));
+  }
   if (state.permissionMode === "dontAsk") {
     return Promise.resolve("This call requires Desktop approval, but dontAsk prevents a request.");
   }
@@ -81,7 +89,7 @@ function requestChangeApproval(
     inputKey: permissionInputKey(options.input),
     signal: options.signal,
     fallbackTimeoutMs: CHANGE_APPROVAL_TIMEOUT_MS,
-    isForbidden: (): boolean => false,
+    isForbidden,
   });
 }
 

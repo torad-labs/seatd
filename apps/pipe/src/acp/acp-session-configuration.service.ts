@@ -186,6 +186,8 @@ async function handleSetModelControl(
     take: (live: LiveSession): void => {
       state.currentModel = model;
       live.drawer.setModel(model);
+      // An approval the earlier model was given funds no launch the next one asks for.
+      state.approvedSessionPlaces.clear();
     },
     stage: (): StagedChange => stageModel(state, model),
   });

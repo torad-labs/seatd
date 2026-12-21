@@ -20,6 +20,20 @@ import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 type PermissionCard = Extract<PendingPermission, { readonly kind: "permission" }>;
 
+/**
+ * Banks the approval of a Desktop launch for the MCP call it was given for (`acp-place-grants.service.ts`). Another
+ * server's card of the same name funds no launch, and nothing is banked outside a running turn, whose end drops every
+ * grant.
+ */
+function bankLaunchGrant(state: AcpSessionState, pending: PermissionCard): void {
+  const { placeKey, callId, toolUseId } = pending;
+  const isGranted = state.isTurnRunning && pending.isDesktopLaunch === true;
+  if (!isGranted || placeKey === undefined || callId === undefined) {
+    return;
+  }
+  state.approvedSessionPlaces.bank({ placeKey, toolUseId, callId });
+}
+
 /** Answers `agy`'s permission request: only an approval of the exact call, not forbidden by launch rules, allows it. */
 function settlePermission(state: AcpSessionState, pending: PermissionCard, outcome: CardOutcome): void {
   const isForbidden = pending.placeKey !== undefined && state.launchRules?.isDenied === true;
@@ -34,9 +48,7 @@ function settlePermission(state: AcpSessionState, pending: PermissionCard, outco
     picked = pickPermissionOption(pending.options, choice);
   }
   if (isAllowed && picked !== undefined) {
-    if (state.isTurnRunning && pending.placeKey !== undefined) {
-      state.approvedSessionPlaces.set(pending.placeKey, pending.toolUseId);
-    }
+    bankLaunchGrant(state, pending);
     // `agy` is told it may run the call: from here the command may be running, whatever more is heard of it.
     state.live?.drawer.noteLeaveGiven(pending.toolUseId);
   } else {

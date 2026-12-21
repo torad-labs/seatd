@@ -25,6 +25,7 @@ import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
 import type { OwnedSchedules } from "./acp-owned-schedules.service.ts";
+import type { PlaceGrants } from "./acp-place-grants.service.ts";
 import type {
   PendingMcpCall,
   PendingPermission,
@@ -57,8 +58,8 @@ interface AcpSessionState {
   ownedSchedules?: OwnedSchedules | undefined;
   /** The cards open on Desktop, read-only here: one opens or closes only through `acp-card-close.service.ts`. */
   readonly pendingPermissions: ReadonlyMap<string, PendingPermission>;
-  /** One-time ACP-approved place keys mapped to the `can_use_tool` `tool_use_id` Desktop stored consent under. */
-  readonly approvedSessionPlaces: Map<string, string>;
+  /** The approvals of a Desktop launch given on `agy`'s permission cards, each waiting for its MCP call. */
+  readonly approvedSessionPlaces: PlaceGrants;
   launchRules?: LaunchRules;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;

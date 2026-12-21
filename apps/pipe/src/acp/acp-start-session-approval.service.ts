@@ -78,9 +78,8 @@ function approveStartPlace(
   if (state.permissionMode === "dontAsk") {
     return Promise.resolve("Session location requires Desktop approval, but dontAsk prevents a request.");
   }
-  const approvedToolUseId = state.approvedSessionPlaces.get(key);
+  const approvedToolUseId = state.approvedSessionPlaces.take(key);
   if (approvedToolUseId !== undefined) {
-    state.approvedSessionPlaces.delete(key);
     return Promise.resolve({ approved: true, toolUseId: approvedToolUseId });
   }
   return requestPlaceApproval(state, { input, inputKey: key, signal });
