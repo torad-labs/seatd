@@ -18,6 +18,7 @@ import {
 
 const cleanups = createCleanups();
 afterEach(cleanups.runAll);
+const MAX_BRIEF_BYTES = 65_536;
 const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const settings: Readonly<Record<string, string>> = {
   [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
@@ -159,7 +160,6 @@ test(
     unwrap(await managed(host, { op: "reserve", bundle, ids: [task.id] }));
     unwrap(await managed(host, { ...assign, id: task.id }));
     const dispatch = { action: "dispatch", ...task, text: "  keep   this space  " };
-    const MAX_BRIEF_BYTES = 65_536;
     const oversized = { ...dispatch, text: "x".repeat(MAX_BRIEF_BYTES + 1) };
     expect((await host.call("fleet", { args: oversized, read: readFleetReply })).ok).toBe(false);
     const sent: { task: FleetTask } | { tasks: readonly FleetTask[] } = unwrap(
