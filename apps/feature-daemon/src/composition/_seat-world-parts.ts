@@ -43,7 +43,13 @@ import type { ManualClock } from "#kernel/manual-clock.memory.ts";
 import { createSeatInputGate, type SeatInputGate } from "#kernel/seat-input-gate.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { seatCapCeilingsOf } from "./cap-ceilings.ts";
-import { createReplySlot, createSeatScreenService, seatNoticesOf, seatScreensOf } from "./seat-bridges.ts";
+import {
+  createReplySlot,
+  createSeatChangeFeed,
+  createSeatScreenService,
+  seatNoticesOf,
+  seatScreensOf,
+} from "./seat-bridges.ts";
 
 /*
  * The parts of the seat world that need nothing of its own types: the counting ids, the trust and
@@ -233,6 +239,7 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
     storage: wiring.storage,
     credentials: credentialsOf(access),
     screens: seatScreensOf(screens),
+    facts: createSeatChangeFeed(logger),
     extensions: wiring.extensions ?? NO_EPISODE_EXTENSIONS,
     notices: seatNoticesOf(events),
     trust: PROVIDER_TRUST,

@@ -32,6 +32,7 @@ import { createSeatRepositoryMemory } from "#features/seats/seat.repository.memo
 import { createSeatService, type SeatLimits, type SeatService } from "#features/seats/seat.service.ts";
 import type { SeatCredentials } from "#features/seats/seat-credentials.port.ts";
 import type { SeatLauncher } from "#features/seats/seat-launcher.port.ts";
+import type { SeatOutputLogs } from "#features/seats/seat-output-log.port.ts";
 import type { DraftSubmitService } from "#features/submit/draft-submit.service.ts";
 import type { SubmitService } from "#features/submit/submit.service.ts";
 import type { SubmitLimits } from "#features/submit/submit.types.ts";
@@ -61,6 +62,8 @@ interface MemoryCoreOptions {
   readonly episodeExtensions?: EpisodeExtensions;
   /** The host's processes, on which each process the launcher starts runs as a life of its pid. */
   readonly lives?: ProcessSignalsMemory;
+  /** Where spawns that ask for one copy their output; absent, this core writes no output logs. */
+  readonly outputLogs?: SeatOutputLogs;
 }
 
 /** The launcher the seat service is handed: one whose processes run on `lives`, where the world has them. */
@@ -109,15 +112,17 @@ function createMemorySeats(
   return createSeatService({
     launcher: launcherOn(doubles.launcher, options?.lives),
     lives: options?.lives,
+    outputLogs: options?.outputLogs,
     holding: undefined,
     scopes: doubles.scopes,
     membership: doubles.scopes.membership,
-    registry: seatChanges.registryOf(createSeatRepositoryMemory()),
+    registry: createSeatRepositoryMemory(),
     episodes: doubles.episodes,
     journal: doubles.journal,
     storage: doubles.storage,
     credentials: wiring.credentials,
-    screens: seatChanges.screensOf(seatScreensOf(screens)),
+    screens: seatScreensOf(screens),
+    facts: seatChanges,
     extensions: options?.episodeExtensions ?? { opened: () => NO_REPLY_FIELDS },
     notices: seatNoticesOf(events),
     trust: { settings: doubles.trustSettings, files: doubles.executables },

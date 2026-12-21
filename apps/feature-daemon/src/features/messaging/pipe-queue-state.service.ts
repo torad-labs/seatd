@@ -56,6 +56,13 @@ export interface PipeMessage extends AnsweredMessage {
   isNow: boolean;
   /** The launcher was handed its line and never said it wrote it, by then: past it, seatd cannot tell. */
   unconfirmedUntil: number | undefined;
+  /** A restarted daemon put it back in the session from the row's mark, so its line is never handed again. */
+  isRestoredInSession: boolean;
+  /**
+   * Where a restored line's own read of the transcript has reached: from its row's mark on, by its uuid alone, record
+   * by whole record, until it is judged. Undefined for a line this daemon handed over, read with the others.
+   */
+  ownMark: PipeMark | undefined;
   /** When the transcript first showed its words waiting in the program's queue; undefined while it has not. */
   queuedSince: number | undefined;
   /** How long its words wait untaken before they count as queued mid-turn (the program's profile). */
