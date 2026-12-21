@@ -112,36 +112,35 @@ and task signals are host-enabled, in-memory, and never to be written to SQLite.
 
 ### Sessions are pipe seats
 
-A workflow's sessions run in the background and are driven by code, so they are pipe seats by default: structured
-output, exact turn boundaries, and no screen to parse. The coordinator is their pipe caller, launching each one as
-Desktop does (`seatd-pipe`, with `--acp` or the Codex translator where the program needs one), so every program's
-stdout reaches it in one shape: Claude's stream JSON, with each turn closed by its result line and reply.
+A workflow's sessions run in the background and are driven by code, so they are pipe seats by default. A pipe seat
+can run any program, an agent or not, and its [adapter](pipe-adapters.md) turns the program's output into events
+(`turn-ended` with its reply, `permission`, `question`, `progress`, `error`) and the coordinator's actions into the
+program's input.
 
 A pipe seat depends on its caller's stdio, and the coordinator restarts (upgrades, crashes). So the coordinator does
-not hold the pipes itself. Each session's `seatd-pipe` runs in its own scope, its stdin a named pipe held open on
-both ends, its stdout and stderr appended to the session's log under the run's folder. The coordinator reads the
-log by offset and records the offset it has handled, so a restart resumes at the next line and nothing is read
+not hold the pipes itself. Each session's `seatd-pipe` runs in its own scope with its stdin a named pipe held open on
+both ends, and writes every event to a durable log (`--events-log`) under the run's folder. The coordinator reads
+the log by offset and records the offset it has handled, so a restart resumes at the next event and nothing is read
 twice or missed. Briefs and reminders reach the seat through the daemon (`fleet dispatch`, `sendMessage`), which
-already relays them to a pipe seat's stdin.
+already relays them to a pipe seat.
 
 A session is a terminal seat only where a person must be able to take it over: attach, see the program's screen
 and type into it. A node marks that with `session("name", { terminal: true })`. A terminal session's turn ends when
 `subscribe --all` reports its activity going from `working` to `idle`, and its reply is read from its transcript,
 located by the program's profile, as `status` does for `lastAssistant`.
 
-### Adapters and filters
+### Filters
 
-- An **adapter** turns a program's output into the runtime's events: turn started, text, tool call, permission
-  request, question, turn result, error, exit. The runtime ships the one for stream JSON, which covers every
-  program `seatd-pipe` runs. A project with a program of its own adds an adapter module next to its workflow.
-- A **filter** is declared per workflow, and can be narrowed per node: which events reach its handlers, by kind and
-  by simple field matches, applied by the coordinator as it reads the log, so a stream of text deltas never wakes
-  the workflow host. A filter may also name a function for finer choices, run in the host on what the declared
-  kinds let through.
-- Some events always reach a handler, the workflow's or the default: the turn result, a permission request, a
-  question, an error and an exit. Without them a run could wait on nothing, so a filter cannot drop them, and the
-  verifier refuses one that tries.
+- A **filter** is declared per workflow, and can be narrowed per node: which adapter events reach its handlers, by
+  kind and by simple field matches, applied by the coordinator as it reads the log, so a stream of `text` pieces
+  never wakes the workflow host. A filter may also name a function for finer choices, run in the host on what the
+  declared kinds let through.
+- Some events always reach a handler, the workflow's or the default: `turn-ended`, `permission`, `question`,
+  `error` and `exited`. Without them a run could wait on nothing, so a filter cannot drop them, and the verifier
+  refuses one that tries.
 - The log keeps everything, filtered or not, so a replay or a person reading a session sees the whole stream.
+- The verifier reads each session's adapter declaration: a node that waits for a turn result needs an adapter with
+  turns, and a node whose work can ask for permission needs one that reports `permission`.
 
 The coordinator ties each turn to the attempt it belongs to from what it sent to which episode and under which work
 id: a turn that ends after a newer brief for the same episode belongs to the newer attempt. Every turn result is
