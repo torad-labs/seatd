@@ -1,4 +1,12 @@
+import {
+  modeAnswered,
+  modeCarried,
+  modeRequested,
+  modeSaid,
+  newModeRecord,
+} from "./pipe-mode-record.policy.ts";
 import { modelOfControlLine, permissionModeOfControlLine } from "./pipe-model-switch.policy.ts";
+import { seatLineOf } from "./pipe-open-turn.policy.ts";
 import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
@@ -39,6 +47,7 @@ import { listedIdOf, pickerModelsOf, unknownModelTextOf } from "./pipe-start-mod
  */
 
 const SESSION_SERVER = "ccd_session";
+const CONTROL_RESPONSE = '"control_response"';
 const START_TOOL = "start_session";
 const DISMISS_TOOL = "dismiss_task";
 
@@ -106,8 +115,24 @@ function takeStartCall(state: GateState, call: ToolCall): boolean {
   return false;
 }
 
+/** What a line the program wrote says of its mode: the mode it is in, or its answer to a mode Desktop asked for. */
+function noteModeOf(state: GateState, line: string): void {
+  const said = permissionModeSaidBy(line);
+  if (said !== undefined) {
+    state.modes = modeSaid(state.modes, said);
+    return;
+  }
+  if (state.modes.open.length === 0 || !line.includes(CONTROL_RESPONSE)) {
+    return;
+  }
+  const answer = seatLineOf(line);
+  if (answer.kind === "response" && answer.isSuccess !== undefined) {
+    state.modes = modeAnswered(state.modes, answer.requestId, answer.isSuccess);
+  }
+}
+
 function takeChildLine(state: GateState, line: string): boolean {
-  state.mode = permissionModeSaidBy(line) ?? state.mode;
+  noteModeOf(state, line);
   if (state.isStopped || !(line.includes(START_TOOL) || line.includes(DISMISS_TOOL))) {
     return false;
   }
@@ -122,13 +147,20 @@ function takeChildLine(state: GateState, line: string): boolean {
   return call.tool === START_TOOL && takeStartCall(state, call);
 }
 
-/** Desktop's control lines to the program: the model, effort and mode it sets are this session's from then on. */
+/**
+ * Desktop's control lines to the program: the model and effort it sets are this session's from then on, and a mode
+ * it asks for is this session's once the program takes it.
+ */
 function tryInterceptStdin(state: GateState, line: string): boolean {
   const model = modelOfControlLine(line);
   const effort = effortOfControlLine(line);
   state.model = model ?? state.model;
   state.effort = effort ?? state.effort;
-  state.mode = permissionModeOfControlLine(line) ?? state.mode;
+  const mode = permissionModeOfControlLine(line);
+  const asked = seatLineOf(line);
+  if (mode !== undefined && asked.kind === "request") {
+    state.modes = modeRequested(state.modes, asked.requestId, mode);
+  }
   if (model !== undefined || effort !== undefined) {
     // The sessions this one's waiting cards start are launched on what it runs on at the click.
     saySelf(state.options, askerNow(state));
@@ -161,7 +193,7 @@ function createStartGate(
     insertToChild: undefined,
     model: launched.model,
     effort: launched.effort,
-    mode: launched.mode,
+    modes: newModeRecord(launched.mode),
     generation: 0,
     isStopped: false,
   };
@@ -189,6 +221,8 @@ function createStartGate(
     },
     onChildReplaced: (): void => {
       state.generation += 1;
+      // The program replaced answers nothing more: what it left unanswered is settled as the switch settles it.
+      state.modes = modeCarried(state.modes);
       forgetPending();
     },
     stop: (): void => {
