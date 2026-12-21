@@ -228,7 +228,35 @@ function changeInFlight(change: ModelOp): readonly ModelOp[] {
 const MODEL_OP: ModelOp = { kind: "set_model", isOffered: true, pick: 1 };
 const EFFORT_OP: ModelOp = { kind: "effort", level: "high" };
 
+test("a refused steer pressed itself was waiting even if it failed without another give", () => {
+  const press = pressedTooLate([])
+    .slice(1)
+    .map((event): TraceEvent => {
+      if (event.kind === "control") {
+        return {
+          ...event,
+          request: wireObject([...Object.entries(event.request), ["message_uuid", "user-2"]]),
+        };
+      }
+      return event;
+    });
+  expect(subjectsOf([...steerRefused(false), ...press, result("user-2", true), SETTLED])).toContain(TOO_LATE);
+});
+
+function takenForOpen(change: ModelOp): readonly ModelOp[] {
+  return [
+    ...NO_BARRIER.slice(0, -2),
+    { kind: "slow_open", isSlow: true },
+    { kind: "exit" },
+    change,
+    ...NO_BARRIER.slice(-2),
+    { kind: "deliver" },
+  ];
+}
+
 test.each([
+  ["model change after the steer was taken for open", takenForOpen(MODEL_OP)],
+  ["effort change after the steer was taken for open", takenForOpen(EFFORT_OP)],
   ["model change already sent to agy", changeInFlight(MODEL_OP)],
   ["effort change already sent to agy", changeInFlight(EFFORT_OP)],
 ] as const)("a %s is no barrier: a too_late behind the refused steer is reported", async (_name, ops) => {

@@ -62,6 +62,8 @@ interface SendNowWalk {
   open: OpenTurn | undefined;
   /** Messages whose UserPromptSubmit hooks are deciding. */
   readonly deciding: Set<string>;
+  /** Raw queue order while answering the current press, when recorded. */
+  atPress?: Extract<TraceEvent, { readonly kind: "control" }>["atPress"];
   /** Send now requests by id, with the message each names. */
   readonly asked: Map<string, string>;
   readonly agy: ReturnType<typeof createAgyActivity>;
@@ -95,11 +97,41 @@ function isLastGiveRefused(walk: SendNowWalk, message: string): boolean {
   return last !== undefined && walk.endings.get(last) === "refused";
 }
 
+/** A waiting message before a still queued change the press may not cross. */
+function isBarredAtPress(walk: SendNowWalk, uuid: string): boolean {
+  let ahead = false;
+  for (const entry of walk.atPress?.queue ?? []) {
+    if (entry === uuid) {
+      break;
+    }
+    if (typeof entry === "string") {
+      ahead ||= !walk.settled.has(entry);
+    } else {
+      const barrier = walk.barriers.get(entry.control);
+      if (ahead && barrier !== undefined && isWaitingAt(barrier, walk.at)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function onTooLate(walk: SendNowWalk, uuid: string): void {
   const isAhead = (message: string): boolean =>
+    message === uuid ||
     !(walk.shown.has(message) || walk.settled.has(message) || message === walk.open?.opener);
   const canBeTaken = walk.open === undefined && (!walk.isAgyOpen || walk.unanswered.size > 0);
-  if (!isWaiting(walk, uuid) || walk.sent.find(isAhead) !== uuid || canBeTaken || walk.hooked.has(uuid)) {
+  const waiting = isWaiting(walk, uuid) || isRefusedSteer(walk, uuid);
+  if (!waiting || walk.hooked.has(uuid) || walk.atPress?.stopped.includes(uuid)) {
+    return;
+  }
+  if (walk.atPress?.queue.includes(uuid) === true) {
+    if (!isBarredAtPress(walk, uuid) && (walk.atPress.taken !== undefined || !canBeTaken)) {
+      report(walk, TOO_LATE, uuid);
+    }
+    return;
+  }
+  if (walk.sent.find(isAhead) !== uuid || canBeTaken) {
     return;
   }
   const isBarredAhead = (message: string): boolean =>

@@ -57,6 +57,7 @@ function plain<K extends QuietOp["kind"]>(kind: K): fc.Arbitrary<{ readonly kind
 
 const quietOpArb: fc.Arbitrary<QuietOp> = fc.oneof(
   { weight: OFTEN, arbitrary: plain("user") },
+  { weight: SOMETIMES, arbitrary: fc.constant({ kind: "user" as const, priority: "later" as const }) },
   {
     weight: OFTEN,
     arbitrary: fc.record({

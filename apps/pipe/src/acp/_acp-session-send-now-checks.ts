@@ -1,11 +1,4 @@
-import {
-  answeredIdOf,
-  echoedOf,
-  lastPromptsOf,
-  resultOf,
-  type Trace,
-  type TraceEvent,
-} from "./_acp-model-trace.ts";
+import { answeredIdOf, echoedOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
@@ -48,6 +41,17 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * the message sent now makes it the next turn (`settleSteersAtTurnEnd`). A message whose hooks were heard from is
  * left out, since they may hold it behind a change.
  */
+
+/** The last prompt that carried each Desktop message, over the whole run. */
+function lastPromptsOf(trace: Trace): ReadonlyMap<string, number> {
+  const last = new Map<string, number>();
+  for (const event of trace) {
+    if (event.kind === "prompt" && event.message !== undefined) {
+      last.set(event.message, event.prompt);
+    }
+  }
+  return last;
+}
 
 function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resultOf>>): void {
   const { pressed, open } = walk;
@@ -193,6 +197,7 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
   const subtype = stringField(event.request, "subtype");
   const uuid = stringField(event.request, "message_uuid");
   if (subtype === "update_queued_message" && uuid !== undefined) {
+    walk.atPress = event.atPress;
     walk.asked.set(event.id, uuid);
     return;
   }

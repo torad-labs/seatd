@@ -78,6 +78,19 @@ const MUST_REACH: readonly string[] = [
 ];
 
 test.each([
+  [
+    "#481: a Stop with a card open and a queued message preserves the thought",
+    [
+      { kind: "user" },
+      { kind: "read" },
+      { kind: "reply" },
+      { kind: "quiet" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false },
+      { kind: "user", priority: "later" },
+      { kind: "update", update: "agent_thought_chunk" },
+      { kind: "interrupt" },
+    ],
+  ],
   ["agy exits with a card open at rest", AN_EXIT_WITH_A_CARD_OPEN],
   ["a thought after a reply the transcript drew", A_THOUGHT_AFTER_A_DRAWN_REPLY],
   [

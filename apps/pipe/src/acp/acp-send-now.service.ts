@@ -273,6 +273,16 @@ function handleSendNowControl(state: AcpSessionState, requestId: string, request
     );
     return;
   }
+  state.deps.observeSendNow?.(requestId, {
+    queue: state.queuedActions.map((action) => {
+      if (action.kind === "user") {
+        return action.uuid;
+      }
+      return { control: action.requestId };
+    }),
+    taken: takenMessageOf(state)?.uuid,
+    stopped: [...(state.stoppedMessages ?? []), ...state.cancellingMessageUuids.keys()],
+  });
   const waiting = waitingMessageOf(state, uuid);
   let taken = takenMessageOf(state);
   if (taken?.uuid !== uuid || !isStoppable(taken)) {
