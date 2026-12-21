@@ -131,8 +131,8 @@ function isBarrierBetween(walk: SendNowWalk, ahead: string, moved: string): bool
 
 /**
  * Whether `event` is the lost launch's reopening to give `turn`'s unread give-back: its opener was given before in
- * another turn, where that delivery was accepted, never read, its prompt in this turn ended `ended` with that launch
- * gone, and this prompt gives it again on another launch joined behind the message Send now moved.
+ * another turn, accepted but never read. This launch lost the opener or a steer that superseded it, and the next
+ * launch gets that unread work joined behind the message Send now moved.
  */
 function isLostGiveBackReopening(
   walk: SendNowWalk,
@@ -152,7 +152,28 @@ function isLostGiveBackReopening(
     (prompt) => prompt < last && !turn.prompts.has(prompt) && !walk.atDoor.has(prompt),
   );
   const launch = walk.promptLaunch.get(last) ?? -1;
-  return earlier && walk.endings.get(last) === "ended" && walk.gone.has(launch) && event.launch !== launch;
+  if (!(earlier && walk.gone.has(launch)) || event.launch === launch) {
+    return false;
+  }
+  if (walk.endings.get(last) === "ended") {
+    return true;
+  }
+  // Under steer_done a newer prompt ends the opener without a read. The last steer, not the opener,
+  // then takes the loss. The incoming prompt is already in the turn, so look strictly before it.
+  const prior = [...turn.prompts].filter((prompt) => prompt >= last && prompt < event.prompt);
+  const tail = prior.at(-1);
+  return (
+    tail !== undefined &&
+    walk.endings.get(tail) === "ended" &&
+    prior.every(
+      (prompt) =>
+        walk.promptLaunch.get(prompt) === launch &&
+        (prompt === tail || walk.endings.get(prompt) === "done") &&
+        walk.promptMessages
+          .get(prompt)
+          ?.every((uuid) => !walk.read.has(uuid) && event.joined?.includes(uuid)) === true,
+    )
+  );
 }
 
 export {
