@@ -200,6 +200,7 @@ function createDesktopOutputFacade(
   // The seat's one permission-mode watch: the switch starts a replacement in what it holds, the gate only reads it.
   const modes = createModeWatch(launchModes(args, extraSuffix), {
     takeSaid: (): string | undefined => stdout.takeModeSaid(),
+    endSaid: (): void => stdout.endModeSaid(),
     onAccepted: (line: string, answer: { accept(): void; refuse(): void }): void =>
       openTurn.onAccepted(line, answer),
   });

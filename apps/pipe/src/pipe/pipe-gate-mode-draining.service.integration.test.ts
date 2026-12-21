@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { inGateModeSeat } from "./_pipe-gate-mode-scene.ts";
-import { answerLine, saidLine } from "./_pipe-mode-scene.ts";
+import { answerLine, modesOn, saidLine } from "./_pipe-mode-scene.ts";
 import { until } from "./_pipe-scene.ts";
-import { FABLE_LAUNCH, NEON } from "./_pipe-start-scene.ts";
+import { FABLE_LAUNCH, NEON, OPUS } from "./_pipe-start-scene.ts";
 
 /*
  * A program's output can still be draining to Desktop when its replacement has started. Nothing it says or answers
@@ -55,6 +55,30 @@ describe("a replaced program's mode that drains after its replacement started", 
       await until(() => seat.seen().includes(saidLine(BYPASS)), "the drained mode reached Desktop");
       await seat.accepts(SWITCH);
       expect(await seat.canApply()).toBe(false);
+    });
+  });
+});
+
+describe("a replaced program's mode read while its output is still draining", () => {
+  test("is no word of the replacement, whatever Desktop asks the replacement meanwhile", async () => {
+    await inGateModeSeat({ model: FABLE_LAUNCH, mode: "default" }, async (seat) => {
+      await seat.stall();
+      seat.queue(saidLine(BYPASS));
+      seat.queueStall();
+      await seat.switchTo(SWITCH, NEON);
+      expect(seat.startedIn()).toEqual(["default"]);
+      // The replaced program's mode is read off its draining output, before the replacement's own output is read.
+      await seat.release();
+      await until(() => seat.seen().includes(saidLine(BYPASS)), "the drained mode reached Desktop");
+      // Anything Desktop asks the replacement now takes what was said with it, unless the word ended with its program.
+      await seat.other("ctx-1", { subtype: "get_context_usage" });
+      await seat.release();
+      await seat.accepts(SWITCH);
+      await seat.answer("ctx-1", "success");
+      expect(await seat.canApply()).toBe(false);
+      const third = await seat.switchFromTranslator("sw-2", OPUS);
+      await seat.accepts("sw-2");
+      expect(modesOn(third?.argv ?? [])).toEqual(["default"]);
     });
   });
 });

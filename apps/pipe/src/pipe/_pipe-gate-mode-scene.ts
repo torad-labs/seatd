@@ -1,5 +1,6 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { answerDrain } from "./_pipe-clear-scene.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
 import type { FakeProcess, Host } from "./_pipe-host.ts";
 import { answerLine, askLine, modesOn, saidLine, toldOf, untilRead } from "./_pipe-mode-scene.ts";
@@ -23,8 +24,9 @@ import { createMemoryStartRecords } from "./pipe-start-records.memory.ts";
  */
 
 /** The line a program writes to have Desktop's side stop taking its output, until the case releases it. */
-const STALL = '{"type":"assistant","marker":"stall"}';
-const SECOND_LAUNCH = 2;
+function stallLine(nth: number): string {
+  return JSON.stringify({ type: "assistant", marker: `stall-${nth}` });
+}
 
 interface GateModeSeat {
   readonly host: Host;
@@ -44,10 +46,17 @@ interface GateModeSeat {
   stall(): Promise<void>;
   /** The program writes `line` while Desktop's side is held: it drains only once released. */
   queue(line: string): void;
-  /** Desktop takes output again; `awaited` is a request id whose answer the case waits to be handed. */
+  /** Another stall behind the one held: output stops again as soon as the held one is let through. */
+  queueStall(): void;
+  /**
+   * Desktop takes output again, up to the next stall queued behind it, which it is then held at. `awaited` is a
+   * request id whose answer the case waits to be handed.
+   */
   release(awaited?: string): Promise<void>;
   /** Desktop sets `model`, which starts a replacement; gives it once it has read the switch request. */
   switchTo(id: string, model: string): Promise<FakeProcess | undefined>;
+  /** Desktop sets `model` where the running program is a translator, which answers the drain inquiry first. */
+  switchFromTranslator(id: string, model: string): Promise<FakeProcess | undefined>;
   /** The program accepts the switch request `id`. */
   accepts(id: string): Promise<void>;
   /** The modes named on the newest program's own argv: the mode it is really running in. */
@@ -56,29 +65,57 @@ interface GateModeSeat {
   canApply(): Promise<boolean>;
 }
 
-interface HeldDesktop {
-  readonly deps: PipeRunDeps;
-  readonly held: Promise<void>;
-  release(): void;
+interface Stall {
+  readonly held: PromiseWithResolvers<void>;
+  readonly released: PromiseWithResolvers<void>;
 }
 
-/** Desktop's side of `deps`, which stops taking output at the stall line until released. */
+interface HeldDesktop {
+  readonly deps: PipeRunDeps;
+  /** The `nth` stall line, which Desktop's side holds at from the moment this is asked for. */
+  lineFor(nth: number): string;
+  /** Waits until Desktop's side is held at the `nth` stall line. */
+  heldAt(nth: number): Promise<void>;
+  /** Lets the `nth` stall line, and everything behind it up to the next stall, through. */
+  releaseAt(nth: number): void;
+}
+
+/** Desktop's side of `deps`, which stops taking output at each stall line until that stall is released. */
 function heldAtStall(deps: PipeRunDeps): HeldDesktop {
   const { desktop } = deps;
   if (desktop === undefined) {
     throw new Error("the scene has no Desktop side");
   }
   const decoder = new TextDecoder();
-  const held = Promise.withResolvers<void>();
-  const released = Promise.withResolvers<void>();
+  const stalls = new Map<number, Stall>();
+  const stallAt = (nth: number): Stall => {
+    const known = stalls.get(nth);
+    if (known !== undefined) {
+      return known;
+    }
+    const made: Stall = { held: Promise.withResolvers<void>(), released: Promise.withResolvers<void>() };
+    stalls.set(nth, made);
+    return made;
+  };
   const write = async (bytes: Uint8Array): Promise<void> => {
-    if (decoder.decode(bytes).includes(STALL)) {
-      held.resolve();
-      await released.promise;
+    const text = decoder.decode(bytes);
+    for (const [nth, stall] of [...stalls.entries()]) {
+      if (text.includes(stallLine(nth))) {
+        stall.held.resolve();
+        await stall.released.promise;
+      }
     }
     await desktop.write(bytes);
   };
-  return { deps: { ...deps, desktop: { ...desktop, write } }, held: held.promise, release: released.resolve };
+  return {
+    deps: { ...deps, desktop: { ...desktop, write } },
+    lineFor: (nth: number): string => {
+      stallAt(nth);
+      return stallLine(nth);
+    },
+    heldAt: (nth: number): Promise<void> => stallAt(nth).held.promise,
+    releaseAt: (nth: number): void => stallAt(nth).released.resolve(),
+  };
 }
 
 interface SeatLaunch {
@@ -99,6 +136,39 @@ function argsOf(launch: SeatLaunch): readonly string[] {
   return [...plain, `--permission-mode=${launch.mode}`];
 }
 
+/** The seat's stalls: each stall line is held where Desktop takes output, and let through in the order said. */
+function stallsOf(parts: {
+  say(line: string): void;
+  readonly stalled: HeldDesktop;
+  answered(id: string, answers: number): Promise<void>;
+}): Pick<GateModeSeat, "stall" | "queue" | "queueStall" | "release"> {
+  const { say, stalled, answered } = parts;
+  let stalls = 0;
+  let released = 0;
+  const sayStall = (): void => {
+    stalls += 1;
+    say(stalled.lineFor(stalls));
+  };
+  return {
+    stall: async (): Promise<void> => {
+      sayStall();
+      await stalled.heldAt(stalls);
+    },
+    queue: (line: string): void => say(line),
+    queueStall: sayStall,
+    release: async (awaited?: string): Promise<void> => {
+      released += 1;
+      stalled.releaseAt(released);
+      if (released < stalls) {
+        await stalled.heldAt(released + 1);
+      }
+      if (awaited !== undefined) {
+        await answered(awaited, 1);
+      }
+    },
+  };
+}
+
 function seatOf(input: {
   readonly host: Host;
   seen(): readonly string[];
@@ -107,6 +177,14 @@ function seatOf(input: {
 }): GateModeSeat {
   const { host, seen, stalled, store } = input;
   const newest = (): FakeProcess | undefined => host.started.at(-1);
+  /** Desktop sets `model`; gives the program started in the running one's place once it has read the request. */
+  const replaced = async (id: string, model: string): Promise<FakeProcess | undefined> => {
+    const before = host.started.length;
+    host.send(`${desktopControl(id, { subtype: "set_model", model })}\n`);
+    await until(() => host.started.length > before, "the replacement started");
+    await untilRead(newest(), `"${id}"`);
+    return newest();
+  };
   const toDesktop = async (id: string, answers: number): Promise<void> => {
     await until(() => toldOf(seen(), id).length === answers, `Desktop was handed answer ${answers} of ${id}`);
   };
@@ -129,22 +207,13 @@ function seatOf(input: {
       newest()?.say(saidLine(mode));
       await until(() => seen().includes(saidLine(mode)), `the program's ${mode} reached Desktop`);
     },
-    stall: async (): Promise<void> => {
-      newest()?.say(STALL);
-      await stalled.held;
-    },
-    queue: (line: string): void => newest()?.say(line),
-    release: async (awaited?: string): Promise<void> => {
-      stalled.release();
-      if (awaited !== undefined) {
-        await toDesktop(awaited, 1);
-      }
-    },
-    switchTo: async (id: string, model: string): Promise<FakeProcess | undefined> => {
-      host.send(`${desktopControl(id, { subtype: "set_model", model })}\n`);
-      await until(() => host.started.length >= SECOND_LAUNCH, "the replacement started");
-      await untilRead(newest(), `"${id}"`);
-      return newest();
+    ...stallsOf({ say: (line: string): void => newest()?.say(line), stalled, answered: toDesktop }),
+    switchTo: (id: string, model: string): Promise<FakeProcess | undefined> => replaced(id, model),
+    switchFromTranslator: async (id: string, model: string): Promise<FakeProcess | undefined> => {
+      const outgoing = newest();
+      const replacement = replaced(id, model);
+      await answerDrain(outgoing);
+      return await replacement;
     },
     accepts: (id: string): Promise<void> => acceptSwitch(newest(), id),
     startedIn: (): readonly string[] => modesOn(newest()?.argv ?? []),

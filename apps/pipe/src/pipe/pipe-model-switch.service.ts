@@ -2,7 +2,7 @@ import { switchForModel } from "@seatd/pipe-plan/model-switch";
 import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { replayedControlSubtypeOf } from "./pipe-control-replay.policy.ts";
 import { fixedChildController } from "./pipe-intercept-only.service.ts";
-import { createModeWatch, launchModes, type ModeWatch } from "./pipe-mode-watch.service.ts";
+import { launchModes, type ModeWatch, modeWatchOf } from "./pipe-mode-watch.service.ts";
 import { usesAcpMode, wrapperOf } from "./pipe-model-launch.policy.ts";
 import {
   CONTROL_PREFIXES,
@@ -262,7 +262,7 @@ function createModelSwitchController(input: ControllerInput): ModelSwitchControl
     cancelScope,
     childId,
     sessionId: sessionIdOf(initial.plainArgs),
-    modes: input.modes ?? createModeWatch(launchModes(initial.plainArgs, input.extraSuffix ?? [])),
+    modes: modeWatchOf(launchModes(initial.plainArgs, input.extraSuffix ?? []), input),
     firstLaunchSuffix: input.extraSuffix ?? [],
     isNoSessionSaid: false,
     failedExit: undefined,

@@ -3,7 +3,7 @@ import {
   controlResponseRequestIdOf,
   sessionIdFromJsonLine,
 } from "./pipe-control-replay.policy.ts";
-import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
+import { createModeSaidBuffer, type ModeSaidBuffer } from "./pipe-mode-said.service.ts";
 import type { AttachOptions, SessionIdSaid, StdoutRelay } from "./pipe-relay.types.ts";
 import { describeError, joined } from "./pipe-relay-framing.policy.ts";
 import { createStdoutQueue, type StdoutQueue } from "./pipe-stdout-queue.service.ts";
@@ -36,7 +36,7 @@ interface RelayBuffer {
   learnedSessionId: string | undefined;
   sessionIdSaid: string | undefined;
   readonly priorSessionIds: Set<string>;
-  modeSaid: string | undefined;
+  readonly modeSaid: ModeSaidBuffer;
   readonly decoder: TextDecoder;
   lineBuffer: string;
 }
@@ -57,7 +57,7 @@ function processLine(buffer: RelayBuffer, rawLine: string): void {
     buffer.learnedSessionId = authoritative;
     buffer.sessionIdSaid = authoritative;
   }
-  buffer.modeSaid = permissionModeSaidBy(trimmed) ?? buffer.modeSaid;
+  buffer.modeSaid.note(trimmed);
   buffer.onLine?.(trimmed);
 }
 
@@ -214,7 +214,7 @@ async function attachStream(
   buffer.sessionIdSaid = undefined;
   buffer.priorSessionIds.clear();
   // What the program before it said of its mode was the word of that program: a replacement starts said nothing.
-  buffer.modeSaid = undefined;
+  buffer.modeSaid.restart();
   try {
     await readStreamWithDrain(source, {
       onChunk: (chunk: Uint8Array): Promise<void> => writeChunk(buffer, chunk),
@@ -254,7 +254,7 @@ function createStdoutRelay(
     learnedSessionId: options?.initialSessionId,
     sessionIdSaid: undefined,
     priorSessionIds: new Set(),
-    modeSaid: undefined,
+    modeSaid: createModeSaidBuffer(),
     decoder: new TextDecoder(),
     lineBuffer: "",
   };
@@ -290,11 +290,8 @@ function createStdoutRelay(
       buffer.priorSessionIds.clear();
       return said;
     },
-    takeModeSaid: (): string | undefined => {
-      const said = buffer.modeSaid;
-      buffer.modeSaid = undefined;
-      return said;
-    },
+    takeModeSaid: (): string | undefined => buffer.modeSaid.take(),
+    endModeSaid: (): void => buffer.modeSaid.end(),
   };
 }
 

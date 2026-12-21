@@ -10,6 +10,7 @@ import {
 } from "./pipe-mode-record.policy.ts";
 import { permissionModeOfControlLine } from "./pipe-model-switch.policy.ts";
 import { seatLineOf } from "./pipe-open-turn.policy.ts";
+import type { SwitchStdoutRelay } from "./pipe-relay.types.ts";
 import { BYPASS_MODE, permissionModeOfArgs } from "./pipe-start-model.policy.ts";
 
 /*
@@ -22,12 +23,23 @@ import { BYPASS_MODE, permissionModeOfArgs } from "./pipe-start-model.policy.ts"
  * Nothing but this file writes the record.
  */
 
+/** How a program answers a mode Desktop asked it for: it takes the mode, or refuses it. */
+interface ModeAnswer {
+  accept(): void;
+  refuse(): void;
+}
+
 /** What the watch is told, and what it reads of the program's answers. Both are absent where nobody reads them. */
 interface ModeWatchEdges {
   /** Takes what the program said of its mode since last taken; the relay keeps it until asked. */
   takeSaid?: (() => string | undefined) | undefined;
   /** Tells the watch how the program answered Desktop's request `line`. */
-  onAccepted?: ((line: string, answer: { accept(): void; refuse(): void }) => void) | undefined;
+  onAccepted?: ((line: string, answer: ModeAnswer) => void) | undefined;
+  /**
+   * Tells the relay the program it reads has been replaced. Its stream may drain long after its replacement is live
+   * and reading Desktop's stdin, and what it says of its mode while it drains is the word of a program that is gone.
+   */
+  endSaid?: (() => void) | undefined;
 }
 
 interface ModeWatch {
@@ -44,6 +56,14 @@ interface ModeWatch {
   carried(): string | undefined;
   /** Whether the session is settled in bypass permissions mode: a mode only asked for does not count. */
   isBypassSettled(): boolean;
+}
+
+/** What a launcher has of the seat's permission mode: its one watch, or whatever it reads the program's words from. */
+interface ModeWatchReads {
+  /** The seat's one watch, where the launcher keeps one; everything else here is read only without it. */
+  readonly modes?: ModeWatch | undefined;
+  readonly stdoutRelay?: Pick<SwitchStdoutRelay, "takeModeSaid" | "endModeSaid"> | undefined;
+  readonly openTurn?: { onAccepted(line: string, answer: ModeAnswer): void } | undefined;
 }
 
 /** The record of a first launch: its one-time bypass arguments (32-pipe-seats.md section 3) are a bypass. */
@@ -99,6 +119,7 @@ function createModeWatch(launched: ModeRecord, edges: ModeWatchEdges = {}): Mode
     carry: (): void => {
       takeSaid();
       record = modeCarried(record);
+      edges.endSaid?.();
     },
     carried: (): string | undefined => record.carried,
     isBypassSettled: (): boolean => {
@@ -108,5 +129,24 @@ function createModeWatch(launched: ModeRecord, edges: ModeWatchEdges = {}): Mode
   };
 }
 
+/**
+ * The seat's one watch where the launcher keeps one, and otherwise the watch this launcher builds for itself,
+ * reading whichever of the program's words it is given. Reading none of them, the mode counts by its asking, as it
+ * did before outcomes were read.
+ */
+function modeWatchOf(launched: ModeRecord, reads: ModeWatchReads): ModeWatch {
+  const { modes, stdoutRelay, openTurn } = reads;
+  if (modes !== undefined) {
+    return modes;
+  }
+  return createModeWatch(launched, {
+    takeSaid: (): string | undefined => stdoutRelay?.takeModeSaid(),
+    endSaid: (): void => stdoutRelay?.endModeSaid(),
+    ...(openTurn !== undefined && {
+      onAccepted: (line: string, answer: ModeAnswer): void => openTurn.onAccepted(line, answer),
+    }),
+  });
+}
+
 export type { ModeWatch };
-export { createModeWatch, launchModes };
+export { createModeWatch, launchModes, modeWatchOf };
