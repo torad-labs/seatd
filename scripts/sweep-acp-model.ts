@@ -12,8 +12,12 @@
  * environment names no positive count. It is not part of `bun run check`.
  */
 
+import { workerCountOf } from "./host-sizing.ts";
+
 const DEFAULT_SEEDS = 20;
 const DEFAULT_RUNS = 50_000;
+/** The largest batch of 32-bit seeds Web Crypto can fill in one draw (65,536 bytes). */
+const MAX_SEEDS = 16_384;
 const MS_PER_SECOND = 1000;
 const EXIT_CLEAN: number = 0;
 const EXIT_FAILED: number = 1;
@@ -42,8 +46,10 @@ async function sweepSeed(seed: number, runs: number): Promise<string | undefined
   const child = Bun.spawn([process.execPath, "test", PROPERTY_TEST, "--test-name-pattern", PROPERTY_NAME], {
     cwd: ROOT,
     env: {
-      ...Bun.env,
+      // A replay path would run just a suffix of a failing seed, not a fresh sweep.
+      ...Object.fromEntries(Object.entries(Bun.env).filter(([name]) => name !== "ACP_MODEL_PATH")),
       ...Object.fromEntries([
+        ["NO_COLOR", "1"],
         ["ACP_MODEL_SEED", String(seed)],
         ["ACP_MODEL_RUNS", String(runs)],
       ]),
@@ -56,10 +62,16 @@ async function sweepSeed(seed: number, runs: number): Promise<string | undefined
     new Response(child.stderr).text(),
     child.exited,
   ]);
+  const output = `${out}\n${err}`;
   if (code === EXIT_CLEAN) {
-    return undefined;
+    // A filter that matched no test also exits zero. Require this seed and count on the passing property.
+    const marker = `${PROPERTY_NAME} (ACP_MODEL_SEED=${seed}, ${runs} orderings)`;
+    if (output.split("\n").some((line) => line.startsWith("(pass) ") && line.includes(marker))) {
+      return undefined;
+    }
+    return `  no passing property reported for ${marker}`;
   }
-  const reported = `${out}\n${err}`
+  const reported = output
     .split("\n")
     .filter((line) => REPORTED.some((start) => line.trim().startsWith(start)));
   if (reported.length === 0) {
@@ -84,17 +96,28 @@ async function sweepAndReport(seed: number, runs: number, failed: number): Promi
 async function main(): Promise<number> {
   const seeds = countOf("ACP_SWEEP_SEEDS", DEFAULT_SEEDS);
   const runs = countOf("ACP_SWEEP_RUNS", DEFAULT_RUNS);
-  if (seeds === undefined || runs === undefined) {
-    console.error("ACP_SWEEP_SEEDS and ACP_SWEEP_RUNS must be positive whole numbers when set");
+  if (seeds === undefined || seeds > MAX_SEEDS || runs === undefined) {
+    console.error(`ACP_SWEEP_SEEDS (max ${MAX_SEEDS}) and ACP_SWEEP_RUNS must be positive whole numbers`);
     return EXIT_USAGE;
   }
-  // One seed at a time, so the time each prints is its own.
-  const drawn = [...crypto.getRandomValues(new Int32Array(seeds))];
-  const failed = await drawn.reduce(
-    (before: Promise<number>, seed: number): Promise<number> =>
-      before.then((count: number): Promise<number> => sweepAndReport(seed, runs, count)),
-    Promise.resolve(0),
-  );
+  // Each property has a process of its own. Workers share only the queue, never a failure counter.
+  const drawn = new Set(crypto.getRandomValues(new Int32Array(seeds)));
+  while (drawn.size < seeds) {
+    const [seed = 0] = crypto.getRandomValues(new Int32Array(1));
+    drawn.add(seed);
+  }
+  const waiting = drawn.values();
+  const worker = async (failures: number): Promise<number> => {
+    const next = waiting.next();
+    if (next.done === true) {
+      return failures;
+    }
+    return await worker(await sweepAndReport(next.value, runs, failures));
+  };
+  const cpus = Math.max(1, navigator.hardwareConcurrency);
+  const width = Math.min(seeds, cpus, workerCountOf({ asked: undefined, cpus }));
+  const results = await Promise.all(Array.from({ length: width }, () => worker(0)));
+  const failed = results.reduce((sum, count) => sum + count, 0);
   console.log(`${seeds - failed} of ${seeds} seeds held at ${runs} orderings each`);
   if (failed > 0) {
     return EXIT_FAILED;
