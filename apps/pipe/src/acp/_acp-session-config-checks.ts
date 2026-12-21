@@ -9,7 +9,7 @@ import {
 } from "./_acp-session-config-ledger.ts";
 import { heldShownViolations, takenShownViolations } from "./_acp-session-config-shown.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
-import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
+import { CLOSED_BEFORE_ANSWER, CLOSED_UNANSWERED } from "./acp-control.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -29,9 +29,14 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * - a refused change's error carries `agy`'s own reason: the words of `agy`'s last refusal, between the request and
  *   its reply, of the option changed (or of any, when the open the change started failed on another), or why `agy`
  *   could not start, never a fixed sentence that hides it. An `agy` that exited while opening, or one whose session
- *   closed before its answer reached the translator, gave no reason.
+ *   closed before its answer reached the translator, gave no reason: the error then says the session closed, in the
+ *   words of the change's own handler or of the close's answer to every request still owed one (a change waiting
+ *   behind another when the session closed was never asked of `agy`).
  * A message an effort refusal keeps from running is the flow invariants' case (`_acp-session-flow-checks.ts`).
  */
+
+/** What a change cut off by the session's close is answered: by its handler, or by the close for any still owed. */
+const CLOSED_ANSWERS: readonly string[] = [CLOSED_BEFORE_ANSWER, CLOSED_UNANSWERED];
 
 function appliedOf(reply: PickerReply): {
   readonly model: string | undefined;
@@ -134,7 +139,7 @@ function refusalFor(reply: PickerReply): Refusal | undefined {
 /** What a refused change's error leaves out of `agy`'s reason, if anything. */
 function hiddenReasonOf(reply: PickerReply): string | undefined {
   const refusal = refusalFor(reply);
-  if (reply.hasDiedOpening || (reply.hasClosedBeforeAnswer && reply.error === CLOSED_BEFORE_ANSWER)) {
+  if (reply.hasDiedOpening || (reply.hasClosedBeforeAnswer && CLOSED_ANSWERS.includes(reply.error))) {
     return undefined;
   }
   if (reply.hasStartFailed) {

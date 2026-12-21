@@ -120,6 +120,24 @@ const SWEEP_REGRESSIONS: readonly Regression[] = [
     ],
     flags: { ...DEFAULT_FLAGS, effort: "low", agentVariant: "steer_done", isLostCopyRead: true },
   },
+  {
+    name:
+      "seed 1770923309: an effort change waiting behind a model change when the session closes was never asked of " +
+      "agy, so the close's answer says the session closed rather than give agy's refusal of an earlier one",
+    ops: [
+      USER,
+      SLOW_OPEN,
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "effort", level: "low" },
+      { kind: "effort", level: "low" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "set_model", isOffered: false, pick: 0 },
+      { kind: "effort", level: "low" },
+      { kind: "close_input" },
+      { kind: "advance", milliseconds: 1000 },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: "low", agentVariant: "steer_done", isLostCopyRead: false },
+  },
 ];
 
 const SWEEP_EXCUSED_REGRESSIONS: readonly Regression[] = [

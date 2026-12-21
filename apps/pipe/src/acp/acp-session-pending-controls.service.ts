@@ -1,4 +1,5 @@
 import type { AcpSessionDeps, JsonRecord } from "./acp.types.ts";
+import { CLOSED_UNANSWERED } from "./acp-control.policy.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -77,7 +78,7 @@ function answerPendingControls(state: AcpSessionState): void {
   }
   for (const [requestId, count] of [...controls.pending]) {
     for (let owed = 0; owed < count; owed += 1) {
-      controls.write(controlError(requestId, "session closed before the request was answered"));
+      controls.write(controlError(requestId, CLOSED_UNANSWERED));
     }
     controls.closed.add(requestId);
   }
