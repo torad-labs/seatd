@@ -203,10 +203,12 @@ export interface ServerScreens {
 }
 
 /**
- * Who hears that a seat changed: its record in the registry was put or removed, or its screen was opened,
- * restored or closed. The listener runs in the same turn as the change, after it, so a read from it sees
- * the change and no state the seat passes through is missed. A waiting extension call watches here
- * (09-wire-protocol.md, Waiting verbs); returns the unwatch.
+ * Who hears that a seat changed: each fact the seat service commits about it (`seat-facts.port.ts`): a phase
+ * entered, its leader replaced, its record removed, or its screen opened, restored, reset, truncated, frozen
+ * or closed. The listener runs once the transition has run all its effects and the seat operation returned,
+ * before what follows it (a settled seat is heard before it is reaped), so a read from it sees the state the
+ * fact names; no committed transition is missed, and none half-done is heard. A waiting extension call
+ * watches here (09-wire-protocol.md, Waiting verbs); returns the unwatch.
  */
 export interface ServerSeatChanges {
   watch(seat: SeatName, onChange: () => void): () => void;

@@ -138,6 +138,7 @@ function reapOrphanAttempt(
         core.deps.credentials.revoke(seat);
       }
       core.deps.registry.remove(seat);
+      core.facts.committed({ kind: "removed", seat, episode: record?.episode });
       core.runtimes.delete(seat);
       // The record left without a transition, so the slot it held is announced here.
       releaseAfterChange(core);

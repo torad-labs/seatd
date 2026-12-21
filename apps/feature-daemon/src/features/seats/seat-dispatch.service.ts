@@ -7,6 +7,7 @@ import {
   closeOutputLog,
   closeScreen,
   extendEpisode,
+  killLeader,
   openEpisode,
   publishExit,
 } from "./seat-effects.service.ts";
@@ -78,25 +79,6 @@ function mintedToken(generation: SeatGeneration): string {
 
 function dispatchToSeat(generation: SeatGeneration): (event: SeatLifecycleEvent) => void {
   return (event: SeatLifecycleEvent): void => dispatch(generation, event);
-}
-
-/**
- * The SIGKILL of a seat's leader. While a scope's stop is retried it backs that stop up only through the process's own
- * exact handle, which answers false rather than queue a signal for a later link, and which a process known by a pid
- * alone never has: nothing is sent to a process no handle is bound to, and the stop and its retries are the scope's.
- */
-function killLeader(generation: SeatGeneration, record: SeatRecord): void {
-  const { core, seat, runtime } = generation;
-  if (record.state.kind !== "killing" || record.state.scope === undefined) {
-    runtime.process?.signal("SIGKILL");
-    return;
-  }
-  runtime.process?.stopExact?.(core.deps.clock).catch((error: unknown) => {
-    core.deps.logger.warn("the kill backing up a scope stop was not confirmed", {
-      seat,
-      error: String(error),
-    });
-  });
 }
 
 /** Runs the effects that leave the record as it was. */
@@ -263,16 +245,22 @@ function isKillEvent(state: SeatState, event: SeatLifecycleEvent): boolean {
   return state.kind === "live" && (event.kind === "killRequested" || event.kind === "backlogHardCap");
 }
 
+/** A transition the registry now holds, and the phases it moved the seat between. */
+interface Committed {
+  readonly record: SeatRecord;
+  readonly change: StateChange;
+}
+
 /**
- * Feeds one event to a seat's machine and runs its effects in order. An event for a generation
- * that is no longer current is dropped.
+ * Feeds one event to the seat's machine and commits the transition: the record is written before the effects, so they
+ * read the state they move the seat to, and again after them. Only that second write commits it, with its fact.
  */
-export function dispatch(generation: SeatGeneration, event: SeatLifecycleEvent): void {
+function commitTransition(generation: SeatGeneration, event: SeatLifecycleEvent): Committed | undefined {
   const { core, seat } = generation;
   const { registry } = core.deps;
   const current = registry.get(seat);
   if (current === undefined || !isCurrent(generation)) {
-    return;
+    return undefined;
   }
   const transition = transitionSeat(current.state, exitOnThisHost(event, core.deps.scopes.capabilities));
   const isKillRequested = current.isKillRequested || isKillEvent(current.state, event);
@@ -289,13 +277,28 @@ export function dispatch(generation: SeatGeneration, event: SeatLifecycleEvent):
     // A seat that remained on exit kept its screen until now; a spawn that failed may have opened a log.
     closeKeptScreen(generation);
     registry.remove(seat);
+    core.facts.committed({ kind: "removed", seat, episode: record.episode });
     core.runtimes.delete(seat);
     core.tombstones.delete(seat);
     releaseSeatName(core, seat);
   } else {
     registry.put(record);
+    core.facts.changed(current, record);
   }
-  afterStateChange(generation, record, { from: current.state.kind, to: transition.state.kind });
+  return { record, change: { from: current.state.kind, to: transition.state.kind } };
+}
+
+/**
+ * Feeds one event to a seat's machine and runs its effects in order; an event for a generation that is no longer
+ * current is dropped. The transition's fact is published once it commits and the outermost seat operation returns,
+ * never from inside its effects, and a transition whose effect throws publishes none. What follows the change, a
+ * released process or a reaped record, runs after, so a reader hears a settled seat before it is reaped.
+ */
+export function dispatch(generation: SeatGeneration, event: SeatLifecycleEvent): void {
+  const committed = generation.core.facts.within(() => commitTransition(generation, event));
+  if (committed !== undefined) {
+    afterStateChange(generation, committed.record, committed.change);
+  }
 }
 
 /** Runs the effects of a spawn's admission in order, with no registry bookkeeping beyond the caller's. */

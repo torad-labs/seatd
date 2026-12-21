@@ -1,0 +1,220 @@
+import { describe, expect, test } from "bun:test";
+import { parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { createMemoryLogger } from "#kernel/logger.memory.ts";
+import { parseSeatId } from "#kernel/seat-id.ts";
+import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { SeatRecord, SeatState } from "./seat.types.ts";
+import { createSeatFactOutbox, recordFactOf } from "./seat-fact-outbox.service.ts";
+import type { SeatFact } from "./seat-facts.port.ts";
+
+/*
+ * The outbox holds what a seat operation commits until the outermost operation returns, then hands each fact on once,
+ * in commit order. The record table says which committed changes are facts at all.
+ */
+
+function seatOf(raw: string): SeatName {
+  const parsed = parseSeatName(raw);
+  if (!parsed.ok) {
+    throw new Error(`invalid seat ${raw}`);
+  }
+  return parsed.value;
+}
+
+const SEAT = seatOf("worker");
+const OTHER = seatOf("other");
+const EPISODE = parseSeatId("seat_7");
+const LEADER = 41;
+const SUCCESSOR = 42;
+const FIRST = 1;
+const SECOND = 2;
+const THIRD = 3;
+const STOPS = { attemptLimit: 1, retryDelayMs: 1 } as const;
+const LIVE: Extract<SeatState, { readonly kind: "live" }> = {
+  kind: "live",
+  seat: SEAT,
+  pid: LEADER,
+  scope: undefined,
+  spawnedAt: 1,
+  scopeStops: STOPS,
+};
+const SPAWNING: Extract<SeatState, { readonly kind: "spawning" }> = {
+  kind: "spawning",
+  seat: SEAT,
+  requestedAt: 1,
+  scopeStops: STOPS,
+};
+const KILLING: Extract<SeatState, { readonly kind: "killing" }> = {
+  kind: "killing",
+  seat: SEAT,
+  pid: LEADER,
+  scope: undefined,
+  scopeStopAttempts: 0,
+  isScopeStopConfirmed: false,
+  isStamped: false,
+  scopeStops: STOPS,
+};
+
+const SHELL = parseAbsolutePath("/bin/sh");
+
+function recordOf(state: SeatState, pid: number | undefined): SeatRecord {
+  if (!SHELL.ok) {
+    throw new Error("invalid shell path");
+  }
+  return {
+    seat: SEAT,
+    state,
+    executable: SHELL.value,
+    isShell: true,
+    pid,
+    episode: EPISODE,
+    episodeLabel: undefined,
+    isKillRequested: false,
+  };
+}
+
+function recording(): {
+  readonly heard: SeatFact[];
+  readonly outbox: ReturnType<typeof createSeatFactOutbox>;
+} {
+  const heard: SeatFact[] = [];
+  const outbox = createSeatFactOutbox(
+    {
+      published: (fact: SeatFact): void => {
+        heard.push(fact);
+      },
+    },
+    createMemoryLogger(),
+  );
+  return { heard, outbox };
+}
+
+describe("the outbox's timing", () => {
+  test("holds an operation's facts until the outermost operation returns, then hands them on in commit order", () => {
+    const { heard, outbox } = recording();
+    let heardInside = 0;
+    outbox.within(() => {
+      outbox.committed({ kind: "screen", seat: SEAT, change: "opened" });
+      outbox.within(() => {
+        outbox.committed({ kind: "removed", seat: OTHER, episode: undefined });
+      });
+      heardInside = heard.length;
+    });
+    expect(heardInside).toBe(0);
+    expect(heard).toEqual([
+      { kind: "screen", revision: FIRST, seat: SEAT, change: "opened" },
+      { kind: "removed", revision: SECOND, seat: OTHER, episode: undefined },
+    ]);
+  });
+
+  test("hands on what an operation committed before it threw", () => {
+    const { heard, outbox } = recording();
+    expect(() =>
+      outbox.within(() => {
+        outbox.committed({ kind: "screen", seat: SEAT, change: "closed" });
+        throw new Error("an effect failed");
+      }),
+    ).toThrow("an effect failed");
+    expect(heard.map((fact) => fact.kind)).toEqual(["screen"]);
+  });
+
+  test("hands a fact committed outside any operation on at once, and no fact for a change that names none", () => {
+    const { heard, outbox } = recording();
+    outbox.committed(undefined);
+    outbox.committed({ kind: "screen", seat: SEAT, change: "reset" });
+    expect(heard).toEqual([{ kind: "screen", revision: FIRST, seat: SEAT, change: "reset" }]);
+  });
+});
+
+describe("the outbox's readers", () => {
+  test("a reader that throws is logged and the facts after it still go out", () => {
+    const logger = createMemoryLogger();
+    const heard: number[] = [];
+    const outbox = createSeatFactOutbox(
+      {
+        published: (fact: SeatFact): void => {
+          heard.push(fact.revision);
+          if (fact.revision === FIRST) {
+            throw new Error("the reader broke");
+          }
+        },
+      },
+      logger,
+    );
+    outbox.within(() => {
+      outbox.committed({ kind: "screen", seat: SEAT, change: "opened" });
+      outbox.committed({ kind: "screen", seat: SEAT, change: "closed" });
+    });
+    expect(heard).toEqual([FIRST, SECOND]);
+    expect(logger.lines().map((line) => line.message)).toEqual(["a seat fact reader threw"]);
+  });
+
+  test("a reader that calls the seat service back has its operation's facts follow the one it was reading", () => {
+    const heard: SeatFact[] = [];
+    const heardWhenCalledBack: number[] = [];
+    const outbox = createSeatFactOutbox(
+      {
+        published: (fact: SeatFact): void => {
+          heard.push(fact);
+          if (fact.revision === FIRST) {
+            outbox.within(() => {
+              outbox.committed({ kind: "removed", seat: SEAT, episode: EPISODE });
+            });
+            heardWhenCalledBack.push(heard.length);
+          }
+        },
+      },
+      createMemoryLogger(),
+    );
+    outbox.within(() => {
+      outbox.committed({ kind: "screen", seat: SEAT, change: "frozen" });
+      outbox.committed({ kind: "screen", seat: OTHER, change: "opened" });
+    });
+    expect(heardWhenCalledBack).toEqual([1]);
+    expect(heard.map((fact) => [fact.revision, fact.kind, fact.seat])).toEqual([
+      [FIRST, "screen", SEAT],
+      [SECOND, "screen", OTHER],
+      [THIRD, "removed", SEAT],
+    ]);
+  });
+});
+
+type Row = readonly [string, SeatRecord, SeatRecord, ReturnType<typeof recordFactOf>];
+
+const ROWS: readonly Row[] = [
+  [
+    "a spawn that went live",
+    recordOf(SPAWNING, undefined),
+    recordOf(LIVE, LEADER),
+    { kind: "entered", seat: SEAT, episode: EPISODE, pid: LEADER, from: "spawning", phase: "live" },
+  ],
+  [
+    "a kill",
+    recordOf(LIVE, LEADER),
+    recordOf(KILLING, LEADER),
+    { kind: "entered", seat: SEAT, episode: EPISODE, pid: LEADER, from: "live", phase: "killing" },
+  ],
+  [
+    "a live program replaced under its episode",
+    recordOf(LIVE, LEADER),
+    recordOf({ ...LIVE, pid: SUCCESSOR }, SUCCESSOR),
+    { kind: "leaderReplaced", seat: SEAT, episode: EPISODE, pid: SUCCESSOR, previousPid: LEADER },
+  ],
+  [
+    "a stop retried in the same phase",
+    recordOf(KILLING, LEADER),
+    recordOf({ ...KILLING, scopeStopAttempts: 1 }, LEADER),
+    undefined,
+  ],
+  [
+    "a removal, which is its own fact",
+    recordOf(LIVE, LEADER),
+    recordOf({ kind: "removed", seat: SEAT }, LEADER),
+    undefined,
+  ],
+];
+
+describe("which committed record changes are facts", () => {
+  test.each(ROWS)("%s", (_name: string, before: SeatRecord, after: SeatRecord, fact: Row[3]) => {
+    expect(recordFactOf(before, after)).toEqual(fact);
+  });
+});
