@@ -14,6 +14,7 @@ import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts
 import { answerPendingControls } from "./acp-session-pending-controls.service.ts";
 import type { WakeupCoordinator } from "./acp-session-state.types.ts";
 import { isAnsweredAsStopped } from "./acp-stop-unsent.service.ts";
+import { moveTurn } from "./acp-turn-phase.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
 
 /*
@@ -30,8 +31,7 @@ async function recoverFailedAction(
   const message = describeError(error);
   state.deps.log(`seatd-pipe: queued ${action.kind} action failed: ${message}`);
   dropCards(state);
-  state.isTurnRunning = false;
-  state.isFinalizingTurn = false;
+  moveTurn(state, "ended");
   endSteerableTurn(state);
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   // A message a Stop reached before `agy` was given it is answered as stopped, whatever failed after the Stop.

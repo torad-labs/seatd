@@ -220,6 +220,13 @@ at a place), take one to run, put one back where it was, revise a waiting one, r
 withdraw one. A reorder that would drop, add or repeat a member is refused. The ast-grep rule
 `queue-written-by-its-owner` refuses a write to the queue anywhere else.
 
+The Desktop turn's phase (`isTurnRunning`, `isFinalizingTurn`) is read-only on the session and moves
+only through `moveTurn` (`acp-turn-phase.service.ts`), by the table in `acp-turn.machine.ts`: a turn
+begins, finalizes when `agy` replies or answers, and is idle once Desktop is told it ended or when it
+ends any other way. A lost `agy` leaves a running turn to begin again on the one opened in its place.
+The two flags always spell one phase. The ast-grep rule `turn-phase-moved-by-its-owner` refuses a
+write to either anywhere else.
+
 Every request Claude Desktop can send has one decision in one table
 (`acp-request-decisions.policy.ts`), and the types refuse to build while a name in
 `acp-desktop-request-names.policy.ts` has none. A served request is answered at once, once the

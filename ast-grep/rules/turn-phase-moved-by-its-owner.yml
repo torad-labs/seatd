@@ -1,0 +1,27 @@
+id: turn-phase-moved-by-its-owner
+language: TypeScript
+severity: error
+message: The Desktop turn's phase moves only through moveTurn in acp-turn-phase.service.ts.
+note: >-
+  Five files once set `isTurnRunning` and `isFinalizingTurn` directly, each pair by hand: a turn's begin, its reply, its
+  end, a lost `agy` and a failed action each decided a phase of its own, and nothing kept the two flags from spelling a
+  turn that both runs and finalizes. The flags are now read-only on the session, and every move is an event in the
+  table of acp-turn.machine.ts, applied by acp-turn-phase.service.ts alone; this rule refuses an assignment to either
+  flag anywhere else, should the type ever widen. Tests and test helpers are not held to it.
+files: ["apps/pipe/src/acp/**/*.ts"]
+ignores:
+  - "apps/pipe/src/acp/**/*.test.ts"
+  - "apps/pipe/src/acp/**/_*.ts"
+  - "apps/pipe/src/acp/acp-turn-phase.service.ts"
+rule:
+  any:
+    - kind: assignment_expression
+      has:
+        field: left
+        kind: member_expression
+        has: { field: property, regex: "^(isTurnRunning|isFinalizingTurn)$" }
+    - kind: augmented_assignment_expression
+      has:
+        field: left
+        kind: member_expression
+        has: { field: property, regex: "^(isTurnRunning|isFinalizingTurn)$" }

@@ -18,6 +18,7 @@ import {
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { endPromptTurn } from "./acp-session-turn-result.service.ts";
 import { turnAnswer } from "./acp-turn-end.service.ts";
+import { moveTurn } from "./acp-turn-phase.service.ts";
 import { sendUserPrompt, waitForRosterSettle } from "./acp-turn-prompt.service.ts";
 import { endSteerableTurn } from "./acp-turn-steer.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -65,8 +66,7 @@ async function finishPromptTurn(
     // Cards close while the turn is still open: Desktop is told it runs until the turn's result says it ended.
     dropCards(state);
     endSteerableTurn(state);
-    state.isTurnRunning = false;
-    state.isFinalizingTurn = true;
+    moveTurn(state, "answered");
     await settlement;
     dropPendingPermissions(state);
     await state.wakeup?.beforeTurnEnd();
@@ -77,7 +77,7 @@ async function finishPromptTurn(
     if (!state.isClosed) {
       tellDesktopTurnEnded(state, live, isAnswered);
       hasWrittenIdle = true;
-      state.isFinalizingTurn = false;
+      moveTurn(state, "told-ended");
       state.wakeup?.onUserTurnEnded({ isAnswered });
       flushPendingDeadAcpSession(state);
     }
@@ -87,8 +87,7 @@ async function finishPromptTurn(
     hasClearedBusy = true;
     await state.wakeup?.afterUserTurn();
   } finally {
-    state.isTurnRunning = false;
-    state.isFinalizingTurn = false;
+    moveTurn(state, "ended");
     flushPendingDeadAcpSession(state);
     endSteerableTurn(state);
     dropPendingPermissions(state);
@@ -153,7 +152,7 @@ async function reviveAndResendPrompt(
   // The turn is still the person's while `agy` is reopened to be given its prompt again: Desktop is told so.
   dropCards(state);
   endSteerableTurn(state);
-  state.isTurnRunning = false;
+  moveTurn(state, "lost");
   detachDeadAcpSession(state, deadLive.connection);
   const revived = await reopenUnlessStopped(state, options.entry);
   restorePromptContext(state, options.saved);
@@ -202,8 +201,7 @@ async function cleanupAbortedTurn(
   options: { readonly hasStartedTurn: boolean },
 ): Promise<void> {
   if (options.hasStartedTurn) {
-    state.isTurnRunning = false;
-    state.isFinalizingTurn = false;
+    moveTurn(state, "ended");
     endSteerableTurn(state);
     dropPendingPermissions(state);
     if (!state.isClosed) {
