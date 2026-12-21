@@ -58,11 +58,6 @@ function scopedMetaOf(ctx: ConnectionContext, event: ScopedSeatEvent): ScopedMet
   return { seat: displaySeat, group, pid, io: ioOf(isPipe) };
 }
 
-/**
- * Who launched the event's seat: stamped at spawn, null there for a process taken over with no record of who launched
- * it, which no requester matches; for a seat with no stamp, its summary's launch facts. Read only for a subscriber
- * that filters by requester.
- */
 /** What the daemon assessed, for a subscriber that asked for it: only an activity event says it. */
 function assessedOf(
   stream: ScopedStream,
@@ -74,6 +69,11 @@ function assessedOf(
   return { assessedActivity: event.assessed };
 }
 
+/**
+ * Who launched the event's seat: stamped at spawn, null there for a process taken over with no record of who launched
+ * it, which no requester matches; for a seat with no stamp, its summary's launch facts. Read only for a subscriber
+ * that filters by requester.
+ */
 function requesterOf(ctx: ConnectionContext, event: ScopedSeatEvent): string | null | undefined {
   if (event.requester !== undefined) {
     return event.requester;
