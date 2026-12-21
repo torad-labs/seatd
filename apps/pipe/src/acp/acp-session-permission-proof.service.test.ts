@@ -14,6 +14,7 @@ import {
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+import { START_SESSION } from "./acp-launch-rules.policy.ts";
 
 /*
  * What Desktop's permission rules refuse a whole session long (#135): a card `agy`'s own call does not name is never
@@ -59,6 +60,35 @@ test("a deny written while a card is open refuses the call Desktop then approves
     await waitUntil(() => world.answers.length > 0, "agy's answer");
     expect(world.answers).toEqual([{ id: 1, result: selected("reject") }]);
     expect(findControlReply(world.emitted, "w-1")).toBeDefined();
+  } finally {
+    await end(world);
+  }
+});
+
+test("a launch deny written while a location-free launch card is open refuses the launch Desktop then approves", async () => {
+  const launch = {
+    name: "call_mcp_tool",
+    rawInput: wireObject([
+      ["ServerName", "ccd_session"],
+      ["ToolName", "start_session"],
+      ["Arguments", { prompt: "Look at the logs" }],
+    ]),
+  };
+  const world = startSession("default", [launch], { isHeld: true });
+  try {
+    await turn(world, 1);
+    await write(world, "w-1", { deny: [START_SESSION] });
+    const card = cardOf(world, "call-1");
+    world.stdin.push({
+      type: "control_response",
+      response: wireObject([
+        ["subtype", "success"],
+        ["request_id", card?.request_id ?? ""],
+        ["response", { behavior: "allow" }],
+      ]),
+    });
+    await waitUntil(() => world.answers.length > 0, "agy's answer");
+    expect(world.answers).toEqual([{ id: 1, result: selected("reject") }]);
   } finally {
     await end(world);
   }

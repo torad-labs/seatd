@@ -49,6 +49,12 @@ test.each([
   expect(commandCaught(command, { text: rule, isPrefix: true })).toBe(true);
 });
 
+test("a deny reads a wrapped command thousands of words long, wherever the command begins", () => {
+  const files = Array.from({ length: 20_000 }, (_, index) => `f${index}`).join(" ");
+  expect(commandCaught(`sudo -u root xargs ${files}`, { text: "xargs", isPrefix: true })).toBe(true);
+  expect(commandCaught(`sudo -u root ls ${files}`, { text: "git status", isPrefix: true })).toBe(false);
+});
+
 test("a deny does not catch another command or a longer word", () => {
   expect(commandCaught("git log", GIT_STATUS)).toBe(false);
   expect(commandCaught("git statusx", GIT_STATUS)).toBe(false);

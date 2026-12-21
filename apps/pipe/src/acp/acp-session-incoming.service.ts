@@ -143,7 +143,9 @@ function handlePermissionRequest(
     toolUseId,
     placeKey,
     // A deny Desktop writes while the card is open still refuses the call, whatever Desktop answers the card.
-    isDeniedNow: (): boolean => verdictOf(state, card, call) === "deny",
+    isDeniedNow: (): boolean =>
+      (card.name === START_SESSION && state.launchRules?.isDenied === true) ||
+      verdictOf(state, card, call) === "deny",
   });
   tellSessionState(state, live);
   // In bypass ACP would allow this call, but the place, or a call an ask rule names, still needs Desktop's decision.

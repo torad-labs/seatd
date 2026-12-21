@@ -37,6 +37,12 @@ interface CommandSpecifier {
   readonly isPrefix: boolean;
 }
 
+/** A rule's command as words, as `wordsOf` reads a command. */
+interface CommandWords {
+  readonly words: readonly string[];
+  readonly isPrefix: boolean;
+}
+
 function commandIs(command: string, specifier: CommandSpecifier): boolean {
   if (specifier.isPrefix) {
     return command === specifier.text || command.startsWith(`${specifier.text} `);
@@ -58,36 +64,47 @@ function wordsOf(text: string): readonly string[] {
   return text.replace(QUOTES_AND_ESCAPES, "").trim().toLowerCase().split(SPACES);
 }
 
-/** The words from `start` on, the program named by its path as given and by its name alone (`/bin/rm` is `rm`). */
-function runsFrom(words: readonly string[], start: number): readonly string[] {
-  const run = words.slice(start);
-  const program = run[0] ?? "";
-  const named = [...run];
-  named[0] = program.slice(program.lastIndexOf("/") + 1);
-  return [run.join(" "), named.join(" ")];
+function nameOf(program: string): string {
+  return program.slice(program.lastIndexOf("/") + 1);
 }
 
 /**
- * Every command one part of a command may be read as: as written, after each leading assignment, and, after a wrapper
- * (`sudo`, `/usr/bin/env`, `nice`, by its path or its name), from every word that follows it. A wrapper's options may
- * take values of their own (`env -u PAGER`, `sudo -u root`) that cannot be told apart from the command it runs, so
+ * Whether the command beginning at `words[at]` is the rule's: the same words, all of them or, for a prefix rule, its
+ * first ones, the program named by its path as given or by its name alone (`/bin/rm` is `rm`). Words are compared in
+ * place, so a long command is never copied once for each word it could begin at.
+ */
+function runsAt(words: readonly string[], at: number, rule: CommandWords): boolean {
+  const left = words.length - at;
+  if (left < rule.words.length || (!rule.isPrefix && left !== rule.words.length)) {
+    return false;
+  }
+  const [first = "", ...rest] = rule.words;
+  const program = words[at] ?? "";
+  return (
+    (program === first || nameOf(program) === first) &&
+    rest.every((word, index) => words[at + 1 + index] === word)
+  );
+}
+
+/**
+ * Where a command in one part of a command may begin: at its start, after each leading assignment, and, after a
+ * wrapper (`sudo`, `/usr/bin/env`, `nice`, by its path or its name), at every word that follows it. A wrapper's options
+ * may take values of their own (`env -u PAGER`, `sudo -u root`) that cannot be told apart from the command it runs, so
  * any later word may begin that command, and a rule names the wrapper itself as much as what it runs.
  */
-function runsOf(part: string): readonly string[] {
-  const words = wordsOf(part);
-  const runs = [...runsFrom(words, 0)];
+function startsOf(words: readonly string[]): readonly number[] {
+  const starts = [0];
   let start = 0;
   while (start < words.length && ASSIGNMENT.test(words[start] ?? "")) {
     start += 1;
-    runs.push(...runsFrom(words, start));
+    starts.push(start);
   }
-  const program = words[start] ?? "";
-  if (COMMAND_WRAPPERS.has(program.slice(program.lastIndexOf("/") + 1))) {
+  if (COMMAND_WRAPPERS.has(nameOf(words[start] ?? ""))) {
     for (let at = start + 1; at < words.length; at += 1) {
-      runs.push(...runsFrom(words, at));
+      starts.push(at);
     }
   }
-  return runs;
+  return starts;
 }
 
 /** Whether a deny or an ask rule names `command`, or any part of it, however it is read. */
@@ -95,10 +112,11 @@ function commandCaught(command: string | undefined, specifier: CommandSpecifier)
   if (command === undefined) {
     return false;
   }
-  const loose = { text: wordsOf(specifier.text).join(" "), isPrefix: specifier.isPrefix };
-  return [command, ...command.split(COMMAND_SPLIT)].some((part) =>
-    runsOf(part).some((run) => commandIs(run, loose)),
-  );
+  const rule = { words: wordsOf(specifier.text), isPrefix: specifier.isPrefix };
+  return [command, ...command.split(COMMAND_SPLIT)].some((part) => {
+    const words = wordsOf(part);
+    return startsOf(words).some((at) => runsAt(words, at, rule));
+  });
 }
 
 /** Whether what runs cannot be read from the command's text, or the call's command could not be read at all. */
