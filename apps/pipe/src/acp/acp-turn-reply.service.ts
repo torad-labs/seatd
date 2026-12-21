@@ -271,6 +271,7 @@ function flushUserTurnPlannerStep(
   cancelPendingReply(state);
   // The turn's text is this reply's until ACP says more, which then begins the text no step records yet.
   state.turnStepText = step.content;
+  state.session.interaction.replyStep(live.connection, step.content);
   steerAtStepEnd(state.session);
   const drawn = continuedTurnText(state);
   const hasTextOutput = state.hasUserTurnTextOutput;

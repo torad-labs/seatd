@@ -181,6 +181,8 @@ async function answerBlockedPrompt(
   } else {
     await presentUserEntry(state, live, blocked.entry);
   }
+  // `agy` was never given it: the turn drawn here is the hook's answer, and nobody's reply.
+  state.interaction.settleInput(blocked.entry.uuid, { status: "dropped", reason: "blocked by hook" });
   // The blocked message's turn is drawn whole, at once: it runs only between these two lines.
   state.isTurnRunning = true;
   tellSessionState(state, live);

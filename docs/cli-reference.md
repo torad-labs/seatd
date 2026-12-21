@@ -1873,6 +1873,12 @@ Each question prints one line: `PASS`, `FAIL` or `UNANSWERED` (the agent did not
 question asked nothing), then each measure with its time and bound; a failed measure ends with what the message was
 waiting behind when its bound ran out. `--json` prints the same as one JSON line.
 
+`turn-ends-at-reply` and `parallel-commands` are also held to *the first message's own turn answered it*, judged from
+the translator's driver witness ([pipe-interaction-identity.md](pipe-interaction-identity.md)): the one turn the first
+message opened ended in success on the connection it entered on, its final reply said the word asked for, and Desktop
+was given one result for that message that is no error. The same words in another turn never pass it. A kept run with
+no witness, as every run kept before it, answers it as *identity unavailable*.
+
 Giving a message to the agent is seatd's part, measured from Desktop sending it. Reading it is the agent's: an agent
 reads a message that arrives mid-turn when the step it is in ends, before its next model step. So a mid-turn read is
 measured from the end of the step the agent was in when the message was given (`read after the agent's "sleep 45"

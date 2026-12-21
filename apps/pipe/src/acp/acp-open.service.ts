@@ -3,6 +3,7 @@ import { DEFAULT_CONTEXT_WINDOW, rosterOfSession } from "./acp-args.policy.ts";
 import { bridgeClientInfoOf } from "./acp-client-info.policy.ts";
 import { unopenedReasonOf, unusableReasonOf } from "./acp-control.policy.ts";
 import { supportsNativeSystemPromptAppend } from "./acp-guidance.policy.ts";
+import type { TurnOutput } from "./acp-interaction.types.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { Handshaken, OpenedAcpResult, OpenSessionOptions } from "./acp-open.types.ts";
 import { pendingHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
@@ -76,6 +77,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
     // A conversation asked for again, by a replacement or a resume, may hold children that finished unseen.
     isResumedConversation: options.resumeId !== undefined,
     connection: options.connection,
+    onTurnOutput: (output: TurnOutput): void => sessionOptions.onTurnOutput?.(options.connection, output),
   });
   drawer.setParentUuid(lastUuid);
   await identifyOpenedSession(deps, options, { sessionId, existingTranscript });

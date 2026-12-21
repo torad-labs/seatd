@@ -108,6 +108,7 @@ async function cancelQueuedMessage(
     withdrawFromQueue(state, cancelled);
   }
   state.stoppedMessages?.delete(messageUuid);
+  state.interaction.settleInput(messageUuid, { status: "withdrawn", reason: "cancelled" });
   if (cancelled?.kind === "user" && cancelled.peerDelivery !== undefined) {
     cancelled.peerDelivery.drop("message cancelled");
   } else {

@@ -9,7 +9,9 @@ import {
 } from "./acp-control.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { errorResultFrame } from "./acp-frames.policy.ts";
-import { persistInboxDrop } from "./acp-inbox-cancel.service.ts";
+import { isPromptNotAdmitted, persistInboxDrop } from "./acp-inbox-cancel.service.ts";
+import type { TurnEnding } from "./acp-interaction.service.ts";
+import type { TurnOutcome } from "./acp-interaction.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf, noteStepUsage } from "./acp-session-context.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -45,6 +47,43 @@ async function resolveTurnUsage(
   return fromAcp;
 }
 
+/**
+ * How a person's turn that `agy` answered with `answer` ended, for the interaction trace. Only `agy`'s own `end_turn`,
+ * or the reply its transcript recorded ending the turn (`turnAnswer`), is a success; a stop is an interruption, and
+ * any other stop reason leaves the turn's work incomplete.
+ */
+function turnOutcomeOf(answer: AcpAnswer): Pick<TurnEnding, "outcome" | "stopReason" | "isOpenerRefused"> {
+  if (answer.kind === "ended") {
+    return { outcome: "lost", stopReason: undefined };
+  }
+  if (answer.kind === "refused") {
+    return { outcome: "failed", stopReason: undefined, isOpenerRefused: isPromptNotAdmitted(answer) };
+  }
+  const stopReason = stopReasonOf(answer.result);
+  let outcome: TurnOutcome = "incomplete";
+  if (stopReason === "end_turn") {
+    outcome = "succeeded";
+  } else if (stopReason === "cancelled") {
+    outcome = "interrupted";
+  } else if (stopReason === "refusal") {
+    outcome = "failed";
+  }
+  return { outcome, stopReason };
+}
+
+/**
+ * `agy` finished the turn on its own `end_turn`, having read every prompt it held: that answer is its word that each
+ * entered the turn (`watchFinish`). A turn ended at the reply, or by a stop, says nothing of what `agy` read.
+ */
+function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
+  if (!state.steer.isFinishedByAgy) {
+    return;
+  }
+  for (const uuid of state.steer.readAtFinish) {
+    state.interaction.confirm(live.connection, { input: uuid, evidence: "protocol" });
+  }
+}
+
 /** Ends the turn: its result, unless its message is the next turn again (`settleSteersAtTurnEnd`); false then. */
 async function endPromptTurn(
   state: AcpSessionState,
@@ -52,12 +91,19 @@ async function endPromptTurn(
   options: { readonly answer: AcpAnswer; readonly uuid: string; readonly durationMs: number },
 ): Promise<boolean> {
   const { answer, durationMs } = options;
+  confirmReadAtFinish(state, live);
   // What was given in the turn is shown, or run next, before the result says the turn ended. A message given again
   // that `agy` let go of unread once more is not answered: it is the next turn, and its result comes with that.
   if (settleSteersAtTurnEnd(state, live, { answer, uuid: options.uuid })) {
+    state.interaction.endTurn(live.connection, {
+      opener: options.uuid,
+      outcome: "requeued",
+      stopReason: turnOutcomeOf(answer).stopReason,
+    });
     noteAnswered(state, options.uuid);
     return false;
   }
+  state.interaction.endTurn(live.connection, { opener: options.uuid, ...turnOutcomeOf(answer) });
   const window = state.contextWindowOverride ?? live.roster.contextWindow;
   if (answer.kind === "result") {
     live.drawer.endTurn({
@@ -97,6 +143,7 @@ async function reportUnavailableTurn(
 ): Promise<void> {
   const { pending } = options;
   const sessionId = state.resumeSessionId ?? state.earlySessionId;
+  state.interaction.settleInput(entry.uuid, { status: "dropped", reason: "agy unavailable" });
   if (pending !== undefined) {
     state.steer.inboxPrompts.delete(entry.uuid);
     await persistInboxDrop(state, { live: undefined, uuid: entry.uuid, reason: "inbox_rejected" });

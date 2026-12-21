@@ -99,6 +99,7 @@ function detachLiveSession(state: AcpSessionState, live: NonNullable<AcpSessionS
   // Wakeup detach first: `closeSelfTurn` needs `state.live` set to emit the final result, idle and cursor.
   runDetachStep(log, "detach wakeup", (): void => state.wakeup?.detachLive?.());
   state.live = undefined;
+  state.interaction.retire(live.connection);
   state.steer.heldPrompt = undefined;
   state.steer.cancellingPrompt = undefined;
   state.commands = [];
@@ -126,6 +127,7 @@ function abandonOpenedAcpSession(state: AcpSessionState, live: NonNullable<AcpSe
     detachLiveSession(state, live);
     return;
   }
+  state.interaction.retire(live.connection);
   runDetachStep(state.deps.log, "close live agy", (): void => live.connection.close());
 }
 

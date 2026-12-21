@@ -7,6 +7,7 @@ import {
 } from "./acp-delivery.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { runSessionStart } from "./acp-hooks.service.ts";
+import type { TurnOutput } from "./acp-interaction.types.ts";
 import { withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
@@ -74,6 +75,8 @@ async function spawnLiveAcp(
         return slashCommandsOf(state);
       },
       skills: () => state.discovered?.skillNames ?? [],
+      onTurnOutput: (connection: AcpConnection, output: TurnOutput): void =>
+        state.interaction.turnOutput(connection, output),
       onConnection: (connection: AcpConnection): void => {
         // Owned from the moment it is spawned, so an exit before it is live still ends its child.
         openedConnection = connection;
@@ -146,6 +149,8 @@ async function openAndAdoptLiveSession(
   state.unusableReason = opened.unusableReason;
   state.live = opened.live;
   if (opened.live !== undefined) {
+    // Bound before adoption, so what `agy` says while it is adopted is this connection's; a rollback retires it.
+    state.interaction.bind(opened.live.connection, opened.live.connection.generation);
     await adoptOrRollback(state, wakeup, {
       opened: { ...opened, live: opened.live },
       snapshot,

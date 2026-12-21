@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
+import { answeredTurn, desktopResult, witnessed } from "./_check-interaction-witness.ts";
 import { readAgentChecks } from "./check-data.policy.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import builtIn from "./check-defaults.json" with { type: "json" };
@@ -88,7 +89,8 @@ test("a turn that ends at the reply, and a next message given and read in time, 
     sent(0, FIRST),
     background(at.background),
     replied(at.reply, "DONE"),
-    seen(at.result, "desktopOut", { type: "result" }),
+    ...witnessed(at.result, (told) => answeredTurn(told, { opener: FIRST.uuid, reply: "DONE" })),
+    desktopResult(at.result, { uuid: FIRST.uuid }),
     sent(at.laterSent, LATER),
     given(at.given, LATER),
     read(at.read, LATER),
@@ -103,6 +105,7 @@ test("a turn that ends at the reply, and a next message given and read in time, 
   expect(answer.verdict).toBe("passed");
   expect(answer.measures.map((measure) => [measure.name, measure.ms])).toEqual([
     ["turn ended after the reply", at.result - at.reply],
+    ["the first message's own turn answered it", undefined],
     ["given to the agent", at.given - at.laterSent],
     ["read by the agent", at.read - at.laterSent],
   ]);
