@@ -1,7 +1,8 @@
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import { closeOpenCardsForHuman } from "./acp-card-settle.service.ts";
 import { tellCommandLifecycle } from "./acp-command-lifecycle.service.ts";
 import { prepareTurnDelivery } from "./acp-delivery.service.ts";
-import { closeOpenCardsForHuman, waitsForCard } from "./acp-elicitation.service.ts";
+import { waitsForCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { arrivalStopOf } from "./acp-hook-admission.policy.ts";
 import { admittedVerdictOf, answerBlockedPrompt } from "./acp-hook-admission.service.ts";

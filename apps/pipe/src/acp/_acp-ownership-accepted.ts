@@ -33,26 +33,9 @@ interface Accepted {
  * The accepted exceptions. The model reads this table and nothing else to excuse a violation. An entry goes in only
  * on the owner's word, with the owner's name in it, and excuses one shape: the one the model has those words for and
  * no other (`_acp-ownership-inventory.ts`). Its control shows the shape and that nothing else comes with it
- * (`_acp-ownership-sequences-later.ts`).
+ * (`_acp-ownership-sequences-later.ts`). None is accepted now.
  */
-const ACCEPTED: readonly Accepted[] = [
-  {
-    invariant: "every command that may still run keeps a row Desktop can stop",
-    condition: "one of two calls left running under one task name was left with no row of its own",
-    reason:
-      "Two launches of different call ids are announced at one step, and agy leaves each call running as that " +
-      "step's task. The main branch does the same as this work, so it is not this work's to change: a task id " +
-      "already tracked is not registered again (acp-turn-external-tasks.service.ts:47-50), each call's own row ends " +
-      "on its answer (acp-turn.service.ts:171-179), and a Stop of the one task row is refused with neither command " +
-      "signalled, because the name's launch record holds two launches (acp-command-stop.adapter.ts:189-218); the " +
-      "lines are those of main at ffb30403. Replayed there with main's own session, hook, witness and stop " +
-      "adapters, operation for operation: one task row is shown, both calls' own rows are told their end, the " +
-      "Stop of the task row is answered that more than one command could belong to the task, and both commands " +
-      "run on. Whether agy ever names one task for two calls is not known. Nothing but this shape is excused: a " +
-      "Stop of that row that signals either command, or the row told over while either runs, fails as before.",
-    acceptedBy: "the seatd maintainers, December 2026",
-  },
-];
+const ACCEPTED: readonly Accepted[] = [];
 
 function isAccepted(violation: Violation): boolean {
   return ACCEPTED.some(

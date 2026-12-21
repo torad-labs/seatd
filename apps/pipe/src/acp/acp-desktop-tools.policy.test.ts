@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import type { JsonRecord } from "./acp.types.ts";
 import {
+  MAX_TOOL_USE_ID_LENGTH,
   type PreparedDesktopCall,
   prepareDesktopToolCall,
+  TOOL_USE_ID_META_KEY,
+  withApprovedToolUseId,
   withDesktopToolReply,
 } from "./acp-desktop-tools.policy.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
@@ -154,4 +157,106 @@ test("enriches Desktop Session not found error replies while leaving non-error t
     },
   };
   expect(withDesktopToolReply("ccd_session_mgmt", nonError)).toEqual(nonError);
+});
+
+test("replaces a spoofed tool id and omits an empty metadata object", () => {
+  const spoofed = {
+    jsonrpc: "2.0",
+    id: 21,
+    method: "tools/call",
+    params: {
+      name: "start_session",
+      arguments: {},
+      _meta: { [TOOL_USE_ID_META_KEY]: "caller-spoof", "trace/id": "keep" },
+    },
+  };
+  expect(withApprovedToolUseId(spoofed, "place_123")).toEqual({
+    ...spoofed,
+    params: {
+      name: "start_session",
+      arguments: {},
+      _meta: { "trace/id": "keep", [TOOL_USE_ID_META_KEY]: "place_123" },
+    },
+  });
+  expect(withApprovedToolUseId(spoofed, undefined)).toEqual({
+    ...spoofed,
+    params: {
+      name: "start_session",
+      arguments: {},
+      _meta: { "trace/id": "keep" },
+    },
+  });
+
+  const onlySpoof = {
+    jsonrpc: "2.0",
+    id: 22,
+    method: "tools/call",
+    params: {
+      name: "start_session",
+      arguments: {},
+      _meta: { [TOOL_USE_ID_META_KEY]: "caller-spoof" },
+    },
+  };
+  expect(withApprovedToolUseId(onlySpoof, "")).toEqual({
+    ...onlySpoof,
+    params: { name: "start_session", arguments: {} },
+  });
+  expect(withApprovedToolUseId(onlySpoof, "x".repeat(MAX_TOOL_USE_ID_LENGTH + 1))).toEqual({
+    ...onlySpoof,
+    params: { name: "start_session", arguments: {} },
+  });
+
+  const maxLength = "x".repeat(MAX_TOOL_USE_ID_LENGTH);
+  expect(withApprovedToolUseId(onlySpoof, maxLength)).toEqual({
+    ...onlySpoof,
+    params: { name: "start_session", arguments: {}, _meta: { [TOOL_USE_ID_META_KEY]: maxLength } },
+  });
+
+  const nonCall = {
+    jsonrpc: "2.0",
+    id: 23,
+    method: "tools/list",
+    params: { _meta: { [TOOL_USE_ID_META_KEY]: "leave-alone" } },
+  };
+  expect(withApprovedToolUseId(nonCall, "place_123")).toBe(nonCall);
+});
+
+test("prepareDesktopToolCall strips caller-supplied claudecode/toolUseId while keeping other _meta keys", () => {
+  const prepared = prepareDesktopToolCall("ccd_session", {
+    jsonrpc: "2.0",
+    id: 24,
+    method: "tools/call",
+    params: {
+      name: "start_session",
+      arguments: { prompt: "Go" },
+      _meta: { [TOOL_USE_ID_META_KEY]: "caller-spoof", "trace/id": "keep" },
+    },
+  });
+  expect(prepared).toEqual({
+    kind: "call",
+    message: {
+      jsonrpc: "2.0",
+      id: 24,
+      method: "tools/call",
+      params: {
+        name: "start_session",
+        arguments: { prompt: "Go" },
+        _meta: { "trace/id": "keep" },
+      },
+    },
+  });
+});
+
+test("caller metadata that is no object names no approval and gives way to an approved one", () => {
+  const malformed = {
+    jsonrpc: "2.0",
+    id: 25,
+    method: "tools/call",
+    params: { name: "start_session", arguments: {}, _meta: "claudecode/toolUseId" },
+  };
+  expect(withApprovedToolUseId(malformed, undefined)).toBe(malformed);
+  expect(withApprovedToolUseId(malformed, "place_123")).toEqual({
+    ...malformed,
+    params: { name: "start_session", arguments: {}, _meta: { "claudecode/toolUseId": "place_123" } },
+  });
 });

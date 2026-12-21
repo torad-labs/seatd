@@ -92,7 +92,7 @@ test("two messages agy let go of unread at a Stop, given back and stopped again,
 
   expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
   expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
-  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([false, "cancelled"]);
+  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
 });
 
 test("two messages agy cancelled unread on its own twice are each answered once and leave the queue, the second as stopped", async () => {
@@ -102,7 +102,7 @@ test("two messages agy cancelled unread on its own twice are each answered once 
 
   expect(promptsOf(agyOf(scene).agy)).toHaveLength(FOURTH_PROMPT);
   expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
-  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([false, "cancelled"]);
+  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
 });
 
 test("two messages agy let go of unread at a Stop and then failed when given back are each answered once and leave the queue, the second as not run", async () => {
@@ -143,7 +143,7 @@ test("a give-back prompt agy turned away at the door is no give: the message giv
 
   expect(promptsOf(seen.agy)).toHaveLength(FIFTH_PROMPT);
   expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
-  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([false, "cancelled"]);
+  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
 });
 
 test("an error agy answers a prompt it took is not a refusal at the door: messages given in it to the agy started after an exit, then let go of unread again, are spent", async () => {
@@ -167,5 +167,5 @@ test("an error agy answers a prompt it took is not a refusal at the door: messag
 
   expect(promptsOf(second.agy)).toHaveLength(2);
   expect(unshownAndGone(scene)).toEqual([0, true, true, 1, 1]);
-  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([false, "cancelled"]);
+  expect(endOf(resultsOf(scene, "u-3")[0])).toEqual([true, "cancelled"]);
 });

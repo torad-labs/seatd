@@ -1,4 +1,4 @@
-import { answeredIdOf, isOwnRead, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import { answeredIdOf, isOwnRead, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -168,17 +168,6 @@ function isSteerHeldPastFailure(trace: Trace, uuid: string | undefined): boolean
   );
 }
 
-/** The result naming message `uuid` is a success that gives `agy`'s `cancelled` as its stop reason. */
-function isCancelledAsSuccess(trace: Trace, uuid: string | undefined): boolean {
-  return trace.some(
-    (event) =>
-      event.kind === "frame" &&
-      resultOf(event.line)?.uuid === uuid &&
-      event.line.is_error === false &&
-      stringField(event.line, "stop_reason") === "cancelled",
-  );
-}
-
 /**
  * Desktop's Send now on message `uuid` was answered `applied` before `agy` was first given it: the message was waiting,
  * and goes ahead of the messages still waiting, as one sent at priority "now" does.
@@ -207,7 +196,6 @@ function isSentNowAhead(trace: Trace, uuid: string | undefined): boolean {
 export type { PromptFacts, PromptGiven };
 export {
   carriedBy,
-  isCancelledAsSuccess,
   isCreditedWithLostCopy,
   isGivenBackSpent,
   isLetGoByOwnCancel,

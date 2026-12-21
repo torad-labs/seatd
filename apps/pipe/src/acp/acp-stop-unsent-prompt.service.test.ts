@@ -120,7 +120,7 @@ test("a Stop while the message's line is written just before its prompt stops it
   await running;
   expect(promptsOf(agy)).toEqual([expect.stringContaining("second task")]);
   expect(resultsOf(harness.emitted)).toEqual([
-    { uuid: "u-1", isError: false, stopReason: "cancelled" },
+    { uuid: "u-1", isError: true, stopReason: "cancelled" },
     { uuid: "u-2", isError: false, stopReason: "end_turn" },
   ]);
 });

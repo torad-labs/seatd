@@ -57,18 +57,12 @@ if [ "$command" = "bun run check" ] && [ -z "${SEATD_CHECK_FRESH:-}" ]; then
   fi
 fi
 
-# The run waits its turn twice before its machine starts: one check machine at a time on the host, which every
-# lane and push share, then, where the host has a `hostshield` admission command on the PATH, its admission for the
-# machine's memory.
+# The run waits its turn before its machine starts: one check machine at a time on the host, which every lane and
+# push share.
 if [ -z "${SEATD_CHECK_ADMITTED:-}" ]; then
   export SEATD_CHECK_ADMITTED=1
   self=$(realpath "${BASH_SOURCE[0]}")
-  admission=()
-  if command -v hostshield > /dev/null; then
-    admission=(env "HOSTSHIELD_MEMORY_BUDGET_BYTES=$(((memory_mib + 256) * 1048576))"
-      "HOSTSHIELD_ADMISSION_DEADLINE_MS=${HOSTSHIELD_ADMISSION_DEADLINE_MS:-1800000}" hostshield work --)
-  fi
-  exec flock /tmp/seatd-whole-check.lock "${admission[@]}" "$self" "$tree"
+  exec flock /tmp/seatd-whole-check.lock "$self" "$tree"
 fi
 
 # A runner killed outright leaves its folder, and its machine if the supervisor below was killed with it.

@@ -1,5 +1,6 @@
-import type { JsonRecord, SdkBridgeOptions } from "./acp.types.ts";
+import type { CallApproval, JsonRecord, SdkBridgeOptions } from "./acp.types.ts";
 import { isApprovalRefusal } from "./acp-change-approval.service.ts";
+import { withApprovedToolUseId } from "./acp-desktop-tools.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 
 /*
@@ -7,6 +8,13 @@ import { describeError } from "./acp-error.policy.ts";
  * approves it. The loopback bridge calls `forwardOnce` for every call; `withApprovalRetry` adds the card and the
  * single retry only for an approval-class refusal of a `tools/call`.
  */
+
+function approvedToolUseIdOf(decision: CallApproval): string | undefined {
+  if (decision === true || typeof decision === "string") {
+    return undefined;
+  }
+  return decision.toolUseId;
+}
 
 function logBridge(bridge: SdkBridgeOptions, line: string): void {
   if (bridge.log === undefined) {
@@ -63,7 +71,17 @@ async function withApprovalRetry(
     return reply;
   }
   const decision = await onApprovalRefusal(serverName, message, { signal });
-  if (decision !== true) {
+  if (signal.aborted) {
+    return {
+      jsonrpc: "2.0",
+      id: parsed.id ?? null,
+      result: {
+        isError: true,
+        content: [{ type: "text", text: "Session approval cancelled: the caller disconnected." }],
+      },
+    };
+  }
+  if (typeof decision === "string") {
     return {
       jsonrpc: "2.0",
       id: parsed.id ?? null,
@@ -73,7 +91,7 @@ async function withApprovalRetry(
       },
     };
   }
-  return forwardOnce(bridge, serverName, message);
+  return forwardOnce(bridge, serverName, withApprovedToolUseId(message, approvedToolUseIdOf(decision)));
 }
 
-export { forwardOnce, logBridge, withApprovalRetry };
+export { approvedToolUseIdOf, forwardOnce, logBridge, withApprovalRetry };

@@ -4,7 +4,13 @@ import { stopAbandonedChild, stopOutgoingChild } from "./pipe-child-stop.service
 import { carryModes } from "./pipe-mode-record.service.ts";
 import { replacementArgvOf, rollbackArgvOf, withLauncherFlags } from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
-import { abortIfSignalled, inSwap, isFreshSessionFor, tellDaemon } from "./pipe-model-switch-span.service.ts";
+import {
+  abortIfSignalled,
+  inSwap,
+  isFreshSessionFor,
+  nextLaunchOf,
+  tellDaemon,
+} from "./pipe-model-switch-span.service.ts";
 import type {
   AnswerWait,
   PreviousProgram,
@@ -162,12 +168,9 @@ async function replaceOrRollback(
 ): Promise<SwapResult> {
   const { model, nextSwitch, line, cancelScopeOf, watch, freshSessionId } = request;
   carryModes(state);
-  const isFresh = freshSessionId !== undefined || (await isFreshSessionFor(state, nextSwitch));
+  const isFreshSession = freshSessionId !== undefined || (await isFreshSessionFor(state, nextSwitch));
   await abortIfSignalled(state);
-  const argv = replacementArgvOf(
-    { ...state, permissionMode: state.modes.carried, sessionId: freshSessionId ?? state.sessionId },
-    { model, nextSwitch, isFreshSession: isFresh },
-  );
+  const argv = replacementArgvOf(nextLaunchOf(state, freshSessionId), { model, nextSwitch, isFreshSession });
   let succeeds: string | undefined;
   if (request.cause === "clear") {
     // Read before the swap moves the session on: the conversation the clear leaves.
@@ -221,14 +224,11 @@ async function rollBack(
     await state.deps.releaseScope?.(state.plan.scope, state.env);
   }
   const prevFresh = await isFreshSessionFor(state, previous.previousSwitch);
-  const prevArgv = rollbackArgvOf(
-    { ...state, permissionMode: state.modes.carried },
-    {
-      model: previous.previousModel,
-      previousSwitch: previous.previousSwitch,
-      isFreshSession: prevFresh,
-    },
-  );
+  const prevArgv = rollbackArgvOf(nextLaunchOf(state), {
+    model: previous.previousModel,
+    previousSwitch: previous.previousSwitch,
+    isFreshSession: prevFresh,
+  });
   await abortIfSignalled(state);
   const rolledBack = await tryStartChild(state, {
     argv: prevArgv,

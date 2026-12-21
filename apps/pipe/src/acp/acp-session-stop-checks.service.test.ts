@@ -146,7 +146,8 @@ function steeredThenLost(read: readonly TraceEvent[], isWatched = true): TraceEv
   ];
 }
 
-test("a stopped result tells Desktop of a steered message agy read and was lost holding, or one given before any read was seen; one it had not read is given to agy again", () => {
+// A stopped result is Claude Code's interrupted error (#90), so it tells Desktop of a steered message agy had not read.
+test("a stopped result tells Desktop of a steered message agy was lost holding, read or not, or one given again", () => {
   const read = [
     ...steeredThenLost([{ kind: "read", launch: 0, prompt: 2, isCut: false }, echo("user-2")]),
     SETTLED,
@@ -160,7 +161,7 @@ test("a stopped result tells Desktop of a steered message agy read and was lost 
   ];
   const leftUnread = [...steeredThenLost([]), SETTLED];
   const unwatched = [...steeredThenLost([echo("user-2")], false), SETTLED];
-  expect([read, givenAgain, leftUnread, unwatched].map(brokenBy)).toEqual([[], [], [LOST_AS_SUCCESS], []]);
+  expect([read, givenAgain, leftUnread, unwatched].map(brokenBy)).toEqual([[], [], [], []]);
 });
 
 test("a turn a Stop reached while agy still held its prompt ends as agy answered it", () => {

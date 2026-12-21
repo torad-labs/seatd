@@ -124,7 +124,7 @@ test("a command whose output names a task the witness recorded for another call 
   expect(scene.drawer.callOfTask(taskName(STEP_A))).toBe("call-a");
 });
 
-test("a second call naming a task that is already a call's shows nothing and changes neither", () => {
+test("a second call whose own result names a task that is already a call's owns a task of its own, and the first keeps the name", () => {
   const scene = sceneOf({ isWitnessed: false });
   beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
   answerCall(scene, { id: "call-a", text: leftRunningText(STEP_A, SLEEP) });
@@ -133,9 +133,11 @@ test("a second call naming a task that is already a call's shows nothing and cha
 
   expect(rowsOf(scene, taskName(STEP_A))).toHaveLength(1);
   expect(scene.drawer.callOfTask(taskName(STEP_A))).toBe("call-a");
-  expect(scene.logs.some((line) => line.includes("task=call-b#1") && line.includes("held_by_another"))).toBe(
-    true,
-  );
+  expect(rowsOf(scene, `${taskName(STEP_A)}+call-b`)).toHaveLength(1);
+  expect(scene.drawer.callOfTask(`${taskName(STEP_A)}+call-b`)).toBe("call-b");
+  expect(
+    scene.logs.some((line) => line.includes("task=call-b#1") && line.includes("task_owned_beside_another")),
+  ).toBe(true);
 });
 
 test("a task agy tells in its transcript alone is tied to the call the witness recorded, whatever call was chosen for it", () => {

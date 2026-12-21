@@ -5,6 +5,7 @@ import { refusalOf, unresolvedWordsOf } from "./acp-carried-launches.policy.ts";
 import { DOUBT_WORDS, doubtOf, type RowRead, rowIn, rowOfRead } from "./acp-carried-reads.adapter.ts";
 import { type CarriedRowRecord, isRowId } from "./acp-carried-records.policy.ts";
 import { discovered, isDoubted, rivalWhy } from "./acp-carried-rivals.adapter.ts";
+import { isHistoryLost } from "./acp-command-stop-markers.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { CarriedRow, CarriedState, CommandStopResult } from "./acp-session-deps.types.ts";
 
@@ -134,6 +135,7 @@ function carriedRowOf(runtime: Runtime, row: CarriedRowRecord): CarriedRow {
     isBackgrounded: row.isBackgrounded,
     generation: row.generation,
     description: runtime.descriptions.get(row.rowId),
+    stop: row.stop,
   };
 }
 
@@ -205,9 +207,14 @@ async function stateOf(
   if (held.kept.isUnproven) {
     return { kind: "unresolved", words: unresolvedWordsOf("unverified") };
   }
-  const state = await classUnder(runtime, held.kept, tokenIn(runtime, held, claims));
+  const token = tokenIn(runtime, held, claims);
+  const state = await classUnder(runtime, held.kept, token);
   if (state.kind === "unresolved") {
     return { kind: "unresolved", words: unresolvedWordsOf(state.reason) };
+  }
+  if (state.kind === "restored" && isHistoryLost(held.kept.dir, token)) {
+    // It runs as recorded, and what an earlier Stop did to it is not known: it is not said to be stoppable.
+    return { kind: "unresolved", words: unresolvedWordsOf("historyLost") };
   }
   return state;
 }

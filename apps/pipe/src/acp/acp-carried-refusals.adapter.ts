@@ -2,6 +2,10 @@ import {
   listDisputedLaunchesSync,
   writeDisputedLaunchSync,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
+import {
+  listLedgerDisputesSync,
+  writeLedgerSync,
+} from "../adapters/host-files/launch-stop-ledger-files.adapter.ts";
 import { type KeptFolder, markUnproven, type Runtime } from "./acp-carried-folders.adapter.ts";
 import { describeError } from "./acp-error.policy.ts";
 
@@ -15,7 +19,9 @@ import { describeError } from "./acp-error.policy.ts";
  * themselves, and what records it is one write that is either there or not. There is no state between, in which one
  * row has been told and another has not, for a translator that ends part-way to leave behind, and no earlier state
  * of a row's record that could undo it. The record holds when a row that made the dispute is no longer there to make
- * it; the rows hold when the record is not.
+ * it; the rows hold when the record is not. It is recorded beside the folder too (`writeLedgerSync`), where nothing
+ * that restores the folder from before the dispute reaches: a dispute whose record and claiming rows were lost with
+ * such a restore is still known.
  *
  * A connection still open records it the same way (`refuseOpenLaunch`). There the launch was an invocation's own,
  * its rows recorded as bound to it, until what was recorded under its names could no longer be one launch of it
@@ -25,17 +31,23 @@ import { describeError } from "./acp-error.policy.ts";
  */
 
 /**
- * The launches the folder records as nobody's, read now, each of which is nobody's here from now on: what an earlier
- * translator, or this one, found disputed. What is recorded only ever adds to what is known. A folder whose records
- * of it could not all be listed may record any launch of it so: it is unproven from then on.
+ * The launches the folder records as nobody's, in it or beside it, each of which is nobody's here from now on: what
+ * an earlier translator, or this one, found disputed. What is recorded only ever adds to what is known. A folder whose
+ * records of it could not all be listed may record any launch of it so: it is unproven from then on. Returned are
+ * those recorded in both places; one that a place lost is recorded there again when its rows are read
+ * (`refuseLaunch`).
  */
 function recalledIn(runtime: Runtime, kept: KeptFolder): ReadonlySet<string> {
   let names: readonly string[] = [];
+  let both: readonly string[] = [];
   let isWhole = false;
   try {
     const listed = listDisputedLaunchesSync(kept.dir);
-    ({ names } = listed);
-    isWhole = listed.isComplete;
+    const ledger = listLedgerDisputesSync(kept.dir);
+    const beside = new Set(ledger.names);
+    names = [...new Set([...listed.names, ...beside])];
+    both = listed.names.filter((token) => beside.has(token));
+    isWhole = listed.isComplete && ledger.isComplete;
   } catch (error: unknown) {
     runtime.options.log(
       `seatd-pipe: a carried folder's refusals could not be read (${describeError(error)})`,
@@ -47,7 +59,7 @@ function recalledIn(runtime: Runtime, kept: KeptFolder): ReadonlySet<string> {
   for (const token of names) {
     kept.disputed.add(token);
   }
-  return new Set(names);
+  return new Set(both);
 }
 
 /**
@@ -66,6 +78,8 @@ function refuseLaunch(
     return;
   }
   try {
+    // Beside the folder first: a translator that ends between the two leaves the record a restore cannot take back.
+    writeLedgerSync(kept.dir, "disputed", token);
     writeDisputedLaunchSync(kept.dir, token);
   } catch (error: unknown) {
     runtime.options.log(
@@ -84,6 +98,8 @@ function refuseOpenLaunch(runtime: Runtime, dir: string, token: string): void {
     return;
   }
   try {
+    // Beside the folder first: a translator that ends between the two leaves the record a restore cannot take back.
+    writeLedgerSync(dir, "disputed", token);
     writeDisputedLaunchSync(dir, token);
   } catch (error: unknown) {
     runtime.options.log(`seatd-pipe: a launch's refusal could not be recorded (${describeError(error)})`);
