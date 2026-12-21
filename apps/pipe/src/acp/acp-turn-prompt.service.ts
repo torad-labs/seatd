@@ -237,6 +237,9 @@ function takeUnshownSteer(steer: TurnSteerState, entry: QueuedUserAction): boole
     return false;
   }
   steer.unshown.splice(index, 1);
+  // Before reads are visible, a steer may be ready to show but still waiting behind a tool.
+  // That mark belongs to this send, not to a retry with the same UUID once reads are visible.
+  steer.readSteers.delete(entry.uuid);
   return true;
 }
 
