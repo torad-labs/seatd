@@ -27,24 +27,32 @@ interface SdkBridgeHandle {
 
 type SdkMessageForwarder = (serverName: string, message: JsonRecord) => Promise<JsonRecord | undefined>;
 
+/**
+ * Outcome of approving a Desktop SDK `tools/call`: `true` when no card ran, `{ approved: true, toolUseId }` when a
+ * Desktop permission card approved this exact call (forwarded in `params._meta["claudecode/toolUseId"]`), or a refusal
+ * reason string.
+ */
+type CallApproval = true | { readonly approved: true; readonly toolUseId: string } | string;
+
 interface SdkBridgeOptions {
   readonly hostSessionId?: string | undefined;
   approveCall?(
     serverName: string,
     message: JsonRecord,
     options: { signal: AbortSignal },
-  ): Promise<true | string>;
+  ): Promise<CallApproval>;
   /** Whether the named server is one of this session's Desktop SDK servers, with a manifest Desktop entrusted us. */
   isIntendedServer?(serverName: string): boolean;
   /**
-   * Asked once after Desktop refuses a call as unapproved: presents the call's own card and resolves true once the
-   * person approves it, so the bridge may retry the call once. Not called for calls that ran approved.
+   * Asked once after Desktop refuses a call as unapproved: presents the call's own card and resolves with the card's
+   * approval (`toolUseId`) once the person approves it, so the bridge may retry the call once. Not called for calls
+   * that ran approved.
    */
   onApprovalRefusal?(
     serverName: string,
     message: JsonRecord,
     options: { signal: AbortSignal },
-  ): Promise<true | string>;
+  ): Promise<CallApproval>;
   forward(serverName: string, message: JsonRecord): Promise<JsonRecord | undefined>;
   externalHttpOf?(serverName: string, routeId: string): RemoteMcpServer | undefined;
   manifestOf?(serverName: string): SdkMcpManifest | undefined;
@@ -66,4 +74,4 @@ interface SdkBridgeOptions {
   readonly log?: ((line: string) => void) | undefined;
 }
 
-export type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest, SdkMessageForwarder };
+export type { CallApproval, SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest, SdkMessageForwarder };

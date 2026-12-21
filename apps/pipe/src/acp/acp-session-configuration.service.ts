@@ -186,6 +186,8 @@ async function handleSetModelControl(
     take: (live: LiveSession): void => {
       state.currentModel = model;
       live.drawer.setModel(model);
+      // An approval the earlier model was given funds no launch the next one asks for.
+      state.approvedSessionPlaces.drop();
     },
     stage: (): StagedChange => stageModel(state, model),
   });
@@ -202,7 +204,7 @@ async function handleApplyFlagSettings(
     const change = launchRuleChange(settings);
     if (change !== undefined) {
       state.launchRules = { shouldAsk: false, isDenied: false, ...state.launchRules, ...change };
-      state.approvedSessionPlaces.clear();
+      state.approvedSessionPlaces.drop();
       state.deps.writeLine(controlOk(requestId));
       return;
     }

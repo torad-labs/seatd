@@ -27,7 +27,12 @@ function dropPendingPermissions(state: AcpSessionState, isModeChange = false): v
       withdrawCard(state, questionId, by);
     }
   }
-  state.approvedSessionPlaces.clear();
+  // A mode change is inside the turn, whose calls stay closed; a turn's end leaves no card and no call.
+  if (isModeChange) {
+    state.approvedSessionPlaces.drop();
+  } else {
+    state.approvedSessionPlaces.clear();
+  }
 }
 
 /**

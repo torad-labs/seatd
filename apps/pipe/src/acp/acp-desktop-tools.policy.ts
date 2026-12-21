@@ -63,6 +63,48 @@ function stripStepOnlyScope(message: JsonRecord, params: JsonRecord, args: JsonR
   return { ...message, params: { ...params, arguments: nextArgs } };
 }
 
+const TOOL_USE_ID_META_KEY = "claudecode/toolUseId";
+const MAX_TOOL_USE_ID_LENGTH = 256;
+
+function withoutMetaKey(meta: JsonRecord | undefined, key: string): JsonRecord | undefined {
+  if (meta === undefined) {
+    return undefined;
+  }
+  const entries = Object.entries(meta).filter(([entryKey]) => entryKey !== key);
+  if (entries.length === 0) {
+    return undefined;
+  }
+  return Object.fromEntries(entries);
+}
+
+/**
+ * Strips any caller-supplied `claudecode/toolUseId` from a `tools/call` and attaches `toolUseId` only when the bridge
+ * itself received Desktop's approval for that card. Other `_meta` keys are left intact.
+ */
+function withApprovedToolUseId(message: JsonRecord, toolUseId: string | undefined): JsonRecord {
+  if (stringField(message, "method") !== "tools/call") {
+    return message;
+  }
+  const params = recordField(message, "params");
+  if (params === undefined) {
+    return message;
+  }
+  const rawMeta = recordField(params, "_meta");
+  const baseMeta = withoutMetaKey(rawMeta, TOOL_USE_ID_META_KEY);
+  const canAttach =
+    toolUseId !== undefined && toolUseId.length > 0 && toolUseId.length <= MAX_TOOL_USE_ID_LENGTH;
+  if (!canAttach && rawMeta?.[TOOL_USE_ID_META_KEY] === undefined) {
+    return message;
+  }
+  const nextParams = Object.fromEntries(Object.entries(params).filter(([key]) => key !== "_meta"));
+  if (canAttach) {
+    nextParams._meta = { ...baseMeta, [TOOL_USE_ID_META_KEY]: toolUseId };
+  } else if (baseMeta !== undefined) {
+    nextParams._meta = baseMeta;
+  }
+  return { ...message, params: nextParams };
+}
+
 /** Validates and normalizes an outbound `tools/call` to a Desktop SDK server. */
 function prepareDesktopToolCall(
   serverName: string,
@@ -72,14 +114,16 @@ function prepareDesktopToolCall(
   if (stringField(message, "method") !== "tools/call") {
     return { kind: "call", message };
   }
-  const params = recordField(message, "params");
+  // Never let an agent claim another card's approval via caller-supplied `claudecode/toolUseId`.
+  const sanitized = withApprovedToolUseId(message, undefined);
+  const params = recordField(sanitized, "params");
   const args = recordField(params, "arguments");
   if (params === undefined || args === undefined) {
-    return { kind: "call", message };
+    return { kind: "call", message: sanitized };
   }
   const serverKey = agyCatalogNameOf(serverName);
   if (serverKey === "ccd_turn" && stringField(params, "name") === "update_plan") {
-    return { kind: "call", message: stripStepOnlyScope(message, params, args) };
+    return { kind: "call", message: stripStepOnlyScope(sanitized, params, args) };
   }
   if (
     serverKey === "ccd_session_mgmt" &&
@@ -91,7 +135,7 @@ function prepareDesktopToolCall(
     return {
       kind: "call",
       message: {
-        ...message,
+        ...sanitized,
         params: {
           ...params,
           arguments: wireObject([...Object.entries(args), ["session_id", hostSessionId]]),
@@ -107,13 +151,13 @@ function prepareDesktopToolCall(
         kind: "refused",
         reply: wireObject([
           ["jsonrpc", "2.0"],
-          ["id", message.id],
+          ["id", sanitized.id],
           ["result", { content: [{ type: "text", text }], isError: true }],
         ]),
       };
     }
   }
-  return { kind: "call", message };
+  return { kind: "call", message: sanitized };
 }
 
 function enrichContentBlock(block: JsonValue): JsonValue {
@@ -146,4 +190,10 @@ function withDesktopToolReply(serverName: string, reply: JsonRecord): JsonRecord
 }
 
 export type { PreparedDesktopCall };
-export { prepareDesktopToolCall, withDesktopToolReply };
+export {
+  MAX_TOOL_USE_ID_LENGTH,
+  prepareDesktopToolCall,
+  TOOL_USE_ID_META_KEY,
+  withApprovedToolUseId,
+  withDesktopToolReply,
+};
