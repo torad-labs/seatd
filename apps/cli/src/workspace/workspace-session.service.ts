@@ -20,7 +20,6 @@ import {
 import { WorkspaceViews } from "./workspace-views.service.ts";
 import { WorkspaceWrites } from "./workspace-writes.service.ts";
 
-const REFRESH_MS = 1000;
 const CSI = "\u001b[";
 const ENTER_WORKSPACE = `${CSI}?1049h${CSI}2J`;
 /** A viewer owns selection, geometry, stream lifetimes and all physical output. */
@@ -38,13 +37,17 @@ class WorkspaceSession {
   private readonly prompts: WorkspacePrompts;
   private client: SeatdClient;
   private readonly ending = Promise.withResolvers<void>();
-  private timer: ReturnType<typeof setInterval> | undefined;
   private inputTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly state: WorkspaceSessionState = { hasEnded: false, isHelp: false, isRefreshing: false };
   private readonly disposers: Array<() => void> = [];
   constructor(options: WorkspaceSessionOptions) {
     this.options = options;
-    this.views = new WorkspaceViews({ ...options, changed: (): Promise<void> => this.redraw() });
+    this.views = new WorkspaceViews({
+      ...options,
+      client: (): SeatdClient => this.client,
+      changed: (): Promise<void> => this.redraw(),
+      failed: (error: unknown): void => this.noteError(error),
+    });
     this.writes = new WorkspaceWrites({
       state: this.state,
       views: this.views,
@@ -93,11 +96,10 @@ class WorkspaceSession {
       tty.writeSegment(ENTER_WORKSPACE);
       this.reconcileViews();
       await this.redraw();
-      this.timer = setInterval(() => void this.refresh().catch(onNoteError), REFRESH_MS);
+      this.views.activity.start(this.client, () => this.refresh().catch(onNoteError));
       await this.ending.promise;
     } finally {
       this.state.hasEnded = true;
-      clearInterval(this.timer);
       clearTimeout(this.inputTimer);
       for (const dispose of this.disposers.splice(0)) {
         dispose();
