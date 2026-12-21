@@ -27,7 +27,10 @@ function launchModes(
   return newModeRecord(permissionModeOfArgs(plainArgs));
 }
 
-/** Takes what the program said of its mode since last asked. */
+/**
+ * Takes what the program said of its mode since last taken. The relay keeps it until asked, so it is taken before
+ * each thing asked or answered is recorded: the record then reads every word in the order it came.
+ */
 function noteModeSaid(state: SwitchState): void {
   const said = state.stdoutRelay?.takeModeSaid();
   if (said !== undefined) {
@@ -54,10 +57,13 @@ function noteModeAsked(state: SwitchState, line: string): void {
   const { requestId } = asked;
   state.modes = modeRequested(state.modes, requestId, mode);
   state.openTurn.onAccepted(line, {
+    // What the program said before it answered is the earlier word: it is taken first.
     accept: (): void => {
+      noteModeSaid(state);
       state.modes = modeAnswered(state.modes, requestId, true);
     },
     refuse: (): void => {
+      noteModeSaid(state);
       state.modes = modeAnswered(state.modes, requestId, false);
     },
   });
