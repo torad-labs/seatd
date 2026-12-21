@@ -269,6 +269,7 @@ export type { McpRegistration } from "./acp-delivery.types.ts";
 export type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 export type { AcpMcpServer, NameValuePair, RemoteMcpServer } from "./acp-mcp-transport.types.ts";
 export type {
+  CallApproval,
   SdkBridgeHandle,
   SdkBridgeOptions,
   SdkMcpManifest,
