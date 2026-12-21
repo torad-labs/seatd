@@ -10,7 +10,8 @@ import { takenOf } from "./acp-peer-marks.service.ts";
 import { createPromptReads } from "./acp-prompt-reads.policy.ts";
 import { readUnnamedPrompt, takeUnreadAtTurnStart } from "./acp-read-table.service.ts";
 import { markOpenerRefused } from "./acp-refused-opener.service.ts";
-import { type AcpSessionState, releaseReadyHead } from "./acp-session-mcp.service.ts";
+import { releaseReadyHead, takeFromQueue, withdrawFromQueue } from "./acp-scheduler.service.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import {
   isReadWatchable,
   noteJoinedRead,
@@ -72,10 +73,7 @@ function submitSteer(
   live: LiveSession,
   steer: { readonly queued: QueuedUserAction; readonly steered: QueuedUserAction },
 ): void {
-  const queuedAt = state.queuedActions.indexOf(steer.queued);
-  if (queuedAt >= 0) {
-    state.queuedActions.splice(queuedAt, 1);
-  }
+  takeFromQueue(state, steer.queued);
   const entry = steer.steered;
   state.steer.steerCount += 1;
   const pending = watchInboxPrompt(state, entry);
@@ -161,14 +159,14 @@ function finishPeerSteer(
     steerQueuedUser(state, { isFreshOnly: peer.isFreshOnly });
     return;
   }
-  const queuedAt = state.queuedActions.findIndex(
+  const queued = state.queuedActions.find(
     (action) => action === peer.entry || (action.kind === "user" && action.uuid === peer.entry.uuid),
   );
   if (!peer.delivery.isDropped()) {
     return;
   }
-  if (queuedAt >= 0) {
-    state.queuedActions.splice(queuedAt, 1);
+  if (queued !== undefined) {
+    withdrawFromQueue(state, queued);
   }
   steerQueuedUser(state, { isFreshOnly: peer.isFreshOnly });
 }

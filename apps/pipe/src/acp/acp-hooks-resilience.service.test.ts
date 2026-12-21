@@ -9,6 +9,7 @@ import type { HookRunInput, HookRunner } from "./acp-hook-edge.types.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { hookTableOf } from "./acp-hook-settings.policy.ts";
 import { runSessionEnd, runSessionStart } from "./acp-hooks.service.ts";
+import { createQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { createTurnSteerState } from "./acp-turn-steer.service.ts";
@@ -63,7 +64,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     relayedListings: new Map(),
     relayedInitializes: new Map(),
     handedServers: [],
-    queuedActions: [],
+    queuedActions: createQueue(),
     pendingImmediate: new Set(),
     sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId), earlySessionId),
     earlySessionId,

@@ -4,6 +4,7 @@ import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { isServedWhileAgyOpen, requestNameOf } from "./acp-request-decisions.policy.ts";
+import { admitToQueue, takeFromQueue } from "./acp-scheduler.service.ts";
 import { sendNowDecisionOf } from "./acp-send-now.policy.ts";
 import type { SendNowPhase, SendNowPosition } from "./acp-send-now.types.ts";
 import { carryServedChanges } from "./acp-served-change.service.ts";
@@ -62,7 +63,7 @@ function enqueuePriorityNow(
   } else if (stop === "now" && taken !== undefined) {
     queued = { ...entry, stopsFor: { work: taken, isAtStart: true } };
   }
-  state.queuedActions.splice(at, 0, queued);
+  admitToQueue(state, queued, { at });
   if (stop === "now" && isTurnInProgress(state)) {
     interruptAcpTurn(state);
   }
@@ -197,7 +198,8 @@ function isModeHeldPastWork(state: AcpSessionState, sentAt: number): boolean {
 /** Queues `waiting` again as a message sent at priority "now", its hooks' admission kept. */
 function sendWaitingNow(state: AcpSessionState, waiting: QueuedUserAction, stop: Stop): void {
   const sentAt = state.queuedActions.indexOf(waiting);
-  state.queuedActions.splice(sentAt, 1);
+  // Taken out to be sent now: its copy at priority "now" joins again at the place Send now gives it.
+  takeFromQueue(state, waiting);
   const line: JsonRecord = { ...waiting.line, priority: "now" };
   const admission = state.hookState.admissions.get(waiting.line);
   if (admission !== undefined) {

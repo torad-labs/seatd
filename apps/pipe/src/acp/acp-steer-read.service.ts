@@ -6,6 +6,7 @@ import { requeueInSendOrder, withdrawReadSteer } from "./acp-inbox-steer.service
 import type { LiveSession } from "./acp-open.service.ts";
 import { markPeerRead } from "./acp-peer-marks.service.ts";
 import { isAwaitingRead, withJoinedTurnedAway } from "./acp-prompt-reads.policy.ts";
+import { reorderQueue, takeQueuedWhere } from "./acp-scheduler.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { isPersonsMessage, recordUnshownGone } from "./acp-stop-unsent.service.ts";
 import { showSteered } from "./acp-turn-prompt.service.ts";
@@ -204,7 +205,7 @@ function requeueHeld(state: AcpSessionState, entries: readonly QueuedUserAction[
   }
   const rest = queuedActions.filter((action) => !ahead.includes(action));
   rest.splice(rest.findLastIndex(isStoppedAnswer) + 1, 0, ...ahead);
-  queuedActions.splice(0, queuedActions.length, ...rest);
+  reorderQueue(state, rest);
 }
 
 /**
@@ -284,17 +285,10 @@ function settleSteersAtTurnEnd(
  * None join a message from the inbox (`pending`), whose prompt is its own.
  */
 function takeHeldBehind(state: AcpSessionState, pending: InboxPrompt | undefined): QueuedUserAction[] {
-  const held: QueuedUserAction[] = [];
-  const kept: QueuedAction[] = [];
-  for (const action of state.queuedActions) {
-    if (pending === undefined && isHeldMessage(action)) {
-      held.push(action);
-    } else {
-      kept.push(action);
-    }
+  if (pending !== undefined) {
+    return [];
   }
-  state.queuedActions.splice(0, state.queuedActions.length, ...kept);
-  return held;
+  return takeQueuedWhere(state, isHeldMessage).filter(isHeldMessage);
 }
 
 function isHeldMessage(action: QueuedAction): action is QueuedUserAction {

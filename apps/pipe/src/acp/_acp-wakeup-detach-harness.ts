@@ -4,6 +4,7 @@ import { createOpenCards } from "./acp-card-close.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
+import { createQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { createTurnSteerState } from "./acp-turn-steer.service.ts";
@@ -51,7 +52,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     relayedListings: new Map(),
     relayedInitializes: new Map(),
     handedServers: [],
-    queuedActions: [],
+    queuedActions: createQueue(),
     pendingImmediate: new Set(),
     sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId), earlySessionId),
     earlySessionId,

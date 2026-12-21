@@ -1,0 +1,39 @@
+id: queue-written-by-its-owner
+language: TypeScript
+severity: error
+message: The translator's queue changes only through acp-scheduler.service.ts (admit, reorder, revise, withdraw, take, put back).
+note: >-
+  Fourteen files once wrote `queuedActions` directly: admission, Send now, withdrawal, steering, a served change and
+  the runner each spliced the array, so a decision taken before an await could land on a queue another writer had
+  changed meanwhile, and nothing kept a reorder from dropping or adding work. The session now holds its queue as a
+  read-only array whose writable array only acp-scheduler.service.ts reaches, so the compiler refuses other writers;
+  this rule keeps refusing a write on the session's `queuedActions` anywhere else, should its type ever widen. Tests
+  and test helpers are not held to it.
+files: ["apps/pipe/src/acp/**/*.ts"]
+ignores:
+  - "apps/pipe/src/acp/**/*.test.ts"
+  - "apps/pipe/src/acp/**/_*.ts"
+  - "apps/pipe/src/acp/acp-scheduler.service.ts"
+utils:
+  the-queue:
+    any:
+      - { kind: member_expression, has: { field: property, regex: "^queuedActions$" } }
+      - { kind: identifier, regex: "^queuedActions$" }
+rule:
+  any:
+    - kind: call_expression
+      has:
+        field: function
+        kind: member_expression
+        all:
+          - has: { field: property, regex: "^(push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)$" }
+          - has: { field: object, matches: the-queue }
+    - kind: assignment_expression
+      has:
+        field: left
+        any:
+          - { kind: subscript_expression, has: { field: object, matches: the-queue } }
+          - kind: member_expression
+            all:
+              - has: { field: property, regex: "^length$" }
+              - has: { field: object, matches: the-queue }

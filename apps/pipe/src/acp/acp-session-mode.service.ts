@@ -3,6 +3,7 @@ import { controlOk } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { agyModeOf } from "./acp-permission-mode.policy.ts";
+import { admitToQueue } from "./acp-scheduler.service.ts";
 import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 
@@ -98,7 +99,7 @@ function scheduleMode(state: AcpSessionState, requestId: string, request: JsonRe
     state.queuedActions.some((action) => action.kind === "user" || action.beginMode !== undefined)
   ) {
     const ready = Promise.withResolvers<void>();
-    state.queuedActions.push({ kind: "control", requestId, request, beginMode: ready.resolve });
+    admitToQueue(state, { kind: "control", requestId, request, beginMode: ready.resolve });
     pending = ready.promise.then(ordered);
     state.kickActions();
   } else {

@@ -13,6 +13,7 @@ import {
 } from "./acp-inbox-cancel.service.ts";
 import { stringField, wireObject } from "./acp-json.policy.ts";
 import type { ServedOn } from "./acp-request-decisions.policy.ts";
+import { withdrawFromQueue } from "./acp-scheduler.service.ts";
 import { handleSendNowControl } from "./acp-send-now.service.ts";
 import { answerRewindFiles, reloadSkills } from "./acp-session-commands.service.ts";
 import { contextWindowOf } from "./acp-session-context.service.ts";
@@ -53,10 +54,7 @@ async function cancelQueuedInboxMessage(
       reason: "cleared_on_cancel",
     });
     if (isRecorded) {
-      const currentIndex = state.queuedActions.indexOf(matched);
-      if (currentIndex >= 0) {
-        state.queuedActions.splice(currentIndex, 1);
-      }
+      withdrawFromQueue(state, matched);
       if (!state.isClosed) {
         for (const id of requests) {
           replyWithdrawn(state, id, messageUuid);
@@ -105,7 +103,10 @@ async function cancelQueuedMessage(
     await cancelQueuedInboxMessage(state, matched, requestId);
     return;
   }
-  const [cancelled] = state.queuedActions.splice(matchIndex, 1);
+  const cancelled = matched;
+  if (cancelled !== undefined) {
+    withdrawFromQueue(state, cancelled);
+  }
   state.stoppedMessages?.delete(messageUuid);
   if (cancelled?.kind === "user" && cancelled.peerDelivery !== undefined) {
     cancelled.peerDelivery.drop("message cancelled");
