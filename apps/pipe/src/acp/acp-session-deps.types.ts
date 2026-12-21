@@ -10,6 +10,7 @@ import type { McpShare } from "./acp-mcp-share.types.ts";
 import type { OwnMcpServer } from "./acp-mcp-status.types.ts";
 import type { PeerEdges } from "./acp-peer.types.ts";
 import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
+import type { RowStop } from "./acp-task-lifecycle.types.ts";
 
 /*
  * The edges of a `seatd-pipe --acp` session beyond `acp.types.ts`'s `AcpSessionDeps`, which extends this: what the
@@ -89,6 +90,8 @@ interface CarriedRow {
   readonly generation: string;
   /** What the row said, when this translator drew it itself; none for a row another translator left. */
   readonly description: string | undefined;
+  /** What a Stop of its invocation did on the connection that recorded it (`RowStop`); none when none did. */
+  readonly stop?: RowStop | undefined;
 }
 
 /** What became of a carried command, read now (`CarriedClass`, `acp-carried-launches.policy.ts`). */

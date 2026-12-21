@@ -26,6 +26,7 @@ import {
   isResultOfAnotherCall,
   showTaskOfResult,
 } from "./acp-task-release.service.ts";
+import { sharedTaskMethodsOf } from "./acp-task-shared.service.ts";
 import { endCallLate, endUnconfirmedCommand, settleUnfinishedCall } from "./acp-task-unconfirmed.service.ts";
 import { toolCardOf } from "./acp-tool-cards.policy.ts";
 import { compactTranscript, endCompactingShown, showCompacting } from "./acp-turn-compaction.service.ts";
@@ -292,6 +293,7 @@ function createTurnDrawer(deps: TurnDrawerDeps): TurnDrawer {
       }
     },
     ...taskMethodsOf(state),
+    ...sharedTaskMethodsOf(state),
     backgroundingOf: (request: BackgroundingRequest): BackgroundingAnswer => backgroundingOf(state, request),
     callOfTask: (taskName: string): string | undefined => callOfTask(state, taskName),
     isTaskContested: (taskName: string): boolean =>
