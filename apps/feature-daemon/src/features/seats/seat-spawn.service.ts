@@ -89,8 +89,19 @@ async function launchProcess(
   return err({ kind: "launchFailed", reason: launched.error.reason });
 }
 
-/** Everything after the process exists: announce it, listen to it, and run the machine's success path. */
+/**
+ * Everything after the process exists: announce it, listen to it, and run the machine's success path. Readers hear
+ * none of it until the launch has answered, and a launch that answers failure was never live to them.
+ */
 function finishLaunch(
+  generation: SeatGeneration,
+  seatProcess: SeatProcess,
+  context: LaunchContext,
+): Result<SpawnedSeat, SpawnFailure> {
+  return generation.core.facts.within(() => answerLaunch(generation, seatProcess, context));
+}
+
+function answerLaunch(
   generation: SeatGeneration,
   seatProcess: SeatProcess,
   context: LaunchContext,
@@ -104,13 +115,15 @@ function finishLaunch(
   runtime.process = seatProcess;
   recordLeader(generation, seatProcess.pid);
   try {
-    dispatch(generation, {
-      kind: "spawnSucceeded",
-      at: core.deps.clock.monotonicMs(),
-      pid: seatProcess.pid,
-      scope,
+    core.facts.tentatively(() => {
+      dispatch(generation, {
+        kind: "spawnSucceeded",
+        at: core.deps.clock.monotonicMs(),
+        pid: seatProcess.pid,
+        scope,
+      });
+      bindIsolatedProcess(generation, seatProcess, scope);
     });
-    bindIsolatedProcess(generation, seatProcess, scope);
   } catch (bookkeepingError) {
     // A throw from the episode's stamp, the screen or an extension leaves this attempt's child running. Stop and
     // reap only it before the spawn answers (`server/Dispatch.kt:688-696`); its exit settles the kill it asks for.

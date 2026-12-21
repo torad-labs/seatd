@@ -199,20 +199,21 @@ function afterSettled(generation: SeatGeneration, record: SeatRecord): void {
   }
 }
 
-/** Runs a transition's effects in order. A throw keeps the bookkeeping done so far, then rethrows. */
+/** Runs a transition's effects in order. A throw commits the record it leaves, with its fact, then rethrows. */
 function runTransitionEffects(
   generation: SeatGeneration,
-  start: SeatRecord,
+  records: { readonly current: SeatRecord; readonly started: SeatRecord },
   transition: SeatTransition,
 ): SeatRecord {
-  const { registry } = generation.core.deps;
-  let record = start;
+  const { core } = generation;
+  let { started: record } = records;
   for (const effect of transition.effects) {
     try {
       record = runEffect(generation, record, effect);
     } catch (effectError) {
       if (transition.state.kind !== "removed") {
-        registry.put(record);
+        core.deps.registry.put(record);
+        core.facts.changed(records.current, record);
       }
       throw effectError;
     }
@@ -268,7 +269,7 @@ function commitTransition(generation: SeatGeneration, event: SeatLifecycleEvent)
   if (transition.state.kind !== "removed") {
     registry.put(started);
   }
-  const record = runTransitionEffects(generation, started, transition);
+  const record = runTransitionEffects(generation, { current, started }, transition);
   if (transition.state.kind === "removed") {
     if (generation.runtime.stopTimer !== undefined) {
       core.deps.clock.clearTimer(generation.runtime.stopTimer);
@@ -291,7 +292,7 @@ function commitTransition(generation: SeatGeneration, event: SeatLifecycleEvent)
 /**
  * Feeds one event to a seat's machine and runs its effects in order; an event for a generation that is no longer
  * current is dropped. The transition's fact is published once it commits and the outermost seat operation returns,
- * never from inside its effects, and a transition whose effect throws publishes none. What follows the change, a
+ * never from inside its effects; one whose effect throws publishes the record it left. What follows the change, a
  * released process or a reaped record, runs after, so a reader hears a settled seat before it is reaped.
  */
 export function dispatch(generation: SeatGeneration, event: SeatLifecycleEvent): void {

@@ -400,7 +400,10 @@ changes: no reader learns of a change from a registry or screen write.
 
 A fact is published only after the transition it names has run all its effects and the registry holds the
 result, and only once the outermost seat operation has returned, so no reader runs inside a transition. A
-transition whose effect throws publishes nothing; a spawn whose bookkeeping fails is never announced live.
+transition whose effect throws publishes the record its earlier effects left in the registry, since the
+registry holds it. A launch's success path runs tentatively: its facts are numbered only if the launch
+answers success, so a spawn whose bookkeeping fails, or that was cancelled, is never heard to go live or open
+a screen. Its cleanup's facts (`killing`, `closed`, `removed`) are published.
 Each fact carries a `revision` that orders the facts of one daemon process without gaps; key reads by
 `seat` and `episode`, never by `revision` across a restart. `episode` is undefined only before a seat's
 first episode opens. A record change that names none of these (a stop retried, a stamp noted) is
@@ -411,7 +414,8 @@ observer), then to the watchers of that seat (`ServerSeatChanges`: waiting exten
 task signals), who read the seat again. No fact is merged into another, so a lease watcher hears every loss
 of its generation. A reader or watcher that throws is logged; the seat service and the readers after it go
 on. Each subscriber and watcher is disposed on its own. Facts are in-process and volatile; durable answers
-come from the stores that hold them.
+come from the stores that hold them. Watchers still read the registry when told, so a subscriber that
+changes a seat while the fact is fanned out can move what a later watcher reads.
 
 ## Disposable resource generations
 
