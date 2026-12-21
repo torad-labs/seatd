@@ -461,6 +461,21 @@ subscriber that changes a seat while the fact is fanned out can move what a late
 re-reading a failed launch's `killing` row sees its leader's pid as the list shows it, until waits judge the
 fact they are given rather than reread the views.
 
+### Readers
+
+A client that shows or waits on seat state is a reader: it follows what the daemon publishes and never
+changes a decision. Where the daemon publishes nothing it needs, a reader re-reads by key on a clock, and that
+clock is bounded; it never issues another command. A reader checks the daemon's capability before sending a
+stream argument the daemon might not know, since an older daemon ignores unknown arguments, and without it
+keeps its keyed reads. A snapshot read beside a stream is never taken for its history: a fact the stream
+delivers while a read is in flight wins over that read's answer, and a loss the stream reports is filled by
+reading again.
+
+| Reader | Follows | Re-reads by key | Why that clock stays |
+| --- | --- | --- | --- |
+| Workspace viewer, pane activity (`apps/cli/src/workspace/workspace-activity.service.ts`) | One `subscribe-events` stream for all seats: `activity`, `spawned`, `output` and `exit` carry each pane seat's word. The pane shows the daemon's assessed word, as `status` and `seatd list` do; the stream's `idle`, `waiting` and `dead` are shown as they come | A pane seat's `status` once when it appears or the stream opens; every pane seat after a `diverged` notice, and on the next tick; a seat the stream calls `working`, once when it says so and then every 5 s while it does | The stream carries no snapshot. It reports an `unknown` assessment as `working` and sends a word only when it changes, so it cannot tell a busy seat from a quiet one: that seat waits for the 5 s read, until the daemon publishes its assessed state on the stream. The daemon assesses a seat when it is read or on its 5 s sweep, so a change reaches the stream up to 7.5 s late. Each viewer holds one of the daemon's scoped observers, which `seatd subscribe` shares; a refused stream is not asked for again until the viewer reconnects. Without `subscribe-events`, or while the stream is down, every pane's status is read each second, as before |
+| Workspace viewer, layout | Nothing: the daemon publishes no workspace change | `workspaceGet` every 5 s while the stream is live, every second without it; a closed connection is reopened on the same tick | Another client's layout edit has no event; the viewer's own edits apply from their reply at once |
+
 ## Disposable resource generations
 
 Wire 1 advertises `isolated-seats-v1`. Its three verbs are host-only before parsing. A separate launch verb
