@@ -74,14 +74,14 @@ rule:
             field: arguments
             has:
               all:
-                - not: { nthChild: 1 }
+                - not: { nthChild: { position: 1, ofRule: { not: { kind: comment } } } }
                 - matches: phase-object-expr
     - kind: call_expression
       all:
         - has: { field: function, regex: "^Object\\.defineProperties$" }
         - has:
             field: arguments
-            has: { nthChild: 2, matches: phase-object-expr }
+            has: { nthChild: { position: 2, ofRule: { not: { kind: comment } } }, matches: phase-object-expr }
     - kind: call_expression
       all:
         - has:
@@ -89,4 +89,4 @@ rule:
             regex: "^(Object\\.defineProperty|Reflect\\.(set|defineProperty|deleteProperty))$"
         - has:
             field: arguments
-            has: { nthChild: 2, matches: phase-key-expr }
+            has: { nthChild: { position: 2, ofRule: { not: { kind: comment } } }, matches: phase-key-expr }
