@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { JsonRecord } from "./acp.types.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import type { CallFacts } from "./acp-permission-call.policy.ts";
-import { type RuleVerdict, ruleVerdictOf } from "./acp-permission-rules.policy.ts";
+import { folderPlacesOf, type RuleVerdict, ruleVerdictOf } from "./acp-permission-rules.policy.ts";
 import {
   type PermissionScope,
   permissionScopeOf,
@@ -50,26 +50,27 @@ function verdict(
   facts: Partial<CallFacts> & { readonly tool: string },
   mode = "default",
 ): RuleVerdict | undefined {
+  const scope = scopeOf(permissions);
+  const folders = folderPlacesOf([CWD, ...scope.folders], realPlaceOf);
   return ruleVerdictOf(
-    { command: undefined, paths: [], url: undefined, ...facts },
-    { scope: scopeOf(permissions), mode, cwd: CWD, launchFolders: [], realPlaceOf },
+    { command: undefined, paths: [], url: undefined, ownTool: facts.tool, ...facts },
+    { scope, mode, cwd: CWD, folders, realPlaceOf },
   );
 }
 
-const read = (path: string): CallFacts => ({
-  tool: "Read",
-  paths: [path],
+/** A call `agy` itself names as `tool`. */
+const callOf = (tool: string, facts: Partial<CallFacts>): CallFacts => ({
+  tool,
+  ownTool: tool,
+  paths: [],
   command: undefined,
   url: undefined,
+  ...facts,
 });
-const edit = (path: string): CallFacts => ({
-  tool: "Edit",
-  paths: [path],
-  command: undefined,
-  url: undefined,
-});
-const bash = (command: string): CallFacts => ({ tool: "Bash", paths: [], command, url: undefined });
-const fetch = (url: string): CallFacts => ({ tool: "WebFetch", paths: [], command: undefined, url });
+const read = (path: string): CallFacts => callOf("Read", { paths: [path] });
+const edit = (path: string): CallFacts => callOf("Edit", { paths: [path] });
+const bash = (command: string): CallFacts => callOf("Bash", { command });
+const fetch = (url: string): CallFacts => callOf("WebFetch", { url });
 
 test.each([
   // Folder grants: inside, by spelling and by real place.
@@ -121,7 +122,7 @@ test.each([
   [
     "a read that names no path",
     {},
-    { tool: "Read", paths: [], command: undefined, url: undefined },
+    { tool: "Read", ownTool: "Read", paths: [], command: undefined, url: undefined },
     undefined,
   ],
   // Every place a call names must be allowed.
@@ -153,10 +154,15 @@ test.each([
   [
     "an Edit rule covers Write",
     { allow: ["Edit(//data/**)"] },
-    { ...edit("/data/a"), tool: "Write" },
+    { ...edit("/data/a"), tool: "Write", ownTool: "Write" },
     "allow",
   ],
-  ["a Read rule covers Grep", { allow: ["Read(//data/**)"] }, { ...read("/data/a"), tool: "Grep" }, "allow"],
+  [
+    "a Read rule covers Grep",
+    { allow: ["Read(//data/**)"] },
+    { ...read("/data/a"), tool: "Grep", ownTool: "Grep" },
+    "allow",
+  ],
   ["a Read rule does not cover an edit", { allow: ["Read(//data/**)"] }, edit("/data/a"), undefined],
   ["a rule's prefix sibling", { allow: ["Read(//data)"] }, read("/database/a"), undefined],
   ["a rule's letter case, for an allow", { allow: ["Read(//data/**)"] }, read("/DATA/a"), undefined],
@@ -192,7 +198,7 @@ test.each([
   [
     "an Edit deny covers MultiEdit",
     { deny: ["Edit"] },
-    { ...edit("/work/proj/a"), tool: "MultiEdit" },
+    { ...edit("/work/proj/a"), tool: "MultiEdit", ownTool: "MultiEdit" },
     "deny",
   ],
   // Ask wins over allow: Desktop answers.
@@ -282,16 +288,4 @@ test("plan mode lets only reads through by rule", () => {
   expect(verdict({ allow: ["Edit"] }, edit("/work/proj/a"), "plan")).toBeUndefined();
   expect(verdict({ allow: ["Read"] }, read("/data/a"), "plan")).toBe("allow");
   expect(verdict({ deny: ["Read"] }, read("/work/proj/a"), "plan")).toBe("deny");
-});
-
-test("without a way to read real places, no path or folder is proven", () => {
-  const facts = read("/work/proj/a");
-  const context = {
-    scope: scopeOf({ allow: ["Read(//work/**)"] }),
-    mode: "default",
-    cwd: CWD,
-    launchFolders: [],
-  };
-  expect(ruleVerdictOf(facts, { ...context, realPlaceOf: undefined })).toBeUndefined();
-  expect(ruleVerdictOf(facts, { ...context, realPlaceOf })).toBe("allow");
 });

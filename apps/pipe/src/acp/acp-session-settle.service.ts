@@ -25,7 +25,10 @@ function settleToolPermission(
   }
   const decision = permissionDecision(response, pending);
   let choice: "allow" | "reject" = "reject";
-  if (decision === true && !(pending.placeKey !== undefined && state.launchRules?.isDenied === true)) {
+  const isDenied =
+    (pending.placeKey !== undefined && state.launchRules?.isDenied === true) ||
+    pending.isDeniedNow?.() === true;
+  if (decision === true && !isDenied) {
     choice = "allow";
   }
   const picked = pickPermissionOption(pending.options, choice);

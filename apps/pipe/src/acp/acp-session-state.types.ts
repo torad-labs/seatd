@@ -23,6 +23,8 @@ type PendingPermission =
       readonly inputKey: string;
       readonly toolUseId: string;
       readonly placeKey?: string | undefined;
+      /** Whether Desktop's rules deny the call now, so an approval given after a newer deny is refused. */
+      readonly isDeniedNow?: (() => boolean) | undefined;
     }
   | {
       readonly kind: "place";

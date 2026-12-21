@@ -19,7 +19,9 @@ const STOPPED_REASON = "cancelled";
 /** What Claude Code names an interrupted turn's error. */
 const INTERRUPTED_ERROR = "interrupted";
 
-type StoppedTerminalReason = "aborted_tools" | "aborted_streaming";
+const STOPPED_TERMINAL_REASONS = ["aborted_tools", "aborted_streaming"] as const;
+
+type StoppedTerminalReason = (typeof STOPPED_TERMINAL_REASONS)[number];
 
 interface StoppedResultFields {
   readonly subtype: "error_during_execution";
@@ -61,6 +63,7 @@ function isStoppedResult(line: Readonly<Record<string, unknown>>): boolean {
     line.subtype === "error_during_execution" &&
     line.is_error === true &&
     line.stop_reason === STOPPED_REASON &&
+    STOPPED_TERMINAL_REASONS.some((reason) => reason === line.terminal_reason) &&
     Array.isArray(errors) &&
     errors[0] === INTERRUPTED_ERROR
   );

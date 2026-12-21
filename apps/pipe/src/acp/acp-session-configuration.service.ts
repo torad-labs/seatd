@@ -6,6 +6,7 @@ import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { folderPlacesOf } from "./acp-permission-rules.policy.ts";
 import { launchRulesOf, permissionScopeOf, permissionsRefusalOf } from "./acp-permission-scope.policy.ts";
 import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 import { releaseServedChange } from "./acp-served-change.service.ts";
@@ -203,6 +204,8 @@ async function handleApplyFlagSettings(
     const scope = permissionScopeOf(settings, state.deps.home);
     if (scope !== undefined) {
       state.permissionScope = scope;
+      const { cwd, launch, realPlaceOf } = state.deps;
+      state.permissionPlaces = folderPlacesOf([cwd, ...launch.addDirs, ...scope.folders], realPlaceOf);
       state.launchRules = launchRulesOf(scope);
       state.approvedSessionPlaces.clear();
       state.deps.writeLine(controlOk(requestId));

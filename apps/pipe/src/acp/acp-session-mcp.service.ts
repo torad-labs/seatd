@@ -62,6 +62,8 @@ interface AcpSessionState {
   launchRules?: LaunchRules;
   /** Desktop's last `permissions` write, which decides `agy`'s permission requests before a card is drawn. */
   permissionScope?: PermissionScope | undefined;
+  /** The scope's folders, the working directory and the launch folders, bound when the scope was accepted. */
+  permissionPlaces?: readonly string[] | undefined;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   externalHttpTargets?: ExternalHttpRoutes | undefined;

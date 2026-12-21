@@ -1,5 +1,6 @@
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import type { CallFacts } from "./acp-permission-call.policy.ts";
+import { commandAllows, commandCaught, isUnreadableCommand } from "./acp-permission-command.policy.ts";
 import {
   CONTROL_CHARACTER,
   EDIT_FAMILY,
@@ -19,22 +20,20 @@ import {
  * a read inside a granted folder, answers yes without one. Anything not proven allowed is asked of Desktop, as every
  * call was before. Proof is strict and a deny is generous:
  *
+ * - a rule allows only the tool `agy` itself names the call as (`CallFacts.ownTool`): a card named from a title or a
+ *   guess may be denied or asked, never allowed; a deny or an ask names either tool;
  * - a path is allowed only when the call names it, it has no control character, `~` or `.`/`..` part, and both its
  *   spelled form and its real one (symbolic links followed, `realPlaceOf`) fall inside the rule or the folder; a path
- *   is denied when either form matches, letter case ignored;
- * - a command is allowed by a prefix rule only when it has no shell operator, substitution or redirection, so
- *   `git status; rm -rf ~` is never a `git status` command; a deny looks at each part of the command;
+ *   is denied when either form matches, letter case ignored. A granted folder is bound to its real place when Desktop's
+ *   write is accepted (`folderPlacesOf`), so a link retargeted later grants nothing new;
+ * - a command is read as `acp-permission-command.policy.ts` says, and one the shell would rewrite before running is
+ *   asked wherever a deny or an ask names commands;
  * - an MCP server rule allows only a tool whose name splits into that server and one tool unambiguously;
  * - a rule never decides the launch tool (`START_SESSION`): a place is always Desktop's to approve, and launch rules are
  *   their own (`acp-launch-rules.policy.ts`).
  */
 
 const DOT_PARTS = /(?:^|\/)\.\.?(?:\/|$)/u;
-/** What makes a command more than one plain command: operators, substitution, redirection, escapes, line breaks. */
-const SHELL_SYNTAX = /[;&|<>`$(){}\\\n\r]/u;
-const COMMAND_SPLIT = /\$\(|[;&|<>`(){}\n\r]/u;
-const LEADING_ASSIGNMENTS = /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+/u;
-const COMMAND_WRAPPERS = ["sudo", "command", "exec", "nohup", "time", "env", "nice"];
 const REGEX_SPECIAL = /[.+^$|()]/gu;
 const TRAILING_DOT = /\.$/u;
 
@@ -43,8 +42,8 @@ interface VerdictContext {
   /** Desktop's permission mode. */
   readonly mode: string;
   readonly cwd: string;
-  /** Folders the session was started with (`--add-dir`). */
-  readonly launchFolders: readonly string[];
+  /** The session's folders, each as spelled and as it really was when Desktop's write was accepted. */
+  readonly folders: readonly string[];
   /** A path's real form, symbolic links followed; undefined when it cannot be known. */
   readonly realPlaceOf: ((path: string) => string | undefined) | undefined;
 }
@@ -74,7 +73,11 @@ function globSourceOf(pattern: string): string {
   let source = "";
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index] ?? "";
-    if (char === "*" && pattern[index + 1] === "*") {
+    if (char === "*" && pattern[index + 1] === "*" && pattern[index + 2] === "/") {
+      // `**/` is any number of folders, none included: `a/**/b` names `a/b` too.
+      source += "(?:.*/)?";
+      index += 2;
+    } else if (char === "*" && pattern[index + 1] === "*") {
       source += ".*";
       index += 1;
     } else if (char === "*") {
@@ -135,32 +138,6 @@ function somePathMatches(views: readonly PathView[], passes: (path: string) => b
   return views.some((view) => passes(view.spelled) || (view.real !== undefined && passes(view.real)));
 }
 
-/** The command's parts, each without leading assignments or a plain wrapper, for a deny or an ask to look at. */
-function commandPartsOf(command: string): readonly string[] {
-  return command.split(COMMAND_SPLIT).map((part) => {
-    let text = part.trim().replace(LEADING_ASSIGNMENTS, "");
-    for (const wrapper of COMMAND_WRAPPERS) {
-      if (text.startsWith(`${wrapper} `)) {
-        text = text
-          .slice(wrapper.length + 1)
-          .trim()
-          .replace(LEADING_ASSIGNMENTS, "");
-      }
-    }
-    return text;
-  });
-}
-
-function commandIs(
-  command: string,
-  specifier: { readonly text: string; readonly isPrefix: boolean },
-): boolean {
-  if (specifier.isPrefix) {
-    return command === specifier.text || command.startsWith(`${specifier.text} `);
-  }
-  return command === specifier.text;
-}
-
 function hostOf(url: string | undefined): string | undefined {
   if (url === undefined || !URL.canParse(url)) {
     return undefined;
@@ -174,11 +151,7 @@ function hostOf(url: string | undefined): string | undefined {
 
 function specifierAllows(specifier: Specifier, facts: CallFacts, views: readonly PathView[]): boolean {
   if (specifier.kind === "command") {
-    const command = facts.command?.trim();
-    if (command === undefined || (specifier.isPrefix && SHELL_SYNTAX.test(command))) {
-      return false;
-    }
-    return commandIs(command, specifier);
+    return commandAllows(facts.command, specifier);
   }
   if (specifier.kind === "path") {
     return everyPathProven(views, (path) => matchesPattern(path, specifier.pattern, false));
@@ -192,12 +165,7 @@ function specifierAllows(specifier: Specifier, facts: CallFacts, views: readonly
 
 function specifierCatches(specifier: Specifier, facts: CallFacts, views: readonly PathView[]): boolean {
   if (specifier.kind === "command") {
-    const command = facts.command?.trim();
-    if (command === undefined) {
-      return false;
-    }
-    const loose = { text: specifier.text.toLowerCase(), isPrefix: specifier.isPrefix };
-    return [command, ...commandPartsOf(command)].some((part) => commandIs(part.toLowerCase(), loose));
+    return commandCaught(facts.command, specifier);
   }
   if (specifier.kind === "path") {
     return somePathMatches(views, (path) => matchesPattern(path, specifier.pattern, true));
@@ -208,7 +176,7 @@ function specifierCatches(specifier: Specifier, facts: CallFacts, views: readonl
 
 function ruleCatches(rule: PermissionRule, facts: CallFacts, views: readonly PathView[]): boolean {
   return (
-    coversTool(rule, facts.tool, false) &&
+    [facts.tool, facts.ownTool].some((tool) => tool !== undefined && coversTool(rule, tool, false)) &&
     (rule.specifier === undefined || specifierCatches(rule.specifier, facts, views))
   );
 }
@@ -220,19 +188,39 @@ function ruleAllows(rule: PermissionRule, facts: CallFacts, views: readonly Path
   );
 }
 
-/** Whether every path the call names is inside the session's folders, both as spelled and as it really is. */
-function isInsideGrantedFolders(views: readonly PathView[], context: VerdictContext): boolean {
-  const folders = [context.cwd, ...context.launchFolders, ...context.scope.folders]
+/**
+ * The session's folders as spelled and as they really are now: Desktop's write's folders, the working directory and
+ * the folders the session was started with. Bound when the write is accepted, so a link moved later moves nothing.
+ */
+function folderPlacesOf(
+  folders: readonly string[],
+  realPlaceOf: ((path: string) => string | undefined) | undefined,
+): readonly string[] {
+  return folders
     .filter((folder) => folder.startsWith("/"))
     .flatMap((folder) => {
       const spelled = normalPathOf(folder);
-      const real = context.realPlaceOf?.(spelled);
+      const real = realPlaceOf?.(spelled);
       if (real === undefined) {
         return [spelled];
       }
       return [spelled, real];
     });
+}
+
+/** Whether every path the call names is inside the session's folders, both as spelled and as it really is. */
+function isInsideGrantedFolders(views: readonly PathView[], folders: readonly string[]): boolean {
   return everyPathProven(views, (path) => folders.some((folder) => isInside(path, folder)));
+}
+
+/** Whether the call runs a command its text does not show while a deny or an ask names commands. */
+function isUnreadableBashCall(facts: CallFacts, scope: PermissionScope): boolean {
+  const namesCommands = [...scope.deny, ...scope.ask].some(
+    (rule) => rule.tool === "Bash" && rule.specifier?.kind === "command",
+  );
+  return (
+    namesCommands && (facts.tool === "Bash" || facts.ownTool === "Bash") && isUnreadableCommand(facts.command)
+  );
 }
 
 /**
@@ -248,11 +236,11 @@ function ruleVerdictOf(facts: CallFacts, context: VerdictContext): RuleVerdict |
   if (scope.deny.some((rule) => ruleCatches(rule, facts, views))) {
     return "deny";
   }
-  if (scope.ask.some((rule) => ruleCatches(rule, facts, views))) {
+  if (scope.ask.some((rule) => ruleCatches(rule, facts, views)) || isUnreadableBashCall(facts, scope)) {
     return "ask";
   }
-  // Plan mode changes nothing: only a read may be let through there.
-  if (context.mode === "plan" && !READ_FAMILY.has(facts.tool)) {
+  // Only the tool `agy` names the call as is allowed. Plan mode changes nothing: only a read may be let through there.
+  if (facts.ownTool !== facts.tool || (context.mode === "plan" && !READ_FAMILY.has(facts.tool))) {
     return undefined;
   }
   if (scope.allow.some((rule) => ruleAllows(rule, facts, views))) {
@@ -260,11 +248,11 @@ function ruleVerdictOf(facts: CallFacts, context: VerdictContext): RuleVerdict |
   }
   const isGrantedFolderCall =
     READ_FAMILY.has(facts.tool) || (EDIT_FAMILY.has(facts.tool) && context.mode === "acceptEdits");
-  if (isGrantedFolderCall && isInsideGrantedFolders(views, context)) {
+  if (isGrantedFolderCall && isInsideGrantedFolders(views, context.folders)) {
     return "allow";
   }
   return undefined;
 }
 
 export type { RuleVerdict, VerdictContext };
-export { ruleVerdictOf };
+export { folderPlacesOf, ruleVerdictOf };

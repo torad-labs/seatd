@@ -287,8 +287,10 @@ behind messages only, behind a request, unknown). It is answered `applied` only 
 becomes the next one Codex is given; a running turn is stopped for it, and a message still being
 prepared is stopped as soon as Codex names its own turn, never during its handoff. A message that would
 still follow another message is answered `too_late`, keeps its place and stops nothing. Stop is
-decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends cancelled,
-never as an error. A message being prepared (Codex starting, its handoff, the moment before its
+decided by the same phases (`codex-stop.policy.ts`): a running turn is stopped, and ends as Claude
+Code ends a stopped turn (`acp-stop-reason.policy.ts`): an `error_during_execution` result with
+`errors` starting `interrupted`, `terminal_reason` `aborted_tools` or `aborted_streaming`, and stop
+reason `cancelled`. A message being prepared (Codex starting, its handoff, the moment before its
 turn) is answered cancelled at once and is never given to Codex as a turn; the handoff runs to its
 end, and the next message's turn carries the stopped message first, marked `[Request interrupted by
 user]` as Claude Code marks one, so Codex's conversation holds what Desktop shows. With nothing
@@ -301,18 +303,30 @@ Desktop owns its SDK servers. An explicit session location requires Desktop's ap
 bypass mode. Approval is for the exact arguments shown, once. An edited or mismatched reply
 does not run the original call. A cancellation, timeout or failed approval is not a user denial.
 
-For `apply_flag_settings`, the bridge accepts rule-only updates to `permissions.ask` and
-`permissions.deny` containing the exact name `mcp__ccd_session__start_session`. Deny wins;
-ask also covers suggestions that have no location. An empty list clears the corresponding
-restriction. A model switch keeps these updates separate from effort changes. Other permission
-writes, including mixed writes, return `unsupported_request` without a partial update. So
-does a settings write that is not exactly `{ effortLevel }`. A refusal names what it did not
-apply: the write's top-level keys, the permission kinds, and whether a kind or a rule inside
-an accepted kind was refused. It gives names only, sorted, cut and capped; stripping can make
-two keys print alike, so the list is not a count of distinct keys. No rule text, folder or
-setting value is in the reply, because Desktop logs it.
-The bridge does not implement Claude's general file, shell or managed rules. It does not turn
-a suggestion into a saved rule or choose a standing ACP grant for a single approval.
+For `apply_flag_settings`, a `permissions` write is Desktop's whole permission scope and replaces
+the one before (`acp-permission-scope.policy.ts`). It may hold `allow`, `deny`, `ask` and
+`additionalDirectories`; a write with any other key, or a rule the bridge cannot read, is refused
+whole with `unsupported_request`, and nothing of it is applied. An accepted write clears the
+session's one-time place approvals and binds each granted folder to its real place at that moment.
+The rules then decide each call `agy` asks leave for (`acp-permission-rules.policy.ts`), deny
+first, then ask, then allow, as Claude Code does. A deny answers `agy` no without a card, an ask
+always draws one, even in bypass, and an allow, or a read inside a granted folder (an edit there in
+`acceptEdits`), answers yes without one. An allow must be proven: the tool `agy` itself names the
+call as, every place the call names, spelled and with links followed, and a command with no shell
+syntax. A deny is generous: either form of a place, a command's parts with quoting, spacing and
+wrappers set aside (`acp-permission-command.policy.ts`), and a command the shell would rewrite is
+asked wherever a deny or an ask names commands. A deny Desktop writes while a card is open refuses
+the call even if Desktop approves the card. The launch tool `mcp__ccd_session__start_session` is
+never decided by a general rule: its exact-name deny and ask rules are launch rules, deny winning
+and ask also covering suggestions with no location. Desktop's `disableBypassPermissionsMode` and
+SSH `workingDirectoriesAsGiven` keys are refused by name. A model switch keeps permission writes
+separate from effort changes, and a settings write that is not a permission write or exactly
+`{ effortLevel }` is refused. A refusal names what it did not apply: the write's top-level keys,
+the permission kinds, and whether a kind or a rule inside an accepted kind was refused. It gives
+names only, sorted, cut and capped; stripping can make two keys print alike, so the list is not a
+count of distinct keys. No rule text, folder or setting value is in the reply, because Desktop logs
+it. The bridge does not turn a suggestion into a saved rule or choose a standing ACP grant for a
+single approval.
 
 ## Workspace layout
 

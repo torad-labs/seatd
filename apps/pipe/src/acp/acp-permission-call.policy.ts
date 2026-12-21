@@ -1,16 +1,23 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
+import { DIRECT_MCP_PREFIX } from "./acp-mcp-cards.policy.ts";
+import { isTaskToolName } from "./acp-task-cards.policy.ts";
+import { kindCardOf, namedToolCardOf } from "./acp-tool-cards.policy.ts";
 
 /*
  * What Desktop's permission rules read of a call `agy` asks leave for (#135, `acp-permission-rules.policy.ts`): the
  * tool its card names, and from the call itself every place it names, its command and its URL. Nothing here is trusted
  * beyond what the call says, and a place the call names anywhere counts, so a call is allowed only for every place it
- * touches.
+ * touches. The tool `agy` itself names the call as is kept beside the card's: a card named from the call's title or
+ * from arguments the model chose may be denied or asked, never allowed.
  */
 
 /** A permission request's call, as far as rules read it. */
 interface CallFacts {
+  /** The tool the call's card names. */
   readonly tool: string;
+  /** The tool `agy`'s own name or kind for the call names; undefined when only a title or a guess names one. */
+  readonly ownTool: string | undefined;
   /** The command, or undefined when the call names none or names it as words that do not join back unchanged. */
   readonly command: string | undefined;
   /** Every path the call names, as named. */
@@ -68,6 +75,48 @@ function commandOf(raw: JsonRecord): string | undefined {
   return undefined;
 }
 
+/**
+ * The tool `agy` itself names the call as: its own tool name or kind, or for an MCP card, the card's tool when `agy`
+ * named the call as an MCP call. A title, a task tool or arguments alone (a `ServerName` on another tool) name none.
+ */
+function ownToolOf(call: JsonRecord, tool: string): string | undefined {
+  const name = stringField(call, "name") ?? "";
+  if (isTaskToolName(name)) {
+    return undefined;
+  }
+  if (name === "call_mcp_tool" || name.startsWith(DIRECT_MCP_PREFIX)) {
+    if (tool.startsWith("mcp__")) {
+      return tool;
+    }
+    return undefined;
+  }
+  const raw = recordField(call, "rawInput") ?? {};
+  return (namedToolCardOf(call, raw, "") ?? kindCardOf(call, raw, ""))?.name;
+}
+
+/** Every text under an argument whose name names a place, at any depth, leaving out arguments that carry text. */
+function placesIn(value: unknown, isPlace: boolean, into: string[]): void {
+  if (typeof value === "string") {
+    if (isPlace) {
+      into.push(value);
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const element of value) {
+      placesIn(element, isPlace, into);
+    }
+    return;
+  }
+  if (isJsonRecord(value)) {
+    for (const [key, inner] of Object.entries(value)) {
+      if (!TEXT_KEYS.has(key)) {
+        placesIn(inner, isPlace || PATH_KEY.test(key), into);
+      }
+    }
+  }
+}
+
 /** The facts of `call`, the ACP tool call of a permission request whose card names `tool`. */
 function callFactsOf(tool: string, call: JsonRecord): CallFacts {
   const raw = recordField(call, "rawInput") ?? {};
@@ -82,13 +131,15 @@ function callFactsOf(tool: string, call: JsonRecord): CallFacts {
       paths.push(...textsOf(entry.path));
     }
   }
-  for (const [key, value] of Object.entries(raw)) {
-    if (PATH_KEY.test(key) && !TEXT_KEYS.has(key)) {
-      paths.push(...textsOf(value));
-    }
-  }
+  placesIn(raw, false, paths);
   const url = URL_KEYS.map((key) => stringField(raw, key)).find((value) => value !== undefined);
-  return { tool, command: commandOf(raw), paths: paths.filter((path) => path.length > 0), url };
+  return {
+    tool,
+    ownTool: ownToolOf(call, tool),
+    command: commandOf(raw),
+    paths: paths.filter((path) => path.length > 0),
+    url,
+  };
 }
 
 export type { CallFacts };

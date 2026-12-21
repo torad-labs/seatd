@@ -1,0 +1,64 @@
+import { expect, test } from "bun:test";
+import { findControlReply } from "./_acp-fake.ts";
+import {
+  askedOfDesktop,
+  CWD,
+  commandCall,
+  end,
+  selected,
+  startSession,
+  turn,
+  write,
+} from "./_acp-permission-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { JsonRecord } from "./acp.types.ts";
+import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
+
+/*
+ * What Desktop's permission rules refuse a whole session long (#135): a card `agy`'s own call does not name is never
+ * allowed by a rule, and a deny Desktop writes while a card is open refuses the call even when Desktop approves it.
+ */
+
+function cardOf(
+  world: { readonly emitted: readonly JsonRecord[] },
+  toolUseId: string,
+): JsonRecord | undefined {
+  return world.emitted.find((line) => stringField(recordField(line, "request"), "tool_use_id") === toolUseId);
+}
+
+test("a call agy names nothing of, titled as a read, is asked of Desktop rather than allowed", async () => {
+  const titled = { kind: "other", title: "Read", rawInput: { path: `${CWD}/a.ts` } };
+  const world = startSession("default", [titled]);
+  try {
+    await write(world, "w-1", { allow: ["Read"] });
+    await turn(world, 1);
+    expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_name)).toEqual(["Read"]);
+    expect(
+      world.answers.filter((answer) => recordField(answer.result, "outcome")?.outcome === "selected"),
+    ).toEqual([]);
+  } finally {
+    await end(world);
+  }
+});
+
+test("a deny written while a card is open refuses the call Desktop then approves", async () => {
+  const world = startSession("default", [commandCall("rm -rf build")], undefined, true);
+  try {
+    await turn(world, 1);
+    await write(world, "w-1", { deny: ["Bash(rm:*)"] });
+    const card = cardOf(world, "call-1");
+    world.stdin.push({
+      type: "control_response",
+      response: wireObject([
+        ["subtype", "success"],
+        ["request_id", card?.request_id ?? ""],
+        ["response", { behavior: "allow" }],
+      ]),
+    });
+    await waitUntil(() => world.answers.length > 0, "agy's answer");
+    expect(world.answers).toEqual([{ id: 1, result: selected("reject") }]);
+    expect(findControlReply(world.emitted, "w-1")).toBeDefined();
+  } finally {
+    await end(world);
+  }
+});

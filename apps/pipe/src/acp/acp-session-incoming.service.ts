@@ -69,7 +69,7 @@ function verdictOf(state: AcpSessionState, tool: string, call: JsonRecord): Rule
     scope,
     mode: state.permissionMode,
     cwd: state.deps.cwd,
-    launchFolders: state.deps.launch.addDirs,
+    folders: state.permissionPlaces ?? [],
     realPlaceOf: state.deps.realPlaceOf,
   });
 }
@@ -140,6 +140,8 @@ function handlePermissionRequest(
     inputKey: placeKey ?? permissionInputKey(card.input),
     toolUseId,
     placeKey,
+    // A deny Desktop writes while the card is open still refuses the call, whatever Desktop answers the card.
+    isDeniedNow: (): boolean => verdictOf(state, card.name, call) === "deny",
   });
   tellSessionState(state, live);
   // In bypass ACP would allow this call, but the place, or a call an ask rule names, still needs Desktop's decision.
