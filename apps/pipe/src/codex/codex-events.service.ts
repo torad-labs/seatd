@@ -1,7 +1,8 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
+import type { CardOutcome } from "../acp/acp-card-decision.policy.ts";
 import { EMPTY_USAGE } from "../acp/acp-control.policy.ts";
 import { controlCancelRequest, mcpMessageRequest } from "../acp/acp-control-frames.policy.ts";
-import type { CodexConnection, CodexState } from "./codex.types.ts";
+import type { CodexConnection, CodexLineState, CodexState } from "./codex.types.ts";
 import { endTurnAsLost } from "./codex-turn-completion.service.ts";
 
 /*
@@ -12,12 +13,31 @@ import { endTurnAsLost } from "./codex-turn-completion.service.ts";
 const JSON_RPC_INTERNAL_ERROR = -32_603;
 const DEFAULT_MCP_TIMEOUT_MS = 60_000;
 
+/**
+ * Settles the approval card `questionId`, if it is still open, by `outcome`: the Codex that asked is told to accept only
+ * for an approval of the exact call the card showed, and to decline for anything else. False when no such card is
+ * open, as one answered or withdrawn already is, so a late or repeated answer settles nothing.
+ */
+function settleApproval(state: CodexLineState, questionId: string, outcome: CardOutcome): boolean {
+  const approval = state.pendingApprovals.get(questionId);
+  if (approval === undefined) {
+    return false;
+  }
+  state.pendingApprovals.delete(questionId);
+  let decision = "decline";
+  if (outcome.kind === "approved") {
+    decision = "accept";
+  }
+  approval.connection.respond(approval.rpcId, { decision });
+  return true;
+}
+
+/** Withdraws every open approval card, declined to the Codex that asked, and tells Desktop to drop each. */
 function dropApprovals(state: CodexState): void {
-  for (const [questionId, rpcId] of state.pendingApprovals.entries()) {
-    state.live?.connection.respond(rpcId, { decision: "decline" });
+  for (const questionId of [...state.pendingApprovals.keys()]) {
+    settleApproval(state, questionId, { kind: "cancelled", by: "turn-ended" });
     state.deps.writeLine(controlCancelRequest(questionId));
   }
-  state.pendingApprovals.clear();
 }
 
 function expirePendingMcp(
@@ -104,5 +124,6 @@ export {
   dropApprovals,
   forwardSdkToDesktop,
   JSON_RPC_INTERNAL_ERROR,
+  settleApproval,
   settlePendingMcp,
 };

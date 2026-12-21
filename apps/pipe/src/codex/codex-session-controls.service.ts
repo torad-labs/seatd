@@ -1,4 +1,5 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
+import { cardOutcomeOf } from "../acp/acp-card-decision.policy.ts";
 import { contextUsageResponse } from "../acp/acp-context-usage.policy.ts";
 import { initializedResponse, mcpStatusResponse } from "../acp/acp-control-frames.policy.ts";
 import { gatewayModelsNoteOf } from "../acp/acp-gateway-models.policy.ts";
@@ -6,7 +7,7 @@ import { codexDeveloperInstructionsOf, desktopGuidanceOf } from "../acp/acp-guid
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
 import { parseInitializeMcpRequest } from "../acp/acp-mcp.policy.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
-import { JSON_RPC_INTERNAL_ERROR } from "./codex-events.service.ts";
+import { JSON_RPC_INTERNAL_ERROR, settleApproval } from "./codex-events.service.ts";
 import { ensureLiveCodex } from "./codex-open.service.ts";
 import { desktopCodexModelOf } from "./codex-protocol.policy.ts";
 import { codexContextInputOf } from "./codex-usage.policy.ts";
@@ -23,17 +24,9 @@ function handleCodexControlResponse(state: CodexState, line: JsonRecord): void {
   if (response === undefined || requestId === undefined) {
     return;
   }
-  const approvalRpcId = state.pendingApprovals.get(requestId);
-  if (approvalRpcId !== undefined) {
-    state.pendingApprovals.delete(requestId);
-    const body = recordField(response, "response");
-    const isAllowed =
-      stringField(response, "subtype") === "success" && stringField(body, "behavior") === "allow";
-    let decision = "decline";
-    if (isAllowed) {
-      decision = "accept";
-    }
-    state.live?.connection.respond(approvalRpcId, { decision });
+  const approval = state.pendingApprovals.get(requestId);
+  if (approval !== undefined) {
+    settleApproval(state, requestId, cardOutcomeOf(response, approval));
     return;
   }
   const mcp = state.pendingMcp.get(requestId);
