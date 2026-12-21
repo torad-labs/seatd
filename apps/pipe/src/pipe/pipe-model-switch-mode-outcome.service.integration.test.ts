@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
 import { asDesktop } from "./_pipe-desktop.ts";
+import { answerLine, askLine, modesOn, saidLine, toldOf } from "./_pipe-mode-scene.ts";
 import { inScene, PROGRAM, until } from "./_pipe-scene.ts";
 import { acceptSwitch, cliArgv, switchPlan, wireHost } from "./_pipe-switch-scene.ts";
 import { DESKTOP_SESSION, INITIALIZE, PLAIN_ARGS, SET_TRANSLATOR } from "./_pipe-turn-scene.ts";
@@ -144,47 +145,31 @@ const ROWS: readonly Row[] = [
     ],
     seeded: "default",
   },
+  {
+    name: "a mode the program accepted stands over an earlier request it never answered",
+    launched: "default",
+    steps: [
+      { ask: "plan", answer: "none" },
+      { ask: "acceptEdits", answer: "success" },
+    ],
+    seeded: "acceptEdits",
+  },
+  {
+    name: "a bypass the program accepted stands over an earlier request it never answered",
+    launched: "default",
+    steps: [
+      { ask: "acceptEdits", answer: "none" },
+      { ask: "bypassPermissions", answer: "success" },
+    ],
+    seeded: "bypassPermissions",
+  },
+  {
+    name: "the bypass the program says it is still in does not drop a refused move off it",
+    launched: "bypassPermissions",
+    steps: [{ ask: "default", answer: "error", first: "bypassPermissions" }],
+    seeded: "default",
+  },
 ];
-
-function askLine(id: string, mode: string): string {
-  return `{"type":"control_request","request_id":"${id}","request":{"subtype":"set_permission_mode","mode":"${mode}"}}`;
-}
-
-function answerLine(id: string, answer: Answer): string {
-  if (answer === "error") {
-    return `{"type":"control_response","response":{"subtype":"error","request_id":"${id}","error":"mode refused"}}`;
-  }
-  return `{"type":"control_response","response":{"subtype":"success","request_id":"${id}","response":{}}}`;
-}
-
-function saidLine(mode: string): string {
-  return `{"type":"system","subtype":"status","status":null,"permissionMode":"${mode}","session_id":"s-1"}`;
-}
-
-/** What Desktop was told of request `id`: the subtype of each answer it was handed. */
-function toldOf(seen: readonly string[], id: string): readonly string[] {
-  return seen
-    .filter((line) => line.includes('"control_response"') && line.includes(`"request_id":"${id}"`))
-    .map((line) => {
-      if (line.includes('"subtype":"success"')) {
-        return "success";
-      }
-      return "error";
-    });
-}
-
-/** The modes named on a program's argv, in either spelling of the flag. */
-function modesOn(argv: readonly string[]): readonly string[] {
-  return argv.flatMap((arg, index) => {
-    if (arg === MODE_FLAG) {
-      return [argv[index + 1] ?? ""];
-    }
-    if (arg.startsWith(`${MODE_FLAG}=`)) {
-      return [arg.slice(MODE_FLAG.length + 1)];
-    }
-    return [];
-  });
-}
 
 /** The edges one step is played at. */
 interface Stage {

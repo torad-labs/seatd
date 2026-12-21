@@ -12,9 +12,10 @@
  *
  * Only two things are known to restrict, and no order of modes is invented beyond them: moving to plan, and moving
  * off a bypass the session is settled in. The mode a program says it is in (`status`) is its own word. Everything
- * here is read in the order it came, and a later word stands over an earlier one: a mode the program says after a
+ * here is read in the order it came, and a later word stands over an earlier one: a mode the program moves to after a
  * request stands over that request unless the program then accepts it, and an acceptance stands over a mode said
- * before it.
+ * before it and over every request asked before the accepted one. A request no answer can be matched to (no id, or
+ * an id another open request holds) counts as refused.
  *
  * What is kept here is a seed for the next program's argv. It is not a reading of the mode any program runs in.
  */
@@ -54,26 +55,55 @@ function isKeptRestriction(record: ModeRecord, request: ModeRequest): boolean {
   if (request.isOvertaken === true) {
     return false;
   }
-  return request.mode === PLAN_MODE || (record.settled ?? record.launched) === BYPASS_MODE;
+  if (request.mode === PLAN_MODE) {
+    return true;
+  }
+  return request.mode !== BYPASS_MODE && (record.settled ?? record.launched) === BYPASS_MODE;
 }
 
-/** The program answered request `id`. An answer to a request not kept changes nothing. */
+function overtaken(request: ModeRequest): ModeRequest {
+  return { ...request, isOvertaken: true };
+}
+
+/**
+ * The program answered request `id`. An answer to a request not kept changes nothing. An acceptance is the program's
+ * word as much as a mode it says: what was asked before the accepted request and is still open is overtaken by it.
+ */
 function modeAnswered(record: ModeRecord, id: string, isAccepted: boolean): ModeRecord {
-  const request = record.open.find((candidate) => candidate.id === id);
+  const at = record.open.findIndex((candidate) => candidate.id === id);
+  const request = record.open[at];
   if (request === undefined) {
     return record;
   }
+  if (isAccepted) {
+    const open = [...record.open.slice(0, at).map(overtaken), ...record.open.slice(at + 1)];
+    return { ...record, settled: request.mode, open };
+  }
   const open = record.open.filter((candidate) => candidate.id !== id);
-  if (isAccepted || isKeptRestriction(record, request)) {
+  if (isKeptRestriction(record, request)) {
     return { ...record, settled: request.mode, open };
   }
   return { ...record, open };
 }
 
-/** Desktop asked the running program for `mode` under request `id`. Asked again under the same id, it is one request. */
+/**
+ * Desktop asked for `mode` in a way no answer can be told to be its own: without an id, or under an id another
+ * request still open holds. Nothing can show the program took it, so it counts as refused at once.
+ */
+function modeUnanswerable(record: ModeRecord, mode: string): ModeRecord {
+  if (isKeptRestriction(record, { id: "", mode })) {
+    return { ...record, settled: mode };
+  }
+  return record;
+}
+
+/**
+ * Desktop asked the running program for `mode` under request `id`. A request still open under that id can no longer
+ * be told from this one by its answer, so it is settled as refused first.
+ */
 function modeRequested(record: ModeRecord, id: string, mode: string): ModeRecord {
-  const others = record.open.filter((request) => request.id !== id);
-  let asked: ModeRecord = { ...record, open: [...others, { id, mode }] };
+  const earlier = modeAnswered(record, id, false);
+  let asked: ModeRecord = { ...earlier, open: [...earlier.open, { id, mode }] };
   while (asked.open.length > OPEN_REQUESTS_KEPT) {
     const [oldest] = asked.open;
     asked = modeAnswered(asked, oldest?.id ?? id, false);
@@ -82,12 +112,15 @@ function modeRequested(record: ModeRecord, id: string, mode: string): ModeRecord
 }
 
 /**
- * The running program said it is in `mode` now. That is a later word than anything asked before it and not yet
- * answered: such a request changes the mode again only if the program goes on to accept it.
+ * The running program said it is in `mode` now. A mode it moved to is a later word than anything asked before it and
+ * not yet answered: such a request changes the mode again only if the program goes on to accept it.
  */
 function modeSaid(record: ModeRecord, mode: string): ModeRecord {
-  const open = record.open.map((request): ModeRequest => ({ ...request, isOvertaken: true }));
-  return { ...record, settled: mode, open };
+  if (mode === (record.settled ?? record.launched)) {
+    // The mode it was in already is no new word: what is open still stands by its own outcome.
+    return { ...record, settled: mode };
+  }
+  return { ...record, settled: mode, open: record.open.map(overtaken) };
 }
 
 /**
@@ -113,4 +146,12 @@ function isBypassSettled(record: ModeRecord): boolean {
 }
 
 export type { ModeRecord };
-export { isBypassSettled, modeAnswered, modeCarried, modeRequested, modeSaid, newModeRecord };
+export {
+  isBypassSettled,
+  modeAnswered,
+  modeCarried,
+  modeRequested,
+  modeSaid,
+  modeUnanswerable,
+  newModeRecord,
+};
