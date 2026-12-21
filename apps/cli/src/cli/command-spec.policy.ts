@@ -138,7 +138,7 @@ const SPEC_TABLE = {
   subscribe: spec({
     isOperandList: true,
     valueFlags: ["--group", "--silent-for", "--events", "--requester"],
-    switchFlags: ["--all", "--until-stdin-closes"],
+    switchFlags: ["--all", "--until-stdin-closes", "--assessed"],
   }),
   // `wait <seat>`, or `wait --capacity` with no seat: the seat is checked by the command, not the spec.
   wait: spec({

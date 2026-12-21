@@ -63,6 +63,17 @@ function scopedMetaOf(ctx: ConnectionContext, event: ScopedSeatEvent): ScopedMet
  * it, which no requester matches; for a seat with no stamp, its summary's launch facts. Read only for a subscriber
  * that filters by requester.
  */
+/** What the daemon assessed, for a subscriber that asked for it: only an activity event says it. */
+function assessedOf(
+  stream: ScopedStream,
+  event: ScopedSeatEvent,
+): { readonly assessedActivity?: Extract<ScopedSeatEvent, { readonly kind: "activity" }>["assessed"] } {
+  if (event.kind !== "activity" || stream.flavor.filter?.assessed !== true) {
+    return {};
+  }
+  return { assessedActivity: event.assessed };
+}
+
 function requesterOf(ctx: ConnectionContext, event: ScopedSeatEvent): string | null | undefined {
   if (event.requester !== undefined) {
     return event.requester;
@@ -133,6 +144,7 @@ export function deliverScopedToStream(
       ...meta,
       activity: event.activity,
       seq: event.seq,
+      ...assessedOf(stream, event),
     }),
   });
 }

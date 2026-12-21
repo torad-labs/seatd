@@ -1,16 +1,22 @@
+import type { ActivityState } from "#kernel/activity-record.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
+  ActivityAssessmentOptions,
   EventSubscription,
   ScopedEventActivity,
   ScopedObserverCapReached,
-  ScopedWantedKind,
   SeatExitNotice,
   SeatReplacedNotice,
   SeatSpawnedNotice,
 } from "./event.types.ts";
-import { type EventRegistration, fanOutScopedEvent } from "./event-delivery.service.ts";
+import {
+  assessedAmong,
+  type EventRegistration,
+  fanOutScopedEvent,
+  wantingKind,
+} from "./event-delivery.service.ts";
 import type { ScopedSeatObserver } from "./seat-observer.port.ts";
 
 interface ScopedSeatMeta {
@@ -27,15 +33,20 @@ interface ScopedEventState {
   outputObservers: number;
   /** Subscribers that name the kinds they want; with none, every subscriber wants every kind. */
   narrowingObservers: number;
+  /** Subscribers that asked for the assessed state; with none, a change of it alone is never built. */
+  assessedObservers: number;
   readonly logger: Logger | undefined;
   readonly registrations: Map<ScopedSeatObserver, EventRegistration>;
   readonly lastActivity: Map<SeatName, ScopedEventActivity>;
+  /** What each seat was last assessed to be doing; a seat with none here has not been assessed since it started. */
+  readonly lastAssessed: Map<SeatName, ActivityState>;
   readonly seatMeta: Map<SeatName, ScopedSeatMeta>;
   nextSeq: number;
 }
 
 function generationStarted(state: ScopedEventState, seat: SeatName): void {
   state.lastActivity.delete(seat);
+  state.lastAssessed.delete(seat);
   state.seatMeta.delete(seat);
 }
 
@@ -68,35 +79,16 @@ function metaOf(
   return { group: meta?.group, requester: meta?.requester, pid: meta?.pid, isPipe: meta?.isPipe };
 }
 
-/**
- * The subscribers that want `kind`. An event no subscriber wants is never numbered and its seat's metadata never read,
- * so a subscriber's kinds are checked here, before the event is built, not as it is handed over.
- */
-function wanting(
-  state: ScopedEventState,
-  kind: ScopedWantedKind,
-): ReadonlyMap<ScopedSeatObserver, EventRegistration> {
-  if (state.narrowingObservers === 0) {
-    return state.registrations;
-  }
-  const wanted = new Map<ScopedSeatObserver, EventRegistration>();
-  for (const [observer, registration] of state.registrations) {
-    if (observer.kinds === undefined || observer.kinds.has(kind)) {
-      wanted.set(observer, registration);
-    }
-  }
-  return wanted;
-}
-
 function publishSpawned(state: ScopedEventState, seat: SeatName, notice: SeatSpawnedNotice): void {
   state.lastActivity.set(seat, "working");
+  state.lastAssessed.delete(seat);
   state.seatMeta.set(seat, {
     group: notice.group,
     requester: notice.requester,
     pid: notice.pid,
     isPipe: notice.isPipe,
   });
-  const targets = wanting(state, "spawned");
+  const targets = wantingKind(state, "spawned");
   if (targets.size === 0) {
     return;
   }
@@ -116,18 +108,37 @@ function publishSpawned(state: ScopedEventState, seat: SeatName, notice: SeatSpa
   );
 }
 
-function publishActivity(state: ScopedEventState, seat: SeatName, activity: ScopedEventActivity): void {
-  if (state.lastActivity.get(seat) === activity) {
+/**
+ * A reading of a seat's activity: the word every subscriber hears, and what the reading assessed. A change of the word
+ * goes to every subscriber that wants activity. A change of the assessed state while the word stays, as when a seat
+ * assessed unknown, which reads `working`, is found to be working, goes only to those that asked for it, and is
+ * neither built nor numbered when none did. A seat not assessed since it started is unknown.
+ */
+function publishActivity(
+  state: ScopedEventState,
+  seat: SeatName,
+  reading: { readonly activity: ScopedEventActivity; readonly assessed: ActivityState },
+): void {
+  const { activity, assessed } = reading;
+  const isWordKept = state.lastActivity.get(seat) === activity;
+  if (isWordKept && (state.lastAssessed.get(seat) ?? "unknown") === assessed) {
     return;
   }
   state.lastActivity.set(seat, activity);
-  const targets = wanting(state, "activity");
+  state.lastAssessed.set(seat, assessed);
+  if (isWordKept && state.assessedObservers === 0) {
+    return;
+  }
+  let targets = wantingKind(state, "activity");
+  if (isWordKept) {
+    targets = assessedAmong(targets);
+  }
   if (targets.size === 0) {
     return;
   }
   fanOutScopedEvent(
     targets,
-    { kind: "activity", seat, seq: nextSequence(state), activity, ...metaOf(state, seat) },
+    { kind: "activity", seat, seq: nextSequence(state), activity, assessed, ...metaOf(state, seat) },
     { nextSeq: () => nextSequence(state), logger: state.logger },
   );
 }
@@ -138,7 +149,7 @@ function publishOutput(state: ScopedEventState, seat: SeatName): void {
     return;
   }
   fanOutScopedEvent(
-    wanting(state, "output"),
+    wantingKind(state, "output"),
     {
       kind: "output",
       seat,
@@ -152,7 +163,8 @@ function publishOutput(state: ScopedEventState, seat: SeatName): void {
 
 function publishExited(state: ScopedEventState, seat: SeatName, exit: SeatExitNotice): void {
   state.lastActivity.set(seat, "dead");
-  const targets = wanting(state, "exit");
+  state.lastAssessed.set(seat, "dead");
+  const targets = wantingKind(state, "exit");
   if (targets.size === 0) {
     return;
   }
@@ -184,11 +196,13 @@ function registerObserver(
 ): Result<EventSubscription, ScopedObserverCapReached> {
   const isOutputTaker = takesOutput(observer);
   const isNarrowing = observer.kinds !== undefined;
+  const isAssessedTaker = observer.takesAssessed === true;
   // The counts follow the registrations: an observer registered again is still one, and is removed once.
   const unsubscribe = (): void => {
     if (state.registrations.delete(observer)) {
       state.outputObservers -= Number(isOutputTaker);
       state.narrowingObservers -= Number(isNarrowing);
+      state.assessedObservers -= Number(isAssessedTaker);
     }
   };
   if (state.registrations.has(observer)) {
@@ -208,6 +222,7 @@ function registerObserver(
   state.registrations.set(observer, { isDiverged: false });
   state.outputObservers += Number(isOutputTaker);
   state.narrowingObservers += Number(isNarrowing);
+  state.assessedObservers += Number(isAssessedTaker);
   return ok({ unsubscribe });
 }
 
@@ -216,7 +231,8 @@ export interface ScopedEventHub {
   started(seat: SeatName): void;
   replaced(seat: SeatName, notice: SeatReplacedNotice): void;
   spawned(seat: SeatName, notice: SeatSpawnedNotice): void;
-  activityChanged(seat: SeatName, activity: ScopedEventActivity): void;
+  /** A reading of the seat's activity; `assessed` is what it assessed, and the word itself when not given. */
+  activityChanged(seat: SeatName, activity: ScopedEventActivity, reading?: ActivityAssessmentOptions): void;
   output(seat: SeatName): void;
   exited(seat: SeatName, exit: SeatExitNotice): void;
   forgetSeat(seat: SeatName): void;
@@ -235,9 +251,11 @@ export function createScopedEventHub(deps: {
     maxOutputFreeObservers: deps.maxOutputFreeObservers,
     outputObservers: 0,
     narrowingObservers: 0,
+    assessedObservers: 0,
     logger: deps.logger,
     registrations: new Map(),
     lastActivity: new Map(),
+    lastAssessed: new Map(),
     seatMeta: new Map(),
     nextSeq: 0,
   };
@@ -245,12 +263,16 @@ export function createScopedEventHub(deps: {
     started: (seat: SeatName): void => generationStarted(state, seat),
     replaced: (seat: SeatName, notice: SeatReplacedNotice): void => processReplaced(state, seat, notice),
     spawned: (seat: SeatName, notice: SeatSpawnedNotice): void => publishSpawned(state, seat, notice),
-    activityChanged: (seat: SeatName, activity: ScopedEventActivity): void =>
-      publishActivity(state, seat, activity),
+    activityChanged: (
+      seat: SeatName,
+      activity: ScopedEventActivity,
+      reading?: ActivityAssessmentOptions,
+    ): void => publishActivity(state, seat, { activity, assessed: reading?.assessed ?? activity }),
     output: (seat: SeatName): void => publishOutput(state, seat),
     exited: (seat: SeatName, exit: SeatExitNotice): void => publishExited(state, seat, exit),
     forgetSeat: (seat: SeatName): void => {
       state.lastActivity.delete(seat);
+      state.lastAssessed.delete(seat);
       state.seatMeta.delete(seat);
     },
     subscribe: (observer: ScopedSeatObserver): Result<EventSubscription, ScopedObserverCapReached> =>

@@ -671,6 +671,17 @@ attach token is limited to its own seat. The holder has a separate protocol, not
 client endpoint. See [Wire protocol 1](agent-integration.md#3-wire-protocol-1) for the
 handshake, framing, examples and typed client.
 
+A push subscription may narrow or widen what it receives, each behind its own capability, so a
+daemon that does not offer one answers a request naming it with a refusal rather than a stream
+that quietly differs. `subscribe-events-filter` narrows: the event kinds wanted and the principal
+whose seats are wanted. `subscribe-events-assessed` adds: `activity` events carry
+`assessedActivity`, the state the daemon assessed, `unknown` included, and one more comes when
+that changes while `activity` keeps its word. `activity` itself keeps protocol 1's words, which
+report an assessment of `unknown` as `working`, so neither an older peer nor a subscriber that
+asked for nothing sees any difference; the daemon builds no event for an assessed change when no
+subscriber asked for it. A seat not assessed since it started is `unknown`, and a new generation
+forgets what the seat was assessed.
+
 A Desktop child-seat Stop uses the roster episode ID, never a reusable seat name. For a scoped
 seat, `killEpisode` requires a host-managed scope; it refuses PID-scanned session scopes. For a
 scopeless held terminal, the holder must acknowledge the request for that terminal on the same

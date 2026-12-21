@@ -72,6 +72,8 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--events":
     "only these event kinds, comma-separated: spawned, activity, exit, output (diverged is always sent)",
   "--requester": "only seats this principal launched, as list shows it: host, a role, or seat:<name>",
+  "--assessed":
+    "activity events also carry assessedActivity, what the daemon assessed (unknown included), and one is sent when it changes",
   "--paste": "wrap the text in a bracketed paste",
   "--enter": "press Enter after the text",
   "--memory-high": "memory high-water mark, such as 512M or 8G; none removes the cap",

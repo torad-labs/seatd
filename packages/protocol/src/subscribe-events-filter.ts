@@ -7,6 +7,10 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
  * carry, and the filter leaves out part of that. `diverged` is always sent, since it says events were lost. A
  * daemon without the capability ignores the fields and sends everything, so a client sends them only to a daemon
  * that lists it, and the daemon's acknowledgement names the filter it applies.
+ *
+ * `assessed`, behind `subscribe-events-assessed`, is asked for the same way and adds instead: the subscriber's
+ * `activity` events carry what the daemon assessed (`assessedActivity`, `unknown` included), and one is sent when
+ * that changes even while `activity` keeps its word. A subscriber that does not ask is sent nothing more.
  */
 
 const FILTER_KINDS = ["spawned", "activity", "exit", "output"] as const;
@@ -54,6 +58,20 @@ function parseRequester(value: JsonValue | undefined, what: string): ParseResult
   return ok(value);
 }
 
+function parseAssessed(value: JsonValue | undefined, what: string): ParseResult<true | undefined> {
+  if (value === undefined) {
+    return ok(undefined);
+  }
+  if (value !== true) {
+    return malformed(`${what} assessed must be true when it is given`);
+  }
+  return ok(true);
+}
+
+/** Offered behind this capability: `subscribeEvents`' `assessed`, and `assessedActivity` on `activity` events. */
+export const SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY = "subscribe-events-assessed";
+export const SUBSCRIBE_EVENTS_ASSESSED_PLACE = 58;
+
 /** Offered behind this capability: `subscribeEvents`' `kinds` and `requester`. */
 export const SUBSCRIBE_EVENTS_FILTER_CAPABILITY = "subscribe-events-filter";
 export const SUBSCRIBE_EVENTS_FILTER_PLACE = 57;
@@ -69,6 +87,8 @@ export interface SubscribeEventsFilter {
   readonly kinds?: readonly ScopedFilterKind[];
   /** Only seats this principal launched, spelled as `seatd list` shows a requester: `host`, a role, `seat:<name>`. */
   readonly requester?: string;
+  /** `activity` events carry what the daemon assessed, and one is sent when that changes. */
+  readonly assessed?: true;
 }
 
 /** The filter `fields` name, or undefined when they name none; `what` names the frame in a refusal. */
@@ -84,12 +104,19 @@ export function readSubscribeEventsFilter(
   if (!requester.ok) {
     return requester;
   }
+  const assessed = parseAssessed(fields.assessed, what);
+  if (!assessed.ok) {
+    return assessed;
+  }
   let filter: SubscribeEventsFilter | undefined;
   if (kinds.value !== undefined) {
     filter = { kinds: kinds.value };
   }
   if (requester.value !== undefined) {
     filter = { ...filter, requester: requester.value };
+  }
+  if (assessed.value !== undefined) {
+    filter = { ...filter, assessed: true };
   }
   return ok(filter);
 }
@@ -102,6 +129,9 @@ export function writeSubscribeEventsFilter(filter: SubscribeEventsFilter | undef
   }
   if (filter?.requester !== undefined) {
     fields = { ...fields, requester: filter.requester };
+  }
+  if (filter?.assessed === true) {
+    fields = { ...fields, assessed: true };
   }
   return fields;
 }

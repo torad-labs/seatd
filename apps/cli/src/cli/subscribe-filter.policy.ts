@@ -9,6 +9,7 @@ import type { CommandTokens } from "./command-tokens.policy.ts";
 /*
  * `subscribe --group|--all` narrowed: `--events` names the kinds wanted, comma-separated, and `--requester` the
  * principal whose seats are wanted, as `seatd list` shows a seat's requester. Either one alone, both, or neither.
+ * `--assessed` asks that activity events also say what the daemon assessed.
  */
 
 function isFilterKind(word: string): word is ScopedFilterKind {
@@ -52,6 +53,9 @@ export function parseSubscribeFilter(
   }
   if (requester !== undefined) {
     filter = { ...filter, requester };
+  }
+  if (tokens.switches.has("--assessed")) {
+    filter = { ...filter, assessed: true };
   }
   return ok(filter);
 }

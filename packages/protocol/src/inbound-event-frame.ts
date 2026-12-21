@@ -5,11 +5,12 @@
  * breaking this client. A field present with a wrong type is a malformed frame in any lane, never a
  * silently dropped field.
  */
-import { type ScopedEventActivity, type ScopedEventIo, SEAT_EVENT_KIND } from "./event-kinds.ts";
+import { SEAT_EVENT_KIND } from "./event-kinds.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
-import type { ScopedEventFields, SeatEventMessage } from "./messages.types.ts";
+import type { SeatEventMessage } from "./messages.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { codeValue, optionalField, readScopedFields } from "./scoped-event-fields.ts";
 import { readSilenceEvent } from "./seat-silence.ts";
 import type { ViewportInput } from "./viewport-input.ts";
 
@@ -72,116 +73,6 @@ function readDetailedExit(frame: JsonObject, seat: string): ParseResult<SeatEven
     return malformed("detailed exit omittedLabels is not an array of strings");
   }
   return ok({ ...exit, omittedLabels });
-}
-
-function isScopedIo(value: JsonValue): ScopedEventIo | undefined {
-  if (value === "pty" || value === "pipe") {
-    return value;
-  }
-  return undefined;
-}
-
-function isScopedActivity(value: JsonValue): ScopedEventActivity | undefined {
-  if (value === "working" || value === "idle" || value === "waiting" || value === "dead") {
-    return value;
-  }
-  return undefined;
-}
-
-/**
- * Optional metadata appended by `subscribe-events`. A field absent is omitted so protocol-1 shapes stay exact; a
- * field present with a wrong type or value is a malformed frame, never a silently dropped field. Unknown keys a
- * newer daemon adds are ignored.
- */
-/** Reads one optional field: absent is fine; a wrong type or value is a malformed frame. */
-function optionalField<T>(
-  frame: JsonObject,
-  key: string,
-  read: (value: JsonValue) => T | undefined,
-  reason: string,
-): ParseResult<T | undefined> {
-  const value = frame[key];
-  if (value === undefined) {
-    return ok(undefined);
-  }
-  const readValue = read(value);
-  if (readValue === undefined) {
-    return malformed(reason);
-  }
-  return ok(readValue);
-}
-
-function groupValue(value: JsonValue): string | null | undefined {
-  if (value === null) {
-    return null;
-  }
-  if (typeof value === "string") {
-    return value;
-  }
-  return undefined;
-}
-
-function codeValue(value: JsonValue): number | null | undefined {
-  if (value === null) {
-    return null;
-  }
-  if (typeof value === "number" && Number.isSafeInteger(value)) {
-    return value;
-  }
-  return undefined;
-}
-
-function positiveSeq(value: JsonValue): number | undefined {
-  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) {
-    return value;
-  }
-  return undefined;
-}
-
-function withField(
-  fields: ScopedEventFields,
-  key: keyof ScopedEventFields,
-  value: ScopedEventFields[keyof ScopedEventFields] | undefined,
-): ScopedEventFields {
-  if (value === undefined) {
-    return fields;
-  }
-  return { ...fields, [key]: value };
-}
-
-function readScopedFields(frame: JsonObject): ParseResult<ScopedEventFields> {
-  const group = optionalField(frame, "group", groupValue, "scoped group is not a string or null");
-  if (!group.ok) {
-    return group;
-  }
-  const pid = optionalField(frame, "pid", codeValue, "scoped pid is not a safe integer or null");
-  if (!pid.ok) {
-    return pid;
-  }
-  const io = optionalField(frame, "io", isScopedIo, "scoped io is not pty or pipe");
-  if (!io.ok) {
-    return io;
-  }
-  const activity = optionalField(
-    frame,
-    "activity",
-    isScopedActivity,
-    "scoped activity is not working, idle, waiting or dead",
-  );
-  if (!activity.ok) {
-    return activity;
-  }
-  const seq = optionalField(frame, "seq", positiveSeq, "scoped seq is not a positive safe integer");
-  if (!seq.ok) {
-    return seq;
-  }
-  let fields: ScopedEventFields = {};
-  fields = withField(fields, "group", group.value);
-  fields = withField(fields, "pid", pid.value);
-  fields = withField(fields, "io", io.value);
-  fields = withField(fields, "activity", activity.value);
-  fields = withField(fields, "seq", seq.value);
-  return ok(fields);
 }
 
 type ExitMessage = Extract<SeatEventMessage, { readonly kind: "exit" }>;

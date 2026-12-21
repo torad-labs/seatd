@@ -873,6 +873,24 @@ $ seatd --json subscribe --all --events spawned,exit --requester seat:lead
   against one the CLI sends nothing and is refused with `BACKEND_DENIED`, exit 4. `--events` or `--requester` with a
   single `SEAT` exits 2.
 
+**`--assessed`** (`--group` and `--all` only) adds what the other flags narrow: each `activity` event also carries
+`assessedActivity`, the state the daemon assessed, `unknown` included, and one more comes when that changes while
+`activity` keeps its word. `activity` itself keeps protocol 1's words, which report an assessment of `unknown` as
+`working`, so a watcher can tell a seat found working from one the daemon cannot read:
+
+```
+$ seatd --json subscribe --all --events activity --assessed
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"all","kinds":["activity"],"assessed":true}}
+{"event":"activity","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"working","seq":4,"assessedActivity":"unknown"}
+{"event":"activity","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"working","seq":9,"assessedActivity":"working"}
+```
+
+- A subscriber that does not ask is sent exactly what it was before: no field, and no event for a change of the
+  assessed state alone. The daemon builds none when no subscriber asked.
+- A seat not assessed since it started is `unknown`, and a reading that assesses nothing then is no news.
+- It needs the `subscribe-events-assessed` capability, and is refused the same way `--events` is without its own.
+  `--assessed` with a single `SEAT` exits 2.
+
 ### wait
 
 ```

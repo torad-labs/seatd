@@ -1,6 +1,7 @@
 import { buildHelloResult, type HelloResult } from "./capabilities.ts";
 import {
   EVENT_FRAME_TYPE,
+  type ScopedAssessedActivity,
   type ScopedEventActivity,
   type ScopedEventIo,
   type ScopedEventKind,
@@ -196,6 +197,8 @@ export interface ScopedEventFrameInput {
   readonly exitCode?: number | null;
   readonly signal?: number | null;
   readonly seq?: number;
+  /** What the daemon assessed, for a subscriber that asked for it; appended after every field above. */
+  readonly assessedActivity?: ScopedAssessedActivity;
 }
 
 /**
@@ -218,6 +221,9 @@ export function buildScopedEventFrame(input: ScopedEventFrameInput): JsonObject 
   }
   if (input.seq !== undefined) {
     frame.seq = input.seq;
+  }
+  if (input.assessedActivity !== undefined) {
+    frame.assessedActivity = input.assessedActivity;
   }
   return frame;
 }

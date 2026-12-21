@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { buildScopedEventFrame } from "./frame-builders.ts";
+import { readEventFrame } from "./inbound-event-frame.ts";
 import type { JsonObject } from "./json-value.types.ts";
 import {
   readSubscribeEventsFilter,
+  SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
+  SUBSCRIBE_EVENTS_ASSESSED_PLACE,
   SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
   SUBSCRIBE_EVENTS_FILTER_PLACE,
   writeSubscribeEventsFilter,
@@ -10,6 +14,9 @@ import { parseSubscribeEvents, readSubscribeEventsAck } from "./verb-subscribe-e
 import { VERB_ADDED_CAPABILITIES } from "./verbs.ts";
 
 const PLACE = 57;
+const ASSESSED_PLACE = 58;
+const SEQ = 9;
+const PID = 41;
 
 describe("subscribeEvents filter", () => {
   test("is offered at its own place, after the subscription's", () => {
@@ -61,5 +68,78 @@ describe("subscribeEvents filter", () => {
       { requester: 7 },
     ].map((fields) => parseSubscribeEvents({ scope: "all", ...fields }).ok);
     expect(refused).toEqual([false, false, false, false, false, false]);
+  });
+});
+
+describe("subscribeEvents assessed state", () => {
+  test("the assessed state is offered at its own place, after the filter's", () => {
+    expect(SUBSCRIBE_EVENTS_ASSESSED_PLACE).toBe(ASSESSED_PLACE);
+    expect(
+      VERB_ADDED_CAPABILITIES.find((added) => added.capability === SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY),
+    ).toEqual({ capability: SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY, place: ASSESSED_PLACE, optIn: undefined });
+  });
+
+  test("assessed round-trips through the request and the acknowledgement, alone or beside a filter", () => {
+    expect(writeSubscribeEventsFilter({ assessed: true })).toEqual({ assessed: true });
+    expect(parseSubscribeEvents({ scope: "all", assessed: true })).toEqual({
+      ok: true,
+      value: { scope: "all", filter: { assessed: true } },
+    });
+    expect(
+      readSubscribeEventsAck({ subscribed: true, scope: "all", kinds: ["activity"], assessed: true }),
+    ).toEqual({
+      ok: true,
+      value: { isSubscribed: true, scope: "all", filter: { kinds: ["activity"], assessed: true } },
+    });
+  });
+});
+
+describe("subscribeEvents assessed refusals", () => {
+  test("refuses an assessed that is anything but true", () => {
+    const refused = [{ assessed: false }, { assessed: "true" }, { assessed: 1 }, { assessed: null }].map(
+      (fields) => parseSubscribeEvents({ scope: "all", ...fields }).ok,
+    );
+    expect(refused).toEqual([false, false, false, false]);
+  });
+});
+
+describe("subscribeEvents assessed events", () => {
+  test("an activity event carries the assessed state after every earlier field, and reads back with it", () => {
+    const plain = buildScopedEventFrame({
+      kind: "activity",
+      seat: "worker",
+      group: null,
+      pid: PID,
+      io: "pty",
+      activity: "working",
+      seq: SEQ,
+    });
+    const assessed = buildScopedEventFrame({
+      kind: "activity",
+      seat: "worker",
+      group: null,
+      pid: PID,
+      io: "pty",
+      activity: "working",
+      seq: SEQ,
+      assessedActivity: "unknown",
+    });
+    expect(JSON.stringify(assessed)).toBe(
+      `${JSON.stringify(plain).slice(0, -1)},"assessedActivity":"unknown"}`,
+    );
+    expect(readEventFrame(assessed)).toEqual({
+      ok: true,
+      value: {
+        kind: "activity",
+        seat: "worker",
+        group: null,
+        pid: PID,
+        io: "pty",
+        activity: "working",
+        seq: SEQ,
+        assessedActivity: "unknown",
+      },
+    });
+    expect(readEventFrame({ ...plain, assessedActivity: "busy" }).ok).toBe(false);
   });
 });
