@@ -7,7 +7,6 @@ import {
   endTurn,
   firstMessageRunning,
   gate,
-  HANDOFF,
   initialized,
   RENAME,
   renameLine,
@@ -17,14 +16,12 @@ import {
 
 /*
  * How a Send now test holds a Codex session in each phase Send now can arrive in, and lets it go on. Each hold says
- * what Codex is given before the messages Send now concerns: the first message `u-1` when one is being given to Codex
- * (and the silent handoff ahead of it), or a rename being served.
+ * what Codex is given before the messages Send now concerns: the first message `u-1` when one is being given to Codex, or a rename being served.
  */
 
 type Phase =
   | "not-initialized"
   | "codex-starting"
-  | "handoff-running"
   | "before-turn"
   | "user-turn-running"
   | "after-turn"
@@ -83,29 +80,14 @@ function holdCodexStarting(): PhaseHold {
   };
 }
 
-function holdHandoff(): PhaseHold {
-  return {
-    edges: {
-      ...DEFAULT_EDGES,
-      argv: ["--resume=desktop-send-now"],
-      existingTranscript: EARLIER_CONVERSATION,
-    },
-    before: [HANDOFF, "u-1"],
-    reach: async (world: World): Promise<void> => {
-      await initialized(world);
-      world.stdin.push(userLine("u-1"));
-      await waitUntil(() => world.given.includes(HANDOFF), "the silent handoff turn running");
-    },
-    release: (world: World): void => endTurn(world, "turn-1"),
-  };
-}
-
 function holdBeforeTurn(): PhaseHold {
   const busy = gate();
   let isHeld = false;
   return {
     edges: {
       ...DEFAULT_EDGES,
+      argv: ["--resume=desktop-send-now"],
+      existingTranscript: EARLIER_CONVERSATION,
       writeRecord: (isBusy: boolean): Promise<void> => {
         if (!isBusy || isHeld) {
           return Promise.resolve();
@@ -175,7 +157,6 @@ function holdIdleEmpty(): PhaseHold {
 const HOLDS: readonly (readonly [Phase, () => PhaseHold])[] = [
   ["not-initialized", holdNotInitialized],
   ["codex-starting", holdCodexStarting],
-  ["handoff-running", holdHandoff],
   ["before-turn", holdBeforeTurn],
   ["user-turn-running", holdUserTurn],
   ["after-turn", holdAfterTurn],

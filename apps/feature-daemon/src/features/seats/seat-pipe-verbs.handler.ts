@@ -1,6 +1,7 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import { type PipeInputArguments, pipeInputResultOf } from "@seatd/protocol/verb-pipe-input";
+import type { PipeModelSwitchArguments } from "@seatd/protocol/verb-pipe-model-switches";
 import type { PipeReportArguments, PipeSpawnArguments } from "@seatd/protocol/verb-pipe-seat";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import { invalidSeatNameFailure } from "@seatd/protocol/wire-refusals";
@@ -37,6 +38,18 @@ function switchJsonOf(entry: NonNullable<PipePlan["modelSwitch"]>): JsonObject {
     modelSwitch = { ...modelSwitch, translatorArgs: [...entry.translatorArgs] };
   }
   return modelSwitch;
+}
+
+function runPipeModelSwitches(context: PipeContext, args: PipeModelSwitchArguments): Promise<VerbReply> {
+  const executable = parseAbsolutePath(args.provider);
+  if (!executable.ok) {
+    return Promise.resolve({
+      kind: "refused",
+      failure: { code: "MALFORMED", reason: "invalid provider path" },
+    });
+  }
+  const routes = context.features.seats.pipes.switchesOf(executable.value);
+  return Promise.resolve({ kind: "reply", result: { modelSwitches: routes.map(switchJsonOf) } });
 }
 
 function planResult(
@@ -242,6 +255,7 @@ export interface PipeVerbPorts {
 }
 
 export interface PipeVerbs {
+  readonly pipeModelSwitches: VerbHandler<PipeModelSwitchArguments, VerbReply>;
   readonly pipeSpawn: VerbHandler<PipeSpawnArguments, VerbReply>;
   readonly pipeReport: VerbHandler<PipeReportArguments, VerbReply>;
   readonly pipeInput: VerbHandler<PipeInputArguments, VerbReply>;
@@ -249,6 +263,7 @@ export interface PipeVerbs {
 
 export function pipeVerbs(features: PipeVerbPorts): PipeVerbs {
   return {
+    pipeModelSwitches: handlerOf(features, { run: runPipeModelSwitches }),
     pipeSpawn: handlerOf(features, {
       run: runPipeSpawn,
       isSeatLaunch: (ports: PipeVerbPorts, args: PipeSpawnArguments): boolean =>

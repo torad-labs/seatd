@@ -8,7 +8,6 @@ import {
   DEFAULT_EDGES,
   finishEveryTurn,
   firstMessageRunning,
-  HANDOFF,
   interruptedTurns,
   openWorld,
   RENAME,
@@ -90,13 +89,6 @@ const ROWS: readonly (readonly [Phase, Position, Outcome])[] = [
   ["codex-starting", "behind-request-and-message", TOO_LATE],
   ["codex-starting", "unknown", TOO_LATE],
 
-  ["handoff-running", "running", TOO_LATE],
-  ["handoff-running", "next", APPLIED_STOPPING],
-  ["handoff-running", "behind-messages", APPLIED_STOPPING],
-  ["handoff-running", "behind-requests", APPLIED_STOPPING],
-  ["handoff-running", "behind-request-and-message", TOO_LATE],
-  ["handoff-running", "unknown", TOO_LATE],
-
   ["before-turn", "running", TOO_LATE],
   ["before-turn", "next", APPLIED_STOPPING],
   ["before-turn", "behind-messages", APPLIED_STOPPING],
@@ -145,7 +137,7 @@ function stoppedOf([, stops]: Outcome): "u-1" | undefined {
 /** How each message's turn ends for the person: cancelled when the session stopped it, otherwise finished. */
 function stopReasonsOf(expected: readonly string[], stopped: string | undefined): readonly string[] {
   return expected
-    .filter((given) => given !== RENAME && given !== HANDOFF)
+    .filter((given) => given !== RENAME)
     .map((given) => {
       if (given === stopped) {
         return "cancelled";
@@ -168,7 +160,7 @@ for (const [phase, position, outcome] of ROWS) {
     world.stdin.push(sendNowLine("send-now", placement.named));
     await waitUntil(() => findControlReply(world.emitted, "send-now") !== undefined, "Send now answered");
     const reply = recordField(findControlReply(world.emitted, "send-now"), "response");
-    // Nothing is stopped while a message is being prepared: never the silent handoff, never a turn not yet started.
+    // Nothing is stopped while a message is being prepared: never a turn not yet started.
     const stoppedEarly = interruptedTurns(world);
 
     hold.release(world);

@@ -83,6 +83,7 @@ const ANSWERS: Readonly<Record<string, string>> = {
   seatUsage: "++++oo+++o",
   activityHistory: "+++++a+++a",
   pipeSpawn: "mmmmoommmo",
+  pipeModelSwitches: "mmmmoommmo",
   pipeReport: "mmmmoommmo",
   pipeInput: "mmmmoommmo",
   pipeControl: "mmmmoommmo",

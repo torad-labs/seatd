@@ -1,7 +1,12 @@
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopAbandonedChild, stopOutgoingChild } from "./pipe-child-stop.service.ts";
-import { replacementArgvOf, rollbackArgvOf, withLauncherFlags } from "./pipe-model-launch.policy.ts";
+import {
+  replacementArgvOf,
+  rollbackArgvOf,
+  usesAcpMode,
+  withLauncherFlags,
+} from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
 import {
   abortIfSignalled,
@@ -50,12 +55,12 @@ interface ChildStart {
   readonly targetSwitch: PipeModelSwitch | undefined;
   /** The conversation the program is begun in place of, at a clear: an ACP translator is told of it. */
   readonly succeeds?: string | undefined;
-  cancelScopeOf(argv: readonly string[]): string | undefined;
 }
 
 /** `argv` with what an ACP translator is told: which launcher starts it, and at a clear the conversation left. */
-function toldArgvOf(state: SwitchState, start: Pick<ChildStart, "argv" | "succeeds">): readonly string[] {
-  const { wrapper, switches, deps } = state;
+function toldArgvOf(state: SwitchState, start: ChildStart): readonly string[] {
+  const { wrapper, deps } = state;
+  const switches = [start.targetSwitch].filter((entry) => entry !== undefined);
   const told = { wrapper, switches, self: deps.self(), launcher: deps.launcher, succeeds: start.succeeds };
   return withLauncherFlags(start.argv, told);
 }
@@ -95,8 +100,12 @@ async function tryStartChild(
       });
     }
     let cancelScope: string | undefined;
-    if (options.targetSwitch !== undefined) {
-      cancelScope = options.cancelScopeOf(options.argv);
+    const target = options.targetSwitch;
+    if (
+      target !== undefined &&
+      usesAcpMode(options.argv.slice(state.wrapper.length), { self: state.deps.self(), switches: [target] })
+    ) {
+      cancelScope = crypto.randomUUID();
     }
     return ok({ child: spawned, input: spawned.input, cancelScope });
   } catch (error: unknown) {
@@ -151,7 +160,10 @@ async function commitChild(
   });
   if (!committed.isRolledBack) {
     if (committed.answering === undefined || !awaitAnswer(state, committed.line, committed.answering)) {
-      state.openTurn?.onControlLine(committed.line, true);
+      const watch = state.openTurn;
+      if (watch !== undefined) {
+        watch.onControlLine(committed.line, true);
+      }
     }
     committed.onTakenOver?.();
   }
@@ -165,7 +177,7 @@ async function replaceOrRollback(
   request: SwapRequest,
   previous: PreviousProgram,
 ): Promise<SwapResult> {
-  const { model, nextSwitch, line, cancelScopeOf, watch, freshSessionId } = request;
+  const { model, nextSwitch, line, watch, freshSessionId } = request;
   state.modes.carry();
   const isFreshSession = freshSessionId !== undefined || (await isFreshSessionFor(state, nextSwitch));
   await abortIfSignalled(state);
@@ -180,7 +192,6 @@ async function replaceOrRollback(
     label: model,
     targetSwitch: nextSwitch,
     succeeds,
-    cancelScopeOf,
   });
   if (launched.ok) {
     return await commitChild(state, {
@@ -216,7 +227,7 @@ async function rollBack(
     readonly isAnswered?: boolean;
   },
 ): Promise<SwapResult> {
-  const { model, line, cancelScopeOf, watch } = request;
+  const { model, line, watch } = request;
   const { previous, failed } = outcome;
   await abortIfSignalled(state);
   if (state.wrapper.length > 0 && state.plan.scope !== undefined) {
@@ -233,7 +244,6 @@ async function rollBack(
     argv: prevArgv,
     label: previous.previousModel ?? state.initial.plainExecutable,
     targetSwitch: previous.previousSwitch,
-    cancelScopeOf,
   });
   if (rolledBack.ok) {
     return await commitChild(state, {

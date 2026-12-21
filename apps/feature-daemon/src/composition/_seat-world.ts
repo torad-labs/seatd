@@ -125,6 +125,7 @@ export interface SeatWorldOptions extends WorldScopeOptions {
   stores?(clock: ManualClock): SeatWorldStores;
   readonly episodeExtensions?: EpisodeExtensions;
   readonly seatNames?: SeatNameRepository;
+  readonly pipeModelSwitchesOf?: SeatServiceDeps["pipeModelSwitchesOf"];
   readonly pipeModelSwitchOf?: SeatServiceDeps["pipeModelSwitchOf"];
   /** What the root does with a fold, run after the world records it; absent, the fold is only recorded. */
   onNameFolded?(fold: SeatNameFold): void;
@@ -260,6 +261,7 @@ export function createSeatWorld(options: SeatWorldOptions = {}): SeatWorld {
       },
       pids,
       lives: options.lives,
+      pipeModelSwitchesOf: options.pipeModelSwitchesOf,
       pipeModelSwitchOf: options.pipeModelSwitchOf,
     },
   });

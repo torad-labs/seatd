@@ -14,7 +14,7 @@ import { runCodexSession } from "./codex-session.service.ts";
  * `turn-1`, `turn-2`, … in the order Codex is given them. What Codex does with a `turn/interrupt` for a turn it has
  * started is the world's `onInterrupt`: stop it; or, the turn having just ended, refuse after its `turn/completed`
  * (`ends-first`) or before it, the test sending the turn's end (`ended`). A world given an earlier conversation another
- * model ran resumes it, so Codex is handed it in a silent turn before the person's first.
+ * model ran resumes it, so Codex is handed it alongside the first user message.
  */
 
 /** What Codex does with a `turn/interrupt` for a turn it has started. */
@@ -146,7 +146,7 @@ function resultsOf(world: StartWorld): readonly JsonRecord[] {
   return world.emitted.filter((frame) => frame.type === "result");
 }
 
-/** The session is initialized and Codex is given its first turn: `u-1`, or the handoff before it. */
+/** The session is initialized and Codex is given its first turn: `u-1`, including any prior history. */
 async function firstTurnGiven(world: StartWorld): Promise<void> {
   world.stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(world.emitted, "init-1") !== undefined, "initialize answered");

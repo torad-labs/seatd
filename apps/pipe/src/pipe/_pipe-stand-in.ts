@@ -7,6 +7,7 @@ import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { pathInRoot, ROOT_FILE } from "@seatd/protocol/root-folder";
 import { PIPE_CONTROL_CAPABILITY } from "@seatd/protocol/verb-pipe-control";
 import { CHILD_SEATS_CHANGED_CAPABILITY } from "@seatd/protocol/verb-pipe-input";
+import { PIPE_MODEL_SWITCHES_CAPABILITY } from "@seatd/protocol/verb-pipe-model-switches";
 import {
   PIPE_PEER_SOCKET_CAPABILITY,
   PIPE_SWAP_REPORTS_CAPABILITY,
@@ -26,6 +27,9 @@ const HOST_TOKEN = "a".repeat(HOST_TOKEN_DIGITS);
 /** The hello: a daemon scripted with lines for the program says it sends them. */
 function helloOf(script: Script): JsonValue {
   const capabilities = ["pipe-seats", "token-identify"];
+  if (script.routes !== undefined) {
+    capabilities.push(PIPE_MODEL_SWITCHES_CAPABILITY);
+  }
   if (script.pipeInput !== undefined) {
     capabilities.push("pipe-input");
   }
@@ -75,6 +79,7 @@ interface Request {
 interface Script {
   /** The plan, or `never` to leave the request unanswered, as a daemon stuck under load does. */
   readonly pipeSpawn: JsonValue | "never";
+  readonly routes?: { current: JsonObject[] };
   readonly identify?: JsonValue;
   /** Advertise fleet and answer its meter, or hold it like a stalled daemon. */
   readonly fleetMeter?: JsonValue | "never";
@@ -146,6 +151,8 @@ function answerTo(request: Request, script: Script): JsonValue | "never" {
         return NO_SEATS;
       }
       return { ok: true, result: { seats: [...script.seats.rows] } };
+    case "pipeModelSwitches":
+      return { ok: true, result: { modelSwitches: script.routes?.current ?? [] } };
     case "pipeSpawn":
       return script.pipeSpawn;
     case "identify":

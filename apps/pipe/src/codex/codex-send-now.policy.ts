@@ -8,9 +8,7 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
  * Phases:
  * - `not-initialized`: `initialize` is not answered, and no message is being given to Codex;
  * - `codex-starting`: a message has been taken off the queue and Codex is being started, or restarted, for it;
- * - `handoff-running`: the silent handoff turn (after a model switch, or on resuming a conversation) runs ahead of the
- *   message taken off the queue;
- * - `before-turn`: that message's Codex is open and its own turn has not started (between the handoff and the turn);
+ * - `before-turn`: that message's Codex is open and its own turn has not started;
  * - `user-turn-running`: a message's own turn runs on Codex;
  * - `after-turn`: that turn has ended and is being recorded, so the next message is about to be given to Codex;
  * - `idle-with-queue`: no message is being given to Codex, and requests or messages wait (a request may be served);
@@ -30,7 +28,7 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
  * - `next-stop-running`: it becomes next, and the running turn is stopped for it (`turn/interrupt`), at once once Codex
  *   has said `turn/started` for the turn, else as soon as it does (`codex-interrupt.service.ts`): `applied`;
  * - `next-stop-when-started`: it becomes next, and the message being given to Codex is stopped as soon as Codex starts
- *   its own turn, never its silent handoff, so that message ends cancelled and stays in Codex's thread: `applied`.
+ *   its own turn, so that message ends cancelled and stays in Codex's thread: `applied`.
  *   Until the stop is sent it stays owed by the message sent now, and withdrawing that message takes it back
  *   (`codex-stop.policy.ts`);
  * - `too-late`: nothing changes, the message keeps its place and nothing is stopped: `too_late`. A message that cannot
@@ -44,7 +42,6 @@ import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
 const PHASES = [
   "not-initialized",
   "codex-starting",
-  "handoff-running",
   "before-turn",
   "user-turn-running",
   "after-turn",
@@ -80,13 +77,6 @@ const DECISIONS = readerOf<Pair, SendNowDecision>(
     ["codex-starting:behind-requests", "next-stop-when-started"],
     ["codex-starting:behind-request-and-message", "too-late"],
     ["codex-starting:unknown", "too-late"],
-
-    ["handoff-running:running", "too-late"],
-    ["handoff-running:next", "next-stop-when-started"],
-    ["handoff-running:behind-messages", "next-stop-when-started"],
-    ["handoff-running:behind-requests", "next-stop-when-started"],
-    ["handoff-running:behind-request-and-message", "too-late"],
-    ["handoff-running:unknown", "too-late"],
 
     ["before-turn:running", "too-late"],
     ["before-turn:next", "next-stop-when-started"],

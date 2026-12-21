@@ -16,6 +16,7 @@ import type {
   Registration,
 } from "./pipe-run.types.ts";
 import { signalExitOf } from "./pipe-signals.policy.ts";
+import { switchRefreshOf } from "./pipe-switch-routes.service.ts";
 
 interface RelayedProgram {
   readonly deps: PipeRunDeps;
@@ -71,6 +72,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     args: options.args,
     ...(extraSuffix !== undefined && { extraSuffix }),
     registration,
+    ...switchRefreshOf(deps, registration, options),
     firstChild: child,
     firstChildArgv: input.planned,
     isStdoutRelayed,
