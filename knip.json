@@ -20,6 +20,7 @@
         "src/adapters/transcripts/_session-identity-program.ts",
         "e2e/_durable-inbox-box.ts",
         "e2e/_fake-openshell-cli.ts",
+        "e2e/_holder-left-by-a-throw.ts",
         "src/**/*.test.ts",
         "e2e/**/*.test.ts"
       ],
