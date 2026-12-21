@@ -1,8 +1,21 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  realpathSync,
+  rmSync,
+  unwatchFile,
+  watchFile,
+} from "node:fs";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { PEER_PATH } from "../../adapters-v2/_stdio-peer.adapter.ts";
-import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
+import {
+  openPipeJournalReader,
+  readExistingJournalBytes,
+  scanJournalBytes,
+} from "./pipe-journal-reader.adapter.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
 
@@ -36,10 +49,38 @@ test("uncertain external initialization never enables the owner socket", async (
   }
 });
 
+// The runner may be descheduled for longer than a sample interval. Keep a
+// real child alive until its start is in the journal, then let its parent reap it.
+async function untilSampled(path: string, exited: Promise<number>): Promise<void> {
+  const seen = Promise.withResolvers<void>();
+  const interval = 25;
+  const deadline = 10_000;
+  const check = (): void => {
+    if (existsSync(path)) {
+      const { frames } = scanJournalBytes(readExistingJournalBytes(path));
+      if (frames.some((frame) => frame.kind === "process" && frame.coverage === "sampled")) {
+        seen.resolve();
+      }
+    }
+  };
+  const limit = setTimeout(() => seen.reject(new Error("no descendant sample")), deadline);
+  watchFile(path, { interval }, check);
+  try {
+    check();
+    await Promise.race([seen.promise, exited]);
+  } finally {
+    clearTimeout(limit);
+    unwatchFile(path, check);
+  }
+}
+
 test("a visible descendant has its own sampled lifetime, not a complete scope claim", async () => {
   const root = folder();
   try {
     const dir = `${root}/s`;
+    const gate = `${root}/gate`;
+    await Bun.$`mkfifo -m 600 ${gate}`.quiet();
+    const writer = openSync(gate, "r+");
     const child = Bun.spawn(
       [
         process.execPath,
@@ -53,10 +94,17 @@ test("a visible descendant has its own sampled lifetime, not a complete scope cl
         "--",
         "/bin/sh",
         "-c",
-        "/bin/sleep 1 & wait",
+        '/bin/cat < "$1" & wait',
+        "sample",
+        gate,
       ],
       { env: {}, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
     );
+    try {
+      await untilSampled(`${dir}/journal.ndjson`, child.exited);
+    } finally {
+      closeSync(writer);
+    }
     expect(await child.exited).toBe(0);
     const rows = openPipeJournalReader(dir)
       .reader.after(0)
@@ -64,7 +112,7 @@ test("a visible descendant has its own sampled lifetime, not a complete scope cl
     const direct = rows.find((frame) => frame.coverage === "partial" && frame.event === "started");
     const sampled = rows.find((frame) => frame.coverage === "sampled" && frame.event === "started");
     expect(sampled?.parentPid).toBe(direct?.pid);
-    expect(sampled?.command).toContain("sleep");
+    expect(sampled?.command).toContain("cat");
     expect(rows.some((frame) => frame.pid === sampled?.pid && frame.event === "exited")).toBe(true);
     expect(rows.some((frame) => frame.coverage === "complete")).toBe(false);
   } finally {

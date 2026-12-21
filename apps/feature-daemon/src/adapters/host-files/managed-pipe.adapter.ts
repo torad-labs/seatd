@@ -104,7 +104,12 @@ function registration(record: Registration): ReturnType<ManagedIo["registration"
   };
 }
 
-function historicalReceipt(path: string, record: Registration, id: string): ActionReceipt | undefined {
+function historicalReceipt(
+  path: string,
+  record: Registration,
+  id: string,
+  matches?: (action: JsonValue | undefined) => boolean,
+): ActionReceipt | undefined {
   const delta = read(path, MAX_RECORD);
   const boundary = delta.indexOf("\n");
   const text = delta.slice(boundary + 1);
@@ -127,11 +132,18 @@ function historicalReceipt(path: string, record: Registration, id: string): Acti
       entry.receipt.id === id &&
       entry.receipt.sender === record.seat
     ) {
+      if (matches !== undefined && matches(entry.action) !== true) {
+        throw new Error("managed input does not match the saved delivery");
+      }
       return entry.receipt;
     }
   }
 }
-function history(record: Registration, id: string): ActionReceipt | null {
+function history(
+  record: Registration,
+  id: string,
+  options?: { matches(action: JsonValue | undefined): boolean },
+): ActionReceipt | null {
   const { directory } = record.receipt;
   if (!isPrivate(directory, "directory")) {
     throw new Error("no private managed history");
@@ -139,7 +151,7 @@ function history(record: Registration, id: string): ActionReceipt | null {
   // Every transaction includes just the changed rows. The newest receipt for the key wins.
   const names = readdirSync(directory).filter((name) => LEDGER.test(name));
   for (let i = names.length; i > 0; i -= 1) {
-    const found = historicalReceipt(`${directory}/ledger-${i}`, record, id);
+    const found = historicalReceipt(`${directory}/ledger-${i}`, record, id, options?.matches);
     if (found !== undefined) {
       return found;
     }

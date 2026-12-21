@@ -99,10 +99,6 @@ async function deliver(
     workId: work ?? null,
     enqueuedAt: ctx.deps.now(),
   };
-  const prior = ctx.store.delivery(messageId);
-  if (prior !== undefined) {
-    return await replay(ctx, intent, prior);
-  }
   return await inputAction(ctx, record, { text, id, task, intent });
 }
 function assignment(
@@ -192,12 +188,7 @@ async function dispatch(ctx: Context, record: Registration, task: FleetTask, tex
     enqueuedAt: ctx.deps.now(),
   };
   const prior = ctx.store.delivery(id);
-  let result: Reply;
-  if (prior === undefined) {
-    result = await inputAction(ctx, record, { id, text, task, intent });
-  } else {
-    result = await replay(ctx, intent, prior);
-  }
+  const result = await inputAction(ctx, record, { id, text, task, intent });
   if (!result.ok) {
     return result;
   }
@@ -215,13 +206,43 @@ async function inputAction(
   registration: Registration,
   input: { id: string; text: string; task: FleetTask | undefined; intent: Intent },
 ): Promise<Reply> {
-  const { id, text, task } = input;
+  const { intent } = input;
+  const prior = ctx.store.delivery(intent.messageId);
+  if (prior !== undefined) {
+    const result = await replay(ctx, intent, prior);
+    if (result !== undefined) {
+      return result;
+    }
+  }
+  return await submit(ctx, registration, input);
+}
+
+async function submit(
+  ctx: Context,
+  registration: Registration,
+  input: { id: string; text: string; task: FleetTask | undefined; intent: Intent },
+): Promise<Reply> {
+  const { id, text, task, intent } = input;
+  const prior = ctx.store.delivery(intent.messageId);
   const record = observe(ctx.deps, ctx.store, registration);
   const { episode, generation, child, launchKey } = record.receipt;
   if (episode === undefined || generation === undefined || child === undefined) {
     return refuse("unregistered managed receiver");
   }
-  const result = await send(ctx, record, {
+  if (
+    prior !== undefined &&
+    (prior.receipt.outcome !== "pending" ||
+      prior.receipt.generation !== generation ||
+      prior.receipt.child !== child)
+  ) {
+    return refuse("managed delivery belongs to an earlier receiver");
+  }
+  const delivery = {
+    ...intent,
+    updatedAt: ctx.deps.now(),
+    receipt: { id, generation, child, outcome: "pending", seq: 0 } as const,
+  };
+  const result = await send({ ...ctx, delivery }, record, {
     op: "action",
     launchKey,
     episode,
@@ -242,10 +263,14 @@ async function inputAction(
     return result;
   }
   const { receipt } = result.value;
-  if (!isActionReceipt(receipt) || receipt.outcome === "refused") {
+  if (!isActionReceipt(receipt)) {
+    return refuse("missing managed receipt");
+  }
+  const response = accepted(ctx, intent, receipt);
+  if (receipt.outcome === "refused") {
     return refuse("managed input refused");
   }
-  return accepted(ctx, input.intent, receipt);
+  return response;
 }
 
 export { busy, intercept, message };

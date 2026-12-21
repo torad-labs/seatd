@@ -163,7 +163,7 @@ describe("seatd help fits where it is drawn", () => {
     expect(stripEscapes(whole.out)).toContain("[--env KEY=VALUE]... [-- <extra args...>]");
     expect(widestCells(whole.out)).toBeGreaterThan(UNCUT_HELP_CELLS);
     expect(stripEscapes((await world.pipe(["help"])).out)).toContain(
-      "Binaries: seatd-holder, then seatd-daemon, serve; seat, seatd-attach, seatd-send, seatd-pipe connect.",
+      "Binaries: seatd-holder, then seatd-daemon; seat, seatd-attach, seatd-send, seatd-pipe, seatd-workflows.",
     );
   });
 

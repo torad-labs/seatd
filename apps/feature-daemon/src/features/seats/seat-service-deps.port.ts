@@ -70,6 +70,7 @@ export interface ProviderTrust {
 }
 
 export interface SeatServiceDeps {
+  readonly pipeGeneration: string;
   readonly isolation?: SeatIsolation | undefined;
   readonly launcher: SeatLauncher;
   /**

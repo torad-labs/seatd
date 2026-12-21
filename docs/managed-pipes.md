@@ -72,7 +72,10 @@ Install `seatd-pipe` beside the daemon or set the daemon's
 * `fleet dispatch` binds the exact brief to the assignment attempt. Its `messageId`
   works with `deliveryStatus` and receiver lookup. `fleet show` and a repeated
   dispatch of the same brief return the original handle even after worker exit,
-  task archival or daemon restart. Reusing the attempt for a different brief fails.
+  task archival or daemon restart. The daemon records the exact input before
+  sending it. If the reply is lost, it reconciles against the original launcher’s
+  durable journal. A missing receipt alone does not prove delivery. Reusing the
+  attempt for a different brief fails.
 * `sendMessage` returns an opaque `messageId` scoped to the launch. Use it
   with `deliveryStatus`, not as the receiver action ID. An exact keyed retry
   under the same work fence reads the original receipt; reusing the key on

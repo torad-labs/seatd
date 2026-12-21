@@ -83,6 +83,7 @@ interface OutputLogOptions {
 function pipeLaunchesOf(core: SeatCore): PipeLaunches {
   const { deps } = core;
   return createPipeLaunches({
+    pipeGeneration: deps.pipeGeneration,
     // Input belongs to the process's session, not to the daemon that most recently adopted it.
     sessionOf: (seat: SeatName): EpisodeId | undefined => {
       const episode = deps.registry.get(seat)?.episode;

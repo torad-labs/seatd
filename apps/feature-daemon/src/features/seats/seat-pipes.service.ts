@@ -40,6 +40,7 @@ const PIPE_LIVENESS_POLL_MS = 2000;
 const PIPE_SCOPE_GRACE_MS = 30_000;
 
 interface PipeLaunchesDeps extends PipeProfileLookups {
+  readonly pipeGeneration: string;
   /** The episode the seat's process began in, which its registrations again continue; undefined before one opens. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
   readonly clock: Clock;
@@ -258,6 +259,7 @@ function report(pipes: Pipes, sent: PipeReport & { readonly seat: SeatName }): R
 function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
   const pipes: Pipes = { deps, waiting: new Map(), running: new Map() };
   const inputs = createPipeInputs({
+    generation: deps.pipeGeneration,
     clock: deps.clock,
     runningOf: (seat: SeatName) => {
       const running = pipes.running.get(seat);

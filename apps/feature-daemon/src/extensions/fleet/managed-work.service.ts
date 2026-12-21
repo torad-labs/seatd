@@ -4,7 +4,7 @@ import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
 import { err, ok, type ParseResult } from "@seatd/protocol/protocol-result";
 import { type ClientPrincipal, formatPrincipal } from "#kernel/principal.ts";
 import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
-import type { Registration } from "./managed.port.ts";
+import type { ManagedDelivery, Registration } from "./managed.port.ts";
 import { cancelInput } from "./managed-cancellation.service.ts";
 import { liveEpisode } from "./managed-launch.service.ts";
 import { createTaskManager, type Mutation } from "./task.service.ts";
@@ -85,7 +85,11 @@ function fence(ctx: Context, record: Registration, request: Action): string | un
   }
   return perTask(ctx, request);
 }
-async function send(ctx: Context, record: Registration, request: Action): Promise<Reply> {
+async function send(
+  ctx: Context & { delivery?: ManagedDelivery },
+  record: Registration,
+  request: Action,
+): Promise<Reply> {
   const refusal = fence(ctx, record, request);
   if (refusal !== undefined) {
     return refuse(refusal);
@@ -106,6 +110,11 @@ async function send(ctx: Context, record: Registration, request: Action): Promis
     });
   }
   const canHandover = action.kind === "drain" && store.canHandover(record, action.id);
+  // The launcher may commit and exit before this daemon sees its reply.
+  // Keep the exact admitted input recoverable without a live worker.
+  if (ctx.delivery !== undefined && store.delivery(ctx.delivery.messageId) === undefined) {
+    store.saveDelivery(ctx.delivery);
+  }
   const receipt = await deps.io.exchange(record, { action });
   if (receipt === null) {
     return refuse("action receipt missing");

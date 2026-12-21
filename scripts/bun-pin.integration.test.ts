@@ -105,7 +105,7 @@ const REPOSITORY = Bun.fileURLToPath(new URL("..", import.meta.url));
 /** What the build loads before it reads the pin: its scripts and the files those import. */
 const SCRIPT_SOURCES = [
   "scripts/*.ts",
-  "apps/{cli,pipe,web}/package.json",
+  "apps/{cli,pipe,web,workflows}/package.json",
   "packages/screen-engine/src/rio-screen*.ts",
   "packages/protocol/src/seatd-variables.ts",
 ];

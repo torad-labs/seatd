@@ -44,7 +44,9 @@ interface ManagedDelivery {
   readonly workId: string | null;
   readonly enqueuedAt: number;
   readonly updatedAt: number;
-  readonly receipt: Pick<ActionReceipt, "id" | "generation" | "seq" | "outcome" | "reason">;
+  readonly receipt:
+    | Pick<ActionReceipt, "id" | "generation" | "seq" | "outcome" | "reason">
+    | { id: string; generation: number; child: number; outcome: "pending"; seq: 0; reason?: never };
 }
 interface ManagedStore {
   delivery(messageId: string): ManagedDelivery | undefined;
@@ -87,7 +89,11 @@ interface ManagedIo {
     record: Registration,
     request: { action: PipeAction } | { lookup: ActionKey },
   ): Promise<ActionReceipt | null>;
-  history(record: Registration, id: string): ActionReceipt | null;
+  history(
+    record: Registration,
+    id: string,
+    options?: { matches(action: JsonValue | undefined): boolean },
+  ): ActionReceipt | null;
 }
 
 export type {

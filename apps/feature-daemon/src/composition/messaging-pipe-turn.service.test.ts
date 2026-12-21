@@ -36,7 +36,11 @@ function rig(): {
 } {
   const seat = seatName("desktop-session");
   const clock = createManualClock({ startMs: START_MS });
-  const inputs = createPipeInputs({ clock, runningOf: () => ({ token: TOKEN, session: SESSION }) });
+  const inputs = createPipeInputs({
+    clock,
+    generation: "turn",
+    runningOf: () => ({ token: TOKEN, session: SESSION }),
+  });
   const transcript = createTranscriptEdgeMemory();
   const harnessOf = (): HarnessProfile => builtInProfileOf("claude");
   const messaging = createMessagingService({

@@ -110,6 +110,7 @@ function createMemorySeats(
 ): SeatService {
   const { events, screens, seatChanges } = wiring;
   return createSeatService({
+    pipeGeneration: "memory",
     launcher: launcherOn(doubles.launcher, options?.lives),
     lives: options?.lives,
     outputLogs: options?.outputLogs,
