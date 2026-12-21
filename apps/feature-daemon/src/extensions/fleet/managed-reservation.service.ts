@@ -1,0 +1,89 @@
+import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
+import type { SpawnRequest } from "#features/seats/seat.types.ts";
+import { parseAbsolutePath } from "#kernel/absolute-path.ts";
+import { NO_LABELS } from "#kernel/label-map.ts";
+import { type ClientPrincipal, formatPrincipal } from "#kernel/principal.ts";
+import { parseSeatId } from "#kernel/seat-id.ts";
+import { parseSeatName } from "#kernel/seat-name.ts";
+import type { Launch, Registration } from "./managed.port.ts";
+import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
+
+const DIRECTORY_BYTES = 8;
+function reserveLaunch(
+  store: TaskStore,
+  request: Launch,
+  options: { owner: ClientPrincipal; deps: ManagedDeps },
+): Registration | undefined {
+  const { owner, deps } = options;
+  const { session, launchKey, template } = request;
+  const seat = parseSeatName(request.seat);
+  if (!seat.ok || parseSeatId(request.seat) !== undefined || deps.features.seats.isAlive(seat.value)) {
+    return;
+  }
+  const open = store.openLaunches();
+  if (open.some((row) => row.seat === request.seat || row.request.session === session)) {
+    return;
+  }
+  const source = deps.io.ids.uuid();
+  const directory = `${deps.io.root}/m-${deps.io.ids.token(DIRECTORY_BYTES)}`;
+  let { cwd } = template;
+  if (template.workspace === "isolated") {
+    cwd = `${cwd}/seatd-${source}`;
+  }
+  const receipt: ManagedLaunch = {
+    launchKey,
+    session,
+    seat: request.seat,
+    source,
+    directory,
+    cwd,
+    declaration: template.id,
+    status: "reserved",
+  };
+  const record = { request, owner, seat: seat.value, source, receipt };
+  store.saveLaunch(record);
+  return record;
+}
+function sameLaunch(left: Launch, right: Launch): boolean {
+  const a = left.template;
+  const b = right.template;
+  return (
+    left.seat === right.seat &&
+    left.session === right.session &&
+    left.launchKey === right.launchKey &&
+    a.id === b.id &&
+    a.cwd === b.cwd &&
+    a.workspace === b.workspace &&
+    a.adapter === b.adapter &&
+    JSON.stringify(a.argv) === JSON.stringify(b.argv)
+  );
+}
+function managedRecord(store: TaskStore, key: string, caller: ClientPrincipal): Registration | undefined {
+  const record = store.launch(key);
+  if (record !== undefined && formatPrincipal(record.owner) === formatPrincipal(caller)) {
+    return record;
+  }
+}
+
+function spawnRequest(record: Registration, deps: ManagedDeps): SpawnRequest {
+  const cwd = parseAbsolutePath(record.receipt.cwd);
+  const [provider, ...extraArgs] = record.request.template.argv;
+  if (!cwd.ok || provider === undefined) {
+    throw new Error("invalid managed request");
+  }
+  return {
+    seat: record.seat,
+    requester: record.owner,
+    provider,
+    workDir: cwd.value,
+    extraArgs,
+    env: deps.io.env,
+    model: undefined,
+    labels: NO_LABELS,
+    episodeLabel: undefined,
+    kind: "worker",
+    isEphemeral: true,
+  };
+}
+
+export { managedRecord, reserveLaunch, sameLaunch, spawnRequest };

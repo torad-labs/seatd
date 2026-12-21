@@ -68,7 +68,13 @@ class LineDriver implements PipeDriver, PipeObserver {
     return Promise.resolve(this.protocol.act(action));
   }
   async receive(output: ProgramOutput): Promise<DriverResult> {
-    return accepted([], await this.observe(output));
+    const facts = await this.observe(output);
+    if (output.isFinal === true && output.generation === this.generation && this.protocol !== undefined) {
+      const retired = this.protocol.retire?.() ?? [];
+      this.protocol = undefined;
+      return accepted([], [...facts, ...retired]);
+    }
+    return accepted([], facts);
   }
   async observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
     const { protocol } = this;

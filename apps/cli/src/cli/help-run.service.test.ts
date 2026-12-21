@@ -10,7 +10,7 @@ import { runSeatd } from "./seatd-run.service.ts";
 /** The fewest commands the index can hold while covering the spec table. */
 const FEWEST_COMMANDS = 40;
 /** The command families help lists beside the commands. */
-const FAMILIES: readonly string[] = ["workspace", "inbox"];
+const FAMILIES: readonly string[] = ["workspace", "inbox", "workflow"];
 
 type JsonRecord = Readonly<Record<string, unknown>>;
 
@@ -82,13 +82,24 @@ describe("one command's page", () => {
     expect(kebab.out.join("\n")).toContain("Aliases: sendMessage");
   });
 
-  test("seatd help workspace and help inbox print their pages, with actions and examples", async () => {
+  test("the command families print their pages, with actions and examples", async () => {
     for (const family of FAMILIES) {
       const result = await run("help", family);
       expect(result.code).toBe(0);
       expect(result.out[0]).toBe(`usage: seatd ${family} <action> [arguments]`);
       expect(result.out.join("\n")).toContain("\nActions\n");
       expect(result.out.join("\n")).toContain("\nExamples\n");
+    }
+  });
+
+  test("a bare workflow and both help flags describe the client without starting a coordinator", async () => {
+    const page = await run("help", "workflow");
+    const text = page.out.join("\n");
+    expect(text).toContain("ID CASE ANSWER_JSON");
+    expect(text).toContain("exit 1");
+    expect(text).not.toContain("unknown seat or message");
+    for (const argv of [["workflow"], ["workflow", "-h"], ["--help", "workflow"]]) {
+      expect(await run(...argv)).toEqual(page);
     }
   });
 
@@ -132,8 +143,8 @@ describe("help --json", () => {
   });
 });
 
-describe("help --json for the workspace and inbox families", () => {
-  test("the index lists the workspace and inbox families with their actions", async () => {
+describe("help --json for the command families", () => {
+  test("the index lists the command families with their actions", async () => {
     const commands: unknown = resultOf(jsonRecordOf((await run("help", "--json")).out[0])).commands;
     if (!Array.isArray(commands)) {
       throw new Error("the index carries no commands array");
@@ -145,7 +156,7 @@ describe("help --json for the workspace and inbox families", () => {
     }
   });
 
-  test("help workspace and help inbox answer with the family's entry, however the line is spelled", async () => {
+  test("family help answers with the family's entry, however the line is spelled", async () => {
     for (const family of FAMILIES) {
       for (const argv of [
         ["help", family, "--json"],
@@ -177,6 +188,7 @@ describe("help --json refusals", () => {
       ["help", "read-screen", "--unrecognized", "--json"],
       ["help", "options", "extraneous", "--json"],
       ["help", "workspace", "junk", "--json"],
+      ["help", "workflow", "junk", "--json"],
       ["read-screen", "--unrecognized", "--help", "--json"],
     ]) {
       const result = await run(...argv);

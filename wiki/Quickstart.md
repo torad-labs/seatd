@@ -16,11 +16,11 @@ bun install --frozen-lockfile --ignore-scripts
 bun run build
 ```
 
-`dist/` now holds eight programs, the screen library and the service files for your platform:
+`dist/` now holds nine programs, the screen library and the service files for your platform:
 
 ```
 dist/
-  seatd-daemon  seatd-holder  seat  seatd  seatd-attach  seatd-send  seatd-pipe  seatd-web
+  seatd-daemon  seatd-holder  seat  seatd  seatd-attach  seatd-send  seatd-pipe  seatd-web  seatd-workflows
   libseatd_screen.so                       # .dylib on macOS
   seatd.service  seatd-holder.service ...  # Linux; ai.torad.*.plist on macOS
 ```
@@ -33,11 +33,11 @@ The service files expect the programs in `~/.local/lib/seatd`. The library must 
 cd dist
 install -d ~/.local/lib/seatd ~/.local/bin
 install -m 0755 seatd ~/.local/lib/seatd/
-for bin in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web; do
+for bin in seatd-daemon seatd-holder seat seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
   ln -sf seatd "$HOME/.local/lib/seatd/$bin"
 done
 install -m 0644 libseatd_screen.* ~/.local/lib/seatd/
-for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web; do
+for bin in seat seatd seatd-attach seatd-send seatd-pipe seatd-web seatd-workflows; do
   ln -sf "$HOME/.local/lib/seatd/$bin" "$HOME/.local/bin/$bin"
 done
 ```

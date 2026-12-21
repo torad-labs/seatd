@@ -58,4 +58,4 @@ async function submitInput(dir: string, text: string): Promise<JsonValue> {
   });
 }
 
-export { submitInput };
+export { submitInput, submitSocketAction };

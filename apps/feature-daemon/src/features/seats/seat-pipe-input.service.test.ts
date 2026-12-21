@@ -17,7 +17,6 @@ const TOKEN_DIGITS = 64;
 const TOKEN = "a".repeat(TOKEN_DIGITS);
 const NEXT_TOKEN = "b".repeat(TOKEN_DIGITS);
 const LINE = '{"type":"user","message":{"role":"user","content":"his own words"}}';
-const LATER_START_MS = 86_400_000;
 /** The session the seat's process runs, the one before it, and the one that takes its name after it. */
 const SESSION = episodeIdOf("seat_100");
 const EARLIER_SESSION = episodeIdOf("seat_99");
@@ -47,10 +46,10 @@ interface Lanes {
   replace(token: string): void;
 }
 
-function lanes(startMs = 0): Lanes {
-  const clock = createManualClock(startMs);
+function lanes(generation = "first"): Lanes {
+  const clock = createManualClock(0);
   let running = { token: TOKEN, session: SESSION };
-  const inputs = createPipeInputs({ clock, runningOf: () => running });
+  const inputs = createPipeInputs({ clock, generation, runningOf: () => running });
   return {
     inputs,
     advance: (ms: number): void => clock.advance(ms),
@@ -157,12 +156,12 @@ test("a new session that takes the seat's name never gets the line of the sessio
   expect(await next).toEqual({ ok: true, value: undefined });
 });
 
-test("a word that a line of an earlier daemon was written never settles a line of this one", async () => {
+test("a late written ack cannot settle a new daemon’s line even when both start at the same time", async () => {
   const before = lanes();
   const asking = ask(before);
   background(before.inputs.offer(seat, LINE, SENT));
   const old = await lineOf(asking);
-  const after = lanes(LATER_START_MS);
+  const after = lanes("second");
   const first = ask(after);
   const offered = after.inputs.offer(seat, LINE, SENT);
   const handed = await lineOf(first);

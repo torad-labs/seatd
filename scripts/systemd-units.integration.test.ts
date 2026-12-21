@@ -15,14 +15,24 @@ const SERVICE_HEADER = /^\[Service\]$/mu;
 const NEXT_SECTION = /^\[/mu;
 
 /** Every value a key is given in the unit's [Service] section, in order, comments left out. */
-async function serviceValues(key: string): Promise<readonly string[]> {
-  const text = await Bun.file(UNIT).text();
+async function serviceValues(key: string, path = UNIT): Promise<readonly string[]> {
+  const text = await Bun.file(path).text();
   const service = text.split(SERVICE_HEADER)[1]?.split(NEXT_SECTION)[0] ?? "";
   return service
     .split("\n")
     .filter((line) => line.startsWith(`${key}=`))
     .map((line) => line.slice(key.length + 1));
 }
+
+test("the workflow coordinator serves from the same user install with private state and crash recovery", async () => {
+  const unit = Bun.fileURLToPath(new URL("../packaging/systemd/seatd-workflows.service", import.meta.url));
+  expect(await serviceValues("ExecStart", unit)).toEqual(["%h/.local/lib/seatd/seatd-workflows"]);
+  expect(await serviceValues("UMask", unit)).toEqual(["0077"]);
+  expect(await serviceValues("Restart", unit)).toEqual(["on-failure"]);
+  const text = await Bun.file(unit).text();
+  expect(text).toContain("Wants=seatd.service");
+  expect(text).toContain("After=seatd.service");
+});
 
 describe("seatd.service's restarts", () => {
   test("a failure starts the daemon again 2 s later", async () => {

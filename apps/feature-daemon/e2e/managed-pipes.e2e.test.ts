@@ -1,0 +1,279 @@
+import { createSeatdClient, managed } from "@seatd/client/seatd-client";
+import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
+import type { ManagedRequest } from "@seatd/protocol/managed-pipes";
+import { ROOT_FILE } from "@seatd/protocol/root-folder";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
+import { createCleanups } from "./_cleanups.ts";
+import { unwrap } from "./_harness.ts";
+import { applied, DEADLINE, launchKey, type Ready, ready, settle } from "./_managed-pipe.ts";
+import { bootPlainDaemon, type PlainPlace, plainPlace, removePlace } from "./_plain-daemon.ts";
+
+const cleanups = createCleanups();
+afterEach(cleanups.runAll);
+const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
+const settings: Readonly<Record<string, string>> = {
+  [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
+  [SEATD_VARIABLE.allowUncapped.current]: "1",
+};
+
+const SESSION = "run-a:producer";
+const BUNDLE = { op: "reserve", bundle: "run-a", ids: ["producer", "review"] } as const;
+const ASSIGN = {
+  op: "assign",
+  launchKey,
+  id: "producer",
+  goal: "reply",
+  criteria: "receipt",
+  bundle: "run-a",
+} as const;
+const task = { id: "producer", attempt: 1 } as const;
+
+async function placeOf(): Promise<PlainPlace> {
+  const place = await plainPlace("private");
+  cleanups.add(() => removePlace(place));
+  return place;
+}
+function request(place: PlainPlace): Extract<ManagedRequest, { op: "launch" }> {
+  return {
+    op: "launch",
+    launchKey,
+    session: SESSION,
+    seat: "writer",
+    template: { id: "cat", workspace: "isolated", cwd: place.home, argv: ["/bin/cat"], adapter: "raw" },
+  };
+}
+function input(row: Ready): Extract<ManagedRequest, { op: "action" }> {
+  return {
+    op: "action",
+    launchKey,
+    episode: row.episode,
+    task,
+    action: {
+      id: "brief",
+      sender: row.seat,
+      source: row.source,
+      expectedChild: row.child,
+      expectedGeneration: row.generation,
+      workId: "producer:1",
+      class: "ordinary",
+      kind: "input",
+      payload: { text: "  hello    worker  " },
+    },
+  };
+}
+test(
+  "managed input is exact, adopted after SIGKILL, and reportable after settlement",
+  async () => {
+    const place = await placeOf();
+    const first = await bootPlainDaemon(place, settings);
+    cleanups.add(() => first.close());
+    const asked = request(place);
+    const { host } = first;
+    const receipt = unwrap(await managed(host, asked));
+    const origin = await ready(host);
+    expect(origin.directory).toBe(receipt.directory);
+    expect(origin.cwd.startsWith(`${place.home}/`)).toBe(true);
+    expect(unwrap(await managed(host, asked)).episode).toBe(origin.episode);
+    expect((await managed(host, { ...asked, session: "different" })).ok).toBe(false);
+    unwrap(await managed(host, BUNDLE));
+    unwrap(await managed(host, { ...ASSIGN, episode: origin.episode }));
+    const brief = input(origin);
+    expect((await managed(host, { ...brief, action: { ...brief.action, sender: "someone" } })).ok).toBe(
+      false,
+    );
+    expect((await managed(host, { ...brief, task: { ...task, attempt: 2 } })).ok).toBe(false);
+    unwrap(await managed(host, brief));
+    expect(await applied(host)).toBe("applied");
+    await first.kill();
+    const second = await bootPlainDaemon(place, settings);
+    cleanups.add(() => second.close());
+    const next = await ready(second.host);
+    expect(next.source).toBe(origin.source);
+    expect(next.episode).not.toBe(origin.episode);
+    expect(next.origin).toBe(origin.episode);
+    expect(unwrap(await managed(second.host, { op: "lineage", episode: origin.episode }))).toMatchObject({
+      episode: next.episode,
+      origin: origin.episode,
+      session: SESSION,
+      launchKey,
+      source: origin.source,
+      declaration: "cat",
+    });
+    expect((await managed(second.host, brief)).ok).toBe(false);
+    expect((await managed(second.host, { op: "retire", launchKey, episode: origin.episode })).ok).toBe(false);
+    expect(unwrap(await managed(second.host, input(next))).receipt?.outcome).toBe("applied");
+    await settle(second.host, next.episode);
+    expect(
+      unwrap(await managed(second.host, { op: "lookup", launchKey, id: "brief" })).receipt?.outcome,
+    ).toBe("applied");
+    expect(unwrap(await managed(second.host, asked)).status).toBe("settled");
+    const report = { op: "report", ...task, episode: origin.episode, artifact: "proof" } as const;
+    expect((await managed(second.host, { ...report, attempt: 2 })).ok).toBe(false);
+    expect(unwrap(await managed(second.host, report)).task.state).toBe("reported");
+    unwrap(await managed(second.host, { ...task, op: "archive", episode: next.episode }));
+    expect(unwrap(await managed(second.host, report)).task.artifact).toBe("proof");
+    const journal = await Bun.file(`${next.directory}/journal.ndjson`).text();
+    expect(journal).toContain("  hello    worker  ");
+  },
+  DEADLINE,
+);
+
+test(
+  "a missing launcher records failure, never an unseated fallback or another spawn",
+  async () => {
+    const place = await placeOf();
+    const daemon = await bootPlainDaemon(place, {
+      ...settings,
+      [SEATD_VARIABLE.managedLauncher.current]: `${place.home}/missing`,
+    });
+    cleanups.add(() => daemon.close());
+    const failure = unwrap(await managed(daemon.host, request(place)));
+    expect(failure.status).toBe("failed");
+    expect(unwrap(await managed(daemon.host, request(place)))).toEqual(failure);
+  },
+  DEADLINE,
+);
+
+test(
+  "only the owner dispatches, cancellation reaches the receiver before reassignment",
+  async () => {
+    const place = await placeOf();
+    const daemon = await bootPlainDaemon(place, { ...settings, [SEATD_VARIABLE.roles.current]: "other" });
+    cleanups.add(() => daemon.close());
+    const { host } = daemon;
+    const role = unwrap(
+      await createSeatdClient({
+        socketPath: daemon.socketPath,
+        token: (await Bun.file(`${place.root}/other.token`).text()).trim(),
+      }),
+    );
+    cleanups.add(() => role.close());
+    unwrap(await managed(host, request(place)));
+    const row = await ready(host);
+    const { episode } = row;
+    const brief = input(row);
+    expect((await managed(role, { op: "inspect", launchKey })).ok).toBe(false);
+    expect((await managed(role, { op: "retire", launchKey, episode })).ok).toBe(false);
+    unwrap(await managed(host, BUNDLE));
+    unwrap(await managed(host, { ...ASSIGN, episode }));
+    const dispatch = { action: "dispatch", ...task, text: "  keep   this space  " };
+    expect((await role.call("fleet", { args: dispatch, read: readFleetReply })).ok).toBe(false);
+    expect((await managed(role, brief)).ok).toBe(false);
+    const sent: { task: FleetTask } | { tasks: readonly FleetTask[] } = unwrap(
+      await host.call("fleet", { args: dispatch, read: readFleetReply }),
+    );
+    if (!("task" in sent) || sent.task.messageId === undefined) {
+      throw new Error("missing dispatch receipt");
+    }
+    const { messageId } = sent.task;
+    expect((await role.deliveryStatus(messageId)).ok).toBe(false);
+    expect(unwrap(await managed(host, { op: "lookup", launchKey, id: messageId })).receipt?.id).toBe(
+      messageId,
+    );
+    const exact = { seat: row.seat, text: "exact message", workId: "producer:1", idempotencyKey: "exact" };
+    const receipt = unwrap(await host.sendMessage(exact));
+    expect((await role.deliveryStatus(receipt.messageId)).ok).toBe(false);
+    expect((await host.sendMessage({ ...exact, workId: "producer:2" })).ok).toBe(false);
+    expect(unwrap(await managed(host, { op: "lookup", launchKey, id: "exact" })).receipt?.id).toBe("exact");
+    expect((await managed(host, { ...ASSIGN, episode, id: "review" })).ok).toBe(false);
+    unwrap(await host.call("fleet", { args: { action: "cancel", ...task }, read: readFleetReply }));
+    const control = unwrap(await managed(host, { op: "lookup", launchKey, id: "daemon:cancel:producer:1" }));
+    expect(control.receipt?.cancellation?.workId).toBe("producer:1");
+    expect((await managed(host, brief)).ok).toBe(false);
+    unwrap(await managed(host, { op: "archive", ...task, episode }));
+    unwrap(await managed(host, { ...ASSIGN, episode, id: "review" }));
+    expect((await managed(host, brief)).ok).toBe(false);
+    await settle(host, episode);
+  },
+  DEADLINE,
+);
+
+test(
+  "a cancellation withdraws queued input behind an unresolved pipe write",
+  async () => {
+    const place = await placeOf();
+    const daemon = await bootPlainDaemon(place, settings);
+    cleanups.add(() => daemon.close());
+    const { host } = daemon;
+    const asked = request(place);
+    // The child holds its stdin open without reading. Write past the pipe capacity before cancelling.
+    unwrap(
+      await managed(host, {
+        ...asked,
+        template: { ...asked.template, workspace: "shared", argv: ["/bin/sleep", "60"] },
+      }),
+    );
+    const row = await ready(host);
+    expect(row.cwd).toBe(place.home);
+    const { episode } = row;
+    unwrap(await managed(host, BUNDLE));
+    unwrap(await managed(host, { ...ASSIGN, episode }));
+    const brief = input(row);
+    const bytes = 48_000;
+    const writes = 12;
+    for (let i = 0; i < writes; i += 1) {
+      const action = { ...brief.action, id: `pending-${i}`, payload: { text: "x".repeat(bytes) } };
+      unwrap(await managed(host, { ...brief, action }));
+    }
+    const queued = unwrap(await host.sendMessage({ seat: row.seat, text: "pending", workId: "producer:1" }));
+    expect(unwrap(await host.deliveryStatus(queued.messageId)).state).toBe("queued");
+    const id = `pending-${writes - 1}`;
+    expect(unwrap(await managed(host, { op: "lookup", launchKey, id })).receipt?.outcome).toBe("accepted");
+    unwrap(await managed(host, { op: "cancel", ...task, episode }));
+    const latest = unwrap(await managed(host, { op: "lookup", launchKey, id }));
+    expect(latest.receipt).toMatchObject({ outcome: "refused", reason: "cancelled" });
+    expect(unwrap(await host.deliveryStatus(queued.messageId))).toMatchObject({
+      state: "failed",
+      failureReason: "cancelled",
+    });
+    const control = unwrap(await managed(host, { op: "lookup", launchKey, id: "daemon:cancel:producer:1" }));
+    expect(control.receipt?.cancellation?.disposition).toBe("retire");
+    expect((await managed(host, { ...ASSIGN, id: "review", episode })).ok).toBe(false);
+    await settle(host, episode);
+  },
+  DEADLINE,
+);
+
+test(
+  "recovery across the spawn-to-PID gap locates the one supervised launcher",
+  async () => {
+    const place = await placeOf();
+    const first = await bootPlainDaemon(place, settings);
+    cleanups.add(() => first.close());
+    const asked = request(place);
+    unwrap(await managed(first.host, asked));
+    const before = await ready(first.host);
+    await first.kill();
+    {
+      // Reconstruct the durable commit immediately before spawn, leaving the real surviving scope,
+      // launcher PID file, journal and credential behind. Nothing in the daemon gets a stub PID.
+      using store = openFleetStore(`${place.root}/${ROOT_FILE.database}.fleet`);
+      const row = store.launch(launchKey);
+      if (row === undefined) {
+        throw new Error("missing reservation");
+      }
+      const { receipt, request: original, owner, source, scope, seat } = row;
+      if (scope === undefined) {
+        throw new Error("missing scope");
+      }
+      const { session, declaration, cwd, directory } = receipt;
+      store.saveLaunch({
+        request: original,
+        owner,
+        source,
+        scope,
+        seat,
+        receipt: { session, declaration, launchKey, seat, source, cwd, directory, status: "reserved" },
+      });
+    }
+    const second = await bootPlainDaemon(place, settings);
+    cleanups.add(() => second.close());
+    const restored = await ready(second.host);
+    expect(restored.origin).toBe(before.origin);
+    expect(unwrap(await managed(second.host, asked)).source).toBe(before.source);
+    await settle(second.host, restored.episode);
+  },
+  DEADLINE,
+);

@@ -20,6 +20,7 @@ import { legacyTmuxCommand } from "./legacy-tmux.adapter.ts";
 import { runRemoteIfRequested } from "./remote-ssh.adapter.ts";
 import type { ReportContext } from "./report.service.ts";
 import { reportUsage } from "./usage-report.service.ts";
+import { runWorkflowCli } from "./workflow-cli.adapter.ts";
 
 /** What the command acts on, as its line named it: the seat, the group or the message, when it names one. */
 function subjectOf(command: ParsedCommand): string | undefined {
@@ -92,8 +93,12 @@ async function runParsed(input: {
   }
 }
 
-/** The workspace and inbox families, which read their own lines; undefined when the line is neither. */
+/** The command families read their own lines; undefined when the line names none of them. */
 async function runFamily(argv: readonly string[], environment: CliEnvironment): Promise<number | undefined> {
+  const workflow = await runWorkflowCli(argv, environment);
+  if (workflow !== undefined) {
+    return workflow;
+  }
   const workspace = await runWorkspaceCli({ argv, environment });
   if (workspace.isHandled) {
     return workspace.exitCode;

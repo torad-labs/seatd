@@ -128,6 +128,27 @@ Host and role tokens are newly issued at each daemon start, and the previous
 run's tokens no longer resolve. A seat recovered across a restart keeps the
 seat token its process already holds.
 
+### Managed pipes and workflows
+
+[Managed launches](docs/managed-pipes.md) use the authenticated daemon connection, not
+a seat name or knowledge of a journal path. The host or role that controls a launch
+holds its action authority. A reader is not a sender. Keep the entire pipe state
+directory private, including the owner token, action ledger and any backup. The
+[default v2 journal](docs/pipe-stream-v2.md) can contain full command output, input
+and answers even without `--record`. Inspect and redact any recording before sharing it.
+
+The [workflow coordinator](docs/architecture.md#workflow-coordinator) holds the host
+credential and uses a separate private socket. A host may load, migrate or cancel a
+run and answer a managed prompt. Configured roles may resolve cases subject to the
+declared role. A live seat may inspect only runs in which its episode participates.
+Attach grants are not accepted here. Do not distribute the workflow database: it
+contains source artifacts, recorded facts and responses.
+
+Building a workflow evaluates trusted project code. Checking a portable plan validates
+data, not the safety of its code. Replay runs pinned decisions, and live runs also
+execute activities, under the coordinator's user. Pinning, launch profiles and
+deadlines are not a code sandbox. Only run plans and executable adapters you trust.
+
 ### Seat identity is daemon-controlled
 
 The daemon alone sets a seat's identity in its environment (`SEATD_SEAT` and

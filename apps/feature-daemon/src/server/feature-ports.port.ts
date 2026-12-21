@@ -27,6 +27,7 @@ import type {
   WorkBoundSend,
 } from "#features/messaging/delivery.types.ts";
 import type { SendMessageRequest } from "#features/messaging/messaging.service.ts";
+import type { MessagingVerbPorts } from "#features/messaging/messaging-verbs.handler.ts";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
 import type { ScreenStateClassifier } from "#features/screen/screen-state.port.ts";
@@ -252,7 +253,7 @@ export interface ServerStatus {
  * Every feature capability the server and the blocks call, as the server declares it (05-ports.md). The
  * root builds each block's verbs over these, and each compiled-in extension over them too.
  */
-export interface FeatureServices {
+export interface FeatureServices extends Pick<MessagingVerbPorts, "managedMessage"> {
   readonly sessions?: SessionIdentity | undefined;
   /** Seat renames and everything that follows a seat's name (33-session-names.md); absent, `seatRename` refuses. */
   readonly names?: SeatRenaming | undefined;

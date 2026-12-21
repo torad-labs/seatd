@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
 import { answer, launch, message, permission, pipe } from "./_actions.ts";
+import { digest } from "./action-fingerprint.service.ts";
 import type { Ledger } from "./action-ledger.machine.ts";
 import { memoryJournal } from "./action-ledger.memory.ts";
 import type { ActionDriver } from "./action-server.port.ts";
-import { ActionServer, digest } from "./action-server.service.ts";
+import { ActionServer } from "./action-server.service.ts";
 import type { Grant } from "./pipe-capability.policy.ts";
 
 const grant: Grant = {

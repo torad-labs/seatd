@@ -28,7 +28,7 @@ done
 
 smoke=
 # Only tools whose --help exits without starting a service or contacting a daemon.
-for name in seatd-pipe seatd-web seatd seatd-send seat; do
+for name in seatd-pipe seatd-web seatd-workflows seatd seatd-send seat; do
   if [ -x "$out/$name" ]; then
     smoke=$name
     break

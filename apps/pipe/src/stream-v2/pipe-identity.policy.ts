@@ -56,6 +56,7 @@ function applyIdentityPatch(
   }
   return {
     ...current,
+    ...(patch.parentSource !== undefined && { parentSource: patch.parentSource }),
     child: nextChild,
     driverGeneration: patch.driverGeneration ?? current.driverGeneration,
     seat: patch.seat ?? current.seat,

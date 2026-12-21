@@ -1,0 +1,235 @@
+import { expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { BranchIntegrator } from "../../src/integrate/index.ts";
+import { CampaignWorkflow } from "../../src/workflow/index.ts";
+import { workflowMode, type WorkflowClient } from "../../src/workflow/client.ts";
+import { checkId } from "../../src/workflow/receipt.ts";
+import { campaignPlan } from "../../src/workflow/plan.ts";
+import { fixture, review, submit, withPrivateCoordinator } from "./fixture.ts";
+
+const source = process.env.CAMPAIGN_TEST_SEATD_SOURCE;
+if (source) test("explicit seat and attach credentials cannot fall back to the readable host file", () =>
+  withPrivateCoordinator(source, async ({ client, command, dir, host }) => {
+    const plan = campaignPlan("branch");
+    const path = join(dir, "plan.json");
+    writeFileSync(path, JSON.stringify(plan));
+    const seat = "campaign-auth";
+    const spawned = await host.spawn({ seat, provider: "/bin/sleep", extraArgs: ["60"] });
+    expect(spawned.ok).toBe(true);
+    const keys = ["SEATD_SEAT_TOKEN", "TORAD_SEAT_TOKEN", "SEATD_ATTACH_TOKEN", "TORAD_ATTACH_TOKEN"];
+    const saved = new Map(keys.map(key => [key, process.env[key]]));
+    const clear = () => { for (const key of keys) delete process.env[key]; };
+    try {
+      const minted = await host.mintAttachToken(seat);
+      expect(minted.ok).toBe(true);
+      const cases: Record<string, string>[] = keys.map(key => ({
+        [key]: key.includes("ATTACH") ? minted.value.token : spawned.value.token,
+      }));
+      cases.push({ SEATD_SEAT_TOKEN: spawned.value.token, TORAD_SEAT_TOKEN: minted.value.token });
+      for (const [i, credentials] of cases.entries()) {
+        clear();
+        Object.assign(process.env, credentials);
+        const id = "denied-" + i;
+        const direct = Bun.spawn([...command, "run", path, "--id", id, "--json"], {
+          env: { PATH: process.env.PATH, ...credentials }, stdin: "ignore", stdout: "ignore", stderr: "ignore",
+        });
+        expect(await direct.exited).not.toBe(0);
+        await expect(client.run(id, plan)).rejects.toThrow("seatd workflow run failed");
+      }
+      clear();
+      process.env.TORAD_ATTACH_TOKEN = " ";
+      await expect(client.run("empty", plan)).rejects.toThrow("Empty workflow credential");
+      clear();
+      // The same root and plan work as host, so a broken CLI cannot pass.
+      expect(await client.run("authorized", plan)).toMatchObject({ status: "running" });
+    } finally {
+      clear();
+      for (const [key, value] of saved) if (value !== undefined) process.env[key] = value;
+      expect((await host.kill(seat)).ok).toBe(true);
+    }
+  }));
+
+function log(dir: string) {
+  return readFileSync(join(dir, "workflow-comparisons.ndjson"), "utf8").trim().split("\n")
+    .map(line => JSON.parse(line));
+}
+
+test("one campaign: observe, switch at review, land once, reconcile after restart and reverse", () =>
+  fixture(async ctx => {
+    const { ledger, git, client, repo } = ctx;
+    const dir = git.runDir;
+    expect(workflowMode(dir)).toBe("observe");
+    const observer = new CampaignWorkflow("observe", ledger, git, client);
+    await observer.before(ledger.card("price"), "build");
+    const checked = await submit(ctx);
+    await observer.before(ledger.card("price"), "review");
+    expect(log(dir).map(row => row.match)).toEqual([true, true]);
+    expect(repo.git("branch", "--list", "campaign/*")).toBe("");
+    workflowMode(dir, "seatd");
+    expect(workflowMode(dir)).toBe("seatd");
+    const workflow = new CampaignWorkflow("seatd", ledger, git, client);
+    await workflow.before(ledger.card("price"), "review");
+    review(ctx);
+    const integrator = new BranchIntegrator(ledger, git, { workflow });
+    const result = await integrator.integrate("price");
+    if (result.status !== "done") throw Error(result.reason);
+    expect(result.receipt.checked).toEqual(checked);
+    expect(result.receipt.commitSha).toBe(repo.git("rev-parse", result.receipt.branch));
+    await workflow.delivered(result.receipt);
+    await new CampaignWorkflow("seatd", ledger, git, client).delivered(result.receipt);
+    expect(log(dir).map(row => row.next)).toEqual(["build", "review", "review", "check", "land", "end", "end"]);
+    expect(log(dir).every(row => row.match)).toBe(true);
+    workflowMode(dir, "legacy");
+    expect(workflowMode(dir)).toBe("legacy");
+    expect(await new BranchIntegrator(ledger, git).integrate("price")).toEqual(result);
+    expect(ledger.eventsAfter(0).filter(e => e.kind === "card_done")).toHaveLength(1);
+    expect(repo.git("reflog", "show", "--format=%H", result.receipt.branch)).toBe(checked.commitSha);
+  }));
+
+test("a declined review aborts that graph; the repair gets a new build case", () =>
+  fixture(async ctx => {
+    const { ledger, git, client } = ctx;
+    const workflow = new CampaignWorkflow("seatd", ledger, git, client);
+    await submit(ctx);
+    await workflow.before(ledger.card("price"), "review");
+    review(ctx, false);
+    await workflow.before(ledger.card("price"), "build");
+    expect(log(git.runDir).map(row => row.next)).toEqual(["review", "abort", "build"]);
+    expect(log(git.runDir)[1].id).not.toBe(log(git.runDir)[2].id);
+    await submit(ctx, "repair");
+    await workflow.before(ledger.card("price"), "review");
+  }));
+
+test("lost coordinator: observe reports divergence, cutover refuses, explicit reversal keeps the approval", () =>
+  fixture(async ctx => {
+    const { ledger, git, repo } = ctx;
+    const unavailable = async () => { throw Error("private detail"); };
+    const client = { run: unavailable, resolve: unavailable };
+    const observer = new CampaignWorkflow("observe", ledger, git, client);
+    await observer.before(ledger.card("price"), "build");
+    expect(log(git.runDir)[0].match).toBe(false);
+    expect(JSON.stringify(log(git.runDir))).not.toContain("private detail");
+    await submit(ctx);
+    review(ctx);
+    const workflow = new CampaignWorkflow("seatd", ledger, git, client);
+    await expect(new BranchIntegrator(ledger, git, { workflow }).integrate("price")).rejects.toThrow("unavailable");
+    expect(repo.git("branch", "--list", "campaign/*")).toBe("");
+    expect(ledger.card("price").status).toBe("ready_for_pr");
+    expect((await new BranchIntegrator(ledger, git).integrate("price")).status).toBe("done");
+  }));
+
+for (const field of ["commitSha", "baseSha", "treeSha", "checkId"]) {
+  test("a changed " + field + " in the coordinator receipt cannot authorize the Git write", () =>
+    fixture(async ctx => {
+      const { ledger, git, repo } = ctx;
+      await submit(ctx);
+      review(ctx);
+      const client: WorkflowClient = {
+        run: ctx.client.run.bind(ctx.client),
+        async resolve(id, answer) {
+          const reply = await ctx.client.resolve(id, answer) as { accepted: { node: string; output: Record<string, unknown> }[] };
+          if (answer.fact.node === "check") reply.accepted.find(a => a.node === "check")!.output[field] = "0".repeat(40);
+          return reply;
+        },
+      };
+      const workflow = new CampaignWorkflow("seatd", ledger, git, client);
+      await expect(new BranchIntegrator(ledger, git, { workflow }).integrate("price")).rejects.toThrow("accepted check");
+      expect(repo.git("branch", "--list", "campaign/*")).toBe("");
+    }));
+}
+
+for (const moved of ["base", "candidate"]) {
+  test("Git transaction rejects concurrent " + moved + " change after workflow acceptance", () =>
+    fixture(async ctx => {
+      const { ledger, git, repo } = ctx;
+      const checked = await submit(ctx);
+      review(ctx);
+      const client: WorkflowClient = {
+        run: ctx.client.run.bind(ctx.client),
+        async resolve(id, answer) {
+          const reply = await ctx.client.resolve(id, answer);
+          if (answer.fact.node === "check") {
+            const sameTree = repo.git("commit-tree", checked.treeSha, "-p", repo.base, "-m", "other commit");
+            repo.git("update-ref", moved === "base" ? "refs/heads/main" : ledger.card("price").candidate!.ref, sameTree);
+          }
+          return reply;
+        },
+      };
+      const workflow = new CampaignWorkflow("seatd", ledger, git, client);
+      await expect(new BranchIntegrator(ledger, git, { workflow }).integrate("price")).rejects.toThrow("update-ref");
+      expect(repo.git("branch", "--list", "campaign/*")).toBe("");
+    }));
+}
+
+test("an accepted check with a lost reply is reconciled on restart, not resolved twice", () =>
+  fixture(async ctx => {
+    const { ledger, git, repo, client } = ctx;
+    await submit(ctx);
+    review(ctx);
+    let checks = 0;
+    const unreliable: WorkflowClient = {
+      run: client.run.bind(client),
+      async resolve(id, answer) {
+        const reply = await client.resolve(id, answer);
+        if (answer.fact.node === "check" && ++checks === 1) throw Error("lost response");
+        return reply;
+      },
+    };
+    const restart = () => new BranchIntegrator(ledger, git, {
+      workflow: new CampaignWorkflow("seatd", ledger, git, unreliable),
+    });
+    await expect(restart().integrate("price")).rejects.toThrow("unavailable");
+    expect(repo.git("branch", "--list", "campaign/*")).toBe("");
+    expect((await restart().integrate("price")).status).toBe("done");
+    expect(checks).toBe(1);
+  }));
+
+test("a crash after Git CAS recovers the persisted check without another ref update", () =>
+  fixture(async ctx => {
+    const { ledger, git, repo, client } = ctx;
+    const checked = await submit(ctx);
+    review(ctx);
+    const restart = () => new BranchIntegrator(ledger, git, {
+      workflow: new CampaignWorkflow("seatd", ledger, git, client),
+    });
+    const publish = git.publishCheckedBranch.bind(git);
+    git.publishCheckedBranch = input => {
+      publish(input);
+      throw Error("crash after CAS");
+    };
+    await expect(restart().integrate("price")).rejects.toThrow("crash after CAS");
+    expect(ledger.card("price").status).toBe("integrating");
+    expect(await restart().integrate("price")).toMatchObject({ status: "done", receipt: { checked } });
+    expect(repo.git("reflog", "show", "--format=%H", "campaign/invoice/price")).toBe(checked.commitSha);
+  }));
+
+test("a stale decision is diagnostic only in observation, but cutover does not dispatch", () =>
+  fixture(async ({ ledger, git, client }) => {
+    const wrong: WorkflowClient = {
+      async run(id, plan) {
+        const run = await client.run(id, plan) as { cases: { outcomes: string[] }[] };
+        run.cases[0].outcomes = ["land"];
+        return run;
+      },
+      async resolve() { throw Error("no resolution expected"); },
+    };
+    const card = ledger.card("price");
+    await new CampaignWorkflow("observe", ledger, git, wrong).before(card, "build");
+    expect(log(git.runDir)[0]).toMatchObject({ next: "build", match: false });
+    await expect(new CampaignWorkflow("seatd", ledger, git, wrong).before(card, "build"))
+      .rejects.toThrow("expected build");
+    expect(ledger.eventsAfter(0)).toHaveLength(1);
+  }));
+
+test("check identity binds argv, cwd and deadline, not just name", () =>
+  fixture(async ({ ledger, git }) => {
+    const spec = ledger.spec;
+    const original = checkId(spec, ["price"]);
+    for (const patch of [{ command: ["true"] as [string] }, { cwdRel: "sub" }, { timeoutSec: 3 }]) {
+      const checks = [{ ...spec.checks[0], ...patch }];
+      expect(checkId({ ...spec, checks }, ["price"])).not.toBe(original);
+    }
+    writeFileSync(join(git.runDir, "workflow-mode"), "unknown");
+    expect(() => workflowMode(git.runDir)).toThrow("Invalid");
+  }));

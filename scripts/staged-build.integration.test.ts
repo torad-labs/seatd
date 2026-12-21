@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { describeBuild, readBuildIdentity } from "../packages/protocol/src/build-identity.ts";
 import { LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
+import { APPLETS } from "./_build-files.ts";
 import { RUNNING_BUN_ENV } from "./_temp-tree.ts";
 
 /*
@@ -21,16 +22,6 @@ const HOST_ENV: Record<string, string> = Object.fromEntries(
   Object.entries(RUNNING_BUN_ENV).filter((entry): entry is [string, string] => entry[1] !== undefined),
 );
 
-/** The programs the multi-call seatd runs by another name, as an install links them. */
-const LINKED = [
-  "seatd-daemon",
-  "seatd-holder",
-  "seatd-pipe",
-  "seatd-web",
-  "seatd-attach",
-  "seatd-send",
-  "seat",
-];
 /** A build's own id, drawn once per build. */
 const BUILD_ID = /^[0-9a-f]{12}$/u;
 
@@ -96,7 +87,7 @@ describe("every program of one build names that build", () => {
   test("its --version prints the version, then the one build seatd version --json names, dirty mark and Bun included", async () => {
     const folder = `${root}/linked`;
     const seatd = await staged(folder, { hasLibrary: true });
-    for (const name of LINKED) {
+    for (const name of APPLETS) {
       await Bun.spawn(["ln", "-s", "seatd", `${folder}/${name}`]).exited;
     }
 
@@ -107,7 +98,7 @@ describe("every program of one build names that build", () => {
     }
     expect(own.bun).toBe(Bun.version);
     expect(own.id).toMatch(BUILD_ID);
-    for (const name of LINKED) {
+    for (const name of APPLETS) {
       const answered = await run([`${folder}/${name}`, "--version"], {});
       expect({ name, ...answered }).toEqual({
         name,

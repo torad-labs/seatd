@@ -1,0 +1,202 @@
+/** Version 1 is data only. IDs index the corresponding record, never a path or executable. */
+type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+type Output = Readonly<Record<string, Json>>;
+type ResultSchema = Readonly<Record<string, "boolean" | "number" | "string" | "array" | "object" | "json">>;
+
+interface SessionTemplate {
+  readonly adapter: string;
+  readonly argv: readonly string[];
+  readonly cwd: string;
+  readonly workspace: "isolated" | "shared";
+  readonly interfaces: readonly string[];
+  readonly actions: readonly string[];
+}
+
+interface WorkflowRead {
+  readonly node: string;
+  /** "$" reads the entire accepted object; "$outcome" reads the chosen edge label. */
+  readonly field: string;
+  readonly fallback?: Json;
+}
+
+interface WorkflowEdge {
+  readonly outcome: string;
+  readonly target: string;
+  /** At most max traversals, then redirect to exhausted instead. */
+  readonly max?: number;
+  readonly exhausted?: string;
+}
+
+interface Artifact {
+  /** Self-contained Bun ESM program: one Invocation on stdin, one CallResult on stdout. */
+  readonly code: string;
+  readonly sha256: string;
+}
+
+interface Invocation {
+  /** Digest of the pinned operation, inputs and accepted versions supplied by the coordinator. */
+  readonly fingerprint?: string;
+  readonly id: string;
+  readonly inputs: readonly Json[];
+}
+
+interface CallResult {
+  readonly outcome: string;
+  readonly output: Output;
+}
+
+interface Step {
+  readonly edges: readonly WorkflowEdge[];
+  readonly reads: readonly WorkflowRead[];
+  readonly requires: readonly string[];
+  readonly result: ResultSchema;
+}
+
+interface Wait extends Step {
+  readonly deadlineMs: number;
+  /** Total attempts, including the first. Never repeat an uncertain effect. */
+  readonly attempts: number;
+}
+
+interface AgentNode extends Wait {
+  readonly kind: "agent";
+  readonly session: string;
+  readonly prompt: string;
+}
+
+interface GateNode extends Wait {
+  readonly kind: "human";
+  readonly role: string;
+  readonly protects: readonly WorkflowRead[];
+}
+
+/** A keyed retry must present the original durable invocation ID. Absence means reconcile. */
+type ActivityEffect = "read" | "keyed" | "reconcile";
+
+interface CallNode extends Wait {
+  readonly kind: "activity" | "decision";
+  readonly effect?: ActivityEffect;
+  readonly outcomes: readonly string[];
+  readonly artifact: Artifact;
+}
+
+interface CaseNode extends Wait {
+  readonly kind: "decide";
+  readonly pool: readonly string[];
+  readonly outcomes: readonly string[];
+}
+
+interface BranchNode extends Step {
+  readonly kind: "branch";
+  /** Compare reads[0] to equals, optionally negated. */
+  readonly equals: string | boolean;
+  readonly isNegated: boolean;
+}
+
+interface ForkNode extends Step {
+  readonly kind: "fork";
+  /** Edges launch all branches; each edge outcome names its final member. */
+  readonly join: string;
+}
+
+interface JoinNode extends Wait {
+  readonly kind: "join";
+  readonly mode: "all" | "any";
+  readonly members: readonly string[];
+}
+
+interface TerminalNode extends Step {
+  readonly kind: "end" | "abort";
+  readonly reason?: string;
+}
+
+type WorkflowNode =
+  | AgentNode
+  | GateNode
+  | CallNode
+  | CaseNode
+  | BranchNode
+  | ForkNode
+  | JoinNode
+  | TerminalNode;
+
+interface WorkflowFact extends CallResult {
+  readonly journal?: {
+    readonly source: string;
+    readonly sender: string;
+    readonly actionId: string;
+    readonly generation: number;
+    readonly ndjson: string;
+  };
+  readonly node: string;
+  readonly role?: string;
+}
+
+interface WorkflowCase {
+  readonly name: string;
+  readonly initial?: readonly WorkflowFact[];
+  readonly facts: readonly WorkflowFact[];
+  /** Ordered effect node ids, including repeated activations. */
+  readonly effects: readonly string[];
+  readonly terminal: "end" | "abort";
+}
+
+interface WorkflowPlan {
+  readonly version: 1;
+  readonly name: string;
+  readonly start: string;
+  readonly nodes: Readonly<Record<string, WorkflowNode>>;
+  readonly sessions: Readonly<Record<string, SessionTemplate>>;
+  readonly cases: readonly WorkflowCase[];
+}
+
+interface Diagnostic {
+  readonly code: string;
+  readonly message: string;
+  readonly trace: readonly string[];
+}
+
+interface Demand {
+  readonly sessions: number;
+  readonly slots: number;
+  readonly escalations: number;
+}
+
+type Verification =
+  | {
+      readonly ok: true;
+      readonly plan: WorkflowPlan;
+      readonly demand: Demand;
+      readonly proved: readonly string[];
+      readonly assumptions: readonly string[];
+      readonly cases: readonly string[];
+    }
+  | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
+
+export type {
+  ActivityEffect,
+  AgentNode,
+  Artifact,
+  BranchNode,
+  CallNode,
+  CallResult,
+  CaseNode,
+  Demand,
+  Diagnostic,
+  ForkNode,
+  GateNode,
+  Invocation,
+  JoinNode,
+  Json,
+  Output,
+  ResultSchema,
+  SessionTemplate,
+  TerminalNode,
+  Verification,
+  WorkflowCase,
+  WorkflowEdge,
+  WorkflowFact,
+  WorkflowNode,
+  WorkflowPlan,
+  WorkflowRead,
+};

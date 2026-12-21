@@ -1,0 +1,217 @@
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
+import { isDeepStrictEqual as same } from "node:util";
+import { isReviewFor, type CheckedTree, type Receipt } from "../contracts/index.ts";
+import { candidateRefName, type GitWorkspace } from "../git/index.ts";
+import type { Ledger, LedgerCard } from "../ledger/index.ts";
+import type { PrCardState, PrSnapshot } from "../pr/watch/types.ts";
+import { SeatdWorkflowClient, type WorkflowClient, type WorkflowMode } from "./client.ts";
+import { campaignPlan, type Fact, type Stage } from "./plan.ts";
+import { assertReceipt, checkId, digest } from "./receipt.ts";
+
+type Next = Stage | "end" | "abort";
+type Graph = {
+  id: string; digest: string; status: string; effects: unknown[];
+  accepted: { node: string; outcome: string; output: Record<string, unknown>; actor?: { kind: string } }[];
+  cases: { id: string; outcomes: string[]; inputs: unknown[]; answer?: unknown;
+    isWithdrawn?: boolean; isExpired?: boolean; deadline?: number }[];
+};
+
+function requireMatch(valid: boolean, reason: string): asserts valid {
+  if (!valid) throw new Error("Workflow mismatch: " + reason);
+}
+
+// Only verified data crosses the adapter. In particular, no model text, PR
+// body, shell command, environment, or repository path goes into the plan.
+export class CampaignWorkflow {
+  private readonly plan;
+  private readonly settled = new Set<string>();
+
+  constructor(readonly mode: Exclude<WorkflowMode, "legacy">,
+    private readonly ledger: Ledger, private readonly git: GitWorkspace,
+    private readonly client: WorkflowClient = new SeatdWorkflowClient(git.runDir)) {
+    this.plan = campaignPlan(ledger.spec.mode);
+  }
+
+  get active() { return this.mode === "seatd"; }
+
+  private async compare(card: LedgerCard, next: Next, project: () => Fact[], reconcileOnly = false) {
+    const events = this.ledger.eventsAfter(0);
+    const rejection = card.review?.verdict === "request_changes" && next === "abort";
+    const boundary = events.findLast(e => "cardId" in e && e.cardId === card.id &&
+      (e.kind === "card_retried" || e.kind === "card_unblocked" || e.kind === "pr_reopened" ||
+       e.kind === "card_scope_expanded" || (e.kind === "changes_requested" &&
+         (!rejection || e.payload.reviewerSeatId !== card.review?.reviewerSeatId))));
+    const key = [this.git.runId, card.id, boundary?.seq ?? 0];
+    let id = "campaign-" + digest(key);
+    const record = (match: boolean, detail?: string) => {
+      appendFileSync(join(this.git.runDir, "workflow-comparisons.ndjson"), JSON.stringify({
+        id, mode: this.mode, card: card.id, seq: events.at(-1)?.seq, next, match, detail,
+      }) + "\n", { mode: 0o600 });
+    };
+    try {
+      const facts = project();
+      for (let retry = 0; ; retry++) {
+        if (retry > 0) id = "campaign-" + digest([...key, retry]);
+        const run = await this.client.run(id, this.plan) as Graph;
+        // A rejected detached check closes its graph. The watchdog already
+        // budgets rechecks; never reuse an approval from a failed graph.
+        if (run.status === "abort" && run.accepted.some(a => a.node === "check" && a.output.passed === false)) {
+          requireMatch(retry < 3, "verification attempts exhausted");
+          continue;
+        }
+        if (reconcileOnly) {
+          requireMatch(run.accepted.some(a => a.node === "check"), "no prior check acceptance");
+        }
+        await this.advance(id, run, facts, next);
+        break;
+      }
+      record(true);
+    } catch (error) {
+      const detail = error instanceof Error && /^(Workflow mismatch: |Missing or stale checked tree receipt|seatd workflow )/.test(error.message)
+        ? error.message : "workflow unavailable or invalid reply";
+      record(false, detail);
+      if (this.active) throw Error(detail, { cause: error });
+    }
+  }
+
+  private async advance(id: string, run: Graph, facts: Fact[], next: Next) {
+    for (let i = 0; i <= facts.length; i++) {
+      requireMatch(run.id === id && run.digest === digest(this.plan) && run.effects.length === 0, "run or plan");
+      const accepted = run.accepted.filter(a => a.node !== "approved" && a.node !== "passed");
+      // A lost resolve reply may leave check accepted while no Git write
+      // happened. Reverify on retry, but never mint a second approval.
+      if (next === "check" && accepted.length === facts.length + 1 && accepted.at(-1)?.node === "check") {
+        const { commitSha, baseSha, treeSha, checkId } = facts[0].output;
+        facts.push({ node: "check", output: { commitSha, baseSha, treeSha, checkId, passed: true } });
+        next = "land";
+      }
+      for (const [index, result] of accepted.entries()) {
+        const fact = facts[index];
+        requireMatch(result.actor?.kind === "host" && result.node === fact?.node &&
+          result.outcome === fact.node && same(result.output, fact.output), "accepted " + (fact?.node ?? "extra receipt"));
+      }
+      const pending = run.cases.filter(c => !c.answer && !c.isWithdrawn);
+      const fact = facts.at(accepted.length);
+      const action = fact?.node ?? next;
+      if (action === "end" || action === "abort") {
+        requireMatch(run.status === action && !pending.length, "expected " + action);
+        return;
+      }
+      const [step] = pending;
+      requireMatch(run.status === "running" && pending.length === 1 && !step.isExpired &&
+        (step.deadline === undefined || step.deadline > Date.now()) &&
+        same(step.outcomes, [action]), "expected " + action);
+      requireMatch(same(step.inputs, accepted.map(a => a.output)), "stale " + action + " inputs");
+      if (!fact) return;
+      run = await this.client.resolve(id, { caseId: step.id, fact }) as Graph;
+    }
+    throw Error("Workflow mismatch: missing acceptance");
+  }
+
+  private project(card: LedgerCard, next: Next): Fact[] {
+    if (next === "build") return [];
+    const { candidate, review } = card;
+    requireMatch(!!candidate?.checked && card.checks.length > 0, "no submitted check");
+    const { checked } = candidate;
+    const spec = this.ledger.spec;
+    assertReceipt(checked, { ...checked, treeSha: candidate.treeSha, checkId: checkId(spec, card.checks) });
+    requireMatch(candidate.ref === candidateRefName(this.git.runId, card.id, candidate.builderSeatId), "candidate ref");
+    if (next !== "end") {
+      requireMatch(this.git.resolveBase(candidate.ref) === checked.commitSha &&
+        this.git.resolveBase(checked.commitSha + "^") === checked.baseSha &&
+        this.git.checkedTree(checked.commitSha, candidate.baseSha) === checked.treeSha, "candidate or base moved");
+      if (spec.mode === "branch") {
+        requireMatch(this.git.resolveBase(spec.baseRef) === candidate.baseSha, "target base moved");
+      }
+    }
+    const facts: Fact[] = [
+      { node: "build", output: { ...checked, builder: candidate.builderSeatId, card: card.id } },
+    ];
+    if (next === "review") return facts;
+    requireMatch(!!review && isReviewFor(candidate, review), "review");
+    facts.push({ node: "review", output: {
+      reviewer: review.reviewerSeatId, treeSha: review.treeSha, approved: review.verdict === "approve",
+    } });
+    if (spec.mode === "pr" && next !== "publish" && review.verdict === "approve") {
+      const opened = this.ledger.eventsAfter(0).findLast(e => e.kind === "pr_opened" && e.cardId === card.id);
+      requireMatch(opened?.kind === "pr_opened", "no PR");
+      facts.push({ node: "publish", output: {
+        pr: digest(opened.payload.prUrl), branch: opened.payload.branch, headSha: opened.payload.headSha,
+      } });
+    }
+    return facts;
+  }
+
+  async before(card: LedgerCard, next: "build" | "review" | "publish" | "check") {
+    if (next === "build" && card.review?.verdict === "request_changes") {
+      await this.compare(card, "abort", () => this.project(card, "abort"));
+    }
+    await this.compare(card, next, () => this.project(card, next));
+    if (this.active) {
+      requireMatch(this.ledger.run().state === "running" && !this.ledger.isSuperseded(card.id) &&
+        same(this.ledger.card(card.id), card), "card changed before " + next);
+    }
+  }
+
+  async checked(card: LedgerCard, checked: CheckedTree, passed: boolean) {
+    await this.compare(card, passed ? "land" : "abort", () => {
+      const facts = this.project(card, "land");
+      assertReceipt(card.candidate?.checked, checked);
+      return [...facts, { node: "check", output: { ...checked, passed } }];
+    });
+  }
+
+  async prLanding(entry: PrCardState, snapshot: PrSnapshot): Promise<CheckedTree | undefined> {
+    const card = this.ledger.card(entry.cardId);
+    let checked: CheckedTree | undefined;
+    await this.compare(card, "land", () => {
+      const facts = this.project(card, "land");
+      const { headSha, baseSha, checks } = snapshot;
+      const opened = facts.at(-1)?.output;
+      requireMatch(card.status === "pr_open" && opened?.headSha === headSha &&
+        opened.branch === entry.branch && opened.pr === digest(entry.prUrl), "published PR identity");
+      const policy = this.ledger.spec.postPr;
+      const latest = new Map(checks.filter(c => c.headSha === headSha && !policy?.ignoreChecks?.includes(c.name))
+        .map(c => [c.name, c]));
+      const required = policy?.requiredChecks?.length ? policy.requiredChecks : [...latest.keys()];
+      requireMatch(required.length > 0 && required.every(name => latest.get(name)?.status === "success"), "PR checks");
+      requireMatch(!!baseSha && baseSha === entry.syncedBaseSha && headSha === entry.headSha &&
+        snapshot.prUrl === entry.prUrl && card.candidate?.treeSha === entry.approvedTreeSha &&
+        this.git.checkedTree(headSha, baseSha) === entry.approvedTreeSha, "PR base, head or tree");
+      const checkId = digest(["github/v1", required.map(name => [name, latest.get(name)?.url]), card.candidate.checked?.checkId]);
+      checked = { commitSha: headSha, baseSha, treeSha: entry.approvedTreeSha, checkId };
+      return [...facts, { node: "check", output: { ...checked, passed: true } }];
+    });
+    return checked;
+  }
+
+  async verifyMerge(receipt: Receipt) {
+    if (!this.active || receipt.outcome !== "merged") return;
+    const { checked, mergeSha } = receipt;
+    // GitHub's merge API can CAS the head, not the target ref. Never
+    // attest a race (including recovery after an uncertain merge).
+    requireMatch(!!checked && checked.commitSha === receipt.commitSha && checked.treeSha === receipt.treeSha &&
+      this.git.resolveBase(mergeSha + "^") === checked.baseSha &&
+      this.git.checkedTree(mergeSha, checked.baseSha) === checked.treeSha, "actual merge base or tree");
+    const card = this.ledger.card(receipt.cardId);
+    await this.compare(card, "land", () => [
+      ...this.project(card, "land"), { node: "check", output: { ...checked, passed: true } },
+    ], true);
+  }
+
+  async delivered(receipt: Receipt) {
+    const key = digest(receipt);
+    if (this.settled.has(key)) return;
+    const card = this.ledger.card(receipt.cardId);
+    await this.compare(card, "end", () => {
+      const { checked } = receipt;
+      requireMatch(!!checked && checked.commitSha === receipt.commitSha && checked.treeSha === receipt.treeSha,
+        "delivery receipt");
+      return [...this.project(card, "end"),
+        { node: "check", output: { ...checked, passed: true } },
+        { node: "land", output: { ...checked, delivery: key } }];
+    });
+    this.settled.add(key);
+  }
+}

@@ -1,7 +1,106 @@
 # Pipe adapter contracts
 
-These are the Step 7a components of [pipes and workflows](./pipes-and-workflows.md).
-The current launcher, Desktop translators and daemon profiles have not switched to this path.
+The [v2 launcher](pipe-stream-v2.md) can run an adapter with a translator, or drive
+a [managed pipe](managed-pipes.md) under daemon supervision. Desktop's default launch
+observes the actual wire at each child of the relay, including replacements. The
+existing bridges keep their control, cancellation and session-switch responsibilities.
+A native stream already speaks Desktop's protocol: preserve its envelopes, UUIDs, optional
+blocks and control exchanges. For other protocols the `desktop` translator synthesizes
+the supported frames from negotiated facts; it cannot invent native-only extensions.
+
+## Running a driver
+
+```sh
+seatd-pipe --adapter acp --translator acp -- agy acp
+seatd-pipe --adapter codex --translator filter -- codex app-server
+seatd-pipe --pipe-profile /path/to/profile.json -- /path/to/program
+```
+
+These explicit driver commands run standalone and negotiate before starting the program.
+The command after `--` is the actual protocol program, not the Desktop wrapper. Use
+`--stream-v2 NEW_DIR` to choose the journal. Omit the translator to get `filter`
+for a selected adapter. Without any selection, the ordinary launcher still registers
+with the daemon when available and relays the original program bytes.
+
+Select `acp` (also `agy`), `codex`, `claude-stream`, `raw`, or a JSON adapter object.
+Supply JSONL field selection, a declarative definition or an executable in a resolved
+profile's `pipeAdapter`. The profile file is read at launch and validated again on
+SIGHUP. The running driver remains pinned to its original definition; a new launch
+opens a new instance. For native Claude stream JSON, use replayed user messages:
+without a matching UUID or identified result the driver cannot certify entry.
+
+### Managed contract
+
+The daemon invokes `seatd-pipe --managed-v2 NEW_DIR --name NAME --root ROOT -- PROGRAM ...`
+inside the reserved scope with `SEATD_MANAGED_ADAPTER`, `SEATD_MANAGED_SOURCE`
+and `SEATD_MANAGED_EPISODE`. No second registration, scope escape or unseated fallback
+is attempted. The child never receives caller stdin. Registration creates the two
+private sockets, `owner.token` and the launch receipt. The child number advances
+on spawn. The committed driver generation advances on acceptance: for ACP after
+`initialize` and a successful session open, for Codex after the app-server handshake
+and thread open, for line adapters after driver initialization. A startup refusal
+does not enter queued input. The daemon retains the durable seat-to-source binding.
+
+Use the [action socket](../apps/pipe/src/actions-v2/README.md) or the daemon's managed
+action operation, not both with different IDs for the same request. An ordinary
+`input` has payload `{"text":"exact text"}`. Its action ID identifies the input; the
+turn's opener, contributors and unconfirmed inputs distinguish entry from dispatch,
+a steer from a new turn, and a self-started turn from a reply. Only adapter evidence
+refines an uncertain write to `entered`. A matched terminal fact carries the reply
+assembled from protocol output. A successful signal or interrupt acknowledgement
+does not by itself prove a turn stopped.
+
+Answer a question with `answer_question` and a permission with `answer_prompt`.
+These are control actions; include the generation and live prompt target and copy
+`native`, `prompt`, `call` and `callFingerprint` from the open card. Supply either
+`answers` or a `decision` of `allow` or `deny`. The owner can grant delivery of one
+exact decision; the delegate cannot choose a different call or decision. Use
+`interrupt` with the live turn target and `{"turn":"…"}`. A `drain` returns transport,
+settlement and handover independently. Partial process coverage prevents asserting
+handover. The private `usage.json` projection follows committed input, turn, prompt
+and usage facts. Attempts bind to work ID, or input ID when no work was supplied.
+Metering never decides whether an input entered or a reply succeeded.
+
+### Translators and checks
+
+Set `pipeTranslator` to a name, object, or a stack (array, base first). Required
+interfaces and actions are negotiated together; failure names the missing capability.
+The `acp` translator serves an editor; `desktop` synthesizes Desktop protocol frames.
+The `filter` translator accepts one JSON client line like
+`{"id":"u1","name":"input","payload":{"text":"hello"}}`. Its object form accepts
+`facts`, `interfaces`, `actions`, `requiredInterfaces`, `requiredActions`,
+`shouldForwardOutput` and `shouldForwardOutcomes`. Filtering changes the projection,
+not the journal. `passthrough` preserves native bytes. With a Claude stream adapter
+it keeps the native user UUID and forwards the original line.
+
+An executable translator uses `{"kind":"executable","argv":[...]}`. It emits its
+requirements first, then answers each numbered `open`, `stream`, `client`, `replace`
+or `close` request with one JSON line containing the same `sequence`, an array of
+`frames` and an array of `actions`. A declarative translator has `kind:"declarative"`,
+`requirements`, `onFact` frame templates and `onClient` action templates; see
+[the composition examples](../apps/pipe/src/translators-v2/translators-composition.service.test.ts).
+
+```sh
+seatd-pipe --check --v2 NEW_DIR --adapter codex --translator filter -- codex app-server
+seatd-pipe adapter test codex NEW_DIR/journal.ndjson
+seatd-pipe translator test filter NEW_DIR/journal.ndjson
+seatd-pipe translator test passthrough fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl
+```
+
+The live check runs the actual command. Drive it with the selected client protocol
+and close stdin when done. The check requires a sealed, gap-free capture and readiness;
+conversations additionally need confirmed entry and an isolated successful reply for
+every input. The ordinary Desktop `--check` scenarios remain separate.
+
+Adapter replay takes a built-in name or profile file and a complete single-generation
+journal. It replays dispatched actions and program output, compares the causal facts
+and checks the exercised interfaces. `--conformance` additionally requires evidence
+for every declared core interface. Translator replay takes a name or profile and
+renders a complete journal, or compares both directions of native Desktop and passthrough
+against a `--record` corpus. A divergent Desktop synthesis exits nonzero and reports
+the first differing position, never the private frame bodies.
+
+## Driver interface
 
 Open one adapter for one pipe source. Initialize its driver with the committed positive generation.
 Serialize actions and output in source order. Give the driver only authenticated, authorized actions.

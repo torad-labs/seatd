@@ -30,6 +30,7 @@ function awaitAnswer(state: SwitchState, line: string, wait: AnswerWait): boolea
   if (watch === undefined || asked.kind !== "request") {
     return false;
   }
+  const candidate = state.current;
   const answered = Promise.withResolvers<void>();
   const unanswered: UnansweredSwitch = {
     ...wait,
@@ -40,6 +41,9 @@ function awaitAnswer(state: SwitchState, line: string, wait: AnswerWait): boolea
     settle: (fate: UnansweredSwitch["fate"]): void => {
       if (unanswered.fate === "unanswered") {
         unanswered.fate = fate;
+        if (fate === "accepted" && state.current === candidate) {
+          candidate.commitDriver?.();
+        }
         answered.resolve();
       }
     },

@@ -17,6 +17,7 @@ import {
 } from "./pipe-model-switch-span.service.ts";
 import type {
   AnswerWait,
+  ChildStart,
   PreviousProgram,
   SwapRequest,
   SwitchState,
@@ -48,15 +49,6 @@ interface StartFailure {
   readonly exit: ChildExit | undefined;
 }
 
-/** A program to start in the seat's place. */
-interface ChildStart {
-  readonly argv: readonly string[];
-  readonly label: string;
-  readonly targetSwitch: PipeModelSwitch | undefined;
-  /** The conversation the program is begun in place of, at a clear: an ACP translator is told of it. */
-  readonly succeeds?: string | undefined;
-}
-
 /** `argv` with what an ACP translator is told: which launcher starts it, and at a clear the conversation left. */
 function toldArgvOf(state: SwitchState, start: ChildStart): readonly string[] {
   const { wrapper, deps } = state;
@@ -75,6 +67,7 @@ async function tryStartChild(
       cwd: state.deps.cwd,
       env: state.env,
       isRelayed: true,
+      isCandidate: true,
       isStdoutRelayed: state.isStdoutRelayed,
     });
     state.spawningChild = spawned;
@@ -158,12 +151,12 @@ async function commitChild(
     ...(committed.openingLines !== undefined && { openingLines: committed.openingLines }),
     ...(committed.owed !== undefined && { owed: committed.owed }),
   });
-  if (!committed.isRolledBack) {
+  if (committed.isRolledBack) {
+    child.commitDriver?.();
+  } else {
     if (committed.answering === undefined || !awaitAnswer(state, committed.line, committed.answering)) {
-      const watch = state.openTurn;
-      if (watch !== undefined) {
-        watch.onControlLine(committed.line, true);
-      }
+      child.commitDriver?.();
+      state.openTurn?.onControlLine(committed.line, true);
     }
     committed.onTakenOver?.();
   }

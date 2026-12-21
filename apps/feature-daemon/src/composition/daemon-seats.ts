@@ -118,6 +118,7 @@ function processControlsOf(base: RootBase): Pick<SeatServiceDeps, "pids" | "live
 function createSeats(parts: SeatServiceParts): SeatService {
   const { config, base, events, screens, seatChanges } = parts;
   return createSeatService({
+    pipeGeneration: base.ids.uuid(),
     isolation: isolationFor(parts),
     launcher: base.seatProcesses.launcher,
     outputLogs: createOutputLogs(config.rootDir),

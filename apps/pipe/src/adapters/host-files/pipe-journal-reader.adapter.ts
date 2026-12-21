@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { parsePipeStreamV2Line } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { applyIdentityPatch, createIdentityMapping } from "../../stream-v2/pipe-identity.policy.ts";
@@ -18,6 +17,7 @@ import {
   readWatermarksReceiptSync,
   verifyExistingPrivateJournalDir,
 } from "./pipe-journal-dir.adapter.ts";
+import { readPrivateBytesSync } from "./private-record.adapter.ts";
 
 /*
  * Post-exit read-only journal reader and torn-tail scanner for Pipe Stream v2.
@@ -56,10 +56,9 @@ function scanJournalBytes(bytes: Uint8Array): ScannedJournal {
       break;
     }
     const { value: frame } = parsed;
-    if (source === undefined) {
-      ({ source } = frame);
-    } else if (frame.source !== source || frame.seq !== frames.length + 1) {
-      break;
+    source ??= frame.source;
+    if (frame.source !== source || frame.seq !== frames.length + 1 || frames.at(-1)?.kind === "closed") {
+      throw new Error("journal source, sequence or closure conflict");
     }
     frames.push(frame);
     offset = newline + 1;
@@ -70,7 +69,7 @@ function scanJournalBytes(bytes: Uint8Array): ScannedJournal {
 
 function readExistingJournalBytes(journalFile: string): Uint8Array {
   try {
-    return new Uint8Array(readFileSync(journalFile));
+    return readPrivateBytesSync(journalFile);
   } catch (error: unknown) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
       return new Uint8Array(0);
@@ -156,6 +155,9 @@ function openPipeJournalReader(directory: string): ReadOnlyFileJournal {
   const paths = verifyExistingPrivateJournalDir(directory);
   const receipt = readIdentityReceiptSync(paths.identityFile);
   const scanned = scanJournalBytes(readExistingJournalBytes(paths.journalFile));
+  if (scanned.source !== undefined && receipt !== undefined && receipt.source !== scanned.source) {
+    throw new Error("journal source differs from identity");
+  }
   const truncatedBytes = Math.max(0, scanned.totalBytes - scanned.validBytes);
   const watermarks = readWatermarksReceiptSync(paths.watermarksFile);
   const state = stateFromJournalFrames(scanned.frames, receipt);

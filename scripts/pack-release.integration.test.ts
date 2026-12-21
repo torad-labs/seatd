@@ -87,12 +87,17 @@ test("preserves relative multi-call symlinks in the full archive while dereferen
       await setUp(["chmod", "+x", "out/seatd"], { cwd: tree });
       await setUp(["ln", "-s", "seatd", "out/seat"], { cwd: tree });
       await setUp(["ln", "-s", "seatd", "out/seatd-pipe"], { cwd: tree });
+      await setUp(["ln", "-s", "seatd", "out/seatd-workflows"], { cwd: tree });
       const run = await runToEnd([PACKER, "out", "seatd-full", "packed", "seatd-pipe-slim"], { cwd: tree });
       expect(run.exit, run.stderr).toBe(0);
       await setUp(["tar", "-xzf", "packed/seatd-full.tar.gz", "-C", "unpacked-full"], { cwd: tree });
       await setUp(["tar", "-xzf", "packed/seatd-pipe-slim.tar.gz", "-C", "unpacked-slim"], { cwd: tree });
       const link = await runToEnd(["readlink", "unpacked-full/seatd-full/seatd-pipe"], { cwd: tree });
       expect(link).toEqual({ stdout: "seatd\n", stderr: "", exit: 0 });
+      const workflows = await runToEnd(["readlink", "unpacked-full/seatd-full/seatd-workflows"], {
+        cwd: tree,
+      });
+      expect(workflows).toEqual({ stdout: "seatd\n", stderr: "", exit: 0 });
       expect((await runToEnd(["test", "!", "-L", "unpacked-slim/seatd-pipe"], { cwd: tree })).exit).toBe(0);
       expect((await runToEnd(["./unpacked-slim/seatd-pipe"], { cwd: tree })).exit).toBe(0);
     },

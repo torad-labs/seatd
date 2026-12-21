@@ -201,6 +201,7 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
     daemon: createServerDaemon(parts.daemon),
     attribution: createServerAttribution({ journal: parts.journal }),
     declarations: fleet.declarations,
+    ...(fleet.managedMessage !== undefined && { managedMessage: fleet.managedMessage }),
     ...gated,
     status: fleet.status,
     sessions: fleet.sessions,

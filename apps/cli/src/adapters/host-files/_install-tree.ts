@@ -30,6 +30,7 @@ const APPLETS: readonly string[] = [
   "seatd-attach",
   "seatd-send",
   "seatd-web",
+  "seatd-workflows",
 ];
 
 /** What a build says of itself beyond its version: absent from a build that predates saying it, as 0.1.0. */

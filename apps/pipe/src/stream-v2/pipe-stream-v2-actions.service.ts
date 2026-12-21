@@ -21,9 +21,15 @@ import {
 
 interface OpenManagedActionsOptions {
   readonly directory: string;
+  readonly timer: PipeRunDeps["timer"];
+  readonly parentPid?: number | null;
+  readonly processes?: PipeRunDeps["processes"];
   readonly journal: PipeJournal;
   readonly seat?: string;
   readonly episode?: string;
+  readonly isDriven?: boolean;
+  readonly launchKey?: string;
+  readonly session?: string;
   readonly cwd: string;
   readonly argv: readonly string[];
   readonly pathLease: PathLease;
@@ -99,11 +105,13 @@ class StreamV2ManagedActions {
     const { directory, cwd, argv, journal, pathLease } = options;
     launchJournal(directory).commit(0, {
       request: {
-        launchKey: source,
-        session: source,
-        declaration: options.seat ?? "stream-v2",
+        launchKey: options.launchKey ?? source,
+        session: options.session ?? source,
+        declaration: journal.identity().seat ?? "stream-v2",
         cwd,
-        argv,
+        // Registration is a binding, never a restart recipe. Arguments may
+        // contain credentials and must not be written to a private receipt.
+        argv: [Bun.SHA256.hash(JSON.stringify(argv), "hex")],
         owner,
       },
       status: "registered",
@@ -114,14 +122,17 @@ class StreamV2ManagedActions {
       driver,
       canPublish(action: PipeAction, generation: number): boolean {
         // Admission is durable. Reserve room for the entire NDJSON envelope before committing it.
-        return encodePipeStreamV2Frame({
-          ...actionBody(action, generation, journal.identity().catalogRev),
-          v: 2,
-          source,
-          child: generation,
-          seq: Number.MAX_SAFE_INTEGER,
-          at: Number.MAX_SAFE_INTEGER,
-        }).ok;
+        return (
+          journal.canAdmitInput() &&
+          encodePipeStreamV2Frame({
+            ...actionBody(action, generation, journal.identity().catalogRev),
+            v: 2,
+            source,
+            child: generation,
+            seq: Number.MAX_SAFE_INTEGER,
+            at: Number.MAX_SAFE_INTEGER,
+          }).ok
+        );
       },
       publish(receipt: ActionReceipt, admitted?: PipeAction): void {
         record(options, receipt, admitted);
@@ -136,7 +147,7 @@ class StreamV2ManagedActions {
     });
   }
 
-  attachChild(child: LiveChild): void {
+  attachChild(child: LiveChild, isCandidate = false): void {
     const { options, source, driver } = this;
     const { generation } = child;
     const registration = {
@@ -155,7 +166,23 @@ class StreamV2ManagedActions {
     driver.generation = generation;
     driver.child = child;
     writeActionOwnerToken(options.directory, this.receiver.server.ownerToken);
-    this.receiver.ready(registration);
+    if (options.isDriven !== true && !isCandidate) {
+      this.ready(generation);
+    }
+  }
+
+  ready(generation: number): void {
+    const { registration, receiver, options } = this;
+    if (
+      registration?.generation !== generation ||
+      receiver === undefined ||
+      this.driver.child === undefined ||
+      !options.journal.canAdmitInput()
+    ) {
+      return;
+    }
+    receiver.ready(registration);
+    options.journal.updateIdentity({ driverGeneration: generation, episode: registration.episode });
   }
 
   detachChild(generation: number): void {
@@ -205,6 +232,9 @@ class StreamV2ManagedActions {
 function withManagedActions(deps: PipeRunDeps, actions: StreamV2ManagedActions): PipeRunDeps {
   return {
     ...deps,
+    namePipeSource(seat: string): void {
+      actions.options.journal.updateIdentity({ seat });
+    },
     bindManagedRelay: actions.bindRelayInsert.bind(actions),
     putManagedLine: actions.putDaemonLine.bind(actions),
     runManagedControl: actions.runDaemonControl.bind(actions),

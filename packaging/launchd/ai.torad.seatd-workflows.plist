@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Optional workflow coordinator. If ai.torad.seatd sets SEATD_ROOT, give this job
+  the same EnvironmentVariables entry. See docs/deployment.md.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.torad.seatd-workflows</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>root="${SEATD_ROOT:-$HOME/.local/state/seatd}"; log="$root/workflows.log"; program="$HOME/.local/lib/seatd/seatd-workflows"; mkdir -p -m 0700 "$root" || exit 78; mv -f "$log" "$log.1" 2&gt;/dev/null; if [ ! -x "$program" ]; then echo "seatd-workflows: launchd found no program at $program: copy the release's files into $HOME/.local/lib/seatd (docs/getting-started.md, Install the programs)" &gt;&gt; "$log"; exit 78; fi; cd "$HOME" &amp;&amp; exec "$program" &gt;&gt; "$log" 2&gt;&amp;1</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>2</integer>
+
+  <!-- UMask=0077, in decimal as launchd reads it. -->
+  <key>Umask</key>
+  <integer>63</integer>
+</dict>
+</plist>

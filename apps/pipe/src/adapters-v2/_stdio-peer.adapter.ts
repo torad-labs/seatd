@@ -73,7 +73,11 @@ if (Bun.main === PEER_PATH) {
         payload: { metric: "step", value: Number(request.chunk) },
       });
     }
-    await Bun.stdout.write(`${JSON.stringify({ sequence, input, facts, outcome: "accepted" })}\n`);
+    let outcome = "accepted";
+    if (mode === "unconfirmed" && kind === "initialize") {
+      outcome = "uncertain";
+    }
+    await Bun.stdout.write(`${JSON.stringify({ sequence, input, facts, outcome })}\n`);
   }
 }
 

@@ -4,6 +4,9 @@ interface Usage {
   readonly tokens?: number;
   readonly costUsd?: number;
   readonly humanWaitMs?: number;
+  readonly contextTokens?: number;
+  readonly meteredMs?: number;
+  readonly provenances?: readonly string[];
 }
 
 interface Timed {
@@ -25,12 +28,20 @@ function elapsed<T extends Timed>(task: T, now: number): T {
   return task;
 }
 
-function credit<T extends Usage>(task: T, { tokens, costUsd, humanWaitMs }: Usage): T {
+// Keep snapshot replies bounded even when a driver has many labels. The measurement ledger retains each origin.
+const DISPLAY_SOURCES = 8;
+function credit<T extends Usage>(task: T, usage: Usage): T {
+  const { tokens, costUsd, humanWaitMs, contextTokens, meteredMs, provenances } = usage;
   return {
     ...task,
     ...(tokens !== undefined && { tokens: (task.tokens ?? 0) + tokens }),
     ...(costUsd !== undefined && { costUsd: (task.costUsd ?? 0) + costUsd }),
     ...(humanWaitMs !== undefined && { humanWaitMs: (task.humanWaitMs ?? 0) + humanWaitMs }),
+    ...(contextTokens !== undefined && { contextTokens }),
+    ...(meteredMs !== undefined && { meteredMs: (task.meteredMs ?? 0) + meteredMs }),
+    ...(provenances !== undefined && {
+      provenances: [...new Set([...(task.provenances ?? []), ...provenances])].slice(0, DISPLAY_SOURCES),
+    }),
   };
 }
 

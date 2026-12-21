@@ -8,7 +8,7 @@ import { aliasesOf, canonicalNameOf } from "./command-alias.policy.ts";
 import type { CommandName } from "./command-spec.policy.ts";
 import {
   COMMAND_NOTES,
-  HELP_FOOTER_LINES,
+  HELP_FOOTER,
   PROGRAM_TAGLINE,
   SHORT_SUMMARIES,
   SIBLINGS_LINE,
@@ -67,7 +67,7 @@ function summaryBlock(look: Look): Block {
     ...quickStartExamples().map((example): Line => [INDENT, example.text]),
     ...groups,
     ...hangingLines({ text: SIBLINGS_LINE, column: 0, look, isDim: false }),
-    ...HELP_FOOTER_LINES.map((line): Line => [line]),
+    ...hangingLines({ text: HELP_FOOTER, column: 0, look, isDim: false }),
   ];
 }
 

@@ -43,6 +43,7 @@ function environmentOf(tree: string): Record<string, string> {
     ["EXPORT_MANIFEST_TEXT", ""],
     ["REFUSE_LANE", ""],
     ["WRONG_ARCH_LANE", ""],
+    ["OMIT_WORKFLOWS_LANE", ""],
     ["GIT_AUTHOR_NAME", "Private Author"],
     ["GIT_AUTHOR_EMAIL", "author@example.invalid"],
     ["GIT_COMMITTER_NAME", "Private Committer"],
@@ -114,7 +115,7 @@ if [ "$platform" = "$REFUSE_LANE" ]; then
 fi
 # Archives packed once, by the real pack-release.sh, for every lane of every test; a lane whose library is meant to
 # be wrong, or one nothing was packed for, packs its own below.
-if [ "$platform" != "$WRONG_ARCH_LANE" ] && [ -f "$PREPACKED/$full.tar.gz" ]; then
+if [ "$platform" != "$WRONG_ARCH_LANE" ] && [ "$platform" != "$OMIT_WORKFLOWS_LANE" ] && [ -f "$PREPACKED/$full.tar.gz" ]; then
   mkdir -p dist/rig-archive
   cp "$PREPACKED/$full.tar.gz" "$PREPACKED/$slim.tar.gz" dist/rig-archive/
   exit 0
@@ -132,7 +133,8 @@ case "$platform" in
 esac > "$build/header"
 cp "$build/header" "$build/out/seatd"
 chmod +x "$build/out/seatd"
-for member in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web; do
+for member in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web seatd-workflows; do
+  if [ "$platform" = "$OMIT_WORKFLOWS_LANE" ] && [ "$member" = seatd-workflows ]; then continue; fi
   ln -s seatd "$build/out/$member"
 done
 cp "$build/header" "$build/out/libseatd_screen.$suffix"

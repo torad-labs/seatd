@@ -5,6 +5,7 @@ import {
   lstatSync,
   openSync,
   readdirSync,
+  readFileSync,
   readSync,
   writeSync,
 } from "node:fs";
@@ -106,6 +107,20 @@ function readBounded(descriptor: number, maxBytes: number): string | undefined {
     return undefined;
   }
   return new TextDecoder().decode(bytes.subarray(0, length));
+}
+
+/** Read a complete private journal by descriptor without following a link. */
+function readPrivateBytesSync(path: string): Uint8Array {
+  const fd = openSync(path, READ_FLAGS);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || strangerOf(stat) !== undefined || stat.nlink !== 1) {
+      throw new Error("expected a private owned journal");
+    }
+    return new Uint8Array(readFileSync(fd));
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** The record at `path`, of at most `maxBytes`. */
@@ -274,5 +289,6 @@ export {
   NOT_A_DIRECTORY,
   placeStatSync,
   privateFolderRefusalSync,
+  readPrivateBytesSync,
   readPrivateRecordSync,
 };

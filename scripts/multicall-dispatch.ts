@@ -1,4 +1,13 @@
-type MulticallApplet = "daemon" | "holder" | "pipe" | "web" | "attach" | "send" | "seat" | "seatd";
+type MulticallApplet =
+  | "daemon"
+  | "holder"
+  | "pipe"
+  | "web"
+  | "workflows"
+  | "attach"
+  | "send"
+  | "seat"
+  | "seatd";
 
 interface MulticallDispatch {
   readonly applet: MulticallApplet;
@@ -10,6 +19,7 @@ const ARGV0_APPLETS: Readonly<Record<string, MulticallApplet>> = {
   "seatd-holder": "holder",
   "seatd-pipe": "pipe",
   "seatd-web": "web",
+  "seatd-workflows": "workflows",
   "seatd-attach": "attach",
   "seatd-send": "send",
   seat: "seat",
@@ -20,6 +30,7 @@ const SUBCOMMAND_APPLETS: Readonly<Record<string, MulticallApplet>> = {
   holder: "holder",
   pipe: "pipe",
   web: "web",
+  workflows: "workflows",
 };
 
 const TRAILING_SEPARATORS = /[/\\]+$/u;
@@ -37,10 +48,10 @@ function basenameOf(argv0: string): string {
 /**
  * Resolves which applet of the multi-call `seatd` binary should run:
  * 1. Invoked via a symlink/binary name (`seatd-daemon`, `seatd-holder`, `seatd-pipe`, `seatd-web`,
- *    `seatd-attach`, `seatd-send`, `seat`): dispatches directly without consuming `args[0]`, so
+ *    `seatd-workflows`, `seatd-attach`, `seatd-send`, `seat`): dispatches without consuming `args[0]`, so
  *    commands like `seat daemon` or `seatd-pipe daemon` treat `"daemon"` as their own operand.
  * 2. Otherwise (e.g. `seatd daemon`, `/proc/<pid>/exe pipe --acp`, `seatd holder`, `seatd web`):
- *    checks `args[0]` for a built-in process subcommand (`daemon`, `holder`, `pipe`, `web`),
+ *    checks `args[0]` for a built-in process subcommand (`daemon`, `holder`, `pipe`, `web`, `workflows`),
  *    consuming `args[0]`; everything else runs the `seatd` CLI.
  */
 function resolveMulticallDispatch(input: {

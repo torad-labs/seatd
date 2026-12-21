@@ -1,6 +1,7 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { readActionRequest } from "@seatd/protocol/pipe-actions";
 import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
+import { digest, fingerprint, matchesGrant } from "./action-fingerprint.service.ts";
 import {
   admit,
   type Entry,
@@ -36,24 +37,6 @@ interface ActionPorts {
   canPublish?(action: PipeAction, generation: number): boolean;
   publish(receipt: ActionReceipt, admitted?: PipeAction): void;
   fault(cause: unknown): void;
-}
-function digest(value: unknown): string {
-  return Bun.CryptoHasher.hash("sha256", JSON.stringify(value), "hex");
-}
-function fingerprint(action: PipeAction): string {
-  const target = action.targetEntity;
-  return digest([
-    action.source,
-    action.expectedChild,
-    action.expectedGeneration,
-    action.workId,
-    target?.kind,
-    target?.id,
-    target?.expectedState,
-    action.class,
-    action.kind,
-    action.payload,
-  ]);
 }
 function live(driver: ActionDriver, action: PipeAction): CurrentEntity | undefined {
   if (action.targetEntity === undefined) {
@@ -99,6 +82,9 @@ class ActionServer {
     this.#commit({ ...replaceGeneration(this.#ledger, pipe) });
     this.#pump();
   }
+  get hasQueuedActions(): boolean {
+    return this.#ledger.rows.some((entry) => entry.receipt.outcome === "accepted");
+  }
   get ownerToken(): string {
     return this.#ownerToken;
   }
@@ -110,6 +96,35 @@ class ActionServer {
   }
   socket(request: JsonValue): ActionReply {
     return this.#receive(request);
+  }
+  // The owner delegates delivery of this exact decision, not discretion to
+  // change it. The bearer is returned privately and is never a ledger field.
+  preapprove(issuer: string, action: PipeAction): string | undefined {
+    if (
+      this.#lifetime.signal.aborted ||
+      this.#ledger.isRetired ||
+      issuer !== this.#ownerToken ||
+      action.expectedGeneration !== this.#ledger.generation ||
+      action.expectedChild !== this.#ledger.child ||
+      (action.kind !== "answer_prompt" && action.kind !== "answer_question") ||
+      action.targetEntity === undefined
+    ) {
+      return undefined;
+    }
+    const entity = live(this.#ports.driver, action);
+    if (targetRefusal(action, entity) !== undefined) {
+      return undefined;
+    }
+    return this.grant(issuer, {
+      sender: action.sender,
+      source: action.source,
+      generation: action.expectedGeneration,
+      allowedActions: [action.kind],
+      targetEntity: action.targetEntity,
+      argsDigest: digest(action.payload),
+      exact: { id: action.id, fingerprint: fingerprint(action) },
+      ...(entity?.callFingerprint !== undefined && { callFingerprint: entity.callFingerprint }),
+    });
   }
   grant(issuer: string, grant: Grant): string | undefined {
     const token = crypto.randomUUID();
@@ -170,7 +185,7 @@ class ActionServer {
     }
     if ("lookup" in request.value) {
       const key = request.value.lookup;
-      if (grant.sender !== key.sender) {
+      if (grant.sender !== key.sender || (grant.exact !== undefined && grant.exact.id !== key.id)) {
         return { error: "forbidden" };
       }
       return structuredClone(lookup(this.#ledger, key)?.receipt ?? { error: "missing" });
@@ -179,7 +194,7 @@ class ActionServer {
     if (lane !== undefined && lane !== action.class) {
       return { error: "invalid" };
     }
-    if (grant.sender !== action.sender) {
+    if (!matchesGrant(grant, action)) {
       return { error: "forbidden" };
     }
     if (this.#ports.canPublish?.(action, this.#ledger.generation) === false) {
@@ -190,7 +205,13 @@ class ActionServer {
       digest: digest(action.payload),
       live: live(this.#ports.driver, action),
     });
-    const result = admit(this.#ledger, { action, fingerprint: fingerprint(action), refusal, grant });
+    const result = admit(this.#ledger, {
+      action,
+      fingerprint: fingerprint(action),
+      refusal,
+      grant,
+      ...(action.kind === "cancel_work" && { activity: this.#ports.driver.activity() }),
+    });
     this.#commit(result.ledger);
     this.#pump();
     return structuredClone(result.receipt);
@@ -275,4 +296,4 @@ class ActionServer {
 }
 
 export type { ActionPorts };
-export { ActionServer, digest };
+export { ActionServer };

@@ -138,7 +138,7 @@ abstract class Session {
   }
   act(action: DriverAction): DriverResult {
     const { actor, id, name } = action;
-    const key = JSON.stringify([actor, id]);
+    const key = JSON.stringify([action.deliveredBy ?? actor, id]);
     if (this.used.has(key)) {
       return refused("duplicate action");
     }

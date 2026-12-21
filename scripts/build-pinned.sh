@@ -111,7 +111,16 @@ fi
 
 export PATH=$bun_home/bin:$PATH
 rust=
-if [ "$#" -ne 1 ] || [ "$1" != seatd-pipe ]; then
+# Match stageLibrary in build.ts: only standalone pipe and coordinator builds need no Rust.
+needs_rust=
+if [ "$#" -eq 0 ]; then needs_rust=1; fi
+for program in "$@"; do
+  case "$program" in
+    seatd-pipe | seatd-workflows) ;;
+    *) needs_rust=1 ;;
+  esac
+done
+if [ -n "$needs_rust" ]; then
   export RUSTUP_HOME=$tools/rustup
   export CARGO_HOME=$tools/cargo
   if [ ! -x "$CARGO_HOME/bin/cargo" ]; then

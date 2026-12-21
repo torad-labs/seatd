@@ -1,0 +1,182 @@
+import { expect, test } from "bun:test";
+import { buildWorkflow } from "./compiler.adapter.ts";
+import type { Artifact, Invocation, WorkflowPlan } from "./plan.types.ts";
+import { verifyPlan } from "./verify.policy.ts";
+
+const EXAMPLES = `${import.meta.dir}/../../../examples/workflows`;
+
+async function withTree<T>(
+  files: Readonly<Record<string, string>>,
+  run: (directory: string) => Promise<T>,
+): Promise<T> {
+  const made = Bun.spawnSync(["mktemp", "-d", "/tmp/seatd-workflow.XXXXXXXX"]);
+  if (!made.success) {
+    throw new Error(made.stderr.toString());
+  }
+  const directory = made.stdout.toString().trim();
+  using _fixture = {
+    [Symbol.dispose](): void {
+      const removed = Bun.spawnSync(["rm", "-rf", "--", directory]);
+      if (!removed.success) {
+        throw new Error(removed.stderr.toString());
+      }
+    },
+  };
+  await Promise.all(Object.entries(files).map(([name, text]) => Bun.write(`${directory}/${name}`, text)));
+  return await run(directory);
+}
+
+function pinned(plan: WorkflowPlan, id: string): Artifact {
+  const node = plan.nodes[id];
+  if (node === undefined || !("artifact" in node)) {
+    throw new Error(`Missing artifact: ${id}`);
+  }
+  return node.artifact;
+}
+
+function invoke(artifact: Artifact, input: Invocation): unknown {
+  const child = Bun.spawnSync([process.execPath, "--no-install", "-e", artifact.code], {
+    stdin: new TextEncoder().encode(JSON.stringify(input)),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (!child.success) {
+    throw new Error(child.stderr.toString());
+  }
+  return JSON.parse(child.stdout.toString());
+}
+
+test("the research plan carries its checks, exact waits, corrections, gate and success cases", async () => {
+  const plan = await buildWorkflow(`${EXAMPLES}/research.ts`);
+  const report = verifyPlan(JSON.parse(JSON.stringify(plan)));
+  expect(report).toMatchObject({ ok: true, demand: { sessions: 2, slots: 2, escalations: 1 } });
+  expect(plan.nodes.draft).toMatchObject({ deadlineMs: 1_800_000, attempts: 2 });
+  expect(plan.nodes.lock).toMatchObject({ requires: ["approval"] });
+  expect(plan.cases.map((record) => record.terminal)).toEqual(["end", "end", "abort"]);
+  const receipt = await withTree({ "receipt.json": '{"ok":true}' }, (tree) =>
+    Promise.resolve(invoke(pinned(plan, "receipt"), { id: "measure-1", inputs: [`${tree}/receipt.json`] })),
+  );
+  expect(receipt).toEqual({ outcome: "accepted", output: { ok: true } });
+});
+
+test("the closeout plan runs its pinned decision against both recorded cases", async () => {
+  const plan = await buildWorkflow(`${EXAMPLES}/closeout.ts`);
+  const questions = pinned(plan, "questions");
+  const calls = plan.cases.slice(0, 2).map((record) => {
+    const input = record.facts.find((fact) => fact.node === "wrapup")?.output.questions;
+    if (input === undefined) {
+      throw new Error("Missing recorded questions");
+    }
+    return invoke(questions, { id: record.name, inputs: [input] });
+  });
+  expect(calls).toEqual([
+    { outcome: "open", output: {} },
+    { outcome: "none", output: {} },
+  ]);
+  expect(plan.nodes.draft).toMatchObject({ reads: [{ node: "brainstorm" }, { fallback: { answers: [] } }] });
+});
+
+const ENTRY = `import { workflow, decision, implementation } from "@seatd/workflow";
+export default workflow("portable",decision("run",{
+  outcomes:["done"],run:implementation("./worker.ts","decide"),result:{revision:"string"}
+}));`;
+const WORKER = `import {revision} from "./value.ts";
+export function decide({id,inputs}) {
+  if (!Object.isFrozen(inputs[0])) throw Error("mutable");
+  return {outcome:"done",output:{revision,id}};
+}`;
+
+test("a standalone project needs no installation; replacing an import changes only a new pin", async () => {
+  const old = await withTree(
+    { "flow.ts": ENTRY, "worker.ts": WORKER, "value.ts": 'export const revision="one"' },
+    async (tree) => {
+      const first = await buildWorkflow(`${tree}/flow.ts`);
+      await Bun.write(`${tree}/value.ts`, 'export const revision="two"');
+      const second = await buildWorkflow(`${tree}/flow.ts`);
+      expect(pinned(first, "run").sha256).not.toBe(pinned(second, "run").sha256);
+      return first;
+    },
+  );
+  const artifact = pinned(old, "run");
+  expect(invoke(artifact, { id: "once", inputs: [{}] })).toEqual({
+    outcome: "done",
+    output: { revision: "one", id: "once" },
+  });
+  expect(verifyPlan(old).ok).toBe(true);
+  const run = {
+    ...old.nodes.run,
+    artifact: { ...artifact, code: `${artifact.code}throw Error("do not run");` },
+  };
+  expect(verifyPlan({ ...old, nodes: { ...old.nodes, run } })).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "artifact" }],
+  });
+});
+
+const CHECKED = `import { agent, all, session, workflow, activity, implementation, flow } from "@seatd/workflow";
+const seat = name => session(name, {
+  adapter: "acp", interfaces:["conversation@1"], actions:["input"], workspace:"isolated", cwd:".", argv:["agent"]
+});
+const run = implementation("./checker.ts", "verify");
+const candidate = agent("candidate", {
+  session: seat("producer"), deadline:"1h", result:{commit:"string"},
+  verifier: {session: seat("reviewer"), deadline:"2h", prompt:"Review the candidate."},
+  check: {run, effect:"read", deadline:"1m"},
+});
+export default workflow("verified",flow(
+  all(candidate,agent("other",{session:seat("peer"),deadline:"1m"})),
+  activity("write",{run,deadline:"1m",effect:"keyed",reads:[candidate.output.commit]}),
+  activity("notify",{run,deadline:"10s"}),
+));`;
+const CHECKER = `export function verify({inputs:[report]}) {
+  return {outcome:"accepted",output:{ok:report.commit==="tested"}};
+}`;
+
+test("a checked arm publishes the original report only after two positive verdicts", async () => {
+  const plan = await withTree({ "flow.ts": CHECKED, "checker.ts": CHECKER }, (tree) =>
+    buildWorkflow(`${tree}/flow.ts`),
+  );
+  expect(verifyPlan(plan)).toMatchObject({ ok: true, demand: { slots: 3 } });
+  expect(plan.nodes["candidate.verifier"]).toMatchObject({ session: "reviewer" });
+  expect(plan.nodes["candidate.check"]).toMatchObject({ effect: "read" });
+  expect(plan.nodes.write).toMatchObject({ effect: "keyed" });
+  expect(plan.nodes.notify).toMatchObject({ effect: "reconcile" });
+  const report = { commit: "tested" };
+  const receipt = invoke(pinned(plan, "candidate.check"), { id: "verify", inputs: [report] });
+  expect(receipt).toEqual({ outcome: "accepted", output: { ok: true } });
+  const task = pinned(plan, "candidate");
+  const inputs = [report, { ok: true }, { ok: true }];
+  expect(invoke(task, { id: "publish", inputs })).toEqual({ outcome: "accepted", output: report });
+  expect(() => invoke(task, { id: "reject", inputs: [report, { ok: false }] })).toThrow("unverified report");
+  const self = { ...plan.nodes["candidate.verifier"], session: "producer" };
+  expect(verifyPlan({ ...plan, nodes: { ...plan.nodes, "candidate.verifier": self } })).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "verification" }],
+  });
+  const gate = "candidate.check.passed";
+  const bypass = { ...plan.nodes[gate], isNegated: true };
+  expect(verifyPlan({ ...plan, nodes: { ...plan.nodes, [gate]: bypass } })).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "verification" }],
+  });
+  const write = { ...plan.nodes.write, effect: "repeat" };
+  expect(verifyPlan({ ...plan, nodes: { ...plan.nodes, write } })).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "effect" }],
+  });
+});
+
+test("a checker cannot leave a runtime import in the artifact", async () => {
+  const worker = `export function decide({ inputs }) {
+    return import(inputs[0]);
+  }`;
+  await withTree({ "flow.ts": ENTRY, "worker.ts": worker }, async (tree) => {
+    await expect(buildWorkflow(`${tree}/flow.ts`)).rejects.toThrow("static imports");
+  });
+});
+
+test("a missing checker fails at build, not when the run reaches it", async () => {
+  await withTree({ "flow.ts": ENTRY }, async (tree) => {
+    await expect(buildWorkflow(`${tree}/flow.ts`)).rejects.toThrow();
+  });
+});

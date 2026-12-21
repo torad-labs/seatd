@@ -2,25 +2,16 @@ import type { PathLease } from "@seatd/host/path-lease.port";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { DEFAULT_QUIET_FLUSH_MS } from "@seatd/protocol/pipe-line-framer";
 import { adapterFactFromFrame, factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-v2";
-import type {
-  PipeCatalogFrameBody,
-  PipeStreamV2Body,
-  PipeStreamV2Descriptor,
-} from "@seatd/protocol/pipe-stream-v2.types";
+import type { PipeCatalogFrameBody, PipeStreamV2Body } from "@seatd/protocol/pipe-stream-v2.types";
+import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
 import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-files.adapter.ts";
 import { openPipeStreamV2Socket } from "../adapters/host-files/pipe-stream-v2-socket.adapter.ts";
-import {
-  writeStderrWithBackpressure,
-  writeStdoutWithBackpressure,
-} from "../pipe/pipe-output-writer.adapter.ts";
-import { childOf, sinkOf } from "../pipe/pipe-process.adapter.ts";
-import { createRelay, type Relay, type RelaySink } from "../pipe/pipe-relay.service.ts";
-import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
-import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
+import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
+import { startObservedV2Child } from "./pipe-stream-child.adapter.ts";
 import { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
-import { ChildV2Capture, type StreamV2CaptureRun } from "./pipe-stream-v2-capture.adapter.ts";
+import type { StreamV2CaptureRun } from "./pipe-stream-v2-capture.adapter.ts";
 
 /*
  * Orchestrates one Pipe Stream v2 session: durable file journal + live Unix socket + managed action ledger +
@@ -31,14 +22,22 @@ import { ChildV2Capture, type StreamV2CaptureRun } from "./pipe-stream-v2-captur
 interface PipeStreamV2Options {
   readonly directory: string;
   readonly signals: PipeRunDeps["signals"];
+  readonly processes?: PipeRunDeps["processes"];
   readonly timer: PipeTimer;
   readonly cwd: string;
   readonly argv: readonly string[];
   readonly pathLease: PathLease;
   readonly source?: string;
+  readonly parentSource?: string;
   readonly seat?: string;
   readonly episode?: string;
   readonly quietFlushMs?: number;
+  readonly isDriven?: boolean;
+  readonly hasTranslator?: boolean;
+  readonly isManaged?: boolean;
+  readonly launchKey?: string;
+  readonly session?: string;
+  readonly catalog?: PipeCatalogFrameBody;
   readonly parentPid?: number | null;
   readonly meter?: { recordTurnEntry(fact: AdapterFact): unknown };
   callerInput?(): AsyncIterable<Uint8Array>;
@@ -53,6 +52,7 @@ interface PipeStreamV2Session {
   canAdmitInput(): boolean;
   publish(body: PipeStreamV2Body, options?: { readonly child?: number }): boolean;
   publishAdapterFacts(facts: readonly AdapterFact[], options?: { readonly child?: number }): boolean;
+  drain(): Promise<void>;
   close(exitCode: number | undefined): Promise<void>;
 }
 
@@ -61,136 +61,9 @@ const DEFAULT_RAW_CATALOG: PipeCatalogFrameBody = {
   catalogRev: 1,
   adapter: "raw",
   facts: {},
-  actions: {},
+  actions: { input: { type: "object", required: ["text"] }, interrupt: { type: "object" } },
   interfaces: ["process@1"],
 };
-
-const STDERR_ENCODER = new TextEncoder();
-
-async function reportStdoutForwardError(): Promise<void> {
-  try {
-    await writeStderrWithBackpressure(STDERR_ENCODER.encode("seatd-pipe: could not forward stdout\n"));
-  } catch (stderrError: unknown) {
-    if (!(stderrError instanceof Error)) {
-      throw stderrError;
-    }
-  }
-}
-
-function forwardStream(
-  capture: ChildV2Capture,
-  descriptor: PipeStreamV2Descriptor,
-  pumping: Promise<void>,
-): void {
-  const handled = pumping.then(
-    () => undefined,
-    async (error: unknown): Promise<void> => {
-      capture.incomplete(descriptor);
-      if (error instanceof Error && descriptor === "stdout") {
-        await reportStdoutForwardError();
-      }
-    },
-  );
-  void handled.catch((error: unknown) => {
-    if (!(error instanceof Error)) {
-      throw error;
-    }
-  });
-}
-
-function createGuardedInput(run: StreamV2CaptureRun, rawInput: RelaySink): RelaySink {
-  return {
-    write: async (bytes: Uint8Array): Promise<void> => {
-      if (!run.journal.canAdmitInput()) {
-        throw new Error("pipe capture is unhealthy; refusing new input admission");
-      }
-      await rawInput.write(bytes);
-    },
-    end: (): void | Promise<void> => rawInput.end(),
-  };
-}
-
-function pumpCallerInput(run: StreamV2CaptureRun, relay: Relay, source: AsyncIterable<Uint8Array>): void {
-  const { generation } = run;
-  void relay.pump(source).catch((error: unknown) => {
-    let detail = String(error);
-    if (error instanceof Error) {
-      detail = error.message;
-    }
-    run.journal.append(
-      { kind: "gap", reason: "stream-incomplete", stream: "stdin", detail },
-      { child: generation, at: run.timer.now() },
-    );
-  });
-}
-
-function startObservedV2Child(
-  session: {
-    readonly run: StreamV2CaptureRun;
-    readonly actions: StreamV2ManagedActions;
-    readonly callerInput: (() => AsyncIterable<Uint8Array>) | undefined;
-  },
-  call: {
-    readonly argv: readonly string[];
-    readonly options: Parameters<PipeRunDeps["start"]>[1];
-  },
-): PipeChild {
-  const { run, actions, callerInput } = session;
-  const { argv, options } = call;
-  const proc = Bun.spawn({
-    cmd: [...argv],
-    cwd: options.cwd,
-    env: options.env,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const capture = new ChildV2Capture(
-    run,
-    { pid: proc.pid, stdout: proc.stdout, stderr: proc.stderr, command: argv[0] ?? "", cwd: options.cwd },
-    options.isStdoutRelayed === true,
-  );
-  const childGeneration = run.generation;
-  const guardedInput = createGuardedInput(run, sinkOf(proc.stdin));
-  // Registered launches bind the relay that also handles swaps. A standalone
-  // launch needs the same single boundary-aware writer, without control hooks.
-  let standalone: Relay | undefined;
-  if (options.isRelayed !== true) {
-    standalone = createRelay(guardedInput);
-    actions.bindRelayInsert(standalone.insertManaged);
-    if (callerInput !== undefined) {
-      pumpCallerInput(run, standalone, callerInput());
-    }
-  }
-  forwardStream(
-    capture,
-    "stderr",
-    readStreamWithDrain(capture.output("stderr"), { onChunk: writeStderrWithBackpressure }),
-  );
-  let output: AsyncIterable<Uint8Array> | undefined = capture.output("stdout");
-  if (options.isStdoutRelayed !== true) {
-    forwardStream(capture, "stdout", readStreamWithDrain(output, { onChunk: writeStdoutWithBackpressure }));
-    output = undefined;
-  }
-  const wrapped = childOf(proc, { input: guardedInput, output, signals: run.signals });
-  const exited = wrapped.exited.then((result): ChildExit => {
-    standalone?.stop();
-    actions.detachChild(childGeneration);
-    capture.died(result);
-    return result;
-  });
-  try {
-    actions.attachChild({
-      generation: childGeneration,
-      signal: wrapped.signal.bind(wrapped),
-    });
-  } catch (error) {
-    proc.kill("SIGKILL");
-    capture.abandonOutput();
-    throw error;
-  }
-  return { ...wrapped, exited, abandonOutput: (): void => capture.abandonOutput() };
-}
 
 function publishers(
   journal: PipeJournal,
@@ -213,7 +86,13 @@ function publishers(
 }
 
 /** Opens a durable v2 stream session (journal directory + identity receipt + live stream & action sockets). */
-function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
+interface Resources {
+  opened: ReturnType<typeof openPipeJournalFiles>;
+  socketServer: ReturnType<typeof openPipeStreamV2Socket>;
+  managedActions: StreamV2ManagedActions;
+  release(): void;
+}
+function openResources(options: PipeStreamV2Options): Resources {
   const opened = openPipeJournalFiles({
     directory: options.directory,
     ...(options.source !== undefined && { source: options.source }),
@@ -222,9 +101,22 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
     now: (): number => options.timer.now(),
     ...(options.onUnhealthy !== undefined && { onUnhealthy: options.onUnhealthy }),
   });
+  const lease = options.pathLease.begin(`${options.directory}/capture`);
+  if (!lease.ok) {
+    opened.close();
+    throw new Error(lease.error.detail);
+  }
   let socketServer: ReturnType<typeof openPipeStreamV2Socket> | undefined;
   let managedActions: StreamV2ManagedActions;
   try {
+    if (options.parentPid !== undefined && options.parentPid !== null) {
+      writePrivateJsonAtomic(`${options.directory}/launcher.pid`, options.parentPid);
+    }
+    const { source } = opened.journal.identity();
+    opened.journal.updateIdentity({
+      episode: options.episode ?? source,
+      ...(options.parentSource !== undefined && { parentSource: options.parentSource }),
+    });
     socketServer = openPipeStreamV2Socket({ directory: options.directory, journal: opened.journal });
     managedActions = new StreamV2ManagedActions({
       ...options,
@@ -233,13 +125,28 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
     });
   } catch (error: unknown) {
     socketServer?.close();
+    lease.value.release();
     opened.close();
     throw error;
   }
-  opened.journal.append(DEFAULT_RAW_CATALOG, { child: 0, at: options.timer.now() });
+  const first = opened.journal.append(options.catalog ?? DEFAULT_RAW_CATALOG, {
+    child: 0,
+    at: options.timer.now(),
+  });
+  if (!first.ok) {
+    socketServer.close();
+    lease.value.release();
+    opened.close();
+    throw new Error(first.reason);
+  }
+  return { opened, socketServer, managedActions, release: (): void => lease.value.release() };
+}
+function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
+  const { opened, socketServer, managedActions, release } = openResources(options);
   const run: StreamV2CaptureRun = {
     journal: opened.journal,
     signals: options.signals,
+    processes: options.processes,
     pending: new Set(),
     timer: options.timer,
     quietFlushMs: options.quietFlushMs ?? DEFAULT_QUIET_FLUSH_MS,
@@ -247,6 +154,9 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
     generation: 0,
   };
   let isClosed = false;
+  const drain = async (): Promise<void> => {
+    await Promise.all([...run.pending].map((capture) => capture.finish()));
+  };
 
   return {
     journal: opened.journal,
@@ -256,22 +166,36 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
     ...publishers(opened.journal, options),
     start: (argv: readonly string[], startOptions: Parameters<PipeRunDeps["start"]>[1]): PipeChild =>
       startObservedV2Child(
-        { run, actions: managedActions, callerInput: options.callerInput },
+        {
+          run,
+          actions: managedActions,
+          callerInput: options.callerInput,
+          isDriven: options.isDriven === true || options.hasTranslator === true,
+          isManaged: options.isManaged === true,
+        },
         { argv, options: startOptions },
       ),
+    drain,
     async close(exitCode: number | undefined): Promise<void> {
       if (isClosed) {
         return;
       }
       isClosed = true;
-      await Promise.all([...run.pending].map((capture) => capture.finish()));
-      managedActions.close();
-      if (exitCode !== undefined) {
-        opened.journal.seal(exitCode, { at: options.timer.now() });
+      try {
+        await drain();
+        managedActions.close();
+        if (exitCode !== undefined) {
+          const result = opened.journal.seal(exitCode, { at: options.timer.now() });
+          if (!result.ok) {
+            throw new Error(result.reason);
+          }
+        }
+      } finally {
+        socketServer.close();
+        await socketServer.drained;
+        opened.close();
+        release();
       }
-      socketServer.close();
-      await socketServer.drained;
-      opened.close();
     },
   };
 }

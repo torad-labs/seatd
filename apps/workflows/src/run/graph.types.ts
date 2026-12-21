@@ -1,0 +1,128 @@
+import type { JsonObject } from "@seatd/protocol/json-value.types";
+import type { CallResult, Json, WorkflowPlan } from "@seatd/workflow/plan";
+
+interface Prompt {
+  readonly id: string;
+  readonly fact: string;
+  readonly prompt: string;
+  readonly native: string;
+  readonly call: string;
+  readonly kind: "permission" | "question";
+  readonly callFingerprint?: string;
+  readonly title?: string;
+  readonly tool?: string;
+  readonly input?: Readonly<Record<string, unknown>>;
+  answer?: JsonObject | undefined;
+  refusals?: JsonObject[];
+  receipt?: string | undefined;
+  outcome?: string;
+}
+
+interface Proof {
+  action?: number;
+  input?: string;
+  turn?: string;
+  opening?: string;
+  entry?: string;
+  prompts: Prompt[];
+}
+
+type Principal =
+  | { kind: "host" }
+  | { kind: "role"; role: string }
+  | { kind: "seat"; seat: string; episode: string };
+interface Version {
+  node: string;
+  version: number;
+}
+interface Acceptance extends CallResult {
+  readonly node: string;
+  readonly version: number;
+  readonly activation: number;
+  readonly sources: Version[];
+  readonly actor?: Principal;
+  readonly evidence?: string;
+}
+
+interface Branch {
+  readonly fork: number;
+  readonly member: string;
+}
+interface Activation {
+  readonly id: number;
+  readonly node: string;
+  readonly branch?: Branch;
+  readonly inputs: Json[];
+  readonly sources: Version[];
+  readonly visible: Version[];
+  phase: "ready" | "executing" | "waiting" | "forked" | "accepted" | "cancelled";
+  deadline: number | null;
+  attempts: number;
+  hasSubstitute?: boolean;
+  result?: number;
+}
+
+interface Intervention {
+  readonly id: string;
+  readonly activation: number;
+  readonly reason: string;
+  readonly inputs: Json[];
+  readonly sources: Version[];
+  readonly role?: string;
+  readonly outcomes: readonly string[];
+  deadline: number | null;
+  answer?: { actor: Principal; result: CallResult };
+  isExpired?: boolean;
+  isWithdrawn?: boolean;
+}
+
+type EffectState = "intended" | "fenced" | "actuated" | "uncertain" | "settled" | "revoked";
+interface Effect {
+  readonly id: string;
+  readonly activation: number;
+  readonly node: string;
+  readonly attempt: number;
+  readonly fingerprint: string;
+  /** External key stays fixed across attempts; id identifies a single fenced attempt. */
+  readonly invocation?: string;
+  readonly inputs: Json[];
+  readonly sources: Version[];
+  readonly deadline: number;
+  readonly kind: "agent" | "decision" | "activity" | "escalation";
+  readonly session?: string;
+  state: EffectState;
+  readonly proof: Proof;
+  fleetAttempt?: number;
+  bundle?: string;
+  verifier?: { node: string; id: string };
+  isLaunched?: boolean;
+  reason?: string;
+  receipt?: CallResult;
+  source?: string;
+  episode?: string;
+  origin?: string;
+  generation?: number;
+  child?: number;
+  seat?: string;
+  journal?: string;
+  workspace?: string;
+  cleanup?: "required" | "settled";
+  evidence?: string;
+}
+
+interface Graph {
+  readonly id: string;
+  plan: WorkflowPlan;
+  digest: string;
+  readonly created: number;
+  status: "running" | "end" | "abort" | "cancelled";
+  reason?: string;
+  readonly activations: Activation[];
+  readonly accepted: Acceptance[];
+  readonly cases: Intervention[];
+  readonly effects: Effect[];
+  readonly counters: Record<string, number>;
+  readonly migrations: { from: string; to: string; at: number }[];
+}
+
+export type { Acceptance, Activation, Branch, Effect, Graph, Intervention, Principal, Prompt, Version };

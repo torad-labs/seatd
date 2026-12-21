@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { StoredTask, TaskStore } from "../../extensions/fleet/task-store.port.ts";
+import { managedStore, managedTables } from "./managed.sqlite.ts";
 
 type Task = StoredTask["task"];
 type Intervention = ReturnType<TaskStore["interventions"]>[number];
@@ -36,6 +37,7 @@ function connect(path: string): Database {
   try {
     database.run("PRAGMA busy_timeout = 5000");
     database.run(SCHEMA);
+    database.run(managedTables);
     return database;
   } catch (error) {
     database.close();
@@ -52,6 +54,7 @@ export function openFleetStore(path: string): TaskStore & Disposable {
   }
 
   return {
+    ...managedStore(database),
     transaction: <T>(run: () => T): T => database().transaction(run).immediate(),
     list: () =>
       database()

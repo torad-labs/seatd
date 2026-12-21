@@ -4,6 +4,8 @@ interface DriverAction {
   readonly generation: number;
   readonly id: string;
   readonly actor: string;
+  // An exact, preapproved decision retains its delivery sender's action namespace.
+  readonly deliveredBy?: string;
   readonly name: string;
   readonly payload: Fields;
 }

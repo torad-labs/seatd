@@ -123,7 +123,9 @@ interface PipeReplacements {
 }
 
 interface PipeInputsDeps {
-  readonly clock: Pick<Clock, "now" | "monotonicMs" | "setTimer" | "clearTimer">;
+  /** An adopted launcher keeps its action ledger across daemon incarnations. */
+  readonly generation: string;
+  readonly clock: Pick<Clock, "monotonicMs" | "setTimer" | "clearTimer">;
   /** The seat's running pipe process. */
   runningOf(seat: SeatName): PipeRunning | undefined;
 }

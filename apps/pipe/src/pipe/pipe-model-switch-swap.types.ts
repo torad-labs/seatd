@@ -15,6 +15,15 @@ import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
  * (`pipe-model-switch-clear.service.ts`).
  */
 
+/** A program to start in the seat's place. */
+interface ChildStart {
+  readonly argv: readonly string[];
+  readonly label: string;
+  readonly targetSwitch: PipeModelSwitch | undefined;
+  /** The conversation the program is begun in place of, at a clear: an ACP translator is told of it. */
+  readonly succeeds?: string | undefined;
+}
+
 interface ChildStartedOptions extends AttachChildOptions {
   readonly isNative: boolean;
 }
@@ -142,6 +151,7 @@ interface PreviousProgram {
 
 export type {
   AnswerWait,
+  ChildStart,
   ChildStartedOptions,
   OpeningLines,
   PreviousProgram,

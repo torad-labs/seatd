@@ -1,10 +1,11 @@
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import type { WireFailure } from "@seatd/protocol/protocol-result";
+import type { ParseResult, WireFailure } from "@seatd/protocol/protocol-result";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { DeliveryStatusArguments, SendMessageArguments } from "@seatd/protocol/verbs-messaging";
 import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { jsonStringBytes } from "#kernel/json-string-bytes.ts";
+import type { Principal } from "#kernel/principal.ts";
 import { parseSeatId } from "#kernel/seat-id.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
@@ -14,6 +15,14 @@ import type { MessagingService, SendMessageRequest } from "./messaging.service.t
 import { isCurrentRecipient } from "./messaging-state.service.ts";
 
 type MessagingContext = VerbContext<MessagingVerbPorts>;
+type ManagedMessage =
+  | {
+      caller: Principal;
+      recipient: SeatName;
+      args: SendMessageArguments;
+      rawRefusal(): WireFailure | undefined;
+    }
+  | { caller: Principal; messageId: string };
 
 /**
  * The most a `sendMessage` text may take once stamped with its sender (15-fleet-commands.md §4.3),
@@ -175,6 +184,13 @@ function deliveryRowOf(row: StoredDelivery, seats: MessagingVerbPorts["seats"]):
   };
 }
 
+function managedReply(reply: ParseResult<JsonObject>): VerbReply {
+  if (!reply.ok) {
+    return { kind: "refused", failure: reply.error };
+  }
+  return { kind: "reply", result: reply.value };
+}
+
 function runSendMessage(context: MessagingContext, args: SendMessageArguments): Promise<VerbReply> {
   const { features } = context;
   const seat = parseSeatName(args.seat);
@@ -199,6 +215,16 @@ function runSendMessage(context: MessagingContext, args: SendMessageArguments): 
   if (tooLarge !== undefined) {
     return Promise.resolve({ kind: "refused", failure: tooLarge });
   }
+  const managed = features.managedMessage?.({
+    caller: context.principal,
+    recipient,
+    args,
+    // The managed receiver takes the exact text, not the whitespace-collapsed stamp.
+    rawRefusal: () => sizeRefusalOf(sender, { ...args, verbatim: true }),
+  });
+  if (managed !== undefined) {
+    return managed.then(managedReply);
+  }
   const sent = features.messaging.sendMessage(sendRequestOf(args, sender, recipient));
   if (!sent.ok) {
     return Promise.resolve({ kind: "refused", failure: sendFailureOf(sent.error) });
@@ -212,12 +238,19 @@ function runSendMessage(context: MessagingContext, args: SendMessageArguments): 
 function runDeliveryStatus(context: MessagingContext, args: DeliveryStatusArguments): Promise<VerbReply> {
   const row = context.features.messaging.deliveryStatus(args.messageId);
   if (row === undefined) {
+    const managed = context.features.managedMessage?.({
+      caller: context.principal,
+      messageId: args.messageId,
+    });
+    if (managed !== undefined) {
+      return managed.then(managedReply);
+    }
     return Promise.resolve({ kind: "refused", failure: unknownMessageFailure() });
   }
   return Promise.resolve({ kind: "reply", result: deliveryRowOf(row, context.features.seats) });
 }
 
-export { sizeRefusalOf };
+export { type ManagedMessage, sizeRefusalOf };
 
 export function sendFailureOf(failure: SendFailure): WireFailure {
   if (failure.kind === "keyUncertain" || failure.kind === "refused") {
@@ -236,6 +269,7 @@ export function unknownMessageFailure(): WireFailure {
  * §4). It needs the outbox's enqueue and row read, and whether the daemon knows the recipient.
  */
 export interface MessagingVerbPorts {
+  managedMessage?(input: ManagedMessage): Promise<ParseResult<JsonObject>> | undefined;
   readonly messaging: Pick<MessagingService, "sendMessage" | "deliveryStatus">;
   readonly knownSeats: { isKnown(seat: SeatName): boolean };
   readonly seats: {

@@ -1,0 +1,512 @@
+file torad-campaign/README.md f902990340fe8b73a637a7897cffb87bf5897f81 d387276f12e166454ed05ea97992cbeec153822c
+@@ -213,4 +213,44 @@
+=2
++## Workflow migration (isolated fixtures)
++
++The watcher accepts `--workflow observe|seatd|legacy`. The choice is per run,
++under the existing exclusive watch lock. Restarting without the flag (including
++through the operator) preserves it. Runs with no selection use `legacy`.
++Switch modes between watchers, never by starting a second owner. Reversal to
++`legacy` needs no working coordinator, restores the existing decision path
++and keeps the ledger, seats, accepted work and delivery receipts intact.
++
++The [adapter](src/workflow/) submits a version-1 graph to `seatd workflow`
++per card attempt. The coordinator grants host cases: build, independent
++review, PR publication if applicable, verification and landing. It selects
++the next case or abort from the verdict and check result. Only the existing
++campaign adapters may dispatch, check, push or merge. No workflow program
++or agent is given those effects. The ledger remains authoritative for
++dependencies, capacity, repairs, wave checks, termination and export.
++
++- `observe` compares the next case, its accepted inputs and the final receipt
++  against the same work without a second actuator. See
++  `workflow-comparisons.ndjson` under the run directory for matches and drift.
++- `seatd` requires a matching current case before each stage. A missing service,
++  changed receipt, expired case or divergent plan stops that action. Use a fresh
++  fixture: a legacy approval without a checked commit cannot be upgraded by
++  guessing from a tree ref. The caller needs the coordinator's host authority.
++- Branch landing binds the effective parent, commit, tree and ordered check
++  definitions. Git atomically verifies the candidate ref, mutable base ref and
++  prior destination while updating the delivery ref. PR landing additionally
++  requires successful current-head checks; publication can produce a different
++  commit than the builder's. GitHub can atomically match only the head, not the
++  target base. The transport rechecks the exact base and inspection before
++  merge. The adapter refuses to attest a different first parent or merged tree.
++  An uncertain merge must be reconciled before retrying.
++
++Default tests use an in-memory coordinator fixture. For the source integration
++suite, `CAMPAIGN_TEST_SEATD_SOURCE` points to a seatd source checkout with its
++workspace dependencies installed and native screen engine built. The tests use
++the real CLI, a private daemon
++and workflow socket, disposable local repositories and a simulated PR transport.
++They need no installed runner, model access or GitHub credentials.
++
+=2
+file torad-campaign/src/contracts/index.ts f37f12279ebd2bb1d64b45d685decae2e9d6c94d e711b8e3ccdcba4529878aab63fdb85a0c5b22cb
+@@ -82,5 +82,14 @@
+=2
++/** Evidence emitted by the checker, not part of the worker's tool input. */
++export interface CheckedTree {
++  commitSha: string;
++  baseSha: string;
++  treeSha: string;
++  checkId: string;
++}
++
+=1
++  checked?: CheckedTree;
+=2
+@@ -128,4 +137,5 @@
+=2
++  checked?: CheckedTree;
+=2
+@@ -159,5 +169,5 @@
+=2
+-1
++  | { kind: "integration_started"; payload: { treeSha: string; checked?: CheckedTree } }
+=2
+file torad-campaign/src/export/index.ts c4ccd209dbcd5387f572d2303fd43f879586c4ba 7ecf570aaad49691eee301c7edd78c262a519b9c
+@@ -94,4 +94,5 @@
+=2
++  checked: { commitSha: true, baseSha: true, treeSha: true, checkId: true },
+=2
+@@ -374,4 +375,8 @@
+=2
++  if (value.checked !== undefined && (!isObject(value.checked) ||
++      value.checked.commitSha !== value.commitSha || value.checked.treeSha !== value.treeSha ||
++      !isOidString(value.checked.baseSha) || typeof value.checked.checkId !== "string" ||
++      !/^[a-f0-9]{64}$/.test(value.checked.checkId))) return false;
+=2
+@@ -389,5 +394,6 @@
+=2
+-1
++  return JSON.stringify(left.checked) === JSON.stringify(right.checked) &&
++    left.cardId === right.cardId && left.branch === right.branch &&
+=2
+@@ -1976,4 +1982,5 @@
+=2
++      ...(info.receipt.checked && { checked: info.receipt.checked }),
+=2
+file torad-campaign/src/git/index.ts 15c22bd2c278635fec764f14943463e7d26faac8 64aeaca21bdcc63f36677b9e99f93b8c69ff455f
+@@ -176,4 +176,25 @@
+=2
++  // Lock both mutable inputs in the same transaction that publishes the
++  // delivery branch. A pinned object ID has no mutable base ref to lock.
++  publishCheckedBranch(input: {
++    baseRef: string; candidate: Candidate; commitSha: string; ref: string; previous?: string;
++  }) {
++    const { baseRef, candidate, commitSha, ref, previous } = input;
++    const lines = ["start", `verify ${candidate.ref} ${oid(commitSha)}`];
++    if (baseRef !== candidate.baseSha) {
++      const base = this.repo("rev-parse", "--symbolic-full-name", "--verify", "--end-of-options", baseRef);
++      if (!base.startsWith("refs/") || base.includes("\n")) throw new Error("Ambiguous workflow base ref");
++      lines.push(`verify ${base} ${oid(candidate.baseSha)}`);
++    }
++    lines.push(`update ${ref} ${oid(commitSha)} ${previous ? oid(previous) : "0".repeat(commitSha.length)}`, "commit", "");
++    git(this.repoDir, ["update-ref", "--no-deref", "--create-reflog", "--stdin"], undefined, lines.join("\n"));
++  }
++
++  checkedTree(commit: string, base: string) {
++    this.repo("merge-base", "--is-ancestor", oid(base), oid(commit));
++    return oid(this.repo("rev-parse", "--verify", commit + "^{tree}"));
++  }
++
+=2
+file torad-campaign/src/integrate/index.ts a80fab4d7df5ac663d52b4b4c3abb76502d3b8c4 63a95b06e31d92ff27392d0802eade4952eeff18
+@@ -7,4 +7,6 @@
+=2
++import type { CampaignWorkflow } from "../workflow/index.ts";
++import { assertReceipt, checkId } from "../workflow/receipt.ts";
+=2
+@@ -86,5 +88,5 @@
+=2
+-1
++    private readonly opts: { workflow?: CampaignWorkflow; branchPrefix?: string; verifyTree?: TreeVerifier; deferWaveGate?: boolean; threadLimit?: number } = {},
+=2
+@@ -209,4 +211,5 @@
+=2
++    const { workflow } = this.opts;
+=2
+@@ -214,9 +217,20 @@
+=2
++    let checked: Receipt["checked"];
++    let publishChecked: (() => void) | undefined;
+=4
+-1
++      const baseSha = this.baseOf(commitSha, candidate, parents);
++      if (workflow) {
++        const started = this.ledger.eventsAfter(integrationSeq! - 1)[0];
++        if (started?.kind === "integration_started") checked = started.payload.checked;
++        if (workflow.active) {
++          assertReceipt(checked, { commitSha, baseSha, treeSha, checkId: checkId(spec, card.checks) });
++          await workflow.checked(card, checked!, true);
++          if (this.refs(ref)[0]?.commitSha !== commitSha) throw Error("Delivery changed during recovery");
++        }
++      }
+=2
+@@ -224,5 +238,6 @@
+=2
+-1
++      const frozen = this.refs(candidate.ref, treeRef).find(r => r.treeSha === treeSha &&
++        (!workflow?.active || (r.ref === candidate.ref && !r.symbolic && r.commitSha === candidate.checked?.commitSha)));
+=2
+@@ -231,11 +246,23 @@
+=2
+-1
++      const gate = cardSpec.waveGate;
++      const names = gate?.enabled ? [...card.checks, ...gate.checks] : card.checks;
++      if (workflow) await workflow.before(card, "check");
++      const result = await this.verify(commitSha, async worktreeDir => {
+=1
++          if (workflow?.active) throw Error("Workflow requires the detached campaign checker");
+=2
+-2
++        const outcome = await runChecks(cardSpec, worktreeDir, names, this.git.runDir, this.opts.threadLimit);
++        if (workflow?.active && outcome.ok && (this.repo("-C", worktreeDir, "rev-parse", "HEAD") !== commitSha ||
++            this.repo("-C", worktreeDir, "status", "--porcelain", "--untracked-files=no"))) {
++          return { ok: false as const, reason: "Check modified the verified tree" };
++        }
++        return outcome;
+=1
++      if (workflow) {
++        checked = { commitSha, baseSha, treeSha, checkId: checkId(cardSpec, names) };
++        await workflow.checked(card, checked, result.ok);
++      }
+=2
+@@ -250,5 +277,5 @@
+=2
+-1
++        const started = this.ledger.startIntegration(cardId, checked);
+=2
+@@ -256,8 +283,15 @@
+=2
+-1
++      if (workflow?.active) {
++        publishChecked = () => {
++          if (hasStopMarker(this.git.runDir)) throw Error("Workflow delivery stopped");
++          this.git.publishCheckedBranch({ baseRef: spec.baseRef, candidate, commitSha, ref, previous: head?.commitSha });
++        };
++      } else {
++        this.repo("update-ref", "--no-deref", "--create-reflog", ref, commitSha, head?.commitSha ?? "");
++      }
+=1
+-2
++    const receipt: Receipt = { cardId, branch, treeSha, commitSha, outcome: "branch", ...(checked && { checked }) };
++    this.ledger.complete(receipt, integrationSeq!, publishChecked);
+=2
+file torad-campaign/src/ledger/index.ts b09792e2330a3c85e4f1f6fa35a93ca5c9f66e66 1f156a0cec934a88a4c650ed76904c6a048aedbc
+@@ -722,5 +722,5 @@
+=2
+-1
++  startIntegration(cardId: string, checked?: Receipt["checked"]) {
+=2
+@@ -729,5 +729,5 @@
+=2
+-1
++        kind: "integration_started", cardId, payload: { treeSha: card.candidate.treeSha, ...(checked && { checked }) },
+=2
+@@ -782,5 +782,5 @@
+=2
+-1
++  complete(receipt: Receipt, integrationSeq: number, publishChecked?: () => void) {
+=2
+@@ -793,4 +793,14 @@
+=2
++      if (publishChecked) {
++        // Serialize retry/pause/stop with the final, synchronous Git CAS.
++        // The separate integration_started event survives a crash after CAS.
++        const event = this.eventsAfter(integrationSeq - 1)[0];
++        check(this.run().state === "running" && !this.isSuperseded(cardId) &&
++          event?.kind === "integration_started" && event.cardId === cardId && receipt.checked &&
++          receipt.checked.commitSha === receipt.commitSha && receipt.checked.treeSha === treeSha &&
++          JSON.stringify(event.payload.checked) === JSON.stringify(receipt.checked), "Stale checked integration");
++        publishChecked();
++      }
+=2
+file torad-campaign/src/loop/watchdog.ts bffe2953aee3f63c031381890165913109229659 583a85bf0a590c5f5baba35afa7fff6ac47da4a5
+@@ -27,4 +27,5 @@
+=2
++import type { CampaignWorkflow } from "../workflow/index.ts";
+=2
+@@ -104,4 +105,5 @@
+=2
++  workflow?: CampaignWorkflow;
+=2
+@@ -271,5 +273,5 @@
+=2
+-1
++  readonly #sources: Pick<WatchdogOptions, "workflow" | "canDispatch" | "checkAvailability" | "spliceStateDir" | "listenPr">;
+=2
+@@ -313,4 +315,5 @@
+=2
++      workflow: opts.workflow,
+=2
+@@ -347,4 +350,9 @@
+=2
++          ...(opts.workflow && {
++            checkLanding: (entry, snapshot) => opts.workflow!.prLanding(entry, snapshot),
++            requireChecked: opts.workflow.active,
++            verifyMerged: receipt => opts.workflow!.verifyMerge(receipt),
++          }),
+=2
+@@ -1498,4 +1506,5 @@
+=2
++            if (this.#sources.workflow) await this.#sources.workflow.before(card, "publish");
+=2
+@@ -1659,4 +1668,9 @@
+=2
++    if (this.#sources.workflow) {
++      for (const card of allCards) {
++        if (card.status === "done") await this.#sources.workflow.delivered(card.receipt);
++      }
++    }
+=2
+@@ -1848,4 +1862,8 @@
+=2
++          if (this.#sources.workflow) {
++            await this.#sources.workflow.before(card, roleFor(card) === "reviewer" ? "review" : "build");
++            if (!this.dispatchAllowed() || hasStopMarker(this.runDir) || isDraining(this.runDir)) break;
++          }
+=2
+file torad-campaign/src/main.ts bfe2fcce2392612a985492bcbfaffd96ffeec202 b0a602a5313b493f0ac6198d3010f424d3f77cdf
+@@ -15,4 +15,6 @@
+=2
++import { CampaignWorkflow } from "./workflow/index.ts";
++import { isMode, workflowMode, type WorkflowMode } from "./workflow/client.ts";
+=2
+@@ -32,5 +34,5 @@
+=2
+-1
++  torad-campaign watch <run> [--max-ticks <n>] [--workflow legacy|observe|seatd] [--json]
+=2
+@@ -132,5 +134,5 @@
+=2
+-1
++): { run: string; maxTicks?: number; workflow?: WorkflowMode; json: boolean } | null {
+=2
+@@ -139,7 +141,12 @@
+=2
++  let workflow: WorkflowMode | undefined;
+=3
++    if (flag === "--workflow" && !workflow && isMode(value)) {
++      workflow = value;
++      continue;
++    }
+=2
+@@ -149,5 +156,5 @@
+=2
+-1
++  return { run, workflow, ...(maxTicks === undefined ? {} : { maxTicks }), json };
+=2
+@@ -159,5 +166,5 @@
+=2
+-1
++  launch?: { stop: AbortSignal; cancelled?: AbortSignal }, requested?: WorkflowMode) {
+=2
+@@ -165,6 +172,8 @@
+=2
++    const mode = stopping ? "legacy" : workflowMode(runDir, requested);
+=2
++      ...(mode !== "legacy" && { workflow: new CampaignWorkflow(mode, ledger, git) }),
+=2
+@@ -302,5 +311,5 @@
+=2
+-1
++        const result = await watch(run.dir, run.ledger, parsed.maxTicks, false, undefined, parsed.workflow);
+=2
+file torad-campaign/src/pr/index.ts 944787277ed02104d62c2791ab2d31559748331a ed198d76947ad78549690cb583bfef2561052c67
+@@ -635,4 +635,5 @@
+=2
++        ...(input.expectedBaseSha && { expectedBaseSha: input.expectedBaseSha }),
+=2
+file torad-campaign/src/pr/transport/index.ts c3721243d11a13dd44fb1548dcf929d7420b9dec b6a04af43ce92953c238a1a8fdf3f6c32f6768e0
+@@ -126,4 +126,5 @@
+=2
++  expectedBaseSha?: string;
+=2
+@@ -1136,4 +1137,7 @@
+=2
++    if (input.expectedBaseSha && live.baseSha !== input.expectedBaseSha) {
++      throw new Error("PR base changed before merge");
++    }
+=2
+file torad-campaign/src/pr/watch/state.ts 50242efade0f8894fe605cdbe716417884727df8 a31be72e45cf889aeb9f192b36aab2269eb0dbc2
+@@ -65,4 +65,13 @@
+=2
++  if (obj.checked !== undefined) {
++    const receipt = obj.checked as Record<string, unknown>;
++    entry.checked = {
++      commitSha: assertNonEmptyString(receipt?.commitSha, "checked commit"),
++      baseSha: assertNonEmptyString(receipt?.baseSha, "checked base"),
++      treeSha: assertNonEmptyString(receipt?.treeSha, "checked tree"),
++      checkId: assertNonEmptyString(receipt?.checkId, "check identity"),
++    };
++  }
+=2
+file torad-campaign/src/pr/watch/types.ts 994c865c60479aa0a14837506be1a33526f1d16a bc88c6107a014eba734610cf8964ba727c023b5f
+@@ -145,4 +145,5 @@
+=2
++  expectedBaseSha?: string;
+=2
+@@ -173,4 +174,5 @@
+=2
++  checked?: Receipt["checked"];
+=2
+@@ -267,4 +269,7 @@
+=2
++  checkLanding?: (entry: PrCardState, snapshot: PrSnapshot) => Promise<Receipt["checked"]>;
++  requireChecked?: boolean;
++  verifyMerged?: (receipt: Receipt) => Promise<void>;
+=2
+file torad-campaign/src/pr/watch/watcher.ts 8227fd10faba39f88febc1a2de1a5f1fc8411e2c 4e2486740e0f3d770235d530affeec1a1a14ca7a
+@@ -342,14 +342,8 @@
+=2
+-10
++    if (this.callbacks.requireChecked && (!entry.checked || entry.checked.commitSha !== input.commitSha ||
++        entry.checked.baseSha !== entry.syncedBaseSha || entry.checked.treeSha !== entry.approvedTreeSha)) {
++      throw Error("Merged PR lacks the workflow landing receipt");
++    }
+=2
+@@ -358,8 +352,19 @@
+=2
++      ...(entry.checked && { checked: entry.checked }),
+=4
++    if (this.callbacks.verifyMerged) await this.callbacks.verifyMerged(receipt);
++    entry.phase = "done";
++    entry.mergePending = false;
++    entry.syncRequired = false;
++    state.lastBaseShaByRef = {
++      ...(state.lastBaseShaByRef ?? {}),
++      [entry.baseRef]: input.mergeSha,
++    };
++    markSiblingsSyncRequired(state, entry.cardId, entry.baseRef);
++    writePrState(this.runDir, state);
+=2
+@@ -372,4 +377,5 @@
+=2
++    delete entry.checked;
+=2
+@@ -478,4 +484,11 @@
+=2
++          if (this.callbacks.checkLanding) {
++            entry.checked = await this.callbacks.checkLanding(entry, snapshot);
++            if (this.callbacks.requireChecked) {
++              if (!entry.checked) throw Error("Missing PR check receipt");
++              this.callbacks.authorizeMerge?.(entry.cardId, entry.integrationSeq);
++            }
++          }
+=2
+@@ -488,4 +501,5 @@
+=2
++            ...(entry.checked && { checked: entry.checked }),
+=2
+@@ -715,4 +729,12 @@
+=2
++    // A reversal must not repeat a workflow merge whose reply was lost.
++    if (candidate.mergePending && (this.callbacks.requireChecked || candidate.checked)) {
++      throw Error("Reconcile uncertain PR merge before retrying");
++    }
++    if (this.callbacks.checkLanding) {
++      candidate.checked = await this.callbacks.checkLanding(candidate, live);
++      if (this.callbacks.requireChecked && !candidate.checked) throw Error("Missing PR check receipt");
++    }
+=2
+@@ -724,4 +746,5 @@
+=2
++      ...(this.callbacks.requireChecked && { expectedBaseSha: candidate.checked!.baseSha }),
+=2
+file torad-campaign/src/seat-mcp/index.ts ae292aa5f2940f6beac9f567382d4ff4c11042ed 9b92481658543e22c2e300e96421ae71aca4dbda
+@@ -1,2 +1,4 @@
++import { workflowMode } from "../workflow/client.ts";
++import { submitReceipt } from "../workflow/receipt.ts";
+=2
+@@ -1581,4 +1583,5 @@
+=2
++      ...(workflowMode(this.runDir) !== "legacy" && { checked: submitReceipt(spec, card, frozen) }),
+=2
+file torad-campaign/tests/loop/watchdog.test.ts a18d071c080ee82df6a1d3f2df1e431509af9945 cc00303083b230ffaa35282f54c9e468c2b5f322
+@@ -1,2 +1,5 @@
++import { workflowMode } from "../../src/workflow/client.ts";
++import { CampaignWorkflow } from "../../src/workflow/index.ts";
++import { withCoordinator } from "../workflow/fixture.ts";
+=2
+@@ -214,4 +217,57 @@
+=2
++test("workflow observation is passive through real submit, review, branch receipt and export", () =>
++  withCoordinator(client => withCampaignRepo(repo => withState(async root => {
++    const spec = invoiceSpec(repo);
++    spec.cards = spec.cards.slice(0, 1);
++    spec.checks = spec.checks.slice(0, 1);
++    spec.waveGate = { enabled: false, checks: [] };
++    const init = Run.init(spec, root);
++    if (!init.ok) throw Error(JSON.stringify(init));
++    const { run } = init;
++    const git = new GitWorkspace(repo.dir, run.dir, run.ledger.run().id);
++    const fake = createFakeSeatd();
++    workflowMode(run.dir, "observe");
++    const watcher = new CampaignWatchdog(run.ledger, git, new SeatManager(fake.exec), {
++      runDir: run.dir, checkAvailability: async () => "available",
++      workflow: new CampaignWorkflow("observe", run.ledger, git, client),
++    });
++    try {
++      for (const role of ["builder", "reviewer"] as const) {
++        const tick = await watcher.tick();
++        expect(tick.errors).toEqual([]);
++        expect(tick.dispatchedSeats).toHaveLength(1);
++        const [seatId] = tick.dispatchedSeats;
++        expect(run.ledger.seat(seatId).role).toBe(role);
++        const worktreeDir = join(run.dir, "worktrees", seatId);
++        const seat = new SeatMcpServer({ runDir: run.dir, seatId, worktreeDir });
++        try {
++          expect((await seat.callTool("claim", {})).isError).toBe(false);
++          if (role === "builder") {
++            writeFileSync(join(worktreeDir, "price.txt"), changes.price.content);
++            expect((await seat.callTool("submit", { summary: "Set price" })).isError).toBe(false);
++          } else {
++            const treeSha = run.ledger.card("price").candidate!.treeSha;
++            expect((await seat.callTool("review", { treeSha, verdict: "approve", notes: "Verified" })).isError).toBe(false);
++          }
++        } finally {
++          seat.close();
++        }
++      }
++      const settled = await watcher.tick();
++      expect(settled.errors).toEqual([]);
++      expect(settled.status).toBe("completed");
++      expect(settled.exportReport?.complete).toBe(true);
++      const log = readFileSync(join(run.dir, "workflow-comparisons.ndjson"), "utf8").trim().split("\n")
++        .map(line => JSON.parse(line));
++      expect(log.map(row => row.next)).toEqual(["build", "review", "check", "land", "end"]);
++      expect(log.every(row => row.match)).toBe(true);
++      expect(fake.calls.filter(call => call[1] === "spawn")).toHaveLength(2);
++      expect(run.ledger.eventsAfter(0).filter(e => e.kind === "card_done")).toHaveLength(1);
++    } finally {
++      run.close();
++    }
++  }))));
++
+=2
+file torad-campaign/tests/system/binary.ts 8bc15b51249982a19402a95fda3a7b8ef75f1a77 406afc0406032cbc64a31b4f22eea936fb61448f
+@@ -1,5 +1,5 @@
+=2
+-1
++import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+=2
+@@ -87,4 +87,19 @@
+=2
++      // Exercise mode selection on a paused disposable run. No worker,
++      // workflow or repository effect is eligible.
++      run.ledger.control("pause");
++      const watch = (...flags: string[]) => Bun.spawnSync(
++        [binary, "watch", spec.name, "--max-ticks", "1", ...flags, "--json"],
++        { cwd: dir, env: { PATH: process.env.PATH, TORAD_CAMPAIGN_STATE_ROOT: root } });
++      assert.equal(watch("--workflow", "bad-mode").exitCode, 2);
++      for (const mode of ["observe", "seatd", "legacy"]) {
++        const selected = watch("--workflow", mode);
++        assert.equal(selected.exitCode, 0, selected.stdout.toString() + selected.stderr.toString());
++        assert.equal(JSON.parse(selected.stdout.toString()).status, "paused");
++        assert.equal(watch().exitCode, 0);
++        assert.equal(readFileSync(join(run.dir, "workflow-mode"), "utf8"), mode);
++      }
++      assert.equal(run.ledger.eventsAfter(events[0].seq).length, 1);
+=2

@@ -229,6 +229,7 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
   const screens = createSeatScreenService({ engines: wiring.engines, events, replies, clock, logger });
   const seatInput = createSeatInputGate();
   const seats = createSeatService({
+    pipeGeneration: "world",
     launcher: wiring.launcher,
     holding: wiring.holding,
     scopes: wiring.scopes,

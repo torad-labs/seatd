@@ -82,6 +82,7 @@ function createWorld(entries: readonly FakeSeat[]): TestWorld {
   const bySeat = new Map(entries.map((entry) => [entry.seat, entry]));
   const clock = createManualClock(START_MS);
   const inputs: PipeInputs = createPipeInputs({
+    generation: "control",
     clock,
     runningOf: (seat: SeatName) => {
       const entry = bySeat.get(seat);

@@ -57,6 +57,8 @@ async function plainPlace(kind: "private" | "default"): Promise<PlainPlace> {
   if (kind === "default") {
     root = `${home}/.local/state/seatd`;
   }
+  // The journal refuses a group-writable ancestor even when the root itself is private.
+  await made(["mkdir", "-m", "700", dir]);
   await made(["mkdir", "-p", home]);
   await made(["mkdir", "-m", "700", "-p", root]);
   return { dir, home, root, isRootNamed: kind === "private" };

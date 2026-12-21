@@ -84,6 +84,7 @@ interface PipeIdentityMapping {
   readonly child: number;
   readonly driverGeneration: number;
   readonly seat: string | undefined;
+  readonly parentSource?: string;
   readonly episode: string | undefined;
   readonly catalogRev: number;
   readonly health: PipeJournalHealthKind;
@@ -96,6 +97,7 @@ interface PipeIdentityPatch {
   readonly child?: number;
   readonly driverGeneration?: number;
   readonly seat?: string;
+  readonly parentSource?: string;
   readonly episode?: string;
   readonly catalogRev?: number;
 }

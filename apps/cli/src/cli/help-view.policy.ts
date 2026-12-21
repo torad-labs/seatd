@@ -10,8 +10,8 @@ import { GENERAL_OPTIONS, HELP_NOTES } from "./usage.policy.ts";
 
 /*
  * The shared drawing of every help page: how a synopsis, a wrapped paragraph, an aligned row and
- * the options panel are laid out. The pages themselves are in help-pages.policy.ts; the workspace
- * and inbox families keep the older full page, drawn here from the same pieces.
+ * the options panel are laid out. The pages themselves are in help-pages.policy.ts; the command
+ * families keep the older full page, drawn here from the same pieces.
  */
 
 /** The cells an exit code and the gap after it take, before what the code means. */
@@ -154,16 +154,15 @@ function usageLines(input: { readonly name: string; readonly args: string; reado
 }
 
 /**
- * `seatd help workspace`, `seatd workspace --help` and the same for inbox: the family's usage, each
+ * `seatd help workspace`, `seatd workspace --help` and other families: the family's usage, each
  * action with its synopsis aligned and what it does, the notes that hold for every action, three
- * examples, then the options every command takes in a panel and the rest of what `seatd help` ends
- * with, as every command's help shows them.
+ * examples, then the common options and exit codes where those apply.
  */
 function familyHelpBlock(family: HelpFamilyName, look: Look): Block {
   const { usage, actions, notes } = helpFamilyOf(family);
   const { name, args } = splitSynopsis(usage[0]);
   const nameCells = nameCellsOf(actions.map(([synopsis]) => synopsis));
-  return [
+  const page: Block = [
     ...usageLines({ name, args, look }),
     [""],
     headingLine("Actions"),
@@ -175,10 +174,12 @@ function familyHelpBlock(family: HelpFamilyName, look: Look): Block {
     ...examplesOf(family).flatMap((example) =>
       hangingLines({ text: example.text, column: NAME_INDENT.length, look, isDim: false }),
     ),
-    [""],
-    ...optionsPanel(look),
-    ...closingLines(look),
   ];
+  // The workflow client owns its options, JSON output and exit codes; they are in its notes above.
+  if (family === "workflow") {
+    return page;
+  }
+  return [...page, [""], ...optionsPanel(look), ...closingLines(look)];
 }
 
 export type { DescribedRow };
