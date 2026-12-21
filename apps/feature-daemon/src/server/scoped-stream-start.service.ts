@@ -1,18 +1,29 @@
 import { buildErrorFrame, buildOkFrame } from "@seatd/protocol/frame-builders";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import type { DeliveryOutcome, ScopedSeatEvent } from "#features/events/event.types.ts";
+import { writeSubscribeEventsFilter } from "@seatd/protocol/subscribe-events-filter";
+import type { DeliveryOutcome, ScopedSeatEvent, ScopedWantedKind } from "#features/events/event.types.ts";
 import type { ConnectionContext, ScopedStream, ScopedStreamFlavor } from "./connection-context.types.ts";
 import type { DispatchOutcome } from "./dispatch-outcome.types.ts";
 import { enqueueFrame } from "./outbound-queue.service.ts";
-import { deliverScopedToStream } from "./stream-delivery.service.ts";
+import { deliverScopedToStream } from "./scoped-delivery.service.ts";
 import { removeStream } from "./stream-registry.service.ts";
 import { observerCapFailure } from "./wire-errors.policy.ts";
 
 type ScopedStreamOutcome = Extract<DispatchOutcome, { readonly kind: "subscribeEventsStream" }>;
 
+/** The kinds the subscriber asked for, as a set the events service checks before it builds anything for it. */
+function kindsOf(flavor: ScopedStreamFlavor): ReadonlySet<ScopedWantedKind> | undefined {
+  const kinds = flavor.filter?.kinds;
+  if (kinds === undefined) {
+    return undefined;
+  }
+  return new Set(kinds);
+}
+
 function newScopedStream(ctx: ConnectionContext, flavor: ScopedStreamFlavor): ScopedStream {
   const stream: ScopedStream = {
     streamKind: "scoped",
+    kinds: kindsOf(flavor),
     deliver(event: ScopedSeatEvent): DeliveryOutcome {
       if (stream.isHolding) {
         stream.held.push(event);
@@ -35,11 +46,13 @@ function newScopedStream(ctx: ConnectionContext, flavor: ScopedStreamFlavor): Sc
   return stream;
 }
 
+/** The acknowledgement names the filter it applies, so a client can tell it from a daemon that ignored one. */
 function scopedAck(outcome: ScopedStreamOutcome): JsonObject {
+  const filter = writeSubscribeEventsFilter(outcome.filter);
   if (outcome.scope === "group" && outcome.group !== undefined) {
-    return { subscribed: true, scope: "group", group: outcome.group };
+    return { subscribed: true, scope: "group", group: outcome.group, ...filter };
   }
-  return { subscribed: true, scope: "all" };
+  return { subscribed: true, scope: "all", ...filter };
 }
 
 export function startScopedStreamFlow(ctx: ConnectionContext, outcome: ScopedStreamOutcome): void {
@@ -47,6 +60,7 @@ export function startScopedStreamFlow(ctx: ConnectionContext, outcome: ScopedStr
     kind: "scopedSubscriber",
     scope: outcome.scope,
     group: outcome.group,
+    filter: outcome.filter,
   };
   const stream = newScopedStream(ctx, flavor);
   ctx.streams.push(stream);
@@ -86,6 +100,7 @@ export function startScopedStreamFlow(ctx: ConnectionContext, outcome: ScopedStr
           seq: event.seq,
           activity: event.activity,
           group: event.group,
+          requester: event.requester,
           pid: event.pid,
           isPipe: event.isPipe,
         },

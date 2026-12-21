@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { helloCapabilities } from "./capabilities.ts";
 import type { PipeControlCommand, PipeControlOutcome } from "./pipe-control-wire.ts";
+import { SILENT_FOR_CAPABILITY } from "./seat-silence.ts";
 import {
   CHILD_SEATS_CHANGED_CAPABILITY,
   type PipeInputArguments,
@@ -111,8 +112,9 @@ describe("pipeInput control results", () => {
 });
 
 describe("pipeInput child seats changed", () => {
-  test("the daemon's hello offers it last, so a launcher knows its ask is answered when its seats change", () => {
-    expect(helloCapabilities(VERB_CAPABILITIES).at(-1)).toBe(CHILD_SEATS_CHANGED_CAPABILITY);
+  test("the daemon's hello offers it in its place, after silent-for, so a launcher knows its ask is answered when its seats change", () => {
+    const hello = helloCapabilities(VERB_CAPABILITIES);
+    expect(hello.indexOf(CHILD_SEATS_CHANGED_CAPABILITY)).toBe(hello.indexOf(SILENT_FOR_CAPABILITY) + 1);
   });
 
   test("a launcher that shows its program's seats says so among its capabilities", () => {
