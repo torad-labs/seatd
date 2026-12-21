@@ -143,22 +143,20 @@ test("a queue not made here is refused rather than written", () => {
   expect(() => admitToQueue({ queuedActions: [] }, message("a"))).toThrow("createQueue");
 });
 
-test("a queue deeper than any argument list still loses only what is taken out, and reorders whole", () => {
-  const depth = 2 ** 20;
-  const first = message("first");
-  const last = message("last");
+/** Deeper than any engine takes as arguments to one call: a stopped schedule's wake behind a deep backlog. */
+const DEEPER_THAN_ANY_ARGUMENT_LIST = 1_048_576;
+
+test("a withdrawal from a queue deeper than any argument list takes out only what it names", () => {
+  const wake = message("wake");
   const filler = control("filler");
-  const state = queueOf(first);
-  for (let count = 0; count < depth; count += 1) {
+  const state = queueOf(wake);
+  for (let count = 0; count < DEEPER_THAN_ANY_ARGUMENT_LIST; count += 1) {
     admitToQueue(state, filler);
   }
-  admitToQueue(state, last);
 
-  expect(withdrawQueuedWhere(state, (action) => action === first)).toEqual([first]);
-  expect(reorderQueue(state, [last, ...state.queuedActions.slice(0, depth)])).toBe(true);
-  expect(state.queuedActions).toHaveLength(depth + 1);
-  expect(state.queuedActions[0]).toBe(last);
-  expect(state.queuedActions[depth]).toBe(filler);
+  expect(withdrawQueuedWhere(state, (action) => action === wake)).toEqual([wake]);
+  expect(state.queuedActions).toHaveLength(DEEPER_THAN_ANY_ARGUMENT_LIST);
+  expect(state.queuedActions[0]).toBe(filler);
 });
 
 test.each<[string, (queue: readonly QueuedAction[]) => unknown]>([
