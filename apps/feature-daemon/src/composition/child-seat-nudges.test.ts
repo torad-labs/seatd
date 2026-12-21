@@ -98,6 +98,13 @@ describe("a pipe seat's launcher that shows its program's seats", () => {
 });
 
 describe("news kept for a launcher", () => {
+  test("is not lost when it comes before the launcher's first ask", async () => {
+    const world = createSeatWorld({ isCapping: true });
+    const desk = await started(world);
+    await startChild(world, "parent");
+    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
+  });
+
   test("waits for it through a reconnect longer than the daemon waits to call it ready", async () => {
     const world = createSeatWorld({ isCapping: true });
     const desk = await started(world);
@@ -128,7 +135,9 @@ describe("news kept for a launcher", () => {
     );
     expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
   });
+});
 
+describe("news kept for a launcher goes only to an ask of its own process that asks for it", () => {
   test("is not sent on an ask that does not ask for it, and waits for one that does", async () => {
     const world = createSeatWorld({ isCapping: true });
     const desk = await started(world);
@@ -138,13 +147,6 @@ describe("news kept for a launcher", () => {
     expect(await answerNow(plain)).toBe(HELD);
     world.clock.advance(PIPE_HOLD_MS);
     expect(await plain).toEqual(NOTHING);
-    expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
-  });
-
-  test("is not lost when it comes before the launcher's first ask", async () => {
-    const world = createSeatWorld({ isCapping: true });
-    const desk = await started(world);
-    await startChild(world, "parent");
     expect(await answerNow(ask(world, desk, ["child-seats-changed"]))).toEqual(TOLD);
   });
 
