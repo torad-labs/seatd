@@ -125,19 +125,29 @@ function refusalStage(refusal: Refusal): "at open" | "while running" {
 }
 
 /**
- * The refusal a change's error must carry: `agy`'s last refusal of the value asked for, else of any option at an open
- * (the open the change started failed on another option).
+ * The refusals of `agy`'s that may be a change's reason: those of the value asked for, else those of any option at an
+ * open (the open the change started failed on another option).
  */
+function reasonsFor(reply: PickerReply): readonly Refusal[] {
+  const asked = reply.refusals.filter(
+    (refusal: Refusal): boolean => reply.value === refusal.value || reply.value === desktopOf(refusal.value),
+  );
+  if (asked.length > 0) {
+    return asked;
+  }
+  return reply.refusals.filter((refusal: Refusal): boolean => refusal.isAtOpen);
+}
+
+/** The refusal a change's error must carry: the last of those that may be its reason. */
 function refusalFor(reply: PickerReply): Refusal | undefined {
-  const isAsked = (refusal: Refusal): boolean =>
-    reply.value === refusal.value || reply.value === desktopOf(refusal.value);
-  return reply.refusals.findLast(isAsked) ?? reply.refusals.findLast((refusal) => refusal.isAtOpen);
+  return reasonsFor(reply).at(-1);
 }
 
 /**
  * Whether the session's close cut `reply`'s change off before `agy` gave a reason for it: its handler says so, or the
- * close answers it as one still owed when no refusal of its own reached the translator, each `agy` gave being carried
- * by the reply to another change (`replies`). One of its own that reached the translator is a reason the error owes.
+ * close answers it as one still owed when no refusal of its own reached the translator, each `agy` gave meanwhile
+ * being carried by the reply to another change (`replies`). A refusal no other reply carries is this change's, so a
+ * later one another change carries does not account for an earlier one lost: it is a reason the error owes.
  */
 function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[]): boolean {
   if (!reply.hasClosedBeforeAnswer) {
@@ -146,13 +156,12 @@ function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[
   if (reply.error === CLOSED_BEFORE_ANSWER) {
     return true;
   }
-  const refusal = refusalFor(reply);
-  const isCarriedElsewhere = (other: PickerReply): boolean =>
-    other !== reply &&
-    refusal !== undefined &&
-    other.refusals.includes(refusal) &&
-    other.error.includes(refusal.words);
-  return reply.error === CLOSED_UNANSWERED && (refusal === undefined || replies.some(isCarriedElsewhere));
+  const isCarriedElsewhere = (refusal: Refusal): boolean =>
+    replies.some(
+      (other: PickerReply): boolean =>
+        other !== reply && other.refusals.includes(refusal) && other.error.includes(refusal.words),
+    );
+  return reply.error === CLOSED_UNANSWERED && reasonsFor(reply).every(isCarriedElsewhere);
 }
 
 /** What a refused change's error leaves out of `agy`'s reason, if anything. */

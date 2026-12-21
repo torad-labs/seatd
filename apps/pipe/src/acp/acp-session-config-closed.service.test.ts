@@ -66,3 +66,16 @@ test("a change waiting behind another, whose refusal answered that one, is answe
   ]);
   expect(hiddenOf(trace)).toEqual([]);
 });
+
+test("a later refusal another change carries does not account for an earlier one the close's answer leaves out", () => {
+  const trace = closedAfter([
+    effortLow("d-2"),
+    REFUSAL,
+    effortLow("d-3"),
+    { ...REFUSAL },
+    refusal("d-3", `agy refused: ${REFUSED}`),
+    ...CLOSE,
+    refusal("d-2", CLOSED_UNANSWERED),
+  ]);
+  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
+});
