@@ -1,0 +1,214 @@
+import type { TargetEntity } from "@seatd/protocol/pipe-actions.types";
+import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
+import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
+import {
+  ACP_PROTOCOL_VERSION,
+  acpConfigOptionsOf,
+  extractAcpPromptText,
+  isRpcId,
+  jsonRpcError,
+  jsonRpcResult,
+  METHOD_NOT_FOUND_CODE,
+  type RpcId,
+  SERVER_ERROR_CODE,
+  sessionUpdateFrame,
+} from "./acp-translator.policy.ts";
+import { emptyTranslatorOutput } from "./translator-wire.policy.ts";
+
+interface OpenAcpPrompt {
+  readonly rpcId: string;
+  readonly prompt: string;
+  readonly native: string;
+  readonly call: string;
+  readonly kind: "permission" | "question";
+}
+
+interface PendingAcpConfig {
+  readonly rpcId: RpcId;
+  readonly configId: "model" | "thought_level";
+  readonly value: string;
+}
+
+interface AcpClientHost {
+  readonly sessionId: string;
+  readonly model: string;
+  readonly effort: string;
+  readonly activeTurn: string | undefined;
+  readonly pendingPrompts: Map<string, RpcId>;
+  readonly openRequests: Map<string, OpenAcpPrompt>;
+  readonly openRequestsByNative: Map<string, string>;
+  readonly pendingConfigs: Map<string, PendingAcpConfig>;
+  hasAction(actionName: string): boolean;
+  nextActionId(prefix: string): string;
+  makeAction(
+    id: string,
+    name: string,
+    options: { readonly payload: Fields; readonly target?: TargetEntity },
+  ): TranslatorAction;
+}
+
+function handleSetConfig(host: AcpClientHost, id: RpcId, params: Fields): TranslatorOutput {
+  const { configId, value } = params;
+  if ((configId !== "model" && configId !== "thought_level") || !isName(value)) {
+    return {
+      frames: [jsonRpcError(id, SERVER_ERROR_CODE, { message: "invalid config option" })],
+      actions: [],
+    };
+  }
+  let actionName = "set_model";
+  let payload: Fields = { model: value };
+  let targetId = "model";
+  if (configId === "thought_level") {
+    actionName = "set_effort";
+    payload = { effort: value };
+    targetId = "effort";
+  }
+  if (!host.hasAction(actionName)) {
+    return {
+      frames: [jsonRpcError(id, METHOD_NOT_FOUND_CODE, { message: `${actionName} unavailable` })],
+      actions: [],
+    };
+  }
+  const actionId = host.nextActionId("acp-config");
+  host.pendingConfigs.set(actionId, { rpcId: id, configId, value });
+  return {
+    frames: [],
+    actions: [host.makeAction(actionId, actionName, { payload, target: { kind: "config", id: targetId } })],
+  };
+}
+
+function handleAcpClientRequest(
+  host: AcpClientHost,
+  id: RpcId,
+  options: { readonly method: string; readonly params: Fields },
+): TranslatorOutput {
+  if (options.method === "initialize") {
+    return {
+      frames: [
+        jsonRpcResult(id, {
+          protocolVersion: ACP_PROTOCOL_VERSION,
+          agentCapabilities: { promptCapabilities: { image: false } },
+        }),
+      ],
+      actions: [],
+    };
+  }
+  if (options.method === "session/new") {
+    return {
+      frames: [
+        jsonRpcResult(id, {
+          sessionId: host.sessionId,
+          configOptions: acpConfigOptionsOf(host.model, host.effort),
+        }),
+        sessionUpdateFrame(host.sessionId, {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [],
+        }),
+      ],
+      actions: [],
+    };
+  }
+  if (options.method === "session/prompt") {
+    const inputId = host.nextActionId("acp-input");
+    host.pendingPrompts.set(inputId, id);
+    return {
+      frames: [],
+      actions: [
+        host.makeAction(inputId, "input", { payload: { text: extractAcpPromptText(options.params) } }),
+      ],
+    };
+  }
+  if (options.method === "session/set_config_option") {
+    return handleSetConfig(host, id, options.params);
+  }
+  return {
+    frames: [jsonRpcError(id, METHOD_NOT_FOUND_CODE, { message: `unsupported method ${options.method}` })],
+    actions: [],
+  };
+}
+
+function handleAcpClientResponse(host: AcpClientHost, id: RpcId, record: Fields): TranslatorOutput {
+  const key = String(id);
+  const open = host.openRequests.get(key);
+  if (open === undefined) {
+    return emptyTranslatorOutput();
+  }
+  host.openRequests.delete(key);
+  host.openRequestsByNative.delete(open.native);
+  let result: Fields = {};
+  if (isObject(record.result)) {
+    ({ result } = record);
+  }
+  const actionId = host.nextActionId(`acp-${open.kind}`);
+  if (open.kind === "question") {
+    let answers: Fields = {};
+    if (isObject(result.content)) {
+      answers = result.content;
+    } else if (isObject(result.answers)) {
+      ({ answers } = result);
+    }
+    return {
+      frames: [],
+      actions: [
+        host.makeAction(actionId, "question", {
+          payload: { native: open.native, prompt: open.prompt, call: open.call, answers },
+          target: { kind: "prompt", id: open.prompt },
+        }),
+      ],
+    };
+  }
+  let decision = "deny";
+  if (
+    isObject(result.outcome) &&
+    result.outcome.outcome === "selected" &&
+    (result.outcome.optionId === "allow_once" || result.outcome.optionId === "allow")
+  ) {
+    decision = "allow";
+  }
+  return {
+    frames: [],
+    actions: [
+      host.makeAction(actionId, "permission", {
+        payload: { native: open.native, prompt: open.prompt, call: open.call, decision },
+        target: { kind: "prompt", id: open.prompt },
+      }),
+    ],
+  };
+}
+
+function handleAcpClientRecord(host: AcpClientHost, record: Fields): TranslatorOutput {
+  if (!isName(record.method)) {
+    if (isRpcId(record.id)) {
+      return handleAcpClientResponse(host, record.id, record);
+    }
+    return emptyTranslatorOutput();
+  }
+  let params: Fields = {};
+  if (isObject(record.params)) {
+    ({ params } = record);
+  }
+  if (record.id === undefined) {
+    if (record.method === "session/cancel" && host.activeTurn !== undefined && host.hasAction("interrupt")) {
+      const actionId = host.nextActionId("acp-cancel");
+      return {
+        frames: [],
+        actions: [
+          host.makeAction(actionId, "interrupt", {
+            payload: { turn: host.activeTurn },
+            target: { kind: "turn", id: host.activeTurn },
+          }),
+        ],
+      };
+    }
+    return emptyTranslatorOutput();
+  }
+  if (!isRpcId(record.id)) {
+    return emptyTranslatorOutput();
+  }
+  return handleAcpClientRequest(host, record.id, { method: record.method, params });
+}
+
+export type { AcpClientHost, OpenAcpPrompt, PendingAcpConfig };
+export { handleAcpClientRecord };
