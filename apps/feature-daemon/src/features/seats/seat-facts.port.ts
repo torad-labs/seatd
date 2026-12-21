@@ -12,8 +12,9 @@ export type SeatScreenChange = "opened" | "restored" | "reset" | "truncated" | "
 
 /**
  * A named fact about a seat: what happened, published only after the registry holds the state it describes and the
- * transition that made it has run all its effects. A transition that throws publishes nothing; whatever moves the
- * seat on from there publishes its own.
+ * transition that made it has run all its effects. A transition whose effect throws publishes the record its earlier
+ * effects left in the registry; whatever moves the seat on from there publishes its own. A launch's success path is
+ * tentative: its facts of the launching seat are dropped if the launch answers failure.
  *
  * `revision` orders the facts of one daemon process, one per fact, with no gaps; a reader keys a read by `seat` and
  * `episode`, never by `revision` across a daemon restart. `episode` is the generation a reader keys on; it is

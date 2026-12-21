@@ -1,4 +1,9 @@
 import { expect, test } from "bun:test";
+import {
+  type EpisodeExtensions,
+  NO_REPLY_FIELDS,
+  type ReplyFields,
+} from "#features/seats/episode-extensions.port.ts";
 import type { SeatFact } from "#features/seats/seat-facts.port.ts";
 import type {
   OutputLogFailure,
@@ -6,7 +11,9 @@ import type {
   SeatOutputLogs,
 } from "#features/seats/seat-output-log.port.ts";
 import type { AbsolutePath } from "#kernel/absolute-path.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import { ok, type Result } from "#kernel/result.ts";
+import { createWaitSession } from "#server/extension-waits.service.ts";
 import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.ts";
 import { until } from "./_seat-world.ts";
 import { createMemoryCore } from "./server-world/memory-core.memory.ts";
@@ -20,6 +27,7 @@ import { absolutePathOf, seatNameOf } from "./server-world/memory-names.memory.t
  */
 
 const SEAT = seatNameOf("worker-1");
+const OTHER = seatNameOf("worker-2");
 const SPAWN = {
   seat: SEAT,
   provider: "claude",
@@ -93,6 +101,63 @@ test("a spawn whose bookkeeping fails after launch is never announced live, nor 
   expect(kinds.at(-1)).toBe("removed");
   expect(facts.filter((fact) => fact.kind === "screen" && fact.change === "opened")).toEqual([]);
   expect(facts.filter((fact) => fact.kind === "entered" && fact.phase === "live")).toEqual([]);
+});
+
+test("a failed launch's screen is never seen by a wait, though its cleanup is heard", async () => {
+  const core = createMemoryCore(createMemoryDoubles(undefined), {
+    episodeExtensions: {
+      opened: (): ReplyFields => {
+        throw new Error("the extension could not open the episode");
+      },
+    },
+  });
+  const session = createWaitSession(core, () => undefined);
+  const screen = session.waits.screen(SEAT, (view) => view.frame !== undefined);
+
+  expect((await core.seats.spawn(SPAWN)).ok).toBe(false);
+  await until(() => core.seats.list().length === 0);
+  session.end("deadline");
+
+  expect(await screen).toMatchObject({ kind: "ended", ending: "deadline" });
+});
+
+test("a failed launch that stopped another seat first leaves that seat's stop heard", async () => {
+  const doubles = createMemoryDoubles({ isCapping: true });
+  let stop: Promise<unknown> | undefined;
+  const core = createMemoryCore(doubles, {
+    episodeExtensions: {
+      opened: (_episode: EpisodeId, opening: Parameters<EpisodeExtensions["opened"]>[1]): ReplyFields => {
+        if (opening.seat === OTHER) {
+          return NO_REPLY_FIELDS;
+        }
+        stop = core.seats.kill(OTHER);
+        throw new Error("the extension stopped another seat, then failed");
+      },
+    },
+  });
+  const observer = createFleetObserver("epoch-1", {
+    now: () => doubles.clock.now(),
+    ledger: () => undefined,
+  });
+  core.seatChanges.subscribe(observer.fact);
+  const other = await core.seats.spawn({ ...SPAWN, seat: OTHER });
+  if (!other.ok) {
+    throw new Error("the other seat did not start");
+  }
+  const { cursor } = observer.feed.since(undefined);
+
+  expect((await core.seats.spawn(SPAWN)).ok).toBe(false);
+  expect(await stop).toMatchObject({ ok: true });
+
+  const id = core.seats.summary(OTHER)?.id;
+  const changes = observer.feed.since(cursor).events.filter((event) => event.id === id);
+  expect({
+    matches: observer.matches(OTHER, other.value.pid),
+    phases: changes.map((event) => event.kind),
+  }).toEqual({
+    matches: false,
+    phases: ["killing"],
+  });
 });
 
 test("an exit whose output log fails to close is still heard, by the fleet and by the seat's watchers", async () => {

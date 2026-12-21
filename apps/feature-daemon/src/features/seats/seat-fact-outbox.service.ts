@@ -6,12 +6,18 @@ import type { CommittedSeatFact, SeatFact, SeatFacts, SeatScreenChange } from ".
 import type { SeatScreens } from "./seat-screens.port.ts";
 import type { TerminalReplay } from "./terminal-holder.port.ts";
 
+/** An open tentative operation on one seat, and the facts it holds of that seat. */
+interface Holding {
+  readonly seat: SeatName;
+  readonly facts: CommittedSeatFact[];
+}
+
 interface OutboxState {
   readonly readers: SeatFacts;
   readonly logger: Logger;
   readonly waiting: SeatFact[];
-  /** The facts of each open tentative operation, innermost last. */
-  readonly holding: CommittedSeatFact[][];
+  /** Each open tentative operation, innermost last. */
+  readonly holding: Holding[];
   revision: number;
   depth: number;
   isFlushing: boolean;
@@ -39,16 +45,19 @@ function flush(state: OutboxState): void {
   }
 }
 
-/** Hands facts to the tentative operation around them, or numbers them for the readers when none is open. */
+/**
+ * Hands each fact to the innermost tentative operation on its seat, or numbers it for the readers when none is open:
+ * a fact of another seat, committed while one seat's launch is tentative, is that other seat's and stands.
+ */
 function keep(state: OutboxState, facts: readonly CommittedSeatFact[]): void {
-  const outer = state.holding.at(-1);
-  if (outer !== undefined) {
-    outer.push(...facts);
-    return;
-  }
   for (const fact of facts) {
-    state.revision += 1;
-    state.waiting.push({ ...fact, revision: state.revision });
+    const holder = state.holding.findLast((holding) => holding.seat === fact.seat);
+    if (holder === undefined) {
+      state.revision += 1;
+      state.waiting.push({ ...fact, revision: state.revision });
+    } else {
+      holder.facts.push(fact);
+    }
   }
 }
 
@@ -78,13 +87,13 @@ function enclosed<T>(state: OutboxState, operation: () => T, ended: (hasReturned
   }
 }
 
-function tentatively<T>(state: OutboxState, operation: () => T): T {
-  const held: CommittedSeatFact[] = [];
+function tentatively<T>(state: OutboxState, seat: SeatName, operation: () => T): T {
+  const held: Holding = { seat, facts: [] };
   state.holding.push(held);
   return enclosed(state, operation, (hasReturned: boolean): void => {
     state.holding.pop();
     if (hasReturned) {
-      keep(state, held);
+      keep(state, held.facts);
     }
   });
 }
@@ -98,10 +107,11 @@ function tentatively<T>(state: OutboxState, operation: () => T): T {
 export interface SeatFactOutbox {
   within<T>(operation: () => T): T;
   /**
-   * Runs an operation whose facts stand only if it returns: they are numbered and kept when it does, and dropped,
-   * unnumbered, when it throws. A launch that answers failure is so never heard to have gone live or opened a screen.
+   * Runs an operation whose facts of `seat` stand only if it returns: they are numbered and kept when it does, and
+   * dropped, unnumbered, when it throws. A launch that answers failure is so never heard to have gone live or opened a
+   * screen. Facts of other seats the operation commits stand either way.
    */
-  tentatively<T>(operation: () => T): T;
+  tentatively<T>(seat: SeatName, operation: () => T): T;
   /** Numbers and holds a committed fact; a change that names none (`undefined`) is no fact. */
   committed(fact: CommittedSeatFact | undefined): void;
   /** Commits the fact a committed record change is, if it names one (`recordFactOf`). */
@@ -120,7 +130,7 @@ export function createSeatFactOutbox(readers: SeatFacts, logger: Logger): SeatFa
   };
   return {
     within: <T>(operation: () => T): T => enclosed(state, operation, (): void => undefined),
-    tentatively: <T>(operation: () => T): T => tentatively(state, operation),
+    tentatively: <T>(seat: SeatName, operation: () => T): T => tentatively(state, seat, operation),
     committed: (fact: CommittedSeatFact | undefined): void => committed(state, fact),
     changed: (before: SeatRecord, after: SeatRecord): void => {
       committed(state, recordFactOf(before, after));
