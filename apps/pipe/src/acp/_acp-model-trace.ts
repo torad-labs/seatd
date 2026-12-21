@@ -294,9 +294,8 @@ function isOwnRead(
   carriedOf: (prompt: number) => readonly (string | undefined)[],
 ): boolean {
   const text = carriedOf(read.prompt);
-  const isCopy = launchOf.get(read.prompt) !== read.launch;
   const isSameText = (given: readonly (string | undefined)[]): boolean => {
-    if (read.isCut && !isCopy) {
+    if (read.isCut && launchOf.get(read.prompt) === read.launch) {
       return given[0] === text[0];
     }
     return given.length === text.length && given.every((message, at) => message === text[at]);
