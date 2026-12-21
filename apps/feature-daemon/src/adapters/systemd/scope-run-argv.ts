@@ -1,7 +1,7 @@
 import type { ScopeLimits } from "#features/seats/seat-scopes.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatGroup } from "#kernel/seat-group.ts";
-import { sliceOfGroup } from "./group-slice-name.ts";
+import { SEATD_SLICE, sliceOfGroup } from "./group-slice-name.ts";
 
 /* The argv a seat's program starts under: `systemd-run --user --scope` with the scope's properties, then `choom`. */
 
@@ -25,16 +25,21 @@ const SCOPE_CPU_QUOTA = "800%";
  */
 const OOM_SCORE_ADJUST = 300;
 
+/** The user slice a seat's scope runs in: its group's slice, or `app-seatd.slice` when it names no group. */
+function sliceOf(group: SeatGroup | undefined): string {
+  if (group === undefined) {
+    return SEATD_SLICE;
+  }
+  return sliceOfGroup(group);
+}
+
 /**
- * What places a scope in its group and weighs it: the group's slice, which systemd starts with every slice its name
- * nests in, and the CPU and IO weights the seat asks for. None of it when the seat has no group and asks no weight, so
- * such a seat runs in `app.slice` with systemd's default weights, as every seat ran before groups.
+ * What places a scope in its slice and weighs it: `app-seatd-<group>.slice` (nested inside `app-seatd.slice`) when
+ * grouped, or `app-seatd.slice` directly when ungrouped, so every seat stays inside `app-seatd.slice`, plus any CPU
+ * and IO weights the seat asks for.
  */
 function placementArguments(limits: ScopeLimits, group: SeatGroup | undefined): readonly string[] {
-  const placed: string[] = [];
-  if (group !== undefined) {
-    placed.push(`--slice=${sliceOfGroup(group)}`);
-  }
+  const placed: string[] = [`--slice=${sliceOf(group)}`];
   if (limits.cpuWeight !== undefined) {
     placed.push("-p", `CPUWeight=${limits.cpuWeight}`);
   }
@@ -59,7 +64,7 @@ function memoryArguments(limits: ScopeLimits): readonly string[] {
   return held;
 }
 
-export function argvPrefixOf(options: {
+function argvPrefixOf(options: {
   readonly systemdRun: string;
   /** Undefined when the host has no `choom`: the seat runs in its scope without the OOM score adjustment. */
   readonly choom: string | undefined;
@@ -95,3 +100,5 @@ export function argvPrefixOf(options: {
   }
   return [...scoped, choom, "-n", String(limits.oomScoreAdjust ?? OOM_SCORE_ADJUST), "--"];
 }
+
+export { argvPrefixOf };

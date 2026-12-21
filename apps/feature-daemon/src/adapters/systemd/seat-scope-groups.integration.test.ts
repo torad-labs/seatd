@@ -5,8 +5,9 @@ import { scratchFolders } from "./_seat-scopes-host.ts";
 
 /*
  * A seat placed in a group (28-seat-groups.md): its scope starts in the group's slice, `app-seatd-<group>.slice`,
- * which systemd nests inside `app.slice` by its dashes, under the caps the spawn asked of the scope itself. `prepare`
- * needs no systemd, only programs to find, so this runs on every host.
+ * which systemd nests inside `app-seatd.slice` by its dashes, under the caps the spawn asked of the scope itself.
+ * A seat with no group starts directly in `app-seatd.slice`, so every seat stays under the fleet's outer slice.
+ * `prepare` needs no systemd, only programs to find, so this runs on every host.
  */
 
 const CPU_WEIGHT = 20;
@@ -48,8 +49,8 @@ test("a seat in a group runs in the group's slice, under the weights it asks for
   expect(properties).toContainEqual(["IOWeight", String(IO_WEIGHT)]);
 });
 
-test("a seat with no group names no slice, so it runs where every seat ran before groups", () => {
+test("a seat with no group runs in app-seatd.slice, under the fleet's outer slice", () => {
   const { scopes } = newScopes({ binaryDirectories: [toolsFolder] });
   const options = runOptions(scopes.prepare(seatNamed("ungrouped"), LIMITS, {})?.argvPrefix);
-  expect(options.filter((argument) => argument.startsWith("--slice"))).toEqual([]);
+  expect(options.filter((argument) => argument.startsWith("--slice"))).toEqual(["--slice=app-seatd.slice"]);
 });

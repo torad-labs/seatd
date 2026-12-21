@@ -58,6 +58,7 @@ function scopeArguments(scope: ScopeName): string[] {
     "Delegate=yes",
     `--unit=${scope}`,
     ...SCOPE_PROPERTIES.flatMap(([name, value]) => ["-p", `${name}=${value}`]),
+    "--slice=app-seatd.slice",
     "--",
   ];
 }

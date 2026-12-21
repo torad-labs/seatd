@@ -6,20 +6,21 @@ import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
  */
 
 /**
- * Every group's slice carries this prefix, so seatd caps only slices it made and never one of the user's own. Its
- * `app-` puts every group inside `app.slice`, where a seat with no group runs, so whatever the host sets on that
- * slice, a memory floor or a CPU weight, holds for grouped seats as it does for the rest.
+ * Every seat runs under `app-seatd.slice`: ungrouped seats directly inside it, and grouped seats in
+ * `app-seatd-<group>.slice`, which systemd nests inside `app-seatd.slice` by its dashes. That caps only slices
+ * seatd owns while letting one ceiling on `app-seatd.slice` bound the whole fleet.
  */
+const SEATD_SLICE = "app-seatd.slice";
 const SLICE_PREFIX = "app-seatd-";
 const SLICE_SUFFIX = ".slice";
 
 /** The user slice a group's seats run in. */
-export function sliceOfGroup(group: SeatGroup): string {
+function sliceOfGroup(group: SeatGroup): string {
   return `${SLICE_PREFIX}${group}${SLICE_SUFFIX}`;
 }
 
 /** The group whose slice this is, or undefined for a slice no group makes. */
-export function groupOfSlice(slice: string): SeatGroup | undefined {
+function groupOfSlice(slice: string): SeatGroup | undefined {
   if (!(slice.startsWith(SLICE_PREFIX) && slice.endsWith(SLICE_SUFFIX))) {
     return undefined;
   }
@@ -29,3 +30,5 @@ export function groupOfSlice(slice: string): SeatGroup | undefined {
   }
   return group.value;
 }
+
+export { groupOfSlice, SEATD_SLICE, sliceOfGroup };

@@ -97,9 +97,9 @@ describeRealScopes("its caps and its stop", () => {
         expect(await showScope(scope, ["CPUQuotaPerSecUSec", "TimeoutStopUSec"])).toEqual(
           properties(["CPUQuotaPerSecUSec", "8s"], ["TimeoutStopUSec", "8s"]),
         );
-        // A scope that ends failed is unloaded as one that ends cleanly is, so none piles up in the user manager.
-        expect(await showScope(scope, ["CollectMode"])).toEqual(
-          properties(["CollectMode", "inactive-or-failed"]),
+        // A scope that ends failed is unloaded as one that ends cleanly is, and ungrouped scopes sit in app-seatd.slice.
+        expect(await showScope(scope, ["CollectMode", "Slice"])).toEqual(
+          properties(["CollectMode", "inactive-or-failed"], ["Slice", "app-seatd.slice"]),
         );
         // The scope is delegated, so a ceiling nested in it outlives a change to the scope's own properties.
         expect(await showScope(scope, ["Delegate"])).toEqual(properties(["Delegate", "yes"]));

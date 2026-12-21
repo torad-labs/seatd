@@ -20,10 +20,10 @@ import { stopRunSlices } from "./_seat-run-slices.ts";
 /*
  * Seat groups as a caller uses them: `seatd` commands against a daemon and terminal holder on a private root, real
  * systemd user scopes and slices, and the cgroup files the kernel keeps for them read back. A group is a user slice,
- * `app-seatd-<group>.slice`, that systemd nests by its dashes inside `app.slice`, where a seat with no group runs, so
- * a seat in `a-b` runs inside `a`'s slice and counts toward `a`'s caps. Every group this file makes sits inside one
- * group of its own, so stopping that one slice at the end stops every slice and scope it made, and its caps' runtime
- * drop-ins are removed by their exact names.
+ * `app-seatd-<group>.slice`, that systemd nests by its dashes inside `app-seatd.slice`, where a seat with no group runs, so
+ * a seat in `a-b` runs inside `a`'s slice and every seat stays under `app-seatd.slice`. Every group this file makes sits inside one
+ * group of its own, so stopping that one slice at the end stops every slice and scope it made, and its caps' drop-ins
+ * are removed by their exact names.
  */
 
 const TEST_MS = 60_000;
@@ -79,7 +79,7 @@ const NO_CAPS: Readonly<Record<string, null>> = Object.fromEntries(
 );
 const FOUR_GIBIBYTES = 4_294_967_296;
 const THREE_GIBIBYTES = 3_221_225_472;
-const UNGROUPED_SCOPE = /\/app\.slice\/seatd-spawn-ungrouped-[^/]+\.scope$/u;
+const UNGROUPED_SCOPE = /\/app\.slice\/app-seatd\.slice\/seatd-spawn-ungrouped-[^/]+\.scope$/u;
 
 let rig: HolderActivityRig | undefined;
 
@@ -274,7 +274,7 @@ test(
 );
 
 test(
-  "a seat with no group runs where every seat ran before groups",
+  "a seat with no group runs directly in app-seatd.slice, inside the fleet's outer slice",
   async () => {
     const cgroup = await cgroupOf(await spawnSleeper("ungrouped"));
     expect(cgroup).toMatch(UNGROUPED_SCOPE);

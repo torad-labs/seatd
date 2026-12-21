@@ -711,8 +711,11 @@ seatd groupStatus batch                    # usage, caps, and the seats in it
 ```
 
 Sizes are written like `512M` or `8G`, a quota as a percentage of one CPU, and weights from 1 to 10000. Caps are
-runtime properties: they last until the user manager stops, so reapply them after it starts again. Group names nest: `batch-nightly` lives inside `batch`. The operator bounds what `groupSet` may ask for
-with the `SEATD_GROUP_*_CEILING` settings; a cap above a ceiling is refused.
+persisted in systemd's user control drop-ins (`~/.config/systemd/user.control/`), so they survive user-manager restarts
+and reboots until changed or cleared with `none`. Every seat—grouped (`app-seatd-<group>.slice`) or ungrouped—runs
+inside `app-seatd.slice`, so a drop-in on `~/.config/systemd/user/app-seatd.slice.d/` bounds the entire fleet. Group
+names nest: `batch-nightly` lives inside `batch`. The operator bounds what `groupSet` may ask for with the
+`SEATD_GROUP_*_CEILING` settings; a cap above a ceiling is refused.
 
 On macOS, see [Login, sleep and containment](#login-sleep-and-containment): nothing is capped.
 

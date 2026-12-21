@@ -42,6 +42,7 @@ describe("the escape, when every condition holds", () => {
     expect(edge.spawned).toHaveLength(1);
     const run = edge.spawned[0] ?? { argv: [], env: {} };
     expect(run.argv[0]).toBe("/usr/bin/systemd-run");
+    expect(run.argv).toContain("--slice=app-seatd.slice");
     expect(run.argv).toContain(`--unit=${UNIT}`);
     expect(run.argv).toContain(`${ESCAPE_MARKER}=${HANDOFF_DIR}`);
     expect(run.argv.slice(run.argv.indexOf("--") + 1)).toEqual([

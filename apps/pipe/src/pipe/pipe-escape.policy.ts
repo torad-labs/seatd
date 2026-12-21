@@ -182,6 +182,7 @@ function escapeArgvOf(input: EscapeArgvInput): readonly string[] {
     "--collect",
     "--same-dir",
     "--service-type=exec",
+    "--slice=app-seatd.slice",
     `--unit=${input.unit}`,
     "-E",
     `${ESCAPE_MARKER}=${input.handoffDir}`,

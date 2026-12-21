@@ -1669,7 +1669,10 @@ Groups place seats under a shared resource budget (a systemd user slice on Linux
   100.
 - An omitted cap is unchanged. `none` removes a limit or resets a weight to 100, only if the result is within the
   ceiling.
-- Caps last until the user's service manager stops (for example a reboot); set them again afterwards.
+- Every seat runs inside `app-seatd.slice`: ungrouped seats directly in `app-seatd.slice` and grouped seats in
+  `app-seatd-<group>.slice`, so an operator drop-in on `app-seatd.slice` caps the whole fleet.
+- Caps are persisted in systemd's user control drop-ins (`~/.config/systemd/user.control/`) and survive user service
+  manager restarts and reboots until changed or cleared with `none`.
 - On macOS caps are not enforced; usage is measured only and `groupSet` is refused.
 
 `groupStatus` shows caps, current use, and the seats in the group and its descendants.

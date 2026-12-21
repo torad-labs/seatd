@@ -7,8 +7,8 @@ import { ran } from "./_process-runs.ts";
 import { createSystemdGroupSlices } from "./group-slices.adapter.ts";
 
 /*
- * A group's slice as systemd and the kernel keep it (28-seat-groups.md): caps set with `systemctl set-property
- * --runtime`, and read back with `systemctl show` and the slice's cgroup files. Here a stand-in `systemctl` records
+ * A group's slice as systemd and the kernel keep it (28-seat-groups.md): caps set persistently with `systemctl
+ * set-property`, and read back with `systemctl show` and the slice's cgroup files. Here a stand-in `systemctl` records
  * what it was asked and answers as systemd does, and a folder stands in for `/sys/fs/cgroup`, so every answer systemd
  * gives is read the way the real one is. The e2e test `seat-groups.e2e.test.ts` runs the same against the real ones.
  */
@@ -112,14 +112,14 @@ afterAll(async () => {
 });
 
 describe("systemd group slices: setting caps", () => {
-  test("sets each cap asked on the group's slice for this boot, in systemd's units", async () => {
+  test("sets each cap asked on the group's slice persistently, in systemd's units", async () => {
     const stand = await standIn({ folder });
     expect(await slicesOver(stand).setCaps(groupNamed("space"), ALL_CAPS)).toEqual({
       ok: true,
       value: undefined,
     });
     expect(await stand.asked()).toEqual([
-      ["--user", "set-property", "--runtime", "app-seatd-space.slice", ...ALL_ASSIGNMENTS],
+      ["--user", "set-property", "app-seatd-space.slice", ...ALL_ASSIGNMENTS],
     ]);
   });
 
@@ -127,7 +127,7 @@ describe("systemd group slices: setting caps", () => {
     const stand = await standIn({ folder });
     await slicesOver(stand).setCaps(groupNamed("space-programs"), EVERY_CAP_REMOVED);
     expect(await stand.asked()).toEqual([
-      ["--user", "set-property", "--runtime", "app-seatd-space-programs.slice", ...REMOVALS],
+      ["--user", "set-property", "app-seatd-space-programs.slice", ...REMOVALS],
     ]);
   });
 

@@ -16,8 +16,8 @@ import {
  */
 
 const LAUNCHER_PID = 4321;
-/** The words before the first `-E`: `systemd-run` and its eight options. */
-const OPTION_WORDS = 9;
+/** The words before the first `-E`: `systemd-run` and its nine options. */
+const OPTION_WORDS = 10;
 const STATUS_HEAD = `Name:\tseatd-pipe\nPid:\t${LAUNCHER_PID}\n`;
 const HANDOFF_DIR = "/run/user/1000/seatd-pipe-escape-a1B2c3";
 
@@ -99,7 +99,7 @@ const ESCAPE_ARGV = escapeArgvOf({
 describe("the systemd-run argv", () => {
   test("runs the program again as a piped user service, setting only the marker to the hand-off folder", () => {
     expect(ESCAPE_ARGV.slice(0, OPTION_WORDS).join(" ")).toBe(
-      `/usr/bin/systemd-run --user --pipe --wait --quiet --collect --same-dir --service-type=exec --unit=seatd-pipe-${LAUNCHER_PID}`,
+      `/usr/bin/systemd-run --user --pipe --wait --quiet --collect --same-dir --service-type=exec --slice=app-seatd.slice --unit=seatd-pipe-${LAUNCHER_PID}`,
     );
     const separator = ESCAPE_ARGV.indexOf("--");
     expect(ESCAPE_ARGV.slice(OPTION_WORDS, separator)).toEqual(["-E", `${ESCAPE_MARKER}=${HANDOFF_DIR}`]);

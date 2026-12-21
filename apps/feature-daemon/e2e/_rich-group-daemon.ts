@@ -85,13 +85,13 @@ function configIn(folders: {
   });
 }
 
-/** Where a seat's scope sits in the fake cgroup tree: under its group's slice, or under the app slice. */
+/** Where a seat's scope sits in the fake cgroup tree: under its group's slice, or directly under `app-seatd.slice`. */
 function scopePathOf(scope: string, group: string | undefined): string {
-  const appSlice = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+  const fleetSlice = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-seatd.slice";
   if (group === undefined) {
-    return `${appSlice}/${scope}`;
+    return `${fleetSlice}/${scope}`;
   }
-  return `${appSlice}/app-seatd-${group}.slice/${scope}`;
+  return `${fleetSlice}/app-seatd-${group}.slice/${scope}`;
 }
 
 /** What a sim seat plays: the ready line, and an exit with it when its arguments ask for one. */

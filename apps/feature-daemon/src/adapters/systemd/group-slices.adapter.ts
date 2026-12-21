@@ -9,10 +9,10 @@ import { capAssignments, PROPERTIES_SHOWN, parseShownSlice } from "./slice-prope
 
 /*
  * Groups' slices as the user's systemd and the kernel keep them (28-seat-groups.md). Caps are set with `systemctl
- * --user set-property --runtime`, so they last until the user's manager stops, at reboot, and a caller sets them again
- * after one. They are read back with `systemctl show`, which answers for a slice that is not running too, and what a
- * running slice uses is read from its cgroup's files. seatd never stops a slice: one stays running after its last
- * seat ends, with its caps, until its user's manager stops.
+ * --user set-property`, which writes persistent drop-ins under the user's `systemd/user.control` folder so caps survive
+ * user-manager restarts and reboots until changed or cleared with `none`. They are read back with `systemctl show`,
+ * which answers for a slice that is not running too, and what a running slice uses is read from its cgroup's files.
+ * seatd never stops a slice: one stays running after its last seat ends, with its caps, until its user's manager stops.
  */
 
 /** Where `systemctl` is looked for unless told otherwise: the folders only root can write on Linux. */
@@ -83,13 +83,7 @@ async function setSliceCaps(
   if (assignments.length === 0) {
     return ok();
   }
-  const set = await systemctl([
-    "--user",
-    "set-property",
-    "--runtime",
-    sliceOfGroup(request.group),
-    ...assignments,
-  ]);
+  const set = await systemctl(["--user", "set-property", sliceOfGroup(request.group), ...assignments]);
   if (!set.ok) {
     return set;
   }
