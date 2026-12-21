@@ -222,7 +222,7 @@ function withResume(args: readonly string[], session: string): string[] {
   // Until the child reports a distinct id, dropping a requested fork would resume its parent.
   // Once it does, replaying the checkpoint would discard the fork's turns.
   const original = sessionSelectorsOf(args);
-  if (original.isFork && original.resume === session) {
+  if (original.isFork && (original.resume ?? original.sessionId) === session) {
     return withSessionFlag(args, RESUME_FLAG, session);
   }
   return withSessionFlag(withoutRewind(args), RESUME_FLAG, session);
