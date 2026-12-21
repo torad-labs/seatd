@@ -1,6 +1,6 @@
 import type { PromptEnding, TraceEvent } from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
-import type { Barrier } from "./_acp-session-send-now-barriers.ts";
+import { type Barrier, isWaitingAt } from "./_acp-session-send-now-barriers.ts";
 import type { createAgyActivity } from "./_acp-session-stop-checks.ts";
 
 const INVARIANT: Invariant = "a Send now answered applied takes effect in the turn it was pressed in";
@@ -124,8 +124,8 @@ function isRefusedSteer(walk: SendNowWalk, message: string): boolean {
 function isBarrierBetween(walk: SendNowWalk, ahead: string, moved: string): boolean {
   const from = walk.sentAt.get(ahead) ?? Number.POSITIVE_INFINITY;
   const to = walk.sentAt.get(moved) ?? Number.NEGATIVE_INFINITY;
-  return [...walk.barriers].some(
-    ([id, { at }]: readonly [string, Barrier]): boolean => walk.unanswered.has(id) && at > from && at < to,
+  return [...walk.barriers.values()].some(
+    (barrier: Barrier): boolean => barrier.at > from && barrier.at < to && isWaitingAt(barrier, walk.at),
   );
 }
 

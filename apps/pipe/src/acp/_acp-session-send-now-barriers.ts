@@ -1,65 +1,47 @@
-import { desktopOf } from "./_acp-model-config.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * The changes of Desktop's a message sent now may not pass (`sendNowBarrierOf`, `isSendNowBarrier`): a mode change
- * that waits its turn, and a change of model or effort that waits its turn, not yet on its way to `agy`. A change of
- * model or effort is served from its place in the queue, and once `agy` was sent it, it holds nothing more, though its
- * answer may still be owed to Desktop: so it stops being one at the first `config` event that asks `agy` for it. A
- * served change waiting on an `agy` still opening, before that ask, is not seen here and is still counted one.
+ * that waits its turn, and a change of model or effort that waits its turn. A change of model or effort is served
+ * from its place in the queue, and once the session began serving it, it holds nothing more, though `agy` may not have
+ * been sent it yet and its answer may still be owed: so it stops being one where its `control` event says it was
+ * served (`servedAt`). Once answered, none is one.
  */
 
-/** A change a message sent now may not pass: where it was sent, and the option and value it asks `agy` for. */
+type ControlEvent = Extract<TraceEvent, { readonly kind: "control" }>;
+
+/** A change a message sent now may not pass: where it was sent, and the request, which says when it was served. */
 interface Barrier {
   readonly at: number;
-  readonly option: "mode" | "model" | "thought_level";
-  readonly value: string;
+  readonly event: ControlEvent;
 }
 
-/** The barrier `request` is, sent at `at`; none for a request that is not a change of mode, model or effort. */
-function barrierOf(request: JsonRecord, at: number): Barrier | undefined {
+/** Whether `request` changes the mode, the model or the effort. */
+function isChange(request: JsonRecord): boolean {
   const subtype = stringField(request, "subtype");
-  if (subtype === "set_permission_mode") {
-    return { at, option: "mode", value: stringField(request, "mode") ?? "" };
-  }
-  if (subtype === "set_model") {
-    return { at, option: "model", value: stringField(request, "model") ?? "" };
-  }
   if (subtype === "apply_flag_settings") {
-    const effort = stringField(recordField(request, "settings"), "effortLevel");
-    if (effort !== undefined) {
-      return { at, option: "thought_level", value: effort };
-    }
+    return stringField(recordField(request, "settings"), "effortLevel") !== undefined;
   }
-  return undefined;
+  return subtype === "set_permission_mode" || subtype === "set_model";
 }
 
-/** Notes the change `request` under `id` among `barriers`, if it is one. */
-function noteBarrier(barriers: Map<string, Barrier>, id: string, request: JsonRecord, at: number): void {
-  const barrier = barrierOf(request, at);
-  if (barrier !== undefined) {
-    barriers.set(id, barrier);
+/**
+ * Notes `event`, sent at `at`, among `barriers` if it is a change of mode, model or effort; the same change sent again
+ * under the id of one still waiting is served with it, and is no barrier of its own.
+ */
+function noteBarrier(barriers: Map<string, Barrier>, event: ControlEvent, at: number): void {
+  if (!barriers.has(event.id) && isChange(event.request)) {
+    barriers.set(event.id, { at, event });
   }
 }
 
-/** `agy` was asked for a model or level: the first change still waiting for that one is on its way, and holds nothing. */
-function noteAsked(
-  barriers: Map<string, Barrier>,
-  event: Extract<TraceEvent, { readonly kind: "config" }>,
-): void {
-  const isAskedFor = (barrier: Barrier): boolean =>
-    barrier.option === event.option &&
-    (barrier.value === event.value ||
-      (barrier.option === "model" && barrier.value === desktopOf(event.value)));
-  const served = [...barriers].find(([, barrier]: readonly [string, Barrier]): boolean =>
-    isAskedFor(barrier),
-  );
-  if (served !== undefined) {
-    barriers.delete(served[0]);
-  }
+/** Whether `barrier` still waits its turn at trace event `now`, counted from one: not yet served by then. */
+function isWaitingAt(barrier: Barrier, now: number): boolean {
+  const { servedAt } = barrier.event;
+  return servedAt === undefined || servedAt >= now;
 }
 
 export type { Barrier };
-export { noteAsked, noteBarrier };
+export { isWaitingAt, noteBarrier };

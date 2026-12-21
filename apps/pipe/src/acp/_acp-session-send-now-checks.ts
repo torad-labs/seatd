@@ -7,7 +7,7 @@ import {
   type TraceEvent,
 } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
-import { noteAsked, noteBarrier } from "./_acp-session-send-now-barriers.ts";
+import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
   isLostGiveBackReopening,
   isNothingTaken,
@@ -91,6 +91,7 @@ function onFrame(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
   }
   const id = answeredIdOf(event.line) ?? "";
   walk.unanswered.delete(id);
+  walk.barriers.delete(id);
   const uuid = walk.asked.get(id);
   const outcome = stringField(recordField(recordField(event.line, "response"), "response"), "outcome");
   if (uuid !== undefined && outcome === "applied") {
@@ -196,7 +197,7 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
     return;
   }
   walk.unanswered.add(event.id);
-  noteBarrier(walk.barriers, event.id, event.request, walk.at);
+  noteBarrier(walk.barriers, event, walk.at);
   if (subtype === "interrupt") {
     onStop(walk);
   } else if (subtype === "cancel_async_message" && uuid !== undefined) {
@@ -253,8 +254,6 @@ function onEvent(walk: SendNowWalk, event: TraceEvent): void {
     onFrame(walk, event);
   } else if (event.kind === "prompt") {
     onPrompt(walk, event);
-  } else if (event.kind === "config") {
-    noteAsked(walk.barriers, event);
   } else {
     onAgyEvent(walk, event);
   }
