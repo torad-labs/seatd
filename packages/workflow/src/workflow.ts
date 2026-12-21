@@ -17,6 +17,7 @@ import type {
   Session,
   SourcePlan,
   WaitOptions,
+  WorkflowOptions,
 } from "./author.types.ts";
 import {
   agentStep,
@@ -33,13 +34,7 @@ import {
   waiting,
   wire,
 } from "./graph.policy.ts";
-import type {
-  ActivityEffect,
-  ResultSchema,
-  SessionTemplate,
-  WorkflowCase,
-  WorkflowRead,
-} from "./plan.types.ts";
+import type { ActivityEffect, ResultSchema, SessionTemplate, WorkflowRead } from "./plan.types.ts";
 
 const BASE = { result: {}, reads: [], requires: [] } as const;
 function session(name: string, template: SessionTemplate): Session {
@@ -161,6 +156,7 @@ function decide(options: {
   readonly id?: string;
   readonly deadline: Duration;
   readonly pool?: readonly Session[];
+  readonly attempts?: number;
   readonly answers?: Readonly<Record<string, Fragment>>;
   readonly reads?: readonly WorkflowRead[];
 }): Fragment {
@@ -243,11 +239,7 @@ function any(...members: readonly NamedStep[]): Fragment {
   return grouped("any", members);
 }
 
-function workflow(
-  name: string,
-  body: Fragment,
-  options: { cases?: readonly WorkflowCase[] } = {},
-): SourcePlan {
+function workflow(name: string, body: Fragment, options: WorkflowOptions = {}): SourcePlan {
   const graph: Graph = { nodes: new Map(), sessions: new Map(), serial: 0 };
   const first = body.emit(
     graph,
@@ -265,6 +257,9 @@ function workflow(
     name,
     start: first.target,
     nodes: Object.fromEntries(graph.nodes),
+    ...(options.resolver !== undefined && {
+      resolver: { ...options.resolver, pool: options.resolver.pool.map((seat) => bind(graph, seat)) },
+    }),
     sessions: Object.fromEntries(graph.sessions),
     cases: options.cases ?? [],
   };

@@ -219,6 +219,8 @@ seatd workflow test closeout.json
 
 Only build plans from trusted projects. Live activities execute as the coordinator user. See the
 [workflow SDK](docs/workflow-sdk.md) and [deployment guide](docs/deployment.md#workflow-coordinator).
+For unattended runs, the [optional resolver pool](docs/workflow-sdk.md#unattended-recovery)
+bounds recovery attempts. Hosts can follow case openings and expirations with `seatd workflow case-event ID CURSOR`.
 The [research](integrations/research/README.md) and [Campaign](integrations/campaign/README.md)
 integrations include observation and rollback. Neither changes an existing project when seatd starts.
 

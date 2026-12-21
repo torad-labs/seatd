@@ -1,5 +1,4 @@
 import type { CallResult } from "@seatd/workflow/plan";
-import { reservedSlot } from "./capacity.policy.ts";
 import {
   aggregate,
   commitResult,
@@ -9,65 +8,10 @@ import {
   singleOutcome,
   stopRun,
 } from "./graph.machine.ts";
-import type { Activation, Effect, Graph, Intervention, Principal } from "./graph.types.ts";
+import type { Activation, Effect, Graph, Principal } from "./graph.types.ts";
+import { exhaust, expireCase, intend, intervene, recover, routeFailure } from "./intervention.machine.ts";
+import { canRetry, retiringOwner } from "./resolver.policy.ts";
 import { answerOf, authorize, digest, nodeOf, repeatable } from "./values.policy.ts";
-
-const ID_LENGTH = 40;
-
-function invocationOf(run: Graph, step: Activation, attempt = step.attempts): string {
-  return `wf-${digest([run.id, step.id, attempt]).slice(0, ID_LENGTH)}`;
-}
-
-function intend(run: Graph, step: Activation, session?: string): void {
-  const spec = nodeOf(run, step.node);
-  let kind: Effect["kind"];
-  if (spec.kind === "decide") {
-    kind = "escalation";
-  } else if (spec.kind === "agent" || spec.kind === "decision" || spec.kind === "activity") {
-    ({ kind } = spec);
-  } else {
-    throw new Error("node cannot issue an effect");
-  }
-  if (step.deadline === null) {
-    throw new Error("unbounded activity");
-  }
-  step.attempts += 1;
-  step.phase = "executing";
-  const fingerprint = digest([spec, step.inputs, step.sources, session]);
-  run.effects.push({
-    proof: { prompts: [] },
-    id: invocationOf(run, step),
-    ...reservedSlot(run, step),
-    ...(spec.kind === "activity" && spec.effect === "keyed" && { invocation: invocationOf(run, step, 1) }),
-    activation: step.id,
-    kind,
-    node: step.node,
-    attempt: step.attempts,
-    state: "intended",
-    deadline: step.deadline,
-    fingerprint,
-    inputs: step.inputs,
-    sources: [...step.sources],
-    ...(session !== undefined && { session }),
-  });
-}
-
-function intervene(run: Graph, step: Activation, reason: string): Intervention {
-  const node = nodeOf(run, step.node);
-  const entry: Intervention = {
-    id: `${step.id}:${run.cases.length}`,
-    activation: step.id,
-    reason,
-    inputs: step.inputs,
-    sources: [...step.sources],
-    outcomes: node.edges.map((edge) => edge.outcome),
-    deadline: step.deadline,
-    ...(node.kind === "human" && { role: node.role }),
-  };
-  step.phase = "waiting";
-  run.cases.push(entry);
-  return entry;
-}
 
 function advanceOne(run: Graph, step: Activation, at: number): void {
   const spec = nodeOf(run, step.node);
@@ -104,8 +48,14 @@ function advanceOne(run: Graph, step: Activation, at: number): void {
       return;
     case "decide":
       intervene(run, step, "decision");
-      if (spec.pool.length > 0) {
-        intend(run, step, spec.pool[run.cases.length % spec.pool.length]);
+      if (run.plan.resolver && spec.pool.length === 0) {
+        intend(run, step, run.plan.resolver.pool[0]);
+      } else if (spec.pool.length > 0) {
+        let index = run.cases.length;
+        if (run.plan.resolver) {
+          index = step.attempts;
+        }
+        intend(run, step, spec.pool[index % spec.pool.length]);
       }
       return;
     case "agent":
@@ -145,6 +95,9 @@ function fence(run: Graph, id: string): Effect {
   if (effect.fingerprint !== digest([nodeOf(run, step.node), step.inputs, step.sources, effect.session])) {
     throw new Error("effect precondition changed");
   }
+  if (retiringOwner(run, effect)) {
+    throw new Error("previous session retiring");
+  }
   effect.state = "fenced";
   return effect;
 }
@@ -165,9 +118,34 @@ function active(run: Graph, effect: Effect): Activation {
 function settle(
   run: Graph,
   effect: Effect,
-  options: { result: CallResult; at: number; evidence: string },
+  options: { result: CallResult; at: number; evidence: string; recoveryAction?: "retry" | "abort" },
 ): void {
   const step = active(run, effect);
+  if (effect.recovery && options.recoveryAction !== undefined) {
+    effect.state = "settled";
+    effect.cleanup = "required";
+    effect.evidence = options.evidence;
+    const spec = nodeOf(run, step.node);
+    if (
+      options.recoveryAction === "retry" &&
+      "deadlineMs" in spec &&
+      canRetry(run, step, effect.recovery.failed)
+    ) {
+      const entry = run.cases.find((candidate) => candidate.id === effect.recovery?.caseId);
+      if (entry) {
+        entry.isWithdrawn = true;
+      }
+      step.phase = "ready";
+      step.deadline = options.at + spec.deadlineMs;
+    } else {
+      exhaust(run, step, options.at, "resolver declined or retry unsafe");
+    }
+    advance(run, options.at);
+    return;
+  }
+  if (effect.recovery) {
+    answerOf(run, step, options.result);
+  }
   commitResult(run, step, options);
   effect.state = "settled";
   effect.receipt = options.result;
@@ -198,6 +176,11 @@ function fail(
   if (options.isUncertain) {
     effect.state = "uncertain";
   }
+  if (run.plan.resolver && (effect.kind === "escalation" || options.isUncertain)) {
+    recover(run, step, effect, options.at);
+    advance(run, options.at);
+    return;
+  }
   const mayRetry = !options.isUncertain || (node.kind === "activity" && node.effect === "keyed");
   if (options.isReplaced !== true && mayRetry && "attempts" in node && step.attempts < node.attempts) {
     // The new attempt takes over the same keyed operation, not a second intent.
@@ -207,17 +190,14 @@ function fail(
     advance(run, options.at);
     return;
   }
-  if (step.branch !== undefined && !options.isUncertain) {
-    const parent = run.activations[step.branch.fork];
-    if (parent !== undefined) {
-      let outcome: "replaced" | "failed" = "failed";
-      if (options.isReplaced === true) {
-        outcome = "replaced";
-      }
-      leaveFork(run, parent, { outcome, at: options.at });
-      advance(run, options.at);
-      return;
-    }
+  if (!options.isUncertain && routeFailure(run, step, options)) {
+    advance(run, options.at);
+    return;
+  }
+  if (run.plan.resolver) {
+    recover(run, step, effect, options.at);
+    advance(run, options.at);
+    return;
   }
   const existing = run.cases.find((entry) => entry.activation === step.id && !entry.isWithdrawn);
   if (existing === undefined) {
@@ -261,6 +241,19 @@ function resolveCase(
   advance(run, at);
 }
 
+function expireAttempt(run: Graph, step: Activation, at: number): void {
+  const effect = run.effects.find((e) => e.activation === step.id && e.attempt === step.attempts);
+  if (effect !== undefined && step.phase === "executing") {
+    const node = nodeOf(run, step.node);
+    const uncertain = effect.state !== "intended" && !repeatable(node);
+    if (effect.state === "intended") {
+      // Expiry does not authorize dispatch, even when an earlier owner is still retiring.
+      effect.state = "fenced";
+    }
+    fail(run, effect, { at, reason: "deadline", isUncertain: uncertain });
+  }
+}
+
 function expire(run: Graph, at: number): void {
   const due = run.activations.filter(
     (step) =>
@@ -270,26 +263,24 @@ function expire(run: Graph, at: number): void {
       step.phase !== "cancelled",
   );
   for (const step of due) {
+    if (run.status !== "running" || step.phase === "cancelled") {
+      return;
+    }
+    expireCase(run, step);
     if (step.phase === "forked") {
       leaveFork(run, step, { outcome: "cancelled", at });
       advance(run, at);
       return;
     }
-    const effect = run.effects.find((e) => e.activation === step.id && e.attempt === step.attempts);
-    if (effect !== undefined && step.phase === "executing") {
-      const node = nodeOf(run, step.node);
-      const uncertain = effect.state !== "intended" && !repeatable(node);
-      if (effect.state === "intended") {
-        fence(run, effect.id);
-      }
-      fail(run, effect, { at, reason: "deadline", isUncertain: uncertain });
-    }
+    expireAttempt(run, step, at);
     if (step.phase === "waiting") {
-      const entry = run.cases.find((c) => c.activation === step.id && !c.isWithdrawn);
-      if (entry !== undefined) {
-        entry.isExpired = true;
+      expireCase(run, step);
+      if (run.plan.resolver) {
+        exhaust(run, step, at, "approval deadline");
+        advance(run, at);
+      } else {
+        step.deadline = null;
       }
-      step.deadline = null;
     }
   }
 }

@@ -12,7 +12,7 @@ import { verified } from "./commands.service.ts";
 import { exchange } from "./socket.adapter.ts";
 
 const USAGE =
-  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | resolve ID CASE ANSWER_JSON | cancel ID | migrate ID PLAN --from DIGEST";
+  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | cancel ID | migrate ID PLAN --from DIGEST";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -119,7 +119,15 @@ function validateCommand(
   options: { id: string | undefined; output: string | undefined; from: string | undefined },
 ): void {
   const { id, output, from } = options;
-  const arity: Record<string, number> = { list: 1, run: 2, show: 2, cancel: 2, resolve: 4, migrate: 3 };
+  const arity: Record<string, number> = {
+    list: 1,
+    run: 2,
+    show: 2,
+    "case-event": 3,
+    cancel: 2,
+    resolve: 4,
+    migrate: 3,
+  };
   if (
     arity[action] !== words.length ||
     output !== undefined ||
@@ -156,6 +164,8 @@ async function client(argv: readonly string[]): Promise<unknown> {
     request = { id: id ?? crypto.randomUUID(), plan: await runnable(first) };
   } else if (action === "migrate") {
     request = { id: first, plan: await runnable(second), digest: need(from) };
+  } else if (action === "case-event") {
+    request = { id: first, cursor: Number(need(second)) };
   } else if (action === "resolve") {
     request = { id: first, caseId: need(second), answer: JSON.parse(need(third)) };
   }

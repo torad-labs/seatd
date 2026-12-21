@@ -171,6 +171,28 @@ invocation, exact inputs, result or failure before acting on the result.
 Cancellation and deadlines end the supervised process group and interrupt output
 draining. Code that deliberately escapes that group must arrange its own containment.
 
+## Unattended recovery
+
+Pass `resolver: { pool: [reviewer, backup], attempts: 3, deadlineMs: 60000 }` in
+the third argument to `workflow` to bound failure handling. Compiled plans name
+sessions by ID. Without this option, intervention remains manual. A managed
+`decide` uses its own pool and attempt bound. Other unhandled failures give the
+resolver the original inputs, failure, node, attempt ID and journal location. Parallel arms
+sharing a resolver wait for that session to retire within their own deadlines.
+A new session cannot launch until cleanup of the old attempt has settled.
+
+Reply with one JSON object: `{"action":"substitute","outcome":"accepted","output":{...}}`
+matching the node's contract, `{"action":"retry"}` after reconciling the effect,
+or `{"action":"abort"}`. Mandatory verification still requires evidence. A retry
+cannot exceed the worker budget or repeat an uncertain non-idempotent activity.
+Exhaustion, refusal or an expired human approval takes the enclosing failure edge
+or aborts the run. Automatic recovery never grants a human approval.
+
+As host, `seatd workflow case-event ID 0` reads the first committed opening or
+expiry. Use the returned cursor for the next event. With none available the call
+waits for a change or 20 seconds, returning the same cursor if nothing arrived.
+The cursor survives a restart.
+
 ## Verification and cases
 
 `@seatd/workflow/compiler` exports `buildWorkflow(path): Promise<WorkflowPlan>`.

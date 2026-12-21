@@ -27,7 +27,39 @@ const SCHEMA = `
     seq INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY(run, source));
   PRAGMA user_version = 1;`;
 
+const LONG_WAIT_MS = 20_000;
+
 class WorkflowStore implements Disposable {
+  private readonly changes = new EventTarget();
+
+  /** A committed cursor can be resumed across coordinator restarts. Only signal after COMMIT. */
+  async nextCase(id: string, cursor: number, signal?: AbortSignal): Promise<unknown> {
+    if (!Number.isSafeInteger(cursor) || cursor < 0) {
+      throw new Error("invalid case cursor");
+    }
+    signal?.throwIfAborted();
+    const current = this.read(id);
+    const event = current.caseEvents?.[cursor];
+    if (event || current.status !== "running") {
+      return { cursor: cursor + Number(event !== undefined), event, status: current.status };
+    }
+    const waiting = Promise.withResolvers<void>();
+    const wake = (): void => waiting.resolve();
+    const timer = setTimeout(wake, LONG_WAIT_MS);
+    this.changes.addEventListener(id, wake);
+    signal?.addEventListener("abort", wake, { once: true });
+    try {
+      await waiting.promise;
+      signal?.throwIfAborted();
+      const latest = this.read(id);
+      const next = latest.caseEvents?.[cursor];
+      return { cursor: cursor + Number(next !== undefined), event: next, status: latest.status };
+    } finally {
+      signal?.removeEventListener("abort", wake);
+      clearTimeout(timer);
+      this.changes.removeEventListener(id, wake);
+    }
+  }
   readonly db: Database;
   constructor(path: string) {
     const db = new Database(path, { create: true, strict: true });
@@ -111,7 +143,11 @@ class WorkflowStore implements Disposable {
       );
       return current;
     });
-    return run.immediate();
+    const result = run.immediate();
+    if (!this.db.inTransaction) {
+      this.changes.dispatchEvent(new Event(id));
+    }
+    return result;
   }
 
   cursor(run: string, source: string): Checkpoint {
@@ -124,7 +160,7 @@ class WorkflowStore implements Disposable {
 
   ingest(id: string, frame: PipeStreamV2Frame, options: { offset: number; apply: Apply }): boolean {
     const { source, seq } = frame;
-    return this.db
+    const applied = this.db
       .transaction(() => {
         const prior = this.cursor(id, source);
         const wire = JSON.stringify(frame);
@@ -148,6 +184,10 @@ class WorkflowStore implements Disposable {
         return true;
       })
       .immediate();
+    if (applied) {
+      this.changes.dispatchEvent(new Event(id));
+    }
+    return applied;
   }
 }
 

@@ -17,7 +17,9 @@ async function serveWorkflows(root: string): Promise<void> {
   try {
     using store = new WorkflowStore(`${root}/workflows.sqlite`);
     const coordinator = new Coordinator(store, root);
-    using _listener = serve(`${root}/workflows.sock`, (request) => respond(coordinator, request));
+    using _listener = serve(`${root}/workflows.sock`, (request, authenticated) =>
+      respond(coordinator, request, authenticated),
+    );
     const stop = Promise.withResolvers<void>();
     const finish = (): void => stop.resolve();
     process.on("SIGTERM", finish);
