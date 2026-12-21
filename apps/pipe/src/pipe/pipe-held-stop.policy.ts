@@ -1,5 +1,5 @@
 import { parseJsonRecordLine, stringField } from "../acp/acp-json.policy.ts";
-import { STOPPED_REASON } from "../acp/acp-stop-reason.policy.ts";
+import { stoppedResultFieldsOf } from "../acp/acp-stop-reason.policy.ts";
 import { isTypedTurn, queuedOriginOf } from "../acp/acp-typed-turn.policy.ts";
 import { seatLineOf } from "./pipe-open-turn.policy.ts";
 
@@ -7,7 +7,7 @@ import { seatLineOf } from "./pipe-open-turn.policy.ts";
  * Stop for a message the launcher holds while a model switch is in progress (#119,
  * `pipe-model-switch-wait.service.ts`). The pure part: which line is a Stop, which held line is a message the person
  * typed, and the result Desktop is given for it, as the translator gives one for a message `agy` was never given
- * (`acp-stop-unsent.service.ts`): a success result whose stop reason says it was stopped, with no usage, since no
+ * (`acp-stop-unsent.service.ts`): a stopped turn's result (`acp-stop-reason.policy.ts`), with no usage, since no
  * program ran it, in the shape the launcher's own results take (`pipe-clear.policy.ts`).
  */
 
@@ -42,16 +42,19 @@ function stoppedResultLine(ids: {
   readonly sessionId: string;
   readonly uuid: string;
 }): string {
+  const stopped = stoppedResultFieldsOf({ error: undefined, isToolCut: false });
   return JSON.stringify(
     Object.fromEntries([
       ["type", "result"],
-      ["subtype", "success"],
-      ["is_error", false],
+      ["subtype", stopped.subtype],
+      ["is_error", stopped.isError],
       ["duration_ms", 0],
       ["duration_api_ms", 0],
       ["num_turns", 0],
       ["result", ""],
-      ["stop_reason", STOPPED_REASON],
+      ["errors", stopped.errors],
+      ["stop_reason", stopped.stopReason],
+      ["terminal_reason", stopped.terminalReason],
       ["total_cost_usd", 0],
       ["user_message_uuid", ids.userMessageUuid],
       ["uuid", ids.uuid],

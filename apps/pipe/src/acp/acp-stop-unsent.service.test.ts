@@ -52,7 +52,7 @@ function resultsOf(emitted: readonly JsonRecord[]): readonly Outcome[] {
 }
 
 function stopped(uuid: string): Outcome {
-  return { uuid, isError: false, stopReason: "cancelled" };
+  return { uuid, isError: true, stopReason: "cancelled" };
 }
 
 /** The words of each prompt `agy` was given. */

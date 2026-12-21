@@ -6,7 +6,7 @@ import { clearSubagentBindings, resolveTrackedTaskId } from "./acp-subagent-bind
 import { abandonAwaitedStops } from "./acp-subagent-stop.service.ts";
 import { subagentStepFramesOf } from "./acp-subagent-transcript.policy.ts";
 import type { TrackedTaskMeta } from "./acp-task.types.ts";
-import { noteRow } from "./acp-task-launch.service.ts";
+import { noteRow, recordStopOf } from "./acp-task-launch.service.ts";
 import {
   confirmedEnd,
   type ExternalTaskCompletion,
@@ -182,6 +182,8 @@ function completeTrackedTask(
       state.trackedTasks.set(taskId, { ...current, isBackgrounded: true });
       noteRow(state, taskId, { rowId: current.rowId, isTask: false });
     }
+    // The result accepted is kept with the rows, so that a connection lost before the end still tells it.
+    recordStopOf(state, taskId);
     emitBackgroundTasksSnapshot(state);
     return true;
   }

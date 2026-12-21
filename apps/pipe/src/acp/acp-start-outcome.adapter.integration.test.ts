@@ -194,7 +194,7 @@ test("a launch rule governs suggested sessions too, and a deny supersedes an out
     expect(await set("deny", { deny: [START] })).toBe("success");
     world.stdin.push(reply(approval, { behavior: "allow", updatedInput: proposal }));
     expect(await calling).toMatchObject({ result: { isError: true } });
-    expect(await set("unsupported", { deny: [], allow: ["Bash"] })).toBe("error");
+    expect(await set("unsupported", { deny: [], allow: ["Bash"], defaultMode: "plan" })).toBe("error");
     expect(await world.call()).toMatchObject({ result: { isError: true } });
     expect(requests(world.emitted, "can_use_tool")).toHaveLength(1);
     expect(requests(world.emitted, "mcp_message")).toHaveLength(0);

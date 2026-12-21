@@ -38,8 +38,8 @@ const TEMPORARY_SUFFIX = ".tmp";
 
 /**
  * The step that failed, each with the target left as it was: `write` the temporary (its own sync included) or the
- * link that makes a new file at its name (`EEXIST` when the name is taken), `check` the caller's `isUnchanged` said no
- * or threw, or `rename`.
+ * link that makes a new file at its name (`EEXIST` when the name is taken), `check` the caller's `isUnchanged` or
+ * `isExpected` said no or threw, or `rename` (for a swap, of the file at the name aside: `ENOENT` when there is none).
  */
 type PrivateFileStep = "write" | "check" | "rename";
 
@@ -197,6 +197,65 @@ function syncFolder(path: string): FolderSync {
   }
 }
 
+interface PrivateSwap extends PrivateWrite {
+  /** Where the file now at the name is moved while it is compared: a name no other write uses. */
+  readonly taken: string;
+  /** Asked of the file taken, at `taken`: false leaves the target as it was. */
+  isExpected(taken: string): boolean;
+}
+
+/**
+ * The file taken aside goes back to its name, unless a file was made there since, which then stands; either way
+ * nothing is left aside. One that cannot be put back for another reason stays aside, and the caller puts it back.
+ */
+function putBack(path: string, taken: string): void {
+  try {
+    linkSync(taken, path);
+  } catch (cause: unknown) {
+    if (codeOf(cause) !== "EEXIST") {
+      return;
+    }
+  }
+  removeOwn(taken);
+}
+
+/**
+ * Replaces `path` with `bytes` only if the file there is as `isExpected` finds it, with no other writer able to come
+ * between the comparison and the replace: the file at the name is renamed aside to `taken`, which moves that very
+ * file and no later one, and compared there; the new file is then made at the name as `writePrivateFile` makes one,
+ * which refuses a name that is taken. A file made at the name in the meantime is never written over: it stands, and
+ * the failure is `write` with `EEXIST`. A file not as expected, or one that could not be replaced, goes back.
+ */
+function swapPrivateFile(
+  path: string,
+  bytes: Uint8Array,
+  swap: PrivateSwap,
+): Result<PrivateFileWritten, PrivateFileFailure> {
+  try {
+    renameSync(path, swap.taken);
+  } catch (cause: unknown) {
+    return err({ step: "rename", cause, leftover: undefined });
+  }
+  let made: Result<PrivateFileWritten, PrivateFileFailure> = err({
+    step: "check",
+    cause: undefined,
+    leftover: undefined,
+  });
+  try {
+    if (swap.isExpected(swap.taken)) {
+      made = writePrivateFile(path, bytes, swap);
+    }
+  } catch (cause: unknown) {
+    made = err({ step: "check", cause, leftover: undefined });
+  }
+  if (made.ok) {
+    removeOwn(swap.taken);
+  } else {
+    putBack(path, swap.taken);
+  }
+  return made;
+}
+
 /** Whether the caller still wants the rename; a failure when it said no or threw, the temporary removed. */
 function checked(temporary: string, replace: PrivateReplace): Result<void, PrivateFileFailure> {
   if (replace.isUnchanged === undefined) {
@@ -269,5 +328,12 @@ function replacePrivateFile(
   return ok(syncFolder(path));
 }
 
-export type { PrivateFileFailure, PrivateFileStep, PrivateFileWritten, PrivateReplace, PrivateWrite };
-export { replacePrivateFile, writePrivateFile };
+export type {
+  PrivateFileFailure,
+  PrivateFileStep,
+  PrivateFileWritten,
+  PrivateReplace,
+  PrivateSwap,
+  PrivateWrite,
+};
+export { replacePrivateFile, swapPrivateFile, writePrivateFile };

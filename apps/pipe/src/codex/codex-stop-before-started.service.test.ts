@@ -209,7 +209,7 @@ test.each(ROWS)("$name", async (row) => {
     row.refusals,
   ]);
   expect(resultsOf(world).map((result) => [result.stop_reason, result.is_error, result.result])).toEqual([
-    [row.stopReason, row.error !== undefined, row.error ?? ""],
+    [row.stopReason, row.stopReason === "cancelled" || row.error !== undefined, row.error ?? ""],
   ]);
 });
 

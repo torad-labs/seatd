@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { controlLine, findControlReply } from "./_acp-fake.ts";
 import {
-  type ApprovalWorld,
+  askAcpStart,
+  callMetaOf,
   completeMcp,
   INPUT,
   OK_RESULT,
@@ -9,29 +10,11 @@ import {
   reply,
   requests,
   SERVER,
+  toolUseIdOf,
 } from "./_acp-start-approval.ts";
 import { waitUntil } from "./_acp-wait.ts";
+import { TOOL_USE_ID_META_KEY } from "./acp-desktop-tools.policy.ts";
 import { arrayField, isJsonRecord, recordField, wireObject } from "./acp-json.policy.ts";
-
-function askAcp(world: ApprovalWorld): void {
-  world.agy.emit({
-    jsonrpc: "2.0",
-    id: "acp-place",
-    method: "session/request_permission",
-    params: {
-      toolCall: {
-        toolCallId: "start-place",
-        name: "call_mcp_tool",
-        rawInput: wireObject([
-          ["ServerName", SERVER],
-          ["ToolName", "start_session"],
-          ["Arguments", INPUT],
-        ]),
-      },
-      options: [{ optionId: "allow", kind: "allow_once", name: "Allow" }],
-    },
-  });
-}
 
 test("a direct loopback session launch waits for Desktop and never forwards a refused place", async () => {
   const started = await openWorld();
@@ -69,7 +52,7 @@ test("a direct loopback session launch waits for Desktop and never forwards a re
 test("a malformed replacement input cannot grant a one-time ACP launch", async () => {
   const world = await openWorld();
   try {
-    askAcp(world);
+    askAcpStart(world);
     await waitUntil(() => requests(world.emitted, "can_use_tool").length === 1);
     const [approval] = requests(world.emitted, "can_use_tool");
     world.stdin.push(reply(approval, { behavior: "allow", updatedInput: null }));
@@ -83,7 +66,7 @@ test("a malformed replacement input cannot grant a one-time ACP launch", async (
 test("a matching Desktop approval is consumed once by the corresponding MCP launch", async () => {
   const started = await openWorld();
   try {
-    askAcp(started);
+    askAcpStart(started);
     await waitUntil(() => requests(started.emitted, "can_use_tool").length === 1);
     const acpRequest = recordField(requests(started.emitted, "can_use_tool")[0], "request");
     expect(acpRequest).toMatchObject(
@@ -98,9 +81,17 @@ test("a matching Desktop approval is consumed once by the corresponding MCP laun
       reply(requests(started.emitted, "can_use_tool")[0], { behavior: "allow", updatedInput: INPUT }),
     );
     await waitUntil(() => started.acpAnswer() !== undefined);
-    const first = started.call();
+    const first = started.call(INPUT, {
+      meta: { [TOOL_USE_ID_META_KEY]: "caller-spoof", "trace/id": "keep-me" },
+    });
     await waitUntil(() => requests(started.emitted, "mcp_message").length === 1);
     expect(requests(started.emitted, "can_use_tool")).toHaveLength(1);
+    const approvedToolUseId = toolUseIdOf(requests(started.emitted, "can_use_tool")[0]);
+    expect(approvedToolUseId.length).toBeGreaterThan(0);
+    expect(callMetaOf(requests(started.emitted, "mcp_message")[0])).toEqual({
+      "trace/id": "keep-me",
+      [TOOL_USE_ID_META_KEY]: approvedToolUseId,
+    });
     completeMcp(started, requests(started.emitted, "mcp_message")[0]);
     expect(await first).toMatchObject({ result: OK_RESULT });
     const repeated = started.call();
@@ -154,7 +145,10 @@ test("Desktop still owns the folder approval after listing connectors and receiv
       ]),
     );
     const message = recordField(recordField(forwarded, "request"), "message");
+    const approvalToolUseId = toolUseIdOf(approval);
+    expect(approvalToolUseId.length).toBeGreaterThan(0);
     expect(recordField(message, "params")?.arguments).toEqual(input);
+    expect(callMetaOf(forwarded)).toEqual({ [TOOL_USE_ID_META_KEY]: approvalToolUseId });
   } finally {
     await started.close();
   }

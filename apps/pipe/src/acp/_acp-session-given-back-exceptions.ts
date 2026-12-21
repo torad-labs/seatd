@@ -151,35 +151,6 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
     ],
     flags: { ...DEFAULT_FLAGS, effort: "low" },
   },
-  {
-    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
-    subject: "a steered message agy was stopped before reading, in a turn that ended as a success",
-    verdict: "intended",
-    why:
-      "A steered message given back to agy once already, which the same agy lets go of unread again with no read of " +
-      "its own seen since, is not given a third time, and the turn it was given in ends as that turn ended. A " +
-      "prompt agy answered with an error other than a refusal at its door counts as a give, as agy may have held " +
-      "it. Given at every further Stop, it would run once more each time.",
-    cite: "unreadAtEnd, givenBack",
-    holdsFor: isGivenBackSpent,
-    minimal: [
-      { kind: "user" },
-      { kind: "interrupt" },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "user" },
-      { kind: "finish", end: "end_turn" },
-      { kind: "read", isCut: false },
-      { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "finish", end: "failed" },
-      { kind: "read", isCut: false },
-      { kind: "read", isCut: false },
-      { kind: "finish", end: "cancelled" },
-    ],
-    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
-  },
 ];
 
 export { GIVEN_BACK_EXCEPTIONS };

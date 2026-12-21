@@ -1,4 +1,5 @@
 import type { JsonRecord, JsonValue, ToolCard } from "../acp/acp.types.ts";
+import { permissionInputKey } from "../acp/acp-card-decision.policy.ts";
 import { canUseToolRequest } from "../acp/acp-control-frames.policy.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { namingEvery, readerOf } from "../acp/acp-every-name.policy.ts";
@@ -40,8 +41,14 @@ function askDesktop(
   }
   const questionId = state.deps.uuid();
   const toolUseId = stringField(line.params, "itemId") ?? questionId;
-  state.pendingApprovals.set(questionId, id);
-  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card: asked.cardOf(line.params) }));
+  const card = asked.cardOf(line.params);
+  state.pendingApprovals.set(questionId, {
+    rpcId: id,
+    connection: line.live.connection,
+    toolUseId,
+    inputKey: permissionInputKey(card.input),
+  });
+  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card }));
 }
 
 function handleCodexRequest(state: CodexLineState, line: LiveLine, id: JsonValue): void {

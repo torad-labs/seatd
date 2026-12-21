@@ -1,6 +1,6 @@
 import { switchForModel } from "@seatd/pipe-plan/model-switch";
 import { modelSwitchesOf, type PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
-import { replayedControlSubtypeOf, withSyntheticRequestId } from "./pipe-control-replay.policy.ts";
+import { replayedControlSubtypeOf } from "./pipe-control-replay.policy.ts";
 import { fixedChildController } from "./pipe-intercept-only.service.ts";
 import { launchModes, noteModeAsked } from "./pipe-mode-record.service.ts";
 import { usesAcpMode, wrapperOf } from "./pipe-model-launch.policy.ts";
@@ -23,12 +23,7 @@ import {
   settleHeldUnwritten,
   untilAnswered,
 } from "./pipe-model-switch-answer.service.ts";
-import {
-  type ClearEnding,
-  type ClearHooks,
-  decideTypedClear,
-  payOnInitialize,
-} from "./pipe-model-switch-clear.service.ts";
+import { type ClearEnding, type ClearHooks, decideTypedClear } from "./pipe-model-switch-clear.service.ts";
 import { settleFailedSwap, whileNotSwitching } from "./pipe-model-switch-span.service.ts";
 import { executeModelSwap } from "./pipe-model-switch-swap.service.ts";
 import type { ChildStartedOptions, SwitchOpenTurn, SwitchState } from "./pipe-model-switch-swap.types.ts";
@@ -36,6 +31,7 @@ import { afterQueuedTurns, behindSwap, stopHeldMessages } from "./pipe-model-swi
 import { USER_LINE_PREFIX } from "./pipe-open-turn.service.ts";
 import type { ControlDecision, RelayOptions, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
+import { prepareReplayLine, rememberFolders } from "./pipe-replay-line.service.ts";
 import type {
   ChildExit,
   ModelSwitchController,
@@ -48,8 +44,6 @@ import { prepareSwap } from "./pipe-session-learn.service.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 // A model change can replace the child, but keeps the Desktop session, scope, and seat (doc 32 section 2.1).
-const SYNTHETIC_REPLAY_PREFIX = "seatd-pipe-replay-";
-
 interface ControllerInput {
   readonly deps: ModelSwitchDeps;
   readonly plan: PipeSpawnResult;
@@ -117,7 +111,6 @@ async function performSwap(
   nextSwitch: ReturnType<typeof switchForModel>,
   asked: { readonly line: string; onTakenOver(): void },
 ): Promise<SwapResult> {
-  const { line, onTakenOver } = asked;
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
     state.failedExit = { code: undefined, signal: state.pendingSignal };
@@ -126,17 +119,17 @@ async function performSwap(
   if (nextSwitch === undefined && state.sessionId === undefined && !state.isStartedOnTranslator) {
     sayNoSession(state, model);
     state.activeModel = model;
-    state.openTurn?.onControlLine(line, true);
+    state.openTurn?.onControlLine(asked.line, true);
     return undefined;
   }
   return await executeModelSwap(state, {
     model,
     nextSwitch,
-    line,
+    line: asked.line,
     cause: "modelChange",
     cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
     watch: (child: PipeChild): void => watchChild(state, child),
-    onTakenOver,
+    onTakenOver: asked.onTakenOver,
   });
 }
 
@@ -194,16 +187,6 @@ function switchDecision(
   };
 }
 
-function prepareReplayLine(state: SwitchState, line: string): string {
-  const syntheticId = `${SYNTHETIC_REPLAY_PREFIX}${crypto.randomUUID()}`;
-  const rewritten = withSyntheticRequestId(line, syntheticId);
-  if (rewritten === undefined) {
-    return line;
-  }
-  state.stdoutRelay?.absorbResponse(syntheticId, payOnInitialize(state, line));
-  return rewritten;
-}
-
 function relayOptionsOf(state: SwitchState): RelayOptions {
   return {
     controlPrefixes: CONTROL_PREFIXES,
@@ -211,8 +194,10 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
       decideAnswered(state, line) ?? decideControl(state, line),
     onError: state.deps.err,
     isInitLine: isInitializeControlLine,
-    replayStateKeyOf: (line: string) => replayedControlSubtypeOf(line, state.activeSwitch !== undefined),
+    replayStateKeyOf: (line: string) =>
+      replayedControlSubtypeOf(line, state.activeSwitch !== undefined, state.deps.env.HOME),
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
+    onRemembered: (_key: string, line: string): void => rememberFolders(state, line),
     afterAcceptance: () => state.openTurn?.onAccepted,
     userPrefix: USER_LINE_PREFIX,
     onUserLine: (text?: string) => state.openTurn?.onUserLine(text, state.activeSwitch !== undefined),

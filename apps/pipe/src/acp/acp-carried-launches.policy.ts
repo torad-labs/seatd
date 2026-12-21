@@ -1,3 +1,4 @@
+import { namedBy } from "./acp-carried-names.policy.ts";
 import {
   bootIdOf,
   type FolderOrigin,
@@ -88,16 +89,17 @@ function isSameLauncher(one: LauncherIdentity | undefined, other: LauncherIdenti
  * and goes on with neither.
  */
 function isSuccessor(session: FolderSession, asked: AskedSession): boolean {
-  if (session.id === undefined || asked.launcher === undefined) {
+  const id = namedBy(session.id);
+  if (id === undefined || asked.launcher === undefined) {
     return false;
   }
   if (asked.resumeId !== undefined && asked.succeeds !== undefined) {
     return false;
   }
   if (asked.resumeId !== undefined) {
-    return session.id === asked.resumeId;
+    return id === asked.resumeId;
   }
-  return session.id === asked.succeeds && isSameLauncher(session.launcher, asked.launcher);
+  return id === asked.succeeds && isSameLauncher(session.launcher, asked.launcher);
 }
 
 /**
@@ -106,14 +108,15 @@ function isSuccessor(session: FolderSession, asked: AskedSession): boolean {
  * the folder as it was.
  */
 function mayAdopt(owner: FolderOwner, asked: AskedSession & Pick<FolderOrigin, "pidDomain">): boolean {
-  if (owner.origin.pidDomain === undefined || owner.origin.pidDomain !== asked.pidDomain) {
+  const recorded = namedBy(owner.origin.pidDomain);
+  if (recorded === undefined || recorded !== namedBy(asked.pidDomain)) {
     return false;
   }
   return isSuccessor(owner.session, asked);
 }
 
-/** Why a carried command's state is not known. */
-type UnresolvedReason = "olderBuild" | "unidentified" | "ambiguous" | "unverified";
+/** Why a carried command's state is not known; `historyLost`: what an earlier Stop did to it is lost. */
+type UnresolvedReason = "olderBuild" | "unidentified" | "ambiguous" | "unverified" | "historyLost";
 
 /** The stop outcomes that signal nothing (`CommandStop`, `acp-session-deps.types.ts`). */
 type CarriedRefusal = "none" | "unversioned" | "unidentified" | "ambiguous" | "unverified";
@@ -123,6 +126,7 @@ const REFUSALS: Readonly<Record<UnresolvedReason, CarriedRefusal>> = {
   unidentified: "unidentified",
   ambiguous: "ambiguous",
   unverified: "unverified",
+  historyLost: "unverified",
 };
 
 /**
@@ -157,10 +161,10 @@ type OriginScope = "same" | "rebooted" | "unknown";
 function originScopeOf(origin: FolderOrigin, host: FolderOrigin): OriginScope {
   const recorded = bootIdOf(origin.bootId);
   const here = bootIdOf(host.bootId);
+  const space = namedBy(origin.pidDomain);
   if (
-    origin.pidDomain === undefined ||
-    host.pidDomain === undefined ||
-    origin.pidDomain !== host.pidDomain ||
+    space === undefined ||
+    space !== namedBy(host.pidDomain) ||
     recorded === undefined ||
     here === undefined
   ) {
@@ -169,7 +173,7 @@ function originScopeOf(origin: FolderOrigin, host: FolderOrigin): OriginScope {
   if (recorded === here) {
     return "same";
   }
-  if (isMachinePidDomain(host.pidDomain) && isLinuxBootId(recorded) && isLinuxBootId(here)) {
+  if (isMachinePidDomain(space) && isLinuxBootId(recorded) && isLinuxBootId(here)) {
     return "rebooted";
   }
   return "unknown";
@@ -249,6 +253,7 @@ const UNRESOLVED_WORDS: Readonly<Record<UnresolvedReason, string>> = {
   unidentified: "State unknown: its launch was not recorded, so it could not be verified.",
   ambiguous: "State unknown: more than one launch claims it, so it could not be verified.",
   unverified: "State unknown: it could not be verified whether this command still runs.",
+  historyLost: "State unknown: what an earlier Stop did to it was lost, so it is not stopped again.",
 };
 
 function unresolvedWordsOf(reason: UnresolvedReason): string {

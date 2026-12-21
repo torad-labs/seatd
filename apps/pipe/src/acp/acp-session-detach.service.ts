@@ -1,14 +1,11 @@
 import type { AcpConnection, JsonValue } from "./acp.types.ts";
-import { closeCard } from "./acp-card-close.service.ts";
-import { permissionOutcomeOf } from "./acp-control.policy.ts";
-import { controlCancelRequest } from "./acp-control-frames.policy.ts";
+import type { CancelledBy } from "./acp-card-decision.policy.ts";
+import { withdrawCard } from "./acp-card-settle.service.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
-import { settleElicitationCard } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
 import { resetAcpMcp } from "./acp-session-bridge.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
-import type { PendingPermission } from "./acp-session-state.types.ts";
 
 /*
  * Stopping and detaching an `agy` turn or dead process: cancels open Desktop permission questions and elicitations,
@@ -16,46 +13,26 @@ import type { PendingPermission } from "./acp-session-state.types.ts";
  * roster, bridge sessions, and transcript flush) when detaching a dead or hung `agy`.
  */
 
-/** One pending question, answered as cancelled: the card (if any) closed, the agent told, the caller settled. */
-function cancelPendingPermission(
-  state: AcpSessionState,
-  pending: PendingPermission,
-  isModeChange: boolean,
-): void {
-  if (pending.kind === "elicitation") {
-    settleElicitationCard(state.live, pending, "Cancelled.");
-    state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
-    return;
-  }
-  if (pending.kind === "place" || pending.kind === "change") {
-    let reason = "Session approval cancelled: the turn ended or was interrupted.";
-    if (isModeChange) {
-      reason = "Session approval cancelled: Desktop switched to dontAsk.";
-    }
-    pending.resolve(reason);
-    return;
-  }
-  // The card is withdrawn, and `agy` is told so: it was never told it may run the call.
-  state.live?.drawer.noteLeaveRefused(pending.toolUseId);
-  state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(undefined));
-}
-
-/** Closes the card `questionId` as cancelled, `agy` or the waiting caller told so, and tells Desktop to drop it. */
-function cancelCard(state: AcpSessionState, questionId: string, isModeChange: boolean): void {
-  const pending = closeCard(state, questionId);
-  if (pending !== undefined) {
-    cancelPendingPermission(state, pending, isModeChange);
-    state.deps.writeLine(controlCancelRequest(questionId));
-  }
-}
-
+/**
+ * Withdraws every open card, as the turn ended or `agy` was let go; a switch to dontAsk withdraws every card but the
+ * questions, which ask the person something no mode answers for them.
+ */
 function dropPendingPermissions(state: AcpSessionState, isModeChange = false): void {
+  let by: CancelledBy = "turn-ended";
+  if (isModeChange) {
+    by = "dont-ask";
+  }
   for (const [questionId, pending] of [...state.pendingPermissions.entries()]) {
     if (!isModeChange || pending.kind !== "elicitation") {
-      cancelCard(state, questionId, isModeChange);
+      withdrawCard(state, questionId, by);
     }
   }
-  state.approvedSessionPlaces.clear();
+  // A mode change is inside the turn, whose calls stay closed; a turn's end leaves no card and no call.
+  if (isModeChange) {
+    state.approvedSessionPlaces.drop();
+  } else {
+    state.approvedSessionPlaces.clear();
+  }
 }
 
 /**
@@ -66,7 +43,7 @@ function withdrawAgentRequest(state: AcpSessionState, requestId: JsonValue): voi
   for (const [questionId, pending] of state.pendingPermissions.entries()) {
     const isAgents = pending.kind === "permission" || pending.kind === "elicitation";
     if (isAgents && pending.agyRequestId === requestId) {
-      cancelCard(state, questionId, false);
+      withdrawCard(state, questionId, "withdrawn");
       tellSessionState(state);
       return;
     }

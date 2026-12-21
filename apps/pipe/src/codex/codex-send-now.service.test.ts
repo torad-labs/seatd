@@ -185,7 +185,9 @@ for (const [phase, position, outcome] of ROWS) {
     );
     const results = resultsOf(world);
     expect(results.map((frame) => frame.stop_reason)).toEqual([...stopReasonsOf(expected, stopped)]);
-    expect(results.map((frame) => frame.is_error)).toEqual(results.map(() => false));
+    expect(results.map((frame) => frame.is_error)).toEqual(
+      results.map((frame) => frame.stop_reason === "cancelled"),
+    );
   });
 }
 

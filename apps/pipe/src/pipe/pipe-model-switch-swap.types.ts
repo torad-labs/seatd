@@ -4,6 +4,7 @@ import type { ModeRecord } from "./pipe-mode-record.policy.ts";
 import type { InitialProgram } from "./pipe-model-switch.policy.ts";
 import type { AttachChildOptions, OpenTurnWatch } from "./pipe-open-turn.service.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
+import type { FolderBinding } from "./pipe-permission-replay.policy.ts";
 import type { SwapResult } from "./pipe-relay.types.ts";
 import type { ChildExit, ModelSwitchDeps, PipeChild, Registration } from "./pipe-run.types.ts";
 import type { SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
@@ -99,6 +100,8 @@ interface SwitchState {
   sessionId: string | undefined;
   /** What was asked of the permission mode and what became of it (`pipe-mode-record.service.ts`). */
   modes: ModeRecord;
+  /** The folders of the permissions write kept for replay, bound when it was taken (`pipe-permission-replay`). */
+  folderBinding?: FolderBinding | undefined;
   readonly firstLaunchSuffix: readonly string[];
   isNoSessionSaid: boolean;
   failedExit: ChildExit | undefined;
