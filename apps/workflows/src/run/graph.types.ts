@@ -88,6 +88,7 @@ interface Effect {
   readonly inputs: Json[];
   readonly sources: Version[];
   readonly deadline: number;
+  readonly recovery?: { readonly failed: string; readonly caseId: string };
   readonly kind: "agent" | "decision" | "activity" | "escalation";
   readonly session?: string;
   state: EffectState;
@@ -120,6 +121,7 @@ interface Graph {
   readonly activations: Activation[];
   readonly accepted: Acceptance[];
   readonly cases: Intervention[];
+  caseEvents?: { kind: "opened" | "expired"; id: string }[];
   readonly effects: Effect[];
   readonly counters: Record<string, number>;
   readonly migrations: { from: string; to: string; at: number }[];

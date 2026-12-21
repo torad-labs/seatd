@@ -5,6 +5,7 @@ import { decodeReply, ReplacedTurn, turnEvidence } from "./acceptance.policy.ts"
 import { expire, fail, settle } from "./advance.machine.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { brief } from "./managed.adapter.ts";
+import { decodeRecovery } from "./resolver.policy.ts";
 import { digest, nodeOf } from "./values.policy.ts";
 
 function applyFrame(run: Graph, effect: Effect, frame: PipeStreamV2Frame): void {
@@ -14,7 +15,7 @@ function applyFrame(run: Graph, effect: Effect, frame: PipeStreamV2Frame): void 
     return;
   }
   const node = nodeOf(run, effect.node);
-  let reply: ReturnType<typeof decodeReply>;
+  let reply: ReturnType<typeof decodeRecovery>;
   try {
     let expected: string | undefined;
     if (frame.kind === "action") {
@@ -24,7 +25,11 @@ function applyFrame(run: Graph, effect: Effect, frame: PipeStreamV2Frame): void 
     if (text === undefined) {
       return;
     }
-    reply = decodeReply(node, text);
+    if (effect.recovery) {
+      reply = decodeRecovery(run, effect, text);
+    } else {
+      reply = { result: decodeReply(node, text) };
+    }
   } catch (error) {
     if (!(error instanceof Error)) {
       throw error;
@@ -34,7 +39,7 @@ function applyFrame(run: Graph, effect: Effect, frame: PipeStreamV2Frame): void 
     return;
   }
   const evidence = digest([effect.id, effect.source, frame, effect.proof]);
-  settle(run, effect, { result: reply, at, evidence });
+  settle(run, effect, { ...reply, at, evidence });
 }
 
 function currentEffect(run: Graph, id: string): Effect {

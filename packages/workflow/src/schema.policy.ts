@@ -272,6 +272,13 @@ function shape(value: unknown): asserts value is WorkflowPlan {
   ) {
     reject("plan", "Expected a version 1 JSON workflow plan", ["plan"]);
   }
+  const policy = value.resolver;
+  if (
+    policy !== undefined &&
+    !(isRecord(policy) && names(policy.pool) && positive(policy.attempts) && positive(policy.deadlineMs))
+  ) {
+    reject("resolver", "Expected declared resolver sessions and positive bounds", ["resolver"]);
+  }
   for (const [id, seat] of Object.entries(value.sessions)) {
     if (!(text(id) && template(seat))) {
       reject("template", "Expected an adapter, argv, cwd, workspace, conversation@1 and input", [id]);

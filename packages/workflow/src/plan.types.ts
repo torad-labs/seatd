@@ -142,6 +142,12 @@ interface WorkflowCase {
 }
 
 interface WorkflowPlan {
+  /** Optional unattended failure handling; without it interventions remain manual. */
+  readonly resolver?: {
+    readonly pool: readonly string[];
+    readonly attempts: number;
+    readonly deadlineMs: number;
+  };
   readonly version: 1;
   readonly name: string;
   readonly start: string;

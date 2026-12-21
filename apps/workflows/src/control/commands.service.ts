@@ -93,6 +93,9 @@ function execute(coordinator: Coordinator, request: JsonObject, actor: Principal
   if (action === "run") {
     return begin(coordinator, id, { actor, plan: request.plan });
   }
+  if (action === "case-event" && actor.kind === "host" && typeof request.cursor === "number") {
+    return store.nextCase(id, request.cursor);
+  }
   if (action === "show") {
     const run = store.read(id);
     if (

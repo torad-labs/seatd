@@ -5,6 +5,7 @@ import { bundleOf } from "./capacity.policy.ts";
 import { ManagedDispatch, validate } from "./dispatch.service.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { currentEffect, ingest } from "./ingress.service.ts";
+import { retiringOwner } from "./resolver.policy.ts";
 import { digest, nodeOf } from "./values.policy.ts";
 
 const CONCURRENCY = 16;
@@ -93,6 +94,7 @@ class Coordinator {
     const available = run.effects.filter(
       (effect) =>
         pending(effect) &&
+        !retiringOwner(run, effect) &&
         !this.inFlight.has(effect.id) &&
         (effect.cleanup === "required" || effect.session === undefined || !retiring.has(effect.session)),
     );

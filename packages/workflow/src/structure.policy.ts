@@ -217,6 +217,14 @@ function acyclic(plan: WorkflowPlan): void {
 
 function structure(plan: WorkflowPlan): void {
   at(plan, plan.start);
+  if (plan.resolver?.pool.length === 0) {
+    reject("resolver", "Resolver pool must not be empty", ["resolver"]);
+  }
+  for (const name of plan.resolver?.pool ?? []) {
+    if (!Object.hasOwn(plan.sessions, name)) {
+      reject("session", `Unknown resolver: ${name}`, ["resolver", name]);
+    }
+  }
   for (const [id, node] of Object.entries(plan.nodes)) {
     checkNode(plan, id, node);
   }

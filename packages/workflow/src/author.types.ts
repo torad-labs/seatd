@@ -3,6 +3,7 @@ import type {
   CallNode,
   Json,
   SessionTemplate,
+  WorkflowCase,
   WorkflowEdge,
   WorkflowNode,
   WorkflowPlan,
@@ -19,6 +20,11 @@ type SourcePlan = Omit<WorkflowPlan, "nodes"> & { readonly nodes: Readonly<Recor
 interface Implementation {
   readonly file: string;
   readonly entry: string;
+}
+
+interface WorkflowOptions {
+  cases?: readonly WorkflowCase[];
+  resolver?: { pool: readonly Session[]; attempts: number; deadlineMs: number };
 }
 
 interface Session {
@@ -149,4 +155,5 @@ export type {
   SourceNode,
   SourcePlan,
   WaitOptions,
+  WorkflowOptions,
 };
