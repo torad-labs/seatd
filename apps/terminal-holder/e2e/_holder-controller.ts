@@ -3,6 +3,7 @@ import { createHolderFrameDecoder } from "@seatd/holder-protocol/holder-frames";
 import type { HolderMessage } from "@seatd/holder-protocol/holder-messages.types";
 import { HOLDER_PROTOCOL_VERSION } from "@seatd/holder-protocol/holder-protocol";
 import { readHolderFrame } from "@seatd/holder-protocol/holder-readers";
+import { reapWithThisRun } from "@seatd/host/_holder-reaper";
 
 /*
  * A real holder, started by its own `main.ts` on a root of its own under /tmp, and a controller that drives it
@@ -102,6 +103,7 @@ export async function startHolder(
     stdout: "ignore",
     stderr: "pipe",
   });
+  reapWithThisRun(holder);
   const listening = new Promise<void>((settle: () => void): void => {
     sink.wake = (): void => {
       if (sink.text.includes("the holder is listening")) {

@@ -1,3 +1,5 @@
+import { onTestFinished } from "bun:test";
+import { reapWithThisRun } from "@seatd/host/_holder-reaper";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 
 /*
@@ -10,6 +12,8 @@ const HOLDER_MAIN = `${import.meta.dir}/../../terminal-holder/src/main.ts`;
 const WAIT_MS = 8000;
 /** How often a wait asks again. */
 const POLL_MS = 20;
+/** How long a process stopped by its identity has to end on SIGTERM before it is killed. */
+const SAME_PROCESS_STOP_MS = 2000;
 
 async function collect(
   stream: ReadableStream<Uint8Array>,
@@ -19,6 +23,17 @@ async function collect(
   for await (const chunk of stream) {
     sink.text += decoder.decode(chunk, { stream: true });
     sink.wake();
+  }
+}
+
+/** Signals `pid`. A process that ended a moment ago, as one its reaper just ended, has nothing left to signal. */
+function signalIfThere(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
+  try {
+    process.kill(pid, signal);
+  } catch (error: unknown) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+      throw error;
+    }
   }
 }
 
@@ -47,8 +62,14 @@ async function stopStartedHolder(holder: Bun.Subprocess<"ignore", "ignore", "pip
   }
 }
 
+function identityIn(pid: number, start: unknown): string {
+  return `${pid}@${encodeURIComponent(JSON.stringify(start))}`;
+}
+
 /** One holder process on a root. */
 export interface RealHolder {
+  /** The holder's process. */
+  readonly pid: number;
   /** The holder's log lines so far, which are JSON. */
   logs(): string;
   /** Ends this test's holder and waits for its exit, forcing it if a graceful stop times out. */
@@ -72,7 +93,14 @@ export function within<T>(promise: Promise<T>, what: string): Promise<T> {
   });
 }
 
-/** Starts the holder on `root`, and settles once it logs that it listens. */
+/**
+ * Starts the holder on `root`, and settles once it logs that it listens. The holder ends when its test's cleanups run:
+ * a test that throws before it stops its holder, or never reaches its own stop, would otherwise leave the holder
+ * running, a child of nothing, once the test's process exits. A test that stops it sooner finds it already gone
+ * then. Bun skips this cleanup when one registered before it fails, so the holder also has a reaper, which ends it
+ * once the run's process has gone: no later than the end of the run, whatever way the test ends. It is for a test of a
+ * file whose cases run one at a time, as every e2e file's do: Bun refuses onTestFinished inside a concurrent case.
+ */
 export async function startRealHolder(root: string): Promise<RealHolder> {
   const sink = { text: "", wake: (): void => undefined };
   const holder = Bun.spawn({
@@ -85,6 +113,9 @@ export async function startRealHolder(root: string): Promise<RealHolder> {
     stdout: "ignore",
     stderr: "pipe",
   });
+  // The reaper first: were the cleanup refused, the holder would already have an owner.
+  reapWithThisRun(holder);
+  onTestFinished(() => stopStartedHolder(holder));
   const listening = new Promise<void>((settle: () => void): void => {
     sink.wake = (): void => {
       if (sink.text.includes("the holder is listening")) {
@@ -105,6 +136,7 @@ export async function startRealHolder(root: string): Promise<RealHolder> {
     throw error;
   }
   return {
+    pid: holder.pid,
     logs: (): string => sink.text,
     stop: (): Promise<void> => stopStartedHolder(holder),
   };
@@ -124,6 +156,51 @@ export async function lineageOf(
   const shown = Bun.spawn(["ps", "-o", "stat=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
   const [state] = await Promise.all([new Response(shown.stdout).text(), shown.exited]);
   return { parent: fact.value.parent, isSessionLeader: state.includes("s") };
+}
+
+/**
+ * The running process at `pid`, named by its pid and start so a later process given the same pid is told apart from
+ * it; undefined when no process runs there or the host will not say.
+ */
+export function identityOf(pid: number): string | undefined {
+  const fact = hostFacts().fact(pid);
+  if (fact.kind !== "known") {
+    return undefined;
+  }
+  return identityIn(pid, fact.value.start);
+}
+
+/**
+ * Whether the process `identityOf` named still runs: gone when no process has its pid or a later one does, and
+ * unknown, never gone, when the host will not read the process at its pid.
+ */
+export function stateOfProcess(pid: number, identity: string): "running" | "gone" | "unknown" {
+  const fact = hostFacts().fact(pid);
+  if (fact.kind === "unreadable") {
+    return "unknown";
+  }
+  if (fact.kind === "known" && identityIn(pid, fact.value.start) === identity) {
+    return "running";
+  }
+  return "gone";
+}
+
+/**
+ * Ends the process `identityOf` named, and only that process: each signal goes only while the process at its pid is
+ * still that one, so a later process given its pid is never signalled, and one the host will not read is left alone.
+ */
+export async function stopSameProcess(pid: number, identity: string): Promise<void> {
+  if (stateOfProcess(pid, identity) !== "running") {
+    return;
+  }
+  signalIfThere(pid, "SIGTERM");
+  const deadline = Date.now() + SAME_PROCESS_STOP_MS;
+  while (stateOfProcess(pid, identity) === "running" && Date.now() < deadline) {
+    await Bun.sleep(POLL_MS);
+  }
+  if (stateOfProcess(pid, identity) === "running") {
+    signalIfThere(pid, "SIGKILL");
+  }
 }
 
 /** Whether a process of this pid still runs: the host reads it, and a zombie waiting to be reaped reads as absent. */
