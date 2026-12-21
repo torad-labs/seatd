@@ -12,6 +12,7 @@ import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 import { releaseServedChange } from "./acp-served-change.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { noteCloseAnswer } from "./acp-session-pending-controls.service.ts";
 
 const AGENT_NOT_RUNNING =
   "agy is not running, so its settings cannot be read; it starts with the next message";
@@ -31,6 +32,8 @@ async function answerByOpening(
   staged: StagedChange,
 ): Promise<void> {
   let revived: Awaited<ReturnType<AcpSessionState["ensureLive"]>>;
+  // A session closed while this open is still taking `agy` in tells Desktop what `agy` refused, once it is known.
+  noteCloseAnswer(state, requestId, (): string | undefined => staged.refusalAfterOpen?.());
   try {
     revived = await state.ensureLive(state.lastParsedMcp);
   } catch (error: unknown) {
@@ -44,7 +47,8 @@ async function answerByOpening(
     throw error;
   }
   if (state.isClosed) {
-    state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
+    // An `agy` that opened and refused the change before the close said why; Desktop is told that.
+    state.deps.writeLine(controlError(requestId, staged.refusalAfterOpen?.() ?? CLOSED_BEFORE_ANSWER));
     return;
   }
   if (revived === undefined) {
