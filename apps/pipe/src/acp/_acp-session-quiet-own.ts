@@ -35,9 +35,12 @@ interface OwnTurn {
   hasOwnTurnWords: boolean;
   /**
    * Whether words were said that the translator still awaits a record of: a turn's words, until a step read with no
-   * person's turn open or the next person's message. It awaits them even when a step in the turn recorded them.
+   * person's turn open or the next person's turn begins (a message steered into the running turn is that turn's, and
+   * records nothing). It awaits them even when a step in the turn recorded them.
    */
   hasUnrecordedWords: boolean;
+  /** How many person's turns had begun when the last operation was applied. */
+  turnsSeen: number;
   /**
    * Whether the turn began while such words were awaited: its reply may then repeat them and be read as their record,
    * which the translator passes over, so the reply is not sure to end it.
@@ -102,7 +105,8 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
   }
   noteOwnWords(quiet, op, isOwnLine && isTextOp(op));
   const isStepAtRest = (op.kind === "work" || op.kind === "reply") && view.personTurn === undefined;
-  const isRecorded = isStepAtRest || op.kind === "user";
+  const isRecorded = isStepAtRest || view.turnsBegun > quiet.turnsSeen;
+  quiet.turnsSeen = view.turnsBegun;
   quiet.hasUnrecordedWords = (quiet.hasUnrecordedWords && !isRecorded) || isTextOp(op);
 }
 

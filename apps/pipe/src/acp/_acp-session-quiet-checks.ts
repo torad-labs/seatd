@@ -42,6 +42,8 @@ interface DesktopView {
   told: string | undefined;
   /** The message whose turn is open, if a person's turn is. */
   personTurn: string | undefined;
+  /** How many person's turns began. */
+  turnsBegun: number;
   readonly cards: Set<string>;
   /** The messages whose turn was open when Desktop was told `idle`. */
   readonly idleInTurn: string[];
@@ -78,12 +80,19 @@ function seeFrame(view: DesktopView, line: JsonRecord): void {
 
 /** What Desktop shows after the first `until` events of the trace. */
 function desktopViewOf(trace: Trace, until: number = trace.length): DesktopView {
-  const view: DesktopView = { told: undefined, personTurn: undefined, cards: new Set(), idleInTurn: [] };
+  const view: DesktopView = {
+    told: undefined,
+    personTurn: undefined,
+    turnsBegun: 0,
+    cards: new Set(),
+    idleInTurn: [],
+  };
   for (const event of trace.slice(0, until)) {
     if (event.kind === "frame") {
       seeFrame(view, event.line);
     } else if (event.kind === "prompt" && event.message !== undefined && view.personTurn === undefined) {
       view.personTurn = event.message;
+      view.turnsBegun += 1;
     } else if (event.kind === "card_answer") {
       view.cards.delete(event.id);
     }
