@@ -40,21 +40,31 @@ Responsibilities split this way:
   dependencies are not used; readiness is the coordinator's.
 - **The daemon** carries out every effect with its own rules.
 
+Episodes are read from `list`, whose rows carry each live generation's `seat_<episode>` ID, and from the fleet
+snapshot and `result`; `status` does not report the episode ID.
+
+The coordinator reads the host token from `<root>/host.token` again on every reconnect, since the daemon mints a
+new one each time it starts, and `seatd upgrade` restarts `seatd-workflows` along with the daemon.
+
 ### What the daemon needs
 
-Three small additions, each behind a capability, close what the existing verbs leave open. Until one exists, the
+Four small additions, each behind a capability, close what the existing verbs leave open. Until one exists, the
 coordinator takes the conservative path named with it.
 
-1. **`whoami` reports the caller's episode.** Today it reports the seat name. A fact from a seat has to come from
-   the episode running the activation, not from whatever runs under that name now. Until then, the coordinator
-   accepts worker facts only while the seat's live episode, read with `status` in the same request, is the one it
-   recorded, and refuses them otherwise.
-2. **A keyed launch.** `start --launch-key K` returns the episode of the launch made under that key, whether this
-   call made it or an earlier one did. Without it, a launch whose reply was lost cannot be told apart from someone
-   else's start of the same seat; the coordinator then leaves the activation paused and asks (see Escalation).
-3. **A conditional message.** `sendMessage --if-work W` enters only while W is the episode's current work. It lets
-   a reminder for one activation die quietly once the session has moved to the next. Without it, the coordinator
-   holds a reused session until every earlier delivery has settled (see Sessions).
+1. **Identifying a token.** A host-only verb that resolves a token to its kind, seat, launch name and episode in
+   one step, without spending it (an attach token is single-use) and without being fooled by a rename. The
+   coordinator uses it to authenticate `seatd workflow submit`. Until it exists, a submission is accepted only
+   from the host or a role, and sessions report their outcomes through those (the escalation path below).
+2. **Reading a declaration.** A read-only verb that tells whether a seat is declared and with what launch fields, so
+   `start` of a run can check its sessions before launching anything. Until then, an undeclared session is found
+   when its launch is refused.
+3. **A keyed launch.** `start` with a caller's key (as `episodeLabel`) that returns the episode launched under that
+   key, whether this call made it or an earlier one did. Without it, a launch whose reply was lost cannot be told
+   apart from someone else's start of the same seat; the coordinator then pauses the activation and asks (see
+   Escalation).
+4. **A conditional message.** `sendMessage --if-work W` enters only while W is the episode's current work, so a
+   reminder for one activation dies quietly once the session has moved on. Without it, the coordinator holds a
+   reused session until every earlier delivery has settled (see Sessions).
 
 ## A reconciler
 
@@ -65,7 +75,7 @@ daemon's durable answers, compares it with the run's graph, and decides.
 
 | Hint | Comes from | What reconciliation reads |
 | --- | --- | --- |
-| A seat spawned, exited or changed activity | `subscribe --all` | The session's recorded episode; activity is read, never acted on by itself |
+| A seat spawned, exited or changed activity | `subscribe --all` | The session's recorded episode against `list`; activity is read, never acted on by itself |
 | A task changed | `fleet watch --follow` | The task and its attempt with `fleet show` |
 | A fleet reset | `fleet watch` answering `isReset` | The full snapshot; every run with a task in it is reconciled |
 | An outstanding delivery | The coordinator's recheck schedule | `deliveryStatus` for the effect's message |
@@ -117,9 +127,10 @@ A workflow has nodes, edges, facts and gates.
   runs it, the facts it reads and writes, the outcomes it can report, and its deadline.
 - An **edge** moves the run from one node to the next. Edges leaving a node are exclusive choices by default: the
   first whose condition holds, in the order written; the last may be `else`. A condition reads facts and the node's
-  outcome. A `fork` starts several nodes at once. A `join` waits for all its inputs, or any of them.
+  outcome. A `fork` starts several nodes at once. A `join` waits for all its inputs, or any of them. Three targets
+  are built in: `end` finishes the run, `abort` stops it with a reason, and `decide` escalates (see Escalation).
 - A **back-edge** returns to an earlier node and says how many times: `{ back: true, max: 3, exhausted: "approval"
-  }`. Its counter is stored in the run. When it runs out, the run goes to the named node, which must lie outside
+  }`. Its counter is stored in the run. When it runs out, the run goes to the named target, which must lie outside
   the loop.
 - A **fact** is a named, typed value with declared writers: the node that produces it, and optionally `case`, when
   an escalation may set it. Every fact belongs to the activation and attempt that wrote it (below).
@@ -147,7 +158,6 @@ export default workflow("research-deep", {
     approval: { run: human("approver"), reads: ["protocol"], writes: ["approval"] },
     lock: { run: session("researcher"), reads: ["approval"] },
     measure: { run: session("researcher"), writes: ["receipt"], deadline: "6h" },
-    parked: { run: human("approver"), outcomes: ["resume", "stop"] },
   },
   edges: [
     ["draft", "review"],
@@ -155,10 +165,11 @@ export default workflow("research-deep", {
     ["review", "revise", "else"],
     ["revise", "review", { back: true, max: 3, exhausted: "approval" }],
     ["approval", "lock", when("approval", "==", true)],
-    ["approval", "draft", { back: true, max: 2, exhausted: "parked" }],
+    ["approval", "draft", { back: true, max: 2, exhausted: "abort" }],
     ["lock", "measure"],
+    ["measure", "end"],
   ],
-  require: [{ path: "lock", through: "approval" }],
+  require: [{ path: "lock", through: "approval", when: when("approval", "==", true) }],
 });
 ```
 
@@ -188,8 +199,9 @@ definition; a workflow that fails it is never stored. It checks:
 4. **Facts.** Every fact with more than one writer that can be active at once has a reducer. A fact a condition
    reads has a writer on every path that reaches the condition.
 5. **Required paths.** Every `require` holds on every path, back-edges and exhaustion targets included: no path
-   reaches `lock` without passing `approval`. The coordinator enforces the same rule again before every effect, for
-   every decider (see Deciding).
+   reaches `lock` without passing `approval` with its condition true. At run time the coordinator enforces it again
+   before every effect, for every decider, and a pass counts only if it is newer than the latest activation of every
+   node upstream of the gate: a rejected approval, or an approval followed by a new draft, does not open `lock`.
 6. **Sessions.** Two branches that can be active at once never need the same session at the same time, or they say
    that one waits for the other.
 7. **Progress diagnostics.** A back-edge whose loop writes none of the facts its exit reads, and a node whose
@@ -225,8 +237,9 @@ reference. Facts and outcomes belong to that attempt: a retry starts with none, 
 attempt is refused, and the history keeps every attempt's.
 
 **Authority.** Every write to a run says who made it, and the coordinator accepts it only from that writer. A caller
-of `seatd workflow submit` presents its token; the coordinator opens a daemon connection with that token and asks
-`whoami`, so the daemon says who it is (see What the daemon needs).
+of `seatd workflow submit` presents its token, and the coordinator has the daemon identify it (see What the daemon
+needs). `seatd workflow` takes `--role NAME` to present a role's token, so a person submits as the role a gate
+names; a gate accepts that role, or the host.
 
 - A node's submission is accepted only from the seat and episode running that activation's current attempt, and
   only with the outcomes and facts that node declares.
@@ -238,20 +251,26 @@ of `seatd workflow submit` presents its token; the coordinator opens a daemon co
 **Finishing an activation.**
 
 1. The attempt is **reported** when fleet has its report and the coordinator has its submission, in either order.
-2. If the node is followed by a verifier node (one whose result needs a program run: tests, a check), the producer
-   stays `reported` in fleet. The verifier node runs on the reported, unverified result, in its own session or with
-   `fleet review --check`, and submits its evidence.
-3. If the evidence passes, or there is no verifier node, the coordinator verifies the producer's task and its
-   outcome takes its edges. If the evidence fails, the coordinator fails the producer's task and retries it, with
-   the failure kept in the run.
+2. If the node names a verifier (`verifiedBy: "test"`, for a result that needs a program run: tests, a check), the
+   producer stays `reported` in fleet, which already releases its worker. The verifier node is activated with the
+   reported, unverified result: it runs the check in its own session and submits the verdict with the commit and a
+   digest. Fleet's manager verbs are the coordinator's, so the session never calls `fleet verify` itself.
+3. If the verdict passes, or the node names no verifier, the coordinator verifies the producer's task, with the
+   verdict as its check evidence, and its outcome takes its edges. If it fails, the coordinator fails the producer's
+   task and retries it, with the failure kept in the run.
 4. Only then is the task archived.
 
 **Sessions.** A run owns its sessions exclusively: no two runs drive the same declared seat, and a run holds that
 claim in `workflows.sqlite` until it ends. The coordinator launches a session with `start`, waiting for a slot with
 `wait --capacity` when the daemon refuses for capacity, and records the episode it got. Every later effect names
-that episode: fleet assign claims that live generation, `sendMessage` carries the activation's work id, and a stop
-is `killEpisode` with the episode. If a different episode is running under the name, the session ended; the run
-decides what follows (start it again, or ask), and never adopts the replacement by name.
+that episode: fleet assign claims that live generation, `sendMessage` addresses the episode and carries the
+activation's work id, and a stop is `killEpisode` with the episode.
+
+If a different episode is running under the name, the coordinator tells two cases apart. A pipe seat the daemon
+reconnected after a restart keeps its work, and fleet says so (`recovery: "reconnected"`): the coordinator waits out
+the reconnection after a daemon restart and then records the new episode. Any other episode under the name is not
+the run's: the run does not adopt it by name, and `start` would be refused while it runs. That is `decide`, and the
+answer may be to stop the incumbent and start again, or to adopt it explicitly.
 
 A session reused by the next activation is handed over only when nothing addressed to the previous activation can
 still arrive: every delivery for it has settled (`confirmed`, `failed` or `unverifiable`), or, with the conditional
@@ -260,7 +279,7 @@ activation and attempt, so a worker can tell which it is answering.
 
 A run-owned session is stopped when no ready or waiting activation of its run will need it, unless the workflow
 marks it `keep`. Idle sessions hold seat capacity, and a run must not wait for a slot that only its own idle
-sessions occupy. A stop is finished when `status` shows the episode gone; until then the run keeps it in its
+sessions occupy. A stop is finished when `list` no longer shows the episode; until then the run keeps it in its
 cleanup list, and one that will not end is reported to the run's `notify` target.
 
 ## Deciding
@@ -296,7 +315,7 @@ arguments and the preconditions it was decided on are stored with its intent bef
 | `launch` a session | `start`, keyed where the daemon offers it, after `wait --capacity` if refused for capacity | The episode, or a refusal |
 | `assign`, `dispatch` an attempt | `fleet assign`, `fleet dispatch` | The task and its outbox receipt, or a refusal (budget, occupied worker) |
 | `remind` a session | `sendMessage` with the activation's work id and an idempotency key | The delivery's state |
-| `verify`, `fail`, `retry`, `cancel`, `archive` | The fleet verbs | The ledger row |
+| `verify`, `fail`, `retry`, `cancel`, `archive` | The fleet verbs (an undelivered dispatch is cancel, retry, dispatch) | The ledger row |
 | `stop` a session | `killEpisode` with the recorded episode | The seat's state, rechecked until the episode is gone |
 | `notify` | `sendMessage` to a configured seat | The delivery's state |
 
@@ -305,9 +324,10 @@ clears the run's work id, which `done` checks; one path keeps both consistent.
 
 Every effect ends `succeeded`, `refused` or `uncertain`, recorded with its identity. A refusal is an answer the
 rules handle. An uncertain effect is first looked up, read-only: `fleet show` for a dispatch, `deliveryStatus` for a
-message, `status` for a launch or stop. If the lookup finds it, its result is recorded. If not, it is sent again only
+message, `list` for a launch or stop. If the lookup finds it, its result is recorded. If not, it is sent again only
 if every precondition it was decided on still holds against the run's current state; otherwise it is recorded as
-`obsolete`. A reminder for an activation that has since finished is never sent. Delivery is evidence that a brief
+`obsolete`. A reminder for an activation that has since finished, or to an episode that has ended, is never
+sent. Delivery is evidence that a brief
 arrived, not that the work ran; an attempt is finished only by its report and its submission.
 
 ## Joins
@@ -328,9 +348,10 @@ When the decider answers `decide`, the coordinator opens a case.
 1. **The case** gets a durable ID, the activations it concerns and their state at that moment, a deadline, and an
    outcome when it closes. Those activations pause; the rest of the run goes on.
 2. **A session.** Escalations run in a pool of declared seats the workflow names (`escalate: ["decide-1",
-   "decide-2"]`), so each is an ordinary declaration that `start` can launch and `recover` already knows. The case
-   claims a free one, as a run claims a session, launches it and sends it a packet with the case's work id: the
-   case, the run's graph around it, what the rules left open, and the answers it may give.
+   "decide-2"]`), so each is an ordinary declaration that `start` can launch and `recover` already knows, and none
+   is renamed or created per case. The case claims a free one, as a run claims a session, launches it and sends it
+   a packet with the case's work id: the case, the run's graph around it, what the rules left open, and the answers
+   it may give.
 3. **The answer is the session's `done` result**, naming the case's work id. `done` records the result by episode
    before the seat stops, and refuses when that work id is no longer the run's current work, so the answer and the
    end of the session are one step. The coordinator reads it with `result`, checks it as it checks any decider's
@@ -340,9 +361,10 @@ When the decider answers `decide`, the coordinator opens a case.
 4. **Its own observations go to the case.** The escalation seat's spawn, activity and exit are reconciled against
    the case, never through the run's rules, so an escalation cannot start another.
 5. **No answer.** Before a case times out, the coordinator reads `result` once more, since a `done` can have landed
-   without a hint. If there is none, it stops the episode, waits until `status` shows it gone, and escalates once
+   without a hint. If there is none, it stops the episode, waits until `list` no longer shows it, and escalates once
    more. If that fails too, the case closes `unanswered`, its activations stay paused, and the coordinator notifies
-   the workflow's `notify` target. They resume when the host or a trusted role resolves the case.
+   the workflow's `notify` target. They resume when the host or a trusted role resolves the case with `seatd
+   workflow resolve`, which takes the same answers an escalation session can give.
 
 The escalation pool counts against seat capacity like any session, so the session rules stop a run's idle sessions
 before a case waits for a slot. Escalations that recur for the same node and outcome are where the workflow needs a
@@ -353,7 +375,7 @@ rule; the decision log shows them.
 `workflows.sqlite` holds what the coordinator needs to resume: definitions, runs, activations and attempts,
 submissions with their writers, session claims and episodes, cleanup lists, deadlines as absolute times, cases, and
 every effect's intent, preconditions and result. When the coordinator starts, or reconnects after the daemon
-restarts, it reconciles every unfinished run against the daemon's answers: `status` for episodes, `result` for
+restarts, it reconciles every unfinished run against the daemon's answers: `list` for episodes, `result` for
 `done`, `deliveryStatus` for messages, the fleet snapshot and `fleet show` for tasks. An effect recorded as intended
 with no result is treated as uncertain, as above. Hints lost meanwhile cost nothing, since every run is reconciled
 anyway.
@@ -400,7 +422,7 @@ edges: [
 ```
 
 1. The panel's supervisor publishes its receipt. The researcher session, running `measure`'s attempt, submits
-   `receipt` with `ok: true` and the channel, then reports. `measure` has no verifier node, so the coordinator
+   `receipt` with `ok: true` and the channel, then reports. `measure` names no verifier, so the coordinator
    verifies it.
 2. The fork makes two activations ready. `wrapup` runs in `researcher`: its last delivery for `measure` has
    settled, so it is assigned and dispatched there. `brainstorm` needs a new session: the coordinator starts it,
@@ -420,8 +442,8 @@ A campaign's stages fit the same language: `hand` opens activations, each `item`
 session, and `finish` is a node after a join on every item. A graph can require that verification comes before
 landing, but not that it applies to the current tree with the base merged in, and fleet's check evidence names a
 commit, not a base. That needs a separate verification receipt binding the candidate commit, the base, the checked
-tree and the check's identity, made by a trusted CLI run and submitted as a fact; the landing node compares both
-current revisions against it and refuses on either change. Moving campaign over is separate work, after the
+tree and the check's identity, made by the campaign's verifier node and submitted as its verdict; the landing node
+compares both current revisions against it and refuses on either change. Moving campaign over is separate work, after the
 research loop runs on this.
 
 ## What changes for the research project
@@ -435,6 +457,6 @@ becomes a gate submission from the approving role.
 
 - **Run lifetime.** When a finished run's activations, submissions and decision log are archived, and how long
   replay keeps them.
-- **Which daemon additions come first.** The keyed launch and episode-bearing `whoami` close correctness gaps; the
-  conditional message only shortens handovers. The coordinator can ship with the conservative paths and adopt each
-  capability as it lands.
+- **Which daemon additions come first.** Identifying a token and the keyed launch close correctness gaps; reading a
+  declaration and the conditional message save time. The coordinator can ship with the conservative paths and adopt
+  each capability as it lands.
