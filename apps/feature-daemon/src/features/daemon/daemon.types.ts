@@ -4,6 +4,16 @@ export const QUIESCE_DEADLINE_MS = 5000;
 /** How long a graceful shutdown may take before the daemon exits anyway (`Main.kt:86`). */
 export const SHUTDOWN_DEADLINE_MS = 15_000;
 
+/**
+ * What a daemon exits with when it refuses its root at start because something that is not its own sits at the
+ * root's socket, which it never removes: a program that answers there, a socket another user owns, or a file that is
+ * not a socket (#157). Starting it again cannot help until a person acts, so seatd.service names this code in
+ * RestartPreventExitStatus and systemd does not start it again every 2 s. sysexits' EX_CANTCREAT: the daemon cannot
+ * create its socket. launchd starts a KeepAlive job again after any code but 0, so a daemon launchd runs exits 0
+ * instead (daemon-root.ts, `refusedExitOf`).
+ */
+export const ROOT_REFUSED_EXIT = 73;
+
 /** The startup steps that run alongside the main chain, carried until `ready` (`Main.kt:1340-1371`). */
 export interface StartupProgress {
   readonly hasScannedForeignScopes: boolean;

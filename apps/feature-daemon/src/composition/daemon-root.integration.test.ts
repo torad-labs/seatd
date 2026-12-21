@@ -175,9 +175,20 @@ function configAt(rootDir: AbsolutePath, host: ReturnType<typeof platformHost>):
   });
 }
 
+/** A folder anyone may read, as another program's root may be; the daemon makes its own owner-only. */
+const OPEN_FOLDER_MODE = "755";
+const PERMISSION_BITS = 0o777;
+const OCTAL = 8;
+
+/** The permission bits of the folder at `path`, in octal. */
+async function folderModeOf(path: string): Promise<string> {
+  return ((await Bun.file(path).stat()).mode % (PERMISSION_BITS + 1)).toString(OCTAL);
+}
+
 describe("single-instance lease precedes SQLite migrations", () => {
-  test("a held lease refuses startup before opening or creating seatd.db", async () => {
+  test("a held lease refuses startup before opening or creating seatd.db or tightening the root folder", async () => {
     const rootDir = absolute(`/tmp/seatd-lease-before-db-${crypto.randomUUID()}`);
+    Bun.spawnSync(["mkdir", "-m", OPEN_FOLDER_MODE, rootDir]);
     const host = platformHost();
     const config = configAt(rootDir, host);
     const lease = createSocketLeaseMemory();
@@ -200,6 +211,7 @@ describe("single-instance lease precedes SQLite migrations", () => {
       expect(built.ok).toBe(false);
       expect(await Bun.file(config.databasePath).exists()).toBe(false);
       expect(logger.errors()).toContain("socket lease refused");
+      expect(await folderModeOf(rootDir)).toBe(OPEN_FOLDER_MODE);
     } finally {
       await first.value[Symbol.asyncDispose]();
       Bun.spawnSync(["rm", "-rf", rootDir]);
@@ -210,6 +222,7 @@ describe("single-instance lease precedes SQLite migrations", () => {
 describe("single-instance lease release on startup teardown", () => {
   test("when startup holds the lease, disposing stack releases it so the next start succeeds", async () => {
     const rootDir = absolute(`/tmp/seatd-lease-release-${crypto.randomUUID()}`);
+    Bun.spawnSync(["mkdir", "-m", OPEN_FOLDER_MODE, rootDir]);
     const host = platformHost();
     const config = configAt(rootDir, host);
     const lease = createSocketLeaseMemory();
@@ -227,6 +240,7 @@ describe("single-instance lease release on startup teardown", () => {
       });
       expect(built.ok).toBe(true);
       expect(lease.isHeld(config.socketPath)).toBe(true);
+      expect(await folderModeOf(rootDir)).toBe("700");
       await stack.disposeAsync();
       expect(lease.isHeld(config.socketPath)).toBe(false);
     } finally {
