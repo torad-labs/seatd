@@ -15,11 +15,13 @@ import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
 import { CODEX_MODE_FLAG, starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
 import { subscribeToPipe } from "./pipe/pipe-subscribe.adapter.ts";
+import { readPipeStreamV2Command } from "./stream-v2/pipe-stream-v2-read.adapter.ts";
 
 const SUBSCRIBE_ARGUMENTS = 2;
 const USAGE_EXIT = 2;
 const SYNC_AGY_FLAG = "--sync-agy";
 const CHECK_FLAG = "--check";
+const READ_V2_FLAG = "--read-v2";
 
 /** Says, on standard error, when the seatd program that started this translator is another build. */
 async function sayStarterMismatch(args: readonly string[]): Promise<void> {
@@ -42,6 +44,9 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
       return USAGE_EXIT;
     }
     return await subscribeToPipe(args[1]);
+  }
+  if (args[0] === READ_V2_FLAG) {
+    return await readPipeStreamV2Command(args.slice(1));
   }
   if (args[0] === CHECK_FLAG) {
     return await runCheckCommand(args.slice(1));
