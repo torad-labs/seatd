@@ -159,6 +159,8 @@ test(
     unwrap(await managed(host, { op: "reserve", bundle, ids: [task.id] }));
     unwrap(await managed(host, { ...assign, id: task.id }));
     const dispatch = { action: "dispatch", ...task, text: "  keep   this space  " };
+    const oversized = { ...dispatch, text: "x".repeat(65_537) };
+    expect((await host.call("fleet", { args: oversized, read: readFleetReply })).ok).toBe(false);
     const sent: { task: FleetTask } | { tasks: readonly FleetTask[] } = unwrap(
       await host.call("fleet", { args: dispatch, read: readFleetReply }),
     );

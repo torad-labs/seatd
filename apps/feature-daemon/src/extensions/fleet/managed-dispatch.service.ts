@@ -1,6 +1,6 @@
 import type { FleetRequest, FleetTask } from "@seatd/protocol/fleet";
 import { isActionReceipt } from "@seatd/protocol/managed-pipes";
-import { type ManagedMessage, sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
+import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
 import { formatPrincipal, type Principal } from "#kernel/principal.ts";
 import { ok } from "#kernel/result.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
@@ -176,7 +176,7 @@ async function dispatch(ctx: Context, record: Registration, task: FleetTask, tex
   const id = dispatchKey(ctx.deps, task);
   const sender = formatPrincipal(ctx.caller);
   const idempotencyKey = `fleet:${workId(task)}`;
-  const failure = sizeRefusalOf(sender, { text, idempotencyKey, verbatim: true });
+  const failure = ctx.deps.sizeRefusalOf(sender, { text, idempotencyKey, verbatim: true });
   if (failure !== undefined) {
     return { ok: false, error: failure };
   }

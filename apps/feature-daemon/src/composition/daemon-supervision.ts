@@ -150,6 +150,7 @@ function managedBridge(
     const { rootDir: root, seatEnv: env } = options.config;
     managed ??= createManaged({
       features,
+      sizeRefusalOf,
       store,
       episodes,
       now,

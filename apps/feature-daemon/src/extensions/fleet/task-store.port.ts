@@ -1,6 +1,7 @@
 import type { FleetTask } from "@seatd/protocol/fleet";
 import type { FleetIntervention } from "@seatd/protocol/fleet-fields";
 
+import type { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
 import type { FeatureServices } from "#server/feature-ports.port.ts";
 import type { ManagedIo, ManagedStore } from "./managed.port.ts";
@@ -9,6 +10,7 @@ export interface ManagedDeps {
   readonly features: Pick<FeatureServices, "seats" | "access">;
   readonly episodes: EpisodeRepository;
   readonly io: ManagedIo;
+  readonly sizeRefusalOf: typeof sizeRefusalOf;
   store(shouldCreate: boolean): TaskStore | undefined;
   now(): number;
   note(kind: string, id: string): void;
