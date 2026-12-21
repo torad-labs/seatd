@@ -11,12 +11,13 @@ import { pipeControlResultOf, readPipeControlResult } from "./verb-pipe-control-
 import { VERB_TABLE } from "./verbs.ts";
 
 describe("pipeControl verb spec", () => {
-  test("is registered behind pipe-control at capability place 44 and targets seat", () => {
+  test("is registered behind pipe-control at 44, effort at 59, and targets seat", () => {
     expect(VERB_TABLE.pipeControl).toBe(PIPE_CONTROL_VERB);
     expect(PIPE_CONTROL_VERB.targetArgument).toBe("seat");
     expect(PIPE_CONTROL_VERB.capability).toBe(PIPE_CONTROL_CAPABILITY);
     expect(PIPE_CONTROL_VERB.addedCapabilities).toEqual([
       { capability: PIPE_CONTROL_CAPABILITY, place: 44, optIn: undefined },
+      { capability: "pipe-control-effort", place: 59, optIn: undefined },
     ]);
   });
 });

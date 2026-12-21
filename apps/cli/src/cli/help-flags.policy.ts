@@ -172,6 +172,7 @@ const OPERAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   action: "enable, report, events or disable; host token only",
   to: "the new name",
   model: "the model identifier to switch to",
+  effort: "the thinking level the program names, such as low, medium, high or max",
   size: "the terminal size, such as 120x40",
   sessionId: "a harness session id",
   selection: "the selection token session-inspect returned",

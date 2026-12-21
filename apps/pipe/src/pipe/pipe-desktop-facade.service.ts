@@ -7,9 +7,9 @@ import {
   clientOfSeatd,
   createChildSeatWatcher,
 } from "./pipe-child-seats.service.ts";
-import type { DesktopMcpChannel } from "./pipe-control.service.ts";
 import type { DesktopOutput, DesktopRecord } from "./pipe-desktop.port.ts";
 import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
+import type { DesktopMcpChannel } from "./pipe-desktop-control.service.ts";
 import { createFleetMeter, type FleetMeter } from "./pipe-fleet-meter.service.ts";
 import { createModeWatch, launchModes, type ModeWatch } from "./pipe-mode-watch.service.ts";
 import { initialProgramOf, modelOfArgs } from "./pipe-model-switch.policy.ts";

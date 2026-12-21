@@ -92,6 +92,7 @@ const SPEC_TABLE = {
     switchFlags: ["--jsonl", "--extended"],
   }),
   setModel: spec({ operands: ["seat", "model"] }),
+  setEffort: spec({ operands: ["seat", "effort"] }),
   answer: spec({
     operands: ["seat"],
     valueFlags: ["--tool-use", "--tool-use-id", "--answers", "--annotations", "--message"],

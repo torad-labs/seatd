@@ -23,6 +23,10 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "set-model <seat> <model>",
     "switch a live pipe seat's model through its own Desktop session or, without Desktop control, its launcher",
   ],
+  setEffort: [
+    "set-effort <seat> <effort>",
+    "set a live pipe seat's thinking effort (the level the program names, such as low, medium, high or max) through its own Desktop session or, without Desktop control, its launcher",
+  ],
   answer: [
     "answer <seat> [--tool-use <id>] [--answers <json>] [--annotations <json>] [--deny] [--message <text>]",
     "answer or deny a pending AskUserQuestion prompt on a live Desktop pipe seat and close Desktop's dialog",
@@ -207,6 +211,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "attemptLeases",
       "taskSignals",
       "setModel",
+      "setEffort",
       "answer",
       "resize",
       "recover",

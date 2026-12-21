@@ -1,14 +1,13 @@
 import { argumentsOf, requireStringField } from "./field-readers.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
+import { pipeControlCommandJson, readPipeControlCommand } from "./pipe-control-commands.ts";
 import {
   type PipeControlCapability,
   type PipeControlCommand,
   type PipeControlOutcome,
   parseCapabilities,
   parsePipeControlOutcome,
-  pipeControlCommandJson,
   pipeControlOutcomeJson,
-  readPipeControlCommand,
 } from "./pipe-control-wire.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireString } from "./result-field-readers.ts";
