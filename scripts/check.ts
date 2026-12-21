@@ -25,6 +25,7 @@ interface Step {
 type StepPlan = Step | (() => Promise<Step>);
 
 const root = Bun.fileURLToPath(new URL("..", import.meta.url));
+const isPreReview = Bun.argv.includes("--pre-review");
 
 function errorCodeOf(error: unknown): string | undefined {
   if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
@@ -141,11 +142,15 @@ const install: Step = {
 // done before they run, and so is every worker's: a stale library has each of them start cargo at once, which blocks
 // on cargo's own lock and says nothing while it waits (test-full.ts builds it for the same reason).
 const independent: StepPlan[] = [];
-if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
-  independent.push({ name: "build-native", command: ["bun", "scripts/build-native.ts"] });
+if (isPreReview) {
+  independent.push(wholeTree("biome, the whole tree"));
+} else {
+  if (await Bun.file(`${root}packages/screen-engine/native/Cargo.toml`).exists()) {
+    independent.push({ name: "build-native", command: ["bun", "scripts/build-native.ts"] });
+  }
+  independent.push(biomeStep);
 }
 independent.push(
-  biomeStep,
   {
     name: "dependency-cruiser",
     command: toolCommand("depcruise", "--config", ".dependency-cruiser.mjs", "apps", "packages", "scripts"),
@@ -168,14 +173,16 @@ independent.push(
 // The tests run alone, on their own workers, so what they hold adds to nothing else's.
 const testsThenParity: StepPlan[] = [];
 const testReport = `${TEMP_FOLDER}/seatd-check-tests-${crypto.randomUUID()}.xml`;
-if (await hasTests()) {
+if (isPreReview) {
+  testsThenParity.push({ name: "pre-review units", command: ["bun", "scripts/pre-review-tests.ts"] });
+} else if (await hasTests()) {
   testsThenParity.push({
     name: "bun test",
     command: testCommand(testReport),
     afterwards: (): Promise<string | undefined> => testReportVerdict(testReport),
   });
 }
-if (await Bun.file(`${root}scripts/parity.ts`).exists()) {
+if (!isPreReview && (await Bun.file(`${root}scripts/parity.ts`).exists())) {
   testsThenParity.push({ name: "parity", command: ["bun", "scripts/parity.ts"] });
 }
 
@@ -281,9 +288,13 @@ if (installFailure === undefined) {
   failed.push(installFailure);
 }
 
+let label = "check";
+if (isPreReview) {
+  label = "pre-review";
+}
 if (failed.length === 0) {
-  console.log("\ncheck passed");
+  console.log(`\n${label} passed`);
 } else {
-  console.log(`\ncheck failed: ${failed.join(", ")}`);
+  console.log(`\n${label} failed: ${failed.join(", ")}`);
   process.exitCode = 1;
 }

@@ -1,6 +1,7 @@
 import type { AcpAnswer } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { moveTurn } from "./acp-turn-phase.service.ts";
 import type { ActivePrompt, TurnSteerState } from "./acp-turn-steer.types.ts";
 
 /*
@@ -72,8 +73,7 @@ function isReplyTheTurnsEnd(state: AcpSessionState): boolean {
 /** Ends the Desktop turn at `agy`'s reply: from here what `agy` streams is its own, never this turn's. */
 function endTurnAtReply(state: AcpSessionState): void {
   if (isReplyTheTurnsEnd(state)) {
-    state.isTurnRunning = false;
-    state.isFinalizingTurn = true;
+    moveTurn(state, "replied");
     state.steer.replied?.resolve();
   }
 }
@@ -84,8 +84,7 @@ function endTurnAtReply(state: AcpSessionState): void {
  */
 function endTurnAtSettledReply(state: AcpSessionState): void {
   if (isReplyReadyToEnd(state)) {
-    state.isTurnRunning = false;
-    state.isFinalizingTurn = true;
+    moveTurn(state, "replied");
     state.steer.replied?.resolve();
   }
 }

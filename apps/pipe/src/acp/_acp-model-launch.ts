@@ -1,13 +1,16 @@
 import { createFakeAgy, type FakeAgy } from "./_acp-fake.ts";
 import {
-  type AgentVariant,
-  answerConfig,
-  type Held,
-  MODEL_ROSTER,
-  startingHeld,
-} from "./_acp-model-config.ts";
+  ENDED,
+  START_FAILURE,
+  STEER_ANSWER,
+  STOPPING_REFUSAL,
+  WAITING_REFUSAL,
+} from "./_acp-model-answers.ts";
+import { answerConfig, MODEL_ROSTER, startingHeld } from "./_acp-model-config.ts";
+import type { ConfigEvent } from "./_acp-model-config-event.ts";
+import type { Launch, LaunchWorld, OpenPrompt } from "./_acp-model-launch.types.ts";
 import { isAsking, noteReply, readQuestions, readQuestionsAtClose } from "./_acp-model-questions.ts";
-import { forgetPrompts, loseUnread, type ModelReads, noteTaken, settleReads } from "./_acp-model-reads.ts";
+import { forgetPrompts, loseUnread, noteTaken, settleReads } from "./_acp-model-reads.ts";
 import { endingOf, promptMessagesOf, type TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpConnection, AcpSessionDeps, JsonRecord, JsonValue } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
@@ -16,57 +19,6 @@ import { stringField } from "./acp-json.policy.ts";
  * Each launch of `agy` in the session model: prompts are taken or refused at the door, and steered prompts follow
  * `agentVariant` (`steer_done`, `steer_cancelled`, or `queue`). Answers and unread questions share one ordered channel.
  */
-
-const ENDED: AcpAnswer = { kind: "ended" };
-const END_TURN: AcpAnswer = { kind: "result", result: { stopReason: "end_turn" } };
-const CANCELLED_TURN: AcpAnswer = { kind: "result", result: { stopReason: "cancelled" } };
-const STEER_ANSWER: ReadonlyMap<AgentVariant, AcpAnswer> = new Map([
-  ["steer_done", END_TURN],
-  ["steer_cancelled", CANCELLED_TURN],
-]);
-const START_FAILURE = "agy could not be started";
-const INTERNAL_ERROR = -32_603;
-const NOT_ADDED = "Can't add this prompt to session agy-sess-1: ";
-const WAITING_REFUSAL: AcpAnswer = {
-  kind: "refused",
-  code: INTERNAL_ERROR,
-  message: `${NOT_ADDED}the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`,
-};
-const STOPPING_REFUSAL: AcpAnswer = {
-  kind: "refused",
-  code: INTERNAL_ERROR,
-  message: `${NOT_ADDED}the running prompt is being cancelled; wait for it to finish, then send this prompt again`,
-};
-
-interface OpenPrompt {
-  readonly prompt: number;
-  readonly answer: PromiseWithResolvers<AcpAnswer>;
-}
-
-interface Launch {
-  readonly index: number;
-  readonly agent: FakeAgy;
-  readonly running: OpenPrompt[];
-  readonly written: { readonly open: OpenPrompt; readonly answer: AcpAnswer }[];
-  readonly unread: JsonRecord[];
-  readonly held: Held;
-  readonly opening: PromiseWithResolvers<AcpAnswer>[];
-  hasTakenPrompt: boolean;
-  readonly changing: { readonly done: PromiseWithResolvers<AcpAnswer>; readonly answer: AcpAnswer }[];
-  isStopping: boolean;
-  isClosed: boolean;
-  hasExited: boolean;
-}
-
-interface LaunchWorld {
-  readonly launches: Launch[];
-  readonly trace: TraceEvent[];
-  promptCount: number;
-  canStart: boolean;
-  isOpenSlow: boolean;
-  readonly agentVariant: AgentVariant;
-  readonly reads: ModelReads;
-}
 
 function endPrompt(world: Pick<LaunchWorld, "trace">, open: OpenPrompt, answer: AcpAnswer): void {
   const isAtDoor = answer === WAITING_REFUSAL || answer === STOPPING_REFUSAL;
@@ -96,7 +48,10 @@ function deliver(world: Pick<LaunchWorld, "trace">, launch: Launch): void {
     world.trace.push({ kind: "opened", launch: launch.index });
     open.resolve({ kind: "result", result: MODEL_ROSTER });
   }
-  for (const { done, answer } of launch.changing.splice(0)) {
+  for (const { done, answer, asked } of launch.changing.splice(0)) {
+    if (asked !== undefined) {
+      asked.isHeld = false;
+    }
     done.resolve(answer);
   }
   readQuestions(launch);
@@ -172,12 +127,21 @@ function openAnswer(world: LaunchWorld, launch: Launch): Promise<AcpAnswer> | Ac
   return open.promise;
 }
 
-function slowly(world: LaunchWorld, launch: Launch, answer: AcpAnswer): Promise<AcpAnswer> | AcpAnswer {
+/** `answer`, held while `agy`'s open is slow; `asked` notes whether it is held (`isHeld`). */
+function slowly(
+  world: LaunchWorld,
+  launch: Launch,
+  answer: AcpAnswer,
+  asked?: ConfigEvent,
+): Promise<AcpAnswer> | AcpAnswer {
   if (!(world.isOpenSlow && launch.hasTakenPrompt)) {
     return answer;
   }
   const done = Promise.withResolvers<AcpAnswer>();
-  launch.changing.push({ done, answer });
+  if (asked !== undefined) {
+    asked.isHeld = true;
+  }
+  launch.changing.push({ done, answer, asked });
   return done.promise;
 }
 
@@ -197,7 +161,12 @@ function respondTo(
     return openAnswer(world, self);
   }
   if (request.method === "session/set_config_option") {
-    return slowly(world, self, answerConfig(world.trace, self, request.params));
+    const before = world.trace.length;
+    const answer = answerConfig(world.trace, self, request.params);
+    const asked = world.trace
+      .slice(before)
+      .find((event: TraceEvent): event is ConfigEvent => event.kind === "config");
+    return slowly(world, self, answer, asked);
   }
   if (request.method === "session/set_mode") {
     world.trace.push({
@@ -294,5 +263,4 @@ function startAgyIn(world: LaunchWorld): AcpSessionDeps["startAgy"] {
   };
 }
 
-export type { Launch, LaunchWorld };
-export { deliver, END_TURN, ENDED, endOpens, endPrompt, finishRunning, START_FAILURE, startAgyIn };
+export { deliver, endOpens, endPrompt, finishRunning, startAgyIn };

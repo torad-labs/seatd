@@ -9,6 +9,7 @@ import {
   type LineStream,
   type SessionHarness,
 } from "./_acp-fake.ts";
+import { ENDED } from "./_acp-model-answers.ts";
 import {
   argvOf,
   DEFAULT_FLAGS,
@@ -16,16 +17,8 @@ import {
   MODEL_START_MS,
   MODEL_WAIT_MS,
 } from "./_acp-model-config.ts";
-import {
-  deliver,
-  ENDED,
-  endOpens,
-  endPrompt,
-  finishRunning,
-  type Launch,
-  type LaunchWorld,
-  startAgyIn,
-} from "./_acp-model-launch.ts";
+import { deliver, endOpens, endPrompt, finishRunning, startAgyIn } from "./_acp-model-launch.ts";
+import type { Launch, LaunchWorld } from "./_acp-model-launch.types.ts";
 import { readQuestions } from "./_acp-model-questions.ts";
 import { createModelReads, loseUnread } from "./_acp-model-reads.ts";
 import { noteServed } from "./_acp-model-served.ts";

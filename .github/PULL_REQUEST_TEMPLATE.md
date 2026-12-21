@@ -25,7 +25,7 @@
 ## Checklist
 
 - [ ] Full CI is green on Linux and macOS, independent review is resolved, and the ACP sweep passed if applicable.
-- [ ] Scoped checks pass on the files I changed (Biome, ast-grep, typecheck, the relevant tests).
+- [ ] Before requesting review: `bun run pre-review` passed on the clean candidate SHA, plus the relevant focused tests.
 - [ ] New or changed behavior is covered by behavior tests. Tests use the real `.memory.ts` implementations, with fakes only at the edges (PTY, systemd, clock, socket), and no test is skipped or left as todo.
 - [ ] State-machine changes update the machine's transition table and its `*.machine.test.ts` cases together.
 - [ ] Documentation is updated: `README.md` and the relevant guide in `docs/` for user-facing or architectural changes.

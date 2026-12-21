@@ -9,6 +9,7 @@ import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { moveTurn } from "./acp-turn-phase.service.ts";
 import { beginSteerableTurn, steerQueuedUser } from "./acp-turn-steer.service.ts";
 
 /* The start of a person's or a peer's turn, once `agy` has been given its prompt. */
@@ -41,8 +42,7 @@ function beginPromptTurn(
   live: LiveSession,
   prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string; readonly isResent: boolean },
 ): void {
-  state.isTurnRunning = true;
-  state.isFinalizingTurn = false;
+  moveTurn(state, "began");
   state.hasTurnDrawnOutput = false;
   // A message given again to an `agy` opened in place of a lost one (`reviveAndResendPrompt`) is the same turn: its
   // Stop and the steers it already had are kept. Any other is a turn of its own.
