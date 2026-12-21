@@ -35,7 +35,7 @@ function nextLaunchOf(
   return {
     ...state,
     initial: boundLaunchOf(state),
-    permissionMode: state.modes.carried,
+    permissionMode: state.modes.carried(),
     sessionId: freshSessionId ?? state.sessionId,
   };
 }

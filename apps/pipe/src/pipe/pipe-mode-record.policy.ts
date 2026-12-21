@@ -148,5 +148,21 @@ function modeCarried(record: ModeRecord): ModeRecord {
   };
 }
 
+/**
+ * Whether the session is settled in bypass: launched in it, moved into it with the program's acceptance, or said to
+ * be in it by the program, and not asked off it since. A bypass only asked for does not count.
+ */
+function isBypassSettled(record: ModeRecord): boolean {
+  return modeCarried(record).launched === BYPASS_MODE;
+}
+
 export type { ModeRecord };
-export { modeAnswered, modeCarried, modeRequested, modeSaid, modeUnanswerable, newModeRecord };
+export {
+  isBypassSettled,
+  modeAnswered,
+  modeCarried,
+  modeRequested,
+  modeSaid,
+  modeUnanswerable,
+  newModeRecord,
+};
