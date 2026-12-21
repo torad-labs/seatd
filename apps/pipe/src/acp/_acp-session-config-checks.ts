@@ -1,5 +1,5 @@
+import { START_FAILURE } from "./_acp-model-answers.ts";
 import { desktopOf, isOfferedDesktopModel } from "./_acp-model-config.ts";
-import { START_FAILURE } from "./_acp-model-launch.ts";
 import type { Trace } from "./_acp-model-trace.ts";
 import {
   isRefusedWhenAsked,
@@ -135,17 +135,22 @@ function refusalStage(refusal: Refusal): "at open" | "while running" {
 }
 
 /**
- * The refusals of `agy`'s that may be a change's reason: those of the value asked for, else those of any option at an
- * open (the open the change started failed on another option).
+ * Whether `refusal` failed an open itself (so any change waiting on that open may carry it): a refused initial effort
+ * leaves the open standing (`acp-open-handshake.service.ts`), so it accounts only for a change asking for that value.
  */
+function failsOpen(refusal: Refusal): boolean {
+  return refusal.isAtOpen && refusal.option !== "thought_level";
+}
+
 function reasonsFor(reply: PickerReply): readonly Refusal[] {
-  const asked = reply.refusals.filter(
+  const delivered = reply.refusals.filter((refusal: Refusal): boolean => refusal.isHeld !== true);
+  const asked = delivered.filter(
     (refusal: Refusal): boolean => reply.value === refusal.value || reply.value === desktopOf(refusal.value),
   );
   if (asked.length > 0) {
     return asked;
   }
-  return reply.refusals.filter((refusal: Refusal): boolean => refusal.isAtOpen);
+  return delivered.filter(failsOpen);
 }
 
 /** The refusal a change's error must carry: the last of those that may be its reason. */
@@ -153,15 +158,12 @@ function refusalFor(reply: PickerReply): Refusal | undefined {
   return reasonsFor(reply).at(-1);
 }
 
-/**
- * Every reason that reached the translator while `reply`'s change waited and may have been its own: each refusal of
- * the value it asked for, each refusal at an open (one the change started may fail on another option), and each start
- * of `agy` that failed. A refusal is named by itself; a failed start by where it is in the trace.
- */
+/** Every delivered refusal or failed start while `reply`'s change waited that may have been its own reason. */
 function reasonsWhileWaiting(reply: PickerReply): readonly (Refusal | number)[] {
   const refusals = reply.refusals.filter(
     (refusal: Refusal): boolean =>
-      refusal.isAtOpen || reply.value === refusal.value || reply.value === desktopOf(refusal.value),
+      refusal.isHeld !== true &&
+      (failsOpen(refusal) || reply.value === refusal.value || reply.value === desktopOf(refusal.value)),
   );
   return [...refusals, ...reply.startFailures];
 }
@@ -206,12 +208,32 @@ function isEachCarriedOnce(reasons: readonly (Refusal | number)[], others: reado
   return reasons.every((_reason: Refusal | number, at: number): boolean => place(at, new Set()));
 }
 
-/**
- * Whether the session's close cut `reply`'s change off before `agy` gave a reason for it: its handler says so, or the
- * close answers it as one still owed when every reason `agy` gave while it waited is carried by the reply to another
- * change, one reply to each. A reason no other reply carries, a refused open or a failed start included, is this
- * change's, so a later launch the close ended, or another reply with the same words, does not account for it.
- */
+function overlapsAny(group: ReadonlySet<PickerReply>, other: PickerReply): boolean {
+  return [...group].some(
+    (member: PickerReply): boolean => other.sentAt < member.at && member.sentAt < other.at,
+  );
+}
+
+/** Connected wave of overlapping changes under `reply`'s id (excluding reads); a reuse after drain starts a new wave. */
+function overlappingGroupOf(reply: PickerReply, replies: readonly PickerReply[]): readonly PickerReply[] {
+  const candidates = replies.filter(
+    (other: PickerReply): boolean => other.id === reply.id && other.subtype !== "get_settings",
+  );
+  const group = new Set<PickerReply>([reply]);
+  let hasAdded = true;
+  while (hasAdded) {
+    hasAdded = false;
+    for (const other of candidates) {
+      if (!group.has(other) && overlapsAny(group, other)) {
+        group.add(other);
+        hasAdded = true;
+      }
+    }
+  }
+  return [...group];
+}
+
+/** Whether the session's close cut `reply`'s change off before `agy` gave a reason for it. */
 function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[]): boolean {
   if (!reply.hasClosedBeforeAnswer) {
     return false;
@@ -219,8 +241,11 @@ function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[
   if (reply.error === CLOSED_BEFORE_ANSWER) {
     return true;
   }
-  const others = replies.filter((other: PickerReply): boolean => other !== reply);
-  return reply.error === CLOSED_UNANSWERED && isEachCarriedOnce(reasonsWhileWaiting(reply), others);
+  const others = replies.filter(
+    (other: PickerReply): boolean => other !== reply && other.subtype !== "get_settings",
+  );
+  const reasons = new Set(overlappingGroupOf(reply, replies).flatMap(reasonsWhileWaiting));
+  return reply.error === CLOSED_UNANSWERED && isEachCarriedOnce([...reasons], others);
 }
 
 /** What a refused change's error leaves out of `agy`'s reason, if anything. */

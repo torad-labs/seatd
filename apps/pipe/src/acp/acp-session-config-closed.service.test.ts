@@ -16,12 +16,11 @@ const NEON_ID: string = OFFERED_MODELS[0]?.upstream ?? "";
 const REFUSED = 'Thinking level "low" is not offered for model "Gemini 4 Neon"';
 const HIDDEN = "an error leaving out agy's refusal of thought_level while running";
 
+function effort(id: string, effortLevel: string): TraceEvent {
+  return { kind: "control", id, request: { subtype: "apply_flag_settings", settings: { effortLevel } } };
+}
 function effortLow(id: string): TraceEvent {
-  return {
-    kind: "control",
-    id,
-    request: { subtype: "apply_flag_settings", settings: { effortLevel: "low" } },
-  };
+  return effort(id, "low");
 }
 
 /** `agy` opens, `changes` happen, Desktop's input closes, and the session closes `agy`. */
@@ -55,15 +54,10 @@ test("a change whose own refusal reached the translator, answered by the close a
   expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
 });
 
-/** Desktop reads what `agy` holds: a request that asks `agy` to change nothing. */
-function readsSettings(id: string): TraceEvent {
-  return { kind: "control", id, request: { subtype: "get_settings" } };
-}
-
 test("a read repeating agy's words answers for no change, so the close's fallback still hides the reason", () => {
   const trace = closedAfter([
     effortLow("d-2"),
-    readsSettings("d-3"),
+    getSettings("d-3"),
     REFUSAL,
     refusal("d-3", `agy refused: ${REFUSED}`),
     ...CLOSE,
@@ -117,7 +111,19 @@ test("one reply carrying agy's words accounts for one refusal, not for the two g
  */
 
 const START_HIDDEN = "an error leaving out why agy could not start";
+const START_FAILURE = "agy could not be started";
 const XENON_ID = "gem-4-xenon";
+
+/** An open of launch `launch` on Xenon, which the roster does not offer: `agy` refuses its model. */
+function xenonRefused(launch: number): TraceEvent {
+  return {
+    kind: "config",
+    launch,
+    option: "model",
+    value: XENON_ID,
+    refusal: `model ${XENON_ID} is not offered`,
+  };
+}
 
 function setNeon(id: string): TraceEvent {
   return { kind: "control", id, request: { subtype: "set_model", model: OFFERED_MODELS[0]?.desktop ?? "" } };
@@ -145,22 +151,13 @@ test("a pick that found agy could not be started, answered by a later launch's c
 });
 
 test("a pick waiting while another's start failed, which that one's reply carried, is cut off by the close", () => {
-  const trace = startFailedThenClosed(
-    [setNeon("d-2"), setNeon("d-3")],
-    [refusal("d-3", "agy could not be started")],
-  );
+  const trace = startFailedThenClosed([setNeon("d-2"), setNeon("d-3")], [refusal("d-3", START_FAILURE)]);
   expect(hiddenOf(trace)).toEqual([]);
 });
 
-test("an effort whose open was refused on its model is not excused by a later refusal of the effort on another", () => {
-  const xenonRefused = (launch: number): TraceEvent => ({
-    kind: "config",
-    launch,
-    option: "model",
-    value: XENON_ID,
-    refusal: `model ${XENON_ID} is not offered`,
-  });
-  const trace: Trace = [
+/** Open fails on Xenon, `d-2` effort fails on Xenon, `d-3` switches to Neon on launch 2, then `tail` runs. */
+function xenonEffortThenNeon(tail: readonly TraceEvent[]): Trace {
+  return [
     { kind: "control", id: "d-1", request: { subtype: "initialize" } },
     { kind: "opened", launch: 0 },
     xenonRefused(0),
@@ -174,12 +171,55 @@ test("an effort whose open was refused on its model is not excused by a later re
     { kind: "opened", launch: 2 },
     { kind: "config", launch: 2, option: "model", value: NEON_ID, refusal: undefined },
     answer("d-3"),
+    ...tail,
+  ];
+}
+
+test("an effort whose open was refused on its model is not excused by a later refusal of the effort on another", () => {
+  const trace = xenonEffortThenNeon([
     effortLow("d-4"),
     { ...REFUSAL, launch: 2 },
     refusal("d-4", `agy refused: ${REFUSED}`),
     { kind: "input_closed" },
     { kind: "closed", launch: 2 },
     refusal("d-2", CLOSED_UNANSWERED),
-  ];
+  ]);
   expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
+});
+
+/*
+ * The review of #444, round four: a read of the settings carries no change's reason, even when it repeats one; a
+ * request sent again under the id of one still waiting owes its own answer, so what either waited through counts for
+ * both; and a refusal `agy` held and ended without giving never reached the translator, so it is no reason owed.
+ */
+
+function getSettings(id: string): TraceEvent {
+  return { kind: "control", id, request: { subtype: "get_settings" } };
+}
+
+test("a read repeating why agy could not start carries no change's reason: the pick the close answered hides it", () => {
+  const trace = startFailedThenClosed([setNeon("d-2"), getSettings("d-3")], [refusal("d-3", START_FAILURE)]);
+  expect(hiddenOf(trace)).toEqual([[START_HIDDEN, "d-2"]]);
+});
+
+test("an effort sent again under its id leaves the first one's refused open owed, though another reply came", () => {
+  const trace = xenonEffortThenNeon([
+    effortLow("d-2"),
+    { ...REFUSAL, launch: 2 },
+    refusal("d-2", `agy refused: ${REFUSED}`),
+    { kind: "input_closed" },
+    { kind: "closed", launch: 2 },
+    refusal("d-2", CLOSED_UNANSWERED),
+  ]);
+  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
+});
+
+test("a refusal agy held and ended without giving never reached the translator: the close's answer hides nothing", () => {
+  const trace = closedAfter([
+    effortLow("d-2"),
+    { ...REFUSAL, isHeld: true },
+    ...CLOSE,
+    refusal("d-2", CLOSED_UNANSWERED),
+  ]);
+  expect(hiddenOf(trace)).toEqual([]);
 });
