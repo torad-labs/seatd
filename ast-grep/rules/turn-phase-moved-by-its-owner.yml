@@ -15,6 +15,46 @@ ignores:
   - "apps/pipe/src/acp/**/*.test.ts"
   - "apps/pipe/src/acp/**/_*.ts"
   - "apps/pipe/src/acp/acp-turn-phase.service.ts"
+utils:
+  phase-key-string:
+    any:
+      - { kind: string, regex: "^[\"'](isTurnRunning|isFinalizingTurn)[\"']$" }
+      - { kind: template_string, regex: "^`(isTurnRunning|isFinalizingTurn)`$" }
+  expr-wrapper:
+    any:
+      - { kind: as_expression }
+      - { kind: satisfies_expression }
+      - { kind: parenthesized_expression }
+      - { kind: type_assertion }
+      - { kind: non_null_expression }
+  phase-key-expr:
+    any:
+      - matches: phase-key-string
+      - all:
+          - matches: expr-wrapper
+          - has:
+              matches: phase-key-string
+              stopBy: { not: { matches: expr-wrapper } }
+  phase-object:
+    kind: object
+    has:
+      any:
+        - kind: pair
+          has:
+            field: key
+            any:
+              - { kind: property_identifier, regex: "^(isTurnRunning|isFinalizingTurn)$" }
+              - { kind: string, regex: "^[\"'](isTurnRunning|isFinalizingTurn)[\"']$" }
+              - { kind: computed_property_name, has: { matches: phase-key-expr } }
+        - { kind: shorthand_property_identifier, regex: "^(isTurnRunning|isFinalizingTurn)$" }
+  phase-object-expr:
+    any:
+      - matches: phase-object
+      - all:
+          - matches: expr-wrapper
+          - has:
+              matches: phase-object
+              stopBy: { not: { matches: expr-wrapper } }
 rule:
   any:
     - kind: assignment_expression
@@ -29,17 +69,24 @@ rule:
         has: { field: property, regex: "^(isTurnRunning|isFinalizingTurn)$" }
     - kind: call_expression
       all:
-        - has:
-            field: function
-            regex: "^(Object\\.(assign|defineProperty|defineProperties)|Reflect\\.(set|defineProperty|deleteProperty))$"
+        - has: { field: function, regex: "^Object\\.assign$" }
         - has:
             field: arguments
-            any:
-              - has:
-                  kind: object
-                  has:
-                    any:
-                      - kind: pair
-                        has: { field: key, regex: "^[\"']?(isTurnRunning|isFinalizingTurn)[\"']?$" }
-                      - { kind: shorthand_property_identifier, regex: "^(isTurnRunning|isFinalizingTurn)$" }
-              - has: { kind: string, regex: "^[\"'`](isTurnRunning|isFinalizingTurn)[\"'`]$" }
+            has:
+              all:
+                - not: { nthChild: 1 }
+                - matches: phase-object-expr
+    - kind: call_expression
+      all:
+        - has: { field: function, regex: "^Object\\.defineProperties$" }
+        - has:
+            field: arguments
+            has: { nthChild: 2, matches: phase-object-expr }
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            regex: "^(Object\\.defineProperty|Reflect\\.(set|defineProperty|deleteProperty))$"
+        - has:
+            field: arguments
+            has: { nthChild: 2, matches: phase-key-expr }
