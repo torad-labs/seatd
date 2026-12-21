@@ -30,13 +30,11 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  *   its reply, of the option changed (or of any, when the open the change started failed on another), or why `agy`
  *   could not start, never a fixed sentence that hides it. An `agy` that exited while opening, or one whose session
  *   closed before its answer reached the translator, gave no reason: the error then says the session closed, in the
- *   words of the change's own handler or of the close's answer to every request still owed one (a change waiting
- *   behind another when the session closed was never asked of `agy`).
+ *   words of the change's own handler, or of the close's answer to every request still owed one when each refusal
+ *   `agy` gave meanwhile answered another change (a change waiting behind another when the session closed was never
+ *   asked of `agy`).
  * A message an effort refusal keeps from running is the flow invariants' case (`_acp-session-flow-checks.ts`).
  */
-
-/** What a change cut off by the session's close is answered: by its handler, or by the close for any still owed. */
-const CLOSED_ANSWERS: readonly string[] = [CLOSED_BEFORE_ANSWER, CLOSED_UNANSWERED];
 
 function appliedOf(reply: PickerReply): {
   readonly model: string | undefined;
@@ -136,10 +134,31 @@ function refusalFor(reply: PickerReply): Refusal | undefined {
   return reply.refusals.findLast(isAsked) ?? reply.refusals.findLast((refusal) => refusal.isAtOpen);
 }
 
-/** What a refused change's error leaves out of `agy`'s reason, if anything. */
-function hiddenReasonOf(reply: PickerReply): string | undefined {
+/**
+ * Whether the session's close cut `reply`'s change off before `agy` gave a reason for it: its handler says so, or the
+ * close answers it as one still owed when no refusal of its own reached the translator, each `agy` gave being carried
+ * by the reply to another change (`replies`). One of its own that reached the translator is a reason the error owes.
+ */
+function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[]): boolean {
+  if (!reply.hasClosedBeforeAnswer) {
+    return false;
+  }
+  if (reply.error === CLOSED_BEFORE_ANSWER) {
+    return true;
+  }
   const refusal = refusalFor(reply);
-  if (reply.hasDiedOpening || (reply.hasClosedBeforeAnswer && CLOSED_ANSWERS.includes(reply.error))) {
+  const isCarriedElsewhere = (other: PickerReply): boolean =>
+    other !== reply &&
+    refusal !== undefined &&
+    other.refusals.includes(refusal) &&
+    other.error.includes(refusal.words);
+  return reply.error === CLOSED_UNANSWERED && (refusal === undefined || replies.some(isCarriedElsewhere));
+}
+
+/** What a refused change's error leaves out of `agy`'s reason, if anything. */
+function hiddenReasonOf(reply: PickerReply, replies: readonly PickerReply[]): string | undefined {
+  const refusal = refusalFor(reply);
+  if (reply.hasDiedOpening || isClosedBeforeReason(reply, replies)) {
     return undefined;
   }
   if (reply.hasStartFailed) {
@@ -163,7 +182,7 @@ function reasonViolations(replies: readonly PickerReply[]): readonly Violation[]
   return replies
     .filter((reply) => reply.subtype !== "get_settings" && !reply.isSuccess)
     .flatMap((reply) => {
-      const subject = hiddenReasonOf(reply);
+      const subject = hiddenReasonOf(reply, replies);
       if (subject === undefined) {
         return [];
       }
