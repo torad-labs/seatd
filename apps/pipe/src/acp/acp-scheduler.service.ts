@@ -22,13 +22,31 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 type Queue = AcpSessionState["queuedActions"];
 
+/** The writable array behind each session's queue, found by the read-only view the session holds. */
 const WRITABLE = new WeakMap<Queue, QueuedAction[]>();
+
+function refuseWrite(): never {
+  throw new TypeError("the translator's queue changes only through acp-scheduler.service.ts");
+}
+
+/**
+ * What the session holds: a live view of its queue that reads like the array and refuses every write, so neither a
+ * cast nor `Object.assign` nor an array method borrowed by `call` reaches the array behind it.
+ */
+const READ_ONLY: ProxyHandler<QueuedAction[]> = {
+  set: refuseWrite,
+  defineProperty: refuseWrite,
+  deleteProperty: refuseWrite,
+  setPrototypeOf: refuseWrite,
+  preventExtensions: refuseWrite,
+};
 
 /** A session's queue, empty, which only this file can change. */
 function createQueue(): Queue {
   const queue: QueuedAction[] = [];
-  WRITABLE.set(queue, queue);
-  return queue;
+  const view: Queue = new Proxy(queue, READ_ONLY);
+  WRITABLE.set(view, queue);
+  return view;
 }
 
 function writableOf(state: Pick<AcpSessionState, "queuedActions">): QueuedAction[] {
@@ -58,14 +76,19 @@ function reorderQueue(
   order: readonly QueuedAction[],
 ): boolean {
   const queue = writableOf(state);
-  const isSameMembers =
-    order.length === queue.length &&
-    new Set(order).size === order.length &&
-    order.every((action) => queue.includes(action));
-  if (!isSameMembers) {
+  if (order.length !== queue.length) {
     return false;
   }
-  queue.splice(0, queue.length, ...order);
+  // Each place in `order` must name a member not named before; a hole names none.
+  const unplaced = new Set(queue);
+  for (const action of order) {
+    if (!unplaced.delete(action)) {
+      return false;
+    }
+  }
+  for (const [at, action] of order.entries()) {
+    queue[at] = action;
+  }
   return true;
 }
 
@@ -100,9 +123,19 @@ function removeWhere(
 ): QueuedAction[] {
   const queue = writableOf(state);
   const removed = queue.filter(isRemoved);
-  if (removed.length > 0) {
-    queue.splice(0, queue.length, ...queue.filter((action) => !removed.includes(action)));
+  if (removed.length === 0) {
+    return removed;
   }
+  // Compacted in place, so no depth of queue is passed as arguments.
+  const gone = new Set(removed);
+  let kept = 0;
+  for (const action of queue) {
+    if (!gone.has(action)) {
+      queue[kept] = action;
+      kept += 1;
+    }
+  }
+  queue.length = kept;
   return removed;
 }
 
