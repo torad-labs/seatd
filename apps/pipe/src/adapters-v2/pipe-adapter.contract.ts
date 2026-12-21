@@ -42,4 +42,16 @@ function adapterContract(name: string, fixture: Fixture): void {
   });
 }
 
-export { adapterContract, observe };
+// Bun 1.4.5 can stall concurrent subprocess tests in the rejects matcher (oven-sh/bun#45365).
+async function failureOf(operation: Promise<unknown>): Promise<string> {
+  const failure = await operation.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  if (!(failure instanceof Error)) {
+    throw new Error("expected an adapter error");
+  }
+  return failure.message;
+}
+
+export { adapterContract, failureOf, observe };

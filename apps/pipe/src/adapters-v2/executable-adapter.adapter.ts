@@ -24,12 +24,25 @@ async function* records(child: Child): Records {
   }
   throw new Error("adapter closed its output");
 }
-function isResult(value: unknown, catalog: AdapterCatalog, generation: number): value is DriverResult {
+function isResult(
+  value: unknown,
+  catalog: AdapterCatalog,
+  generation: number,
+  retiring: number | undefined,
+): value is DriverResult {
   if (!(isObject(value) && Array.isArray(value.facts) && Array.isArray(value.input))) {
     return false;
   }
-  if (!value.facts.every((fact) => isCatalogFact(fact, catalog) && fact.generation === generation)) {
-    return false;
+  let inRetirement = retiring !== undefined && value.outcome === "accepted";
+  for (const fact of value.facts) {
+    if (!isCatalogFact(fact, catalog)) {
+      return false;
+    }
+    if (fact.generation === generation) {
+      inRetirement = false;
+    } else if (!inRetirement || fact.generation !== retiring) {
+      return false;
+    }
   }
   if (
     !value.input.every(
@@ -78,10 +91,14 @@ class Executable implements PipeDriver, PipeObserver {
       this.child.stdin.write(wire);
       await this.child.stdin.flush();
       const { value } = await this.replies.next();
+      let retiring: number | undefined;
+      if (request.kind === "replace") {
+        retiring = this.generation;
+      }
       if (
         !isObject(value) ||
         value.sequence !== this.sequence ||
-        !isResult(value, this.catalog, generation)
+        !isResult(value, this.catalog, generation, retiring)
       ) {
         throw new Error("invalid adapter response");
       }

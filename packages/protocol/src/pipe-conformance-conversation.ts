@@ -53,6 +53,25 @@ class ConversationTrace {
       this.turns.size > 0 || Array.from(this.inputs.values()).some((f) => NEXT[f.payload.status].length > 0)
     );
   }
+  carries(fact: CoreFact, parent: string): boolean {
+    if (fact.name !== "input") {
+      return false;
+    }
+    const prior = this.inputs.get(fact.payload.input);
+    return prior?.payload.status === "requeued" && prior.id === parent;
+  }
+  advance(): void {
+    // Only explicitly deferred work crosses a generation. Turn ids stay source-wide.
+    for (const [input, last] of this.inputs) {
+      if (last.payload.status !== "requeued") {
+        if (NEXT[last.payload.status].length > 0) {
+          throw new Error("unfinished input at generation change");
+        }
+        this.inputs.delete(input);
+      }
+    }
+    this.checkTurns();
+  }
   checkInput(fact: Input): void {
     const { input, status, turn } = fact.payload;
     const last = this.inputs.get(input);
@@ -144,12 +163,18 @@ class ConversationTrace {
     checkSeal(fact, active);
     this.turns.delete(turn);
   }
-  finish(): void {
+  checkTurns(): void {
     for (const turn of this.turns.values()) {
       if (turn.interrupts.size > 0) {
         throw new Error("interrupt acknowledged without causal stop");
       }
     }
+    if (this.turns.size > 0) {
+      throw new Error("unfinished turn");
+    }
+  }
+  finish(): void {
+    this.checkTurns();
     if (this.isPending) {
       throw new Error("unfinished turn or input");
     }

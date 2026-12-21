@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { verifyInterfaceConformance } from "@seatd/protocol/pipe-conformance";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
-import { adapterContract, observe } from "./pipe-adapter.contract.ts";
+import { adapterContract, failureOf, observe } from "./pipe-adapter.contract.ts";
 
 const action = { generation: 1, id: "x", actor: "owner", name: "input", payload: { text: "hi" } };
 const echo = '{"type":"user","uuid":"x","isReplay":true}\n';
@@ -145,4 +145,57 @@ test("replacement settles unanswered prompts and unconfirmed dispatch without as
   const live = await adapter.driver.receive({ generation: 2, chunk: assistant + result });
   expect(live.facts[0]?.payload.opener).toBeNull();
   expect(live.facts[1]?.payload.reply).toBe("final");
+});
+
+const identified = '{"type":"result","subtype":"success","user_message_uuid":"x","result":""}\n';
+const cancel = '{"type":"control_cancel_request","request_id":"q"}\n';
+test("a later echo or identified result binds earlier assistant text and deltas", async () => {
+  const delta =
+    '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}}\n';
+  for (const [output, expected] of [
+    [assistant + identified, "final"],
+    [delta + echo + result, "hi"],
+    [delta + assistant + echo + result, "final"],
+  ] as const) {
+    const adapter = claudeStreamAdapter("owner");
+    await adapter.driver.initialize(1);
+    const sent = await adapter.driver.act(action);
+    const facts = await observe(adapter, output);
+    const end = facts.find((fact) => fact.name === "turnEnded");
+    expect(end?.payload).toMatchObject({ opener: "x", status: "succeeded", reply: expected });
+    expect(verifyInterfaceConformance([...sent.facts, ...facts], ["conversation@1"]).ok).toBe(true);
+  }
+});
+
+test("an ambiguous reply ends incomplete and cannot leak into the next identified turn", async () => {
+  const adapter = claudeStreamAdapter("owner");
+  await adapter.driver.initialize(1);
+  const sent = await adapter.driver.act(action);
+  const facts = await observe(adapter, assistant + result);
+  expect(facts[1]?.payload).toMatchObject({ opener: null, status: "incomplete", reply: null });
+  const text = '{"type":"assistant","message":{"content":[{"type":"text","text":"next"}]}}\n';
+  const next = await observe(adapter, echo + text + identified);
+  expect(next.at(-1)?.payload).toMatchObject({ opener: "x", reply: "next" });
+  expect(verifyInterfaceConformance([...sent.facts, ...facts, ...next], ["conversation@1"]).ok).toBe(true);
+});
+
+test("a settled native id cannot be reused for a new call vulnerable to delayed cancellation", async () => {
+  const adapter = claudeStreamAdapter("owner");
+  await adapter.driver.initialize(1);
+  const facts = await observe(adapter, ask + cancel);
+  expect(verifyInterfaceConformance(facts, ["prompt@1"]).ok).toBe(true);
+  const duplicate = ask.replace('"tool"', '"another"');
+  expect(await failureOf(observe(adapter, duplicate))).toContain("reused request");
+  expect(await observe(adapter, cancel)).toEqual([]);
+});
+
+test("a failed batch cannot publish later facts with unpublished causal parents", async () => {
+  const adapter = claudeStreamAdapter("owner");
+  const { driver } = adapter;
+  await driver.initialize(1);
+  const batch = driver.receive({ generation: 1, chunk: ask + ask });
+  expect(await failureOf(batch)).toContain("reused request");
+  expect(await observe(adapter, cancel)).toEqual([]);
+  expect((await driver.act(action)).outcome).toBe("refused");
+  expect((await driver.replace(2)).outcome).toBe("refused");
 });

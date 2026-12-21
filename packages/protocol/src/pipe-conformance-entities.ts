@@ -2,6 +2,9 @@ import type { CoreFact } from "./pipe-interfaces.types.ts";
 
 type OpenPrompt = Extract<CoreFact, { name: "promptOpened" }>;
 type TaskStart = Extract<CoreFact, { name: "taskStarted" }>;
+function authoritative(fact: CoreFact): boolean {
+  return fact.evidence === "protocol" || fact.evidence === "process";
+}
 function checkAnswer(open: OpenPrompt, fact: Extract<CoreFact, { name: "promptSettled" }>): void {
   const a = open.payload;
   const b = fact.payload;
@@ -58,7 +61,7 @@ class Entities {
   }
   task(fact: Extract<CoreFact, { name: "taskStarted" | "taskEnded" }>): void {
     const { task } = fact.payload;
-    const controls = fact.evidence === "protocol" || fact.evidence === "process";
+    const controls = authoritative(fact);
     if (fact.name === "taskStarted") {
       if (this.started.has(task) || fact.payload.parent === task) {
         throw new Error("invalid task identity or parent");
@@ -79,6 +82,9 @@ class Entities {
     }
     if (fact.payload.status === "lost") {
       this.lost.add(task);
+    } else if (!controls && authoritative(start)) {
+      // A display update cannot establish quiescence. Keep waiting for authoritative closure.
+      return;
     }
     this.tasks.delete(task);
   }

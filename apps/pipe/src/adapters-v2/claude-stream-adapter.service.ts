@@ -12,14 +12,17 @@ import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
 import { framed, recordOf } from "./pipe-lines.policy.ts";
 
-interface Active {
+interface Reply {
+  text: string;
+  partial: string;
+}
+interface Active extends Reply {
   id: string;
   turn: string;
   opener: string | null;
   contributors: string[];
   stops: string[];
-  text: string;
-  partial: string;
+  isAmbiguous: boolean;
 }
 function ending(frame: Fields): CorePayloads["turnEnded"]["status"] {
   if (frame.subtype === "interrupted" || frame.stop_reason === "interrupted") {
@@ -39,6 +42,7 @@ class ClaudeStream implements Protocol {
   readonly results: Set<string>;
   readonly used = new Set<string>();
   active: Active | undefined;
+  unbound: (Reply & { candidates: Set<string> }) | undefined;
   sequence = 0;
   constructor(source: Evidence, owner: string, results: Set<string>) {
     this.source = source;
@@ -82,11 +86,22 @@ class ClaudeStream implements Protocol {
     }
     return this.requests.answer(action);
   }
-  begin(opener: string | null, parents: string[]): AdapterFact {
+  begin(opener: string | null, parents: string[], isAmbiguous = false): AdapterFact {
     this.sequence += 1;
     const turn = `${this.source.generation}:turn:${this.sequence}`;
     const fact = this.source.fact("turnOpened", { turn, opener }, { parents });
-    this.active = { turn, opener, id: fact.id, contributors: [], stops: [], text: "", partial: "" };
+    const reply = this.unbound;
+    this.unbound = undefined;
+    this.active = {
+      turn,
+      opener,
+      id: fact.id,
+      contributors: [],
+      stops: [],
+      text: reply?.text ?? "",
+      partial: reply?.partial ?? "",
+      isAmbiguous: isAmbiguous || (reply !== undefined && opener !== null && !reply.candidates.has(opener)),
+    };
     return fact;
   }
   echo(input: unknown): AdapterFact[] {
@@ -125,6 +140,18 @@ class ClaudeStream implements Protocol {
       { parents: [id, ...stops] },
     );
   }
+  bindResult(owner: string | null | undefined): AdapterFact[] {
+    if (this.active !== undefined) {
+      return [];
+    }
+    if (typeof owner === "string") {
+      return this.echo(owner);
+    }
+    if (this.unbound !== undefined || this.pending.size > 0) {
+      return [this.begin(null, [], owner !== null)];
+    }
+    return [];
+  }
   result(frame: Fields): AdapterFact[] {
     const read = readResultFrame(this.results, frame);
     if (!endsTurn(read.disposition)) {
@@ -134,16 +161,16 @@ class ClaudeStream implements Protocol {
       this.results.add(read.key);
     }
     const owner = resultOwnerOfFrame(frame);
-    const facts: AdapterFact[] = [];
-    if (this.active === undefined && isName(owner)) {
-      facts.push(...this.echo(owner));
-    }
+    const facts = this.bindResult(owner);
     const { active } = this;
     if (active === undefined || (owner !== undefined && owner !== active.opener)) {
       return [];
     }
     facts.push(...this.requests.clear("withdrawn"));
-    const status = ending(frame);
+    let status = ending(frame);
+    if (status === "succeeded" && active.isAmbiguous) {
+      status = "incomplete";
+    }
     let reply: string | null = null;
     if (status === "succeeded") {
       reply = active.text + active.partial;
@@ -169,15 +196,21 @@ class ClaudeStream implements Protocol {
     active.stops.push(fact.id);
     return [fact];
   }
-  assistant(message: unknown): AdapterFact[] {
+  output(frame: Fields): AdapterFact[] {
     const facts: AdapterFact[] = [];
     if (this.active === undefined && this.pending.size === 0) {
       facts.push(this.begin(null, []));
     }
-    const { active } = this;
-    if (active !== undefined) {
-      active.partial = "";
-      active.text = assistantText(active.text, message);
+    let reply = this.active ?? this.unbound;
+    if (reply === undefined) {
+      this.unbound = { text: "", partial: "", candidates: new Set(this.pending.keys()) };
+      reply = this.unbound;
+    }
+    if (frame.type === "stream_event") {
+      streamText(reply, frame.event);
+    } else {
+      reply.partial = "";
+      reply.text = assistantText(reply.text, frame.message);
     }
     return facts;
   }
@@ -214,12 +247,8 @@ class ClaudeStream implements Protocol {
           parent: active?.turn ?? this.requests.owner,
         });
       case "stream_event":
-        if (active !== undefined) {
-          streamText(active, frame.event);
-        }
-        return [];
       case "assistant":
-        return this.assistant(frame.message);
+        return this.output(frame);
       default:
         return [];
     }

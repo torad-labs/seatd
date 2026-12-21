@@ -249,3 +249,44 @@ test("withdrawn and dropped messages cannot be dispatched and old generations ca
   );
   expect(verdict("conversation@1", [open, { ...end, revision: "2" }])).toContain("revision");
 });
+
+test("an inferred task end cannot clear a controllable task for handover", () => {
+  const controlled: AdapterFact = {
+    ...start,
+    evidence: "process",
+    payload: { ...start.payload, stop: "cap" },
+  };
+  const inferred: AdapterFact = { ...finish, evidence: "inferred", id: "hint" };
+  const handover = fact("h", "drain", { barrier: "handover" });
+  expect(verdict("drain@1", [controlled, inferred, handover])).toContain("surviving");
+  expect(verdict("drain@1", [controlled, inferred, finish, handover])).toBe("passed");
+  expect(verdict("drain@1", [{ ...start, evidence: "transcript" }, inferred, handover])).toBe("passed");
+});
+
+test("queue events alone never exercise a drain barrier", () => {
+  const queue = [
+    fact("q", "queue", { action: "a", status: "queued" }),
+    fact("r", "queue", { action: "a", status: "removed" }),
+  ];
+  expect(verdict("drain@1", queue)).toContain("no evidence for drain@1");
+  for (const barrier of ["transport", "settlement", "handover"]) {
+    expect(verdict("drain@1", [...queue, fact("b", "drain", { barrier })])).toBe("passed");
+  }
+});
+
+test("context provenance requires a snapshot even if presented as token consumption", () => {
+  const reading = {
+    quantity: 1024,
+    scope: "model",
+    measurement: "context",
+    unit: "tokens",
+    mode: "snapshot",
+    provenance: "seatd_context_tokens",
+  };
+  expect(verdict("usage@1", [fact("u", "usage", reading)])).toBe("passed");
+  for (const mode of ["incremental", "cumulative"]) {
+    const tokens = { ...reading, measurement: "tokens", mode };
+    expect(verdict("usage@1", [fact("u", "usage", tokens)])).toContain("snapshot");
+  }
+  expect(verdict("usage@1", [fact("u", "usage", { ...reading, unit: "USD" })])).toContain("snapshot");
+});
