@@ -83,7 +83,8 @@ interface AcpSessionState {
   desktopPrompt: string | undefined;
   /** The model ids the brief lists, or why it lists none; asked again at the next open while there are none. */
   modelIds: BriefModelIds | undefined;
-  readonly queuedActions: QueuedAction[];
+  /** What waits for `agy`, in order; only `acp-scheduler.service.ts` changes it. */
+  readonly queuedActions: readonly QueuedAction[];
   /** Answered by the action drain, never by a turn-result or a provisional replay. */
   drainRequests?: string[];
   identifyNext?: string | undefined;
@@ -201,28 +202,6 @@ interface AcpSessionState {
   wakeAfterCards(): void;
 }
 
-/**
- * An active turn owns the drain, but a request at the head of the queue no longer has any earlier prompt to wait for:
- * a mode change begins, and a request its route can serve now is served, as it would be had it come now. Nothing
- * queued behind such a request waits for the turn's end because of it.
- */
-function releaseReadyHead(state: AcpSessionState): void {
-  while (state.isTurnRunning && !state.isClosed) {
-    const [head] = state.queuedActions;
-    if (head?.kind !== "control" || head.serving !== undefined) {
-      return;
-    }
-    if (head.beginMode === undefined) {
-      if (!state.serveReadyControl(head)) {
-        return;
-      }
-    } else {
-      state.queuedActions.shift();
-      head.beginMode();
-    }
-  }
-}
-
 /** Notes `request` as served under `requestId` until the returned call, when both are given. */
 function noteServing(
   state: AcpSessionState,
@@ -314,4 +293,4 @@ function mcpViewOf(state: AcpSessionState): McpEvidence {
 }
 
 export type { AcpSessionState, QueuedAction, QueuedControlAction };
-export { mcpViewOf, queuedControlOf, releaseReadyHead, storeManifests, trackImmediate };
+export { mcpViewOf, queuedControlOf, storeManifests, trackImmediate };

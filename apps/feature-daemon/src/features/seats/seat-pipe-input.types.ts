@@ -52,6 +52,8 @@ interface PipeLineOut {
 type PipeControlCapabilityName =
   | "desktop-set-model"
   | "pipe-set-model"
+  | "desktop-set-effort"
+  | "pipe-set-effort"
   | "answer-question"
   | "child-seats-changed";
 
@@ -62,6 +64,8 @@ interface PipeQuestionAnnotation {
 type PipeControlCommandDraft =
   | { readonly kind: "desktopSetModel"; readonly hostSession: string; readonly model: string }
   | { readonly kind: "pipeSetModel"; readonly model: string }
+  | { readonly kind: "desktopSetEffort"; readonly hostSession: string; readonly effort: string }
+  | { readonly kind: "pipeSetEffort"; readonly effort: string }
   | {
       readonly kind: "answerQuestion";
       readonly toolUseId?: string | undefined;
@@ -145,7 +149,7 @@ interface PipeInputs {
   offer(seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer>;
   /** The session `seat`'s process runs, which a line sent to it now is sent to; undefined while none runs. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
-  /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `answerQuestion`) to `seat`'s launcher. */
+  /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `desktopSetEffort`, `pipeSetEffort`, `answerQuestion`) to the seat's launcher. */
   offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
   target(seat: SeatName): PipeTarget | undefined;
   /** The current target, replacement generation, and whether a fresh target is still awaited. */

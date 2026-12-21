@@ -1,9 +1,11 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import {
   PIPE_CONTROL_CAPABILITY,
+  PIPE_CONTROL_EFFORT_CAPABILITY,
   type PipeControlAction,
   type PipeControlAnswerQuestionResult,
   type PipeControlResult,
+  type PipeControlSetEffortResult,
   type PipeControlSetModelResult,
   pipeControlArgumentsOf,
 } from "@seatd/protocol/verb-pipe-control";
@@ -19,6 +21,12 @@ function sendPipeControl(
 ): Promise<Result<PipeControlResult, ClientFailure>> {
   if (!connection.hello.capabilities.includes(PIPE_CONTROL_CAPABILITY)) {
     return Promise.resolve(err(unadvertisedFailure(PIPE_CONTROL_CAPABILITY)));
+  }
+  if (
+    action.kind === "setEffort" &&
+    !connection.hello.capabilities.includes(PIPE_CONTROL_EFFORT_CAPABILITY)
+  ) {
+    return Promise.resolve(err(unadvertisedFailure(PIPE_CONTROL_EFFORT_CAPABILITY)));
   }
   return connection.sendVerb(
     "pipeControl",
@@ -42,6 +50,19 @@ export function pipeControlVerbsOf(connection: SeatdConnection): PipeControlClie
       }
       if (outcome.value.kind !== "setModel") {
         return err(protocolFailure(`pipeControl replied with ${outcome.value.kind} for setModel`));
+      }
+      return ok(outcome.value);
+    },
+    setEffort: async (
+      seat: string,
+      effort: string,
+    ): Promise<Result<PipeControlSetEffortResult, ClientFailure>> => {
+      const outcome = await sendPipeControl(connection, seat, { kind: "setEffort", effort });
+      if (!outcome.ok) {
+        return outcome;
+      }
+      if (outcome.value.kind !== "setEffort") {
+        return err(protocolFailure(`pipeControl replied with ${outcome.value.kind} for setEffort`));
       }
       return ok(outcome.value);
     },

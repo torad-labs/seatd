@@ -28,6 +28,7 @@ import {
   type QueuedRequest,
   requestNameOf,
 } from "./acp-request-decisions.policy.ts";
+import { admitToQueue } from "./acp-scheduler.service.ts";
 import { isHeldWhileServed, serveQueuedControl } from "./acp-served-change.service.ts";
 import { settleMcpResponse } from "./acp-session-bridge.service.ts";
 import { renameSession } from "./acp-session-commands.service.ts";
@@ -258,7 +259,7 @@ function queuedPlaceOf(state: AcpSessionState, asked: Asked): number {
 function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
   const action = queuedControlOf(state, asked.requestId, asked.request);
   if (!canServeNow(state, name) || isHeldWhileServed(action)) {
-    state.queuedActions.splice(queuedPlaceOf(state, asked), 0, action);
+    admitToQueue(state, action, { at: queuedPlaceOf(state, asked) });
   }
   if (!canServeNow(state, name)) {
     state.kickActions();

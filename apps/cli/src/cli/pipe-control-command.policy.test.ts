@@ -72,3 +72,23 @@ describe("answer CLI parsing", () => {
     expect(reasonOf("answer", "eli", "--answers", "null")).toContain("--answers");
   });
 });
+
+describe("set-effort / setEffort CLI parsing", () => {
+  test("parses canonical set-effort and the camelCase alias, trimming the level", () => {
+    expect(commandOf("set-effort", "eli", "high")).toEqual({
+      name: "setEffort",
+      seat: "eli",
+      effort: "high",
+    });
+    expect(commandOf("setEffort", "local_abc", "  max  ")).toEqual({
+      name: "setEffort",
+      seat: "local_abc",
+      effort: "max",
+    });
+  });
+
+  test("refuses a missing or blank level", () => {
+    expect(reasonOf("set-effort", "eli")).toContain("effort");
+    expect(reasonOf("set-effort", "eli", "   ")).toContain("effort");
+  });
+});

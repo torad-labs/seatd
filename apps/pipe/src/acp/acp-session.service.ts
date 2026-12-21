@@ -10,6 +10,7 @@ import { stringField } from "./acp-json.policy.ts";
 import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
 import { peerUserLine } from "./acp-peer-wire.policy.ts";
+import { createQueue, releaseReadyHead, takeFromQueue } from "./acp-scheduler.service.ts";
 import { closeAcpSession, drainBeforeClose, recoverFailedAction } from "./acp-session-close.service.ts";
 import { createSessionCollections } from "./acp-session-collections.service.ts";
 import {
@@ -21,11 +22,7 @@ import {
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import { ensureLiveSession } from "./acp-session-live.service.ts";
-import {
-  type AcpSessionState,
-  type QueuedControlAction,
-  releaseReadyHead,
-} from "./acp-session-mcp.service.ts";
+import type { AcpSessionState, QueuedControlAction } from "./acp-session-mcp.service.ts";
 import { withPendingControls } from "./acp-session-pending-controls.service.ts";
 import { sessionRecordLifetime } from "./acp-session-record-lifetime.service.ts";
 import { enqueueUserLine, runUserTurn } from "./acp-session-turn.service.ts";
@@ -103,8 +100,8 @@ async function runNextAction(state: AcpSessionState): Promise<void> {
   if (nextIndex < 0) {
     return;
   }
-  const [next] = state.queuedActions.splice(nextIndex, 1);
-  if (next === undefined) {
+  const next = state.queuedActions[nextIndex];
+  if (next === undefined || !takeFromQueue(state, next)) {
     return;
   }
   try {
@@ -136,7 +133,7 @@ function createAcpSessionState(
     handedServers: [],
     desktopPrompt: undefined,
     modelIds: undefined,
-    queuedActions: [],
+    queuedActions: createQueue(),
     pendingImmediate: new Set(),
     sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId), earlySessionId),
     earlySessionId,

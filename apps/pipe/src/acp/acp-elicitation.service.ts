@@ -14,6 +14,7 @@ import {
 } from "./acp-elicitation-answers.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { putBackInQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
 
@@ -211,7 +212,7 @@ function waitsForCard(
   if (pending !== undefined) {
     state.steer.inboxPrompts.delete(entry.uuid);
   }
-  state.queuedActions.unshift(entry);
+  putBackInQueue(state, entry, { at: 0 });
   return true;
 }
 

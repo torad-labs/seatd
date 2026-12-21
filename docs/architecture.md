@@ -236,6 +236,14 @@ saying it was stopped as a stopped turn's does (stop reason `cancelled`), and `a
 it, even when the open fails after the Stop. A message sent after the Stop runs. A model, effort or
 mode change is not a message: one waiting for the open is made of the `agy` that opens.
 
+The translator's queue of waiting work (`queuedActions`) has one writer, `acp-scheduler.service.ts`.
+Everything else reads it as a read-only list and asks the scheduler to admit an action (at the back or
+at a place), take one to run, put one back where it was, revise a waiting one, reorder the queue, or
+withdraw one. A reorder that would drop, add or repeat a member is refused. The ast-grep rule
+`queue-written-by-its-owner` refuses a direct write to `queuedActions` anywhere else: a mutating method, an
+assignment, `delete`, `Object.assign` and the like, or a mutating array method borrowed by `call`. It follows no
+alias, and the queue stays a plain array, since it is read on every turn.
+
 Every request Claude Desktop can send has one decision in one table
 (`acp-request-decisions.policy.ts`), and the types refuse to build while a name in
 `acp-desktop-request-names.policy.ts` has none. A served request is answered at once, once the
