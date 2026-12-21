@@ -110,6 +110,7 @@ async function refusedWhileTakenIn(): Promise<Scene> {
   return { harness, clock, running, release, isAnsweredBeforeClose };
 }
 
+const CLOSED_UNANSWERED = "session closed before the request was answered";
 const REFUSED_LOW = { response: { subtype: "error", error: expect.stringContaining(NO_LOW) } };
 
 test("an effort refused by the agy started for it, closed while that agy is taken in, is answered with what agy said", async () => {
@@ -131,12 +132,64 @@ test("the same effort, whose read ends after the close stopped waiting for it, a
   scene.clock.advance(GRACE_MS);
   await Bun.sleep(SETTLE_MS);
   scene.release();
-  await waitUntil((): boolean => {
-    scene.clock.advance(GRACE_MS);
-    return findControlReply(scene.harness.emitted, "effort-1") !== undefined;
-  });
+  await waitUntil((): boolean => findControlReply(scene.harness.emitted, "effort-1") !== undefined);
   await scene.running;
 
   expect(scene.isAnsweredBeforeClose).toBe(false);
   expect(findControlReply(scene.harness.emitted, "effort-1")).toMatchObject(REFUSED_LOW);
+});
+
+/*
+ * Desktop sends the same effort line again under its id while the first is still being taken in. The first is
+ * answered with agy's refusal; the second is asked of the `agy` now running, which has not answered when Desktop
+ * closes the session. Close tells Desktop the second was cut short: nothing tried it and failed, so the first one's
+ * refusal is not its reason.
+ */
+
+function repliesTo(emitted: readonly JsonRecord[], requestId: string): readonly JsonRecord[] {
+  return emitted.filter(
+    (line: JsonRecord): boolean =>
+      line.type === "control_response" && findControlReply([line], requestId) !== undefined,
+  );
+}
+
+test("an effort line sent again under its id, still unanswered at the close, is not given the first one's refusal", async () => {
+  const [ending] = endingThenRefusing();
+  let lows = 0;
+  let answerSecond = (_answer: AcpAnswer): void => undefined;
+  const refusing = rosterAgy((): AcpAnswer | Promise<AcpAnswer> => {
+    lows += 1;
+    if (lows === 1) {
+      return REFUSED_ANSWER;
+    }
+    return new Promise((resolve: (answer: AcpAnswer) => void): void => {
+      answerSecond = resolve;
+    });
+  });
+  const watch = createFakeWakeupWatch();
+  const harness = createSessionHarness({ argv: [`--model=${NEON}`], agy: ending, wakeupWatch: watch.port });
+  const stdin = createLineStream();
+  const clock = manualPipeTimer();
+  const running = runAcpSession(startingInTurn(harness, [ending, refusing], clock), stdin.iterable);
+  stdin.push(controlLine("init-1", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
+  const release = watch.holdLooks();
+  stdin.push(controlLine("effort-1", EFFORT_LOW));
+  await waitUntil(() => lows === 1);
+  stdin.push(controlLine("effort-1", EFFORT_LOW));
+  await Bun.sleep(SETTLE_MS);
+  release();
+  await waitUntil(() => lows === 2);
+  stdin.end();
+  await waitUntil((): boolean => {
+    clock.advance(GRACE_MS);
+    return repliesTo(harness.emitted, "effort-1").length === 2;
+  });
+  answerSecond(REFUSED_ANSWER);
+  await running;
+
+  expect(repliesTo(harness.emitted, "effort-1")).toMatchObject([
+    REFUSED_LOW,
+    { response: { subtype: "error", error: CLOSED_UNANSWERED } },
+  ]);
 });

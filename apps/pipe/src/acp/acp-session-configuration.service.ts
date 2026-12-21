@@ -25,15 +25,26 @@ interface StagedChange {
   refusalAfterOpen?(): string | undefined;
 }
 
-/** Starts `agy` with the change the session holds, and answers what that open found. */
+/**
+ * Starts `agy` with the change the session holds, and answers what that open found. A session closed while this open
+ * is still taking `agy` in tells Desktop what `agy` refused, once it is known; that reason is this request's alone, and
+ * goes with its answer.
+ */
 async function answerByOpening(
   state: AcpSessionState,
   requestId: string,
   staged: StagedChange,
 ): Promise<void> {
+  const release = noteCloseAnswer(state, requestId, (): string | undefined => staged.refusalAfterOpen?.());
+  try {
+    await openAndAnswer(state, requestId, staged);
+  } finally {
+    release();
+  }
+}
+
+async function openAndAnswer(state: AcpSessionState, requestId: string, staged: StagedChange): Promise<void> {
   let revived: Awaited<ReturnType<AcpSessionState["ensureLive"]>>;
-  // A session closed while this open is still taking `agy` in tells Desktop what `agy` refused, once it is known.
-  noteCloseAnswer(state, requestId, (): string | undefined => staged.refusalAfterOpen?.());
   try {
     revived = await state.ensureLive(state.lastParsedMcp);
   } catch (error: unknown) {
