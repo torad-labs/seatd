@@ -63,12 +63,16 @@ test("a late retry cannot take a result naming a re-given steer instead of its o
     { kind: "prompt_end", prompt: 8, ending: "done" },
     resultFrame("steer"),
   ];
-  expect(violationsOf(trace, { isEnd: true })).toContainEqual(
-    expect.objectContaining({
-      subject: "a result naming another message than the open turn's",
-      about: "steer",
-    }),
+  const wrong = expect.objectContaining({
+    subject: "a result naming another message than the open turn's",
+    about: "steer",
+  });
+  expect(violationsOf(trace, { isEnd: true })).toContainEqual(wrong);
+  // A result for an agent's own work cannot split the open Desktop turn.
+  const at = trace.findIndex(
+    (event) => event.kind === "prompt" && event.message === "steer" && event.launch === 1,
   );
+  expect(violationsOf(trace.toSpliced(at, 0, resultFrame(null)), { isEnd: true })).toContainEqual(wrong);
 });
 
 test("a retry from before an independent completed turn is not credited as a late steer", async () => {
