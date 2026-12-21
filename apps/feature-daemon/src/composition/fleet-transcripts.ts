@@ -196,6 +196,23 @@ function transcriptDepsOf(
   };
 }
 
+/**
+ * The daemon's own lookup, each `locate` and `runningSession` answered from one read of the stores, as a seat table is
+ * built (seat-table-reads.ts). One lookup reads a seat's process several times, and every seat process the log knows
+ * once each, so asked of the stores one at a time it cost the name watch most of an idle daemon's samples (#112).
+ * Both run in one turn of the event loop, so nothing writes the stores while they read them.
+ */
+function lookupOf(deps: TranscriptAdapterDeps, reads: TableReads): TranscriptLookup {
+  const lookup = createTranscriptAdapter(deps);
+  return {
+    ...lookup,
+    locate: (seat: SeatName, sessionId?: string): ReturnType<TranscriptLookup["locate"]> =>
+      reads.once(() => lookup.locate(seat, sessionId)),
+    runningSession: (seat: SeatName): ReturnType<TranscriptLookup["runningSession"]> =>
+      reads.once(() => lookup.runningSession(seat)),
+  };
+}
+
 function readerContainmentOf(canLeave: boolean): SeatReaderContainment {
   if (canLeave) {
     return "session";
@@ -229,7 +246,7 @@ function fleetTranscriptsOf(
     },
     sources.stack,
   );
-  return { lookup: createTranscriptAdapter(deps), reader, tableOf };
+  return { lookup: lookupOf(deps, reads), reader, tableOf };
 }
 
 export { fleetTranscriptsOf, recorderOf };

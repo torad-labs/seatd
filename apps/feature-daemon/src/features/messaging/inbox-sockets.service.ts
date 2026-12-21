@@ -142,8 +142,12 @@ interface SocketsState {
   isStopped: boolean;
 }
 
-async function closeOld(deps: InboxSocketsDeps, state: SocketsState): Promise<void> {
-  const live = new Map(deps.seats.list().map((seat) => [seat.key, seat]));
+async function closeOld(
+  deps: InboxSocketsDeps,
+  state: SocketsState,
+  listed: readonly InboxSeat[],
+): Promise<void> {
+  const live = new Map(listed.map((seat) => [seat.key, seat]));
   await Promise.all(
     [...state.sockets].map(async ([key, socket]): Promise<void> => {
       const current = live.get(key);
@@ -168,13 +172,20 @@ async function reconcile(deps: InboxSocketsDeps, state: SocketsState): Promise<v
   if (!state.hasDiscovered) {
     state.hasDiscovered = discoverOpenSeats(deps, state.candidates);
   }
-  await closeOld(deps, state);
+  // The seat table is built once a look, not once for closing and again for opening (#112): an idle fleet's look
+  // changes nothing, and building the table is most of what it costs.
+  let listed = deps.seats.list();
+  await closeOld(deps, state, listed);
   const now = (): number => deps.clock.now();
   const isReady = (): boolean => !state.isStopped && deps.isReady();
-  await settleEndedRuns(
-    { seats: deps.seats, inbox: deps.inbox, logger: deps.logger, now, isReady },
-    state.candidates,
-  );
+  if (state.candidates.size > 0) {
+    await settleEndedRuns(
+      { seats: deps.seats, inbox: deps.inbox, logger: deps.logger, now, isReady },
+      state.candidates,
+    );
+    // Settling waited on the host, so seats may have started or ended since the table was built.
+    listed = deps.seats.list();
+  }
   if (!isReady()) {
     return;
   }
@@ -182,8 +193,7 @@ async function reconcile(deps: InboxSocketsDeps, state: SocketsState): Promise<v
     return;
   }
   await Promise.all(
-    deps.seats
-      .list()
+    listed
       .filter((seat) => seat.canTakeTurns)
       .map(async (seat): Promise<void> => {
         const live = state.sockets.get(seat.key);
