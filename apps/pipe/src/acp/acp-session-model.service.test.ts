@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import fc from "fast-check";
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import { checkLimitsOf, type Orderings, orderingsOf, passOf, propertyTimeoutOf } from "./_acp-model-runs.ts";
+import { ECHO_REGRESSIONS, EXCUSED_ECHO_REGRESSIONS } from "./_acp-session-echo-regressions.ts";
 import { GIVE_BACK_REGRESSIONS } from "./_acp-session-give-back-regressions.ts";
 import { JOINED_REGRESSIONS } from "./_acp-session-joined-regressions.ts";
 import { CHANGE_REGRESSIONS } from "./_acp-session-model-change-regressions.ts";
@@ -147,6 +148,7 @@ test.each(
     ...READ_REGRESSIONS,
     ...JOINED_REGRESSIONS,
     ...CLOSE_REGRESSIONS,
+    ...ECHO_REGRESSIONS,
   ].map((regression) => [regression.name, regression] as const),
 )("%s: the sequence that showed it holds every invariant", async (_name, regression) => {
   // No exception may excuse what these show: every invariant holds, not only the ones nothing excuses.
@@ -164,6 +166,7 @@ test.each(
     ...HELD_REGRESSIONS,
     ...LOST_COPY_REGRESSIONS,
     ...GIVE_BACK_REGRESSIONS,
+    ...EXCUSED_ECHO_REGRESSIONS,
   ].map((regression) => [regression.name, regression] as const),
 )(
   "%s: the sequence that showed it breaks no invariant but those a named exception excuses",
