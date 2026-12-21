@@ -1,3 +1,4 @@
+import { formatPrincipal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { newSeatNameRefusal, type SeatName } from "#kernel/seat-name.ts";
@@ -160,6 +161,7 @@ function answerLaunch(
     pid: seatProcess.pid,
     group: runtime.request?.group,
     isPipe: runtime.external !== undefined,
+    requester: requesterOf(runtime),
   });
   listen(generation, seatProcess);
   // A drain that began while the launcher was answering found this seat still spawning, so it neither stamped nor
@@ -274,6 +276,18 @@ async function spawnOnce(
     logRefusal(core, { requester: request.requester, kind: "launchFailed" });
   }
   return launched;
+}
+
+/**
+ * Who asked for this generation's launch, as a scoped subscriber's requester filter names it. A process its caller
+ * registers again after a restart carries the token it ran with: that caller did not launch it, so who did is unknown.
+ */
+function requesterOf(runtime: SeatRuntime): string | null {
+  const requester = runtime.request?.requester;
+  if (requester === undefined || runtime.external?.token !== undefined) {
+    return null;
+  }
+  return formatPrincipal(requester);
 }
 
 /**

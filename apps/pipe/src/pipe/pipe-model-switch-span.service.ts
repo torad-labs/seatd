@@ -4,6 +4,7 @@ import { stopOutgoingChild } from "./pipe-child-stop.service.ts";
 import { EXIT_REPORT_MS, report } from "./pipe-exit-report.service.ts";
 import type { SwitchState } from "./pipe-model-switch-swap.types.ts";
 import type { UnstartedEnding } from "./pipe-open-turn-words.policy.ts";
+import { boundLaunchOf } from "./pipe-permission-replay.policy.ts";
 import type { SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
@@ -20,6 +21,23 @@ function whileNotSwitching<Value>(state: SwitchState, value: Value): Value | und
     return undefined;
   }
   return value;
+}
+
+/**
+ * What the next program is launched from, a replacement and a rollback alike: the first launch without a folder that
+ * moved since it was bound (`pipe-permission-replay`), in the mode the record carries (`pipe-mode-record`), on the
+ * session it has unless a fresh one is given.
+ */
+function nextLaunchOf(
+  state: SwitchState,
+  freshSessionId?: string,
+): SwitchState & { readonly permissionMode: string | undefined } {
+  return {
+    ...state,
+    initial: boundLaunchOf(state),
+    permissionMode: state.modes.carried(),
+    sessionId: freshSessionId ?? state.sessionId,
+  };
 }
 
 async function tellDaemon(state: SwitchState, event: PipeReportEvent): Promise<void> {
@@ -96,4 +114,12 @@ async function settleFailedSwap(state: SwitchState, line: string, ending: Unstar
   state.finished.resolve(exit);
 }
 
-export { abortIfSignalled, inSwap, isFreshSessionFor, settleFailedSwap, tellDaemon, whileNotSwitching };
+export {
+  abortIfSignalled,
+  inSwap,
+  isFreshSessionFor,
+  nextLaunchOf,
+  settleFailedSwap,
+  tellDaemon,
+  whileNotSwitching,
+};

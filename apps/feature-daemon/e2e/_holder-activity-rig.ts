@@ -1,4 +1,5 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import { reapWithThisRun } from "@seatd/host/_holder-reaper";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { DEFAULT_LIBRARY_PATH } from "@seatd/screen-engine/rio-screen-library";
 
@@ -193,6 +194,8 @@ export async function holderActivityRig(
     daemon: undefined,
     host: undefined,
   };
+  // A suite's rig is closed by its test or its `afterAll`; this ends the holder with the run when neither did.
+  reapWithThisRun(state.holder);
   try {
     await until(
       async () =>

@@ -1,8 +1,8 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
-import { assessedActivityState } from "@seatd/protocol/status-activity";
 import type { Workspace } from "@seatd/protocol/workspace.types";
 import type { WorkspaceGeometry } from "@seatd/protocol/workspace-geometry";
 import type { TerminalDimensions } from "../adapters/tty/tty.adapter.ts";
+import { WorkspaceActivity } from "./workspace-activity.service.ts";
 import { WorkspacePaneView } from "./workspace-pane.service.ts";
 import { geometryOf, type WorkspaceSelection } from "./workspace-view.policy.ts";
 
@@ -10,16 +10,23 @@ const MIN_TERMINAL_ROWS = 4;
 interface WorkspaceViewsOptions {
   readonly isReadOnly: boolean;
   open(): Promise<SeatdClient>;
+  client(): SeatdClient;
   changed(): Promise<void>;
+  failed(error: unknown): void;
 }
 /** Observer lifetimes belong to visible leaves, never to shared seat processes. */
 class WorkspaceViews implements Disposable {
   readonly items = new Map<string, WorkspacePaneView>();
   geometry: WorkspaceGeometry = { isCompact: true, panes: [], dividers: [] };
   generation = 0;
+  readonly activity: WorkspaceActivity;
   private readonly options: WorkspaceViewsOptions;
   constructor(options: WorkspaceViewsOptions) {
     this.options = options;
+    this.activity = new WorkspaceActivity({
+      ...options,
+      panes: (): Iterable<WorkspacePaneView> => this.items.values(),
+    });
   }
   reconcile(input: {
     readonly workspace: Workspace;
@@ -51,19 +58,10 @@ class WorkspaceViews implements Disposable {
         existing.resize(rect);
       }
     }
-  }
-  async refreshStatus(client: SeatdClient): Promise<void> {
-    await Promise.all(
-      [...this.items.values()].map(async (view): Promise<void> => {
-        const result = await client.status(view.rect.seat);
-        view.activity = "unknown";
-        if (result.ok && result.value.activity !== undefined) {
-          view.activity = assessedActivityState(result.value.activity);
-        }
-      }),
-    );
+    this.activity.adopt();
   }
   [Symbol.dispose](): void {
+    this.activity[Symbol.dispose]();
     for (const view of this.items.values()) {
       view[Symbol.dispose]();
     }

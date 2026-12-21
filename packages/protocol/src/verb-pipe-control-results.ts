@@ -31,6 +31,27 @@ interface PipeControlSetModelUnswitched {
 
 type PipeControlSetModelResult = PipeControlSetModelSwitched | PipeControlSetModelUnswitched;
 
+interface PipeControlSetEffortSet {
+  readonly seat: string;
+  readonly kind: "setEffort";
+  readonly effort: string;
+  readonly via: PipeControlSetModelVia;
+  readonly isPersistedInDesktop: boolean;
+  readonly note?: string | undefined;
+  /** Sent and unanswered: the level may still take effect, so a caller does not retry blindly. */
+  readonly canStillLand?: true | undefined;
+}
+
+/** An effort not set: `unsupported`, nothing here can set it; `uncertain`, it may still take effect. */
+interface PipeControlSetEffortUnset {
+  readonly seat: string;
+  readonly kind: "setEffort";
+  readonly status: "unsupported" | "uncertain";
+  readonly reason: string;
+}
+
+type PipeControlSetEffortResult = PipeControlSetEffortSet | PipeControlSetEffortUnset;
+
 type PipeControlQuestionBehavior = "allow" | "deny";
 
 interface PipeControlAnswerQuestionAnswered {
@@ -53,7 +74,10 @@ interface PipeControlAnswerQuestionUnanswered {
 type PipeControlAnswerQuestionResult =
   | PipeControlAnswerQuestionAnswered
   | PipeControlAnswerQuestionUnanswered;
-type PipeControlResult = PipeControlSetModelResult | PipeControlAnswerQuestionResult;
+type PipeControlResult =
+  | PipeControlSetModelResult
+  | PipeControlSetEffortResult
+  | PipeControlAnswerQuestionResult;
 
 function readSetModelResult(fields: JsonObject, seat: string): ParseResult<PipeControlSetModelResult> {
   const { status } = fields;
@@ -80,6 +104,38 @@ function readSetModelResult(fields: JsonObject, seat: string): ParseResult<PipeC
     seat,
     kind: "setModel",
     model: model.value,
+    via: fields.via,
+    isPersistedInDesktop: isPersistedInDesktop.value,
+    ...(note !== undefined && { note }),
+    ...(fields.mayStillLand === true && { canStillLand: true }),
+  });
+}
+
+function readSetEffortResult(fields: JsonObject, seat: string): ParseResult<PipeControlSetEffortResult> {
+  const { status } = fields;
+  if (status === "unsupported" || status === "uncertain") {
+    const reason = requireString(fields, "reason");
+    if (!reason.ok) {
+      return reason;
+    }
+    return ok({ seat, kind: "setEffort", status, reason: reason.value });
+  }
+  const effort = requireString(fields, "effort");
+  const isPersistedInDesktop = requireBoolean(fields, "persistedInDesktop");
+  if (!effort.ok) {
+    return effort;
+  }
+  if (fields.via !== "desktop" && fields.via !== "pipe") {
+    return malformed("reply via must be desktop or pipe");
+  }
+  if (!isPersistedInDesktop.ok) {
+    return isPersistedInDesktop;
+  }
+  const note = stringOrUndefined(fields, "note");
+  return ok({
+    seat,
+    kind: "setEffort",
+    effort: effort.value,
     via: fields.via,
     isPersistedInDesktop: isPersistedInDesktop.value,
     ...(note !== undefined && { note }),
@@ -135,10 +191,13 @@ function readPipeControlResult(result: JsonValue): ParseResult<PipeControlResult
   if (shape.value.kind === "setModel") {
     return readSetModelResult(shape.value, seat.value);
   }
+  if (shape.value.kind === "setEffort") {
+    return readSetEffortResult(shape.value, seat.value);
+  }
   if (shape.value.kind === "answerQuestion") {
     return readAnswerQuestionResult(shape.value, seat.value);
   }
-  return malformed("reply kind must be setModel or answerQuestion");
+  return malformed("reply kind must be setModel, setEffort or answerQuestion");
 }
 
 function pipeControlResultOf(result: PipeControlResult): JsonObject {
@@ -150,6 +209,20 @@ function pipeControlResultOf(result: PipeControlResult): JsonObject {
       seat: result.seat,
       kind: result.kind,
       model: result.model,
+      via: result.via,
+      persistedInDesktop: result.isPersistedInDesktop,
+      ...(result.note !== undefined && { note: result.note }),
+      ...(result.canStillLand === true && { mayStillLand: true }),
+    };
+  }
+  if (result.kind === "setEffort") {
+    if ("status" in result) {
+      return { seat: result.seat, kind: result.kind, status: result.status, reason: result.reason };
+    }
+    return {
+      seat: result.seat,
+      kind: result.kind,
+      effort: result.effort,
       via: result.via,
       persistedInDesktop: result.isPersistedInDesktop,
       ...(result.note !== undefined && { note: result.note }),
@@ -175,6 +248,9 @@ export type {
   PipeControlAnswerQuestionUnanswered,
   PipeControlQuestionBehavior,
   PipeControlResult,
+  PipeControlSetEffortResult,
+  PipeControlSetEffortSet,
+  PipeControlSetEffortUnset,
   PipeControlSetModelResult,
   PipeControlSetModelSwitched,
   PipeControlSetModelUnswitched,

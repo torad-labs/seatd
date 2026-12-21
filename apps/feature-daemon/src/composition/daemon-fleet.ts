@@ -274,7 +274,7 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
         const summary = seatsGraph.seats.summary(seat);
         if (summary !== undefined && summary.pid !== undefined && !summary.hasExited) {
           if (reading.state === "unknown") {
-            seatsGraph.events.activityChanged(seat, "working");
+            seatsGraph.events.activityChanged(seat, "working", { assessed: "unknown" });
           } else {
             seatsGraph.events.activityChanged(seat, reading.state);
           }

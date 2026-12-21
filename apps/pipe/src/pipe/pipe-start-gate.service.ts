@@ -1,5 +1,4 @@
-import { modelOfControlLine, permissionModeOfControlLine } from "./pipe-model-switch.policy.ts";
-import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
+import { modelOfControlLine } from "./pipe-model-switch.policy.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import { askerNow, hasAsk, takeAnswerLine, writeToProgram } from "./pipe-start-answers.service.ts";
@@ -107,7 +106,6 @@ function takeStartCall(state: GateState, call: ToolCall): boolean {
 }
 
 function takeChildLine(state: GateState, line: string): boolean {
-  state.mode = permissionModeSaidBy(line) ?? state.mode;
   if (state.isStopped || !(line.includes(START_TOOL) || line.includes(DISMISS_TOOL))) {
     return false;
   }
@@ -122,13 +120,15 @@ function takeChildLine(state: GateState, line: string): boolean {
   return call.tool === START_TOOL && takeStartCall(state, call);
 }
 
-/** Desktop's control lines to the program: the model, effort and mode it sets are this session's from then on. */
+/**
+ * Desktop's control lines to the program: the model and effort it sets are this session's from then on, and a mode
+ * it asks for is this session's once the program takes it.
+ */
 function tryInterceptStdin(state: GateState, line: string): boolean {
   const model = modelOfControlLine(line);
   const effort = effortOfControlLine(line);
   state.model = model ?? state.model;
   state.effort = effort ?? state.effort;
-  state.mode = permissionModeOfControlLine(line) ?? state.mode;
   if (model !== undefined || effort !== undefined) {
     // The sessions this one's waiting cards start are launched on what it runs on at the click.
     saySelf(state.options, askerNow(state));
@@ -148,11 +148,7 @@ function guarded(options: StartGateOptions, step: () => boolean): boolean {
 
 function createStartGate(
   options: StartGateOptions,
-  launched: {
-    readonly model: string | undefined;
-    readonly effort: string | undefined;
-    readonly mode: string | undefined;
-  },
+  launched: { readonly model: string | undefined; readonly effort: string | undefined },
 ): StartGate {
   const state: GateState = {
     options,
@@ -161,7 +157,6 @@ function createStartGate(
     insertToChild: undefined,
     model: launched.model,
     effort: launched.effort,
-    mode: launched.mode,
     generation: 0,
     isStopped: false,
   };

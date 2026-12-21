@@ -1,48 +1,12 @@
 import { expect, test } from "bun:test";
 import { pipeBindings } from "../composition/pipe-bindings.ts";
+import { mcpReplyLine, parseSentMcp } from "./_pipe-desktop-call-scene.ts";
 import { createPipeControl, type PipeControlRunner } from "./pipe-control.service.ts";
 import type { DesktopRecord } from "./pipe-desktop.port.ts";
 import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
 import { createRelay, type Relay } from "./pipe-relay.service.ts";
 
 const SHORT_TIMEOUT_MS = 40;
-
-function mcpReplyLine(requestId: string, mcpResponse: DesktopRecord): string {
-  const bridge = pipeBindings.process.desktop.startSession;
-  return JSON.stringify({
-    type: "control_response",
-    response: {
-      subtype: "success",
-      ...bridge.wireObject([["request_id", requestId]]),
-      response: bridge.wireObject([["mcp_response", mcpResponse]]),
-    },
-  });
-}
-
-function parseSentMcp(raw: string): {
-  readonly requestId: string;
-  readonly subtype: string | undefined;
-  readonly serverName: string | undefined;
-  readonly toolName: string | undefined;
-  readonly toolArgs: DesktopRecord | undefined;
-} {
-  const bridge = pipeBindings.process.desktop.startSession;
-  const parsed: unknown = JSON.parse(raw);
-  if (!bridge.isJsonRecord(parsed)) {
-    throw new Error("expected JSON record");
-  }
-  const requestId = bridge.stringField(parsed, "request_id") ?? "";
-  const request = bridge.recordField(parsed, "request");
-  const message = bridge.recordField(request, "message");
-  const params = bridge.recordField(message, "params");
-  return {
-    requestId,
-    subtype: bridge.stringField(request, "subtype"),
-    serverName: bridge.stringField(request, "server_name"),
-    toolName: bridge.stringField(params, "name"),
-    toolArgs: bridge.recordField(params, "arguments"),
-  };
-}
 
 test("desktopSetModel calls set_session_model with pickerModelIdOf even when the seat runs --acp", async () => {
   const bridge = pipeBindings.process.desktop.startSession;

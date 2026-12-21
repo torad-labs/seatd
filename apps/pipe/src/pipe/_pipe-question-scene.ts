@@ -16,6 +16,17 @@ function wireOf(
   return pipeBindings.process.desktop.startSession.wireObject(entries);
 }
 
+const RESULT_TYPE = '"type":"result"';
+
+/**
+ * A result line made a subagent's by a `parent_tool_use_id` key whose underscore is written as an escape: the same
+ * key once the line is decoded, and one a search of the line's bytes does not find.
+ */
+function asEscapedChild(line: string): string {
+  const key = ["parent", "tool_use_id"].join("\\u005f");
+  return line.replace(RESULT_TYPE, `${RESULT_TYPE},"${key}":"child"`);
+}
+
 function askUserQuestionLine(input: {
   readonly requestId: string;
   readonly toolUseId: string;
@@ -81,4 +92,4 @@ function createScene(timer?: PipeTimer): QuestionScene {
 }
 
 export type { QuestionScene };
-export { askUserQuestionLine, createScene, desktopReplyLine, wireOf };
+export { asEscapedChild, askUserQuestionLine, createScene, desktopReplyLine, wireOf };

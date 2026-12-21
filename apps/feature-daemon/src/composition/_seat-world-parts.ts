@@ -1,3 +1,4 @@
+import { nudgingParents } from "#composition/child-seat-nudges.ts";
 import {
   type AccessService,
   createAccessService,
@@ -219,7 +220,11 @@ export interface SeatServices {
 export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
   const { clock, logger } = wiring;
   const access = createWorldAccess(wiring);
-  const events = createEventService({ limits: DEFAULT_EVENT_LIMITS, logger });
+  let seatsOrUndefined: SeatService | undefined;
+  const events = nudgingParents(
+    createEventService({ limits: DEFAULT_EVENT_LIMITS, logger }),
+    () => seatsOrUndefined,
+  );
   const replies = createReplySlot();
   const screens = createSeatScreenService({ engines: wiring.engines, events, replies, clock, logger });
   const seatInput = createSeatInputGate();
@@ -245,6 +250,7 @@ export function wireSeatServices(wiring: SeatServiceWiring): SeatServices {
     ...wiring.names,
   });
   replies.sink = seats;
+  seatsOrUndefined = seats;
   return { access, events, screens, seatInput, seats };
 }
 

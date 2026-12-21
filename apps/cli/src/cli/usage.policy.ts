@@ -23,6 +23,10 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "set-model <seat> <model>",
     "switch a live pipe seat's model through its own Desktop session or, without Desktop control, its launcher",
   ],
+  setEffort: [
+    "set-effort <seat> <effort>",
+    "set a live pipe seat's thinking effort (the level the program names, such as low, medium, high or max) through its own Desktop session or, without Desktop control, its launcher",
+  ],
   answer: [
     "answer <seat> [--tool-use <id>] [--answers <json>] [--annotations <json>] [--deny] [--message <text>]",
     "answer or deny a pending AskUserQuestion prompt on a live Desktop pipe seat and close Desktop's dialog",
@@ -128,8 +132,8 @@ const COMMAND_USAGE: Readonly<Record<CommandName, readonly [synopsis: string, su
     "plain text from scrollback and screen; latest 1000 rows by default, bounded to 128 KiB",
   ],
   subscribe: [
-    "subscribe (<seat> [--silent-for <duration>] | --group <group> | --all) [--until-stdin-closes]",
-    "print one line when the daemon accepts, then one line for each event as it comes (output, screen-hash-change, exit, diverged for a seat, and with --silent-for silent once it has printed nothing that long, with silentForMs, lastOutputAt, processCount and cpuDeltaTicks, and resumed when it prints again; spawned, activity, output, exit, diverged with seat, group, pid, io, activity and seq for --group or --all), until stopped; the lines name what happened and carry none of the seat's text; ends when its output is closed, and exits 4 when the connection ends; with --until-stdin-closes it also ends when its standard input ends, so a caller that hands it a pipe takes it along when the caller dies",
+    "subscribe (<seat> [--silent-for <duration>] | (--group <group> | --all) [--events <kinds>] [--requester <principal>] [--assessed]) [--until-stdin-closes]",
+    "print one line when the daemon accepts, then one line for each event as it comes (output, screen-hash-change, exit, diverged for a seat, and with --silent-for silent once it has printed nothing that long, with silentForMs, lastOutputAt, processCount and cpuDeltaTicks, and resumed when it prints again; spawned, activity, output, exit, diverged with seat, group, pid, io, activity and seq for --group or --all, and with --events only those kinds besides diverged, with --requester only seats that principal launched, with --assessed activity events also carry assessedActivity and one comes when it changes), until stopped; the lines name what happened and carry none of the seat's text; ends when its output is closed, and exits 4 when the connection ends; with --until-stdin-closes it also ends when its standard input ends, so a caller that hands it a pipe takes it along when the caller dies",
   ],
   ...WAIT_USAGE,
   sendKey: ["send-key <seat> <key>", "type one named key, then Enter (Enter, Escape, Up, C-c, y, ...)"],
@@ -207,6 +211,7 @@ export const HELP_GROUPS: readonly (readonly [heading: string, commands: readonl
       "attemptLeases",
       "taskSignals",
       "setModel",
+      "setEffort",
       "answer",
       "resize",
       "recover",

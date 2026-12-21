@@ -4,6 +4,7 @@ import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
 import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.service.ts";
+import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { report, reportExit } from "./pipe-exit-report.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
@@ -64,6 +65,7 @@ function holdOnceTaken(
     readonly relay: Relay | undefined;
     readonly program: ModelSwitchController;
     readonly pipeControl: PipeControlRunner | undefined;
+    readonly childSeats: ChildSeatNews | undefined;
   },
 ): { answer(): StartAnswer; stopTurns(): void } {
   const { seat } = registration.plan;
@@ -98,6 +100,7 @@ function holdOnceTaken(
           relay: input.relay,
           program: input.program,
           pipeControl: input.pipeControl,
+          childSeats: input.childSeats,
         });
       }
     })
@@ -122,7 +125,7 @@ async function runStarted(client: SeatdClient, started: RelayedProgram): Promise
     startRelay(deps, relay);
   }
   const reported = reportStart(client, registration.plan, program.pid());
-  const seat = holdOnceTaken(deps, registration, { reported, relay, program, pipeControl });
+  const seat = holdOnceTaken(deps, registration, { reported, relay, program, pipeControl, childSeats });
   program.allowSwaps();
   const exit = await program.exited;
   registration.isDone = true;
