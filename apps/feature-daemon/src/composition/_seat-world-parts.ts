@@ -93,7 +93,7 @@ interface SeatServiceWiring {
   /** Renames, host process control, and profile model switch for pipe seats. */
   readonly names?: Pick<
     SeatServiceDeps,
-    "seatNames" | "onNameFolded" | "pids" | "lives" | "pipeModelSwitchOf"
+    "seatNames" | "onNameFolded" | "pids" | "lives" | "pipeModelSwitchOf" | "pipeModelSwitchesOf"
   >;
 }
 

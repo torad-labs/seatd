@@ -1,0 +1,206 @@
+import type { JsonObject } from "./json-value.types.ts";
+
+/** Pipe Stream v2: durable, line-framed, typed NDJSON stream. See docs/pipes-and-workflows.md. */
+
+type PipeStreamV2Descriptor = "stdout" | "stderr";
+
+type PipeStreamV2Kind = "output" | "process" | "fact" | "action" | "outcome" | "catalog" | "gap" | "closed";
+
+type PipeProcessEventKind = "started" | "exited" | "snapshot";
+
+type PipeProcessCoverage = "complete" | "sampled" | "partial";
+
+type PipeFactEvidence = "protocol" | "transcript" | "process" | "inferred" | "read";
+
+type PipeEntityKind = "turn" | "prompt" | "task" | "process" | "input" | "session";
+
+type PipeOutcomeStatus =
+  | "accepted"
+  | "entered"
+  | "applied"
+  | "completed"
+  | "refused"
+  | "failed"
+  | "uncertain";
+
+type PipeGapReason =
+  | "torn-tail"
+  | "stream-incomplete"
+  | "drain-timeout"
+  | "post-exit-limit"
+  | "append-failed"
+  | "dropped";
+
+type PipeGapStream = PipeStreamV2Descriptor | "stdin" | "journal" | "process";
+
+interface PipeProcessUse {
+  readonly memoryBytes: number;
+  readonly cpuUserUsec: number;
+  readonly cpuSystemUsec: number;
+}
+
+type PipeOutputFrameBody =
+  | {
+      readonly kind: "output";
+      readonly descriptor: PipeStreamV2Descriptor;
+      readonly text: string;
+      readonly partial?: true;
+    }
+  | {
+      readonly kind: "output";
+      readonly descriptor: PipeStreamV2Descriptor;
+      readonly base64: string;
+      readonly partial?: true;
+    };
+
+interface PipeProcessFrameBody {
+  readonly kind: "process";
+  readonly event: PipeProcessEventKind;
+  readonly pid: number;
+  readonly parentPid: number | null;
+  readonly command: string;
+  readonly cwd?: string;
+  readonly coverage: PipeProcessCoverage;
+  readonly code?: number | null;
+  readonly signal?: string | null;
+  readonly use?: PipeProcessUse;
+}
+
+interface PipeCatalogFrameBody {
+  readonly kind: "catalog";
+  readonly catalogRev: number;
+  readonly adapter: string;
+  readonly facts: Readonly<Record<string, JsonObject>>;
+  readonly actions: Readonly<Record<string, JsonObject>>;
+  readonly interfaces: readonly string[];
+}
+
+interface PipeFactFrameBody {
+  readonly kind: "fact";
+  readonly catalogRev: number;
+  readonly generation: number;
+  readonly factId?: string;
+  readonly revision?: string;
+  readonly fact: string;
+  readonly evidence: PipeFactEvidence;
+  readonly entity?: string;
+  readonly entityKind?: PipeEntityKind;
+  readonly status?: string;
+  readonly parents?: readonly string[];
+  readonly payload: JsonObject;
+}
+
+interface PipeActionFrameBody {
+  readonly kind: "action";
+  readonly catalogRev: number;
+  readonly generation: number;
+  readonly actionId: string;
+  readonly action: string;
+  readonly sender: string;
+  readonly entity?: string;
+  readonly args: JsonObject;
+}
+
+interface PipeOutcomeFrameBody {
+  readonly kind: "outcome";
+  readonly catalogRev: number;
+  readonly generation: number;
+  readonly actionId: string;
+  readonly status: PipeOutcomeStatus;
+  readonly reason?: string;
+  readonly payload?: JsonObject;
+}
+
+interface PipeGapFrameBody {
+  readonly kind: "gap";
+  readonly reason: PipeGapReason;
+  readonly stream?: PipeGapStream;
+  readonly detail?: string;
+  readonly lostBytes?: number;
+}
+
+interface PipeClosedFrameBody {
+  readonly kind: "closed";
+  readonly code: number;
+  readonly isSealed: boolean;
+}
+
+type PipeStreamV2Body =
+  | PipeOutputFrameBody
+  | PipeProcessFrameBody
+  | PipeCatalogFrameBody
+  | PipeFactFrameBody
+  | PipeActionFrameBody
+  | PipeOutcomeFrameBody
+  | PipeGapFrameBody
+  | PipeClosedFrameBody;
+
+interface PipeStreamV2Envelope {
+  readonly v: 2;
+  readonly source: string;
+  readonly child: number;
+  readonly seq: number;
+  readonly at: number;
+}
+
+type PipeStreamV2Frame = PipeStreamV2Envelope & PipeStreamV2Body;
+
+type PipeStreamV2FailureKind =
+  | "malformed"
+  | "oversize"
+  | "truncated"
+  | "source-changed"
+  | "sequence-gap"
+  | "after-closed";
+
+interface PipeStreamV2Failure {
+  readonly kind: PipeStreamV2FailureKind;
+  readonly reason: string;
+}
+
+interface PipeStreamV2Push {
+  readonly frames: readonly PipeStreamV2Frame[];
+  readonly failure: PipeStreamV2Failure | undefined;
+}
+
+interface PipeStreamV2End {
+  readonly failure: PipeStreamV2Failure | undefined;
+  readonly isClosed: boolean;
+  readonly isSealed: boolean;
+  readonly hasGap: boolean;
+  readonly omittedPrefixCount: number;
+  readonly lastSeq: number;
+}
+
+interface PipeFramerTimer {
+  after(milliseconds: number, fire: () => void): () => void;
+}
+
+export type {
+  PipeActionFrameBody,
+  PipeCatalogFrameBody,
+  PipeClosedFrameBody,
+  PipeEntityKind,
+  PipeFactEvidence,
+  PipeFactFrameBody,
+  PipeFramerTimer,
+  PipeGapFrameBody,
+  PipeGapReason,
+  PipeGapStream,
+  PipeOutcomeFrameBody,
+  PipeOutcomeStatus,
+  PipeOutputFrameBody,
+  PipeProcessCoverage,
+  PipeProcessEventKind,
+  PipeProcessFrameBody,
+  PipeProcessUse,
+  PipeStreamV2Body,
+  PipeStreamV2Descriptor,
+  PipeStreamV2End,
+  PipeStreamV2Envelope,
+  PipeStreamV2Failure,
+  PipeStreamV2FailureKind,
+  PipeStreamV2Frame,
+  PipeStreamV2Kind,
+  PipeStreamV2Push,
+};

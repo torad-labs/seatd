@@ -16,6 +16,7 @@ import type {
   Registration,
 } from "./pipe-run.types.ts";
 import { signalExitOf } from "./pipe-signals.policy.ts";
+import { switchRefreshOf } from "./pipe-switch-routes.service.ts";
 
 interface RelayedProgram {
   readonly deps: PipeRunDeps;
@@ -71,6 +72,7 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
     args: options.args,
     ...(extraSuffix !== undefined && { extraSuffix }),
     registration,
+    ...switchRefreshOf(deps, registration, options),
     firstChild: child,
     firstChildArgv: input.planned,
     isStdoutRelayed,
@@ -78,7 +80,10 @@ function attachRelayedProgram(deps: PipeRunDeps, input: RelayedInput): RelayedPr
   });
   if (child.input !== undefined) {
     const attached = createRelay(child.input, program.relayOptions, activeDeps.err);
-    facade?.bindInput((line: string, isCurrent?: () => boolean) => attached.insert(line, isCurrent));
+    const insertLine = (line: string, isCurrent?: () => boolean): ReturnType<Relay["insert"]> =>
+      attached.insert(line, isCurrent);
+    facade?.bindInput(insertLine);
+    activeDeps.bindManagedRelay?.(attached.insertManaged);
     relay = attached;
   }
   let pipeControl: PipeControlRunner | undefined;

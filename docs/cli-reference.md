@@ -1734,8 +1734,9 @@ Exit 0 on success or help, 1 on any error (including bad usage). No JSON output.
 ## Pipe seats: seatd-pipe
 
 ```
-seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--events NEW_DIR] [--] PROGRAM [ARGS...]
+seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--events NEW_DIR | --stream-v2 NEW_DIR] [--] PROGRAM [ARGS...]
 seatd-pipe --subscribe DIR
+seatd-pipe --read-v2 DIR [--after SEQ | --range FROM:TO | --snapshot [SEQ]]
 ```
 
 Runs `PROGRAM` without a PTY while registering it on the roster as a *pipe seat*: listed, stoppable, and reachable
@@ -1753,6 +1754,8 @@ stdout for supported Desktop sessions.
 | `--root PATH` | discovered | Daemon root. |
 | `--events NEW_DIR` | off | Publish [Pipe Events v1](pipe-events.md) in a new private directory. Raw I/O can contain secrets. |
 | `--subscribe DIR` | separate command | Stream that launcher's events as NDJSON. No input or control access. |
+| `--stream-v2 NEW_DIR` | off | Create a private journal at a new absolute path. Mutually exclusive with `--events`. The directory contains raw output, arguments, action payloads and an owner token. Keep it private. |
+| `--read-v2 DIR` | separate command | Read v2 NDJSON live or after exit. Use `--after SEQ` for a cursor, `--range FROM:TO` for an inclusive range or `--snapshot [SEQ]` for state at a sequence. Process coverage is partial. |
 
 Options take a separate value (no `=`) and go before the program. Absolute paths are used as given, relative paths
 containing `/` resolve from the working directory, and bare names use `PATH`. No shell is used; the daemon's launch

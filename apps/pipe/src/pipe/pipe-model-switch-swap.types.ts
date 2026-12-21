@@ -84,7 +84,8 @@ interface SwitchState {
   readonly wrapper: readonly string[];
   readonly env: Record<string, string>;
   readonly initial: InitialProgram;
-  readonly switches: readonly PipeModelSwitch[];
+  switches: readonly PipeModelSwitch[];
+  refreshSwitches?(): Promise<readonly PipeModelSwitch[] | undefined>;
   readonly isStdoutRelayed: boolean;
   readonly isStartedOnTranslator: boolean;
   readonly finished: PromiseWithResolvers<ChildExit>;
@@ -127,7 +128,6 @@ interface SwapRequest {
   /** A new conversation the replacement begins, resuming none; the rollback, if any, resumes the one left. */
   readonly freshSessionId?: string | undefined;
   readonly openingLines?: OpeningLines | undefined;
-  cancelScopeOf(argv: readonly string[]): string | undefined;
   watch(child: PipeChild): void;
   /** The replacement became the program the seat runs: the swap happened, whatever fails after. */
   onTakenOver?(): void;

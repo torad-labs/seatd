@@ -57,7 +57,7 @@ async function reportControlOutcome(asking: ControlAsking, outcome: PipeControlO
 
 /** Runs a command seatd handed over, if any, and reports how it ended; the ask that brought it goes on at once. */
 function launchControlCommand(
-  deps: Pick<PipeRunDeps, "err">,
+  deps: Pick<PipeRunDeps, "err" | "runManagedControl">,
   asking: ControlAsking,
   command: PipeControlCommand | undefined,
 ): void {
@@ -65,8 +65,8 @@ function launchControlCommand(
   if (runner === undefined || command === undefined) {
     return;
   }
-  void runner
-    .execute(command)
+  const executing = deps.runManagedControl?.(command, runner) ?? runner.execute(command);
+  void executing
     .then((outcome) => reportControlOutcome(asking, outcome))
     .catch((error: unknown) => {
       deps.err(`seatd-pipe: control command ${command.kind} failed: ${String(error)}`);

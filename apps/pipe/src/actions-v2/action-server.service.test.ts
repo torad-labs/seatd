@@ -1,0 +1,189 @@
+import { expect, test } from "bun:test";
+import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
+import { answer, launch, message, permission, pipe } from "./_actions.ts";
+import type { Ledger } from "./action-ledger.machine.ts";
+import { memoryJournal } from "./action-ledger.memory.ts";
+import type { ActionDriver } from "./action-server.port.ts";
+import { ActionServer, digest } from "./action-server.service.ts";
+import type { Grant } from "./pipe-capability.policy.ts";
+
+const grant: Grant = {
+  ...pipe,
+  sender: "guest",
+  allowedActions: ["answer_prompt"],
+  targetEntity: permission,
+  callFingerprint: "call",
+  argsDigest: digest(answer.payload),
+};
+function setup(): {
+  server: ActionServer;
+  ports: ConstructorParameters<typeof ActionServer>[1];
+  token: string;
+  writes: PipeAction[];
+  frames: ActionReceipt[];
+} {
+  const writes: PipeAction[] = [];
+  const frames: ActionReceipt[] = [];
+  const journal = memoryJournal<Ledger>();
+  const driver: ActionDriver = {
+    entity: () => permission,
+    activity: () => ({ generation: 1, active: [] }),
+    actuate(action: PipeAction): ReturnType<ActionDriver["actuate"]> {
+      writes.push(action);
+      return Promise.resolve({ outcome: "uncertain" });
+    },
+  };
+  const ports = {
+    journal,
+    driver,
+    publish(receipt: ActionReceipt): void {
+      frames.push(receipt);
+    },
+    fault(cause: unknown): never {
+      throw cause;
+    },
+  };
+  const server = new ActionServer(launch, ports);
+  return { server, ports, token: server.ownerToken, writes, frames };
+}
+test("drop admission reply, resume by either route, then recover midway without replay", () => {
+  const { server, ports, token, writes, frames } = setup();
+  const first = server.socket({ token, action: message });
+  expect(first).toMatchObject({ outcome: "accepted" });
+  const lookup = { sender: message.sender, id: message.id };
+  expect(server.daemon.pipeControl({ token, lookup })).toEqual(first);
+  expect(server.daemon.pipeInput({ token, action: { ...message, payload: "different" } })).toMatchObject({
+    reason: "id_conflict",
+  });
+  server.ready(pipe);
+  expect(writes).toEqual([message]);
+  const recovered = new ActionServer({ ...launch, status: "ready" }, ports);
+  const auth = { token: recovered.ownerToken };
+  expect(recovered.daemon.pipeInput({ ...auth, action: message })).toMatchObject({ outcome: "uncertain" });
+  expect(writes).toEqual([message]);
+  recovered.evidence({ ...lookup, generation: 1, outcome: "entered" });
+  expect(recovered.socket({ ...auth, lookup })).toMatchObject({ outcome: "entered" });
+  expect(frames.map((row) => row.outcome)).toEqual(["accepted", "uncertain", "entered"]);
+});
+test("unregistered launches and conflicting owners cannot take the receiver", () => {
+  const { ports } = setup();
+  expect(() => new ActionServer({ ...launch, status: "reserved" }, ports)).toThrow();
+  expect(
+    () => new ActionServer({ ...launch, request: { ...launch.request, owner: "other" } }, ports),
+  ).toThrow();
+});
+test("grants bind argument, caller, source and exact live card, and expire together", () => {
+  const { server, token, writes } = setup();
+  expect(server.grant("observer", grant)).toBeUndefined();
+  expect(server.grant(token, { ...grant, sender: "desk" })).toBeUndefined();
+  expect(server.grant(token, { ...grant, source: "elsewhere" })).toBeUndefined();
+  const guest = server.grant(token, grant);
+  if (guest === undefined) {
+    throw new Error("missing grant");
+  }
+  const action = { ...answer, sender: "guest" };
+  expect(server.grant(guest, grant)).toBeUndefined();
+  expect(server.socket({ token: guest, action: answer })).toEqual({ error: "forbidden" });
+  expect(server.socket({ token: guest, action: { ...action, id: "bad", payload: null } })).toMatchObject({
+    reason: "forbidden",
+  });
+  expect(server.socket({ token: guest, action })).toMatchObject({ outcome: "accepted" });
+  expect(writes).toEqual([action]);
+  server.replace({ ...pipe, generation: 2 });
+  expect(server.socket({ token: guest, action })).toEqual({ error: "forbidden" });
+  expect(server.socket({ token, action: answer })).toEqual({ error: "forbidden" });
+  expect(server.socket({ token: server.ownerToken, action: answer })).toMatchObject({
+    reason: "stale_generation",
+  });
+  expect(writes).toEqual([action]);
+});
+test("a question capability is never a permission and even the owner must answer the live call", () => {
+  const { server, token, writes } = setup();
+  const guest = server.grant(token, { ...grant, allowedActions: ["answer_question"] });
+  const action = { ...answer, sender: "guest" };
+  expect(server.socket({ token: guest ?? "", action })).toMatchObject({ reason: "forbidden" });
+  expect(server.socket({ token, action: { ...answer, kind: "answer_question" } })).toMatchObject({
+    reason: "stale_target",
+  });
+  expect(
+    server.socket({ token, action: { ...answer, id: "wrong", payload: { callFingerprint: "other" } } }),
+  ).toMatchObject({ reason: "stale_target" });
+  expect(server.socket({ token, action: { ...message, expectedChild: 4 } })).toMatchObject({
+    reason: "stale_child",
+  });
+  expect(writes).toEqual([]);
+});
+test("the receiver accounts for blocked messages in drain and cancellation receipts", () => {
+  const { server, token, writes } = setup();
+  const action = { ...message, workId: "work" };
+  const drain = { ...message, class: "control", kind: "drain", id: "drain" };
+  server.daemon.pipeInput({ action, token });
+  server.socket({ token, action: drain });
+  expect(server.socket({ token, lookup: drain })).toMatchObject({ drain: { transport: false } });
+  expect(
+    server.socket({ token, action: { ...drain, id: "cancel", kind: "cancel_work", workId: "work" } }),
+  ).toMatchObject({ cancellation: { abandoned: 1 } });
+  server.ready(pipe);
+  expect(writes).toEqual([]);
+  expect(server.socket({ token, lookup: message })).toMatchObject({ reason: "cancelled" });
+});
+test("desired and applied config advance separately and readiness belongs to the current child", () => {
+  const { server, token, writes } = setup();
+  const barrier = { ...message, kind: "set_mode", payload: "plan" };
+  server.socket({ token, action: barrier });
+  server.socket({ token, action: barrier });
+  server.socket({ token, action: { ...message, id: "held" } });
+  server.ready({ ...pipe, child: 8 });
+  expect(writes).toEqual([]);
+  server.ready(pipe);
+  expect(writes).toEqual([barrier]);
+  expect(server.configuration("mode").desired?.desired).toBe("plan");
+  expect(server.configuration("mode").applied).toBeUndefined();
+  server.evidence({ ...message, outcome: "applied", generation: 1 });
+  expect(server.configuration("mode").applied?.desired).toBe("plan");
+  expect(writes.at(-1)?.id).toBe("held");
+  server.retire();
+  expect(server.socket({ token, action: { ...message, id: "new" } })).toMatchObject({ reason: "retired" });
+});
+
+test("late config evidence refines a failure without moving the next ticket", () => {
+  const { server, token } = setup();
+  const action = { ...message, kind: "set_model", payload: "v1" };
+  server.ready(pipe);
+  server.socket({ action, token });
+  const evidence = { id: action.id, sender: action.sender, generation: 1, outcome: "refused" } as const;
+  server.evidence({ ...evidence, outcome: "entered" });
+  expect(server.configuration("model").desired?.status).toBe("pending");
+  server.evidence({ ...evidence, failure: { kind: "closedBeforeAnswer" } });
+  server.evidence({ ...evidence, failure: { kind: "launchFailed", words: "spawn" } });
+  expect(server.configuration("model").desired?.status).toEqual({ kind: "launchFailed", words: "spawn" });
+  server.socket({ token, action: { ...action, id: "next", payload: "v2" } });
+  server.evidence({ ...evidence, detail: "unavailable" });
+  server.evidence({ ...evidence, failure: { kind: "closedBeforeAnswer" } });
+  expect(server.socket({ token, lookup: message })).toMatchObject({
+    failure: { kind: "refused", words: "unavailable" },
+  });
+  expect(server.configuration("model").desired?.desired).toBe("v2");
+});
+test("a queued delegation must still match live state when the driver becomes ready", () => {
+  const { ports, writes } = setup();
+  let state = "open";
+  const server = new ActionServer(launch, {
+    ...ports,
+    driver: { ...ports.driver, entity: () => ({ ...permission, state }) },
+  });
+  const token =
+    server.grant(server.ownerToken, {
+      sender: "guest",
+      source: "pipe",
+      generation: 1,
+      allowedActions: ["input"],
+      targetEntity: permission,
+    }) ?? "";
+  const action = { ...message, sender: "guest", targetEntity: { kind: "prompt", id: "card" } };
+  expect(server.socket({ token, action })).toMatchObject({ outcome: "accepted" });
+  state = "closed";
+  server.ready(pipe);
+  expect(server.socket({ token, lookup: action })).toMatchObject({ reason: "forbidden" });
+  expect(writes).toEqual([]);
+});

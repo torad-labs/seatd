@@ -178,8 +178,8 @@ one adapter (for programs that speak ACP) and one translator (for editors that d
 
 - **Built in**, shipped with `seatd-pipe`: `claude-stream` (Claude Code), `acp` (agy and any ACP agent), `codex`, and
   `jsonl` (one JSON object per line, named by a field the profile picks). `acp` and `codex` are extracted from today's
-  translators by responsibility, not rewritten: those translators already perform the real handshakes, hidden setup
-  turns, background-job turn ends and silent handoffs that a passive parser would get wrong.
+  translators by responsibility, not rewritten: those translators already perform the real handshakes, background-job
+  turn ends and inline history handoffs that a passive parser would get wrong.
 - **Declarative**, as profile data reloaded on `SIGHUP`: framing, the catalog with each fact's rules (a regular
   expression or JSON field matches) and interfaces, and a template for each action (the profile's `pipeTurn` template
   is already one). A test runner's adapter can declare `tests` from `^(\d+) pass` and `^(\d+) fail` as `progress@1`.
@@ -506,11 +506,15 @@ workflow running end to end before anything is generalized.
 2. **The v2 stream and journal**: the envelope, lossless line framing per descriptor with the quiet-period flush, the
    stdio contract, process facts with each platform's coverage, catalogs and revisions, the identity mapping, the three
    reads, capture health and sealing, discoverability after exit, v1 untouched. *Check:* late subscription, restart, a
-   torn tail, a full disk, slow readers and explicit loss.
+   torn tail, a full disk, slow readers and explicit loss. *Opt-in recording with direct-child coverage only: `packages/protocol/src/pipe-stream-v2.ts`,
+   `packages/protocol/src/pipe-line-framer.ts`, and `apps/pipe/src/stream-v2/`.*
 3. **Actions and managed launch**: the two-way socket, capabilities from the owner's claim, the action ledger across
    both routes, the ordered queue with control classes, managed first input, managed launch, the typed action path,
    the three drain barriers, lineage, retirement. *Check:* daemon death at every boundary, a program that says nothing
-   until commanded, and one that asks permission while ordinary input is pending.
+   until commanded, and one that asks permission while ordinary input is pending. The opt-in launcher shares one
+   ledger across its action socket and existing daemon relay. Daemon-supervised launch, lineage and retirement
+   verbs remain to be integrated. *Receiver and launch contracts:
+   `packages/protocol/src/pipe-actions.ts` and [apps/pipe/src/actions-v2/README.md](../apps/pipe/src/actions-v2/README.md).*
 4. **A thin vertical slice**: a minimal coordinator with durable ingress, one real workflow on the agy driver, one
    checker activity, one gate, bounded retry, durable decisions and effects, and no reporting call from the worker.
    *Check:* coordinator death at every boundary, ending in the same accepted results.
@@ -523,7 +527,8 @@ workflow running end to end before anything is generalized.
    responsibility, declarative and executable adapters, interfaces with trace conformance, the `desktop`, `acp`,
    `filter` and `passthrough` translators, fleet metering as its own consumer. Desktop moves to the new path only after
    the live check and the scene tests from the ACP fixes in flight now pass on it, and the protocol corpus shows the
-   same traffic.
+   same traffic. *Built (adapters, conformance, translators, and metering): [pipe-adapters-v2.md](pipe-adapters-v2.md),
+   `apps/pipe/src/adapters-v2/`, `apps/pipe/src/translators-v2/`, and `apps/pipe/src/metering-v2/`.*
 8. **The research loop** runs in observation mode beside its current engine, comparing decisions and receipts without
    duplicating effects; one run cuts over with a way back; then the old engine and interop pull request #36 go.
    Campaign follows.

@@ -44,7 +44,6 @@ interface ClearEnding {
 }
 
 interface ClearHooks {
-  cancelScopeOf(argv: readonly string[]): string | undefined;
   watch(child: PipeChild): void;
   /** Ends the seat when the clear's program stopped, or neither it nor the one before started, telling Desktop `answer`. */
   settleFailed(line: string, ending: ClearEnding): void;
@@ -81,7 +80,6 @@ async function runClear(
       owed: [clearEchoFrame(clear, newId), clearResultFrame(clear, { newId, uuid: crypto.randomUUID() })],
       rolledBack: [notClearedFrame(clear, { oldId, uuid: crypto.randomUUID() })],
     },
-    cancelScopeOf: hooks.cancelScopeOf,
     watch: hooks.watch,
     onTakenOver: hooks.onTakenOver,
   });

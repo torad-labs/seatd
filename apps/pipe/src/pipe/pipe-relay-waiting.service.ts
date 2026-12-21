@@ -13,6 +13,7 @@ interface Waiting {
   readonly bytes: Uint8Array;
   readonly isCurrent: (() => boolean) | undefined;
   readonly isControl?: true | undefined;
+  readonly isManaged?: boolean | undefined;
   /** Held back by `deferUntil`, so a Stop can still reach it after release while it sits in `waiting` (#173). */
   readonly isHeld?: true | undefined;
   settle(insertion: Insertion): void;
@@ -180,5 +181,19 @@ function close(queue: WaitingQueue): void {
   queue.deferred.clear();
 }
 
+function takeReady(queue: WaitingQueue, hasFirstLine: boolean): Waiting | undefined {
+  if (!queue.isAtBoundary) {
+    return undefined;
+  }
+  if (hasFirstLine) {
+    return queue.waiting.shift();
+  }
+  const index = queue.waiting.findIndex((line) => line.isManaged === true);
+  if (index < 0) {
+    return undefined;
+  }
+  return queue.waiting.splice(index, 1)[0];
+}
+
 export type { SendOutcome, Waiting, WaitingQueue };
-export { awaitFirstLine, close, deferUntil, enqueue, inTurn, noteFirstLine, send, withdrawHeld };
+export { awaitFirstLine, close, deferUntil, enqueue, inTurn, noteFirstLine, send, takeReady, withdrawHeld };

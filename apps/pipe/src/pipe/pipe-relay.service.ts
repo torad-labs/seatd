@@ -32,6 +32,7 @@ import {
   inTurn,
   noteFirstLine,
   send,
+  takeReady,
   type Waiting,
   type WaitingQueue,
   withdrawHeld,
@@ -40,6 +41,7 @@ import {
 // 32-pipe-seats.md: copy caller bytes, buffer control lines across swaps, and insert seatd lines only at boundaries. A
 // user message seatd puts in while one of the caller's waits, such as a clear not yet run, is handed back unwritten.
 const encoder = new TextEncoder();
+const FINAL_LF = /\n$/u;
 
 interface RelayState extends PrefixScanState, FirstLineState, ReplayStore, WaitingQueue {
   hasFirstLine: boolean;
@@ -60,10 +62,7 @@ async function runWaitingControl(state: RelayState, next: Waiting): Promise<void
 }
 
 async function putWaiting(state: RelayState): Promise<void> {
-  if (!(state.isAtBoundary && state.hasFirstLine)) {
-    return;
-  }
-  const next = state.waiting.shift();
+  const next = takeReady(state, state.hasFirstLine);
   if (next === undefined) {
     return;
   }
@@ -225,7 +224,7 @@ async function pump(state: RelayState, source: AsyncIterable<Uint8Array>): Promi
 function enqueueWaiting(
   state: RelayState,
   line: string,
-  options?: { readonly isCurrent?: (() => boolean) | undefined; readonly isControl?: true | undefined },
+  options?: Pick<Waiting, "isCurrent" | "isControl" | "isManaged">,
 ): Promise<Insertion> {
   if (state.isClosed) {
     return Promise.resolve("unwritten");
@@ -233,6 +232,7 @@ function enqueueWaiting(
   return new Promise((settle) => {
     const next: Waiting = {
       bytes: encoder.encode(`${line}\n`),
+      isManaged: options?.isManaged,
       isCurrent: options?.isCurrent,
       ...(options?.isControl === true && { isControl: true }),
       settle,
@@ -275,6 +275,8 @@ function createRelay(sink: RelaySink, options?: RelayOptions, onError?: (line: s
   return {
     pump: (source: AsyncIterable<Uint8Array>) => pump(state, source),
     insert: (line: string, isCurrent?: () => boolean) => enqueueWaiting(state, line, { isCurrent }),
+    insertManaged: (line: string, isCurrent?: () => boolean) =>
+      enqueueWaiting(state, line.replace(FINAL_LF, ""), { isCurrent, isManaged: true }),
     insertControl: (line: string, isCurrent?: () => boolean) =>
       enqueueWaiting(state, line, { isCurrent, isControl: true }),
     stop: (): void => {

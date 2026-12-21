@@ -17,15 +17,14 @@ import { runCodexSession } from "./codex-session.service.ts";
 /*
  * A Codex session whose edges a Send now test can hold: starting Codex, the session record and a rename each wait on
  * the test when it asks, and Codex's app-server is a fake whose turns run until `turn/interrupt` stops them or the test
- * ends them. `given` is what Codex was given and served, in order: the silent handoff, each message by its uuid, and
+ * ends them. `given` is what Codex was given and served, in order: each message by its uuid, and
  * each rename.
  */
 
-const HANDOFF = "handoff";
 const RENAME = "rename";
 const MESSAGE_UUID = /u-\d+/gu;
 
-/** A conversation another model ran, so the session hands it to Codex in a silent turn before the person's. */
+/** A conversation another model ran, so the session hands it to Codex in the first user turn. */
 const EARLIER_CONVERSATION = [
   JSON.stringify({ type: "user", uuid: "t-1", message: { role: "user", content: "Prior prompt" } }),
   JSON.stringify({
@@ -87,9 +86,6 @@ const DEFAULT_EDGES: Edges = {
 /** What a turn was given: its message, the last one named in its input (a message stopped before it comes first). */
 function givenOf(input: string): string {
   const uuid = input.match(MESSAGE_UUID)?.at(-1);
-  if (uuid === undefined && input.includes("Prior prompt")) {
-    return HANDOFF;
-  }
   return uuid ?? input;
 }
 
@@ -251,7 +247,7 @@ async function finishEveryTurn(
       endTurn(world, turnId);
     }
   }
-  const messages = turns.filter((entry) => entry !== HANDOFF).length;
+  const messages = turns.length;
   await waitUntil(() => resultsOf(world).length === messages + answeredBefore, "every message answered");
 }
 
@@ -263,7 +259,6 @@ export {
   finishEveryTurn,
   firstMessageRunning,
   gate,
-  HANDOFF,
   initialized,
   interruptedTurns,
   openWorld,

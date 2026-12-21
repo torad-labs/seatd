@@ -30,12 +30,9 @@ function codexPhaseOf(state: CodexState): SendNowPhase {
   if (inFlight?.stage === "turn") {
     return "user-turn-running";
   }
-  // A message stopped while it was prepared has had its answer: what is left (its handoff) is the session's own.
+  // A message stopped while it was prepared has had its answer.
   if (inFlight?.stage === "after-turn" || inFlight?.stage === "stopped") {
     return "after-turn";
-  }
-  if (inFlight !== undefined && state.isTurnRunning) {
-    return "handoff-running";
   }
   if (inFlight !== undefined && state.live === undefined) {
     return "codex-starting";

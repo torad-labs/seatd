@@ -1,4 +1,5 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import type { AbsolutePath } from "#kernel/absolute-path.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { Logger } from "#kernel/logger.port.ts";
@@ -18,7 +19,7 @@ import type {
   PipeReport,
 } from "./seat-pipe-launch.port.ts";
 import { isLeaderThere, type PipeLeader } from "./seat-pipe-leader.service.ts";
-import { type PipeProfileLookups, planOf } from "./seat-pipe-plan.service.ts";
+import { type PipeProfileLookups, planOf, switchesOf } from "./seat-pipe-plan.service.ts";
 import { startPipeProcess } from "./seat-pipe-process.service.ts";
 import {
   type PipeState,
@@ -51,6 +52,7 @@ interface PipeLaunchesDeps extends PipeProfileLookups {
 }
 
 interface PipeLaunches {
+  switchesOf(executable: AbsolutePath): NonNullable<PipePlan["modelSwitches"]>;
   launch(): PipeLaunch;
   adopt(registration: PipeRegistration): Promise<Result<PipeLaunch, string>>;
   /** Whether this daemon runs the seat's process in the scope and under the token `adoption` names: no launch. */
@@ -274,6 +276,7 @@ function createPipeLaunches(deps: PipeLaunchesDeps): PipeLaunches {
     cleared: inputs.clearedReplacing,
   };
   return {
+    switchesOf: (executable: AbsolutePath) => switchesOf(pipes.deps, executable),
     launch: () => launchNew(pipes),
     adopt: (registration: PipeRegistration) => adopt(pipes, registration),
     holds: (adoption: PipeAdoption) => heldFor(pipes, adoption) !== undefined,

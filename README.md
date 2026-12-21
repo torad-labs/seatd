@@ -199,6 +199,8 @@ which is how Claude Desktop's Code sessions become seats. The target launcher ha
 model changes without borrowing another session. After a rewind, switching from `agy` back to Claude Code
 continues the current conversation without repeating the rewind. Desktop receives the program's task list
 together with any child seats launched from it.
+For opt-in recording, [Pipe Stream v2](docs/cli-reference.md#pipe-seats-seatd-pipe) journals stdout, stderr, direct
+child events and action receipts for replay after exit. Its private directory contains sensitive data and a control token.
 For sessions using `agy`, see [Desktop permissions](docs/architecture.md#desktop-permissions)
 for the difference between a permission mode, a launch rule and a one-time approval.
 
