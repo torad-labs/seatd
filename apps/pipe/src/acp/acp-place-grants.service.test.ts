@@ -68,10 +68,14 @@ test("dropping leaves no approval to take and reopens no call that was granted o
   grants.retireCall("ended");
   grants.drop();
   const dropped = grants.take("place");
-  grants.bank({ placeKey: "place", toolUseId: "card-2", callId: "granted" });
-  grants.bank({ placeKey: "place", toolUseId: "card-3", callId: "ended" });
+  grants.bank({ placeKey: "granted again", toolUseId: "card-2", callId: "granted" });
+  grants.bank({ placeKey: "ended", toolUseId: "card-3", callId: "ended" });
 
-  expect([dropped, grants.take("place")]).toEqual([undefined, undefined]);
+  expect([dropped, grants.take("granted again"), grants.take("ended")]).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
 });
 
 test("the turn's end leaves no approval to take and lets a call be granted again", () => {
