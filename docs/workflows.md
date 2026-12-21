@@ -484,6 +484,6 @@ becomes a gate submission from the approving role.
 
 - **Run lifetime.** When a finished run's activations, submissions and decision log are archived, and how long
   replay keeps them.
-- **Which daemon additions come first.** Identifying a token and the keyed launch close correctness gaps; reading a
-  declaration and the conditional message save time. The coordinator can ship with the conservative paths and adopt
-  each capability as it lands.
+- **Which daemon additions come first.** Identifying a token is required for unattended runs. Work ids on dispatch,
+  the receipt lookup, fenced retirement and lineage close correctness gaps that the conservative paths cover by
+  retiring sessions and asking more often. Reading a declaration and the keyed launch save time and questions.
