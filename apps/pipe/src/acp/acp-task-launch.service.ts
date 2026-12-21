@@ -152,6 +152,8 @@ function openInvocation(
   call: { readonly callId: string; readonly update?: JsonRecord | undefined; readonly card: ToolCard },
 ): string {
   const earlier = state.lifecycle.byCall.get(call.callId);
+  // Whatever the turn said before a call was progress, not its reply.
+  state.deps.onTurnOutput?.({ kind: "call" });
   const faceId = openCall(state, call);
   const record = state.lifecycle.byFace.get(faceId);
   if (record !== undefined && earlier !== undefined && record !== earlier) {

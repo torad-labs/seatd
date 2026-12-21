@@ -62,6 +62,10 @@ async function finishPromptTurn(
   let hasClearedBusy = false;
   try {
     const settlement = settlePeerHandoff(state, live, { answer, original, uuid, handoff });
+    // An `agy` that ended lost its turn and every ask still open on it, before the cards close for Desktop.
+    if (answer.kind === "ended") {
+      state.interaction.retire(live.connection);
+    }
     // Cards close while the turn is still open: Desktop is told it runs until the turn's result says it ended.
     dropCards(state);
     endSteerableTurn(state);

@@ -1,4 +1,4 @@
-// The release check: every tool over the whole tree, all failures reported, never stopping at the first.
+// The release check: report independent failures together, without running tests against a stale library.
 // Biome alone runs on what changed against main and what imports it, or on the whole tree when a change can move
 // what every file is held to (lint-scope.ts).
 // Runs on Bun only. Each tool runs as `bun --bun x --no-install <tool>`, the project's runner, so a package's node
@@ -265,14 +265,20 @@ async function runPlans(plans: readonly StepPlan[], width: number): Promise<(str
   return failures;
 }
 
-// A failed step never stops the ones after it, so the check names every failure at its end.
+// A broken install invalidates the tools. A broken build invalidates both the tests and parity, but not lint.
 const failed: string[] = [];
-for (const [plans, width] of [
-  [[install], 1],
-  [independent, staticStepsAtOnce()],
-  [testsThenParity, 1],
-] as const) {
-  failed.push(...(await runPlans(plans, width)).filter((name) => name !== undefined));
+const installFailure: string | undefined = await runStep(install);
+if (installFailure === undefined) {
+  const findings = await runPlans(independent, staticStepsAtOnce());
+  failed.push(...findings.filter((name) => name !== undefined));
+  if (failed.includes("build-native")) {
+    console.error("Not running tests or parity against a missing or stale screen library.");
+  } else {
+    const results = await runPlans(testsThenParity, 1);
+    failed.push(...results.filter((name) => name !== undefined));
+  }
+} else {
+  failed.push(installFailure);
 }
 
 if (failed.length === 0) {

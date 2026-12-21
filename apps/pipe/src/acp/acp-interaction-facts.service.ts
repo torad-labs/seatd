@@ -1,0 +1,88 @@
+import type {
+  FactHead,
+  InputStatus,
+  InteractionEvidence,
+  InteractionFact,
+  PromptOutcome,
+} from "./acp-interaction.types.ts";
+import type { TraceState } from "./acp-interaction-state.types.ts";
+
+/* How the interaction trace says a fact: the next in the session's one order, handed to the observer as it is made. */
+
+function emit(
+  state: TraceState,
+  generation: number | undefined,
+  build: (head: FactHead) => InteractionFact,
+): void {
+  state.seq += 1;
+  state.observe?.(build({ source: state.source, seq: state.seq, generation }));
+}
+
+function emitInput(
+  state: TraceState,
+  input: string,
+  fields: {
+    readonly status: InputStatus;
+    readonly generation: number | undefined;
+    readonly turn: string | undefined;
+    readonly evidence?: InteractionEvidence | undefined;
+    readonly reason?: string | undefined;
+  },
+): void {
+  emit(
+    state,
+    fields.generation,
+    (head: FactHead): InteractionFact => ({
+      ...head,
+      kind: "input",
+      input,
+      status: fields.status,
+      turn: fields.turn,
+      evidence: fields.evidence,
+      ...(fields.reason !== undefined && { reason: fields.reason }),
+    }),
+  );
+}
+
+function removeFrom(list: string[], value: string): boolean {
+  const at = list.indexOf(value);
+  if (at < 0) {
+    return false;
+  }
+  list.splice(at, 1);
+  return true;
+}
+
+/** Takes the input out of whatever turn or wait of a connection still holds it, unconfirmed. */
+function detachInput(state: TraceState, input: string): void {
+  for (const held of state.bound.values()) {
+    removeFrom(held.waiting, input);
+    if (held.turn !== undefined) {
+      removeFrom(held.turn.unconfirmed, input);
+    }
+  }
+}
+
+/** Closes the prompt once: a repeated or unknown answer finds nothing. */
+function settlePromptAs(state: TraceState, prompt: string, outcome: PromptOutcome): void {
+  const open = state.prompts.get(prompt);
+  if (open === undefined) {
+    return;
+  }
+  state.prompts.delete(prompt);
+  emit(
+    state,
+    open.generation,
+    (head: FactHead): InteractionFact => ({
+      ...head,
+      kind: "prompt",
+      status: "settled",
+      prompt,
+      native: open.native,
+      turn: open.turn,
+      outcome,
+    }),
+  );
+}
+
+export { detachInput, emit, emitInput, removeFrom, settlePromptAs };

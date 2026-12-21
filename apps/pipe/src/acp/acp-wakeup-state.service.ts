@@ -1,6 +1,7 @@
 import type { JsonRecord, WakeupTranscriptStep, WakeupWatcher } from "./acp.types.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
+import type { TurnOutcome } from "./acp-interaction.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { contextUsedOf } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
@@ -174,6 +175,7 @@ function openSelfTurn(state: WakeupState, source: "wakeup" | "transcript" | "acp
   if (source !== "wakeup") {
     // The woken turn is drawn from what `agy` says first.
     state.selfTurnSource = source;
+    state.session.interaction.openTurn(live.connection, null);
     live.drawer.beginTurn({ model: state.session.currentModel, isSilent: false });
   }
   return live;
@@ -203,6 +205,11 @@ function closeSelfTurn(
     // `agy` was woken and said nothing: no turn was drawn, so none is ended, and the session rests.
     tellSessionState(state.session, live);
   } else if (live !== undefined) {
+    let outcome: TurnOutcome = "interrupted";
+    if (stopReason === "end_turn") {
+      outcome = "succeeded";
+    }
+    state.session.interaction.endTurn(live.connection, { opener: null, outcome, stopReason });
     live.drawer.endTurn({
       userMessageUuid: null,
       stopReason,

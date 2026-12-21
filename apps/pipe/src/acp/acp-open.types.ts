@@ -8,6 +8,7 @@ import type {
   SessionRecord,
   TranscriptStore,
 } from "./acp.types.ts";
+import type { TurnOutput } from "./acp-interaction.types.ts";
 import type { McpEvidence } from "./acp-mcp-readback.service.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
@@ -82,6 +83,8 @@ interface OpenSessionOptions {
   commands(acpSessionId: string): readonly AgyCommand[];
   skills?(): readonly string[];
   onConnection(connection: AcpConnection): void;
+  /** What the drawer drew in a turn on `connection`, for the session's interaction trace. */
+  onTurnOutput?(connection: AcpConnection, output: TurnOutput): void;
 }
 
 /** What the handshake left: the session `agy` opened and what the open was told of it. */

@@ -1,6 +1,7 @@
 # Pipes and workflows
 
-Status: design and build plan. Step 1 is planned as a Torad Campaign; nothing here is built yet.
+Status: design and build plan. Step 1, interaction identity on the agy bridge, is built
+([pipe-interaction-identity.md](pipe-interaction-identity.md)); nothing after it is built yet.
 
 seatd runs programs. This design makes it the place where those programs are understood and coordinated, in three
 layers that build on each other:
@@ -501,7 +502,7 @@ workflow running end to end before anything is generalized.
    that fails and rolls back, and input carried into a later turn. Then the agy path is instrumented against it (agy
    exercises every case; Claude native and Codex stay as compatibility controls): a dispatched brief, a concurrent
    self-started turn, a prompt, a final reply assembled from the turn's output, and a replacement, each attributed
-   correctly on the real bridge. *Planned as the Torad Campaign `seatd-interaction-identity`.*
+   correctly on the real bridge. *Built: [pipe-interaction-identity.md](pipe-interaction-identity.md).*
 2. **The v2 stream and journal**: the envelope, lossless line framing per descriptor with the quiet-period flush, the
    stdio contract, process facts with each platform's coverage, catalogs and revisions, the identity mapping, the three
    reads, capture health and sealing, discoverability after exit, v1 untouched. *Check:* late subscription, restart, a

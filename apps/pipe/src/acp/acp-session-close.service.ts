@@ -176,6 +176,9 @@ async function closeAcpSession(
   runCloseStep(log, "close SDK bridge", (): void => closeSdkBridge(state));
   const { live } = state;
   state.live = undefined;
+  if (live !== undefined) {
+    state.interaction.retire(live.connection);
+  }
   const isParentGone = state.deps.isLauncherGone?.() === true;
   if (live !== undefined) {
     await closeLive(state, live, isParentGone);

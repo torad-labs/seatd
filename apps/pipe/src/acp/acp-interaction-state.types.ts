@@ -1,0 +1,69 @@
+import type {
+  Contributor,
+  InputStatus,
+  InteractionEvidence,
+  InteractionObserver,
+  TurnOutcome,
+} from "./acp-interaction.types.ts";
+
+/*
+ * What the interaction trace holds while it runs (`acp-interaction.service.ts`): only what is open. An ended turn, a
+ * settled input, a closed prompt and a retired connection are let go of.
+ */
+
+interface OpenTurn {
+  readonly id: string;
+  readonly opener: string | null;
+  openerEvidence: InteractionEvidence | undefined;
+  readonly contributors: Contributor[];
+  /** Inputs given into the turn after its opener, in the order given, that nothing has confirmed yet. */
+  readonly unconfirmed: string[];
+  /** The text drawn since the turn's last tool call or thrown-away attempt: its reply so far. */
+  reply: string;
+  /** What `agy`'s transcript recorded as the turn's reply step, since its last tool call. */
+  replyStep: string | undefined;
+}
+
+interface BoundGeneration {
+  readonly generation: number;
+  turn: OpenTurn | undefined;
+  /** Inputs given to this connection before the turn they open or join began. */
+  readonly waiting: string[];
+}
+
+interface OpenInput {
+  status: InputStatus;
+  generation: number | undefined;
+  /** The turn it is in, or for one given back, the turn it was given into. */
+  turn: string | undefined;
+}
+
+interface OpenPrompt {
+  readonly native: string;
+  readonly generation: number;
+  readonly turn: string | undefined;
+}
+
+interface TraceState {
+  readonly source: string;
+  readonly observe: InteractionObserver | undefined;
+  seq: number;
+  generations: number;
+  turns: number;
+  /** Each connection held now, by the connection itself, so an old one's word finds nothing once it is let go of. */
+  readonly bound: Map<object, BoundGeneration>;
+  readonly inputs: Map<string, OpenInput>;
+  readonly prompts: Map<string, OpenPrompt>;
+}
+
+/** What one turn's end says: whose it is, and how it ended. */
+interface TurnEnding {
+  /** The input whose turn it is; null for a turn `agy` began on its own. A turn of another opener is not ended. */
+  readonly opener: string | null;
+  readonly outcome: TurnOutcome;
+  readonly stopReason: string | undefined;
+  /** `agy` turned the opener away at the door, saying it never took it: the opener is dropped, not uncertain. */
+  readonly isOpenerRefused?: boolean | undefined;
+}
+
+export type { BoundGeneration, OpenInput, OpenPrompt, OpenTurn, TraceState, TurnEnding };

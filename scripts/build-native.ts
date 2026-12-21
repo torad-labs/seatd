@@ -67,7 +67,8 @@ const main = async (args: readonly string[]): Promise<number> => {
   if (process.platform === "darwin") {
     verb = "rustc";
   }
-  const command = ["cargo", verb, "--release", "--locked", "--jobs", cargoJobs()];
+  // Workers may export CARGO_TARGET_DIR. The source loader and packaging both read this crate's target.
+  const command = ["cargo", verb, "--release", "--locked", "--jobs", cargoJobs(), "--target-dir", "target"];
   if (target !== undefined) {
     command.push("--target", target);
   }
