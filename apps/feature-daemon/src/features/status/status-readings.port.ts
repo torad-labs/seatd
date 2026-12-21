@@ -1,3 +1,4 @@
+import type { TranscriptModelOutput } from "#kernel/model-output.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { StatusActivity } from "./status.types.ts";
 
@@ -6,6 +7,8 @@ export interface StatusReading {
   readonly source: StatusActivity["source"];
   readonly uncertainty?: string;
   readonly at: number;
+  /** What the seat's transcript said of its model's output when this reading was made; absent when it said nothing. */
+  readonly model?: TranscriptModelOutput;
 }
 
 /**

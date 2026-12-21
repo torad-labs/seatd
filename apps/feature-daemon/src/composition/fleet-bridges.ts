@@ -1,10 +1,10 @@
-import type { SeatReader } from "#adapters/transcripts/seat-reader.types.ts";
+import type { SeatReader, TranscriptModelAsk } from "#adapters/transcripts/seat-reader.types.ts";
 import type { createTranscriptAdapter } from "#adapters/transcripts/transcript.adapter.ts";
 import type { SeatProcess } from "#adapters/transcripts/transcript-locator.adapter.ts";
 import type { DeclarationRepository } from "#features/declarations/declaration.repository.ts";
 import type { DeclarationRead } from "#features/declarations/declaration.types.ts";
 import type { DeclaredHarness, HarnessRules } from "#features/declarations/harness-rules.port.ts";
-import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
+import type { HarnessProfile, TranscriptStatusRules } from "#features/harnesses/harness.types.ts";
 import { type HarnessCatalog, plainProfileOf } from "#features/harnesses/harness-catalog.policy.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
 import type { EpisodeRepository } from "#features/seats/episode.repository.ts";
@@ -33,6 +33,14 @@ function contentRows(frame: string): string[] {
     rows.pop();
   }
   return rows;
+}
+
+/** The rules a seat's model output is read by, when its profile names them. */
+function modelAskOf(transcript: TranscriptStatusRules | undefined): TranscriptModelAsk | undefined {
+  if (transcript?.model === undefined) {
+    return undefined;
+  }
+  return { timestamp: transcript.timestamp, model: transcript.model };
 }
 
 /** The transcript lookup the root builds once, for messaging to confirm against and status to read. */
@@ -172,6 +180,7 @@ export function createStatusActivityBridge(deps: {
           turn: patterns.transcript,
           record: patterns.record,
           hasAssistant: false,
+          model: modelAskOf(patterns.transcript),
         });
       }
       const [processes, evidence] = await Promise.all([deps.readProcesses?.(seat), transcriptRead]);
@@ -186,6 +195,7 @@ export function createStatusActivityBridge(deps: {
       return {
         turn: evidence?.turn,
         program: evidence?.program,
+        model: evidence?.model,
         observedAt: deps.clock.now(),
         openedAt: activity?.openedAt,
         startedAt: deps.startedAtOf?.(seat),
