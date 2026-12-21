@@ -166,8 +166,16 @@ function reasonsWhileWaiting(reply: PickerReply): readonly (Refusal | number)[] 
   return [...refusals, ...reply.startFailures];
 }
 
-/** Whether `other`'s reply carries `reason` to Desktop: the refusal's words, or why `agy` could not start. */
+/**
+ * Whether `other`'s reply carries `reason` to Desktop: the refusal's words, or why `agy` could not start. A read
+ * carries none. `get_settings` asks `agy` to change nothing and is answered from what the session knows, the reason a
+ * failed open left among it, so a read that repeats those words accounts for no change's refusal: the change whose
+ * reason it repeated is still owed one of its own.
+ */
 function carries(other: PickerReply, reason: Refusal | number): boolean {
+  if (other.subtype === "get_settings") {
+    return false;
+  }
   if (typeof reason === "number") {
     return other.startFailures.includes(reason) && other.error.includes(START_FAILURE);
   }

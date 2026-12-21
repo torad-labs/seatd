@@ -55,6 +55,23 @@ test("a change whose own refusal reached the translator, answered by the close a
   expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
 });
 
+/** Desktop reads what `agy` holds: a request that asks `agy` to change nothing. */
+function readsSettings(id: string): TraceEvent {
+  return { kind: "control", id, request: { subtype: "get_settings" } };
+}
+
+test("a read repeating agy's words answers for no change, so the close's fallback still hides the reason", () => {
+  const trace = closedAfter([
+    effortLow("d-2"),
+    readsSettings("d-3"),
+    REFUSAL,
+    refusal("d-3", `agy refused: ${REFUSED}`),
+    ...CLOSE,
+    refusal("d-2", CLOSED_UNANSWERED),
+  ]);
+  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
+});
+
 test("a change waiting behind another, whose refusal answered that one, is answered by the close with no reason", () => {
   const trace = closedAfter([
     effortLow("d-2"),
