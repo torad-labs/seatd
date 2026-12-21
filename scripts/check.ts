@@ -9,6 +9,7 @@ import { TEMP_FOLDER, withVariable } from "./environment.ts";
 import { staticStepsAtOnceOn } from "./host-sizing.ts";
 import { BIOME_FLAGS, noneLinted } from "./lint-scope/biome-run.ts";
 import { drawnScope } from "./lint-scope/drawn-scope.ts";
+import { affectedPlan } from "./review-scope.ts";
 import { testCommand, testReportVerdict } from "./test-command.ts";
 import { toolCommand } from "./tool-command.ts";
 
@@ -65,13 +66,11 @@ const ARGUMENT_POINTER_BYTES = 8;
 /** The NUL that ends each argument and each variable. */
 const NUL_BYTES = 1;
 
-/** What this machine answers. */
 function staticStepsAtOnce(): number {
   return staticStepsAtOnceOn(navigator.hardwareConcurrency);
 }
 const MS_PER_SECOND = 1000;
 const BYTES_PER_MIB = 1_048_576;
-/** The environment every step runs in. */
 const STEP_ENV = withVariable(process.env, ["NO_COLOR", "1"]);
 
 /** The bytes `texts`, a command's arguments or its variables, take in a process's argument room. */
@@ -137,10 +136,7 @@ const install: Step = {
   command: ["bun", "install", "--frozen-lockfile", "--ignore-scripts"],
 };
 
-// Between the install and the tests, the native build and the static checks run as many at a time as the machine
-// holds, the build first. The integration tests and parity load the screen engine's native library, so the build is
-// done before they run, and so is every worker's: a stale library has each of them start cargo at once, which blocks
-// on cargo's own lock and says nothing while it waits (test-full.ts builds it for the same reason).
+// Full plans. Pre-review can narrow them after the install. The release check builds native before every worker.
 const independent: StepPlan[] = [];
 if (isPreReview) {
   independent.push(wholeTree("biome, the whole tree"));
@@ -170,7 +166,6 @@ independent.push(
   },
 );
 
-// The tests run alone, on their own workers, so what they hold adds to nothing else's.
 const testsThenParity: StepPlan[] = [];
 const testReport = `${TEMP_FOLDER}/seatd-check-tests-${crypto.randomUUID()}.xml`;
 if (isPreReview) {
@@ -276,12 +271,16 @@ async function runPlans(plans: readonly StepPlan[], width: number): Promise<(str
 const failed: string[] = [];
 const installFailure: string | undefined = await runStep(install);
 if (installFailure === undefined) {
-  const findings = await runPlans(independent, staticStepsAtOnce());
+  let plan: Awaited<ReturnType<typeof affectedPlan>>;
+  if (isPreReview) {
+    plan = await affectedPlan(root);
+  }
+  const findings = await runPlans(plan?.independent ?? independent, staticStepsAtOnce());
   failed.push(...findings.filter((name) => name !== undefined));
   if (failed.includes("build-native")) {
     console.error("Not running tests or parity against a missing or stale screen library.");
   } else {
-    const results = await runPlans(testsThenParity, 1);
+    const results = await runPlans(plan?.tests ?? testsThenParity, 1);
     failed.push(...results.filter((name) => name !== undefined));
   }
 } else {

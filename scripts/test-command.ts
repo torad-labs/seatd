@@ -55,7 +55,10 @@ export const testCommand = (report: string): readonly string[] => [
  * one, so a run fails on them as it fails on a failing test. Each failed test's error is printed from it too, after
  * bun test's own output, where a reader of the output's tail finds it. The report is deleted once read.
  */
-export async function testReportVerdict(report: string): Promise<string | undefined> {
+export async function testReportVerdict(
+  report: string,
+  selected: readonly string[] = [],
+): Promise<string | undefined> {
   const file = Bun.file(report);
   if (!(await file.exists())) {
     return "bun test wrote no report, so the tests it left out are unknown";
@@ -66,7 +69,16 @@ export async function testReportVerdict(report: string): Promise<string | undefi
   const reasons: string[] = [];
   const failures = failedTests(text);
   const skipped = skippedTests(text);
-  const count = reportedTests(text).length;
+  const cases = reportedTests(text);
+  const count = cases.length;
+  if (selected.length > 0) {
+    const files = new Set(cases.map((entry) => entry.file));
+    for (const path of selected) {
+      if (!files.has(path)) {
+        reasons.push(`bun test reported no cases for ${path}`);
+      }
+    }
+  }
   console.log(`tests reported: ${count}, skipped or todo: ${skipped.length}, failed: ${failures.length}`);
   if (count === 0) {
     reasons.push("bun test reported no cases");

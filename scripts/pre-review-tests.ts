@@ -17,6 +17,7 @@ function sampleEnvironment(): Record<string, string | undefined> {
   return Object.fromEntries([...inherited, ...sample]);
 }
 
+const selected = Bun.argv.slice(2);
 const report = `${TEMP_FOLDER}/seatd-review-${crypto.randomUUID()}.xml`;
 const child = Bun.spawn(
   [
@@ -24,6 +25,7 @@ const child = Bun.spawn(
     "--no-env-file",
     "--path-ignore-patterns=**/*.integration.test.ts",
     "--path-ignore-patterns=**/*.e2e.test.ts",
+    ...selected.map((path) => `./${path}`),
   ],
   { env: sampleEnvironment(), stdout: "pipe", stderr: "pipe" },
 );
@@ -32,7 +34,7 @@ const [out, err, exit]: [string, string, number] = await Promise.all([
   new Response(child.stderr).text(),
   child.exited,
 ]);
-const failure: string | undefined = await testReportVerdict(report);
+const failure: string | undefined = await testReportVerdict(report, selected);
 if (exit !== 0 || failure !== undefined) {
   console.error(out, err, failure ?? `bun test exited ${exit}`);
   process.exitCode = 1;

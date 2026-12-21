@@ -229,7 +229,7 @@ interface ScopeFiles {
 
 /**
  * What Biome lints: the whole tree, with the reason, or the paths a change reaches that hold a regular file, relative
- * to the root, `changed` of them changed against main and the rest importing them, never none. A tree that changed
+ * to the root, the first `changed` paths changed against main and the rest importing them, never none. A tree that changed
  * nothing against main, or changed only paths that hold no regular file, is linted whole, since main's own state is
  * never taken as linted.
  */
