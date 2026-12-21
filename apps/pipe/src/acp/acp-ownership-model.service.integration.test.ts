@@ -82,6 +82,12 @@ test("the lanes' own runs press Stops with only some of their writes kept, the f
   expect([...kept].sort()).toEqual(Kinds.flatMap((first) => Kinds.map((second) => `${first}/${second}`)));
 });
 
+/**
+ * Past this a played run is hung, not slow: no wait in it counts time, and a Stop of a command that runs on through
+ * its signal waits out the connection's whole observation of it, so a loaded machine only makes it take longer.
+ */
+const TEST_MS = 900_000;
+
 /** A command that runs on through its stop signal, stopped with only `kept` of what that Stop wrote left, and again. */
 function stubbornUnwritten(kept: readonly Kept[]): readonly ModelOp[] {
   return [
@@ -103,62 +109,74 @@ function leftOf(trace: readonly string[]): readonly string[] {
   return (trace.find((line) => line.startsWith("unwritten: ")) ?? "").slice("unwritten: ".length).split(", ");
 }
 
-test("a Stop's writes left part-way reach the durable states drawn: its mark midway, and the folder's records put back while what is kept beside it stays", async () => {
-  const midway = await playedOver(stubbornUnwritten(["midway"]), { host: process });
-  const restored = await playedOver(stubbornUnwritten(["undone"]), { host: process });
-  expect({
-    midway: leftOf(midway.trace).filter((record) => record.startsWith("signalled/")),
-    restored: leftOf(restored.trace).filter((record) => SIGNALLED_MARK.test(record)),
-    violations: [...midway.violations, ...restored.violations].map(nameOf),
-    signals: [...midway.signals, ...restored.signals],
-  }).toEqual({
-    midway: ["signalled/<id>=midway"],
-    restored: ["signalled/<id>=undone", "seatd-pipe-stops/signalled-<id>=kept"],
-    violations: [],
-    signals: [1, 1],
-  });
-});
+test(
+  "a Stop's writes left part-way reach the durable states drawn: its mark midway, and the folder's records put back while what is kept beside it stays",
+  async () => {
+    const midway = await playedOver(stubbornUnwritten(["midway"]), { host: process });
+    const restored = await playedOver(stubbornUnwritten(["undone"]), { host: process });
+    expect({
+      midway: leftOf(midway.trace).filter((record) => record.startsWith("signalled/")),
+      restored: leftOf(restored.trace).filter((record) => SIGNALLED_MARK.test(record)),
+      violations: [...midway.violations, ...restored.violations].map(nameOf),
+      signals: [...midway.signals, ...restored.signals],
+    }).toEqual({
+      midway: ["signalled/<id>=midway"],
+      restored: ["signalled/<id>=undone", "seatd-pipe-stops/signalled-<id>=kept"],
+      violations: [],
+      signals: [1, 1],
+    });
+  },
+  TEST_MS,
+);
 
-test("a Stop left between its intent and the entry kept outside the folder reaches that durable state, and signals nothing more", async () => {
-  // In the order of their paths, the Stop wrote its row, its mark, the launch's unsignalled record and its entry: of
-  // these, only its intent was written before the entry.
-  const played = await playedOver(stubbornUnwritten(["undone", "midway", "undone", "undone"]), {
-    host: process,
-  });
-  expect({
-    left: leftOf(played.trace).map((record) => record.replace(ROW_RECORD, "rows/<row>")),
-    violations: played.violations.map(nameOf),
-    signals: played.signals,
-  }).toEqual({
-    left: [
-      "rows/<row>=undone",
-      "signalled/<id>=midway",
-      "unsignalled/<id>=undone",
-      "seatd-pipe-stops/signalled-<id>=undone",
-    ],
-    violations: [],
-    signals: [1],
-  });
-});
+test(
+  "a Stop left between its intent and the entry kept outside the folder reaches that durable state, and signals nothing more",
+  async () => {
+    // In the order of their paths, the Stop wrote its row, its mark, the launch's unsignalled record and its entry: of
+    // these, only its intent was written before the entry.
+    const played = await playedOver(stubbornUnwritten(["undone", "midway", "undone", "undone"]), {
+      host: process,
+    });
+    expect({
+      left: leftOf(played.trace).map((record) => record.replace(ROW_RECORD, "rows/<row>")),
+      violations: played.violations.map(nameOf),
+      signals: played.signals,
+    }).toEqual({
+      left: [
+        "rows/<row>=undone",
+        "signalled/<id>=midway",
+        "unsignalled/<id>=undone",
+        "seatd-pipe-stops/signalled-<id>=undone",
+      ],
+      violations: [],
+      signals: [1],
+    });
+  },
+  TEST_MS,
+);
 
-test("the model sees a command ended by a signal no Stop of its own invocation sent, so a run with none found has looked", async () => {
-  // Nothing under test sends this signal: the test ends the command itself, after the second operation, with the
-  // signal a Stop sends. The same run without it is clean.
-  const ops: readonly ModelOp[] = [
-    { kind: "witness", call: "b", step: FIRST_STEP, isEarly: false },
-    { kind: "background", call: "b", step: FIRST_STEP },
-    { kind: "lose" },
-  ];
-  const stray = await playedOver(ops, { host: process, strayAfter: 1 });
-  const clean = await playedOver(ops, { host: process });
-  expect({ stray: stray.violations.map(nameOf), clean: clean.violations.map(nameOf) }).toEqual({
-    stray: [
-      "every other live process runs on and is sent no signal: a command was ended by an operation that stops " +
-        "nothing (after operation 1, background)",
-    ],
-    clean: [],
-  });
-});
+test(
+  "the model sees a command ended by a signal no Stop of its own invocation sent, so a run with none found has looked",
+  async () => {
+    // Nothing under test sends this signal: the test ends the command itself, after the second operation, with the
+    // signal a Stop sends. The same run without it is clean.
+    const ops: readonly ModelOp[] = [
+      { kind: "witness", call: "b", step: FIRST_STEP, isEarly: false },
+      { kind: "background", call: "b", step: FIRST_STEP },
+      { kind: "lose" },
+    ];
+    const stray = await playedOver(ops, { host: process, strayAfter: 1 });
+    const clean = await playedOver(ops, { host: process });
+    expect({ stray: stray.violations.map(nameOf), clean: clean.violations.map(nameOf) }).toEqual({
+      stray: [
+        "every other live process runs on and is sent no signal: a command was ended by an operation that stops " +
+          "nothing (after operation 1, background)",
+      ],
+      clean: [],
+    });
+  },
+  TEST_MS,
+);
 
 test("the table of accepted exceptions names who accepted each entry", () => {
   expect(ACCEPTED.filter((accepted) => accepted.acceptedBy.trim() === "")).toEqual([]);
