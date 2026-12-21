@@ -1,5 +1,6 @@
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
+import { flagWriteOf } from "../acp/acp-flag-settings.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { settingsRefusalOf, unappliedPermissionsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
@@ -107,9 +108,12 @@ function setCodexModel(state: CodexState, { requestId, request }: CodexAsked): v
 }
 
 /**
- * A settings write is answered as the agy translator answers one: `{ effortLevel }` alone is applied, and every
- * other write is refused whole by the names of its keys and permission kinds, never their values. Codex applies none
- * of Claude Code's permission rules, so even the start-session launch rule the agy translator takes is refused here.
+ * A settings write is answered as the agy translator answers one (`acp-flag-settings.policy.ts`): an effort is
+ * applied, alone or with the Ultracode setting Desktop pushes beside it, and every other write is refused whole by the
+ * names of its keys and permission kinds, never their values. Codex has no Ultracode and refuses `get_settings`, so
+ * Desktop is not told here that Ultracode cannot run; the key is taken as asked and changes nothing. Codex applies
+ * none of Claude Code's permission rules, so even the start-session launch rule the agy translator takes is refused
+ * here.
  */
 function applyCodexFlags(state: CodexState, { requestId, request }: CodexAsked): void {
   const settings = recordField(request, "settings");
@@ -117,12 +121,15 @@ function applyCodexFlags(state: CodexState, { requestId, request }: CodexAsked):
     state.deps.writeLine(unsupportedReplyOf(requestId, unappliedPermissionsRefusalOf(settings, CODEX_NAME)));
     return;
   }
-  const effort = stringField(settings, "effortLevel");
-  if (effort === undefined || effort.trim().length === 0 || Object.keys(settings ?? {}).length !== 1) {
+  const write = flagWriteOf(settings);
+  if (write === undefined) {
     state.deps.writeLine(unsupportedReplyOf(requestId, settingsRefusalOf(request.settings)));
     return;
   }
-  state.effort = effort;
+  // Ultracode alone changes nothing Codex holds: it has none.
+  if (write.effort !== undefined) {
+    state.effort = write.effort;
+  }
   state.deps.writeLine(controlOk(requestId));
 }
 

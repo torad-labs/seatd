@@ -470,7 +470,8 @@ name both: a pass with one named says nothing of the other, and a
   open (the model's `agy` can be slow to answer one), mid-turn, after `agy`
   exited and after an open failed, with `set_model` to a model the roster
   offers or one it does not, `apply_flag_settings` with an `effortLevel` the
-  model may not offer, and `get_settings`. Its `agy` takes or refuses each
+  model may not offer, alone or with Desktop's `ultracode` beside it, and
+  `get_settings`. Its `agy` takes or refuses each
   model and level as `_acp-model-config.ts` says, in agy's words for a level.
   The picker's invariants (`_acp-session-config-checks.ts`) hold that a model
   the roster offers is taken whenever `agy` can be started, that what Desktop

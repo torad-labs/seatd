@@ -97,6 +97,14 @@ The launcher writes one stream to Desktop. A child seat and the program each kno
 Desktop replaces its whole task list on each `background_tasks_changed`. At a complete line boundary the
 launcher combines the two snapshots for the same session. A completion removes only that producer's row.
 Subagent output still goes to Desktop but never opens or ends the parent turn or dismisses its questions.
+A result ends a turn once. A result marked a replay, a copy of one already seen on the launch (the same UUID in
+any case, from the running program or the one it replaced), a subagent's or sidechain's result and a line that is
+no JSON end no turn and dismiss no question. The launcher decides this on the decoded line, however the line is
+spelled, for every launch, with `fleet-v1` or without (`pipe-result.policy.ts`); the turn ledger hears first, then
+the open questions, and the fleet meter is told last what was decided and bills from it. It decides nothing. A
+finished turn a program shows again, an echo the launch has seen before and then its earlier result, is history:
+it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
+of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
 
 The ACP translator routes agent notifications by connection and session, not by the most recent prompt.
 An opening connection can announce a title or commands before its session ID is known. The translator
@@ -346,8 +354,12 @@ the call even if Desktop approves the card. The launch tool `mcp__ccd_session__s
 never decided by a general rule: its exact-name deny and ask rules are launch rules, deny winning
 and ask also covering suggestions with no location. Desktop's `disableBypassPermissionsMode` and
 SSH `workingDirectoriesAsGiven` keys are refused by name. A model switch keeps permission writes
-separate from effort changes, and a settings write that is not a permission write or exactly
-`{ effortLevel }` is refused. A refusal names what it did not apply: the write's top-level keys,
+separate from effort changes. An effort write is `{ effortLevel }`, alone or with `ultracode`
+beside it, as Desktop pushes an effort with the session's Ultracode setting; `ultracode` alone is
+taken too. `agy` has no Ultracode, so the key is taken as Claude Code takes it for a model that
+cannot run it, asked and not in effect, and `get_settings` reports `ultracode: false` and
+`ultracodeAvailable: false`, which Desktop reads to stop offering it. Any other settings write
+that is not a permission write is refused whole. A refusal names what it did not apply: the write's top-level keys,
 the permission kinds, and whether a kind or a rule inside an accepted kind was refused. It gives
 names only, sorted, cut and capped; stripping can make two keys print alike, so the list is not a
 count of distinct keys. No rule text, folder or setting value is in the reply, because Desktop logs

@@ -32,6 +32,31 @@ function stringEndOf(text: string, open: number): number {
   return -1;
 }
 
+/** The string a JSON string literal spells; undefined when it is no string a JSON reader would take. */
+function decodedOf(literal: string): string | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(literal);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      return undefined;
+    }
+    throw error;
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  return undefined;
+}
+
+/** Whether the string literal names the field `name`, however it is spelled: a name may be written with escapes. */
+function isNamed(literal: string, name: string): boolean {
+  if (literal.length === name.length + 2) {
+    return literal.slice(1, -1) === name;
+  }
+  return literal.includes("\\") && decodedOf(literal) === name;
+}
+
 /** Where the reader is in the object's own fields: before a name, after the wanted one, or anywhere else. */
 type Place = "name" | "wanted" | "other";
 
@@ -70,15 +95,11 @@ function stepOverString(
     return { value: undefined };
   }
   if (reader.depth === 1 && reader.place === "wanted") {
-    const value: unknown = JSON.parse(text.slice(read.at, end + 1));
-    if (typeof value === "string") {
-      return { value };
-    }
-    return { value: undefined };
+    return { value: decodedOf(text.slice(read.at, end + 1)) };
   }
   if (reader.depth === 1 && reader.place === "name") {
     reader.place = "other";
-    if (text.slice(read.at + 1, end) === read.name) {
+    if (isNamed(text.slice(read.at, end + 1), read.name)) {
       reader.place = "wanted";
     }
   }

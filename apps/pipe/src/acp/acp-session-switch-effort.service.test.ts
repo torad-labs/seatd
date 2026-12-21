@@ -139,6 +139,8 @@ test("a session at an effort the chosen model does not offer opens, takes the sw
     "response",
   );
   expect(recordField(settings, "effective")).toEqual({ model: ARGON });
+  // agy has no Ultracode: settings say it is not in effect and cannot be turned on, so Desktop stops offering it.
+  expect(recordField(settings, "applied")).toMatchObject({ ultracode: false, ultracodeAvailable: false });
   expect(turnResults(harness.emitted)).toEqual(["success", "success"]);
   expect(askedOf(first, "thought_level")).toEqual(["max"]);
   expect(askedOf(second, "thought_level")).toEqual([]);

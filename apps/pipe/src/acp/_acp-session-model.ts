@@ -160,12 +160,20 @@ function pickedModel(op: Extract<ModelOp, { readonly kind: "set_model" }>): stri
   return OFFERED_MODELS[op.pick % OFFERED_MODELS.length]?.desktop ?? UNOFFERED_MODEL;
 }
 
+/** Desktop's effort push: `effortLevel`, with the session's Ultracode setting beside it when it has one. */
+function effortSettingsOf(op: Extract<ModelOp, { readonly kind: "effort" }>): JsonRecord {
+  if (op.ultracode === undefined) {
+    return { effortLevel: op.level };
+  }
+  return { effortLevel: op.level, ultracode: op.ultracode };
+}
+
 /** The model and effort pickers, and the settings read; false for any other operation. */
 function applyPicker(run: ModelRun, op: ModelOp): boolean {
   if (op.kind === "set_model") {
     sendControl(run, { subtype: "set_model", model: pickedModel(op) });
   } else if (op.kind === "effort") {
-    sendControl(run, { subtype: "apply_flag_settings", settings: { effortLevel: op.level } });
+    sendControl(run, { subtype: "apply_flag_settings", settings: effortSettingsOf(op) });
   } else if (op.kind === "get_settings") {
     sendControl(run, { subtype: "get_settings" });
   } else {

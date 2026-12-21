@@ -14,6 +14,9 @@ const NOT_NAME_CHARACTER = /[^A-Za-z0-9_.:$-]/gu;
 const CUT_MARK = "...";
 const NO_NAME = "(unnamed)";
 const EFFORT_KEY = "effortLevel";
+const ULTRACODE_KEY = "ultracode";
+/** The keys a write may carry beside each other (`acp-flag-settings.policy.ts`). */
+const TAKEN_BESIDE: ReadonlySet<string> = new Set([EFFORT_KEY, ULTRACODE_KEY]);
 const PERMISSIONS_KEY = "permissions";
 
 const SETTINGS_REFUSAL = "Unsupported settings; no settings changed.";
@@ -66,11 +69,12 @@ function settingsRefusalOf(settings: unknown): string {
     return `${SETTINGS_REFUSAL} The settings object had no keys.`;
   }
   const parts = [SETTINGS_REFUSAL, `Keys not applied: ${namesListOf(keys)}.`];
-  if (keys.length === 1 && keys[0] === EFFORT_KEY) {
-    parts.push(`${EFFORT_KEY} needs a non-empty text value.`);
+  const others = keys.filter((key) => !TAKEN_BESIDE.has(key));
+  if (others.length === 0) {
+    parts.push(`${EFFORT_KEY} needs a non-empty text value and ${ULTRACODE_KEY} true or false.`);
   } else if (keys.includes(EFFORT_KEY)) {
     parts.push(
-      `${NOTHING_APPLIED}, ${EFFORT_KEY} included; ${EFFORT_KEY} is passed only when it is the write's sole key.`,
+      `${NOTHING_APPLIED}, ${EFFORT_KEY} included; ${EFFORT_KEY} is passed alone or with ${ULTRACODE_KEY} beside it.`,
     );
   } else {
     parts.push(`${NOTHING_APPLIED}.`);
