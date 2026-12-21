@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import {
   AGY_PREFIX,
   CLAUDE,
-  CODEX_PREFIXES,
   fixtureText,
   fixtureWithFamilies,
   newHome,
@@ -86,12 +85,7 @@ test("a harness removed by null in harness-profiles.json that the map turns on g
       provider: "claude",
       pipeHarnessMap: {
         harnesses: {
-          codex: {
-            prefixes: CODEX_PREFIXES,
-            translator: "~/.local/bin/seatd-pipe",
-            translatorArgs: ["--codex"],
-            standInFlag: "--stands-in-for",
-          },
+          codex: { translatorArgs: ["--codex"] },
         },
       },
     },

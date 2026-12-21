@@ -54,15 +54,54 @@ test("a profile list cannot be empty or keep a good entry when another entry is 
   });
 });
 
-test("the profile harness map drops a null harness and keeps the configured launcher", () => {
+test("the profile harness map drops a null harness, keeps inactive defaults off until patched, and merges partial patches", () => {
   const harness = {
     prefixes: [SWITCH.prefix],
     translator: SWITCH.translator,
-    standInFlag: SWITCH.standInFlag,
+    standInFlag: "--stands-in-for",
+  };
+  const inactiveCodex = {
+    prefixes: ["claude-oai--"],
+    translator: "~/.local/bin/seatd-pipe",
+    translatorArgs: ["--codex"],
+    standInFlag: "--stands-in-for",
   };
   const file = "~/.splice/state/desktop-harnesses.json";
-  expect(readPipeHarnessMap({ file, harnesses: { agy: harness, gone: null } })).toEqual({
+  expect(
+    readPipeHarnessMap({
+      file,
+      harnesses: { agy: harness, gone: null },
+      inactiveHarnesses: { codex: inactiveCodex },
+    }),
+  ).toEqual({
     ok: true,
     value: { file, program: undefined, families: [], harnesses: { agy: harness } },
+  });
+  expect(
+    readPipeHarnessMap({
+      file,
+      harnesses: { codex: { translatorArgs: ["--codex", "--codex-bin=/opt/codex"] } },
+      inactiveHarnesses: { codex: inactiveCodex },
+    }),
+  ).toEqual({
+    ok: true,
+    value: {
+      file,
+      program: undefined,
+      families: [],
+      harnesses: {
+        codex: { ...inactiveCodex, translatorArgs: ["--codex", "--codex-bin=/opt/codex"] },
+      },
+    },
+  });
+  expect(
+    readPipeHarnessMap({
+      file,
+      harnesses: { codex: null },
+      inactiveHarnesses: { codex: inactiveCodex },
+    }),
+  ).toEqual({
+    ok: true,
+    value: { file, program: undefined, families: [], harnesses: {} },
   });
 });

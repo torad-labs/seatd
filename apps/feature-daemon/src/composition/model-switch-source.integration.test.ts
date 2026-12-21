@@ -112,7 +112,7 @@ test("version 1 written as a string is version 1", async () => {
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toBeUndefined();
 });
 
-test("harness-profiles.json overrides field by field, allows opt-in harnesses, and its own switches win over the map", async () => {
+test("harness-profiles.json merges an args-only codex patch over inactive defaults, and its own switches win over the map", async () => {
   const override: PipeModelSwitch = {
     prefix: "claude-oai--",
     translator: "/opt/oai-bridge",
@@ -127,12 +127,7 @@ test("harness-profiles.json overrides field by field, allows opt-in harnesses, a
         pipeHarnessMap: {
           harnesses: {
             antigravity: { translatorArgs: agyArgs },
-            codex: {
-              prefixes: CODEX_PREFIXES,
-              translator: "~/.local/bin/seatd-pipe",
-              translatorArgs: codexArgs,
-              standInFlag: "--stands-in-for",
-            },
+            codex: { translatorArgs: codexArgs },
           },
         },
         pipeModelSwitches: [override],
@@ -140,8 +135,11 @@ test("harness-profiles.json overrides field by field, allows opt-in harnesses, a
     ],
   });
   await home.writeMap(await fixtureWithFamilies([GPT_ON_CODEX, AGY_ON]));
-  const source = await home.source();
+  const { source, check } = await home.wired();
 
+  const checked = await check.check();
+  expect(checked.kind).toBe("usable");
+  expect(checked.kind === "usable" && checked.warnings).toEqual([]);
   expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
     { ...seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }), translatorArgs: agyArgs },
     ...["claude-openai--", "claude-codex--"].map((prefix) => ({
@@ -153,6 +151,39 @@ test("harness-profiles.json overrides field by field, allows opt-in harnesses, a
   expect(source.describe()).toContain(
     "claude: claude-oai-- starts /opt/oai-bridge (from harness-profiles.json)",
   );
+});
+
+test("harness-profiles.json also accepts a full opt-in codex harness definition", async () => {
+  const customCodex = {
+    prefixes: CODEX_PREFIXES,
+    translator: "/opt/codex-bridge",
+    translatorArgs: ["--codex", "--fast"],
+    standInFlag: "--stands-in-for",
+  };
+  const home = await newHome({
+    profiles: [
+      {
+        provider: "claude",
+        pipeHarnessMap: {
+          harnesses: {
+            codex: customCodex,
+          },
+        },
+      },
+    ],
+  });
+  await home.writeMap(await fixtureWithFamilies([GPT_ON_CODEX, AGY_ON]));
+  const source = await home.source();
+
+  expect(source.planSwitchesOf(CLAUDE).modelSwitches).toEqual([
+    seatdPipe(home, { mode: "--acp", prefix: AGY_PREFIX }),
+    ...CODEX_PREFIXES.map((prefix) => ({
+      prefix,
+      translator: customCodex.translator,
+      translatorArgs: customCodex.translatorArgs,
+      standInFlag: customCodex.standInFlag,
+    })),
+  ]);
 });
 
 test("the map's path is the profile's to set, so an install whose Splice state is elsewhere names it", async () => {

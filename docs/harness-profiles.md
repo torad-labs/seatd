@@ -290,10 +290,13 @@ more than one route matches, the longest prefix takes precedence.
 
 `pipeHarnessMap.file` is the absolute or `~/` path to an external model-family map.
 `program` names the profile's own program in that map, `families` lists the family IDs to read,
-and `harnesses` maps target IDs to route definitions. Those definitions take `prefixes`
+and `harnesses` maps target IDs to active route definitions. Those definitions take `prefixes`
 (a nonempty list) instead of `prefix`, plus the same `translator`, `translatorArgs` and
-`standInFlag`. A `null` entry removes a target definition. This is separate from PTY profile
-matching.
+`standInFlag`. Optional `inactiveHarnesses` holds default target definitions (such as `codex` on
+the shipped `claude` profile) that stay off until a profile explicitly adds or patches that target
+ID under `harnesses`, keeping GPT sessions on Claude Code by default while still letting partial
+overrides merge field by field. A `null` entry under `harnesses` removes a target definition. This
+is separate from PTY profile matching.
 
 A target may also carry `check`, the data `seatd-pipe --check` plays against the real agent
 ([cli-reference.md](cli-reference.md#agent-checks-seatd-pipe---check)). The built-in check for

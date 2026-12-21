@@ -182,6 +182,14 @@
           "translatorArgs": ["--acp"],
           "standInFlag": "--stands-in-for"
         }
+      },
+      "inactiveHarnesses": {
+        "codex": {
+          "prefixes": ["claude-openai--", "claude-codex--", "claude-oai--"],
+          "translator": "~/.local/bin/seatd-pipe",
+          "translatorArgs": ["--codex"],
+          "standInFlag": "--stands-in-for"
+        }
       }
     },
     "messagePacing": {
