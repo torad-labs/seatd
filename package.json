@@ -5,6 +5,7 @@
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
     "check": "bun scripts/check.ts",
+    "pre-review": "bun scripts/check.ts --pre-review",
     "typecheck": "bun --bun x --no-install tsc --noEmit -p tsconfig.json",
     "test": "bun scripts/test-full.ts",
     "test-timings": "bun scripts/test-timings-refresh.ts",

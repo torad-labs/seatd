@@ -19,7 +19,7 @@ jobs:
   # platform's own static job, which no amount of sharding touches. Each platform is cut until its slowest test leg
   # reaches about that floor and no further, since a leg past it buys wall time nobody waits for.
   parts:
-    name: ${{ matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
+    name: ${{ matrix.part == 'static' && matrix.os == 'ubuntu-latest' && 'Pre-review' || matrix.part == 'static' && 'Static' || format('Tests {0}', matrix.part) }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # A hung test holds a leg for GitHub's six-hour default, and a hang looks exactly like honest work from outside:
     # a shard that sat for 56 minutes against the four minutes its leg takes is what asked for this. The slowest leg
@@ -198,6 +198,11 @@ jobs:
       - name: Test shards cover the suite
         if: ${{ !cancelled() && matrix.part == 'static' }}
         run: bun scripts/ci-shards-check.ts
+
+      # Repeat the quick regression pass on the proposed merge, not just the author's candidate.
+      - name: Pre-review unit regressions
+        if: ${{ !cancelled() && matrix.part == 'static' && runner.os == 'Linux' && steps.install.outcome == 'success' }}
+        run: bun scripts/pre-review-tests.ts
 
       - name: Set up Linux test services
         if: ${{ !cancelled() && matrix.part != 'static' && runner.os == 'Linux' }}

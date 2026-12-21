@@ -66,9 +66,11 @@ export async function testReportVerdict(report: string): Promise<string | undefi
   const reasons: string[] = [];
   const failures = failedTests(text);
   const skipped = skippedTests(text);
-  console.log(
-    `tests reported: ${reportedTests(text).length}, skipped or todo: ${skipped.length}, failed: ${failures.length}`,
-  );
+  const count = reportedTests(text).length;
+  console.log(`tests reported: ${count}, skipped or todo: ${skipped.length}, failed: ${failures.length}`);
+  if (count === 0) {
+    reasons.push("bun test reported no cases");
+  }
   if (failures.length > 0) {
     reasons.push(`bun test failed ${failures.length} test(s):\n\n${describeFailed(failures)}`);
   }
