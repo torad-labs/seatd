@@ -226,6 +226,7 @@ function handleIncomingAcp(
   const isCurrentConnection =
     connection === state.live?.connection || state.openingConnections.has(connection);
   if (!isCurrentConnection) {
+    refuseLetGo(connection, message);
     return;
   }
   const method = stringField(message, "method");
@@ -257,6 +258,26 @@ function handleIncomingAcp(
     return;
   }
   refuseUnknown(connection, message.id, method);
+}
+
+/**
+ * A request from an `agy` the session has let go, a lost one or the one a closing session is ending, is still answered
+ * on its own connection, as nobody will: a card is cancelled, a question declined, anything else refused. Its
+ * notifications are dropped.
+ */
+function refuseLetGo(connection: AcpConnection, message: JsonRecord): void {
+  const { id } = message;
+  if (id === undefined) {
+    return;
+  }
+  const method = stringField(message, "method") ?? "";
+  if (method === "session/request_permission") {
+    connection.respond(id, permissionOutcomeOf(undefined));
+  } else if (method === "elicitation/create") {
+    connection.respond(id, { action: "cancel" });
+  } else {
+    refuseUnknown(connection, id, method);
+  }
 }
 
 function refuseUnknown(connection: AcpConnection, id: JsonValue, method: string): void {
