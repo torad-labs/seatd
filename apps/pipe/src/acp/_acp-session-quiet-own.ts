@@ -34,18 +34,18 @@ interface OwnTurn {
    */
   hasOwnTurnWords: boolean;
   /**
-   * Whether words were said that the translator still awaits a record of: a turn's words, until a step read with no
-   * person's turn open or the next person's turn begins (a message steered into the running turn is that turn's, and
-   * records nothing). It awaits them even when a step in the turn recorded them.
+   * Where in the trace the words begin that the translator still awaits a record of: a turn's words, until a step read
+   * with no person's turn open or the next person's turn begins (a message steered into the running turn is that
+   * turn's, and records nothing). It awaits them even when a step in the turn recorded them.
    */
-  hasUnrecordedWords: boolean;
+  unrecordedFrom: number;
   /** How many person's turns had begun when the last operation was applied. */
   turnsSeen: number;
   /**
-   * Whether the turn began while such words were awaited: its reply may then repeat them and be read as their record,
-   * which the translator passes over, so the reply is not sure to end it.
+   * The words awaited a record of when the turn began: a reply whose text is among them may be read as their record,
+   * which the translator passes over (`pastRecentTurn`), so only such a reply is not sure to end the turn.
    */
-  isAfterUnrecordedWords: boolean;
+  textBeforeTurn: string;
   /** Where in the trace that turn began: a turn's end Desktop was shown after it ended that turn. */
   ownTurnFrom: number;
 }
@@ -88,7 +88,9 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
   const view = desktopViewOf(quiet.run.world.trace);
   noteCopy(quiet, op, view.personTurn === undefined && isHolding(quiet.run.world));
   // A person's message, a Stop, `agy` gone or the transcript's reply of the turn's words ends a turn of `agy`'s own.
-  const isOwnReply = op.kind === "reply" && quiet.hasOwnTurnWords && !quiet.isAfterUnrecordedWords;
+  const { trace } = quiet.run.world;
+  const isOwnReply =
+    op.kind === "reply" && quiet.hasOwnTurnWords && !isRecordOf(quiet.textBeforeTurn, quiet.streamed);
   if (OWN_TURN_ENDS.has(op.kind) || isOwnReply) {
     quiet.isOwnTurnSaid = false;
   }
@@ -101,13 +103,32 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
     quiet.ownTurnFrom = quiet.run.world.trace.length;
     quiet.hasOwnTurnText = false;
     quiet.hasOwnTurnWords = false;
-    quiet.isAfterUnrecordedWords = quiet.hasUnrecordedWords;
+    quiet.textBeforeTurn = saidSince(trace, quiet.unrecordedFrom);
   }
   noteOwnWords(quiet, op, isOwnLine && isTextOp(op));
   const isStepAtRest = (op.kind === "work" || op.kind === "reply") && view.personTurn === undefined;
   const isRecorded = isStepAtRest || view.turnsBegun > quiet.turnsSeen;
   quiet.turnsSeen = view.turnsBegun;
-  quiet.hasUnrecordedWords = (quiet.hasUnrecordedWords && !isRecorded) || isTextOp(op);
+  if (isRecorded) {
+    quiet.unrecordedFrom = trace.length;
+  }
+}
+
+/** The words `agy` said in `trace` from `from` on. */
+function saidSince(trace: Trace, from: number): string {
+  let said = "";
+  for (const event of trace.slice(from)) {
+    if (event.kind === "said") {
+      said += event.text;
+    }
+  }
+  return said;
+}
+
+/** Whether a reply step of what ACP `streamed` is read as the record of `text`: it holds words, all found in it. */
+function isRecordOf(text: string, streamed: readonly string[]): boolean {
+  const said = streamed.join("").trim();
+  return said.length > 0 && text.includes(said);
 }
 
 /** Whether Desktop was shown a turn's end at or after `from` in the trace. */
