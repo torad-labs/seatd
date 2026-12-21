@@ -23,9 +23,11 @@ export interface SeatObserver {
 /**
  * One consumer of group-scoped or daemon-wide push events (`subscribe-events`). `kinds` is what it narrowed its
  * stream to, undefined for every kind: the events service never offers it any other, so an output event costs a
- * subscriber that left output out nothing, and it is counted against its own cap.
+ * subscriber that left output out nothing, and it is counted against its own cap. `takesAssessed` is set by one that
+ * asked for the assessed state: it is also told when that changes while the seat's activity keeps its word.
  */
 export interface ScopedSeatObserver {
   readonly kinds?: ReadonlySet<ScopedWantedKind> | undefined;
+  readonly takesAssessed?: boolean | undefined;
   deliver(event: ScopedSeatEvent): DeliveryOutcome;
 }

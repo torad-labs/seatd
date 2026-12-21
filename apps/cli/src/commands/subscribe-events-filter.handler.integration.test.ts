@@ -2,15 +2,18 @@ import { describe, expect, test } from "bun:test";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import { encodeFrame, FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import { SUBSCRIBE_EVENTS_FILTER_CAPABILITY } from "@seatd/protocol/subscribe-events-filter";
+import {
+  SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
+  SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
+} from "@seatd/protocol/subscribe-events-filter";
 import { SUBSCRIBE_EVENTS_CAPABILITY } from "@seatd/protocol/verb-subscribe-events";
 import type { OutWrite } from "../cli/cli-environment.types.ts";
 import { runSeatd } from "../cli/seatd-run.service.ts";
 
 /*
- * `seatd subscribe --all|--group` with `--events` and `--requester`, against a daemon on a socket that answers as a
- * daemon of either kind would: one that lists `subscribe-events-filter` and names the filter in its acknowledgement,
- * and an older one that lists only `subscribe-events` and would ignore the filter.
+ * `seatd subscribe --all|--group` with `--events`, `--requester` and `--assessed`, against a daemon on a socket that
+ * answers as a daemon of either kind would: one that lists the capability and names what it applies in its
+ * acknowledgement, and an older one that lists only `subscribe-events` and would ignore the field.
  */
 
 const TOKEN_LENGTH = 64;
@@ -137,13 +140,58 @@ describe("seatd subscribe --events and --requester", () => {
       { verb: "subscribeEvents", args: { scope: "group", group: "workers" } },
     ]);
   });
+});
+
+describe("seatd subscribe --assessed", () => {
+  test("a daemon that carries the assessed state is sent the ask, and its acknowledgement names it", async () => {
+    const result = await subscribeAgainst(
+      [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_FILTER_CAPABILITY, SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY],
+      ["--all", "--events", "activity", "--assessed"],
+    );
+    expect(result.requests).toEqual([
+      { verb: "subscribeEvents", args: { scope: "all", kinds: ["activity"], assessed: true } },
+    ]);
+    expect(JSON.parse(result.out[0] ?? "null")).toEqual({
+      ok: true,
+      command: "subscribe",
+      result: { subscribed: true, scope: "all", kinds: ["activity"], assessed: true },
+    });
+  });
+
+  test("a daemon that narrows but does not carry the assessed state is sent nothing and refused", async () => {
+    const result = await subscribeAgainst(
+      [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_FILTER_CAPABILITY],
+      ["--all", "--assessed"],
+    );
+    expect({ code: result.code, requests: result.requests }).toEqual({ code: REFUSED_EXIT, requests: [] });
+    expect(result.out.join("\n")).toContain("subscribe-events-assessed");
+  });
+
+  test("a daemon that carries the assessed state but narrows nothing serves an ask for it alone", async () => {
+    const result = await subscribeAgainst(
+      [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY],
+      ["--all", "--assessed"],
+    );
+    expect(result.requests).toEqual([{ verb: "subscribeEvents", args: { scope: "all", assessed: true } }]);
+  });
 
   test("a filter on one seat, or a kind the stream does not carry, is a usage error", async () => {
     const capabilities = [SUBSCRIBE_EVENTS_CAPABILITY, SUBSCRIBE_EVENTS_FILTER_CAPABILITY];
     const oneSeat = await subscribeAgainst(capabilities, ["worker-1", "--events", "exit"]);
     const unknownKind = await subscribeAgainst(capabilities, ["--all", "--events", "screen-hash-change"]);
     const repeated = await subscribeAgainst(capabilities, ["--all", "--events", "exit,exit"]);
-    expect([oneSeat.code, unknownKind.code, repeated.code]).toEqual([USAGE_EXIT, USAGE_EXIT, USAGE_EXIT]);
-    expect([...oneSeat.requests, ...unknownKind.requests, ...repeated.requests]).toEqual([]);
+    const assessedSeat = await subscribeAgainst(capabilities, ["worker-1", "--assessed"]);
+    expect([oneSeat.code, unknownKind.code, repeated.code, assessedSeat.code]).toEqual([
+      USAGE_EXIT,
+      USAGE_EXIT,
+      USAGE_EXIT,
+      USAGE_EXIT,
+    ]);
+    expect([
+      ...oneSeat.requests,
+      ...unknownKind.requests,
+      ...repeated.requests,
+      ...assessedSeat.requests,
+    ]).toEqual([]);
   });
 });

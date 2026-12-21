@@ -23,7 +23,7 @@ function narrowingOf(tokens: CommandTokens, seat: string | undefined): Result<Na
     return filter;
   }
   if (filter.value !== undefined && seat !== undefined) {
-    return err("subscribe --events and --requester narrow --group or --all, not one seat");
+    return err("subscribe --events, --requester and --assessed are for --group or --all, not one seat");
   }
   return ok({ silentForMs: silentForMs.value, filter: filter.value });
 }

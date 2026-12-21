@@ -38,8 +38,9 @@ export function nudgingParents(events: EventService, seatsOf: () => Seats | unde
       lastActivity.delete(notice[0]);
       tellParent(seatsOf(), notice[0]);
     },
-    activityChanged: (seat: SeatName, activity: ScopedEventActivity): void => {
-      events.activityChanged(seat, activity);
+    activityChanged: (...reading: Parameters<EventService["activityChanged"]>): void => {
+      const [seat, activity] = reading;
+      events.activityChanged(...reading);
       if (lastActivity.get(seat) !== activity) {
         lastActivity.set(seat, activity);
         tellParent(seatsOf(), seat);

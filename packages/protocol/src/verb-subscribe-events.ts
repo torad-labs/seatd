@@ -4,6 +4,8 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { objectOf, requireString } from "./result-field-readers.ts";
 import {
   readSubscribeEventsFilter,
+  SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
+  SUBSCRIBE_EVENTS_ASSESSED_PLACE,
   SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
   SUBSCRIBE_EVENTS_FILTER_PLACE,
   type SubscribeEventsFilter,
@@ -113,6 +115,11 @@ const SUBSCRIBE_EVENTS_VERB: VerbSpec<SubscribeEventsArguments, SubscribeEventsA
     {
       capability: SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
       place: SUBSCRIBE_EVENTS_FILTER_PLACE,
+      optIn: undefined,
+    },
+    {
+      capability: SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
+      place: SUBSCRIBE_EVENTS_ASSESSED_PLACE,
       optIn: undefined,
     },
   ],

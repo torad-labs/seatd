@@ -8,7 +8,11 @@ import {
   MIN_SILENT_FOR_MS,
   SILENT_FOR_CAPABILITY,
 } from "./seat-silence.ts";
-import { SUBSCRIBE_EVENTS_FILTER_CAPABILITY } from "./subscribe-events-filter.ts";
+import {
+  SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
+  SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
+} from "./subscribe-events-filter.ts";
+import { PIPE_CONTROL_EFFORT_CAPABILITY } from "./verb-pipe-control.ts";
 import { CHILD_SEATS_CHANGED_CAPABILITY } from "./verb-pipe-input.ts";
 import { VERB_CAPABILITIES } from "./verbs.ts";
 import { parseSubscribe } from "./verbs-streams.ts";
@@ -39,6 +43,8 @@ test("the daemon's hello offers silent-for after the capabilities offered before
   expect(hello.slice(hello.indexOf(SILENT_FOR_CAPABILITY) + 1)).toEqual([
     CHILD_SEATS_CHANGED_CAPABILITY,
     SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
+    SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
+    PIPE_CONTROL_EFFORT_CAPABILITY,
   ]);
 });
 

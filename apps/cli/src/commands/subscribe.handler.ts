@@ -125,6 +125,9 @@ function scopedEventJson(event: ClientEvent, name: string): string {
   if ("seq" in event && event.seq !== undefined) {
     base.seq = event.seq;
   }
+  if ("assessedActivity" in event && event.assessedActivity !== undefined) {
+    base.assessedActivity = event.assessedActivity;
+  }
   return JSON.stringify(base);
 }
 
@@ -143,6 +146,9 @@ function scopedEventLine(event: ClientEvent, isJson: boolean): Printable {
   }
   if ("activity" in event && event.activity !== undefined) {
     parts.push(`activity=${event.activity}`);
+  }
+  if ("assessedActivity" in event && event.assessedActivity !== undefined) {
+    parts.push(`assessed=${event.assessedActivity}`);
   }
   if (event.kind === "exit") {
     if (event.exitCode !== undefined) {
@@ -236,6 +242,9 @@ function filterLabelOf(filter: SubscribeEventsFilter | undefined): string {
   }
   if (filter?.requester !== undefined) {
     parts.push(`requester ${filter.requester}`);
+  }
+  if (filter?.assessed === true) {
+    parts.push("assessed");
   }
   if (parts.length === 0) {
     return "";

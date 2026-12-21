@@ -11,6 +11,7 @@ import {
   GRAMMAR_LEVELS,
   INPUT_BOX_KEYS,
   MESSAGE_PACING_KEYS,
+  MODEL_RECORD_KEYS,
   OPTION_KEYS,
   PASTE_FOLD_KEYS,
   PATTERN_KEYS,
@@ -27,7 +28,10 @@ import {
   SESSION_KEYS,
   SESSION_REGISTRY_KEYS,
   SIMPLE_DIRECTORY_KEYS,
+  SINCE_RULE_KEYS,
   STATUS_KEYS,
+  TOOL_RECORD_KEYS,
+  TRANSCRIPT_STATUS_KEYS,
   VISIBLE_ROWS_KEYS,
 } from "./profile-keys.policy.ts";
 import { NAMING_KEYS } from "./session-naming.policy.ts";
@@ -138,8 +142,13 @@ function visitPipeInbox(raw: unknown, warnings: string[]): void {
   }
 }
 
-function visitActivityRecords(section: unknown, warnings: string[], at: string): void {
-  visit(section, warnings, { at, keys: ACTIVITY_RECORD_KEYS });
+function visitActivityRecords(
+  section: unknown,
+  warnings: string[],
+  options: { readonly at: string; readonly keys: readonly string[] },
+): void {
+  const { at } = options;
+  visit(section, warnings, options);
   if (isFields(section) && Array.isArray(section.rules)) {
     for (const rule of section.rules) {
       visit(rule, warnings, { at: `${at}.rules[]`, keys: ACTIVITY_RULE_KEYS });
@@ -200,6 +209,48 @@ function visitPipeHarnessMap(raw: unknown, warnings: string[]): void {
   }
 }
 
+function visitRules(
+  raw: unknown,
+  warnings: string[],
+  options: { readonly at: string; readonly keys: readonly string[] },
+): void {
+  if (Array.isArray(raw)) {
+    for (const rule of raw) {
+      visit(rule, warnings, { at: `${options.at}[]`, keys: options.keys });
+    }
+  }
+}
+
+function visitModelRecords(raw: unknown, warnings: string[]): void {
+  const at = "status.transcript.model";
+  visit(raw, warnings, { at, keys: MODEL_RECORD_KEYS });
+  if (!isFields(raw)) {
+    return;
+  }
+  visitRules(raw.since, warnings, { at: `${at}.since`, keys: SINCE_RULE_KEYS });
+  visit(raw.tools, warnings, { at: `${at}.tools`, keys: TOOL_RECORD_KEYS });
+  if (isFields(raw.tools)) {
+    for (const kind of TOOL_RECORD_KEYS) {
+      visitRules(raw.tools[kind], warnings, { at: `${at}.tools.${kind}`, keys: PIPE_RECORD_RULE_KEYS });
+    }
+  }
+}
+
+function visitStatus(raw: unknown, warnings: string[]): void {
+  visit(raw, warnings, { at: "status", keys: STATUS_KEYS });
+  if (!isFields(raw)) {
+    return;
+  }
+  visitActivityRecords(raw.transcript, warnings, { at: "status.transcript", keys: TRANSCRIPT_STATUS_KEYS });
+  visitActivityRecords(raw.record, warnings, { at: "status.record", keys: ACTIVITY_RECORD_KEYS });
+  if (isFields(raw.transcript)) {
+    visitModelRecords(raw.transcript.model, warnings);
+  }
+  for (const key of ["working", "waiting", "idle"]) {
+    visitPatterns(raw[key], warnings, `status.${key}`);
+  }
+}
+
 /** Unknown data is diagnosed while known malformed values are left to the validators. */
 export function profileWarnings(raw: unknown): readonly string[] {
   const warnings: string[] = [];
@@ -225,13 +276,6 @@ export function profileWarnings(raw: unknown): readonly string[] {
     }
   }
   visitPipeHarnessMap(raw.pipeHarnessMap, warnings);
-  visit(raw.status, warnings, { at: "status", keys: STATUS_KEYS });
-  if (isFields(raw.status)) {
-    visitActivityRecords(raw.status.transcript, warnings, "status.transcript");
-    visitActivityRecords(raw.status.record, warnings, "status.record");
-    for (const key of ["working", "waiting", "idle"]) {
-      visitPatterns(raw.status[key], warnings, `status.${key}`);
-    }
-  }
+  visitStatus(raw.status, warnings);
   return warnings;
 }

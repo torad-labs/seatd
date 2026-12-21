@@ -17,7 +17,7 @@ import {
   uuidsOf,
 } from "./_pipe-local-control-scene.ts";
 import { until } from "./_pipe-scene.ts";
-import { PIPE_FALLBACK_NOTE } from "./pipe-control-local.service.ts";
+import { PIPE_FALLBACK_NOTE } from "./pipe-control-writes.policy.ts";
 import type { PipeChild } from "./pipe-run.types.ts";
 
 test("pipeSetModel holds while turn is open, swaps cross-harness on idle, and absorbs response", async () => {

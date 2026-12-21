@@ -22,7 +22,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * - what Desktop is shown names the model: the one the running `agy` holds, and once Desktop's choice is taken, that
  *   one until Desktop asks for another (`_acp-session-config-shown.ts`);
  * - no answer claims what `agy` refused or does not hold: a `set_model` or effort change answered success is what
- *   the running `agy` holds when the reply is written, and `get_settings` names the model and effort it holds. A
+ *   the running `agy` holds when the reply is written, and `get_settings` names the model and effort it holds, and
+ *   Ultracode off and unavailable, since `agy` has none. A
  *   change answered while no `agy` holds settings (before `initialize`, when it is a launch flag, or while an open is
  *   in flight) is judged by `agy`'s answer the next time it is asked for that value: refused, the success claimed
  *   what `agy` refused (see the exceptions);
@@ -39,9 +40,15 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 function appliedOf(reply: PickerReply): {
   readonly model: string | undefined;
   readonly effort: string | undefined;
+  readonly isUltracodeOff: boolean;
 } {
   const applied = recordField(reply.body, "applied");
-  return { model: stringField(applied, "model"), effort: stringField(applied, "effort") };
+  return {
+    model: stringField(applied, "model"),
+    effort: stringField(applied, "effort"),
+    // agy has no Ultracode: settings say it is not in effect and cannot be turned on.
+    isUltracodeOff: applied?.ultracode === false && applied.ultracodeAvailable === false,
+  };
 }
 
 function takenViolations(replies: readonly PickerReply[]): readonly Violation[] {
@@ -100,6 +107,9 @@ function claimOf(trace: Trace, reply: PickerReply): string | undefined {
   }
   if (reply.subtype === "get_settings" && applied.effort !== undefined && applied.effort !== holding.effort) {
     return "settings naming an effort agy does not hold";
+  }
+  if (reply.subtype === "get_settings" && !applied.isUltracodeOff) {
+    return "settings claiming an Ultracode agy cannot run";
   }
   return undefined;
 }

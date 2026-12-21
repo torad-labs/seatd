@@ -1,3 +1,4 @@
+import type { ModeWatch } from "./pipe-mode-watch.service.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import type { StartAsk } from "./pipe-start-call.policy.ts";
 import type { StartFollow } from "./pipe-start-follow.service.ts";
@@ -21,6 +22,8 @@ interface StartGateOptions extends IntentWriter {
   readonly follow: StartFollow;
   /** The launcher answered one of the program's calls itself, so Desktop never heard of it. */
   onAnsweredHere(requestId: string): void;
+  /** The seat's one permission-mode watch, which the gate only reads (`pipe-mode-watch.service.ts`). */
+  readonly modes: Pick<ModeWatch, "isBypassSettled">;
 }
 
 /** A call Desktop has not answered yet, what it asked, and the notice left for it. */
@@ -42,7 +45,6 @@ interface GateState {
   /** What this session runs on now: its launch's, then whatever Desktop set since. */
   model: string | undefined;
   effort: string | undefined;
-  mode: string | undefined;
   generation: number;
   isStopped: boolean;
 }

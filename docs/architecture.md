@@ -97,6 +97,14 @@ The launcher writes one stream to Desktop. A child seat and the program each kno
 Desktop replaces its whole task list on each `background_tasks_changed`. At a complete line boundary the
 launcher combines the two snapshots for the same session. A completion removes only that producer's row.
 Subagent output still goes to Desktop but never opens or ends the parent turn or dismisses its questions.
+A result ends a turn once. A result marked a replay, a copy of one already seen on the launch (the same UUID in
+any case, from the running program or the one it replaced), a subagent's or sidechain's result and a line that is
+no JSON end no turn and dismiss no question. The launcher decides this on the decoded line, however the line is
+spelled, for every launch, with `fleet-v1` or without (`pipe-result.policy.ts`); the turn ledger hears first, then
+the open questions, and the fleet meter is told last what was decided and bills from it. It decides nothing. A
+finished turn a program shows again, an echo the launch has seen before and then its earlier result, is history:
+it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
+of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
 
 The ACP translator routes agent notifications by connection and session, not by the most recent prompt.
 An opening connection can announce a title or commands before its session ID is known. The translator
@@ -346,8 +354,12 @@ the call even if Desktop approves the card. The launch tool `mcp__ccd_session__s
 never decided by a general rule: its exact-name deny and ask rules are launch rules, deny winning
 and ask also covering suggestions with no location. Desktop's `disableBypassPermissionsMode` and
 SSH `workingDirectoriesAsGiven` keys are refused by name. A model switch keeps permission writes
-separate from effort changes, and a settings write that is not a permission write or exactly
-`{ effortLevel }` is refused. A refusal names what it did not apply: the write's top-level keys,
+separate from effort changes. An effort write is `{ effortLevel }`, alone or with `ultracode`
+beside it, as Desktop pushes an effort with the session's Ultracode setting; `ultracode` alone is
+taken too. `agy` has no Ultracode, so the key is taken as Claude Code takes it for a model that
+cannot run it, asked and not in effect, and `get_settings` reports `ultracode: false` and
+`ultracodeAvailable: false`, which Desktop reads to stop offering it. Any other settings write
+that is not a permission write is refused whole. A refusal names what it did not apply: the write's top-level keys,
 the permission kinds, and whether a kind or a rule inside an accepted kind was refused. It gives
 names only, sorted, cut and capped; stripping can make two keys print alike, so the list is not a
 count of distinct keys. No rule text, folder or setting value is in the reply, because Desktop logs
@@ -460,6 +472,21 @@ come from the stores that hold them. Watchers still read the registry and the sc
 subscriber that changes a seat while the fact is fanned out can move what a later watcher reads, and a wait
 re-reading a failed launch's `killing` row sees its leader's pid as the list shows it, until waits judge the
 fact they are given rather than reread the views.
+
+### Readers
+
+A client that shows or waits on seat state is a reader: it follows what the daemon publishes and never
+changes a decision. Where the daemon publishes nothing it needs, a reader re-reads by key on a clock, and that
+clock is bounded; it never issues another command. A reader checks the daemon's capability before sending a
+stream argument the daemon might not know, since an older daemon ignores unknown arguments, and without it
+keeps its keyed reads. A snapshot read beside a stream is never taken for its history: a fact the stream
+delivers while a read is in flight wins over that read's answer, and a loss the stream reports is filled by
+reading again.
+
+| Reader | Follows | Re-reads by key | Why that clock stays |
+| --- | --- | --- | --- |
+| Workspace viewer, pane activity (`apps/cli/src/workspace/workspace-activity.service.ts`) | One `subscribe-events` stream for all seats: `activity`, `spawned`, `output` and `exit` carry each pane seat's word. The pane shows the daemon's assessed word, as `status` and `seatd list` do; the stream's `idle`, `waiting` and `dead` are shown as they come | A pane seat's `status` once when it appears or the stream opens; every pane seat after a `diverged` notice, and on the next tick; a seat the stream calls `working`, once when it says so and then every 5 s while it does | The stream carries no snapshot. It reports an `unknown` assessment as `working` and sends a word only when it changes, so it cannot tell a busy seat from a quiet one: that seat waits for the 5 s read, until the daemon publishes its assessed state on the stream. The daemon assesses a seat when it is read or on its 5 s sweep, so a change reaches the stream up to 7.5 s late. Each viewer holds one of the daemon's scoped observers, which `seatd subscribe` shares; a refused stream is not asked for again until the viewer reconnects. Without `subscribe-events`, or while the stream is down, every pane's status is read each second, as before |
+| Workspace viewer, layout | Nothing: the daemon publishes no workspace change | `workspaceGet` every 5 s while the stream is live, every second without it; a closed connection is reopened on the same tick | Another client's layout edit has no event; the viewer's own edits apply from their reply at once |
 
 ## Disposable resource generations
 
@@ -670,6 +697,17 @@ bounded. Socket permissions control access to the endpoint, and a minted
 attach token is limited to its own seat. The holder has a separate protocol, not a public
 client endpoint. See [Wire protocol 1](agent-integration.md#3-wire-protocol-1) for the
 handshake, framing, examples and typed client.
+
+A push subscription may narrow or widen what it receives, each behind its own capability, so a
+daemon that does not offer one answers a request naming it with a refusal rather than a stream
+that quietly differs. `subscribe-events-filter` narrows: the event kinds wanted and the principal
+whose seats are wanted. `subscribe-events-assessed` adds: `activity` events carry
+`assessedActivity`, the state the daemon assessed, `unknown` included, and one more comes when
+that changes while `activity` keeps its word. `activity` itself keeps protocol 1's words, which
+report an assessment of `unknown` as `working`, so neither an older peer nor a subscriber that
+asked for nothing sees any difference; the daemon builds no event for an assessed change when no
+subscriber asked for it. A seat not assessed since it started is `unknown`, and a new generation
+forgets what the seat was assessed.
 
 A Desktop child-seat Stop uses the roster episode ID, never a reusable seat name. For a scoped
 seat, `killEpisode` requires a host-managed scope; it refuses PID-scanned session scopes. For a

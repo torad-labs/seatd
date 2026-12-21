@@ -50,8 +50,11 @@ type ModelOp =
   | { readonly kind: "mode"; readonly mode: string }
   /** The model picker: a model the roster offers (`pick` chooses which) or one it does not. */
   | { readonly kind: "set_model"; readonly isOffered: boolean; readonly pick: number }
-  /** The effort picker, as `apply_flag_settings` with only `effortLevel`. */
-  | { readonly kind: "effort"; readonly level: Level }
+  /**
+   * The effort picker, as `apply_flag_settings`: with the session's Ultracode setting beside `effortLevel`, as Desktop
+   * pushes it, or with `effortLevel` alone.
+   */
+  | { readonly kind: "effort"; readonly level: Level; readonly ultracode?: boolean | undefined }
   | { readonly kind: "get_settings" }
   /** Desktop sends a message: at its default priority, which joins a running turn, or "later", which waits for its end. */
   | { readonly kind: "user"; readonly priority?: "later" }
@@ -135,7 +138,11 @@ const modelOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
   },
   {
     weight: SOMETIMES,
-    arbitrary: fc.record({ kind: fc.constant("effort" as const), level: fc.constantFrom(...LEVELS) }),
+    arbitrary: fc.record({
+      kind: fc.constant("effort" as const),
+      level: fc.constantFrom(...LEVELS),
+      ultracode: fc.option(fc.boolean(), { nil: undefined }),
+    }),
   },
   { weight: 1, arbitrary: plain("get_settings") },
   { weight: OFTEN, arbitrary: plain("user") },

@@ -8,7 +8,13 @@ import { invalidSeatNameFailure } from "@seatd/protocol/wire-refusals";
 import { parseSeatName } from "#kernel/seat-name.ts";
 import { handlerOf, type VerbContext, type VerbHandler } from "#kernel/verb-handler.ts";
 import type { SeatService, SeatSummary } from "./seat.service.ts";
-import { failedSwitch, type SetModelAttempt, switched } from "./seat-pipe-set-model-reply.service.ts";
+import {
+  effortSet,
+  failedSwitch,
+  type SetEffortAttempt,
+  type SetModelAttempt,
+  switched,
+} from "./seat-pipe-set-model-reply.service.ts";
 
 /* A command belongs to one live seat. A Desktop refusal or lost reply never authorizes a second switch. */
 
@@ -54,6 +60,47 @@ async function runSetModel(
     return failedSwitch(attempt, outcome);
   }
   return switched(attempt, { via: "pipe", note: outcome.note });
+}
+
+/**
+ * The effort goes to Desktop when the launcher offers Desktop's own session settings, so Desktop keeps it; otherwise
+ * to the program alone, which takes effect now and is reverted by whatever Desktop next pushes.
+ */
+async function runSetEffort(
+  context: PipeControlContext,
+  target: SeatSummary,
+  options: { readonly effort: string; readonly shouldReportUncertain: true | undefined },
+): Promise<VerbReply> {
+  const { inputs } = context.features.seats.pipes;
+  const attempt: SetEffortAttempt = { seat: target.seat, ...options };
+  if (context.connectionLost?.aborted === true) {
+    return failedSwitch(attempt, { reason: "the caller disconnected before the effort was set" });
+  }
+  if (target.hostSession !== undefined && inputs.hasCapability(target.seat, "desktop-set-effort")) {
+    const outcome = await inputs.offerControl(target.seat, {
+      kind: "desktopSetEffort",
+      hostSession: "self",
+      effort: options.effort,
+    });
+    if (!outcome.ok) {
+      return failedSwitch(attempt, outcome);
+    }
+    return effortSet(attempt, { via: "desktop", note: outcome.note });
+  }
+  if (!inputs.hasCapability(target.seat, "pipe-set-effort")) {
+    return failedSwitch(attempt, {
+      reason: `pipe seat ${target.seat} launcher does not advertise effort control`,
+      settled: "unsupported",
+    });
+  }
+  const outcome = await inputs.offerControl(target.seat, {
+    kind: "pipeSetEffort",
+    effort: options.effort,
+  });
+  if (!outcome.ok) {
+    return failedSwitch(attempt, outcome);
+  }
+  return effortSet(attempt, { via: "pipe", note: outcome.note });
 }
 
 async function runAnswerQuestion(
@@ -148,6 +195,12 @@ function runPipeControl(context: PipeControlContext, args: PipeControlArguments)
   if (args.action.kind === "setModel") {
     return runSetModel(context, target, {
       model: args.action.model,
+      shouldReportUncertain: args.shouldReportUncertain,
+    });
+  }
+  if (args.action.kind === "setEffort") {
+    return runSetEffort(context, target, {
+      effort: args.action.effort,
       shouldReportUncertain: args.shouldReportUncertain,
     });
   }

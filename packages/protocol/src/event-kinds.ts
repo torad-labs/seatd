@@ -23,3 +23,6 @@ export type ScopedEventKind = "spawned" | "activity" | "output" | "exit" | "dive
 export type ScopedEventIo = "pty" | "pipe";
 
 export type ScopedEventActivity = "working" | "idle" | "waiting" | "dead";
+
+/** What the daemon assessed a seat to be doing, `unknown` included, which `activity` reports as `working`. */
+export type ScopedAssessedActivity = ScopedEventActivity | "unknown";

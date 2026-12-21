@@ -1,7 +1,9 @@
 import { isCapabilityAdvertised } from "@seatd/protocol/capabilities";
 import { err, type Result } from "@seatd/protocol/protocol-result";
 import {
+  SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY,
   SUBSCRIBE_EVENTS_FILTER_CAPABILITY,
+  type SubscribeEventsFilter,
   writeSubscribeEventsFilter,
 } from "@seatd/protocol/subscribe-events-filter";
 import {
@@ -14,22 +16,29 @@ import type { SeatdConnection } from "./seatd-connection.service.ts";
 import type { SubscribeEventsClientVerbs } from "./subscribe-events-verbs.types.ts";
 import { argsOf } from "./verb-arguments.policy.ts";
 
-/** The capability a request needs: a filter needs the daemon to apply it, since an older one would ignore it. */
+/** Whether the filter narrows the stream, apart from what it adds. */
+function isNarrowing(filter: SubscribeEventsFilter): boolean {
+  return filter.kinds !== undefined || filter.requester !== undefined;
+}
+
+/**
+ * The capability a request needs and the daemon lacks. A filter and the assessed state each need the daemon to apply
+ * them, since an older one would ignore the field and answer as if it had.
+ */
 function missingCapability(
   connection: SeatdConnection,
   request: SubscribeEventsArguments,
-): typeof SUBSCRIBE_EVENTS_CAPABILITY | typeof SUBSCRIBE_EVENTS_FILTER_CAPABILITY | undefined {
+): string | undefined {
   const { capabilities } = connection.hello;
-  if (!isCapabilityAdvertised(capabilities, SUBSCRIBE_EVENTS_CAPABILITY)) {
-    return SUBSCRIBE_EVENTS_CAPABILITY;
+  const { filter } = request;
+  const needed = [SUBSCRIBE_EVENTS_CAPABILITY];
+  if (filter !== undefined && isNarrowing(filter)) {
+    needed.push(SUBSCRIBE_EVENTS_FILTER_CAPABILITY);
   }
-  if (
-    request.filter !== undefined &&
-    !isCapabilityAdvertised(capabilities, SUBSCRIBE_EVENTS_FILTER_CAPABILITY)
-  ) {
-    return SUBSCRIBE_EVENTS_FILTER_CAPABILITY;
+  if (filter?.assessed === true) {
+    needed.push(SUBSCRIBE_EVENTS_ASSESSED_CAPABILITY);
   }
-  return undefined;
+  return needed.find((capability) => !isCapabilityAdvertised(capabilities, capability));
 }
 
 export function subscribeEventsVerbsOf(connection: SeatdConnection): SubscribeEventsClientVerbs {

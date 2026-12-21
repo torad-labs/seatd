@@ -84,6 +84,12 @@ function controlSpecOf(kind: PipeControlCommandDraft["kind"]): {
   if (kind === "pipeSetModel") {
     return { capability: "pipe-set-model", resultWindowMs: PIPE_CONTROL_WINDOW_MS };
   }
+  if (kind === "desktopSetEffort") {
+    return { capability: "desktop-set-effort", resultWindowMs: DESKTOP_CONTROL_WINDOW_MS };
+  }
+  if (kind === "pipeSetEffort") {
+    return { capability: "pipe-set-effort", resultWindowMs: PIPE_CONTROL_WINDOW_MS };
+  }
   return { capability: "answer-question", resultWindowMs: QUESTION_CONTROL_WINDOW_MS };
 }
 

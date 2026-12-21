@@ -1,6 +1,6 @@
 import type { WriteEncoding } from "./capabilities.ts";
 import type { ErrorCode } from "./error-codes.ts";
-import type { ScopedEventActivity, ScopedEventIo } from "./event-kinds.ts";
+import type { ScopedAssessedActivity, ScopedEventActivity, ScopedEventIo } from "./event-kinds.ts";
 import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import type { ProtocolVersion } from "./protocol-version.ts";
 import type { OrUnknown } from "./result-field-readers.ts";
@@ -66,6 +66,11 @@ export interface ScopedEventFields {
   readonly io?: ScopedEventIo;
   readonly activity?: ScopedEventActivity;
   readonly seq?: number;
+  /**
+   * What the daemon assessed, `unknown` included, on an `activity` event of a subscriber that asked for it
+   * (`subscribe-events-assessed`); absent otherwise.
+   */
+  readonly assessedActivity?: ScopedAssessedActivity;
 }
 
 /**

@@ -60,7 +60,8 @@ function requestBodyForSubtype(
     return { subtype, servers: {} };
   }
   if (subtype === "apply_flag_settings") {
-    return { subtype, settings: { effortLevel: "high" } };
+    // As Desktop pushes an effort: with the session's Ultracode setting beside it.
+    return { subtype, settings: { effortLevel: "high", ultracode: false } };
   }
   return { subtype };
 }

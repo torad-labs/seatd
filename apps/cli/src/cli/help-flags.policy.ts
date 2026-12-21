@@ -72,6 +72,8 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--events":
     "only these event kinds, comma-separated: spawned, activity, exit, output (diverged is always sent)",
   "--requester": "only seats this principal launched, as list shows it: host, a role, or seat:<name>",
+  "--assessed":
+    "activity events also carry assessedActivity, what the daemon assessed (unknown included), and one is sent when it changes",
   "--paste": "wrap the text in a bracketed paste",
   "--enter": "press Enter after the text",
   "--memory-high": "memory high-water mark, such as 512M or 8G; none removes the cap",
@@ -170,6 +172,7 @@ const OPERAND_DESCRIPTIONS: Readonly<Record<string, string>> = {
   action: "enable, report, events or disable; host token only",
   to: "the new name",
   model: "the model identifier to switch to",
+  effort: "the thinking level the program names, such as low, medium, high or max",
   size: "the terminal size, such as 120x40",
   sessionId: "a harness session id",
   selection: "the selection token session-inspect returned",

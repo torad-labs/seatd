@@ -1,4 +1,5 @@
 import { type Fields, isFields, readFields } from "@seatd/pipe-plan/profile-fields";
+import { isRecordMatch, ruleValues, valueAt } from "#kernel/record-rules.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type {
   PipeInboxRecords,
@@ -20,7 +21,6 @@ import { PIPE_RECORD_RULE_KEYS, PIPE_RECORDS_KEYS } from "./profile-keys.policy.
 const OPTIONAL_FACTS = ["toolStarted", "toolEnded", "withdrawn", "uncertain"] as const;
 const OPTIONAL_MATCHES = ["dequeued", "provisional"] as const;
 const REQUIRED_RECORDS = ["started", "absorbed", "dropped", "queued"] as const;
-const PATH_SEPARATOR = ".";
 
 function readMatch(raw: unknown, at: string): Result<Readonly<Record<string, string>>, string> {
   if (!isFields(raw) || Object.values(raw).some((value) => typeof value !== "string")) {
@@ -158,39 +158,6 @@ function readRecords(raw: unknown): Result<PipeInboxRecords, string> {
   });
 }
 
-/** The value at a field name, a dotted name reaching into objects. */
-function valueAt(record: unknown, field: string): unknown {
-  let value: unknown = record;
-  for (const part of field.split(PATH_SEPARATOR)) {
-    if (!isFields(value)) {
-      return undefined;
-    }
-    value = value[part];
-  }
-  return value;
-}
-
-function isMatch(record: unknown, match: Readonly<Record<string, string>>): boolean {
-  return Object.entries(match).every(([field, wanted]) => valueAt(record, field) === wanted);
-}
-
-/** The strings one rule reads from a record: on the record itself, or on each item of its list that matches. */
-function ruleValues(record: unknown, rule: PipeRecordRule): string[] {
-  if (!isMatch(record, rule.match)) {
-    return [];
-  }
-  const { each, where = {} } = rule;
-  let sources: readonly unknown[] = [record];
-  if (each !== undefined) {
-    const list = valueAt(record, each);
-    sources = [];
-    if (Array.isArray(list)) {
-      sources = list.filter((member: unknown) => isMatch(member, where));
-    }
-  }
-  return sources.map((source) => valueAt(source, rule.field)).filter((value) => typeof value === "string");
-}
-
 /** The string the first rule that matches the record reads at its field, if any. */
 function matchedValue(record: unknown, rules: readonly PipeRecordRule[]): string | undefined {
   for (const rule of rules) {
@@ -204,7 +171,7 @@ function matchedValue(record: unknown, rules: readonly PipeRecordRule[]): string
 
 /** What one transcript record says of a message under the profile's rules, or undefined when nothing. */
 function pipeRecordFact(record: unknown, records: PipeInboxRecords): PipeRecordFact | undefined {
-  if (records.provisional?.some((rule) => isMatch(record, rule.match)) === true) {
+  if (records.provisional?.some((rule) => isRecordMatch(record, rule.match)) === true) {
     return undefined;
   }
   for (const kind of ["started", "absorbed", "dropped", "uncertain"] as const) {
@@ -227,7 +194,7 @@ function pipeRecordFact(record: unknown, records: PipeInboxRecords): PipeRecordF
  * the profile's `queued` rules: the enqueue Claude Code 2.1.330 writes for a prompt it holds while a turn runs.
  */
 function isUnnamedQueueRecord(record: unknown, records: PipeInboxRecords): boolean {
-  if (!records.queued.some((rule) => isMatch(record, rule.match))) {
+  if (!records.queued.some((rule) => isRecordMatch(record, rule.match))) {
     return false;
   }
   const uuid = valueAt(record, records.queuedUuidField ?? "");
@@ -236,29 +203,13 @@ function isUnnamedQueueRecord(record: unknown, records: PipeInboxRecords): boole
 
 /** Whether the record says a message left the program's queue, under the profile's `dequeued` rules. */
 function isDequeueRecord(record: unknown, records: PipeInboxRecords): boolean {
-  return records.dequeued.some((rule) => isMatch(record, rule.match));
+  return records.dequeued.some((rule) => isRecordMatch(record, rule.match));
 }
 
 /**
  * The tool uses the records show started and never ended, in the order they started: what the running turn still
  * runs, as far as the records reach.
  */
-function runningToolUses(records: readonly unknown[], rules: PipeInboxRecords): string[] {
-  const started: string[] = [];
-  const ended = new Set<string>();
-  for (const record of records) {
-    for (const rule of rules.toolStarted) {
-      started.push(...ruleValues(record, rule));
-    }
-    for (const rule of rules.toolEnded) {
-      for (const toolUse of ruleValues(record, rule)) {
-        ended.add(toolUse);
-      }
-    }
-  }
-  return [...new Set(started)].filter((toolUse) => !ended.has(toolUse));
-}
-
 /**
  * Strings that pick the lines a read parses for the rules: an item's values where the rule reads items, else the
  * record's. A line holding one is parsed, and the rule decides.
@@ -273,4 +224,12 @@ function ruleNeedles(rules: readonly (PipeRecordMatch | PipeRecordRule)[]): stri
   return [...new Set(needles)];
 }
 
-export { isDequeueRecord, isUnnamedQueueRecord, pipeRecordFact, readRecords, ruleNeedles, runningToolUses };
+export {
+  isDequeueRecord,
+  isUnnamedQueueRecord,
+  pipeRecordFact,
+  readList,
+  readRecords,
+  readRule,
+  ruleNeedles,
+};

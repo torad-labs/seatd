@@ -32,7 +32,7 @@ async function refreshWorkspace(
   if (!result.ok) {
     return result;
   }
-  await options.views.refreshStatus(client);
+  await options.views.activity.observe(client);
   if (options.state.hasEnded) {
     return undefined;
   }

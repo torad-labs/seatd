@@ -94,8 +94,10 @@ function pickerOf(
   if (subtype === "get_settings") {
     return { subtype };
   }
+  // Desktop pushes an effort with the session's Ultracode setting beside it, or alone.
   const effort = stringField(settings, "effortLevel");
-  if (subtype === "apply_flag_settings" && effort !== undefined && Object.keys(settings ?? {}).length === 1) {
+  const others = Object.keys(settings ?? {}).filter((key) => key !== "effortLevel" && key !== "ultracode");
+  if (subtype === "apply_flag_settings" && effort !== undefined && others.length === 0) {
     return { subtype: "effort", value: effort };
   }
   return undefined;
