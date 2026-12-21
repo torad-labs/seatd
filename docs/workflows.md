@@ -51,21 +51,19 @@ new one each time it starts, and `seatd upgrade` restarts `seatd-workflows` alon
 
 ### What the daemon needs
 
-Eight small additions, each behind a capability, close what the existing verbs leave open. The first is required
-for unattended runs: without it, a seat has to end its work by calling `seatd workflow submit`. The others each
-have a conservative path until they land.
+Seeing what seats do needs nothing new: any client can subscribe to every seat's events, and the coordinator
+decides what it cares about (see Turn results). The additions below are about rules inside the daemon that a client
+cannot fence from outside. Each is behind a capability and has a conservative path until it lands.
 
-1. **Turn results.** When a seat's turn ends, the daemon publishes a `turn` event and keeps a durable turn result:
-   the seat, its episode, a turn number, the work id the turn ran under, how it ended (`completed`, `failed`,
-   `interrupted`), and the reply's text, readable in full by seat, episode and turn. A pipe seat's launcher already
-   reads each turn's result line for fleet metering and reports turn boundaries; it sends the reply with them. A
-   terminal seat's profile already locates its transcript and reads `lastAssistant` from it; the turn result reads
-   the same record when activity goes from `working` to `idle`, so this is profile data, not program code in seatd.
-   Fleet also accepts a manager's report for an attempt that cites a turn result of that attempt's own episode and
-   work id, so the worker never calls `fleet report`.
+1. **A manager's report.** Fleet takes `report` only from the attempt's own worker today. The coordinator needs to
+   record the report for an attempt from the turn result it read, so the worker never calls `fleet report`. Until
+   then, the brief's last line asks the session to run `fleet report` with its reply's reference, and a turn result
+   with a valid `done` and no report gets that one reminder.
+
 2. **Identifying a token.** A host-only verb that resolves a token to its kind, seat, launch name and episode in
    one step, without spending it (an attach token is single-use) and without being fooled by a rename. It is what
-   lets a seat call `seatd workflow submit` for itself, for a result too large for a reply.
+   lets a seat call `seatd workflow submit` for itself, for a result too large for a reply; until then, such
+   a result is passed by reference in the reply.
 3. **Reading a declaration.** A read-only verb that tells whether a seat is declared and with what launch fields, so
    a run can check its sessions before launching anything. Until then, an undeclared session is found when its
    launch is refused.
@@ -75,7 +73,7 @@ have a conservative path until they land.
 5. **Work ids on dispatch, and a conditional message.** `fleet dispatch` takes a work id, bound to the episode in the
    same step that enqueues the brief, and `sendMessage --if-work W` checks W both when it enqueues and right before
    it types. The coordinator uses one work id per attempt, so a reminder for an earlier attempt or activation dies
-   quietly, and every turn result names the attempt it belongs to. Until then, reminders are not sent; a session is
+   quietly. Until then, reminders are not sent; a session is
    reminded only by a new dispatch.
 6. **A receipt lookup by key.** A read-only lookup of a message by the episode it was sent to and its idempotency
    key, answered whether or not that episode still lives. Until then, a send whose reply was lost keeps its
@@ -83,9 +81,9 @@ have a conservative path until they land.
 7. **A fenced retirement.** A stop for a given episode that works where `killEpisode` refuses, on hosts with session
    containment (macOS and Linux without systemd scopes), where a process may leave its scope. Until then, the
    coordinator retires a session by asking it to end itself with `done`, and a session that will not is reported.
-8. **An episode's lineage.** For an episode, its current seat name, its settled state (exited and its scope
-   released) and, for a pipe seat that re-registered the same process after a daemon restart, its successor. Until
-   then, a renamed or reconnected session is `decide`.
+8. **An episode's lineage.** `resolve` already maps a launch name to the seat's current name and run. What it
+   lacks is an episode's settled state (exited, with its scope released) and, for a pipe seat that re-registered
+   the same process after a daemon restart, its successor. Until then, a reconnected session is `decide`.
 
 ## A reconciler
 
@@ -100,7 +98,7 @@ daemon's durable answers, compares it with the run's graph, and decides.
 | A task changed | `fleet watch --follow` | The task and its attempt with `fleet show` |
 | A fleet reset | `fleet watch` answering `isReset` | The full snapshot: every run with a task in it, every tracked task missing from it, and every queued activation, since the snapshot shows the free slots |
 | An outstanding delivery | The coordinator's recheck schedule | `deliveryStatus` for the effect's message |
-| A seat's turn ended | `subscribe --all` `turn` event | The turn result by seat, episode and turn |
+| A seat's turn ended | `subscribe --all` activity, `working` to `idle`; a pipe seat's result line on its Pipe Events stream | The turn result the coordinator builds (below) |
 | A seat waits on a permission or a question | `subscribe --all` activity `waiting` | The seat's `status` and `attention` |
 | A seat recorded `done` | `subscribe --all` exit | `result` by episode |
 | An explicit submission | `seatd workflow submit` (below) | The submission as stored in the run |
@@ -111,6 +109,21 @@ daemon's durable answers, compares it with the run's graph, and decides.
 Every effect that leaves something outstanding (a delivery, a launch, a stop) schedules a durable recheck, so a
 run that hears nothing is still looked at. Task signals are not used: fleet is authoritative for task transitions,
 and task signals are host-enabled, in-memory, and never to be written to SQLite.
+
+### Turn results
+
+The coordinator builds each turn's result itself, from what seatd already lets any client observe; the daemon does
+not need to know what a workflow wants to hear about.
+
+- A **pipe seat** is launched with Pipe Events on (`seatd-pipe --events DIR`, a launch argument in its declaration).
+  The coordinator reads its stdout stream, where each turn ends with the program's result line and its reply.
+- A **terminal seat**'s turn ends when `subscribe --all` reports its activity going from `working` to `idle`. The
+  coordinator reads the reply from the seat's transcript, located by the program's profile, as `status` does for
+  `lastAssistant`.
+- The coordinator knows what it sent to which episode and under which work id, so it ties each turn to the attempt
+  it belongs to. A turn that ends after a newer brief for the same episode belongs to the newer attempt.
+- It keeps every turn result in `workflows.sqlite`, so after a restart it re-reads the transcript or the stream's
+  replay from the last turn it recorded.
 
 ## Workflows are project files
 
@@ -304,12 +317,10 @@ ready, never before:
   counting tasks it did not create, archives a task only after the activation's final disposition, and queues ready
   activations until their session and their slots are free.
 
-**Results arrive by themselves.** A session never has to call anything to finish. When its turn ends, the daemon's
-turn result reaches the coordinator with the reply and the work id it ran under, and the coordinator hands it to
-the node's handler:
+**Results arrive by themselves.** A session never has to call anything to finish. When its turn ends, the turn
+result (see Turn results) reaches the node's handler with the reply:
 
-- A reply whose result block is valid and says `done` finishes the attempt. The coordinator records the fleet
-  report for it, citing the turn.
+- A reply whose result block is valid and says `done` finishes the attempt.
 - A valid block that says `question` or `blocked` goes to the handler, which answers, reminds, or answers `decide`.
 - A turn that ends with no block, or an invalid one, is not a result. The default handler sends one correction that
   names what is missing or wrong, within the correction limit, then answers `decide`. A session that stopped early
@@ -333,8 +344,8 @@ names; a gate accepts that role, or the host.
 
 **Finishing an activation.**
 
-1. The attempt is **reported** when a turn ends with a valid `done` result, or a submission arrives; the
-   coordinator records fleet's report citing it. Nothing is verified yet: the node's handler decides the
+1. The attempt is **reported** when a turn ends with a valid `done` result, or a submission arrives. Nothing is
+   verified yet: the node's handler decides the
    attempt's disposition from its result. A handler that
    answers `decide` puts it in `awaiting-decision` (see Escalation), and the task stays `reported`.
 2. If the node names a verifier (`verifiedBy: "test"`, for a result that needs a program run: tests, a check), the
