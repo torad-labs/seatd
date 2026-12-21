@@ -1,6 +1,11 @@
-import { type AgyState, agySummariesPath } from "../adapters/agy-state/agy-state.adapter.ts";
+import {
+  type AgyState,
+  agySummariesPath,
+  type TranscriptWatch,
+} from "../adapters/agy-state/agy-state.adapter.ts";
 import { readAgyConversationSummaries } from "../adapters/agy-state/agy-summaries.sqlite.ts";
 import { appendFileTextSync } from "../adapters/host-files/append-file.adapter.ts";
+import { type FileWatchHandle, watchDirectoryFile } from "../adapters/host-files/file-watch.adapter.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
 import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adapter.ts";
 import type { AcpSessionMapping } from "./acp.types.ts";
@@ -17,6 +22,7 @@ import { resolveInstalledClaudeVersion } from "./acp-version.adapter.ts";
 import { runSequentialWatchLoop, syncAgySessionsOnce } from "./agy-mirror.service.ts";
 import type { AgyChunkRead, AgyMirrorCursor, AgyMirrorDeps } from "./agy-mirror.types.ts";
 import { readActiveOwnedSessions, readAgyToClaudeMap } from "./agy-mirror-ownership.adapter.ts";
+import { createMirrorWatch, type MirrorWatchEdges, type WatchCallbacks } from "./agy-mirror-watch.service.ts";
 import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
 
 /*
@@ -27,7 +33,6 @@ import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
  */
 
 const SAFE_ID_PATTERN = /[^a-zA-Z0-9._-]/gu;
-const WATCH_INTERVAL_MS = 5000;
 const CURSOR_PREFIX = "agy-mirror-";
 const NEWLINE_BYTE = 0x0a;
 const decoder = new TextDecoder();
@@ -186,27 +191,72 @@ async function createBunMirrorDeps(env: Record<string, string | undefined>): Pro
   };
 }
 
-function createWakeableSleep(intervalMs: number): { sleep(): Promise<void>; stop(): void } {
-  let activeTimer: ReturnType<typeof setTimeout> | undefined;
-  let activeWake: (() => void) | undefined;
+/** A sleep a change cuts short; a change while no sleep runs cuts the next one short. */
+function createWaker(): { sleep(ms: number): Promise<void>; wake(): void; stop(): void } {
+  let woken: (() => void) | undefined;
+  let isOwed = false;
+  let isStopped = false;
   return {
-    sleep: (): Promise<void> =>
-      new Promise<void>((resolve) => {
-        activeWake = resolve;
-        activeTimer = setTimeout(() => {
-          activeTimer = undefined;
-          activeWake = undefined;
-          resolve();
-        }, intervalMs);
-      }),
-    stop: (): void => {
-      if (activeTimer !== undefined) {
-        clearTimeout(activeTimer);
-        activeTimer = undefined;
+    sleep: (ms: number): Promise<void> => {
+      if (isOwed || isStopped) {
+        isOwed = false;
+        return Promise.resolve();
       }
-      activeWake?.();
-      activeWake = undefined;
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          woken = undefined;
+          resolve();
+        }, ms);
+        woken = (): void => {
+          clearTimeout(timer);
+          woken = undefined;
+          resolve();
+        };
+      });
     },
+    wake: (): void => {
+      if (woken === undefined) {
+        isOwed = true;
+      } else {
+        woken();
+      }
+    },
+    stop: (): void => {
+      isStopped = true;
+      woken?.();
+    },
+  };
+}
+
+/** `agy`'s summaries database and each conversation's transcript, watched where the host can. */
+async function mirrorWatchEdges(home: string | undefined, agy: AgyState): Promise<MirrorWatchEdges> {
+  const dbPath = await agySummariesPath(home, realPathOf);
+  const slash = dbPath?.lastIndexOf("/") ?? -1;
+  return {
+    watchSummaries: (callbacks: WatchCallbacks): FileWatchHandle | undefined => {
+      if (dbPath === undefined || slash < 0) {
+        return;
+      }
+      const dirPath = dbPath.slice(0, slash);
+      const handles = [dbPath.slice(slash + 1), `${dbPath.slice(slash + 1)}-wal`].map((fileName: string) =>
+        watchDirectoryFile({ dirPath, fileName, ...callbacks }),
+      );
+      const close = (): void => {
+        for (const fileWatch of handles) {
+          fileWatch?.close();
+        }
+      };
+      if (handles.includes(undefined)) {
+        close();
+        return;
+      }
+      return { close };
+    },
+    watchTranscript: (
+      conversationId: string,
+      callbacks: WatchCallbacks,
+    ): Promise<TranscriptWatch | undefined> => agy.watchTranscript(conversationId, callbacks),
+    now: (): number => performance.now(),
   };
 }
 
@@ -219,12 +269,14 @@ async function runSyncAgy(argv: readonly string[]): Promise<void> {
     process.stdout.write(`${JSON.stringify(first)}\n`);
     return;
   }
+  const agy = createTranslatorAgyState(Bun.env.HOME, "session");
+  const waker = createWaker();
+  const watch = createMirrorWatch(deps, await mirrorWatchEdges(Bun.env.HOME, agy), waker.wake);
   let isRunning = true;
   let hasPrintedInitial = false;
-  const waiter = createWakeableSleep(WATCH_INTERVAL_MS);
   const stop = (): void => {
     isRunning = false;
-    waiter.stop();
+    waker.stop();
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
@@ -232,16 +284,17 @@ async function runSyncAgy(argv: readonly string[]): Promise<void> {
     await runSequentialWatchLoop({
       shouldContinue: (): boolean => isRunning,
       runPass: async (): Promise<void> => {
-        const stats = await syncAgySessionsOnce(deps);
-        if (!hasPrintedInitial) {
+        const stats = await watch.runPass();
+        if (!hasPrintedInitial && stats !== undefined) {
           hasPrintedInitial = true;
           process.stdout.write(`${JSON.stringify(stats)}\n`);
         }
       },
-      sleep: () => waiter.sleep(),
+      sleep: () => waker.sleep(watch.sleepMs()),
       onError: (error: unknown): void => logWarning(`sync pass failed: ${String(error)}`),
     });
   } finally {
+    watch.close();
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
   }

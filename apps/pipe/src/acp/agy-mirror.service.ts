@@ -201,15 +201,29 @@ async function runSequentialWatchLoop(options: {
   }
 }
 
-/** Runs one idempotent pass syncing all non-empty root `agy` sessions into the shared Claude folder. */
-async function syncAgySessionsOnce(deps: AgyMirrorDeps): Promise<AgyMirrorStats> {
+/**
+ * Runs one idempotent pass syncing the non-empty root `agy` sessions into the shared Claude folder: all of them, or
+ * only those named in `only`, as listed in `conversations` and owned as `owned` says when the caller has just read them.
+ */
+async function syncAgySessionsOnce(
+  deps: AgyMirrorDeps,
+  scope: {
+    readonly only?: ReadonlySet<string>;
+    readonly conversations?: readonly AgyConversationSummary[];
+    readonly owned?: ReadonlySet<string>;
+  } = {},
+): Promise<AgyMirrorStats> {
   const [conversations, activeOwned, targetMap, mcpServerNames] = await Promise.all([
-    deps.listConversations(),
-    deps.activeOwnedSessionIds(),
+    scope.conversations ?? deps.listConversations(),
+    scope.owned ?? deps.activeOwnedSessionIds(),
     deps.targetSessionIds?.() ?? Promise.resolve(new Map<string, string>()),
     deps.listMcpServerNames(),
   ]);
-  const eligible = conversations.filter((summary) => !activeOwned.has(summary.conversationId));
+  const { only } = scope;
+  const eligible = conversations.filter(
+    (summary) =>
+      !activeOwned.has(summary.conversationId) && (only === undefined || only.has(summary.conversationId)),
+  );
   let mirrored = 0;
   let appendedLines = 0;
   for (let start = 0; start < eligible.length; start += MAX_CONCURRENT_SYNCS) {
