@@ -141,7 +141,7 @@ const EXPECTED_MILESTONES: readonly string[] = [
   "control_response:req-model-1:success",
   "system/session_state_changed:running",
   "control_response:req-int-1:success",
-  "result:success",
+  "result:error_during_execution",
   "system/session_state_changed:idle",
 ];
 

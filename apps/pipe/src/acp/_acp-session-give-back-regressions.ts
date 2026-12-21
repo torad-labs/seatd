@@ -7,8 +7,8 @@ import { bothWays } from "./_acp-session-read-regressions.ts";
  * since the first, and none to an `agy` that read it. An `agy` started in place of one that exited holding it was not
  * given it, and is, as the opening message of a turn `agy` was lost in is (#87). A give-back is counted against the
  * `agy` that held the message, the read table's owner, and the bound asks whether the `agy` it would go to is that one:
- * the live one, unless the turn ended with it gone. A Stop's turn ends as a success saying cancelled (#90) and #87
- * gives an opener again, which named exceptions excuse; nothing excuses a third give.
+ * the live one, unless the turn ended with it gone. A Stop's turn ends as Claude Code's does, with an error result (#90), and
+ * #87 gives an opener again, which a named exception excuses; nothing excuses a third give.
  */
 
 const GIVE_BACK_SEQUENCES: readonly Regression[] = [

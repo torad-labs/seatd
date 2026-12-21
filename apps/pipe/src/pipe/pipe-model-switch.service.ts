@@ -117,7 +117,6 @@ async function performSwap(
   nextSwitch: ReturnType<typeof switchForModel>,
   asked: { readonly line: string; onTakenOver(): void },
 ): Promise<SwapResult> {
-  const { line, onTakenOver } = asked;
   if (state.pendingSignal !== undefined) {
     state.isAbortedBySignal = true;
     state.failedExit = { code: undefined, signal: state.pendingSignal };
@@ -126,17 +125,17 @@ async function performSwap(
   if (nextSwitch === undefined && state.sessionId === undefined && !state.isStartedOnTranslator) {
     sayNoSession(state, model);
     state.activeModel = model;
-    state.openTurn?.onControlLine(line, true);
+    state.openTurn?.onControlLine(asked.line, true);
     return undefined;
   }
   return await executeModelSwap(state, {
     model,
     nextSwitch,
-    line,
+    line: asked.line,
     cause: "modelChange",
     cancelScopeOf: (argv: readonly string[]): string | undefined => newCancelScope(state, argv),
     watch: (child: PipeChild): void => watchChild(state, child),
-    onTakenOver,
+    onTakenOver: asked.onTakenOver,
   });
 }
 
@@ -212,7 +211,8 @@ function relayOptionsOf(state: SwitchState): RelayOptions {
       decideAnswered(state, line) ?? decideControl(state, line),
     onError: state.deps.err,
     isInitLine: isInitializeControlLine,
-    replayStateKeyOf: (line: string) => replayedControlSubtypeOf(line, state.activeSwitch !== undefined),
+    replayStateKeyOf: (line: string) =>
+      replayedControlSubtypeOf(line, state.activeSwitch !== undefined, state.deps.env.HOME),
     prepareReplayLine: (line: string): string => prepareReplayLine(state, line),
     afterAcceptance: () => state.openTurn?.onAccepted,
     userPrefix: USER_LINE_PREFIX,

@@ -1,4 +1,4 @@
-import { launchRuleChange } from "../acp/acp-launch-rules.policy.ts";
+import { permissionScopeOf } from "../acp/acp-permission-scope.policy.ts";
 import { topLevelStringOf } from "./pipe-json-field.policy.ts";
 import { joined, lineTextOf } from "./pipe-relay-framing.policy.ts";
 
@@ -58,8 +58,12 @@ function parseJsonRecord(line: string): Readonly<Record<string, unknown>> | unde
   return parsed;
 }
 
-/** Returns the replay key for stateful post-init control requests that must be replayed after a model swap. */
-function replayedControlSubtypeOf(line: string, onTranslator = false): string | undefined {
+/**
+ * Returns the replay key for stateful post-init control requests that must be replayed after a model swap. A
+ * permissions write is Desktop's whole scope and replaces the one before it, so the last one taken is the one kept.
+ * On the translator, `home` is where its `~/` rules land, to tell which writes it took.
+ */
+function replayedControlSubtypeOf(line: string, onTranslator = false, home?: string): string | undefined {
   if (topLevelStringOf(line, "type") !== "control_request") {
     return undefined;
   }
@@ -77,15 +81,9 @@ function replayedControlSubtypeOf(line: string, onTranslator = false): string | 
     isRecord(request.settings) &&
     request.settings.permissions !== undefined
   ) {
-    // Keep each independent patch in wire order. These keys are bounded to ask, deny and their combination.
-    const change = launchRuleChange(request.settings);
-    if (change !== undefined) {
-      return `apply_flag_settings.launch.${Object.keys(change)
-        .sort((a, b) => a.localeCompare(b))
-        .join(".")}`;
-    }
-    // The translator refuses these writes. A later native child must not inherit a rejected grant.
-    if (onTranslator) {
+    // The translator refuses some writes and keeps the scope before them. A later native child must not inherit a
+    // refused grant.
+    if (onTranslator && permissionScopeOf(request.settings, home) === undefined) {
       return undefined;
     }
     return "apply_flag_settings.permissions";

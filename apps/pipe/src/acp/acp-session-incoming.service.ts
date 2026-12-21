@@ -8,7 +8,9 @@ import { describeError } from "./acp-error.policy.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
 import { canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
+import { callFactsOf } from "./acp-permission-call.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
+import { type RuleVerdict, ruleVerdictOf } from "./acp-permission-rules.policy.ts";
 import { detachDeadAcpSession, withdrawAgentRequest } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { handleNotification, isTurnUpdate } from "./acp-session-notices.service.ts";
@@ -26,22 +28,50 @@ const JSON_RPC_METHOD_NOT_FOUND = -32_601;
 const WITHDRAWAL = "$/cancel_request";
 
 /**
- * What `agy` is answered here, with no card drawn: a refusal of a place the rules deny, or what the permission mode
- * decides. A mode that allows cannot approve a place on Desktop's behalf, so that one is asked of Desktop.
+ * What `agy` is answered here, with no card drawn: a refusal of a place the launch rules deny, what Desktop's rules
+ * decide of the call (`ruleVerdictOf`), or what the permission mode decides. An ask rule is always Desktop's to
+ * answer, unless the mode asks nobody. A mode that allows cannot approve a place on Desktop's behalf, so that one is
+ * asked of Desktop.
  */
 function ownAnswerOf(ask: {
   /** The rules of the place the card asks for; none when the card asks for no place. */
   readonly rules: AcpSessionState["launchRules"];
+  readonly verdict: RuleVerdict | undefined;
   readonly unprompted: "allow" | "reject" | undefined;
   readonly placeKey: string | undefined;
 }): "allow" | "reject" | undefined {
-  if (ask.rules?.isDenied === true) {
+  if (ask.rules?.isDenied === true || ask.verdict === "deny") {
     return "reject";
+  }
+  if (ask.verdict === "ask") {
+    // A mode that asks nobody rejects what a rule says must be asked.
+    if (ask.unprompted === "reject") {
+      return "reject";
+    }
+    return undefined;
+  }
+  if (ask.verdict === "allow") {
+    return "allow";
   }
   if (ask.unprompted === "allow" && ask.placeKey !== undefined) {
     return undefined;
   }
   return ask.unprompted;
+}
+
+/** What Desktop's last `permissions` write says of `call`; nothing when it sent none. */
+function verdictOf(state: AcpSessionState, tool: string, call: JsonRecord): RuleVerdict | undefined {
+  const { permissionScope: scope } = state;
+  if (scope === undefined) {
+    return undefined;
+  }
+  return ruleVerdictOf(callFactsOf(tool, call), {
+    scope,
+    mode: state.permissionMode,
+    cwd: state.deps.cwd,
+    launchFolders: state.deps.launch.addDirs,
+    realPlaceOf: state.deps.realPlaceOf,
+  });
 }
 
 /**
@@ -85,7 +115,8 @@ function handlePermissionRequest(
     rules = state.launchRules;
   }
   const placeKey = placeKeyOfCard(card, rules?.shouldAsk);
-  const own = ownAnswerOf({ rules, unprompted, placeKey });
+  const verdict = verdictOf(state, card.name, call);
+  const own = ownAnswerOf({ rules, verdict, unprompted, placeKey });
   if (own !== undefined) {
     answerItself(live, { id: request.id, call, options }, own);
     return;
@@ -111,15 +142,14 @@ function handlePermissionRequest(
     placeKey,
   });
   tellSessionState(state, live);
-  // In bypass ACP would allow this call, but the place still needs Desktop's decision.
+  // In bypass ACP would allow this call, but the place, or a call an ask rule names, still needs Desktop's decision.
   let origin: "desktop" | "acp" = "acp";
-  if (unprompted === "allow" && placeKey !== undefined) {
+  if (unprompted === "allow" && (placeKey !== undefined || verdict === "ask")) {
     origin = "desktop";
   }
   const metadata = canUseToolMcpMetadataOf(card.mcpServerName, state, origin);
-  state.deps.writeLine(
-    canUseToolRequest(questionId, { toolUseId, card, ...metadata, isRuleAsk: rules?.shouldAsk }),
-  );
+  const isRuleAsk = rules?.shouldAsk === true || verdict === "ask";
+  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card, ...metadata, isRuleAsk }));
 }
 
 function ownsUpdate(state: AcpSessionState, connection: AcpConnection, params: JsonRecord): boolean {

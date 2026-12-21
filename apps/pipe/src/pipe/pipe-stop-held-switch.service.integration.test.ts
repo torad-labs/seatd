@@ -114,7 +114,7 @@ for (const asked of SWITCHES) {
         expect(ranOn).not.toContain(NEXT_WORDS);
         expect(promptsOf(scene)).not.toContain(NEXT_WORDS);
         expect(resultsFor(seen(), "next-1")).toEqual([expect.stringContaining(STOPPED)]);
-        expect(resultsFor(seen(), "next-1")[0]).toContain('"is_error":false');
+        expect(resultsFor(seen(), "next-1")[0]).toContain('"is_error":true');
         expect(answersTo(seen(), "stop-1")).toEqual(["success"]);
         expect(answersTo(seen(), asked.id)).toHaveLength(1);
         expect(resultsFor(seen(), "later-1")).toHaveLength(1);

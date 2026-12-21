@@ -55,7 +55,7 @@ test("a message sent as a refused switch goes back to the translator, stopped be
       const [result] = resultsFor(seen(), "next-1");
       expect(resultsFor(seen(), "next-1")).toHaveLength(1);
       expect(result).toContain('"stop_reason":"cancelled"');
-      expect(result).toContain('"is_error":false');
+      expect(result).toContain('"is_error":true');
       await translators[1]?.stop();
       host.started[2]?.end({ code: 0, signal: undefined });
       expect(await scene.running).toBe(0);

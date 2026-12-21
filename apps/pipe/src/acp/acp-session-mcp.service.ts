@@ -25,6 +25,7 @@ import type { AppliedMcpServer, OwnMcpServer } from "./acp-mcp-status.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { Handoff } from "./acp-open-handoff.policy.ts";
 import type { OwnedSchedules } from "./acp-owned-schedules.service.ts";
+import type { PermissionScope } from "./acp-permission-scope.policy.ts";
 import type {
   PendingMcpCall,
   PendingPermission,
@@ -59,6 +60,8 @@ interface AcpSessionState {
   readonly pendingPermissions: ReadonlyMap<string, PendingPermission>;
   readonly approvedSessionPlaces: Set<string>;
   launchRules?: LaunchRules;
+  /** Desktop's last `permissions` write, which decides `agy`'s permission requests before a card is drawn. */
+  permissionScope?: PermissionScope | undefined;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   externalHttpTargets?: ExternalHttpRoutes | undefined;
