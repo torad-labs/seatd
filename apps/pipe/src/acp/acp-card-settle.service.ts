@@ -5,6 +5,7 @@ import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.
 import { controlCancelRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { settleElicitationCard, settleElicitationResponse } from "./acp-elicitation.service.ts";
+import type { PromptOutcome } from "./acp-interaction.types.ts";
 import { stringField } from "./acp-json.policy.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { PendingPermission } from "./acp-session-state.types.ts";
@@ -36,9 +37,9 @@ function bankLaunchGrant(state: AcpSessionState, pending: PermissionCard): void 
 
 /**
  * Answers `agy`'s permission request: only an approval of the exact call, not forbidden by launch rules or by a deny
- * Desktop wrote while the card was open (`isDeniedNow`), allows it.
+ * Desktop wrote while the card was open (`isDeniedNow`), allows it. True when `agy` was told it may run the call.
  */
-function settlePermission(state: AcpSessionState, pending: PermissionCard, outcome: CardOutcome): void {
+function settlePermission(state: AcpSessionState, pending: PermissionCard, outcome: CardOutcome): boolean {
   const isForbidden =
     (pending.placeKey !== undefined && state.launchRules?.isDenied === true) ||
     pending.isDeniedNow?.() === true;
@@ -60,6 +61,7 @@ function settlePermission(state: AcpSessionState, pending: PermissionCard, outco
     state.live?.drawer.noteLeaveRefused(pending.toolUseId);
   }
   state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(picked));
+  return isAllowed && picked !== undefined;
 }
 
 /** Settles a card the translator closed for `by`, without an answer from Desktop. */
@@ -98,7 +100,11 @@ function answerCard(state: AcpSessionState, questionId: string, response: JsonRe
   if (pending.kind === "elicitation") {
     settleElicitationResponse(state, pending, response);
   } else if (pending.kind === "permission") {
-    settlePermission(state, pending, cardOutcomeOf(response, pending));
+    let outcome: PromptOutcome = "denied";
+    if (settlePermission(state, pending, cardOutcomeOf(response, pending))) {
+      outcome = "allowed";
+    }
+    state.interaction.settlePrompt(questionId, outcome);
   } else {
     pending.resolve(cardOutcomeOf(response, pending));
   }
@@ -115,6 +121,7 @@ function withdrawCard(state: AcpSessionState, questionId: string, by: CancelledB
     return false;
   }
   settleWithdrawn(state, pending, by);
+  state.interaction.settlePrompt(questionId, "withdrawn");
   state.deps.writeLine(controlCancelRequest(questionId));
   return true;
 }

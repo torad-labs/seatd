@@ -1,5 +1,6 @@
 import type { AcpConnection, AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { systemInitFrame } from "./acp-frames.policy.ts";
+import type { TurnOutput } from "./acp-interaction.types.ts";
 import { readMcpStatus } from "./acp-mcp-readback.service.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
 import type { OpenSessionOptions } from "./acp-open.types.ts";
@@ -60,6 +61,8 @@ function drawerOf(
      * its call, and its launches are watched, never signalled, for a command whose turn was interrupted.
      */
     readonly connection: Pick<AcpConnection, "generation" | "bindings" | "launches">;
+    /** What a drawn turn drew, for the session's interaction trace. */
+    onTurnOutput?(output: TurnOutput): void;
   },
 ): TurnDrawer {
   const { connection } = options;
@@ -86,6 +89,7 @@ function drawerOf(
     uuid: () => deps.uuid(),
     writeLine: (line: JsonRecord): void => deps.writeLine(line),
     log: (line: string): void => deps.log(line),
+    onTurnOutput: options.onTurnOutput,
   });
 }
 

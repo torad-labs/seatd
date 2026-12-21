@@ -28,6 +28,7 @@ import {
 } from "./_acp-model-launch.ts";
 import { readQuestions } from "./_acp-model-questions.ts";
 import { createModelReads, loseUnread } from "./_acp-model-reads.ts";
+import { noteServed } from "./_acp-model-served.ts";
 import type { TraceEvent } from "./_acp-model-trace.ts";
 import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
 import { describeError } from "./acp-error.policy.ts";
@@ -131,6 +132,7 @@ function startModelSession(flags: LaunchFlags = DEFAULT_FLAGS, extras: SessionEx
       },
       log: (line: string): void => {
         logs.push(line);
+        noteServed(core.trace, line);
       },
       startAgy: startAgyIn(core),
       canSteerTurns: true,

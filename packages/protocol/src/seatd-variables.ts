@@ -102,6 +102,9 @@ const SEATD_VARIABLE = {
   checkRecordLead: { current: "SEATD_CHECK_RECORD_LEAD", former: [] },
   checkRecordWire: { current: "SEATD_CHECK_RECORD_WIRE", former: [] },
   checkRecordAgent: { current: "SEATD_CHECK_RECORD_AGENT", former: [] },
+  // The file a check run's translator keeps its interaction trace in, as text-free records: read only beside the run's
+  // mark, and taken out of the translator's environment at once, so nothing it starts sees it.
+  checkInteractionWitness: { current: "SEATD_CHECK_INTERACTION_WITNESS", former: [] },
 
   // The build and the release checks.
   releaseCommit: { current: "SEATD_RELEASE_COMMIT", former: [] },

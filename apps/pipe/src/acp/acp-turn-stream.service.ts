@@ -213,6 +213,7 @@ function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: strin
     );
   }
   state.openBlock.text += chunk;
+  state.deps.onTurnOutput?.({ kind, text: chunk });
   emitStream(state, {
     type: "content_block_delta",
     index: state.openBlock.index,

@@ -5,6 +5,8 @@ import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts"
 import { settingsRefusalOf, unappliedPermissionsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
+import { dropApprovals } from "./codex-events.service.ts";
+import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
 import { withdrawSentNow } from "./codex-stop.service.ts";
 
 /*
@@ -92,6 +94,11 @@ function setCodexPermissionMode(state: CodexState, { requestId, request }: Codex
     return;
   }
   state.permissionMode = mode;
+  // A mode that declines every approval declines the open ones too, before Desktop hears the mode applied: none can be
+  // allowed after it.
+  if (unpromptedDecisionOf(mode) === "decline") {
+    dropApprovals(state, "dont-ask");
+  }
   state.deps.writeLine(controlOk(requestId));
 }
 

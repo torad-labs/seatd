@@ -104,8 +104,9 @@ type CodexNotification = (typeof NOTIFICATIONS)[number];
 
 /**
  * What a notice does: Codex's text or thinking, a step starting or finishing, the thread's usage, the start or end of a
- * turn, Codex's error for a turn, a compaction; or, for the rest, logged with what Codex said for whoever reads the
- * pipe's log, or not shown with why (the session learns it another way, or it is not part of a conversation).
+ * turn, Codex's error for a turn, a compaction, a request of Codex's resolved without the session's answer; or, for the
+ * rest, logged with what Codex said for whoever reads the pipe's log, or not shown with why (the session learns it
+ * another way, or it is not part of a conversation).
  */
 type Handled =
   | "text"
@@ -116,7 +117,8 @@ type Handled =
   | "turn-started"
   | "turn-completed"
   | "turn-error"
-  | "compacted";
+  | "compacted"
+  | "request-resolved";
 type NoticeDecision =
   | { readonly kind: Handled }
   | { readonly kind: "logged"; readonly why: string }
@@ -160,7 +162,7 @@ const NOTICES = readerOf<CodexNotification, NoticeDecision>(
     ],
     ["rawResponseItem/completed", notShown("the model's raw output, already drawn from the steps it made")],
     ["rawResponse/completed", notShown("the model's raw output, already drawn from the steps it made")],
-    ["serverRequest/resolved", notShown("a request of Codex's that the session already answered")],
+    ["serverRequest/resolved", does("request-resolved")],
     ["hook/started", notShown("Codex's own hooks; Desktop runs its own")],
     ["hook/completed", notShown("Codex's own hooks; Desktop runs its own")],
     ["item/autoApprovalReview/started", OWN_REVIEWER],

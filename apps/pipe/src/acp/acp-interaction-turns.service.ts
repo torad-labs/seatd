@@ -1,0 +1,229 @@
+import type {
+  FactHead,
+  InteractionFact,
+  TurnOutcome,
+  TurnOutput,
+  TurnReply,
+} from "./acp-interaction.types.ts";
+import { detachInput, emit, emitInput, removeFrom, settlePromptAs } from "./acp-interaction-facts.service.ts";
+import type { BoundGeneration, OpenTurn, TraceState, TurnEnding } from "./acp-interaction-state.types.ts";
+
+/*
+ * The interaction trace's connections and turns: a connection bound and retired, a turn opened on it, the reply drawn
+ * in it assembled from its own output, and its end sealed. A turn ends once; a connection no longer held, or an end
+ * naming another opener, reaches nothing.
+ */
+
+/** The reply a turn that ended with `outcome` carries, and the outcome its evidence leaves it. */
+function replyOf(
+  turn: OpenTurn,
+  outcome: TurnOutcome,
+): { readonly outcome: TurnOutcome; readonly reply: TurnReply | undefined } {
+  if (outcome !== "succeeded") {
+    return { outcome, reply: undefined };
+  }
+  if (turn.replyStep !== undefined && turn.replyStep !== turn.reply) {
+    return { outcome: "incomplete", reply: undefined };
+  }
+  if (turn.reply.length === 0) {
+    return { outcome, reply: undefined };
+  }
+  let evidence: TurnReply["evidence"] = "protocol";
+  if (turn.replyStep !== undefined) {
+    evidence = "transcript";
+  }
+  return { outcome, reply: { text: turn.reply, evidence } };
+}
+
+/** The opener's place once its turn ended: refused, given back, confirmed, or never confirmed. */
+function settleOpener(
+  state: TraceState,
+  held: BoundGeneration,
+  ended: { readonly turn: OpenTurn; readonly outcome: TurnOutcome; readonly isOpenerRefused: boolean },
+): void {
+  const { turn, outcome } = ended;
+  if (turn.opener === null) {
+    return;
+  }
+  const open = state.inputs.get(turn.opener);
+  if (open === undefined || open.turn !== turn.id) {
+    return;
+  }
+  const at = { generation: held.generation, turn: turn.id };
+  if (ended.isOpenerRefused && turn.openerEvidence === undefined) {
+    state.inputs.delete(turn.opener);
+    emitInput(state, turn.opener, { status: "dropped", ...at, reason: "refused by agy" });
+    return;
+  }
+  if (outcome === "requeued") {
+    open.status = "requeued";
+    emitInput(state, turn.opener, { status: "requeued", ...at, reason: "let go unread" });
+    return;
+  }
+  state.inputs.delete(turn.opener);
+  if (turn.openerEvidence === undefined) {
+    emitInput(state, turn.opener, { status: "uncertain", ...at });
+  }
+}
+
+function finishTurn(state: TraceState, held: BoundGeneration, ending: Omit<TurnEnding, "opener">): void {
+  const { turn } = held;
+  if (turn === undefined) {
+    return;
+  }
+  held.turn = undefined;
+  const { outcome, reply } = replyOf(turn, ending.outcome);
+  settleOpener(state, held, { turn, outcome, isOpenerRefused: ending.isOpenerRefused === true });
+  const unconfirmed = [...turn.unconfirmed];
+  for (const input of unconfirmed) {
+    state.inputs.delete(input);
+    emitInput(state, input, { status: "uncertain", generation: held.generation, turn: turn.id });
+  }
+  for (const contributor of turn.contributors) {
+    state.inputs.delete(contributor.input);
+  }
+  emit(
+    state,
+    held.generation,
+    (head: FactHead): InteractionFact => ({
+      ...head,
+      kind: "turn",
+      status: "ended",
+      turn: turn.id,
+      opener: turn.opener,
+      openerEvidence: turn.openerEvidence,
+      contributors: [...turn.contributors],
+      unconfirmed,
+      outcome,
+      stopReason: ending.stopReason,
+      reply,
+    }),
+  );
+}
+
+/** Lets go of a connection: its prompts close as lost, its turn ends as `outcome`, what it was given is uncertain. */
+function retireGeneration(
+  state: TraceState,
+  connection: object,
+  outcome: Extract<TurnOutcome, "lost" | "replaced">,
+): void {
+  const held = state.bound.get(connection);
+  if (held === undefined) {
+    return;
+  }
+  for (const [prompt, open] of [...state.prompts.entries()]) {
+    if (open.generation === held.generation) {
+      settlePromptAs(state, prompt, "lost");
+    }
+  }
+  finishTurn(state, held, { outcome, stopReason: undefined });
+  for (const input of held.waiting.splice(0)) {
+    state.inputs.delete(input);
+    emitInput(state, input, { status: "uncertain", generation: held.generation, turn: undefined });
+  }
+  state.bound.delete(connection);
+  emit(
+    state,
+    held.generation,
+    (head: FactHead): InteractionFact => ({
+      ...head,
+      kind: "generation",
+      status: "retired",
+      connection: undefined,
+    }),
+  );
+}
+
+function bindGeneration(state: TraceState, connection: object, name: string | undefined): void {
+  if (state.bound.has(connection)) {
+    return;
+  }
+  for (const other of [...state.bound.keys()]) {
+    retireGeneration(state, other, "replaced");
+  }
+  state.generations += 1;
+  const { generations: generation } = state;
+  state.bound.set(connection, { generation, turn: undefined, waiting: [] });
+  emit(
+    state,
+    generation,
+    (head: FactHead): InteractionFact => ({ ...head, kind: "generation", status: "bound", connection: name }),
+  );
+}
+
+/** Gives the opener, and what its prompt gave with it, to its new turn. */
+function takeIntoTurn(state: TraceState, held: BoundGeneration, turn: OpenTurn): void {
+  if (turn.opener === null) {
+    return;
+  }
+  removeFrom(held.waiting, turn.opener);
+  detachInput(state, turn.opener);
+  for (const input of held.waiting.splice(0)) {
+    turn.unconfirmed.push(input);
+    state.inputs.set(input, { status: "dispatched", generation: held.generation, turn: turn.id });
+  }
+  state.inputs.set(turn.opener, { status: "dispatched", generation: held.generation, turn: turn.id });
+}
+
+function openTurn(state: TraceState, connection: object, opener: string | null): void {
+  const held = state.bound.get(connection);
+  // `agy`'s own output inside a turn is that turn's, and its own turn, if that is the one open, is open already.
+  if (held === undefined || (held.turn !== undefined && opener === null)) {
+    return;
+  }
+  finishTurn(state, held, { outcome: "interrupted", stopReason: undefined });
+  state.turns += 1;
+  const turn: OpenTurn = {
+    id: `turn-${state.turns}`,
+    opener,
+    openerEvidence: undefined,
+    contributors: [],
+    unconfirmed: [],
+    reply: "",
+    replyStep: undefined,
+  };
+  held.turn = turn;
+  takeIntoTurn(state, held, turn);
+  emit(
+    state,
+    held.generation,
+    (head: FactHead): InteractionFact => ({ ...head, kind: "turn", status: "opened", turn: turn.id, opener }),
+  );
+}
+
+function endTurn(state: TraceState, connection: object, ending: TurnEnding): void {
+  const held = state.bound.get(connection);
+  if (held?.turn !== undefined && held.turn.opener === ending.opener) {
+    finishTurn(state, held, ending);
+  }
+}
+
+function turnOutput(state: TraceState, connection: object, output: TurnOutput): void {
+  const turn = state.bound.get(connection)?.turn;
+  if (turn === undefined || output.kind === "thinking") {
+    return;
+  }
+  if (output.kind === "text") {
+    turn.reply += output.text;
+    return;
+  }
+  turn.reply = "";
+  turn.replyStep = undefined;
+}
+
+function restartReply(state: TraceState, connection: object, kept: string): void {
+  const turn = state.bound.get(connection)?.turn;
+  if (turn !== undefined) {
+    turn.reply = kept;
+    turn.replyStep = undefined;
+  }
+}
+
+function noteReplyStep(state: TraceState, connection: object, content: string): void {
+  const turn = state.bound.get(connection)?.turn;
+  if (turn !== undefined) {
+    turn.replyStep = content;
+  }
+}
+
+export { bindGeneration, endTurn, noteReplyStep, openTurn, restartReply, retireGeneration, turnOutput };

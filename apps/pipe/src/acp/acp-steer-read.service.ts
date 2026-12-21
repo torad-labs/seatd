@@ -94,6 +94,9 @@ function noteSteerRead(
   if (uuid !== undefined && options?.isByOrder !== true) {
     // One waiting to be given again, refused or let go of unread, that `agy` read after all is shown, not given again.
     withdrawReadSteer(state, uuid);
+    if (state.live !== undefined) {
+      state.interaction.confirm(state.live.connection, { input: uuid, evidence: "read" });
+    }
   }
   if (uuid === undefined) {
     return;

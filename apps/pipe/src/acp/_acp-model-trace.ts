@@ -16,8 +16,11 @@ import { UNREAD_NOTICE } from "./acp-wakeup.service.ts";
 type PromptEnding = "done" | "cancelled" | "refused" | "ended";
 
 type TraceEvent =
-  /** Desktop sent a control request. */
-  | { readonly kind: "control"; readonly id: string; readonly request: JsonRecord }
+  /**
+   * Desktop sent a control request; `servedAt`, for a change the session serves from its place in the queue, is how
+   * many events the trace held when it began serving it, as the session's log says (`SERVED_LOG`).
+   */
+  | { readonly kind: "control"; readonly id: string; readonly request: JsonRecord; servedAt?: number }
   /**
    * Desktop sent a message, which a prompt carries as the text `message <uuid>`, at its default priority or "later",
    * which waits for the running turn's end.

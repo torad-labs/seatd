@@ -6,6 +6,7 @@ import { admitTypedLine } from "./acp-hook-admission.service.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
 import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import { translatorInput } from "./acp-input-admission.service.ts";
+import { sessionInteractionTrace } from "./acp-interaction.service.ts";
 import { stringField } from "./acp-json.policy.ts";
 import { ownedSchedulesOf } from "./acp-owned-schedule-mcp.service.ts";
 import type { PeerDelivery, PeerWireMessage } from "./acp-peer.types.ts";
@@ -138,6 +139,7 @@ function createAcpSessionState(
     sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId), earlySessionId),
     earlySessionId,
     steer: createTurnSteerState(),
+    interaction: sessionInteractionTrace(deps, earlySessionId),
     discovered: undefined,
     live: undefined,
     openingConnections: new Set(),
