@@ -196,13 +196,26 @@ handoff; don't repeat it on identical inputs. A failed, missing or stale
 result blocks review. The Linux CI job checks the proposed merge, not the
 candidate alone, so it is not a substitute for the candidate check.
 
-This runs the frozen install, whole-tree Biome, dependency-cruiser, knip,
-the shard check, ast-grep, both type checks and unit tests. It needs no
-native build, browser or system services. The three ACP models use 50
-orderings each per generated property at a fixed seed here, alongside
-their pinned regressions and coverage cases. CI runs this unit pass in
-the existing Linux static job. The full suite, its normal generated
-draws, platform checks and any required deep sweep still run separately.
+On Rig, use `bun run pre-review:rig`. It sends the committed candidate and
+merge-base trees, not the history. An ordinary Rig snapshot lacks the
+comparison and would run the whole gate.
+
+After the frozen install, the check uses the diff from the merge base
+with `origin/main` (or local `main`) and follows imports through callers,
+including type imports and re-exports. For app and package TypeScript it
+runs Biome, ast-grep, dependency-cruiser and TypeScript on that set, knip
+on affected workspaces and only the unit files reached. Each selected
+file must report cases. Integration and end-to-end tests stay in CI.
+
+Markdown guides alone get a whitespace check. Missing history, deletions,
+renames, global types, configuration, tooling or no identifiable unit
+tests keep the whole pre-review gate, including the CI shard check.
+No native build, browser or system services are needed.
+
+Selected ACP models use 50 orderings per generated property at a fixed
+seed alongside their pinned cases. Linux CI still runs the entire quick
+unit pass and both platforms run the full checks, including the normal
+generated draws. Any required deep sweep runs separately.
 
 For a state change, exercise a late or duplicate event after replacement
 or close. For a checker, remove or duplicate the expected event and show

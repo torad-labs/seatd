@@ -86,8 +86,9 @@ a daemon crash; reboot recovery is proven separately; and live messaging and the
 - **Ten minutes from the last substantive edit to merge.** Include commit, push, checks and review in that
   budget. Open the PR promptly and start any required ACP sweep alongside CI.
 - **Before requesting or starting review**, require a green `bun run pre-review` on the clean candidate
-  commit. Give the reviewer the checked SHA and result. If missing or stale, run it before reviewing.
-  CI tests a synthetic merge, not that commit. Fix failures first; don't wait for full CI to start review.
+  commit. On Rig use `bun run pre-review:rig` so the worker gets the actual diff. Give the reviewer the
+  SHA and result. Fix failures or stale evidence first. CI checks the merge, not the candidate; don't wait
+  for it to finish before starting review.
 - For state changes, test a late or repeated event against the next owner. For a checker or readiness test,
   prove it rejects the broken case. A passing happy path alone does not cover either.
 - One owner drives the PR through merge. On a correction, review the delta and affected behavior. Don't

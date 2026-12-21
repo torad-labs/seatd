@@ -6,6 +6,7 @@
   "scripts": {
     "check": "bun scripts/check.ts",
     "pre-review": "bun scripts/check.ts --pre-review",
+    "pre-review:rig": "bash scripts/pre-review-rig.sh",
     "typecheck": "bun --bun x --no-install tsc --noEmit -p tsconfig.json",
     "test": "bun scripts/test-full.ts",
     "test-timings": "bun scripts/test-timings-refresh.ts",
