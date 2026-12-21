@@ -5,6 +5,7 @@ import type {
   EventSubscription,
   ScopedEventActivity,
   ScopedObserverCapReached,
+  ScopedWantedKind,
   SeatExitNotice,
   SeatReplacedNotice,
   SeatSpawnedNotice,
@@ -14,12 +15,18 @@ import type { ScopedSeatObserver } from "./seat-observer.port.ts";
 
 interface ScopedSeatMeta {
   readonly group: string | undefined;
+  readonly requester: string | null | undefined;
   readonly pid: number | undefined;
   readonly isPipe: boolean;
 }
 
 interface ScopedEventState {
-  readonly maxObservers: number;
+  /** Subscribers that take output events, and those that leave them out, each up to its own cap. */
+  readonly maxOutputObservers: number;
+  readonly maxOutputFreeObservers: number;
+  outputObservers: number;
+  /** Subscribers that name the kinds they want; with none, every subscriber wants every kind. */
+  narrowingObservers: number;
   readonly logger: Logger | undefined;
   readonly registrations: Map<ScopedSeatObserver, EventRegistration>;
   readonly lastActivity: Map<SeatName, ScopedEventActivity>;
@@ -39,7 +46,7 @@ function processReplaced(state: ScopedEventState, seat: SeatName, notice: SeatRe
     state.seatMeta.set(seat, { ...meta, pid: notice.pid });
     return;
   }
-  state.seatMeta.set(seat, { group: undefined, pid: notice.pid, isPipe: true });
+  state.seatMeta.set(seat, { group: undefined, requester: undefined, pid: notice.pid, isPipe: true });
 }
 
 function nextSequence(state: ScopedEventState): number {
@@ -53,27 +60,55 @@ function metaOf(
   seat: SeatName,
 ): {
   readonly group: string | undefined;
+  readonly requester: string | null | undefined;
   readonly pid: number | undefined;
   readonly isPipe: boolean | undefined;
 } {
   const meta = state.seatMeta.get(seat);
-  return { group: meta?.group, pid: meta?.pid, isPipe: meta?.isPipe };
+  return { group: meta?.group, requester: meta?.requester, pid: meta?.pid, isPipe: meta?.isPipe };
+}
+
+/**
+ * The subscribers that want `kind`. An event no subscriber wants is never numbered and its seat's metadata never read,
+ * so a subscriber's kinds are checked here, before the event is built, not as it is handed over.
+ */
+function wanting(
+  state: ScopedEventState,
+  kind: ScopedWantedKind,
+): ReadonlyMap<ScopedSeatObserver, EventRegistration> {
+  if (state.narrowingObservers === 0) {
+    return state.registrations;
+  }
+  const wanted = new Map<ScopedSeatObserver, EventRegistration>();
+  for (const [observer, registration] of state.registrations) {
+    if (observer.kinds === undefined || observer.kinds.has(kind)) {
+      wanted.set(observer, registration);
+    }
+  }
+  return wanted;
 }
 
 function publishSpawned(state: ScopedEventState, seat: SeatName, notice: SeatSpawnedNotice): void {
   state.lastActivity.set(seat, "working");
-  state.seatMeta.set(seat, { group: notice.group, pid: notice.pid, isPipe: notice.isPipe });
-  if (state.registrations.size === 0) {
+  state.seatMeta.set(seat, {
+    group: notice.group,
+    requester: notice.requester,
+    pid: notice.pid,
+    isPipe: notice.isPipe,
+  });
+  const targets = wanting(state, "spawned");
+  if (targets.size === 0) {
     return;
   }
   fanOutScopedEvent(
-    state.registrations,
+    targets,
     {
       kind: "spawned",
       seat,
       seq: nextSequence(state),
       pid: notice.pid,
       group: notice.group,
+      requester: notice.requester,
       isPipe: notice.isPipe,
       activity: "working",
     },
@@ -86,22 +121,24 @@ function publishActivity(state: ScopedEventState, seat: SeatName, activity: Scop
     return;
   }
   state.lastActivity.set(seat, activity);
-  if (state.registrations.size === 0) {
+  const targets = wanting(state, "activity");
+  if (targets.size === 0) {
     return;
   }
   fanOutScopedEvent(
-    state.registrations,
+    targets,
     { kind: "activity", seat, seq: nextSequence(state), activity, ...metaOf(state, seat) },
     { nextSeq: () => nextSequence(state), logger: state.logger },
   );
 }
 
 function publishOutput(state: ScopedEventState, seat: SeatName): void {
-  if (state.registrations.size === 0) {
+  // Output is most of what the stream carries: with no subscriber that takes it, nothing is built or numbered.
+  if (state.outputObservers === 0) {
     return;
   }
   fanOutScopedEvent(
-    state.registrations,
+    wanting(state, "output"),
     {
       kind: "output",
       seat,
@@ -115,18 +152,20 @@ function publishOutput(state: ScopedEventState, seat: SeatName): void {
 
 function publishExited(state: ScopedEventState, seat: SeatName, exit: SeatExitNotice): void {
   state.lastActivity.set(seat, "dead");
-  const meta = state.seatMeta.get(seat);
-  if (state.registrations.size === 0) {
+  const targets = wanting(state, "exit");
+  if (targets.size === 0) {
     return;
   }
+  const meta = state.seatMeta.get(seat);
   fanOutScopedEvent(
-    state.registrations,
+    targets,
     {
       kind: "exit",
       seat,
       seq: nextSequence(state),
       exit,
       group: meta?.group,
+      requester: meta?.requester,
       pid: exit.pid ?? meta?.pid,
       isPipe: meta?.isPipe,
       activity: "dead",
@@ -135,19 +174,41 @@ function publishExited(state: ScopedEventState, seat: SeatName, exit: SeatExitNo
   );
 }
 
+function takesOutput(observer: ScopedSeatObserver): boolean {
+  return observer.kinds === undefined || observer.kinds.has("output");
+}
+
 function registerObserver(
   state: ScopedEventState,
   observer: ScopedSeatObserver,
 ): Result<EventSubscription, ScopedObserverCapReached> {
-  if (state.registrations.size >= state.maxObservers) {
-    return err({ kind: "scopedObserverCapReached", limit: state.maxObservers });
+  const isOutputTaker = takesOutput(observer);
+  const isNarrowing = observer.kinds !== undefined;
+  // The counts follow the registrations: an observer registered again is still one, and is removed once.
+  const unsubscribe = (): void => {
+    if (state.registrations.delete(observer)) {
+      state.outputObservers -= Number(isOutputTaker);
+      state.narrowingObservers -= Number(isNarrowing);
+    }
+  };
+  if (state.registrations.has(observer)) {
+    return ok({ unsubscribe });
+  }
+  const outputFree = state.registrations.size - state.outputObservers;
+  if (isOutputTaker && state.outputObservers >= state.maxOutputObservers) {
+    return err({ kind: "scopedObserverCapReached", limit: state.maxOutputObservers, isOutputTaker: true });
+  }
+  if (!isOutputTaker && outputFree >= state.maxOutputFreeObservers) {
+    return err({
+      kind: "scopedObserverCapReached",
+      limit: state.maxOutputFreeObservers,
+      isOutputTaker: false,
+    });
   }
   state.registrations.set(observer, { isDiverged: false });
-  return ok({
-    unsubscribe: (): void => {
-      state.registrations.delete(observer);
-    },
-  });
+  state.outputObservers += Number(isOutputTaker);
+  state.narrowingObservers += Number(isNarrowing);
+  return ok({ unsubscribe });
 }
 
 export interface ScopedEventHub {
@@ -165,11 +226,15 @@ export interface ScopedEventHub {
 }
 
 export function createScopedEventHub(deps: {
-  readonly maxObservers: number;
+  readonly maxOutputObservers: number;
+  readonly maxOutputFreeObservers: number;
   readonly logger: Logger | undefined;
 }): ScopedEventHub {
   const state: ScopedEventState = {
-    maxObservers: deps.maxObservers,
+    maxOutputObservers: deps.maxOutputObservers,
+    maxOutputFreeObservers: deps.maxOutputFreeObservers,
+    outputObservers: 0,
+    narrowingObservers: 0,
     logger: deps.logger,
     registrations: new Map(),
     lastActivity: new Map(),

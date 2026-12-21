@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Result } from "@seatd/protocol/protocol-result";
+import { launch, PLAN } from "./_pipe-meter-scene.ts";
 import { inScene, type Scene, SEAT, until } from "./_pipe-scene.ts";
 import { createPipeControl } from "./pipe-control.service.ts";
 import { createRelay } from "./pipe-relay.service.ts";
@@ -16,6 +17,8 @@ import { carryTurns } from "./pipe-turns.service.ts";
  */
 
 const SET_MODEL_COMMAND = { id: "c-1", kind: "pipeSetModel", model: "claude-sonnet-4-6" };
+const INIT = '{"type":"system","subtype":"init","session_id":"program-session"}';
+const WHOLE_LAUNCH_MS = 30_000;
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
 
@@ -168,3 +171,32 @@ test("to a seatd with pipe-control: an outcome the registration connection canno
     },
   );
 });
+
+/** What the launcher's held ask named under a daemon that does or does not offer the news, and how it ended. */
+async function heldAskOf(hasChildSeatNews: boolean): Promise<{ capabilities: unknown; code: number }> {
+  const seen: { capabilities: unknown; code: number } = { capabilities: undefined, code: -1 };
+  const script = { pipeSpawn: PLAN, hasPipeControl: true, hasChildSeatNews, pipeInput: [] };
+  await inScene(script, async (scene) => {
+    const { daemon, host } = scene;
+    const { finish } = launch(scene);
+    await until(() => host.started.length > 0, "the program started");
+    host.started[0]?.say(INIT);
+    await until(() => daemon.hasHeldAsk(), "the launcher asks for lines");
+    seen.capabilities = daemon.sent("pipeInput").at(-1)?.capabilities;
+    seen.code = await finish();
+  });
+  return seen;
+}
+
+test(
+  "the launcher asks for news of the seats its program starts only of a daemon that offers it",
+  async () => {
+    const offered = await heldAskOf(true);
+    const notOffered = await heldAskOf(false);
+    expect(offered.code).toBe(0);
+    expect(notOffered.code).toBe(0);
+    expect(offered.capabilities).toContain("child-seats-changed");
+    expect(notOffered.capabilities ?? []).not.toContain("child-seats-changed");
+  },
+  WHOLE_LAUNCH_MS,
+);

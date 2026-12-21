@@ -69,6 +69,9 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--all": "subscribe to events across all seats in the daemon",
   "--until": "states to wait for, comma-separated: idle, waiting, working, dead, silent (needs --silent-for)",
   "--silent-for": "call the seat silent once it has printed nothing this long, such as 10m (at least 1s)",
+  "--events":
+    "only these event kinds, comma-separated: spawned, activity, exit, output (diverged is always sent)",
+  "--requester": "only seats this principal launched, as list shows it: host, a role, or seat:<name>",
   "--paste": "wrap the text in a bracketed paste",
   "--enter": "press Enter after the text",
   "--memory-high": "memory high-water mark, such as 512M or 8G; none removes the cap",
