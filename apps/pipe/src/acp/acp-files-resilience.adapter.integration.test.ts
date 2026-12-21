@@ -1,8 +1,8 @@
 import { afterAll, expect, test } from "bun:test";
+import { agyEdgesOf } from "./acp-agy-edges.adapter.ts";
 import { createTranslatorAgyState } from "./acp-agy-state.adapter.ts";
 import { createContextBaselineStore } from "./acp-context.adapter.ts";
 import { createSessionMapStore, createTranscriptStore } from "./acp-files.adapter.ts";
-import { agyEdgesOf } from "./acp-process.adapter.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 
 /*

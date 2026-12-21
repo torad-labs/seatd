@@ -34,7 +34,8 @@ async function connectForPipe(input: {
  * launcher, the ACP translator and the Codex translator, and nothing of another app (37-splice-bundled-seatd.md 4.1).
  */
 const pipeBindings: PipeCommandBindings = {
-  runAcp,
+  runAcp: (argv: readonly string[]): Promise<number> =>
+    runAcp(argv, { canSeeWrites: hostWatchesSeeWrites() }),
   runAcpLaunchHook,
   runAcpLaunchStart,
   runCodex,

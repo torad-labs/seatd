@@ -32,6 +32,7 @@ interface Peer {
   readonly decoder: FrameDecoder;
   readonly socket: Bun.Socket<undefined>;
   seat: string | undefined;
+  isScoped: boolean;
 }
 function send(peer: Peer, payload: JsonValue): void {
   const frame = encodeFrame(payload);
@@ -55,11 +56,34 @@ function paint(peer: Peer): void {
     // The client associates the acknowledged local viewport generation with this event.
   });
 }
-function status(seat: string): JsonValue {
+/**
+ * A status reply whose activity says `assessed` the way the daemon does: the evidence carries the assessed word,
+ * and protocol 1's `state` reports an unknown assessment as working.
+ */
+function status(seat: string, assessed: string | undefined): JsonValue {
+  let activity: JsonValue = null;
+  if (assessed !== undefined) {
+    let state = assessed;
+    if (assessed === "unknown") {
+      state = "working";
+    }
+    const evidence = {
+      state: assessed,
+      reason: "the test said so",
+      coverage: "tree",
+      sampledAt: Date.now(),
+      processCount: 1,
+      cpuDeltaTicks: null,
+      terminalInputCount: 0,
+      uncertainties: [],
+    };
+    activity = { state, source: "process", observedAt: Date.now(), lastOutputAt: null, evidence };
+  }
   return {
     ok: true,
     result: {
       seat,
+      activity,
       process: { pid: 1, hasExited: false, exitCode: null, signal: null },
       processSource: "process",
       screen: null,
@@ -72,13 +96,24 @@ function status(seat: string): JsonValue {
     },
   };
 }
-/** A multi-connection socket edge with ordered status/edit replies that can share one read. */
+/**
+ * A multi-connection socket edge with ordered status/edit replies that can share one read. It offers
+ * `subscribe-events` only when a test lists it, and then publishes what a test hands `publish`.
+ */
 class WorkspaceDaemon implements Disposable {
   workspace: Workspace = INITIAL_WORKSPACE;
+  capabilities: string[] = [];
+  /** Each seat's assessed activity as `status` reports it; a seat not here reports none. */
+  readonly activities = new Map<string, string>();
   readonly requests: JsonObject[] = [];
   readonly writes: Array<{ readonly seat: string; readonly text: string }> = [];
   readonly heldStatuses: Array<() => void> = [];
-  readonly state: { shouldHoldStatuses: boolean } = { shouldHoldStatuses: false };
+  readonly state: { shouldHoldStatuses: boolean; subscribes: "answer" | "hold" | "refuse" } = {
+    shouldHoldStatuses: false,
+    subscribes: "answer",
+  };
+  /** Subscribes held while `subscribes` is `hold`, each answered by calling it. */
+  readonly heldSubscribes: Array<() => void> = [];
   private readonly heldEdits: Array<() => void> = [];
   private readonly peers = new Map<Bun.Socket<undefined>, Peer>();
   private readonly socketPath = `/tmp/seatd-workspace-${crypto.randomUUID()}.sock`;
@@ -87,7 +122,7 @@ class WorkspaceDaemon implements Disposable {
     socket: {
       binaryType: "uint8array",
       open: (socket: Bun.Socket<undefined>): void => {
-        this.peers.set(socket, { socket, decoder: new FrameDecoder(), seat: undefined });
+        this.peers.set(socket, { socket, decoder: new FrameDecoder(), seat: undefined, isScoped: false });
       },
       data: (socket: Bun.Socket<undefined>, bytes: Uint8Array): void => {
         const peer = this.peers.get(socket);
@@ -125,6 +160,30 @@ class WorkspaceDaemon implements Disposable {
       }
     }
   }
+  /** The connections open now, of every kind. */
+  get connections(): number {
+    return this.peers.size;
+  }
+  /** Ends every `subscribe-events` stream, as a daemon restart would. */
+  endStreams(): void {
+    for (const peer of this.peers.values()) {
+      if (peer.isScoped) {
+        peer.socket.end();
+      }
+    }
+  }
+  /** The `subscribe-events` streams open now. */
+  get scopedStreams(): number {
+    return [...this.peers.values()].filter((peer) => peer.isScoped).length;
+  }
+  /** Sends one scoped event to every `subscribe-events` stream. */
+  publish(event: JsonObject): void {
+    for (const peer of this.peers.values()) {
+      if (peer.isScoped) {
+        send(peer, { type: "event", ...event });
+      }
+    }
+  }
   [Symbol.dispose](): void {
     this.server.stop(true);
   }
@@ -132,7 +191,12 @@ class WorkspaceDaemon implements Disposable {
     if (typeof request.token === "string") {
       send(peer, {
         ok: true,
-        result: { authenticated: true, protocolVersion: 1, capabilities: [], writeEnc: ["latin1"] },
+        result: {
+          authenticated: true,
+          protocolVersion: 1,
+          capabilities: this.capabilities,
+          writeEnc: ["latin1"],
+        },
       });
       return;
     }
@@ -153,8 +217,12 @@ class WorkspaceDaemon implements Disposable {
       case "workspaceGet":
         send(peer, { ok: true, result: { workspace: snapshot(this.workspace) } });
         break;
+      case "subscribeEvents":
+        this.subscribe(peer);
+        break;
       case "status": {
-        const reply = (): void => send(peer, status(textOf(args.seat)));
+        const seat = textOf(args.seat);
+        const reply = (): void => send(peer, status(seat, this.activities.get(seat)));
         if (this.state.shouldHoldStatuses) {
           this.heldStatuses.push(reply);
         } else {
@@ -175,6 +243,21 @@ class WorkspaceDaemon implements Disposable {
       }
       default:
         send(peer, { ok: false, error: "MALFORMED", reason: "unsupported test request" });
+    }
+  }
+  private subscribe(peer: Peer): void {
+    if (this.state.subscribes === "refuse") {
+      send(peer, { ok: false, error: "BACKEND_DENIED", reason: "scoped observer limit reached" });
+      return;
+    }
+    const reply = (): void => {
+      peer.isScoped = true;
+      send(peer, { ok: true, result: { subscribed: true, scope: "all" } });
+    };
+    if (this.state.subscribes === "hold") {
+      this.heldSubscribes.push(reply);
+    } else {
+      reply();
     }
   }
   private edit(peer: Peer, args: JsonObject): void {
