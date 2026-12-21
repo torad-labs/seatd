@@ -9,12 +9,13 @@ import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * `seatd-pipe --sync-agy --watch` as its user service runs it, over a home of the test's own: a conversation `agy`
- * goes on writing, and one it starts while the mirror runs, both reach the shared Claude transcripts. The mirror once
- * looked every five seconds; the bound here holds either way, so the test says what reaches the mirror, not how.
+ * goes on writing, one it starts while the mirror runs, and one it renames all reach the shared Claude transcripts
+ * within the mirror's old five-second clock. The bound holds on that clock and on file events alike, so the test says
+ * what reaches the mirror and how soon, not how.
  */
 
-/** Long enough for a pass on the old five-second clock, and then some. */
-const REACHED_WITHIN_MS = 15_000;
+/** The old five-second clock, and two seconds for a loaded machine to run the pass. */
+const REACHED_WITHIN_MS = 7000;
 const LOOK_MS = 50;
 const TEST_MS = 60_000;
 const FIRST = "c0ffee00-0000-4000-8000-000000000001";
@@ -112,7 +113,7 @@ async function firstLine(stream: ReadableStream<Uint8Array>): Promise<string> {
 }
 
 test(
-  "a conversation agy goes on writing, and one it starts, reach the mirror while it watches",
+  "a conversation agy goes on writing, one it starts and one it renames reach the mirror within five seconds",
   async () => {
     const scene = await openScene();
     await writeTranscript(scene, FIRST, userLine("first question"));
@@ -138,6 +139,9 @@ test(
       await writeTranscript(scene, SECOND, userLine("second question"));
       addSummary(scene, SECOND, "Second");
       expect(await reached(scene, SECOND, "second question")).toBeDefined();
+
+      scene.summaries.rename(SECOND, "Second, renamed");
+      expect(await reached(scene, SECOND, "Second, renamed")).toBeDefined();
     } finally {
       endMirror();
       scene.summaries.close();

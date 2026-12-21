@@ -22,6 +22,7 @@ import { resolveInstalledClaudeVersion } from "./acp-version.adapter.ts";
 import { runSequentialWatchLoop, syncAgySessionsOnce } from "./agy-mirror.service.ts";
 import type { AgyChunkRead, AgyMirrorCursor, AgyMirrorDeps } from "./agy-mirror.types.ts";
 import { readActiveOwnedSessions, readAgyToClaudeMap } from "./agy-mirror-ownership.adapter.ts";
+import { createWaker } from "./agy-mirror-waker.service.ts";
 import { createMirrorWatch, type MirrorWatchEdges, type WatchCallbacks } from "./agy-mirror-watch.service.ts";
 import { isMirroredWorkspace } from "./agy-mirror-workspace.adapter.ts";
 
@@ -191,67 +192,46 @@ async function createBunMirrorDeps(env: Record<string, string | undefined>): Pro
   };
 }
 
-/** A sleep a change cuts short; a change while no sleep runs cuts the next one short. */
-function createWaker(): { sleep(ms: number): Promise<void>; wake(): void; stop(): void } {
-  let woken: (() => void) | undefined;
-  let isOwed = false;
-  let isStopped = false;
-  return {
-    sleep: (ms: number): Promise<void> => {
-      if (isOwed || isStopped) {
-        isOwed = false;
-        return Promise.resolve();
-      }
-      return new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          woken = undefined;
-          resolve();
-        }, ms);
-        woken = (): void => {
-          clearTimeout(timer);
-          woken = undefined;
-          resolve();
-        };
-      });
-    },
-    wake: (): void => {
-      if (woken === undefined) {
-        isOwed = true;
-      } else {
-        woken();
-      }
-    },
-    stop: (): void => {
-      isStopped = true;
-      woken?.();
-    },
-  };
-}
-
-/** `agy`'s summaries database and each conversation's transcript, watched where the host can. */
-async function mirrorWatchEdges(home: string | undefined, agy: AgyState): Promise<MirrorWatchEdges> {
+/** Watches `agy`'s summaries database, found again each time, so one made after the mirror started is watched. */
+async function watchSummariesOf(
+  home: string | undefined,
+  callbacks: WatchCallbacks,
+): Promise<FileWatchHandle | undefined> {
   const dbPath = await agySummariesPath(home, realPathOf);
   const slash = dbPath?.lastIndexOf("/") ?? -1;
+  if (dbPath === undefined || slash < 0) {
+    return;
+  }
+  const dirPath = dbPath.slice(0, slash);
+  const dbName = dbPath.slice(slash + 1);
+  const handles = [dbName, `${dbName}-wal`].map((fileName: string) =>
+    watchDirectoryFile({ dirPath, fileName, ...callbacks }),
+  );
+  const close = (): void => {
+    for (const fileWatch of handles) {
+      fileWatch?.close();
+    }
+  };
+  if (handles.includes(undefined)) {
+    close();
+    return;
+  }
+  return { close };
+}
+
+/**
+ * `agy`'s summaries database and each conversation's transcript, watched where the host's watches tell of a write
+ * inside a file (`canSeeWrites`, from `composition/platform.ts`); elsewhere the mirror keeps its old clock.
+ */
+function mirrorWatchEdges(
+  home: string | undefined,
+  host: { readonly agy: AgyState; readonly canSeeWrites: boolean },
+): MirrorWatchEdges {
+  const { agy, canSeeWrites } = host;
   return {
-    watchSummaries: (callbacks: WatchCallbacks): FileWatchHandle | undefined => {
-      if (dbPath === undefined || slash < 0) {
-        return;
-      }
-      const dirPath = dbPath.slice(0, slash);
-      const handles = [dbPath.slice(slash + 1), `${dbPath.slice(slash + 1)}-wal`].map((fileName: string) =>
-        watchDirectoryFile({ dirPath, fileName, ...callbacks }),
-      );
-      const close = (): void => {
-        for (const fileWatch of handles) {
-          fileWatch?.close();
-        }
-      };
-      if (handles.includes(undefined)) {
-        close();
-        return;
-      }
-      return { close };
-    },
+    canSeeWrites,
+    watchSummaries: (callbacks: WatchCallbacks): Promise<FileWatchHandle | undefined> =>
+      watchSummariesOf(home, callbacks),
     watchTranscript: (
       conversationId: string,
       callbacks: WatchCallbacks,
@@ -261,7 +241,7 @@ async function mirrorWatchEdges(home: string | undefined, agy: AgyState): Promis
 }
 
 /** Runs `seatd-pipe --sync-agy [--watch]` to mirror `agy` sessions into the shared Claude transcript tree. */
-async function runSyncAgy(argv: readonly string[]): Promise<void> {
+async function runSyncAgy(argv: readonly string[], host: { readonly canSeeWrites: boolean }): Promise<void> {
   const isWatch = argv.includes("--watch");
   const deps = await createBunMirrorDeps(Bun.env);
   if (!isWatch) {
@@ -271,7 +251,11 @@ async function runSyncAgy(argv: readonly string[]): Promise<void> {
   }
   const agy = createTranslatorAgyState(Bun.env.HOME, "session");
   const waker = createWaker();
-  const watch = createMirrorWatch(deps, await mirrorWatchEdges(Bun.env.HOME, agy), waker.wake);
+  const watch = createMirrorWatch(
+    deps,
+    mirrorWatchEdges(Bun.env.HOME, { agy, canSeeWrites: host.canSeeWrites }),
+    waker.wake,
+  );
   let isRunning = true;
   let hasPrintedInitial = false;
   const stop = (): void => {

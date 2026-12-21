@@ -169,16 +169,23 @@ async function syncOneConversation(
   });
 }
 
+/** How one conversation's sync went: what it appended, or that it failed and was left as it was. */
+interface ConversationOutcome {
+  readonly hasMirrored: boolean;
+  readonly appendedLines: number;
+  readonly hasFailed: boolean;
+}
+
 async function syncConversationSafely(
   deps: AgyMirrorDeps,
   summary: AgyConversationSummary,
   target: { readonly sessionId: string; readonly mcpServerNames: readonly string[] },
-): Promise<{ readonly hasMirrored: boolean; readonly appendedLines: number }> {
+): Promise<ConversationOutcome> {
   try {
-    return await syncOneConversation(deps, summary, target);
+    return { ...(await syncOneConversation(deps, summary, target)), hasFailed: false };
   } catch (error: unknown) {
     deps.warn?.(`failed to mirror conversation ${summary.conversationId}: ${describeError(error)}`);
-    return { hasMirrored: false, appendedLines: 0 };
+    return { hasMirrored: false, appendedLines: 0, hasFailed: true };
   }
 }
 
@@ -204,13 +211,15 @@ async function runSequentialWatchLoop(options: {
 /**
  * Runs one idempotent pass syncing the non-empty root `agy` sessions into the shared Claude folder: all of them, or
  * only those named in `only`, as listed in `conversations` and owned as `owned` says when the caller has just read them.
+ * `onOutcome` hears how each conversation's sync went.
  */
 async function syncAgySessionsOnce(
   deps: AgyMirrorDeps,
   scope: {
-    readonly only?: ReadonlySet<string>;
+    readonly only?: ReadonlySet<string> | undefined;
     readonly conversations?: readonly AgyConversationSummary[];
-    readonly owned?: ReadonlySet<string>;
+    readonly owned?: ReadonlySet<string> | undefined;
+    onOutcome?(conversationId: string, outcome: ConversationOutcome): void;
   } = {},
 ): Promise<AgyMirrorStats> {
   const [conversations, activeOwned, targetMap, mcpServerNames] = await Promise.all([
@@ -229,12 +238,14 @@ async function syncAgySessionsOnce(
   for (let start = 0; start < eligible.length; start += MAX_CONCURRENT_SYNCS) {
     const batch = eligible.slice(start, start + MAX_CONCURRENT_SYNCS);
     const outcomes = await Promise.all(
-      batch.map((summary) =>
-        syncConversationSafely(deps, summary, {
+      batch.map(async (summary) => {
+        const outcome = await syncConversationSafely(deps, summary, {
           sessionId: targetMap.get(summary.conversationId) ?? summary.conversationId,
           mcpServerNames,
-        }),
-      ),
+        });
+        scope.onOutcome?.(summary.conversationId, outcome);
+        return outcome;
+      }),
     );
     for (const outcome of outcomes) {
       if (outcome.hasMirrored) {
@@ -251,4 +262,5 @@ async function syncAgySessionsOnce(
   };
 }
 
+export type { ConversationOutcome };
 export { runSequentialWatchLoop, syncAgySessionsOnce };

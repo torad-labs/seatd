@@ -9,6 +9,8 @@ import { agyFixturePathOf } from "./_agy-state-fixture.ts";
 interface SummariesScene {
   /** Adds a root conversation in `workspace`, as `agy` does when it starts one. */
   add(conversationId: string, details: { readonly title: string; readonly workspace: string }): void;
+  /** Gives a conversation a new title, as `agy` does when it names one. */
+  rename(conversationId: string, title: string): void;
   close(): void;
 }
 
@@ -26,6 +28,13 @@ function openSummariesScene(home: string): SummariesScene {
       store
         .query("INSERT INTO conversation_summaries VALUES (?, ?, 1, ?, '', ?)")
         .run(conversationId, details.title, JSON.stringify([`file://${details.workspace}`]), Date.now());
+    },
+    rename: (conversationId: string, title: string): void => {
+      store
+        .query(
+          "UPDATE conversation_summaries SET title = ?, last_modified_time = ? WHERE conversation_id = ?",
+        )
+        .run(title, Date.now(), conversationId);
     },
     close: (): void => {
       store.close();
