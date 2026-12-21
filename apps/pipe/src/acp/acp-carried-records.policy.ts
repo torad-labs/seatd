@@ -3,6 +3,7 @@ import { numberField, parseJsonRecordLine, recordField, stringField, wireObject 
 import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import { launchNameOfTask } from "./acp-launch-witness.policy.ts";
 import { type LauncherIdentity, launcherOfWord, launcherWordOf } from "./acp-launcher-identity.policy.ts";
+import type { RowStop } from "./acp-task-lifecycle.types.ts";
 
 /*
  * The records a launch witness's folder keeps so that it can outlive its connection (`acp-carried-launches.policy.ts`):
@@ -153,6 +154,23 @@ interface CarriedRowRecord {
    * written.
    */
   readonly task?: string | undefined;
+  /**
+   * What a Stop of the row's invocation did, on the connection that recorded it (`RowStop`): its signal reached the
+   * launch, or `agy` then answered the call as failed and that was accepted as the signal's doing. Nothing while no
+   * Stop did either, and for a row recorded before this was written.
+   */
+  readonly stop?: RowStop | undefined;
+}
+
+/** What a row's record says a Stop did: nothing when it says nothing, `unread` for anything a record may not say. */
+function rowStopOf(said: JsonValue | undefined): RowStop | undefined | "unread" {
+  if (said === undefined) {
+    return undefined;
+  }
+  if (said === "signalled" || said === "failed") {
+    return said;
+  }
+  return "unread";
 }
 
 /** A connection's generation: its translator's epoch and which of that translator's connections it is. */
@@ -207,21 +225,19 @@ function ownerTextOf(owner: FolderOwner): string {
 /**
  * Whether a record's key holds text or says there is none (`null`), as this build writes either. A key that is
  * missing, or holds anything else, says neither: a field left out is not a field that says nothing.
+ *
+ * This is the one rule for every text field of an owner record, its session's id and the pid space and the boot its
+ * launches were recorded in alike: the text is kept as it was read, so the record reads back as it was written, and
+ * empty or blank text is not read as a value (`acp-carried-names.policy.ts`). This build never writes such text: a session's id only when a
+ * launch gave one in words (`acp-claude-flags.policy.ts`), and the host's pid space and boot only when the host gave
+ * them in words (`@seatd/host`, which reads an empty fact as none). What a record said there is then not known. It is
+ * not an id, a pid space or a boot that is the same as another or differs from it, so it is never proof that a folder
+ * is this session's or another's, nor that its launches were recorded here; and a folder whose owner record says it
+ * is not one whose evidence of whose it is could be read, so it is never swept.
  */
 function isTextOrNone(record: JsonRecord, key: string): boolean {
   const said = record[key];
   return said === null || typeof said === "string";
-}
-
-/**
- * The same of a name: text that names something, or `null`. Empty or blank text names nothing, and is not the `null`
- * this build writes for no name either: a session's id is written only when a launch gave one in words
- * (`acp-claude-flags.policy.ts`). What a record said there is then not known. It is not an id that differs from
- * another's, so it is never proof that the folder is another session's.
- */
-function isNameOrNone(record: JsonRecord, key: string): boolean {
-  const said = record[key];
-  return said === null || (typeof said === "string" && said.trim().length > 0);
 }
 
 /** The same of a session's launcher: none, or a pid and a start as a launcher says them. */
@@ -231,8 +247,9 @@ function isLauncherOrNone(session: JsonRecord): boolean {
 
 /**
  * The owner a folder's `owner.json` names; nothing for another format, or for text that is not one in full: every
- * field this build writes is there, as it writes it. A record with a field missing or of another kind, or whose
- * session is named in empty or blank text, is not an owner record with that field unset: what it said is not known.
+ * field this build writes is there, as it writes it. A record with a field missing or of another kind is not an owner
+ * record with that field unset: what it said is not known. A text field given in empty or blank text is read as it
+ * is, and is not known wherever it is asked (`isTextOrNone`).
  */
 function ownerOf(text: string | undefined): FolderOwner | undefined {
   const record = parseJsonRecordLine(text?.trim() ?? "");
@@ -249,7 +266,7 @@ function ownerOf(text: string | undefined): FolderOwner | undefined {
     session === undefined ||
     !isTextOrNone(origin, "pidDomain") ||
     !isTextOrNone(origin, "bootId") ||
-    !isNameOrNone(session, "id") ||
+    !isTextOrNone(session, "id") ||
     !isLauncherOrNone(session)
   ) {
     return undefined;
@@ -278,6 +295,7 @@ function rowTextOf(row: CarriedRowRecord): string {
       ["isBackgrounded", row.isBackgrounded],
       ["invocation", row.invocation],
       ["task", row.task],
+      ["stop", row.stop],
     ]),
   )}\n`;
 }
@@ -334,6 +352,7 @@ function rowOf(text: string | undefined): CarriedRowRecord | undefined {
   const taskType = stringField(record, "taskType");
   const said = rowSaidIn(record);
   const { isBackgrounded } = record;
+  const stop = rowStopOf(record.stop);
   if (
     generation === undefined ||
     !GENERATION.test(generation) ||
@@ -344,12 +363,16 @@ function rowOf(text: string | undefined): CarriedRowRecord | undefined {
     !isRecordableRow({ rowId, toolUseId, launchName, launch, ...said }) ||
     taskType === undefined ||
     !TASK_TYPES.has(taskType) ||
-    typeof isBackgrounded !== "boolean"
+    typeof isBackgrounded !== "boolean" ||
+    stop === "unread"
   ) {
     return undefined;
   }
   const row = { generation, rowId, toolUseId, launchName, launch, taskType, isBackgrounded };
-  return { ...row, ...rowSaidFields(said) };
+  if (stop === undefined) {
+    return { ...row, ...rowSaidFields(said) };
+  }
+  return { ...row, ...rowSaidFields(said), stop };
 }
 
 export type { CarriedRowRecord, FolderOrigin, FolderOwner, FolderSession };

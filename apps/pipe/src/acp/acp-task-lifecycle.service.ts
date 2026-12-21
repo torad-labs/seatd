@@ -182,7 +182,8 @@ interface ExternalTaskCompletion {
  * How a row ends, or nothing while the command may still be running. A row whose command a stop was seen to end reads
  * stopped. For a launch a stop of this session signalled, a failure `agy` reports is what the signal did, at once or
  * after the stop sees the group gone: the row stays listed until the stop's own watch sees the group gone, which it
- * does even after the turn closes, and then reads stopped. A success `agy` reports is the command's own: it finished
+ * does even after the turn closes, and then reads stopped. That failure is kept on the rows' records, so that it is told
+ * so even when the connection is lost before the group is seen gone (`recordStopOf`). A success `agy` reports is the command's own: it finished
  * before the signal took effect, and its row reads completed.
  */
 function confirmedEnd(
@@ -200,6 +201,7 @@ function confirmedEnd(
     }
     if (end.status === "failed") {
       moveLifecycle(record, "interrupted");
+      record.isFailedAfterStop = true;
       return undefined;
     }
   }

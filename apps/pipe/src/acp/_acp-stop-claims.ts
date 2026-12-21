@@ -53,7 +53,10 @@ function isFalseEnd(session: Session, claim: Session["claims"][number], job: Job
     return false;
   }
   const { frames } = session.world;
-  const isTaskEnd = rowsOf(frames, job.taskId).some((row) => isEndOf(claim.frame, row));
+  // A task two jobs were announced as is told for one call alone, which the frames do not say: its rows are judged
+  // by the test that made it so.
+  const isShared = session.jobs.some((other) => other !== job && other.taskId === job.taskId);
+  const isTaskEnd = !isShared && rowsOf(frames, job.taskId).some((row) => isEndOf(claim.frame, row));
   const isCallStopped =
     rowsOf(frames, job.callId).some((row) => isEndOf(claim.frame, row)) && claim.frame.status === "stopped";
   return isTaskEnd || isCallStopped;

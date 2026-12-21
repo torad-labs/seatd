@@ -82,6 +82,11 @@ interface TaskLifecycle {
   launch: string | "conflict" | undefined;
   /** The launch known to have received TERM, even if the call gives way to a task before Stop replies. */
   signalledLaunch?: string;
+  /**
+   * `agy` answered the call as failed after this invocation's own Stop had signalled its launch, and that result was
+   * accepted as what the signal did (`confirmedEnd`): it is told once the command is seen gone, as stopped.
+   */
+  isFailedAfterStop?: boolean;
 }
 
 /** The invocations of one connection, by each name and row they are known by. */
@@ -130,7 +135,15 @@ interface WitnessedRow {
    * Nothing while `agy` has named no task for it, and for a row recorded before this was written.
    */
   readonly task?: string | undefined;
+  /** What a Stop of this invocation did, so that it outlives the connection (`RowStop`); nothing while none did. */
+  readonly stop?: RowStop | undefined;
 }
+
+/**
+ * What a Stop did to a row's invocation, as its record keeps it: `signalled` once the Stop's signal reached its
+ * launch, and `failed` once `agy` then answered the call as failed and that result was accepted as the signal's doing.
+ */
+type RowStop = "signalled" | "failed";
 
 /**
  * What a connection's witness holds under one name `agy` gave (a call's id, or a task's name): the one launch
@@ -161,6 +174,12 @@ interface LaunchBindings {
   readonly tokenOf?: ((name: string) => NamedPart) | undefined;
   /** The one launch recorded under a name, with the call it was recorded for: what a launch is bound by. */
   readonly bindingOf?: ((name: string) => NamedLaunch) | undefined;
+  /**
+   * What is recorded under a call's own id when the id is used again (`readCallBindingSync`): `unreadable`, too, when
+   * nothing is there while a launch of the call is recorded under a task's name, so that history lost is not read as
+   * none.
+   */
+  readonly callBindingOf?: ((callId: string) => NamedLaunch) | undefined;
   readonly noteRow?: ((row: WitnessedRow) => void) | undefined;
   readonly noteRowEnded?: ((rowId: string) => void) | undefined;
   /**
@@ -179,6 +198,7 @@ export type {
   LifecyclePhase,
   NamedLaunch,
   NamedPart,
+  RowStop,
   ScheduleKind,
   TaskLifecycle,
   TurnEnding,

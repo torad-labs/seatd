@@ -10,7 +10,7 @@ import { answerPrior, answerUse, nextPrompt } from "./_acp-ownership-answers.ts"
 import { launcherBecomes } from "./_acp-ownership-launcher-ops.ts";
 import type { ModelOp } from "./_acp-ownership-model-ops.ts";
 import { claimLaunch, damageRecord, duplicateRow, repairRecord } from "./_acp-ownership-records.ts";
-import { revertRecord } from "./_acp-ownership-reverts.ts";
+import { revertRecord, unwrite } from "./_acp-ownership-reverts.ts";
 import { collect, type Run } from "./_acp-ownership-run.ts";
 import { crashTranslator, exitCommand, pressStop } from "./_acp-ownership-stops.ts";
 import { endTurn } from "./_acp-ownership-turns.ts";
@@ -95,6 +95,9 @@ async function applyTransition(run: Run, op: Extract<ModelOp, { kind: Transition
     await nextPrompt(run);
   } else if (op.kind === "revert") {
     await revertRecord(run, op);
+  } else if (op.kind === "unwritten") {
+    await pressStop(run, op.row);
+    await unwrite(run, op.kept);
   } else if (op.kind === "launcher") {
     await launcherBecomes(run, op);
   } else if (op.kind === "lose") {
