@@ -153,7 +153,7 @@ function judgeOutcome(
   return false;
 }
 
-function neverShownDetail(message: PipeMessage): string {
+function neverShownDetail(message: PipeMessage): typeof NEVER_SHOWN | typeof NEVER_SHOWN_ACROSS_RESTART {
   if (message.isRestoredInSession) {
     return NEVER_SHOWN_ACROSS_RESTART;
   }
