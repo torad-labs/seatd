@@ -154,9 +154,18 @@ export function runSubscribeEvents(
     if (!group.ok) {
       return Promise.resolve({ kind: "refused", failure: { code: "MALFORMED", reason: group.error } });
     }
-    return Promise.resolve({ kind: "subscribeEventsStream", scope: "group", group: group.value });
+    return Promise.resolve({
+      kind: "subscribeEventsStream",
+      scope: "group",
+      group: group.value,
+      ...(args.filter !== undefined && { filter: args.filter }),
+    });
   }
-  return Promise.resolve({ kind: "subscribeEventsStream", scope: "all" });
+  return Promise.resolve({
+    kind: "subscribeEventsStream",
+    scope: "all",
+    ...(args.filter !== undefined && { filter: args.filter }),
+  });
 }
 
 /** Read-only stream setup: the requested crop never participates in canonical geometry. */

@@ -1,4 +1,4 @@
-import type { DeliveryOutcome, ScopedSeatEvent, SeatEvent } from "./event.types.ts";
+import type { DeliveryOutcome, ScopedSeatEvent, ScopedWantedKind, SeatEvent } from "./event.types.ts";
 
 /**
  * One consumer of a seat's events. A connection in `server/` implements it, and owns the queue and
@@ -20,7 +20,12 @@ export interface SeatObserver {
   deliver(event: SeatEvent): DeliveryOutcome;
 }
 
-/** One consumer of group-scoped or daemon-wide push events (`subscribe-events`). */
+/**
+ * One consumer of group-scoped or daemon-wide push events (`subscribe-events`). `kinds` is what it narrowed its
+ * stream to, undefined for every kind: the events service never offers it any other, so an output event costs a
+ * subscriber that left output out nothing, and it is counted against its own cap.
+ */
 export interface ScopedSeatObserver {
+  readonly kinds?: ReadonlySet<ScopedWantedKind> | undefined;
   deliver(event: ScopedSeatEvent): DeliveryOutcome;
 }

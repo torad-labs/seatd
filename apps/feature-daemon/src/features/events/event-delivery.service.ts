@@ -64,6 +64,7 @@ function deliverDivergedNotices(
         seq: options.nextSeq(),
         activity: event.activity,
         group: event.group,
+        requester: event.requester,
         pid: event.pid,
         isPipe: event.isPipe,
       });
