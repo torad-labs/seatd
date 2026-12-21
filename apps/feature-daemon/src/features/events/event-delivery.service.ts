@@ -31,9 +31,6 @@ function deliverToScopedObserver(
   pending: PendingDiverged[],
 ): void {
   const { event, logger } = options;
-  if (event.kind !== "diverged" && observer.kinds !== undefined && !observer.kinds.has(event.kind)) {
-    return;
-  }
   if ((event.kind === "output" || event.kind === "activity") && target.isDiverged) {
     return;
   }

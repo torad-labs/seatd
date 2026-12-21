@@ -18,8 +18,11 @@ export interface SeatSpawnedReport {
   readonly pid: number | undefined;
   readonly group: string | undefined;
   readonly isPipe: boolean;
-  /** Who asked for the launch, as `formatPrincipal` spells it. */
-  readonly requester: string | undefined;
+  /**
+   * Who asked for the launch, as `formatPrincipal` spells it. Null for a running process its caller registered again
+   * after a restart of this daemon: whoever registers it again did not launch it, and who did is not kept.
+   */
+  readonly requester: string | null;
 }
 
 /** What seats tells events when a pipe's child is replaced under the same generation: the new leader's pid. */

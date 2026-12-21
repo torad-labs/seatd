@@ -29,8 +29,11 @@ export interface SeatSpawnedNotice {
   readonly pid: number | undefined;
   readonly group: string | undefined;
   readonly isPipe: boolean;
-  /** Who asked for the launch, as `formatPrincipal` spells it; a requester filter matches it. Absent when unknown. */
-  readonly requester?: string | undefined;
+  /**
+   * Who asked for the launch, as `formatPrincipal` spells it; a requester filter matches it. Null when this daemon took
+   * the process over and does not know who launched it, and absent when no one said.
+   */
+  readonly requester?: string | null | undefined;
 }
 
 /** The kinds a scoped subscriber may narrow its stream to; `diverged` is always sent. */
@@ -54,7 +57,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly pid: number | undefined;
       readonly group: string | undefined;
-      readonly requester: string | undefined;
+      readonly requester: string | null | undefined;
       readonly isPipe: boolean;
       readonly activity: ScopedEventActivity;
     }
@@ -64,7 +67,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly activity: ScopedEventActivity;
       readonly group: string | undefined;
-      readonly requester: string | undefined;
+      readonly requester: string | null | undefined;
       readonly pid: number | undefined;
       readonly isPipe: boolean | undefined;
     }
@@ -74,7 +77,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly activity: ScopedEventActivity;
       readonly group: string | undefined;
-      readonly requester: string | undefined;
+      readonly requester: string | null | undefined;
       readonly pid: number | undefined;
       readonly isPipe: boolean | undefined;
     }
@@ -84,7 +87,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly exit: SeatExitNotice;
       readonly group: string | undefined;
-      readonly requester: string | undefined;
+      readonly requester: string | null | undefined;
       readonly pid: number | undefined;
       readonly isPipe: boolean | undefined;
       readonly activity: "dead";
@@ -95,7 +98,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly activity: ScopedEventActivity;
       readonly group: string | undefined;
-      readonly requester: string | undefined;
+      readonly requester: string | null | undefined;
       readonly pid: number | undefined;
       readonly isPipe: boolean | undefined;
     };

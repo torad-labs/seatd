@@ -135,6 +135,26 @@ describe("scoped subscribers that narrow their kinds", () => {
     }
     expect(events.subscribeScoped({ deliver: () => "queued" }).ok).toBe(true);
   });
+});
+
+describe("what a narrowed scoped subscriber hears", () => {
+  test("an event no subscriber wants is never numbered, so a stream of exits counts from its first exit", () => {
+    const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
+    const received: ScopedSeatEvent[] = [];
+    events.subscribeScoped({
+      kinds: new Set(["exit"] as const),
+      deliver(event: ScopedSeatEvent): "queued" {
+        received.push(event);
+        return "queued";
+      },
+    });
+    const seat = seatNamed("worker-n");
+    events.spawned(seat, { pid: FIRST_PID, group: undefined, isPipe: false, requester: "host" });
+    events.output(seat, UTF8.encode("left-out"));
+    events.activityChanged(seat, "idle");
+    events.exited(seat, { code: 0, signal: undefined, end: "natural", pid: FIRST_PID, labels: {} });
+    expect(received.map((event) => [event.kind, event.seq, event.requester])).toEqual([["exit", 1, "host"]]);
+  });
 
   test("hears only the kinds it named, and a diverged notice whatever it named", () => {
     const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
