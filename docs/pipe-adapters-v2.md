@@ -32,7 +32,8 @@ such as `torad/experiment@1` appear in `unchecked` for their publisher's own beh
 `watchAdapterProfile` takes a synchronous reader of one resolved JSON profile and a rejection callback.
 It reads at subscription and again on SIGHUP. Close the subscription to remove its listener. A changed
 definition needs a new catalog revision. Existing instances keep their parser and revision. A missing or
-null `pipeAdapter` opens nothing. Use `"claude-stream"` for native stream JSON with user echoes enabled.
+null `pipeAdapter` opens nothing. Use `"claude-stream"` for native stream JSON with user echoes enabled,
+`"acp"` for ACP JSON-RPC agents, or `"codex"` for Codex app-server agents.
 An input UUID echo or an identified result binds entry. Without either, a write alone remains unconfirmed.
 The adapter retains early reply text until ownership is known. An ambiguous success ends as
 `incomplete`. Native prompt IDs must be unique within a generation because cancellation names only the ID.

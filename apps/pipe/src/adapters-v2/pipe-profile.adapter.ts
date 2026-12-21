@@ -1,6 +1,8 @@
 import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { createAcpAdapter } from "./acp/acp-adapter.service.ts";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
+import { createCodexAdapter } from "./codex/codex-adapter.service.ts";
 import { declarativeAdapter } from "./declarative-adapter.service.ts";
 import { executableAdapter } from "./executable-adapter.adapter.ts";
 import { jsonlAdapter } from "./jsonl-adapter.service.ts";
@@ -29,6 +31,12 @@ function selection(profile: unknown): Selection {
   }
   if (spec === "claude-stream") {
     return { open: (owner: string) => Promise.resolve(claudeStreamAdapter(owner)) };
+  }
+  if (spec === "acp") {
+    return { open: (owner: string) => Promise.resolve(createAcpAdapter({ owner, cwd: process.cwd() })) };
+  }
+  if (spec === "codex") {
+    return { open: (owner: string) => Promise.resolve(createCodexAdapter({ owner, cwd: process.cwd() })) };
   }
   if (!isObject(spec)) {
     throw new Error("invalid pipeAdapter");

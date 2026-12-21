@@ -57,3 +57,24 @@ test("SIGHUP installs a new revision atomically, keeping old readers and rejecti
     profiles.close();
   }
 });
+
+test("watchAdapterProfile opens built-in claude-stream, acp, and codex adapters by profile name", async () => {
+  let profile: unknown = { pipeAdapter: "claude-stream" };
+  const profiles = watchAdapterProfile({
+    read: () => profile,
+    rejected(error: unknown): void {
+      throw error;
+    },
+  });
+  try {
+    expect((await profiles.open("owner"))?.catalog.adapter).toBe("claude-stream");
+    profile = { pipeAdapter: "acp" };
+    process.emit("SIGHUP", "SIGHUP");
+    expect((await profiles.open("owner"))?.catalog.adapter).toBe("acp");
+    profile = { pipeAdapter: "codex" };
+    process.emit("SIGHUP", "SIGHUP");
+    expect((await profiles.open("owner"))?.catalog.adapter).toBe("codex");
+  } finally {
+    profiles.close();
+  }
+});
