@@ -48,13 +48,13 @@ function isAnswerTooMany(ledger: Ledger, key: string): boolean {
   return bump(ledger.answered, key) > (ledger.sent.get(key) ?? 0);
 }
 
-/** The requests still owed an answer: what each is, and its key. */
+/** The requests still owed an answer, of those sent less the ones owed none (`unowed`): what each is, and its key. */
 function owed(
   ledger: Ledger,
-  isOwed: (key: string) => boolean,
+  unowed: (key: string) => number,
 ): readonly { readonly subject: string; readonly about: string }[] {
   return [...ledger.sent]
-    .filter(([key, count]) => isOwed(key) && (ledger.answered.get(key) ?? 0) < count)
+    .filter(([key, count]) => (ledger.answered.get(key) ?? 0) < count - unowed(key))
     .map(([key]) => ({ subject: ledger.names.get(key) ?? "?", about: key }));
 }
 
@@ -84,7 +84,7 @@ function desktopReplyViolations(trace: Trace, isEnd: boolean): readonly Violatio
     }
   }
   if (isEnd) {
-    for (const request of owed(ledger, () => true)) {
+    for (const request of owed(ledger, () => 0)) {
       found.push({ invariant: "a Desktop control request is answered by the end", ...request });
     }
   }
@@ -96,23 +96,28 @@ function agentKeyOf(launch: number, id: JsonValue): string {
 }
 
 /**
- * Whether a request is owed nothing: a launch of `agy` that exited is owed nothing more, as nothing can reach it; nor
- * is a request the session first read after it closed that launch's connection, as no answer to it can reach `agy`.
+ * How many of the requests sent under a key are owed nothing: every one on a launch of `agy` that exited, as nothing
+ * can reach it; else each the session first read after it closed that launch's connection, as no answer to it can
+ * reach `agy`. Counted line by line, so an unread request owes nothing only for itself, not for another under its id.
  */
-function unowedIn(trace: Trace): (key: string, launch: number | undefined) => boolean {
+function unowedIn(trace: Trace): (key: string, launch: number | undefined) => number {
   const exited = new Set<number>();
-  const unreadAtClose = new Set<string>();
+  const unreadAtClose = new Map<string, number>();
   for (const event of trace) {
     if (event.kind === "exited") {
       exited.add(event.launch);
     } else if (event.kind === "closed") {
       for (const id of event.unread ?? []) {
-        unreadAtClose.add(agentKeyOf(event.launch, id));
+        bump(unreadAtClose, agentKeyOf(event.launch, id));
       }
     }
   }
-  return (key: string, launch: number | undefined): boolean =>
-    exited.has(launch ?? -1) || unreadAtClose.has(key);
+  return (key: string, launch: number | undefined): number => {
+    if (exited.has(launch ?? -1)) {
+      return Number.POSITIVE_INFINITY;
+    }
+    return unreadAtClose.get(key) ?? 0;
+  };
 }
 
 function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[] {
@@ -137,9 +142,8 @@ function agentReplyViolations(trace: Trace, isEnd: boolean): readonly Violation[
     }
   }
   if (isEnd) {
-    const isUnowed = unowedIn(trace);
-    const isLive = (key: string): boolean => !isUnowed(key, launchOf.get(key));
-    for (const request of owed(ledger, isLive)) {
+    const unowedOf = unowedIn(trace);
+    for (const request of owed(ledger, (key: string): number => unowedOf(key, launchOf.get(key)))) {
       found.push({ invariant: "an agent request is answered by the end", ...request });
     }
   }
