@@ -8,6 +8,7 @@ import { handleElicitationRequest } from "./acp-elicitation.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import { arrayField, recordField, stringField } from "./acp-json.policy.ts";
 import { START_SESSION } from "./acp-launch-rules.policy.ts";
+import { refuseLetGo, refuseUnknown } from "./acp-let-go-request.service.ts";
 import { type CanUseToolMcpMetadata, canUseToolMcpMetadataOf } from "./acp-mcp-cards.policy.ts";
 import { callFactsOf } from "./acp-permission-call.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
@@ -25,7 +26,6 @@ import type { ToolCard } from "./acp-subagent.types.ts";
  * `session/request_permission` and `elicitation/create`, and refuses any unknown request method with -32601.
  */
 
-const JSON_RPC_METHOD_NOT_FOUND = -32_601;
 /** `agy` withdrawing a request of its own that it no longer waits on (ACP's request cancellation). */
 const WITHDRAWAL = "$/cancel_request";
 
@@ -226,6 +226,7 @@ function handleIncomingAcp(
   const isCurrentConnection =
     connection === state.live?.connection || state.openingConnections.has(connection);
   if (!isCurrentConnection) {
+    refuseLetGo(connection, message);
     return;
   }
   const method = stringField(message, "method");
@@ -257,13 +258,6 @@ function handleIncomingAcp(
     return;
   }
   refuseUnknown(connection, message.id, method);
-}
-
-function refuseUnknown(connection: AcpConnection, id: JsonValue, method: string): void {
-  connection.refuse(id, {
-    code: JSON_RPC_METHOD_NOT_FOUND,
-    message: `Unsupported ACP request method: ${method}`,
-  });
 }
 
 function drainIncomingAcp(

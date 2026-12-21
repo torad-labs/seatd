@@ -191,7 +191,7 @@ export interface FleetDeps {
   readonly onActivityReading?: StatusReadingsPort["noted"];
   readonly observer?:
     | (StatusReadingsPort & {
-        readonly record: Parameters<SeatsGraph["seatChanges"]["onRecord"]>[0];
+        readonly fact: Parameters<SeatsGraph["seatChanges"]["subscribe"]>[0];
         renamed(seat: SeatName): void;
       })
     | undefined;
@@ -262,7 +262,7 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
   const messaging = messagingOf(deps, transcripts);
   const activityRecorder = activityRecorderOf(config);
   if (deps.observer !== undefined) {
-    seatsGraph.seatChanges.onRecord(deps.observer.record);
+    seatsGraph.seatChanges.subscribe(deps.observer.fact);
   }
   const status = statusOf(deps, reader, {
     readDeclaration,
@@ -274,7 +274,7 @@ export function buildFleet(deps: FleetDeps): FleetGraph {
         const summary = seatsGraph.seats.summary(seat);
         if (summary !== undefined && summary.pid !== undefined && !summary.hasExited) {
           if (reading.state === "unknown") {
-            seatsGraph.events.activityChanged(seat, "working");
+            seatsGraph.events.activityChanged(seat, "working", { assessed: "unknown" });
           } else {
             seatsGraph.events.activityChanged(seat, reading.state);
           }

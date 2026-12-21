@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { helloCapabilities } from "./capabilities.ts";
 import type { PipeControlCommand, PipeControlOutcome } from "./pipe-control-wire.ts";
+import { SILENT_FOR_CAPABILITY } from "./seat-silence.ts";
 import {
+  CHILD_SEATS_CHANGED_CAPABILITY,
   type PipeInputArguments,
   type PipeInputResult,
   parsePipeInput,
@@ -8,6 +11,7 @@ import {
   pipeInputResultOf,
   readPipeInputResult,
 } from "./verb-pipe-input.ts";
+import { VERB_CAPABILITIES } from "./verbs.ts";
 
 const NON_STRING_CAPABILITY = 123;
 
@@ -104,5 +108,33 @@ describe("pipeInput control results", () => {
       ok: true,
       value: { next: undefined },
     });
+  });
+});
+
+describe("pipeInput child seats changed", () => {
+  test("the daemon's hello offers it in its place, after silent-for, so a launcher knows its ask is answered when its seats change", () => {
+    const hello = helloCapabilities(VERB_CAPABILITIES);
+    expect(hello.indexOf(CHILD_SEATS_CHANGED_CAPABILITY)).toBe(hello.indexOf(SILENT_FOR_CAPABILITY) + 1);
+  });
+
+  test("a launcher that shows its program's seats says so among its capabilities", () => {
+    const parsed = parsePipeInput({ seat: "eli", token: "tok", capabilities: ["child-seats-changed"] });
+    expect(parsed.ok && parsed.value.capabilities).toEqual(["child-seats-changed"]);
+  });
+
+  test("round-trips with and without a line, and is absent when nothing changed", () => {
+    const replies: readonly PipeInputResult[] = [
+      { next: undefined, childSeatsChanged: true },
+      { next: { id: "1-2", line: "{}" }, childSeatsChanged: true },
+      { next: undefined },
+    ];
+    for (const reply of replies) {
+      expect(readPipeInputResult(pipeInputResultOf(reply))).toEqual({ ok: true, value: reply });
+    }
+    expect(pipeInputResultOf({ next: undefined })).toEqual({});
+  });
+
+  test("a value other than true is malformed", () => {
+    expect(readPipeInputResult({ childSeatsChanged: false }).ok).toBe(false);
   });
 });

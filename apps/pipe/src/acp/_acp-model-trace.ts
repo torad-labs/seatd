@@ -89,8 +89,11 @@ type TraceEvent =
   | { readonly kind: "open_released"; readonly launch: number }
   /** `agy` answered the session's open (`session/new` or `session/resume`): what the open asks next is the open's. */
   | { readonly kind: "opened"; readonly launch: number }
-  /** The session closed this launch's connection. */
-  | { readonly kind: "closed"; readonly launch: number }
+  /**
+   * The session closed this launch's connection. `unread` are the requests `agy` wrote that the session had not read
+   * yet, each by its id and method: it reads them only once the connection is closed, so no answer reaches `agy`.
+   */
+  | { readonly kind: "closed"; readonly launch: number; readonly unread?: readonly [JsonValue, string][] }
   /**
    * A message's UserPromptSubmit hooks began deciding whether it may run, or finished. The generated model runs no
    * hooks and records none; a hand-built trace states them for the Send now check.

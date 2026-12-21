@@ -2,6 +2,10 @@ import type { ClientFailure } from "@seatd/client/client-failure";
 import type { ClientEvent } from "@seatd/client/seatd-client";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { SeatSilenceMessage } from "@seatd/protocol/messages.types";
+import {
+  type SubscribeEventsFilter,
+  writeSubscribeEventsFilter,
+} from "@seatd/protocol/subscribe-events-filter";
 import type { SubscribeEventsArguments } from "@seatd/protocol/verb-subscribe-events";
 import type { Output, OutWrite } from "../cli/cli-environment.types.ts";
 import type { CommandContext } from "../cli/command-context.types.ts";
@@ -121,6 +125,9 @@ function scopedEventJson(event: ClientEvent, name: string): string {
   if ("seq" in event && event.seq !== undefined) {
     base.seq = event.seq;
   }
+  if ("assessedActivity" in event && event.assessedActivity !== undefined) {
+    base.assessedActivity = event.assessedActivity;
+  }
   return JSON.stringify(base);
 }
 
@@ -139,6 +146,9 @@ function scopedEventLine(event: ClientEvent, isJson: boolean): Printable {
   }
   if ("activity" in event && event.activity !== undefined) {
     parts.push(`activity=${event.activity}`);
+  }
+  if ("assessedActivity" in event && event.assessedActivity !== undefined) {
+    parts.push(`assessed=${event.assessedActivity}`);
   }
   if (event.kind === "exit") {
     if (event.exitCode !== undefined) {
@@ -217,10 +227,29 @@ function endingOf(
 function scopedRequestOf(
   target: Exclude<CommandOf<"subscribe">["target"], { readonly kind: "seat" }>,
 ): SubscribeEventsArguments {
+  const narrowed = { ...(target.filter !== undefined && { filter: target.filter }) };
   if (target.kind === "group") {
-    return { scope: "group", group: target.group };
+    return { scope: "group", group: target.group, ...narrowed };
   }
-  return { scope: "all" };
+  return { scope: "all", ...narrowed };
+}
+
+/** What the daemon said it narrows the stream to, as the line after `subscribed to` names it. */
+function filterLabelOf(filter: SubscribeEventsFilter | undefined): string {
+  const parts: string[] = [];
+  if (filter?.kinds !== undefined) {
+    parts.push(`events ${filter.kinds.join(",")}`);
+  }
+  if (filter?.requester !== undefined) {
+    parts.push(`requester ${filter.requester}`);
+  }
+  if (filter?.assessed === true) {
+    parts.push("assessed");
+  }
+  if (parts.length === 0) {
+    return "";
+  }
+  return ` (${parts.join("; ")})`;
 }
 
 export async function subscribeCommand(
@@ -257,7 +286,8 @@ export async function subscribeCommand(
     label = `group ${ack.group}`;
     wire = { subscribed: true, scope: "group", group: ack.group };
   }
-  reportSuccess(report, viewOf({ wire, out: [`subscribed to ${label}`] }));
+  wire = { ...wire, ...writeSubscribeEventsFilter(ack.filter) };
+  reportSuccess(report, viewOf({ wire, out: [`subscribed to ${label}${filterLabelOf(ack.filter)}`] }));
   const ending = await endingOf(command, context, true);
   if (ending === "eventsStopped") {
     return reportFailure(report, { failure: streamEndFailure(label, client.failure) });

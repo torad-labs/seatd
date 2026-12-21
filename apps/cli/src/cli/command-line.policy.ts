@@ -91,9 +91,17 @@ type BuiltName = Exclude<
   CommandName,
   BareName | ReadingCommand["name"] | "rename" | "resize" | "fleet" | "subscribe"
 >;
+/** The commands one live pipe seat takes: a model, an effort, or an answer to its question. */
+function isPipeControlName(name: BuiltName): name is "setModel" | "setEffort" | "answer" {
+  return name === "setModel" || name === "setEffort" || name === "answer";
+}
+
 function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Result<ParsedCommand, string> {
   if (isTerminalToolName(name) || name === "wait") {
     return buildToolOrWait(name, tokens, cwd);
+  }
+  if (isPipeControlName(name)) {
+    return buildPipeControlCommand(name, tokens);
   }
   const first = operandAt(tokens, 0);
   switch (name) {
@@ -103,9 +111,6 @@ function buildCommand(name: BuiltName, tokens: CommandTokens, cwd: string): Resu
       return buildAttemptLeases(tokens);
     case "taskSignals":
       return buildTaskSignals(tokens);
-    case "setModel":
-    case "answer":
-      return buildPipeControlCommand(name, tokens);
     case "declare":
       return buildDeclare(tokens, cwd);
     case "start":

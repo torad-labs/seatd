@@ -1,4 +1,5 @@
 import { DONE_EXAMPLES } from "./done-help.policy.ts";
+import { EXAMPLE_TEXT } from "./help-example-text.policy.ts";
 import { SIGNAL_EXAMPLES } from "./signal-help.policy.ts";
 import type { HelpTopic } from "./usage.policy.ts";
 import { WAIT_EXAMPLES } from "./wait-help.policy.ts";
@@ -8,6 +9,7 @@ interface HelpExample {
   readonly argv: readonly string[];
   readonly text: string;
 }
+
 /** An argument a shell takes as written; anything else is shown single-quoted. */
 const PLAIN_ARGUMENT = /^[A-Za-z0-9_@%+=:,./-]+$/u;
 function displayArgument(argument: string): string {
@@ -19,27 +21,7 @@ function displayArgument(argument: string): string {
 function exampleTextOf(argv: readonly string[]): string {
   return `seatd ${argv.map(displayArgument).join(" ")}`;
 }
-/** Examples whose printed form carries a stdin redirect an argv cannot say, by example index. */
-const EXAMPLE_TEXT: Partial<Record<HelpTopic, Readonly<Record<number, string>>>> = {
-  spawn: {
-    0: "seatd spawn < request.json",
-    1: "seatd spawn --root /tmp/seatd-root < request.json",
-    2: "seatd spawn --json < request.json",
-  },
-  respawn: {
-    0: "seatd respawn < request.json",
-    1: "seatd respawn --root /tmp/seatd-root < request.json",
-    2: "seatd respawn --json < request.json",
-  },
-  legacy: {
-    0: "seatd legacy < request.json",
-    1: "seatd legacy --root /tmp/seatd-root < request.json",
-    2: "seatd legacy --json < request.json",
-  },
-  signalChannel: { 1: "seatd signal-channel < request.json" },
-  screenState: { 1: "seatd screen-state --provider claude < frame.txt" },
-};
-/** Each topic has three examples, tested as argv against the same parser used at the terminal. */
+/** Each topic's three examples, as argv after `seatd`; `help-example-text.policy.ts` writes out the ones argv cannot say. */
 const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   declare: [
     ["declare", "demo", "--provider", "bash"],
@@ -85,6 +67,11 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
     ["task-signals", "demo", "enable", "487d29fc-3979-4022-926b-ba35cc9ca1c4", "worker", "--extended"],
     ["task-signals", "demo", "events", "5f7bb235-ea49-4dcf-b21d-cacf412e6bb5", "--jsonl"],
     ["task-signals", "demo", "disable"],
+  ],
+  setEffort: [
+    ["set-effort", "demo", "high"],
+    ["set-effort", "demo", "low", "--root", "/tmp/seatd-root"],
+    ["set-effort", "demo", "max", "--json"],
   ],
   setModel: [
     ["set-model", "demo", "claude-opus-4-6"],
@@ -209,7 +196,7 @@ const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   ],
   subscribe: [
     ["subscribe", "demo", "--silent-for", "10m"],
-    ["subscribe", "--group", "workers", "--json"],
+    ["subscribe", "--group", "workers", "--events", "spawned,exit", "--json"],
     ["subscribe", "--all", "--until-stdin-closes", "--json"],
   ],
   ...WAIT_EXAMPLES,

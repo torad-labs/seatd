@@ -4,6 +4,7 @@ import { CLOSED_BEFORE_ANSWER, unusableReasonOf } from "./acp-control.policy.ts"
 import { controlError, controlOk } from "./acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "./acp-desktop-commands.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
+import { flagWriteOf } from "./acp-flag-settings.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { folderPlacesOf } from "./acp-permission-rules.policy.ts";
@@ -12,6 +13,7 @@ import { settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 import { releaseServedChange } from "./acp-served-change.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import { noteCloseAnswer } from "./acp-session-pending-controls.service.ts";
 
 const AGENT_NOT_RUNNING =
   "agy is not running, so its settings cannot be read; it starts with the next message";
@@ -24,12 +26,25 @@ interface StagedChange {
   refusalAfterOpen?(): string | undefined;
 }
 
-/** Starts `agy` with the change the session holds, and answers what that open found. */
+/**
+ * Starts `agy` with the change the session holds, and answers what that open found. A session closed while this open
+ * is still taking `agy` in tells Desktop what `agy` refused, once it is known; that reason is this request's alone, and
+ * goes with its answer.
+ */
 async function answerByOpening(
   state: AcpSessionState,
   requestId: string,
   staged: StagedChange,
 ): Promise<void> {
+  const release = noteCloseAnswer(state, requestId, (): string | undefined => staged.refusalAfterOpen?.());
+  try {
+    await openAndAnswer(state, requestId, staged);
+  } finally {
+    release();
+  }
+}
+
+async function openAndAnswer(state: AcpSessionState, requestId: string, staged: StagedChange): Promise<void> {
   let revived: Awaited<ReturnType<AcpSessionState["ensureLive"]>>;
   try {
     revived = await state.ensureLive(state.lastParsedMcp);
@@ -44,7 +59,8 @@ async function answerByOpening(
     throw error;
   }
   if (state.isClosed) {
-    state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
+    // An `agy` that opened and refused the change before the close said why; Desktop is told that.
+    state.deps.writeLine(controlError(requestId, staged.refusalAfterOpen?.() ?? CLOSED_BEFORE_ANSWER));
     return;
   }
   if (revived === undefined) {
@@ -218,9 +234,15 @@ async function handleApplyFlagSettings(
     state.deps.writeLine(unsupportedReplyOf(requestId, permissionsRefusalOf(settings, state.deps.home)));
     return;
   }
-  const effort = stringField(settings, "effortLevel");
-  if (effort === undefined || effort.trim().length === 0 || Object.keys(settings ?? {}).length !== 1) {
+  const write = flagWriteOf(settings);
+  if (write === undefined) {
     state.deps.writeLine(unsupportedReplyOf(requestId, settingsRefusalOf(request.settings)));
+    return;
+  }
+  const { effort } = write;
+  // Ultracode alone changes nothing `agy` holds: it has none, and `get_settings` says it cannot run.
+  if (effort === undefined) {
+    state.deps.writeLine(controlOk(requestId));
     return;
   }
   await makeChange(state, requestId, {
@@ -258,7 +280,8 @@ async function apply(state: AcpSessionState, requestId: string, request: JsonRec
     const { currentModel: model, currentEffort: effort, permissionMode } = state;
     state.deps.writeLine(
       controlOk(requestId, {
-        applied: { model, effort, permissionMode },
+        // `agy` has no Ultracode: it is never in effect and cannot be turned on (`acp-flag-settings.policy.ts`).
+        applied: { model, effort, permissionMode, ultracode: false, ultracodeAvailable: false },
         effective: { model, effortLevel: effort },
         sources: [],
         errors: [],

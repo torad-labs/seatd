@@ -18,8 +18,9 @@ import { CODEX_MODEL_PREFIX } from "./codex-protocol.policy.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 
 /*
- * A settings write on a Codex session gets the answer the agy translator gives: `{ effortLevel }` alone is applied,
- * and every other write is refused whole by the names of its keys and permission kinds, never their values. Codex
+ * A settings write on a Codex session gets the answer the agy translator gives: an effort is applied, alone or with
+ * the Ultracode setting Desktop pushes beside it, and every other write is refused whole by the names of its keys and
+ * permission kinds, never their values. Codex
  * applies none of Claude Code's permission rules, so the start-session launch rule the agy translator takes is
  * refused here too, naming its kind. Issue #135: Desktop is never told rules are in force when nothing applies them.
  */
@@ -156,6 +157,11 @@ const REFUSED_WRITES = [
   ["effort beside other keys", { effortLevel: "high", autoMode: { rules: [RULE_TEXT] } }],
   ["an effort value that is not text", { effortLevel: 7 }],
   ["an effort value of only spaces", { effortLevel: "  " }],
+  ["an Ultracode that is not true or false beside an effort", { effortLevel: "high", ultracode: "false" }],
+  [
+    "another key beside an effort and Ultracode",
+    { effortLevel: "high", ultracode: false, model: SETTING_VALUE },
+  ],
   ["many keys", MANY_KEY_SETTINGS],
 ] as const;
 
@@ -180,6 +186,28 @@ test("a write naming many keys names them sorted and counts the rest, as agy doe
   expect(codex.text).toContain("key01, key02, key03");
   expect(codex.text).not.toContain("key30");
   expect(codex.text).toMatch(MORE_LEFT_OUT);
+});
+
+test.each([
+  ["switched off", false],
+  ["switched on", true],
+] as const)(
+  "an effort Desktop pushes with Ultracode %s beside it is applied on Codex, as agy takes it",
+  async (_name, ultracode) => {
+    const agy = await agyAnswerTo({ effortLevel: "high", ultracode });
+    const codex = await codexAnswerTo({ effortLevel: "high", ultracode });
+    expect(codex.subtype).toBe("success");
+    expect(codex.subtype).toBe(agy.subtype);
+    expect(codex.nextTurnEffort).toBe("high");
+  },
+);
+
+test("Ultracode alone is answered as taken on Codex and sets no effort", async () => {
+  const agy = await agyAnswerTo({ ultracode: false });
+  const codex = await codexAnswerTo({ ultracode: false });
+  expect(codex.subtype).toBe("success");
+  expect(codex.subtype).toBe(agy.subtype);
+  expect(codex.nextTurnEffort).toBeUndefined();
 });
 
 test("effortLevel alone is applied on Codex and passed on the next turn, as agy takes it", async () => {

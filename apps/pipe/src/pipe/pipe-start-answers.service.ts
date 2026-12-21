@@ -18,7 +18,6 @@ import {
   takeCard,
   withdraw,
 } from "./pipe-start-intents.service.ts";
-import { BYPASS_MODE } from "./pipe-start-model.policy.ts";
 import { cardNoteOf, startNoteOf, unkeptNoteOf } from "./pipe-start-note.policy.ts";
 
 /*
@@ -33,7 +32,7 @@ import { cardNoteOf, startNoteOf, unkeptNoteOf } from "./pipe-start-note.policy.
 const NOT_WITHDRAWN = "Not withdrawn";
 
 function askerNow(state: GateState): AskerNow {
-  return { model: state.model, effort: state.effort, canApply: state.mode === BYPASS_MODE };
+  return { model: state.model, effort: state.effort, canApply: state.options.modes.isBypassSettled() };
 }
 
 function hasAsk(intent: StartIntent): boolean {

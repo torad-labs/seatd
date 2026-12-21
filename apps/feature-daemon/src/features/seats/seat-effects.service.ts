@@ -130,3 +130,22 @@ export function publishExit(
   // The process that carried the name it was launched under is gone, so its next episode takes the one it is called by.
   foldSeatName(core, seat);
 }
+
+/**
+ * The SIGKILL of a seat's leader. While a scope's stop is retried it backs that stop up only through the process's own
+ * exact handle, which answers false rather than queue a signal for a later link, and which a process known by a pid
+ * alone never has: nothing is sent to a process no handle is bound to, and the stop and its retries are the scope's.
+ */
+export function killLeader(generation: SeatGeneration, record: SeatRecord): void {
+  const { core, seat, runtime } = generation;
+  if (record.state.kind !== "killing" || record.state.scope === undefined) {
+    runtime.process?.signal("SIGKILL");
+    return;
+  }
+  runtime.process?.stopExact?.(core.deps.clock).catch((error: unknown) => {
+    core.deps.logger.warn("the kill backing up a scope stop was not confirmed", {
+      seat,
+      error: String(error),
+    });
+  });
+}

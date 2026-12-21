@@ -200,17 +200,6 @@ test("the model Desktop last set on the asking session is the one its intent nam
   });
 });
 
-test("a session Desktop moves into bypass permissions mode after its launch may have its starts applied", async () => {
-  await inAskerScene({ model: FABLE_LAUNCH, mode: "acceptEdits" }, async ({ program, host, store, seen }) => {
-    host.send(`${desktopControl("mode-1", { subtype: "set_permission_mode", mode: "bypassPermissions" })}\n`);
-    await until(() => program.read?.join("").includes("mode-1") === true, "the program read the mode");
-    program.say(startCall("ask-1", { model: NEON }));
-    await until(() => callsOn(seen(), SESSION_SERVER).length === 1, "Desktop read the call");
-
-    expect(kept(store, "n")).toMatchObject([{ canApply: true }]);
-  });
-});
-
 test("a start Desktop refuses leaves nothing behind, and its refusal reaches the program as Desktop wrote it", async () => {
   await inAskerScene({ model: NEON_LAUNCH }, async ({ program, host, store, seen }) => {
     program.say(startCall("ask-1", { model: SOL }));

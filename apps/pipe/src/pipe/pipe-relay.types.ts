@@ -22,11 +22,13 @@ interface StdoutRelay {
   sessionId(): string | undefined;
   takeSessionIdSaid(): SessionIdSaid | undefined;
   takeModeSaid(): string | undefined;
+  /** The program whose stream is read has been replaced: it says no more of the session's mode while it drains. */
+  endModeSaid(): void;
 }
 
 type SwitchStdoutRelay = Pick<
   StdoutRelay,
-  "sessionId" | "takeSessionIdSaid" | "takeModeSaid" | "absorbResponse" | "insertLine"
+  "sessionId" | "takeSessionIdSaid" | "takeModeSaid" | "endModeSaid" | "absorbResponse" | "insertLine"
 >;
 
 /** Where the program's input goes: its standard input's write end. A write rejects once the program closed it. */

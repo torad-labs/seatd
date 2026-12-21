@@ -2,8 +2,9 @@ import type { PipeHarnessMap } from "@seatd/pipe-plan";
 import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
 import type { ActivityRecordRules } from "#kernel/activity-record.ts";
 import type { InputBox } from "#kernel/input-box.ts";
+import type { SinceRule } from "#kernel/record-rules.ts";
 import type { Result } from "#kernel/result.ts";
-import type { PipeInbox } from "./pipe-inbox.types.ts";
+import type { PipeInbox, PipeRecordRule } from "./pipe-inbox.types.ts";
 import type { PipeTurn } from "./pipe-turn.policy.ts";
 import type { ScreenStateRules } from "./screen-state.types.ts";
 
@@ -12,6 +13,26 @@ import type { ScreenStateRules } from "./screen-state.types.ts";
  * ones configuration adds are values of this shape, and every consumer reads only the part it needs,
  * through a port of its own that the composition root satisfies from the catalog.
  */
+/** The records that start a tool use and those that end it, each naming the use's id. */
+export interface ToolRecordRules {
+  readonly started: readonly PipeRecordRule[];
+  readonly ended: readonly PipeRecordRule[];
+  /** How a record says which of the program's messages wrote it; absent for a program that does not say. */
+  readonly inMessage?: readonly PipeRecordRule[] | undefined;
+}
+
+/**
+ * `status.transcript.model`: which records move the start of the model's silence, first matching rule deciding, and
+ * which start and end the program's tool uses, for who a silent turn waits on.
+ */
+export interface ModelRecordRules {
+  readonly since: readonly SinceRule[];
+  readonly tools: ToolRecordRules;
+}
+
+/** `status.transcript`: the turn's lifecycle records, and what the transcript says of the model's output. */
+export type TranscriptStatusRules = ActivityRecordRules & { readonly model?: ModelRecordRules | undefined };
+
 export interface HarnessProfile {
   /** The provider name a declaration stores and the wire carries. */
   readonly provider: string;
@@ -26,7 +47,7 @@ export interface HarnessProfile {
         readonly waiting: readonly RegExp[];
         readonly idle: readonly RegExp[];
         readonly idleAfterMs: number;
-        readonly transcript?: ActivityRecordRules | undefined;
+        readonly transcript?: TranscriptStatusRules | undefined;
         readonly record?: ActivityRecordRules | undefined;
       }
     | undefined;

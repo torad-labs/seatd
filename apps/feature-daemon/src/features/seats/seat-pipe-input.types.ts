@@ -49,7 +49,13 @@ interface PipeLineOut {
   readonly isPinned?: true | undefined;
 }
 
-type PipeControlCapabilityName = "desktop-set-model" | "pipe-set-model" | "answer-question";
+type PipeControlCapabilityName =
+  | "desktop-set-model"
+  | "pipe-set-model"
+  | "desktop-set-effort"
+  | "pipe-set-effort"
+  | "answer-question"
+  | "child-seats-changed";
 
 interface PipeQuestionAnnotation {
   readonly notes?: string | undefined;
@@ -58,6 +64,8 @@ interface PipeQuestionAnnotation {
 type PipeControlCommandDraft =
   | { readonly kind: "desktopSetModel"; readonly hostSession: string; readonly model: string }
   | { readonly kind: "pipeSetModel"; readonly model: string }
+  | { readonly kind: "desktopSetEffort"; readonly hostSession: string; readonly effort: string }
+  | { readonly kind: "pipeSetEffort"; readonly effort: string }
   | {
       readonly kind: "answerQuestion";
       readonly toolUseId?: string | undefined;
@@ -91,6 +99,8 @@ type PipeControlOutcomeIn =
 interface PipeTakeResult {
   readonly next: PipeLineOut | undefined;
   readonly control?: PipeControlCommandOut | undefined;
+  /** A seat the program started began, changed activity or ended since the launcher last heard (`childSeatsChanged`). */
+  readonly childSeatsChanged?: true | undefined;
 }
 
 /**
@@ -139,7 +149,7 @@ interface PipeInputs {
   offer(seat: SeatName, line: string, sent: SentLineOptions): Promise<PipeOffer>;
   /** The session `seat`'s process runs, which a line sent to it now is sent to; undefined while none runs. */
   sessionOf(seat: SeatName): EpisodeId | undefined;
-  /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `answerQuestion`) to `seat`'s launcher. */
+  /** Offer a control command (`desktopSetModel`, `pipeSetModel`, `desktopSetEffort`, `pipeSetEffort`, `answerQuestion`) to the seat's launcher. */
   offerControl(seat: SeatName, command: PipeControlCommandDraft): Promise<PipeControlOutcomeIn>;
   target(seat: SeatName): PipeTarget | undefined;
   /** The current target, replacement generation, and whether a fresh target is still awaited. */
@@ -177,6 +187,8 @@ interface PipeInputs {
   hasCapability(seat: SeatName, capability: PipeControlCapabilityName): boolean;
   /** Settle any pending lines or control commands when a pipe seat's process ends. */
   onSeatEnded(seat: SeatName, token: string): void;
+  /** A seat `seat`'s program started began, changed activity or ended: its launcher hears so on its ask, if it asked to. */
+  childSeatsChanged(seat: SeatName): void;
 }
 
 interface SentLineOptions {

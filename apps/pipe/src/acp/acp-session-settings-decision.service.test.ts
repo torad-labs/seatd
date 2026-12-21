@@ -28,8 +28,20 @@ const ROWS: readonly (readonly [string, Decision])[] = [
   ['{"permissions":{"ask":[],"deny":[]}}', TAKEN],
   ['{"permissions":{"ask":[]}}', TAKEN],
   ['{"permissions":{}}', TAKEN],
-  // Effort alone.
+  // Effort alone, and as Desktop pushes it: with the session's Ultracode setting beside it.
   ['{"effortLevel":"high"}', TAKEN],
+  ['{"effortLevel":"high","ultracode":false}', TAKEN],
+  ['{"ultracode":false,"effortLevel":"high"}', TAKEN],
+  ['{"effortLevel":"high","ultracode":true}', TAKEN],
+  // Ultracode alone, as Desktop turns it off: agy holds none, so nothing changes.
+  ['{"ultracode":false}', TAKEN],
+  ['{"ultracode":true}', TAKEN],
+  // Ultracode that is not true or false, or beside an effort that is not usable.
+  ['{"ultracode":"false"}', REFUSED],
+  ['{"ultracode":null}', REFUSED],
+  ['{"effortLevel":"high","ultracode":0}', REFUSED],
+  ['{"effortLevel":"","ultracode":false}', REFUSED],
+  ['{"effortLevel":5,"ultracode":false}', REFUSED],
   // Duplicate keys: the last one is the write.
   ['{"permissions":{"allow":["Bash"]},"permissions":{"ask":["START"]}}', TAKEN],
   ['{"permissions":{"ask":["START"]},"permissions":{"mode":["Bash"]}}', REFUSED],
@@ -78,6 +90,9 @@ const ROWS: readonly (readonly [string, Decision])[] = [
   ['{"permissions":{},"other":1}', REFUSED],
   ['{"effortLevel":"high","other":1}', REFUSED],
   ['{"effortLevel":"high","permissions":{}}', REFUSED],
+  ['{"effortLevel":"high","ultracode":false,"other":1}', REFUSED],
+  ['{"effortLevel":"high","ultracode":false,"outputStyle":"x"}', REFUSED],
+  ['{"permissions":{"ask":["START"]},"ultracode":false}', REFUSED],
   // Writes that are neither the launch rule nor an effort alone.
   ["{}", REFUSED],
   ["[]", REFUSED],
@@ -108,6 +123,25 @@ test("an effort write that is taken reaches agy as its thinking level", async ()
       params: expect.objectContaining({ configId: "thought_level", value: "high" }),
     }),
   );
+});
+
+test("Desktop's effort push, with Ultracode beside it, reaches agy as its thinking level", async () => {
+  for (const ultracode of [false, true]) {
+    const answer = await answerTo({ effortLevel: "high", ultracode });
+    expect(answer.subtype).toBe("success");
+    expect(answer.agyCalls).toContainEqual(
+      expect.objectContaining({
+        method: "session/set_config_option",
+        params: expect.objectContaining({ configId: "thought_level", value: "high" }),
+      }),
+    );
+  }
+});
+
+test("Ultracode alone asks agy for nothing", async () => {
+  const answer = await answerTo({ ultracode: false });
+  expect(answer.subtype).toBe("success");
+  expect(answer.agyCalls.filter((call) => call.method === "session/set_config_option")).toEqual([]);
 });
 
 test("a refused write sends nothing to agy", async () => {
