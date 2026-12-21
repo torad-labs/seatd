@@ -24,6 +24,7 @@ function newScopedStream(ctx: ConnectionContext, flavor: ScopedStreamFlavor): Sc
   const stream: ScopedStream = {
     streamKind: "scoped",
     kinds: kindsOf(flavor),
+    takesAssessed: flavor.filter?.assessed === true,
     deliver(event: ScopedSeatEvent): DeliveryOutcome {
       if (stream.isHolding) {
         stream.held.push(event);

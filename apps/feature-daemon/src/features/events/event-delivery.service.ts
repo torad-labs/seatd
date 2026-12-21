@@ -1,5 +1,5 @@
 import type { Logger } from "#kernel/logger.port.ts";
-import type { ReplayRing, ScopedSeatEvent, SeatEvent } from "./event.types.ts";
+import type { ReplayRing, ScopedSeatEvent, ScopedWantedKind, SeatEvent } from "./event.types.ts";
 import type { ScopedSeatObserver, SeatObserver } from "./seat-observer.port.ts";
 
 interface EventRegistration {
@@ -49,6 +49,13 @@ function deliverToScopedObserver(
     target.isDiverged = true;
     pending.push({ observer, event });
   }
+}
+
+/** What the hub keeps of its subscribers, as far as choosing an event's targets goes. */
+interface ScopedTargets {
+  readonly registrations: ReadonlyMap<ScopedSeatObserver, EventRegistration>;
+  /** Subscribers that name the kinds they want; with none, every subscriber wants every kind. */
+  readonly narrowingObservers: number;
 }
 
 /** The diverged notices of one fan-out, once the original event has been offered to every observer. */
@@ -122,6 +129,41 @@ export function fanOutEvent(
   for (const [observer, target] of [...channel.registrations]) {
     deliverToObserver(observer, target, { event, logger: options.logger });
   }
+}
+
+/*
+ * Which subscribers one event is for. An event no subscriber wants is never numbered and its seat's metadata never
+ * read, so this is asked before the event is built, not as it is handed over.
+ */
+
+/** The subscribers that want `kind`. */
+export function wantingKind(
+  state: ScopedTargets,
+  kind: ScopedWantedKind,
+): ReadonlyMap<ScopedSeatObserver, EventRegistration> {
+  if (state.narrowingObservers === 0) {
+    return state.registrations;
+  }
+  const wanted = new Map<ScopedSeatObserver, EventRegistration>();
+  for (const [observer, registration] of state.registrations) {
+    if (observer.kinds === undefined || observer.kinds.has(kind)) {
+      wanted.set(observer, registration);
+    }
+  }
+  return wanted;
+}
+
+/** Of those, the ones that asked for the assessed state. */
+export function assessedAmong(
+  targets: ReadonlyMap<ScopedSeatObserver, EventRegistration>,
+): ReadonlyMap<ScopedSeatObserver, EventRegistration> {
+  const asked = new Map<ScopedSeatObserver, EventRegistration>();
+  for (const [observer, registration] of targets) {
+    if (observer.takesAssessed === true) {
+      asked.set(observer, registration);
+    }
+  }
+  return asked;
 }
 
 export type { EventChannel, EventRegistration };

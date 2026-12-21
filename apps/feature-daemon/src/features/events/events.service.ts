@@ -2,6 +2,7 @@ import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type {
+  ActivityAssessmentOptions,
   EventLimits,
   EventSubscription,
   ObserverCapReached,
@@ -292,8 +293,8 @@ export interface EventService {
   spawned(seat: SeatName, notice: SeatSpawnedNotice): void;
   /** `SeatNotices.replaced`: a pipe seat's child was replaced under the same generation; its meta follows. */
   replaced(seat: SeatName, notice: SeatReplacedNotice): void;
-  /** Activity state transitioned for a seat. */
-  activityChanged(seat: SeatName, activity: ScopedEventActivity): void;
+  /** A reading of a seat's activity: the word it reports, and what it assessed (the word itself when not given). */
+  activityChanged(seat: SeatName, activity: ScopedEventActivity, reading?: ActivityAssessmentOptions): void;
   /** `SeatNotices.exited`: the seat's terminal event. Delivered even to an observer that is behind. */
   exited(seat: SeatName, exit: SeatExitNotice): void;
   subscribe(seat: SeatName, request: SubscribeRequest): Result<EventSubscription, ObserverCapReached>;

@@ -122,7 +122,7 @@ function createMemoryStatus(
         const summary = core.seats.summary(seat);
         if (summary !== undefined && summary.pid !== undefined && !summary.hasExited) {
           if (reading.state === "unknown") {
-            core.events.activityChanged(seat, "working");
+            core.events.activityChanged(seat, "working", { assessed: "unknown" });
           } else {
             core.events.activityChanged(seat, reading.state);
           }

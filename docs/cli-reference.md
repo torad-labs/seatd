@@ -815,7 +815,9 @@ $ seatd --json subscribe --group workers --until-stdin-closes
   name it receives.
 - `--group GROUP` and `--all` send `spawned`, `activity`, `output`, `exit` and `diverged`, each with `seat`, `group`
   (`string` or `null`), `pid` (`number` or `null`), `io` (`"pty"` or `"pipe"`), `activity` (`"working"`, `"idle"`,
-  `"waiting"` or `"dead"`), `exitCode`/`signal` on `exit`, and a monotonic daemon sequence number (`seq`).
+  `"waiting"` or `"dead"`), `exitCode`/`signal` on `exit`, and a monotonic daemon sequence number (`seq`). `seq` rises
+  but may skip numbers, because every connection's events are numbered from one daemon counter and a stream is sent only
+  the events it asked for. A gap is not a lost event; only `diverged` says events were dropped.
 - Attach tokens remain scoped to their single seat and are refused `--group` and `--all` with `PRINCIPAL_DENIED`.
 - Lines carry no terminal or PTY content — read `readScreen`, `capture` or `status` when one arrives. Each line is
   flushed immediately. When a slow consumer overflows its outbound queue, queued notifications are dropped and a
@@ -872,6 +874,27 @@ $ seatd --json subscribe --all --events spawned,exit --requester seat:lead
 - A filter needs the `subscribe-events-filter` capability. An older daemon would ignore it and send everything, so
   against one the CLI sends nothing and is refused with `BACKEND_DENIED`, exit 4. `--events` or `--requester` with a
   single `SEAT` exits 2.
+
+**`--assessed`** (`--group` and `--all` only) adds what the other flags narrow: each `activity` event also carries
+`assessedActivity`, the state the daemon assessed, `unknown` included, and one more comes when that changes while
+`activity` keeps its word. `activity` itself keeps protocol 1's words, which report an assessment of `unknown` as
+`working`, so a watcher can tell a seat found working from one the daemon cannot read:
+
+```
+$ seatd --json subscribe --all --events activity --assessed
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"all","kinds":["activity"],"assessed":true}}
+{"event":"activity","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"working","seq":4,"assessedActivity":"unknown"}
+{"event":"activity","seat":"worker-1","group":null,"pid":12345,"io":"pty","activity":"working","seq":9,"assessedActivity":"working"}
+```
+
+- A subscriber that does not ask is sent the same fields and the same events as before: no `assessedActivity`, and no
+  event for a change of the assessed state alone. The daemon builds none when no subscriber asked. Another connection's
+  `--assessed` can leave a gap in a plain subscriber's `seq`, as any other connection's events already could.
+- A subscriber that asks refuses a frame whose `assessedActivity` it does not know, so a new assessed state needs a
+  capability of its own.
+- A seat not assessed since it started is `unknown`, and a reading that assesses nothing then is no news.
+- It needs the `subscribe-events-assessed` capability, and is refused the same way `--events` is without its own.
+  `--assessed` with a single `SEAT` exits 2.
 
 ### wait
 

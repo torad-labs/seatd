@@ -1,3 +1,4 @@
+import type { ActivityState } from "#kernel/activity-record.ts";
 import type { LabelMap } from "#kernel/label-map.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -36,6 +37,11 @@ export interface SeatSpawnedNotice {
   readonly requester?: string | null | undefined;
 }
 
+/** What a reading of a seat's activity assessed, where the word it reports does not say. */
+export interface ActivityAssessmentOptions {
+  readonly assessed?: ActivityState;
+}
+
 /** The kinds a scoped subscriber may narrow its stream to; `diverged` is always sent. */
 export type ScopedWantedKind = "spawned" | "activity" | "exit" | "output";
 
@@ -66,6 +72,8 @@ export type ScopedSeatEvent =
       readonly seat: SeatName;
       readonly seq: number;
       readonly activity: ScopedEventActivity;
+      /** What the reading assessed, `unknown` included; `activity` says `working` for it. */
+      readonly assessed: ActivityState;
       readonly group: string | undefined;
       readonly requester: string | null | undefined;
       readonly pid: number | undefined;
