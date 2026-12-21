@@ -1,4 +1,3 @@
-import { isBypassSettled } from "./pipe-mode-record.policy.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import {
   isOfferTaken,
@@ -33,7 +32,7 @@ import { cardNoteOf, startNoteOf, unkeptNoteOf } from "./pipe-start-note.policy.
 const NOT_WITHDRAWN = "Not withdrawn";
 
 function askerNow(state: GateState): AskerNow {
-  return { model: state.model, effort: state.effort, canApply: isBypassSettled(state.modes) };
+  return { model: state.model, effort: state.effort, canApply: state.options.modes.isBypassSettled() };
 }
 
 function hasAsk(intent: StartIntent): boolean {

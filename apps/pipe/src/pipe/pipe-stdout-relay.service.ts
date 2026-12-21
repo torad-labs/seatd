@@ -213,6 +213,8 @@ async function attachStream(
   buffer.roster.replaceProgram();
   buffer.sessionIdSaid = undefined;
   buffer.priorSessionIds.clear();
+  // What the program before it said of its mode was the word of that program: a replacement starts said nothing.
+  buffer.modeSaid = undefined;
   try {
     await readStreamWithDrain(source, {
       onChunk: (chunk: Uint8Array): Promise<void> => writeChunk(buffer, chunk),

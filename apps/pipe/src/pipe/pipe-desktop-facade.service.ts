@@ -1,0 +1,234 @@
+import { FLEET_CAPABILITY } from "@seatd/protocol/fleet";
+import { modelSwitchesOf } from "@seatd/protocol/verb-pipe-seat-results";
+import {
+  type ChildSeatClient,
+  type ChildSeatSource,
+  type ChildSeatWatcher,
+  clientOfSeatd,
+  createChildSeatWatcher,
+} from "./pipe-child-seats.service.ts";
+import type { DesktopMcpChannel } from "./pipe-control.service.ts";
+import type { DesktopOutput, DesktopRecord } from "./pipe-desktop.port.ts";
+import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
+import { createFleetMeter, type FleetMeter } from "./pipe-fleet-meter.service.ts";
+import { createModeWatch, launchModes, type ModeWatch } from "./pipe-mode-watch.service.ts";
+import { initialProgramOf, modelOfArgs } from "./pipe-model-switch.policy.ts";
+import type { ChildStartedOptions } from "./pipe-model-switch-swap.types.ts";
+import { createOpenTurnWatch, type OpenTurnWatch } from "./pipe-open-turn.service.ts";
+import { createQuestionTracker, type QuestionTracker } from "./pipe-questions.service.ts";
+import type { Insertion } from "./pipe-relay.service.ts";
+import type { PipeChild, PipeRunDeps, Registration } from "./pipe-run.types.ts";
+import { createStartFollow } from "./pipe-start-follow.service.ts";
+import { createStartGate } from "./pipe-start-gate.service.ts";
+import type { StartGate } from "./pipe-start-gate.types.ts";
+import { notesSessionsOf } from "./pipe-start-launch.policy.ts";
+import { effortOfArgs, type JsonObject } from "./pipe-start-model.policy.ts";
+import { createStdoutRelay, type StdoutRelay, type SwitchStdoutRelay } from "./pipe-stdout-relay.service.ts";
+
+/*
+ * What a Desktop pipe seat's launcher puts between its program and Claude Desktop: the stdout relay, the turn watch,
+ * the question tracker, the child-seat watcher, Desktop's own calls, the start gate, and the seat's one
+ * permission-mode watch (`pipe-mode-watch.service.ts`), which the model switch and the start gate both read. A seat
+ * with no Desktop session has none of this and its program's output passes as it was written.
+ */
+
+interface DesktopOutputFacade {
+  readonly childSeats: ChildSeatWatcher;
+  readonly desktopMcp: DesktopMcpChannel;
+  readonly questions: QuestionTracker;
+  readonly openTurn: OpenTurnWatch;
+  readonly stdout: StdoutRelay;
+  bindInput(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
+  readonly controllerHooks: {
+    onChildStarted(child: PipeChild, options?: ChildStartedOptions): void;
+    onInterceptControl(line: string): boolean;
+    readonly openTurn: OpenTurnWatch;
+    readonly stdoutRelay: SwitchStdoutRelay;
+    readonly modes: ModeWatch;
+  };
+}
+
+function createChildSeatSource(registration: Registration): ChildSeatSource {
+  return {
+    parentSeat: registration.plan.seat,
+    get isDone(): boolean {
+      return registration.isDone;
+    },
+    client: (): ChildSeatClient | undefined => {
+      const { client } = registration;
+      if (client === undefined || client.failure !== undefined) {
+        return undefined;
+      }
+      return clientOfSeatd(client);
+    },
+  };
+}
+
+function buildDesktopFacade(input: {
+  readonly desktop: DesktopOutput;
+  readonly stdout: StdoutRelay;
+  readonly openTurn: OpenTurnWatch;
+  readonly calls: DesktopCalls;
+  readonly gate: StartGate;
+  readonly questions: QuestionTracker;
+  readonly baseChildSeats: ChildSeatWatcher;
+  readonly meter: FleetMeter | undefined;
+  readonly modes: ModeWatch;
+}): DesktopOutputFacade {
+  const { desktop, stdout, openTurn, calls, gate, questions, baseChildSeats, modes } = input;
+  return {
+    childSeats: {
+      ...baseChildSeats,
+      stop: (): void => {
+        questions.stop();
+        gate.stop();
+        calls.stop();
+        baseChildSeats.stop();
+      },
+    },
+    desktopMcp: {
+      bridge: desktop.startSession,
+      forwardMcp: (
+        serverName: string,
+        message: DesktopRecord,
+        callOptions?: { readonly timeoutMs?: number },
+      ): Promise<JsonObject | undefined> => calls.forward(serverName, message, callOptions),
+    },
+    questions,
+    openTurn,
+    stdout,
+    bindInput: (insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void => {
+      gate.bindInsert(insert);
+      questions.bindInsert(insert);
+    },
+    controllerHooks: {
+      onChildStarted: (child: PipeChild, options?: ChildStartedOptions): void => {
+        if (options !== undefined) {
+          gate.onChildReplaced();
+          questions.onChildReplaced();
+          input.meter?.onChildReplaced(options.isNative);
+        }
+        openTurn.attach(child, options);
+      },
+      onInterceptControl: (line: string): boolean =>
+        baseChildSeats.tryInterceptControl(line) ||
+        questions.tryInterceptStdin(line) ||
+        calls.tryTakeAnswer(line) ||
+        gate.tryInterceptStdin(line),
+      openTurn,
+      stdoutRelay: stdout,
+      modes,
+    },
+  };
+}
+
+/** The program's own launch arguments, whichever program the launch names: plain, or a translator standing in. */
+function programArgsOf(registration: Registration): readonly string[] {
+  const [firstSwitch] = modelSwitchesOf(registration.plan);
+  if (firstSwitch === undefined) {
+    return registration.args;
+  }
+  const { executable, args } = registration;
+  return initialProgramOf({ executable, args, standInFlag: firstSwitch.standInFlag }).plainArgs;
+}
+
+/** The launcher's start gate, which answers the program's `start_session` calls and reads the seat's mode watch. */
+function startGateOf(input: {
+  readonly deps: Pick<PipeRunDeps, "err" | "startRecords" | "now" | "sleep">;
+  readonly hostSession: string;
+  readonly args: readonly string[];
+  readonly calls: DesktopCalls;
+  readonly openTurn: OpenTurnWatch;
+  readonly modes: ModeWatch;
+}): StartGate {
+  const { deps, hostSession, args, calls, openTurn, modes } = input;
+  const store = deps.startRecords;
+  return createStartGate(
+    {
+      hostSession,
+      args,
+      family: notesSessionsOf(args),
+      store,
+      follow: createStartFollow({
+        hostSession,
+        store,
+        forward: calls.forward,
+        onError: deps.err,
+        sleep: deps.sleep,
+      }),
+      onAnsweredHere: (requestId: string): void => openTurn.clearProgramRequest(requestId),
+      modes,
+      onError: deps.err,
+      ...(deps.now !== undefined && { now: deps.now }),
+    },
+    { model: modelOfArgs(args), effort: effortOfArgs(args) },
+  );
+}
+
+function createDesktopOutputFacade(
+  deps: Pick<PipeRunDeps, "desktop" | "err" | "startRecords" | "now" | "sleep">,
+  registration: Registration,
+  firstChild: PipeChild,
+  extraSuffix: readonly string[],
+): DesktopOutputFacade | undefined {
+  const { desktop } = deps;
+  const { hostSession } = registration;
+  if (hostSession === undefined || desktop === undefined) {
+    return undefined;
+  }
+  let meter: FleetMeter | undefined;
+  if (registration.client?.hasCapability(FLEET_CAPABILITY) === true) {
+    meter = createFleetMeter(registration, deps);
+  }
+  const stdout = createStdoutRelay(desktop.write, {
+    onLine: (line: string): void => openTurn.onChildLine(line),
+    takeLine: (line: string): boolean => gate.takeChildLine(line),
+    onError: deps.err,
+  });
+  const openTurn = createOpenTurnWatch(stdout, {
+    frames: desktop.frames,
+    onTurn: meter?.onTurn,
+    acceptResult: meter?.acceptResult,
+    onCurrentLine: (line: string): void => questions.onChildLine(line),
+    onUsage: meter?.onUsage,
+  });
+  const calls = createDesktopCalls({
+    writeToDesktop: (line: string): void => stdout.insertLine(line),
+    onError: deps.err,
+  });
+  const args = programArgsOf(registration);
+  // The seat's one permission-mode watch: the switch starts a replacement in what it holds, the gate only reads it.
+  const modes = createModeWatch(launchModes(args, extraSuffix), {
+    takeSaid: (): string | undefined => stdout.takeModeSaid(),
+    onAccepted: (line: string, answer: { accept(): void; refuse(): void }): void =>
+      openTurn.onAccepted(line, answer),
+  });
+  const gate = startGateOf({ deps, hostSession, args, calls, openTurn, modes });
+  const questions = createQuestionTracker({
+    onCount: meter?.onCount,
+    bridge: desktop.startSession,
+    frames: desktop.frames,
+    stdout,
+    openTurn,
+  });
+  openTurn.attach(firstChild);
+  const baseChildSeats = createChildSeatWatcher({
+    source: createChildSeatSource(registration),
+    stdout,
+    onError: deps.err,
+  });
+  return buildDesktopFacade({
+    desktop,
+    stdout,
+    openTurn,
+    calls,
+    gate,
+    questions,
+    baseChildSeats,
+    meter,
+    modes,
+  });
+}
+
+export type { DesktopOutputFacade };
+export { createDesktopOutputFacade };

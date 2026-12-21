@@ -1,14 +1,4 @@
-import {
-  modeAnswered,
-  modeCarried,
-  modeRequested,
-  modeSaid,
-  modeUnanswerable,
-  newModeRecord,
-} from "./pipe-mode-record.policy.ts";
-import { modelOfControlLine, permissionModeOfControlLine } from "./pipe-model-switch.policy.ts";
-import { seatLineOf } from "./pipe-open-turn.policy.ts";
-import { permissionModeSaidBy } from "./pipe-permission-mode.policy.ts";
+import { modelOfControlLine } from "./pipe-model-switch.policy.ts";
 import type { Insertion } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import { askerNow, hasAsk, takeAnswerLine, writeToProgram } from "./pipe-start-answers.service.ts";
@@ -48,7 +38,6 @@ import { listedIdOf, pickerModelsOf, unknownModelTextOf } from "./pipe-start-mod
  */
 
 const SESSION_SERVER = "ccd_session";
-const CONTROL_RESPONSE = '"control_response"';
 const START_TOOL = "start_session";
 const DISMISS_TOOL = "dismiss_task";
 
@@ -116,41 +105,7 @@ function takeStartCall(state: GateState, call: ToolCall): boolean {
   return false;
 }
 
-/** What a line the program wrote says of its mode: the mode it is in, or its answer to a mode Desktop asked for. */
-function noteModeOf(state: GateState, line: string): void {
-  const said = permissionModeSaidBy(line);
-  if (said !== undefined) {
-    state.modes = modeSaid(state.modes, said);
-    return;
-  }
-  if (state.modes.open.length === 0 || !line.includes(CONTROL_RESPONSE)) {
-    return;
-  }
-  const answer = seatLineOf(line);
-  if (answer.kind === "response" && answer.isSuccess !== undefined) {
-    state.modes = modeAnswered(state.modes, answer.requestId, answer.isSuccess);
-  }
-}
-
-/**
- * A mode Desktop asks the program for stays open until the program answers it. One no answer can be told to be its
- * own counts as refused at once: it has no id, or the program still owes an answer under its id.
- */
-function noteModeAsked(state: GateState, line: string): void {
-  const mode = permissionModeOfControlLine(line);
-  if (mode === undefined) {
-    return;
-  }
-  const asked = seatLineOf(line);
-  if (asked.kind !== "request" || state.options.isAsked(line)) {
-    state.modes = modeUnanswerable(state.modes, mode);
-    return;
-  }
-  state.modes = modeRequested(state.modes, asked.requestId, mode);
-}
-
 function takeChildLine(state: GateState, line: string): boolean {
-  noteModeOf(state, line);
   if (state.isStopped || !(line.includes(START_TOOL) || line.includes(DISMISS_TOOL))) {
     return false;
   }
@@ -174,7 +129,6 @@ function tryInterceptStdin(state: GateState, line: string): boolean {
   const effort = effortOfControlLine(line);
   state.model = model ?? state.model;
   state.effort = effort ?? state.effort;
-  noteModeAsked(state, line);
   if (model !== undefined || effort !== undefined) {
     // The sessions this one's waiting cards start are launched on what it runs on at the click.
     saySelf(state.options, askerNow(state));
@@ -194,11 +148,7 @@ function guarded(options: StartGateOptions, step: () => boolean): boolean {
 
 function createStartGate(
   options: StartGateOptions,
-  launched: {
-    readonly model: string | undefined;
-    readonly effort: string | undefined;
-    readonly mode: string | undefined;
-  },
+  launched: { readonly model: string | undefined; readonly effort: string | undefined },
 ): StartGate {
   const state: GateState = {
     options,
@@ -207,7 +157,6 @@ function createStartGate(
     insertToChild: undefined,
     model: launched.model,
     effort: launched.effort,
-    modes: newModeRecord(launched.mode),
     generation: 0,
     isStopped: false,
   };
@@ -235,8 +184,6 @@ function createStartGate(
     },
     onChildReplaced: (): void => {
       state.generation += 1;
-      // The program replaced answers nothing more: what it left unanswered is settled as the switch settles it.
-      state.modes = modeCarried(state.modes);
       forgetPending();
     },
     stop: (): void => {
