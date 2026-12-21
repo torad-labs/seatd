@@ -429,7 +429,9 @@ result, and only once the outermost seat operation has returned, so no reader ru
 transition whose effect throws publishes the record its earlier effects left in the registry, since the
 registry holds it. A launch's success path runs tentatively: its facts are numbered only if the launch
 answers success, so a spawn whose bookkeeping fails, or that was cancelled, is never heard to go live or open
-a screen. Its cleanup's facts (`killing`, `closed`, `removed`) are published.
+a screen, and its screen is closed unheard before its cleanup's facts (`killing`, `removed`) are published.
+Only the launching seat's facts are tentative: another seat the operation changes (an extension that stops
+one, say) is heard whether the launch succeeds or not.
 Each fact carries a `revision` that orders the facts of one daemon process without gaps; key reads by
 `seat` and `episode`, never by `revision` across a restart. `episode` is undefined only before a seat's
 first episode opens. A record change that names none of these (a stop retried, a stamp noted) is
@@ -440,8 +442,10 @@ observer), then to the watchers of that seat (`ServerSeatChanges`: waiting exten
 task signals), who read the seat again. No fact is merged into another, so a lease watcher hears every loss
 of its generation. A reader or watcher that throws is logged; the seat service and the readers after it go
 on. Each subscriber and watcher is disposed on its own. Facts are in-process and volatile; durable answers
-come from the stores that hold them. Watchers still read the registry when told, so a subscriber that
-changes a seat while the fact is fanned out can move what a later watcher reads.
+come from the stores that hold them. Watchers still read the registry and the screen when told, so a
+subscriber that changes a seat while the fact is fanned out can move what a later watcher reads, and a wait
+re-reading a failed launch's `killing` row sees its leader's pid as the list shows it, until waits judge the
+fact they are given rather than reread the views.
 
 ## Disposable resource generations
 

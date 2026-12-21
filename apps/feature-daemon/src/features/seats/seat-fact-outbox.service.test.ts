@@ -130,7 +130,7 @@ describe("a tentative operation", () => {
     const { heard, outbox } = recording();
     outbox.within(() => {
       outbox.committed({ kind: "screen", seat: OTHER, change: "reset" });
-      outbox.tentatively(() => {
+      outbox.tentatively(SEAT, () => {
         outbox.committed({ kind: "screen", seat: SEAT, change: "opened" });
       });
     });
@@ -152,7 +152,7 @@ describe("a tentative operation", () => {
     let thrown: unknown;
     outbox.within(() => {
       try {
-        outbox.tentatively(cancelled);
+        outbox.tentatively(SEAT, cancelled);
       } catch (error) {
         thrown = error;
       }
@@ -168,11 +168,22 @@ describe("a tentative operation", () => {
       outbox.committed({ kind: "screen", seat: SEAT, change: "opened" });
     };
     const outer = (): void => {
-      outbox.tentatively(inner);
+      outbox.tentatively(SEAT, inner);
       throw new Error("the outer launch failed");
     };
-    expect(() => outbox.tentatively(outer)).toThrow("the outer launch failed");
+    expect(() => outbox.tentatively(SEAT, outer)).toThrow("the outer launch failed");
     expect(heard).toEqual([]);
+  });
+
+  test("drops only its own seat's facts when it throws: another seat's committed change inside it stands", () => {
+    const { heard, outbox } = recording();
+    const killsAnotherThenFails = (): void => {
+      outbox.committed({ kind: "screen", seat: SEAT, change: "opened" });
+      outbox.committed({ kind: "screen", seat: OTHER, change: "closed" });
+      throw new Error("the extension failed after stopping another seat");
+    };
+    expect(() => outbox.tentatively(SEAT, killsAnotherThenFails)).toThrow("the extension failed");
+    expect(heard).toEqual([{ kind: "screen", revision: FIRST, seat: OTHER, change: "closed" }]);
   });
 });
 
