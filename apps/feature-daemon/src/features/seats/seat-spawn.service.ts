@@ -1,3 +1,4 @@
+import { formatPrincipal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { newSeatNameRefusal, type SeatName } from "#kernel/seat-name.ts";
@@ -128,6 +129,7 @@ function finishLaunch(
     pid: seatProcess.pid,
     group: runtime.request?.group,
     isPipe: runtime.external !== undefined,
+    requester: requesterOf(runtime),
   });
   listen(generation, seatProcess);
   // A drain that began while the launcher was answering found this seat still spawning, so it neither stamped nor
@@ -242,6 +244,15 @@ async function spawnOnce(
     logRefusal(core, { requester: request.requester, kind: "launchFailed" });
   }
   return launched;
+}
+
+/** Who asked for this generation's launch, as a scoped subscriber's requester filter names it. */
+function requesterOf(runtime: SeatRuntime): string | undefined {
+  const requester = runtime.request?.requester;
+  if (requester === undefined) {
+    return undefined;
+  }
+  return formatPrincipal(requester);
 }
 
 /**

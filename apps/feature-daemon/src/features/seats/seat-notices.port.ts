@@ -18,6 +18,8 @@ export interface SeatSpawnedReport {
   readonly pid: number | undefined;
   readonly group: string | undefined;
   readonly isPipe: boolean;
+  /** Who asked for the launch, as `formatPrincipal` spells it. */
+  readonly requester: string | undefined;
 }
 
 /** What seats tells events when a pipe's child is replaced under the same generation: the new leader's pid. */

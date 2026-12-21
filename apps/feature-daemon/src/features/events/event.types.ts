@@ -29,7 +29,12 @@ export interface SeatSpawnedNotice {
   readonly pid: number | undefined;
   readonly group: string | undefined;
   readonly isPipe: boolean;
+  /** Who asked for the launch, as `formatPrincipal` spells it; a requester filter matches it. Absent when unknown. */
+  readonly requester?: string | undefined;
 }
+
+/** The kinds a scoped subscriber may narrow its stream to; `diverged` is always sent. */
+export type ScopedWantedKind = "spawned" | "activity" | "exit" | "output";
 
 export type ScopedEventActivity = "working" | "idle" | "waiting" | "dead";
 
@@ -49,6 +54,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly pid: number | undefined;
       readonly group: string | undefined;
+      readonly requester: string | undefined;
       readonly isPipe: boolean;
       readonly activity: ScopedEventActivity;
     }
@@ -58,6 +64,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly activity: ScopedEventActivity;
       readonly group: string | undefined;
+      readonly requester: string | undefined;
       readonly pid: number | undefined;
       readonly isPipe: boolean | undefined;
     }
@@ -67,6 +74,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly activity: ScopedEventActivity;
       readonly group: string | undefined;
+      readonly requester: string | undefined;
       readonly pid: number | undefined;
       readonly isPipe: boolean | undefined;
     }
@@ -76,6 +84,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly exit: SeatExitNotice;
       readonly group: string | undefined;
+      readonly requester: string | undefined;
       readonly pid: number | undefined;
       readonly isPipe: boolean | undefined;
       readonly activity: "dead";
@@ -86,6 +95,7 @@ export type ScopedSeatEvent =
       readonly seq: number;
       readonly activity: ScopedEventActivity;
       readonly group: string | undefined;
+      readonly requester: string | undefined;
       readonly pid: number | undefined;
       readonly isPipe: boolean | undefined;
     };
@@ -114,8 +124,13 @@ export type SeatEvent =
 export type DeliveryOutcome = "queued" | "overflow";
 
 export interface EventLimits {
-  /** Observers on one seat, 64 in the legacy (`events/SeatEventBus.kt:65`). */
+  /**
+   * Observers on one seat, 64 in the legacy (`events/SeatEventBus.kt:65`); and the daemon's scoped subscribers that
+   * take output events, whose fan-out is most of what a subscriber costs.
+   */
   readonly maxObserversPerSeat: number;
+  /** The daemon's scoped subscribers that leave output out, counted apart from those that take it. */
+  readonly maxOutputFreeScopedObservers: number;
   /** The replay ring's payload budget, in output bytes: a hard bound, trimming included. */
   readonly replayBytes: number;
   /** The replay ring's object budget, in events (`events/SeatEventBus.kt:58`). */
@@ -140,6 +155,7 @@ export interface EventLimits {
  */
 export const DEFAULT_EVENT_LIMITS: EventLimits = {
   maxObserversPerSeat: 64,
+  maxOutputFreeScopedObservers: 256,
   replayBytes: REPLAY_SCREENFULS * REPLAY_SCREEN_UNITS,
   replayEvents: 4096,
   maxRetainedExits: 256,
@@ -156,6 +172,8 @@ export interface ObserverCapReached {
 export interface ScopedObserverCapReached {
   readonly kind: "scopedObserverCapReached";
   readonly limit: number;
+  /** Whether the full count is of subscribers that take output, or of those that leave it out. */
+  readonly isOutputTaker: boolean;
 }
 
 export interface RingEntry {

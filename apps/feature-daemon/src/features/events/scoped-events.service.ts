@@ -14,12 +14,16 @@ import type { ScopedSeatObserver } from "./seat-observer.port.ts";
 
 interface ScopedSeatMeta {
   readonly group: string | undefined;
+  readonly requester: string | undefined;
   readonly pid: number | undefined;
   readonly isPipe: boolean;
 }
 
 interface ScopedEventState {
-  readonly maxObservers: number;
+  /** Subscribers that take output events, and those that leave them out, each up to its own cap. */
+  readonly maxOutputObservers: number;
+  readonly maxOutputFreeObservers: number;
+  outputObservers: number;
   readonly logger: Logger | undefined;
   readonly registrations: Map<ScopedSeatObserver, EventRegistration>;
   readonly lastActivity: Map<SeatName, ScopedEventActivity>;
@@ -39,7 +43,7 @@ function processReplaced(state: ScopedEventState, seat: SeatName, notice: SeatRe
     state.seatMeta.set(seat, { ...meta, pid: notice.pid });
     return;
   }
-  state.seatMeta.set(seat, { group: undefined, pid: notice.pid, isPipe: true });
+  state.seatMeta.set(seat, { group: undefined, requester: undefined, pid: notice.pid, isPipe: true });
 }
 
 function nextSequence(state: ScopedEventState): number {
@@ -53,16 +57,22 @@ function metaOf(
   seat: SeatName,
 ): {
   readonly group: string | undefined;
+  readonly requester: string | undefined;
   readonly pid: number | undefined;
   readonly isPipe: boolean | undefined;
 } {
   const meta = state.seatMeta.get(seat);
-  return { group: meta?.group, pid: meta?.pid, isPipe: meta?.isPipe };
+  return { group: meta?.group, requester: meta?.requester, pid: meta?.pid, isPipe: meta?.isPipe };
 }
 
 function publishSpawned(state: ScopedEventState, seat: SeatName, notice: SeatSpawnedNotice): void {
   state.lastActivity.set(seat, "working");
-  state.seatMeta.set(seat, { group: notice.group, pid: notice.pid, isPipe: notice.isPipe });
+  state.seatMeta.set(seat, {
+    group: notice.group,
+    requester: notice.requester,
+    pid: notice.pid,
+    isPipe: notice.isPipe,
+  });
   if (state.registrations.size === 0) {
     return;
   }
@@ -74,6 +84,7 @@ function publishSpawned(state: ScopedEventState, seat: SeatName, notice: SeatSpa
       seq: nextSequence(state),
       pid: notice.pid,
       group: notice.group,
+      requester: notice.requester,
       isPipe: notice.isPipe,
       activity: "working",
     },
@@ -97,7 +108,8 @@ function publishActivity(state: ScopedEventState, seat: SeatName, activity: Scop
 }
 
 function publishOutput(state: ScopedEventState, seat: SeatName): void {
-  if (state.registrations.size === 0) {
+  // Output is most of what the stream carries: with no subscriber that takes it, nothing is built or numbered.
+  if (state.outputObservers === 0) {
     return;
   }
   fanOutScopedEvent(
@@ -127,6 +139,7 @@ function publishExited(state: ScopedEventState, seat: SeatName, exit: SeatExitNo
       seq: nextSequence(state),
       exit,
       group: meta?.group,
+      requester: meta?.requester,
       pid: exit.pid ?? meta?.pid,
       isPipe: meta?.isPipe,
       activity: "dead",
@@ -135,17 +148,35 @@ function publishExited(state: ScopedEventState, seat: SeatName, exit: SeatExitNo
   );
 }
 
+function takesOutput(observer: ScopedSeatObserver): boolean {
+  return observer.kinds === undefined || observer.kinds.has("output");
+}
+
 function registerObserver(
   state: ScopedEventState,
   observer: ScopedSeatObserver,
 ): Result<EventSubscription, ScopedObserverCapReached> {
-  if (state.registrations.size >= state.maxObservers) {
-    return err({ kind: "scopedObserverCapReached", limit: state.maxObservers });
+  const isOutputTaker = takesOutput(observer);
+  const outputFree = state.registrations.size - state.outputObservers;
+  if (isOutputTaker && state.outputObservers >= state.maxOutputObservers) {
+    return err({ kind: "scopedObserverCapReached", limit: state.maxOutputObservers, isOutputTaker: true });
+  }
+  if (!isOutputTaker && outputFree >= state.maxOutputFreeObservers) {
+    return err({
+      kind: "scopedObserverCapReached",
+      limit: state.maxOutputFreeObservers,
+      isOutputTaker: false,
+    });
   }
   state.registrations.set(observer, { isDiverged: false });
+  if (isOutputTaker) {
+    state.outputObservers += 1;
+  }
   return ok({
     unsubscribe: (): void => {
-      state.registrations.delete(observer);
+      if (state.registrations.delete(observer) && isOutputTaker) {
+        state.outputObservers -= 1;
+      }
     },
   });
 }
@@ -165,11 +196,14 @@ export interface ScopedEventHub {
 }
 
 export function createScopedEventHub(deps: {
-  readonly maxObservers: number;
+  readonly maxOutputObservers: number;
+  readonly maxOutputFreeObservers: number;
   readonly logger: Logger | undefined;
 }): ScopedEventHub {
   const state: ScopedEventState = {
-    maxObservers: deps.maxObservers,
+    maxOutputObservers: deps.maxOutputObservers,
+    maxOutputFreeObservers: deps.maxOutputFreeObservers,
+    outputObservers: 0,
     logger: deps.logger,
     registrations: new Map(),
     lastActivity: new Map(),

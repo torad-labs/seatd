@@ -103,11 +103,62 @@ describe("scoped event backpressure and caps", () => {
     const third = events.subscribeScoped({ deliver: () => "queued" });
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
-    expect(third).toEqual({ ok: false, error: { kind: "scopedObserverCapReached", limit: 2 } });
+    expect(third).toEqual({
+      ok: false,
+      error: { kind: "scopedObserverCapReached", limit: 2, isOutputTaker: true },
+    });
     if (first.ok) {
       first.value.unsubscribe();
     }
     expect(events.subscribeScoped({ deliver: () => "queued" }).ok).toBe(true);
+  });
+});
+describe("scoped subscribers that narrow their kinds", () => {
+  test("a subscriber that leaves out output counts against its own, larger cap", () => {
+    const limits = { ...DEFAULT_EVENT_LIMITS, maxObserversPerSeat: 1, maxOutputFreeScopedObservers: 2 };
+    const events = createEventService({ limits });
+    const exitsOnly = new Set(["exit"] as const);
+    const outputTaker = events.subscribeScoped({ deliver: () => "queued" });
+    const quietFirst = events.subscribeScoped({ kinds: exitsOnly, deliver: () => "queued" });
+    const quietSecond = events.subscribeScoped({ kinds: exitsOnly, deliver: () => "queued" });
+    expect([outputTaker.ok, quietFirst.ok, quietSecond.ok]).toEqual([true, true, true]);
+    expect(events.subscribeScoped({ kinds: exitsOnly, deliver: () => "queued" })).toEqual({
+      ok: false,
+      error: { kind: "scopedObserverCapReached", limit: 2, isOutputTaker: false },
+    });
+    expect(events.subscribeScoped({ kinds: new Set(["output"] as const), deliver: () => "queued" })).toEqual({
+      ok: false,
+      error: { kind: "scopedObserverCapReached", limit: 1, isOutputTaker: true },
+    });
+    if (outputTaker.ok) {
+      outputTaker.value.unsubscribe();
+    }
+    expect(events.subscribeScoped({ deliver: () => "queued" }).ok).toBe(true);
+  });
+
+  test("hears only the kinds it named, and a diverged notice whatever it named", () => {
+    const events = createEventService({ limits: DEFAULT_EVENT_LIMITS });
+    const received: ScopedSeatEvent[] = [];
+    events.subscribeScoped({
+      kinds: new Set(["spawned", "exit"] as const),
+      deliver(event: ScopedSeatEvent): DeliveryOutcome {
+        received.push(event);
+        if (event.kind === "spawned") {
+          return "overflow";
+        }
+        return "queued";
+      },
+    });
+    const seat = seatNamed("worker-k");
+    events.spawned(seat, { pid: FIRST_PID, group: "workers", isPipe: false, requester: "seat:lead" });
+    events.output(seat, UTF8.encode("left-out"));
+    events.activityChanged(seat, "idle");
+    events.exited(seat, { code: 0, signal: undefined, end: "natural", pid: FIRST_PID, labels: {} });
+    expect(received.map((event) => [event.kind, event.requester])).toEqual([
+      ["spawned", "seat:lead"],
+      ["diverged", "seat:lead"],
+      ["exit", "seat:lead"],
+    ]);
   });
 });
 function collectingObserver(): {

@@ -322,7 +322,8 @@ export function createEventService(deps: EventServiceDeps): EventService {
     logger: deps.logger,
     channels: new Map(),
     scoped: createScopedEventHub({
-      maxObservers: deps.limits.maxObserversPerSeat,
+      maxOutputObservers: deps.limits.maxObserversPerSeat,
+      maxOutputFreeObservers: deps.limits.maxOutputFreeScopedObservers,
       logger: deps.logger,
     }),
     retainedExits: [],
