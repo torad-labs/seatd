@@ -82,6 +82,40 @@ test("an effort agy refused at open is answered in agy's words when the close la
   }
 });
 
+test("an open that refuses effort then fails on mode leaves the requested effort for the retry", async () => {
+  const first = scriptedAgy({
+    refuse(method: string, params: JsonRecord): string | undefined {
+      if (params.configId === "thought_level") {
+        return NO_MAX;
+      }
+      if (method === "session/set_mode") {
+        return "mode refused";
+      }
+    },
+  });
+  const harness = createSessionHarness({ argv: [`--model=${NEON}`, "--effort=max"], agy: first });
+  const stdin = createLineStream();
+  const running = runAcpSession(startingInTurn(harness, [first, scriptedAgy()]), stdin.iterable);
+  stdin.push(controlLine("init", { subtype: "initialize" }));
+  await waitUntil(() => findControlReply(harness.emitted, "init") !== undefined);
+  stdin.push(controlLine("failed", { subtype: "get_settings" }));
+  await waitUntil(() => findControlReply(harness.emitted, "failed") !== undefined);
+  stdin.push(controlLine("retry", { subtype: "set_model", model: NEON }));
+  await waitUntil(() => findControlReply(harness.emitted, "retry") !== undefined);
+  stdin.push(controlLine("read", { subtype: "get_settings" }));
+  await waitUntil(() => findControlReply(harness.emitted, "read") !== undefined);
+  stdin.end();
+  await running;
+
+  expect(findControlReply(harness.emitted, "failed")).toMatchObject({
+    response: { subtype: "error", error: expect.stringContaining("mode refused") },
+  });
+  expect(findControlReply(harness.emitted, "retry")).toMatchObject({ response: { subtype: "success" } });
+  expect(findControlReply(harness.emitted, "read")).toMatchObject({
+    response: { response: { effective: { effortLevel: "max" } } },
+  });
+});
+
 /** The guard on the level: the words of a refusal are only ever given to a change that asked for that same level. */
 test("a level never sent to agy is not answered with another level's refusal", async () => {
   const held = Promise.withResolvers<void>();

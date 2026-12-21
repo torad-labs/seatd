@@ -124,14 +124,19 @@ function takeEffortBack(state: AcpSessionState, snapshot: Pick<OpenedSnapshot, "
   }
 }
 
-/** The spawn, with the level put back when it throws, so a failed open leaves the session as it found it. */
+/** Put the level back whether a failed open returns no agent or throws. */
 async function openOrTakeEffortBack(
   state: AcpSessionState,
   wakeup: WakeupCoordinator,
   options: Parameters<typeof spawnLiveAcp>[2],
 ): Promise<OpenedAcpResult> {
   try {
-    return await spawnLiveAcp(state, wakeup, options);
+    const opened = await spawnLiveAcp(state, wakeup, options);
+    // A failed open omits the refusal from its result. Restore from the callback before clearing it.
+    if (opened.live === undefined) {
+      takeEffortBack(state, options);
+    }
+    return opened;
   } catch (error: unknown) {
     takeEffortBack(state, options);
     throw error;
@@ -185,9 +190,6 @@ async function openAndAdoptLiveSession(
   // `agy` refused it (`onEffortRefused`). An `agy` that took it leaves no refusal to report.
   if (opened.effortRefusal === undefined) {
     state.effortRefusal = undefined;
-  }
-  if (opened.live === undefined) {
-    takeEffortBack(state, snapshot);
   }
   if (opened.pendingHandoff !== undefined) {
     state.pendingHandoff = opened.pendingHandoff;
