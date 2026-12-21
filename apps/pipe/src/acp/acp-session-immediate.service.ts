@@ -107,6 +107,7 @@ async function cancelQueuedMessage(
   }
   const [cancelled] = state.queuedActions.splice(matchIndex, 1);
   state.stoppedMessages?.delete(messageUuid);
+  state.interaction.settleInput(messageUuid, { status: "withdrawn", reason: "cancelled" });
   if (cancelled?.kind === "user" && cancelled.peerDelivery !== undefined) {
     cancelled.peerDelivery.drop("message cancelled");
   } else {

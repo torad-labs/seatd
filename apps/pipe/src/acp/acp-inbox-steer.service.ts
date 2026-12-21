@@ -36,6 +36,7 @@ const DEFAULT_CANCEL_TIMEOUT_MS = 8000;
  * message sent after that turn.
  */
 function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): void {
+  state.interaction.requeue(entry.uuid, "given back");
   const order = entry.steerOrder ?? 0;
   const isStopped = state.stoppedMessages?.has(entry.uuid) === true;
   const at = state.queuedActions.findIndex((queued) => {
@@ -146,6 +147,7 @@ function observeQueuedPeerDrop(
     if (position >= 0) {
       state.queuedActions.splice(position, 1);
     }
+    state.interaction.settleInput(entry.uuid, { status: "dropped", reason: "peer_delivery_dropped" });
     live?.drawer.recordQueueOperation({
       operation: "remove",
       commandUuid: entry.uuid,

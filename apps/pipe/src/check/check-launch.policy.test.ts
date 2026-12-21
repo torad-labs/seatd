@@ -16,6 +16,7 @@ const FOLDERS = {
   work: "/run/check/work",
   config: "/run/check/config",
   wire: "/run/check/wire",
+  witness: "/run/check/witness",
 };
 
 test("a check's translator carries no seat or session of the person's, and the run's own marks by the table", () => {
@@ -50,6 +51,7 @@ test("a check's translator carries no seat or session of the person's, and the r
       [SEATD_VARIABLE.checkRecordLead.current, ""],
       [SEATD_VARIABLE.checkRecordWire.current, "/run/check/wire"],
       [SEATD_VARIABLE.checkRecordAgent.current, "/opt/agy/agy"],
+      [SEATD_VARIABLE.checkInteractionWitness.current, "/run/check/witness"],
     ]),
   );
 });

@@ -25,6 +25,7 @@ const SOURCES: readonly ObservationSource[] = [
   "toAgent",
   "fromAgent",
   "transcript",
+  "driver",
 ];
 
 interface KeptRuns {

@@ -13,6 +13,7 @@ import {
 import { hostSignals } from "../composition/platform.ts";
 import type { AgentCheck } from "./check-data.types.ts";
 import { type CheckEnv, variableOf } from "./check-env.policy.ts";
+import { followWitness, WITNESS_FILE } from "./check-interaction.adapter.ts";
 import { KEPT_TIMELINE_FILE } from "./check-kept.policy.ts";
 import {
   CHECK_RUN_VARIABLE,
@@ -139,6 +140,7 @@ function prepareFolders(start: SessionStart): RunFolders {
     work: `${start.folder}/work`,
     config: `${start.folder}/config`,
     wire: `${start.folder}/wire.jsonl`,
+    witness: `${start.folder}/${WITNESS_FILE}`,
   };
   for (const place of [folders.bin, folders.work, folders.config]) {
     makeFolderSync(place);
@@ -191,9 +193,11 @@ function followAgent(
       timeline.observe({ source, record, at });
     }
   });
+  const witness = followWitness(input.folders.witness, timeline.observe);
   let transcript: Tail | undefined;
   const poll = async (): Promise<void> => {
     await wire.poll();
+    await witness.poll();
     const conversation = timeline.conversation();
     if (transcript === undefined && conversation !== undefined) {
       const path = expandHomePath(

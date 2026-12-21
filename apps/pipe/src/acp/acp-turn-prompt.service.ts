@@ -201,6 +201,7 @@ function sendUserPrompt(
       isPlanMode,
     });
   }
+  state.interaction.dispatch(live.connection, [entry.uuid, ...others]);
   const answered = live.connection.request("session/prompt", { sessionId: live.acpSessionId, prompt });
   void answered.then(
     (answer: AcpAnswer): void => settleRosterAt(state, answer),

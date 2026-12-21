@@ -17,6 +17,7 @@ import type { AcpContextState } from "./acp-context.types.ts";
 import { controlError } from "./acp-control-frames.policy.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { HookSessionState } from "./acp-hooks.types.ts";
+import type { InteractionTrace } from "./acp-interaction.service.ts";
 import type { LaunchRules } from "./acp-launch-rules.policy.ts";
 import type { ExternalHttpRoutes } from "./acp-mcp-external.policy.ts";
 import type { McpEvidence } from "./acp-mcp-readback.service.ts";
@@ -94,6 +95,8 @@ interface AcpSessionState {
   /** The Desktop session id the record carries until `agy` opens (`--resume`, `--session-id` or a fresh id). */
   readonly earlySessionId: string;
   readonly steer: TurnSteerState;
+  /** What the session took in and how each turn went, told as facts (`acp-interaction.service.ts`). */
+  readonly interaction: InteractionTrace;
   /** Skills and commands on disk, read once before `agy` first opens. */
   discovered: DiscoveredSkills | undefined;
   live: LiveSession | undefined;

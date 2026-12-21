@@ -1,0 +1,110 @@
+import { expect, test } from "bun:test";
+import {
+  assistantTexts,
+  barrier,
+  CANCELLED,
+  callTool,
+  closeScene,
+  END_TURN,
+  endedTurns,
+  type InteractionScene,
+  interactionScene,
+  results,
+  say,
+  send,
+  think,
+} from "./_acp-interaction-scene.ts";
+import { waitUntil } from "./_acp-wait.ts";
+import type { AcpAnswer, WakeupTranscriptStep } from "./acp.types.ts";
+
+/*
+ * A turn's reply, as the trace tells it through the real session: exactly the text of `agy`'s last answer, never its
+ * progress words before a tool call, its thoughts, or an attempt it threw away; the transcript's copy of it is its
+ * evidence, and a late copy over ACP does not say it twice. A turn stopped or failed has no reply. Desktop's result
+ * text stays empty throughout: the reply is the trace's, not a change to what Desktop is shown.
+ */
+
+const A = "5eed0000-0000-4000-8000-0000000000a1";
+const REFUSED: AcpAnswer = { kind: "result", result: { stopReason: "refusal" } };
+
+function plannerStep(content: string, isDiscarded = false): WakeupTranscriptStep {
+  return { kind: "planner", thinking: "", content, toolCalls: [], usage: undefined, isDiscarded };
+}
+
+async function saidAll(scene: InteractionScene, text: string): Promise<void> {
+  say(scene.agys[0], text);
+  await barrier(scene.agys[0]);
+}
+
+async function turnOf(
+  scene: InteractionScene,
+  steps: () => Promise<void>,
+  answer: AcpAnswer = END_TURN,
+): Promise<void> {
+  send(scene, A);
+  await waitUntil(() => scene.prompts.length === 1, "A given to agy");
+  await steps();
+  scene.prompts[0]?.resolve(answer);
+  await waitUntil(() => results(scene).length === 1, "A's result");
+}
+
+test("the reply is exactly the last answer, split, spaced and in any script, past progress words, a tool, a thought and a dropped attempt", async () => {
+  const scene = await interactionScene();
+  const [agy] = scene.agys;
+  try {
+    await turnOf(scene, async () => {
+      say(agy, "Let me look at the files.");
+      callTool(agy, "call-1");
+      think(agy, "Which one holds it?");
+      say(agy, "A first draft");
+      await barrier(agy);
+      scene.wakeup.emit(plannerStep("A first draft", true));
+      say(agy, "  Found it:\n");
+      say(agy, "naïve café — ✓ 42 \n");
+      await barrier(agy);
+    });
+  } finally {
+    await closeScene(scene);
+  }
+
+  const [turn] = endedTurns(scene);
+  expect(turn?.outcome).toBe("succeeded");
+  expect(turn?.reply?.text).toBe("  Found it:\nnaïve café — ✓ 42 \n");
+  expect(results(scene)).toEqual([`${A} false ""`]);
+});
+
+test("the transcript's copy of the answer is its evidence, and a late copy over ACP does not give the reply twice", async () => {
+  const scene = await interactionScene();
+  const [agy] = scene.agys;
+  try {
+    await turnOf(scene, async () => {
+      scene.wakeup.emit(plannerStep("The answer is 42."));
+      say(agy, "The answer is 42.");
+      await barrier(agy);
+    });
+  } finally {
+    await closeScene(scene);
+  }
+
+  const [turn] = endedTurns(scene);
+  expect(turn).toMatchObject({
+    outcome: "succeeded",
+    reply: { text: "The answer is 42.", evidence: "transcript" },
+  });
+  expect(assistantTexts(scene).join("")).toBe("The answer is 42.");
+});
+
+test("a turn stopped or refused has no reply, whatever agy had said", async () => {
+  const stopped = await interactionScene();
+  const refused = await interactionScene();
+  try {
+    await turnOf(stopped, () => saidAll(stopped, "Half an answer"), CANCELLED);
+    await turnOf(refused, () => saidAll(refused, "Half an answer"), REFUSED);
+  } finally {
+    await closeScene(stopped);
+    await closeScene(refused);
+  }
+
+  expect(endedTurns(stopped).map((turn) => [turn.outcome, turn.reply])).toEqual([["interrupted", undefined]]);
+  expect(endedTurns(refused).map((turn) => [turn.outcome, turn.reply])).toEqual([["failed", undefined]]);
+});

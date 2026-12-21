@@ -3,6 +3,7 @@ import type { AcpSessionDeps, WakeupWatcher, WakeupWatchPort } from "./acp.types
 import { createOpenCards } from "./acp-card-close.service.ts";
 import { EMPTY_USAGE } from "./acp-control.policy.ts";
 import { createHookSessionState } from "./acp-hook-runs.service.ts";
+import { sessionInteractionTrace } from "./acp-interaction.service.ts";
 import { openLiveAcpSession } from "./acp-open.service.ts";
 import { createPlaceGrants } from "./acp-place-grants.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -57,6 +58,7 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     sessionRecord: sessionRecordLifetime(deps.openSessionRecord(earlySessionId), earlySessionId),
     earlySessionId,
     steer: createTurnSteerState(),
+    interaction: sessionInteractionTrace(deps, earlySessionId),
     openingConnections: new Set(),
     commands: [],
     appliedMcp: [],

@@ -80,6 +80,11 @@ interface InboxDrop {
 /** Before native open, the published process record already names the Desktop transcript. */
 async function persistInboxDrop(state: AcpSessionState, drop: InboxDrop): Promise<boolean> {
   const { live, uuid, reason } = drop;
+  let status: "withdrawn" | "dropped" = "dropped";
+  if (reason === "cleared_on_cancel") {
+    status = "withdrawn";
+  }
+  state.interaction.settleInput(uuid, { status, reason });
   const record: QueueOperationRecord = { operation: "remove", commandUuid: uuid, content: undefined, reason };
   try {
     if (live === undefined) {

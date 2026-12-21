@@ -1,0 +1,130 @@
+import type { FactHead, InputOrigin, InteractionEvidence, InteractionFact } from "./acp-interaction.types.ts";
+import { detachInput, emit, emitInput, removeFrom } from "./acp-interaction-facts.service.ts";
+import type { OpenInput, OpenTurn, TraceState } from "./acp-interaction-state.types.ts";
+
+/*
+ * The interaction trace's inputs: taken in, given to `agy`, confirmed in a turn, given back, withdrawn or refused. Only
+ * what `agy` did with an input moves it into a turn: being sent is never entry, and an admission never touches a turn.
+ */
+
+function admitInput(
+  state: TraceState,
+  input: string,
+  admission: { readonly origin: InputOrigin; readonly isAnonymous: boolean },
+): void {
+  // An input still open keeps its own course: a second admission of it says nothing and changes nothing.
+  if (state.inputs.has(input)) {
+    return;
+  }
+  state.inputs.set(input, { status: "admitted", generation: undefined, turn: undefined });
+  emit(
+    state,
+    undefined,
+    (head: FactHead): InteractionFact => ({
+      ...head,
+      kind: "input",
+      input,
+      status: "admitted",
+      turn: undefined,
+      evidence: undefined,
+      origin: admission.origin,
+      isAnonymous: admission.isAnonymous,
+    }),
+  );
+}
+
+function isInTurn(turn: OpenTurn | undefined, input: string): boolean {
+  return (
+    turn !== undefined &&
+    (turn.opener === input ||
+      turn.unconfirmed.includes(input) ||
+      turn.contributors.some((contributor) => contributor.input === input))
+  );
+}
+
+/** The inputs were given to `agy` on the connection in one prompt: into its open turn, or the turn they will open. */
+function dispatchInputs(state: TraceState, connection: object, inputs: readonly string[]): void {
+  const held = state.bound.get(connection);
+  if (held === undefined) {
+    return;
+  }
+  // Given again into the turn that holds it already, an input is the same part of that turn.
+  const fresh = inputs.filter((input) => !(isInTurn(held.turn, input) || held.waiting.includes(input)));
+  for (const input of fresh) {
+    detachInput(state, input);
+    let turn: string | undefined;
+    if (held.turn !== undefined && held.turn.opener !== null) {
+      held.turn.unconfirmed.push(input);
+      turn = held.turn.id;
+    } else {
+      held.waiting.push(input);
+    }
+    state.inputs.set(input, { status: "dispatched", generation: held.generation, turn });
+    emitInput(state, input, { status: "dispatched", generation: held.generation, turn, evidence: "sent" });
+  }
+}
+
+/** Moves the confirmed input into its turn: an opener entered it, any other input joined it. Once only. */
+function confirmInput(
+  state: TraceState,
+  connection: object,
+  confirmed: { readonly input: string; readonly evidence: InteractionEvidence },
+): void {
+  const { input, evidence } = confirmed;
+  const turn = state.bound.get(connection)?.turn;
+  const open: OpenInput | undefined = state.inputs.get(input);
+  if (turn === undefined || open === undefined || open.turn !== turn.id) {
+    return;
+  }
+  if (turn.opener === input) {
+    if (turn.openerEvidence === undefined) {
+      turn.openerEvidence = evidence;
+      open.status = "entered";
+      emitInput(state, input, { status: "entered", generation: open.generation, turn: turn.id, evidence });
+    }
+    return;
+  }
+  // One given back that `agy` read in the turn after all is that turn's too.
+  if (!(removeFrom(turn.unconfirmed, input) || open.status === "requeued")) {
+    return;
+  }
+  turn.contributors.push({ input, evidence });
+  open.status = "absorbed";
+  emitInput(state, input, { status: "absorbed", generation: open.generation, turn: turn.id, evidence });
+}
+
+function requeueInput(state: TraceState, input: string, reason: string): void {
+  const open = state.inputs.get(input);
+  if (open === undefined || open.status === "requeued" || open.status === "admitted") {
+    return;
+  }
+  // An opener given back leaves with its turn, which ends as given back.
+  if ([...state.bound.values()].some((held) => held.turn?.opener === input)) {
+    return;
+  }
+  detachInput(state, input);
+  // It keeps the turn it was given into: `agy` reading it there after all still makes it that turn's.
+  open.status = "requeued";
+  emitInput(state, input, { status: "requeued", generation: open.generation, turn: open.turn, reason });
+}
+
+function settleInput(
+  state: TraceState,
+  input: string,
+  settled: { readonly status: "withdrawn" | "dropped"; readonly reason: string },
+): void {
+  const open = state.inputs.get(input);
+  if (open === undefined) {
+    return;
+  }
+  detachInput(state, input);
+  state.inputs.delete(input);
+  emitInput(state, input, {
+    status: settled.status,
+    generation: open.generation,
+    turn: open.turn,
+    reason: settled.reason,
+  });
+}
+
+export { admitInput, confirmInput, dispatchInputs, requeueInput, settleInput };

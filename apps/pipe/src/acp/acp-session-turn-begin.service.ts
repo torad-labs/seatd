@@ -56,6 +56,7 @@ function beginPromptTurn(
   if (!prompt.isResent && work?.uuid === prompt.uuid) {
     tellCommandLifecycle(state, { entry: work, lifecycle: "started", live });
   }
+  state.interaction.openTurn(live.connection, prompt.uuid);
   live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
   if (compactsBeforeAnswering(state)) {
     live.drawer.showCompacting();

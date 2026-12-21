@@ -27,6 +27,7 @@ import {
 import { readGatewayModels } from "./acp-gateway-models.adapter.ts";
 import type { GatewayModels } from "./acp-gateway-models.policy.ts";
 import { hookEdgesOf } from "./acp-hook-edges.adapter.ts";
+import { interactionWitnessOf } from "./acp-interaction-witness.adapter.ts";
 import { startSdkMcpBridge } from "./acp-mcp-bridge.adapter.ts";
 import { readMcpShare } from "./acp-mcp-share.adapter.ts";
 import { desktopModelIdsOf } from "./acp-model-ids.policy.ts";
@@ -214,6 +215,8 @@ async function runAcpProcess(
   launcher: LauncherWatch,
   host: { readonly canSeeWrites: boolean },
 ): Promise<void> {
+  // Read before anything is started here, so no child is given the witness file's name.
+  const observeInteraction = interactionWitnessOf(process.env, log);
   const launch = parseClaudeArgs(bridge.restArgv, {
     fallbackVersion: await resolveFallbackClaudeVersion(bridge.restArgv, Bun.env),
   });
@@ -227,7 +230,7 @@ async function runAcpProcess(
     signals.cleanup.add((): void => registration?.close());
   }
   const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration, ...host });
-  await runAcpSession(edgesBehind(deps, launcher), linesOfBytes(process.stdin), {
+  await runAcpSession(edgesBehind({ ...deps, observeInteraction }, launcher), linesOfBytes(process.stdin), {
     shutdown: Promise.race([signals.requested, launcher.closing]),
     onPart: signals.cleanup.add,
   });

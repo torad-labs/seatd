@@ -185,6 +185,8 @@ function askDesktop(
       (card.name === START_SESSION && state.launchRules?.isDenied === true) ||
       verdictOf(state, card, call) === "deny",
   });
+  // Told before Desktop is asked: the prompt is open from here, in the turn open on this connection now.
+  state.interaction.openPrompt(live.connection, { prompt: questionId, native: JSON.stringify(request.id) });
   tellSessionState(state, live);
   const isRuleAsk = rules?.shouldAsk === true || verdict === "ask";
   state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card, ...metadata, isRuleAsk }));

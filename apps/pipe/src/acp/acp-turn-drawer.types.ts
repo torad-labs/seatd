@@ -1,6 +1,7 @@
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { JsonRecord, SubagentWatcher, SubagentWatchPort, TranscriptStore } from "./acp.types.ts";
 import type { FrameContext } from "./acp-frames.policy.ts";
+import type { TurnOutput } from "./acp-interaction.types.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import type { ActiveTaskSummary, TrackedTaskMeta } from "./acp-task.types.ts";
 import type { LaunchBindings, LifecycleLedger, TaskLifecycle } from "./acp-task-lifecycle.types.ts";
@@ -45,6 +46,8 @@ interface TurnDrawerDeps {
   readonly turnTimer?: PipeTimer | undefined;
   writeLine(line: JsonRecord): void;
   readonly log?: ((line: string) => void) | undefined;
+  /** What a drawn turn drew: its text, and each tool call, before which its text was progress, not its reply. */
+  readonly onTurnOutput?: ((output: TurnOutput) => void) | undefined;
 }
 
 /** A Desktop stop of a subagent whose conversation is not known yet (`acp-subagent-stop.service.ts`). */

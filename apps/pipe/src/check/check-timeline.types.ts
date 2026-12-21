@@ -7,8 +7,11 @@ import type { JsonRecord } from "../acp/acp-json.types.ts";
  * alone (`check-questions.policy.ts`), so a kept record can be answered again later without the agent.
  */
 
-/** Where a line was seen: Desktop's side of the translator, the agent's side of it, or the agent's transcript. */
-type ObservationSource = "desktopIn" | "desktopOut" | "toAgent" | "fromAgent" | "transcript";
+/**
+ * Where a line was seen: Desktop's side of the translator, the agent's side of it, the agent's transcript, or the
+ * translator's own interaction witness (`check-interaction-record.policy.ts`), which the agent never writes.
+ */
+type ObservationSource = "desktopIn" | "desktopOut" | "toAgent" | "fromAgent" | "transcript" | "driver";
 
 interface Observation {
   /** Milliseconds since the epoch, from the clock of the process that saw the line. */
