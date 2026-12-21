@@ -155,6 +155,13 @@ const crashArb: fc.Arbitrary<ModelOp> = fc.record({
   row: rowArb,
   at: fc.constantFrom("beforeSignal" as const, "afterSignal" as const),
 });
+/** As many records as a Stop writes are told apart: its rows, its launch's marks and a dispute. */
+const MAX_KEPT = 8;
+const unwrittenArb: fc.Arbitrary<ModelOp> = fc.record({
+  kind: fc.constant("unwritten" as const),
+  row: rowArb,
+  kept: fc.array(fc.boolean(), { minLength: 1, maxLength: MAX_KEPT }),
+});
 const launcherArb: fc.Arbitrary<ModelOp> = fc.record({
   kind: fc.constant("launcher" as const),
   becomes: fc.constantFrom("unreadOnce" as const, "replaced" as const),
@@ -185,6 +192,7 @@ const anyOpArb: fc.Arbitrary<ModelOp> = fc.oneof(
   { weight: 3, arbitrary: stopArb },
   { weight: 1, arbitrary: exitArb },
   { weight: 1, arbitrary: crashArb },
+  { weight: 2, arbitrary: unwrittenArb },
   { weight: 1, arbitrary: launcherArb },
 );
 

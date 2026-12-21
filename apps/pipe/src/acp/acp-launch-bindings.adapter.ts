@@ -1,4 +1,5 @@
 import {
+  readCallBindingSync,
   readLaunchBindingSync,
   readLaunchCallSync,
   readLaunchTokenSync,
@@ -59,6 +60,7 @@ function launchBindingsOf(
     callOf: (taskName: string): NamedPart => read(taskName, readLaunchCallSync),
     tokenOf: (name: string): NamedPart => read(name, readLaunchTokenSync),
     bindingOf: (name: string): NamedLaunch => read(name, readLaunchBindingSync),
+    callBindingOf: (callId: string): NamedLaunch => read(callId, readCallBindingSync),
   };
 }
 

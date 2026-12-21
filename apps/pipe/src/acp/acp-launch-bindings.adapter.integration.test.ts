@@ -81,6 +81,21 @@ test("a task name two launches claimed is ambiguous", () => {
   expect(bindings.callOf(task)).toBe("ambiguous");
 });
 
+test("a call id whose own record is not there while a task's record names its launch reads as not read, never as none", () => {
+  const dir = witnessDir();
+  const bindings = launchBindingsOf({ dir }, (): void => undefined);
+  announce(dir, "call-a", STEP);
+  // The id's own record is moved away; the task's record of the same launch stays.
+  const own = recordOf(dir, "call-a");
+  run("mv", own, `${own}.away`);
+  expect(bindings.bindingOf?.("call-a")).toBeUndefined();
+  expect(bindings.callBindingOf?.("call-a")).toBe("unreadable");
+  // An id nothing was ever announced for is still none, and one whose record is back reads as it says.
+  expect(bindings.callBindingOf?.("call-z")).toBeUndefined();
+  run("mv", `${own}.away`, own);
+  expect(bindings.callBindingOf?.("call-a")).toMatchObject({ callId: "call-a", task: "conv-1/task-4" });
+});
+
 test("a witness folder that is gone answers nothing", () => {
   const dir = witnessDir();
   const bindings = launchBindingsOf({ dir }, (): void => undefined);

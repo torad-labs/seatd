@@ -258,9 +258,9 @@ test("a released command whose launch is disputed within that moment is not reti
   const rows = releasedBesideForeground(scene);
   expect(scene.drawer.lifecycleOfRow(rows.released)).toMatchObject({ launch: launchToken(scene, STEP_A) });
   expect(scene.drawer.endUnconfirmedTask(taskName(STEP_A))).toBe(false);
-  // Within the moment the witness records a second launch under the task's name, and the row's launch is asked
-  // again: the name is no one launch's, so the row is bound to none from here.
-  announce(scene, { names: ["call-other", taskName(STEP_A)], step: STEP_LATER });
+  // Within the moment the witness records a second launch under the call's own id and the task's name, and the row's
+  // launch is asked again: neither name is one launch's, so the row is bound to none from here.
+  announce(scene, { names: ["call-a", taskName(STEP_A)], step: STEP_LATER });
   scene.drawer.taskToStop(rows.released);
   expect(scene.drawer.lifecycleOfRow(rows.released)).toMatchObject({ launch: "conflict" });
 

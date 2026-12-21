@@ -1,7 +1,9 @@
 import { rmSync } from "node:fs";
+import { ledgerOf } from "./launch-stop-ledger-files.adapter.ts";
 import { mintLaunchTokenSync } from "./launch-token.adapter.ts";
 import {
   appendPrivateRecordSync,
+  listPrivateFolderSync,
   type RecordMaking,
   type RecordWrite,
   readPrivateRecordSync,
@@ -215,6 +217,48 @@ function readLaunchBindingSync(
 }
 
 /**
+ * Whether a launch announced for the call `callId` is recorded under a task's name: `unreadable` when the task names
+ * cannot all be read. Each binding is written under every name of its launch, the call's own id first, so one found
+ * here while nothing is recorded under the call's own id is a record of the call that is not where it should be.
+ */
+function isCallUnderTaskSync(dir: string, callId: string): boolean | "unreadable" {
+  const listed = listPrivateFolderSync(`${dir}/names`);
+  if (listed.kind === "absent") {
+    return false;
+  }
+  if (listed.kind === "refused") {
+    return "unreadable";
+  }
+  for (const file of listed.names.filter((name) => name.startsWith("task."))) {
+    const lines = (readIfPresent(`${dir}/names/${file}`) ?? "").split("\n");
+    if (lines.some((line) => line.split(" ")[1] === callId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * What is recorded under a call's own id, read as `readLaunchBindingSync` reads it, for a call whose id is used again:
+ * what that id held until then is the earlier uses'. Nothing recorded there while a launch of the call is recorded
+ * under a task's name is a record that is not whole (`isCallUnderTaskSync`), and is read as `unreadable`: which
+ * launches the earlier uses own is then not known.
+ */
+function readCallBindingSync(
+  dir: string,
+  callId: string,
+): BindingRead<{ readonly token: string; readonly callId: string; readonly task: string | undefined }> {
+  const found = readLaunchBindingSync(dir, callId);
+  if (found !== undefined) {
+    return found;
+  }
+  if (isCallUnderTaskSync(dir, callId) === false) {
+    return undefined;
+  }
+  return "unreadable";
+}
+
+/**
  * The call a name was announced with, by the one binding that claims the name. It is read from that binding itself,
  * so it is known even when the call's own id was announced again since and no longer names one launch.
  */
@@ -258,11 +302,14 @@ function readLaunchRecordSync(dir: string, name: string): LaunchRecord | "ambigu
 
 function removeLaunchWitnessDirSync(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
+  // What its stops did, kept beside it, goes once the folder has gone.
+  rmSync(ledgerOf(dir), { recursive: true, force: true });
 }
 
 export type { AnnouncedCall };
 export {
   announceLaunchSync,
+  readCallBindingSync,
   readLaunchArrivalsSync,
   readLaunchBindingSync,
   readLaunchCallSync,

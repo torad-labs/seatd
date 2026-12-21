@@ -66,6 +66,21 @@ test("the lanes' own runs include a turn ended over an open call, its id's next 
   });
 });
 
+test("the lanes' own runs press Stops with only some of their writes kept, the first two in either order and neither", () => {
+  const runs = LANES.flatMap((lane) => fc.sample(modelOpsArb, { numRuns: RUNS, seed: SEED + lane }));
+  const kept = new Set(
+    runs.flatMap((ops) =>
+      ops.flatMap((op) => {
+        if (op.kind !== "unwritten") {
+          return [];
+        }
+        return [`${op.kept[0] === true}/${op.kept[1 % op.kept.length] === true}`];
+      }),
+    ),
+  );
+  expect([...kept].sort()).toEqual(["false/false", "false/true", "true/false", "true/true"]);
+});
+
 test("the model sees a command ended by a signal no Stop of its own invocation sent, so a run with none found has looked", async () => {
   // Nothing under test sends this signal: the test ends the command itself, after the second operation, with the
   // signal a Stop sends. The same run without it is clean.

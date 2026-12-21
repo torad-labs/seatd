@@ -3,10 +3,12 @@ import {
   listRowIdsSync,
   readLaunchSync,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
+import { settleOwnerSync } from "../adapters/host-files/launch-owner-files.adapter.ts";
 import { removeLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { classOf, sweptLaunchIn } from "./acp-carried-class.adapter.ts";
 import type { Runtime, SweepBounds } from "./acp-carried-folders.adapter.ts";
 import { isRecordedHere, maySweep, originScopeOf } from "./acp-carried-launches.policy.ts";
+import { isEveryFieldNamed } from "./acp-carried-names.policy.ts";
 import { isOwnerAsWritten } from "./acp-carried-owner.policy.ts";
 import { ownerIn, rowIn, rowOfRead } from "./acp-carried-reads.adapter.ts";
 import { type FolderOrigin, type FolderOwner, rowTextOf } from "./acp-carried-records.policy.ts";
@@ -173,8 +175,10 @@ async function sweep(runtime: Runtime, dir: string, pass: SweepPass): Promise<vo
   }
   const lease = taken.value;
   try {
+    settleOwnerSync(dir);
     const read = ownerIn(dir, runtime.options);
-    if (read.kind !== "owner") {
+    if (read.kind !== "owner" || !isEveryFieldNamed(read.owner)) {
+      // A record that names no one in words where it says a name does not say whose the folder is.
       return;
     }
     const { origin } = read.owner;

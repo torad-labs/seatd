@@ -16,7 +16,7 @@ import {
   startJob,
   tookSignal,
 } from "./_acp-stop-commands.ts";
-import { endAfter, refusalIn } from "./_acp-stop-frames.ts";
+import { endAfter, refusalIn, rowsOf } from "./_acp-stop-frames.ts";
 import {
   deafCommand,
   finishingCommand,
@@ -206,7 +206,7 @@ test("a command that had ended by itself before Stop was pressed keeps its own e
   });
 });
 
-test("a command with no binding, or a task two calls claim, is refused with the reason and nothing is signalled", async () => {
+test("a command with no binding is refused with the reason and signalled nothing; of two calls announced as one task, Stop on the task's row ends the call it was told for alone", async () => {
   await inSession(async (session) => {
     const command = plainCommand(session.world);
     // A backend that ignores the hook's command line: the shell runs unmarked, so no launch is recorded for it.
@@ -215,7 +215,7 @@ test("a command with no binding, or a task two calls claim, is refused with the 
     await callBegun(session, unbound);
     await launch(session, unbound, { isUnmarked: true });
     const unboundRow = await leftRunning(session, unbound);
-    // Two calls announced at one step both claim the task that step makes.
+    // Two calls announced at one step: the task that step makes is the first's, and the second owns a name of its own.
     const claimant = jobOf(session, { name: "claimant", command });
     const rival = jobOf(session, { name: "rival", command, step: claimant.step });
     await announce(session, claimant);
@@ -228,14 +228,16 @@ test("a command with no binding, or a task two calls claim, is refused with the 
     await answer(session, "Three are running.");
 
     const replies = [await stop(session, unboundRow), await stop(session, sharedRow)];
-    expect(replies.map((reply) => reply.kind)).toEqual(["refused", "refused"]);
-    await turn(session, "Are they all still there?");
+    expect(replies.map((reply) => reply.kind)).toEqual(["refused", "stopped"]);
+    await gone(session, claimant);
+    await turn(session, "Are the others still there?");
     await beatsAgain(session, unbound);
-    await beatsAgain(session, claimant);
     await beatsAgain(session, rival);
     expect(runningRowFaults(session, { job: unbound, row: unboundRow })).toEqual([]);
-    expect(runningRowFaults(session, { job: claimant, row: sharedRow })).toEqual([]);
+    expect(isRunning(rival)).toBe(true);
+    expect(rowsOf(session.world.frames, rival.callId).flatMap((row) => toldOf(session, row))).toEqual([]);
     expect(await closeSession(session)).toBe(0);
+    expect(toldOf(session, sharedRow)).toEqual(["stopped"]);
     expect(falseEnds(session)).toEqual([]);
   });
 });

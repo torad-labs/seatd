@@ -112,6 +112,12 @@ type ModelOp =
    */
   | { readonly kind: "revert"; readonly row: number }
   /**
+   * A row's Stop is pressed, and the translator then ends with only some of the records that Stop wrote on disk, as
+   * when it died between two of its writes, and the session is resumed. `kept` picks them, in the order of their
+   * paths: any set of them, and so every prefix of every order of the Stop's writes (`_acp-ownership-reverts.ts`).
+   */
+  | { readonly kind: "unwritten"; readonly row: number; readonly kept: readonly boolean[] }
+  /**
    * What the host says of the launcher from now on: nothing readable for a moment and then the same process again,
    * or another process in its place.
    */

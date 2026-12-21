@@ -12,9 +12,10 @@ import {
 } from "./acp-subagent-cancel.service.ts";
 import type { SubagentAcknowledgement } from "./acp-subagent-join.policy.ts";
 import { abandonAwaitedStops, awaitSubagentStop, closeEndWatches } from "./acp-subagent-stop.service.ts";
-import { type LaunchBinding, launchOf } from "./acp-task-launch.service.ts";
+import { type LaunchBinding, launchOf, recordStopOf } from "./acp-task-launch.service.ts";
 import { isOwnRow, lifecycleOfName, lifecycleOfRow, siblingRowOf } from "./acp-task-lifecycle.service.ts";
 import type { TaskLifecycle } from "./acp-task-lifecycle.types.ts";
+import { isTaskNameShared } from "./acp-task-link.service.ts";
 import { endReportedLate, forgetUnreportedEnds } from "./acp-task-unreported.service.ts";
 import type { DrawerState, SubagentStopWaiter } from "./acp-turn-drawer.types.ts";
 import { type ExternalTaskRegistration, registerTrackedTask } from "./acp-turn-external-tasks.service.ts";
@@ -100,6 +101,8 @@ function noteStopPending(state: DrawerState, taskId: string): void {
   const record = lifecycleOfName(state, taskId);
   if (record?.owner === "launch" && record.launch !== undefined && record.launch !== "conflict") {
     record.signalledLaunch = record.launch;
+    // Kept with the rows: a connection lost before the end leaves a row that says its outcome is not known here.
+    recordStopOf(state, taskId);
   }
 }
 
@@ -241,6 +244,20 @@ interface DrawerTaskMethods {
   close(): void;
 }
 
+/**
+ * Ends a task on a report of `agy`'s, unless more than one running call was left under its name: which of them the
+ * report means is not known, so it ends neither, and each row ends when its own command is seen gone.
+ */
+function completeNamedTask(state: DrawerState, taskId: string, completion: ExternalTaskCompletion): boolean {
+  if (isTaskNameShared(state, taskId)) {
+    state.deps.log?.(
+      `seatd-pipe: a report of task ${taskId} was not drawn: more than one call was left under it`,
+    );
+    return false;
+  }
+  return endReportedLate(state, taskId, completion) || completeReportedTask(state, taskId, completion);
+}
+
 function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
   return {
     taskToStop: (taskId: string): StopTarget => stopTargetOf(state, taskId),
@@ -268,7 +285,7 @@ function taskMethodsOf(state: DrawerState): DrawerTaskMethods {
     progressExternalTask: (taskId: string, summary: string): boolean =>
       progressTrackedTask(state, taskId, summary),
     completeExternalTask: (taskId: string, completion: ExternalTaskCompletion): boolean =>
-      endReportedLate(state, taskId, completion) || completeReportedTask(state, taskId, completion),
+      completeNamedTask(state, taskId, completion),
     close: (): void => closeTasks(state),
   };
 }

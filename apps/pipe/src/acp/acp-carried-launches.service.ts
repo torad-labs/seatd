@@ -21,7 +21,11 @@ import type { ActiveTaskSummary } from "./acp-task.types.ts";
  *   process's group alone, through the folder the launch was recorded in;
  * - verified to have exited: the row says once that it is no longer running and that its outcome was not reported,
  *   and is listed no longer. It is told no terminal status: nobody is left to say how the command ended. Only an
- *   exit seen after a Stop made in this session ends the row as stopped;
+ *   exit seen after a Stop made in this session ends the row as stopped. A result the connection that recorded the
+ *   row had already accepted is kept with its record (`CarriedRowRecord.stop`), and is told: `agy` answered the call
+ *   as failed once an earlier Stop's signal had reached it, and the row ends as failed. A row whose earlier Stop's
+ *   signal reached the command with no result accepted says instead that its outcome is not available here. Neither
+ *   is said to have stopped: that is never inferred from an earlier Stop alone;
  * - anything else: the row is listed and says its state is unknown, and its Stop is refused with the reason and
  *   signals nothing.
  *
@@ -98,12 +102,34 @@ function relist(state: AcpSessionState, port: CarriedLaunches): void {
 
 /** The one end of a carried command a Stop of this session ended. */
 const STOPPED_SUMMARY = "Stopped";
+/** Said when an earlier Stop signalled it and no result was accepted: that Stop alone does not say it stopped. */
+const UNAVAILABLE_SUMMARY =
+  "No longer running; an earlier Stop signalled it, and its outcome is not available on this connection.";
+/** The end of one `agy` answered as failed after an earlier connection's Stop signalled it. */
+const FAILED_AFTER_STOP_SUMMARY = "agy reported it failed after an earlier Stop signalled it.";
 
 /**
  * How a carried row ends: `stopped` after a Stop made in this session whose command was then seen gone; `gone` for a
- * command verified to have exited that nobody stopped here, whose outcome nobody reported.
+ * command verified to have exited that nobody stopped here, which is told as its record keeps what an earlier Stop did
+ * (`endOfGone`).
  */
 type CarriedEnd = "stopped" | "gone";
+
+/**
+ * How a row whose command was seen gone, and that no Stop of this session ended, is told its end: as failed when the
+ * connection that recorded it had accepted `agy`'s answer that its call failed after that connection's Stop had
+ * signalled it; as a command whose outcome is not available here when that Stop's signal reached it and no result was
+ * accepted; and otherwise as one whose outcome was not reported.
+ */
+function endOfGone(row: CarriedRow): "failed" | "unavailable" | "unreported" {
+  if (row.stop === "failed") {
+    return "failed";
+  }
+  if (row.stop === "signalled") {
+    return "unavailable";
+  }
+  return "unreported";
+}
 
 /**
  * Forgets the row and tells it its one end; true when it did. Whether the row may be forgotten is asked first, of
@@ -130,17 +156,29 @@ function endRow(
   }
   view.isEnded = true;
   const named = { taskId: row.rowId, toolUseId: row.toolUseId, taskType: row.taskType, isBackgrounded: true };
-  if (ended.how === "stopped") {
+  let told: ReturnType<typeof endOfGone> | "stopped" = "stopped";
+  if (ended.how === "gone") {
+    told = endOfGone(row);
+  }
+  if (told === "stopped") {
     state.deps.writeLine(
       taskNotificationFrame(contextOf(state), { ...named, status: "stopped", summary: STOPPED_SUMMARY }),
     );
-  } else {
+  } else if (told === "failed") {
     state.deps.writeLine(
-      taskProgressFrame(contextOf(state), {
+      taskNotificationFrame(contextOf(state), {
         ...named,
-        description: descriptionOf(row),
-        summary: GONE_SUMMARY,
+        status: "failed",
+        summary: FAILED_AFTER_STOP_SUMMARY,
       }),
+    );
+  } else {
+    let summary = GONE_SUMMARY;
+    if (told === "unavailable") {
+      summary = UNAVAILABLE_SUMMARY;
+    }
+    state.deps.writeLine(
+      taskProgressFrame(contextOf(state), { ...named, description: descriptionOf(row), summary }),
     );
   }
   relist(state, port);
@@ -304,4 +342,4 @@ async function showCarriedRows(state: AcpSessionState): Promise<void> {
 }
 
 export type { CarriedView };
-export { endRow, relist, showCarriedRows, viewOf };
+export { endRow, relist, showCarriedRows, UNAVAILABLE_SUMMARY, viewOf };
