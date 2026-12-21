@@ -79,8 +79,19 @@ test("a row naming an unknown family, a family a second time, or no enabled flag
   ]);
 });
 
-test("a harness the map turns on that seatd has no translator for gives no switch, and one line says so", async () => {
+test("a harness removed by null in harness-profiles.json that the map turns on gives no switch, and one line says so", async () => {
+  const startupCodex = JSON.stringify([
+    {
+      provider: "claude",
+      pipeHarnessMap: {
+        harnesses: {
+          codex: { translatorArgs: ["--codex"] },
+        },
+      },
+    },
+  ]);
   const home = await newHome({
+    env: [["SEATD_HARNESS_PROFILES", startupCodex]],
     profiles: [{ provider: "claude", pipeHarnessMap: { harnesses: { codex: null } } }],
   });
   await home.writeMap(await fixtureText());

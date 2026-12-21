@@ -202,9 +202,15 @@ function visitScreenState(raw: Readonly<Record<string, unknown>>, warnings: stri
 
 function visitPipeHarnessMap(raw: unknown, warnings: string[]): void {
   visit(raw, warnings, { at: "pipeHarnessMap", keys: PIPE_HARNESS_MAP_KEYS });
-  if (isFields(raw) && isFields(raw.harnesses)) {
-    for (const [id, harness] of Object.entries(raw.harnesses)) {
-      visit(harness, warnings, { at: `pipeHarnessMap.harnesses.${id}`, keys: PIPE_HARNESS_KEYS });
+  if (!isFields(raw)) {
+    return;
+  }
+  for (const section of ["harnesses", "inactiveHarnesses"] as const) {
+    const entries = raw[section];
+    if (isFields(entries)) {
+      for (const [id, harness] of Object.entries(entries)) {
+        visit(harness, warnings, { at: `pipeHarnessMap.${section}.${id}`, keys: PIPE_HARNESS_KEYS });
+      }
     }
   }
 }

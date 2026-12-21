@@ -20,7 +20,13 @@ import {
 } from "./pipe-profile-fields.policy.ts";
 
 const PIPE_MODEL_SWITCH_KEYS: readonly string[] = ["prefix", "translator", "translatorArgs", "standInFlag"];
-const PIPE_HARNESS_MAP_KEYS: readonly string[] = ["file", "program", "families", "harnesses"];
+const PIPE_HARNESS_MAP_KEYS: readonly string[] = [
+  "file",
+  "program",
+  "families",
+  "harnesses",
+  "inactiveHarnesses",
+];
 /**
  * `check` is the harness's agent check (`seatd-pipe --check`, apps/pipe/src/check): `seatd-pipe` reads it from the
  * profiles file itself, so the daemon knows the key and takes nothing from it.
@@ -127,8 +133,8 @@ function readPipeModelSwitches(raw: unknown): Result<readonly PipeModelSwitch[],
 /*
  * A profile's `pipeHarnessMap` (16-provider-profiles.md, "Desktop model switches from Splice's harness map"): the
  * path of Splice's map, the families seatd reads from it, and, by Splice's harness id, the prefixes each harness
- * serves and how it is started. A harness set to `null`, as a
- * profiles file removes one the shipped profile gives, is none.
+ * serves and how it is started. `inactiveHarnesses` holds shipped defaults that stay off until an operator explicitly
+ * adds or patches that harness id under `harnesses`; a `null` entry under `harnesses` removes a harness.
  */
 
 function readHarness(raw: unknown, at: string): Result<PipeHarness, string> {
@@ -150,7 +156,34 @@ function readHarness(raw: unknown, at: string): Result<PipeHarness, string> {
   return ok({ prefixes: prefixes.value, ...translator.value });
 }
 
-function readHarnesses(raw: unknown): Result<Readonly<Record<string, PipeHarness>>, string> {
+function readInactiveHarnesses(raw: unknown): Result<Readonly<Record<string, Fields>>, string> {
+  if (!isFields(raw)) {
+    return err("pipeHarnessMap.inactiveHarnesses must be an object of harnesses by their id");
+  }
+  const inactive: Record<string, Fields> = {};
+  for (const [id, entry] of Object.entries(raw)) {
+    const at = `pipeHarnessMap.inactiveHarnesses.${id}`;
+    const name = readName(id, at);
+    if (!name.ok) {
+      return name;
+    }
+    if (entry !== null) {
+      const validated = readHarness(entry, at);
+      if (!validated.ok) {
+        return validated;
+      }
+      if (isFields(entry)) {
+        inactive[name.value] = entry;
+      }
+    }
+  }
+  return ok(inactive);
+}
+
+function readHarnesses(
+  raw: unknown,
+  inactive: Readonly<Record<string, Fields>>,
+): Result<Readonly<Record<string, PipeHarness>>, string> {
   if (!isFields(raw)) {
     return err("pipeHarnessMap.harnesses must be an object of harnesses by their id");
   }
@@ -162,7 +195,11 @@ function readHarnesses(raw: unknown): Result<Readonly<Record<string, PipeHarness
       return name;
     }
     if (entry !== null) {
-      const harness = readHarness(entry, at);
+      let candidate: unknown = entry;
+      if (isFields(entry) && Object.hasOwn(inactive, name.value)) {
+        candidate = { ...inactive[name.value], ...entry };
+      }
+      const harness = readHarness(candidate, at);
       if (!harness.ok) {
         return harness;
       }
@@ -194,7 +231,12 @@ function readPipeHarnessMap(raw: unknown): Result<PipeHarnessMap, string> {
   if (!families.ok) {
     return families;
   }
-  const harnesses = optional(fields.value.harnesses, readHarnesses);
+  const inactive = optional(fields.value.inactiveHarnesses, readInactiveHarnesses);
+  if (!inactive.ok) {
+    return inactive;
+  }
+  const inactiveMap = inactive.value ?? {};
+  const harnesses = optional(fields.value.harnesses, (present) => readHarnesses(present, inactiveMap));
   if (!harnesses.ok) {
     return harnesses;
   }

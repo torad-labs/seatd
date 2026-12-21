@@ -13,13 +13,11 @@ const HARNESS_MAP: string = new URL(
 ).pathname;
 const GEMINI = "claude-antigravity--gem-4-neon";
 const CODEX = "claude-oai--6.2-sol";
-const CLAUDE = "claude-opus-5-5";
 const DESKTOP_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
 const HOST_SESSION_VARIABLE = "CLAUDE_CODE_HOST_SESSION_ID";
 const REQUEST_ID = "request_id";
 const SECOND_LAUNCH = 2;
 const THIRD_LAUNCH = 3;
-const FOURTH_LAUNCH = 4;
 const SETTINGS = ["--extra-settings", "/project/one.json", "--extra-settings", "/project/with spaces.json"];
 
 function initialize(host: Host): void {
@@ -40,8 +38,8 @@ async function startedAt(host: Host, count: number): Promise<FakeProcess> {
   return child;
 }
 
-test("switches Claude to Gemini to Codex and back using an explicit map with no daemon", async () => {
-  const { host, deps } = hostDeps(CALLER_ENV);
+test("switches Claude to Gemini via an explicit map while keeping GPT on Claude Code with no daemon", async () => {
+  const { host, deps, lines } = hostDeps(CALLER_ENV);
   wireHost(host);
   const running = runPipe(["--harness-map", HARNESS_MAP, "--", PROGRAM, ...PROGRAM_ARGS], deps);
   const first = await startedAt(host, 1);
@@ -56,16 +54,16 @@ test("switches Claude to Gemini to Codex and back using an explicit map with no 
   expect(gemini.argv.slice(0, sourceTranslator.length)).toEqual(sourceTranslator);
   expect(gemini.argv).toContain(`--model=${GEMINI}`);
   setModel(host, CODEX);
-  const codex = await startedAt(host, THIRD_LAUNCH);
-  expect(codex.argv).toContain("--codex");
-  expect(codex.argv).toContain(`--model=${CODEX}`);
-  setModel(host, CLAUDE);
-  const plain = await startedAt(host, FOURTH_LAUNCH);
-  expect(plain.argv.slice(0, 1 + PROGRAM_ARGS.length)).toEqual([PROGRAM, ...PROGRAM_ARGS]);
-  expect(plain.argv).toContain(`--model=${CLAUDE}`);
-  expect(plain.argv).toContain(`--resume=${session}`);
+  const gptOnClaude = await startedAt(host, THIRD_LAUNCH);
+  expect(gptOnClaude.argv.slice(0, 1 + PROGRAM_ARGS.length)).toEqual([PROGRAM, ...PROGRAM_ARGS]);
+  expect(gptOnClaude.argv).not.toContain("--codex");
+  expect(gptOnClaude.argv).toContain(`--model=${CODEX}`);
+  expect(gptOnClaude.argv).toContain(`--resume=${session}`);
+  expect(lines).toContain(
+    `seatd-pipe: harness map ${HARNESS_MAP}: family 'openai' runs on 'codex', which pipeHarnessMap.harnesses has no translator for, so it has no switch`,
+  );
   host.close();
-  plain.end({ code: 0, signal: undefined });
+  gptOnClaude.end({ code: 0, signal: undefined });
   expect(await running).toBe(0);
 });
 

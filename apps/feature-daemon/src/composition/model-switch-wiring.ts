@@ -53,6 +53,7 @@ function profilesCheckWithSwitches(
       if (checked.kind !== "usable") {
         return checked;
       }
+      source.refresh();
       return { ...checked, switches: source.describe() };
     },
   };
