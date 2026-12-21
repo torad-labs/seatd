@@ -1,0 +1,110 @@
+import { lstatSync } from "node:fs";
+import { writePrivateFile } from "@seatd/host/files/private-file";
+import type { Ledger } from "../../actions-v2/action-ledger.machine.ts";
+import type { ActionLedger, Journal, Snapshot } from "../../actions-v2/action-ledger.port.ts";
+import type { LaunchReceipt } from "../../actions-v2/managed-launch.service.ts";
+import {
+  listPrivateFolderSync,
+  privateFolderRefusalSync,
+  readPrivateRecordSync,
+} from "./private-record.adapter.ts";
+
+const MAX_RECORD = 67_108_864;
+const encoder = new TextEncoder();
+function checkFolder(directory: string): void {
+  const refusal = privateFolderRefusalSync(directory);
+  if (refusal !== undefined) {
+    throw new Error(`private action directory required: ${refusal}`);
+  }
+}
+function write(directory: string, name: string, value: unknown): void {
+  checkFolder(directory);
+  const text = JSON.stringify(value);
+  const checksum = Bun.CryptoHasher.hash("sha256", text, "hex");
+  const bytes = encoder.encode(`${checksum}\n${text}`);
+  if (bytes.length > MAX_RECORD) {
+    throw new Error("action transaction too large");
+  }
+  const result = writePrivateFile(`${directory}/${name}`, bytes, {
+    mode: 0o600,
+    unique: crypto.randomUUID(),
+  });
+  if (!result.ok) {
+    throw result.error.cause;
+  }
+  if (result.value.folderSync !== "confirmed") {
+    throw result.value.cause;
+  }
+}
+function read<T>(path: string): T {
+  const result = readPrivateRecordSync(path, Math.min(lstatSync(path).size, MAX_RECORD));
+  if (result.kind !== "record") {
+    throw new Error("missing or unreadable action transaction");
+  }
+  const split = result.text.indexOf("\n");
+  const text = result.text.slice(split + 1);
+  if (split < 0 || Bun.CryptoHasher.hash("sha256", text, "hex") !== result.text.slice(0, split)) {
+    throw new Error("damaged action transaction");
+  }
+  return JSON.parse(text);
+}
+
+// New revisions use an exclusive link, so two recovering writers cannot both
+// win the same revision. A torn private temporary is never a committed record.
+function journal<T>(
+  directory: string,
+  prefix: string,
+  codec: {
+    delta(previous: T | undefined, value: T): T;
+    restore(previous: T | undefined, delta: T): T;
+  },
+): Journal<T> {
+  let latest: Snapshot<T> | undefined;
+  function load(): Snapshot<T> | undefined {
+    const listing = listPrivateFolderSync(directory);
+    if (listing.kind !== "names") {
+      throw new Error("private action directory unavailable");
+    }
+    const names = listing.names.filter((name) => name.startsWith(prefix) && !name.endsWith(".tmp"));
+    for (let revision = (latest?.revision ?? 0) + 1; revision <= names.length; revision += 1) {
+      const delta = read<T>(`${directory}/${prefix}${revision}`);
+      latest = { revision, value: codec.restore(latest?.value, delta) };
+    }
+    if (names.length !== (latest?.revision ?? 0)) {
+      throw new Error("action history lost");
+    }
+    return structuredClone(latest);
+  }
+  function commit(revision: number, value: T): void {
+    if ((latest?.revision ?? 0) !== revision) {
+      throw new Error("stale journal writer");
+    }
+    write(directory, `${prefix}${revision + 1}`, codec.delta(latest?.value, value));
+    latest = { revision: revision + 1, value: structuredClone(value) };
+  }
+  return { load, commit };
+}
+
+function actionJournal(directory: string): ActionLedger {
+  return journal<Ledger>(directory, "ledger-", {
+    delta(previous: Ledger | undefined, value: Ledger): Ledger {
+      const watermark = previous?.seq ?? 0;
+      return { ...value, rows: value.rows.filter((row) => row.receipt.seq > watermark) };
+    },
+    restore(previous: Ledger | undefined, delta: Ledger): Ledger {
+      const rows = new Map(previous?.rows.map((row) => [row.admission, row]));
+      for (const row of delta.rows) {
+        rows.set(row.admission, row);
+      }
+      return { ...delta, rows: [...rows.values()] };
+    },
+  });
+}
+function launchJournal(directory: string): Journal<LaunchReceipt> {
+  return journal<LaunchReceipt>(directory, "launch-", {
+    delta: (_previous: LaunchReceipt | undefined, value: LaunchReceipt): LaunchReceipt => value,
+    restore: (_previous: LaunchReceipt | undefined, value: LaunchReceipt): LaunchReceipt => value,
+  });
+}
+
+export { actionJournal, launchJournal };
