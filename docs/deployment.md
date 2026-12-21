@@ -285,7 +285,9 @@ going back is only unloading seatd's agents:
 
 2. Choose a folder no other daemon uses, such as `~/.local/state/seatd`, and set it as `SEATD_ROOT` in both plists'
    `EnvironmentVariables` (see [Settings](#settings-1)) and in your shell's profile, so the CLI finds the same root.
-   Without it seatd would choose the older root again, since a `host.token` is there.
+   Without it seatd would choose the older root again, since a `host.token` is there. launchd does not expand `~` or
+   `$HOME`, so the plists name the full path, such as `<key>SEATD_ROOT</key><string>/Users/you/.local/state/seatd</string>`
+   (`echo ~/.local/state/seatd` prints yours); the profile may use `export SEATD_ROOT=~/.local/state/seatd`.
 3. If you are retiring the older daemon, stop it now and keep it from starting at the next login. Seats it runs are
    its own: this ends them, and seatd cannot take them over; declare the ones you want again under seatd. To leave
    it running beside seatd, skip this step.
@@ -293,13 +295,17 @@ going back is only unloading seatd's agents:
    ```sh
    root=~/.torad   # the older daemon's root
    label=$(launchctl list | awk -v pid="$(lsof -t -- "$root/seatd.sock")" '$1 == pid { print $3 }')
-   echo "$label"   # the job's label; if this prints nothing, no job answers there and there is nothing to stop
-   launchctl bootout gui/$(id -u)/$label
-   launchctl disable gui/$(id -u)/$label
-   while launchctl print gui/$(id -u)/$label > /dev/null 2>&1; do sleep 0.2; done
+   if [ -n "$label" ]; then
+     echo "retiring $label"
+     launchctl bootout gui/$(id -u)/$label
+     launchctl disable gui/$(id -u)/$label
+     while launchctl print gui/$(id -u)/$label > /dev/null 2>&1; do sleep 0.2; done
+   else
+     echo "no job answers on $root/seatd.sock: nothing to stop"
+   fi
    ```
 
-   Note `$label`: going back needs it. `bootout` returns before the job has ended, which is why the loop waits.
+   Write down the label it printed: going back needs it. `bootout` returns before the job has ended, which is why the loop waits.
 4. Load seatd's agents, holder first, so each reads its plist again. On a first install neither runs yet; a holder
    that already runs ends its terminal seats here.
 
@@ -324,8 +330,11 @@ for job in ai.torad.seatd ai.torad.seatd-holder; do
   launchctl bootout gui/$(id -u)/$job
   launchctl disable gui/$(id -u)/$job
 done
-launchctl enable gui/$(id -u)/$label
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$label.plist
+label=   # the older job's label, as step 3 printed it; leave it empty if you did not retire it
+if [ -n "$label" ]; then
+  launchctl enable gui/$(id -u)/$label
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$label.plist
+fi
 ```
 
 seatd's own root stays where you put it, for when you come back.
