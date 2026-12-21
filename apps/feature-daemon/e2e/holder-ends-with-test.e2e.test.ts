@@ -2,16 +2,21 @@ import { describe, expect, test } from "@seatd/host/_seated-tests";
 import { stateOfProcess, stopSameProcess } from "./_real-holder.ts";
 
 /*
- * A real holder a test starts ends with that test. A holder outlives the process that started it by design, so a test
- * that throws before it stops its holder would leave it running, a child of nothing, after its `bun test` exits; a
- * failing check run once left nineteen behind on one machine this way.
+ * A real holder a test starts does not outlive the run. A holder outlives the process that started it by design, so a
+ * test that throws before it stops its holder would leave it running, a child of nothing, after its `bun test` exits;
+ * a failing check run once left nineteen behind on one machine this way. The holder's own cleanup ends it with its
+ * test; when Bun skips that cleanup, the holder's reaper ends it once the run's process has gone.
  */
 
 const LEFT_BY_A_THROW = `${import.meta.dir}/_holder-left-by-a-throw.ts`;
 const HOLDER = /^holder (?<identity>(?<pid>\d+)@\S+)$/mu;
 const ONE_FAILURE = /^ 1 fail$/mu;
-/** How long a holder whose run has exited may take to end, well inside the test's own time. */
-const SETTLE_MS = 3500;
+const HOME = /^home (?<dir>\/tmp\/\S+)$/mu;
+/**
+ * How long a holder whose run has exited may take to end: longer than its reaper waits before it kills, and inside
+ * the test's own time. A holder with no terminal ends on the reaper's first signal, a moment after the run exits.
+ */
+const SETTLE_MS = 20_000;
 const POLL_MS = 50;
 
 interface FixtureRun {
@@ -19,6 +24,8 @@ interface FixtureRun {
   readonly output: string;
   readonly pid: number;
   readonly identity: string;
+  /** The home the run made, which the run itself removes only when its cleanups all ran. */
+  readonly home: string;
 }
 
 async function runFixture(isEarlierCleanupFailing: boolean): Promise<FixtureRun> {
@@ -39,10 +46,17 @@ async function runFixture(isEarlierCleanupFailing: boolean): Promise<FixtureRun>
   ]);
   const output = `${stdout}\n${stderr}`;
   const shown = HOLDER.exec(output)?.groups;
-  if (shown?.identity === undefined || shown.pid === undefined) {
-    throw new Error(`the run named no holder it started (exit ${code}):\n${output}`);
+  const home = HOME.exec(output)?.groups?.dir;
+  if (shown?.identity === undefined || shown.pid === undefined || home === undefined) {
+    throw new Error(`the run named no holder it started, or no home (exit ${code}):\n${output}`);
   }
-  return { code, output, pid: Number(shown.pid), identity: shown.identity };
+  return { code, output, pid: Number(shown.pid), identity: shown.identity, home };
+}
+
+/** Ends the run's holder if anything left it, and removes the run's home. */
+async function cleared(run: FixtureRun): Promise<void> {
+  await stopSameProcess(run.pid, run.identity);
+  await Bun.spawn(["rm", "-rf", run.home]).exited;
 }
 
 function holderState(run: FixtureRun): "running" | "gone" | "unknown" {
@@ -57,7 +71,7 @@ async function settled(run: FixtureRun): Promise<void> {
   }
 }
 
-describe("a real holder ends with the test that started it", () => {
+describe("a real holder a test starts does not outlive the run", () => {
   test("a test that throws before stopping its holder has it stopped by the holder's own cleanup", async () => {
     const run = await runFixture(false);
     try {
@@ -75,7 +89,7 @@ describe("a real holder ends with the test that started it", () => {
         holder: "gone",
       });
     } finally {
-      await stopSameProcess(run.pid, run.identity);
+      await cleared(run);
     }
   });
 
@@ -87,10 +101,13 @@ describe("a real holder ends with the test that started it", () => {
       expect({
         code: run.code,
         earlierCleanupFailed: run.output.includes("an earlier cleanup failed"),
+        // Were the holder's own cleanup to run after all, it would end the holder and this case would say nothing of
+        // the reaper: the cleanup registered after it prints this line, and Bun skips both.
+        laterCleanupsRan: run.output.includes("after its own cleanup the holder is running"),
         holder: holderState(run),
-      }).toEqual({ code: 1, earlierCleanupFailed: true, holder: "gone" });
+      }).toEqual({ code: 1, earlierCleanupFailed: true, laterCleanupsRan: false, holder: "gone" });
     } finally {
-      await stopSameProcess(run.pid, run.identity);
+      await cleared(run);
     }
   });
 });

@@ -1,7 +1,7 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
+import { reapWithThisRun } from "@seatd/host/_holder-reaper";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { DEFAULT_LIBRARY_PATH } from "@seatd/screen-engine/rio-screen-library";
-import { reapWithThisRun } from "./_holder-reaper.ts";
 
 const ROOT = Bun.fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/u, "");
 const WAIT_MS = 10_000;

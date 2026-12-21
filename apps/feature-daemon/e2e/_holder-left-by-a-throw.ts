@@ -7,13 +7,15 @@ import { identityOf, isRunning, startRealHolder } from "./_real-holder.ts";
  * throws before it stops it, as a test whose setup fails after its holder started does. It prints the holder's
  * identity so the test that ran it can look for that holder once this run has exited, and, from a cleanup registered
  * after the holder's own, whether the holder's own cleanup ended it. With SEATD_FIXTURE_EARLIER_CLEANUP_FAILS set, a
- * cleanup registered before the holder's fails, which keeps Bun from running the holder's own.
+ * cleanup registered before the holder's fails, which keeps Bun from running the holder's own, and the one that
+ * removes its home with it: it prints the home's folder so the test that ran it can remove that.
  */
 
 const isEarlierCleanupFailing = Bun.env.SEATD_FIXTURE_EARLIER_CLEANUP_FAILS === "1";
 
 test("starts a holder and throws before it stops the holder", async () => {
   const home = await makeHome();
+  process.stdout.write(`home ${home.dir}\n`);
   if (isEarlierCleanupFailing) {
     onTestFinished((): never => {
       throw new Error("an earlier cleanup failed");

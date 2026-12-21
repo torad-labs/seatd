@@ -1,6 +1,6 @@
 import { onTestFinished } from "bun:test";
+import { reapWithThisRun } from "@seatd/host/_holder-reaper";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
-import { reapWithThisRun } from "./_holder-reaper.ts";
 
 /*
  * The real terminal holder, `seatd-holder`, run from its source on a test's own root, beside the feature
@@ -23,6 +23,17 @@ async function collect(
   for await (const chunk of stream) {
     sink.text += decoder.decode(chunk, { stream: true });
     sink.wake();
+  }
+}
+
+/** Signals `pid`. A process that ended a moment ago, as one its reaper just ended, has nothing left to signal. */
+function signalIfThere(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
+  try {
+    process.kill(pid, signal);
+  } catch (error: unknown) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+      throw error;
+    }
   }
 }
 
@@ -83,11 +94,12 @@ export function within<T>(promise: Promise<T>, what: string): Promise<T> {
 }
 
 /**
- * Starts the holder on `root`, and settles once it logs that it listens. The holder ends with the test that started
- * it, whatever way the test ends: a test that throws before it stops its holder, or never reaches its own stop, would
- * otherwise leave the holder running, a child of nothing, once the test's process exits. A test that stops it sooner
- * finds it already gone then. It is for a test of a file whose cases run one at a time, as every e2e file's do:
- * Bun refuses onTestFinished inside a concurrent case.
+ * Starts the holder on `root`, and settles once it logs that it listens. The holder ends when its test's cleanups run:
+ * a test that throws before it stops its holder, or never reaches its own stop, would otherwise leave the holder
+ * running, a child of nothing, once the test's process exits. A test that stops it sooner finds it already gone
+ * then. Bun skips this cleanup when one registered before it fails, so the holder also has a reaper, which ends it
+ * once the run's process has gone: no later than the end of the run, whatever way the test ends. It is for a test of a
+ * file whose cases run one at a time, as every e2e file's do: Bun refuses onTestFinished inside a concurrent case.
  */
 export async function startRealHolder(root: string): Promise<RealHolder> {
   const sink = { text: "", wake: (): void => undefined };
@@ -101,8 +113,9 @@ export async function startRealHolder(root: string): Promise<RealHolder> {
     stdout: "ignore",
     stderr: "pipe",
   });
-  onTestFinished(() => stopStartedHolder(holder));
+  // The reaper first: were the cleanup refused, the holder would already have an owner.
   reapWithThisRun(holder);
+  onTestFinished(() => stopStartedHolder(holder));
   const listening = new Promise<void>((settle: () => void): void => {
     sink.wake = (): void => {
       if (sink.text.includes("the holder is listening")) {
@@ -180,13 +193,13 @@ export async function stopSameProcess(pid: number, identity: string): Promise<vo
   if (stateOfProcess(pid, identity) !== "running") {
     return;
   }
-  process.kill(pid, "SIGTERM");
+  signalIfThere(pid, "SIGTERM");
   const deadline = Date.now() + SAME_PROCESS_STOP_MS;
   while (stateOfProcess(pid, identity) === "running" && Date.now() < deadline) {
     await Bun.sleep(POLL_MS);
   }
   if (stateOfProcess(pid, identity) === "running") {
-    process.kill(pid, "SIGKILL");
+    signalIfThere(pid, "SIGKILL");
   }
 }
 
