@@ -211,7 +211,8 @@ export function otherVersionHello(input: {
  * The next step when no daemon answers a command: the holder starts first, since the daemon waits only 10 s for its
  * socket, then the daemon, with the platform's command for both; or doctor names the part that is missing. Where
  * `installed` says a service is missing, it says to install it in place of a command that would name a unit or an
- * agent that is not there (#157).
+ * agent that is not there (#157). A Mac's agents are named only once both were found: without an absolute HOME they
+ * could not be looked for, and the hint then names the order alone.
  */
 export function startDaemonHint(platform: HostPlatform | undefined, installed?: InstalledServices): string {
   const missing = missingServices(installed);
@@ -219,7 +220,7 @@ export function startDaemonHint(platform: HostPlatform | undefined, installed?: 
     return `${notInstalled(missing)}, holder first; or run 'seatd doctor' to see what is missing`;
   }
   const { both } = commandsOf(platform);
-  if (both === undefined) {
+  if (both === undefined || (platform === "darwin" && installed === undefined)) {
     return "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing";
   }
   return `start seatd-holder, then seatd-daemon (${both}), or run 'seatd doctor' to see what is missing`;

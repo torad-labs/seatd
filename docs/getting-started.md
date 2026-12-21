@@ -241,7 +241,8 @@ and the checks that depend on it are skipped (`○`). Exit status is 4:
 
 Where the service is not installed, the step under `socket` and `holder` says so and points at
 [deployment.md](deployment.md) instead of naming a unit or launch agent that is not there. Every other command that
-finds no daemon ends with the same next step.
+finds no daemon ends with a next step too: on a Mac it looks for the launch agents first, and names them only once
+both are there; on Linux it names the units, and `doctor` is what asks systemd whether they are installed.
 
 Most non-interactive commands accept `--json` before the command (`seatd --json doctor`) and print one success or
 error envelope. `seatd --json subscribe` prints an acknowledgement and then one JSON line per event. Interactive

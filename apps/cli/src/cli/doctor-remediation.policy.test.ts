@@ -6,9 +6,12 @@ import {
   withRemediation,
 } from "./doctor-remediation.policy.ts";
 
+/** Both of seatd's services, found where the platform keeps them. */
+const INSTALLED = { isHolderInstalled: true, isDaemonInstalled: true };
+
 describe("the next step when no daemon answers", () => {
-  test("on a Mac bootstraps both agents by their full plist paths, the holder first", () => {
-    expect(startDaemonHint("darwin")).toBe(
+  test("on a Mac whose agents were both found bootstraps them by their full plist paths, the holder first", () => {
+    expect(startDaemonHint("darwin", INSTALLED)).toBe(
       "start seatd-holder, then seatd-daemon (launchctl bootstrap gui/$(id -u) " +
         "~/Library/LaunchAgents/ai.torad.seatd-holder.plist && launchctl bootstrap gui/$(id -u) " +
         "~/Library/LaunchAgents/ai.torad.seatd.plist), or run 'seatd doctor' to see what is missing",
@@ -30,8 +33,11 @@ describe("the next step when no daemon answers", () => {
     expect(startDaemonHint("darwin", { isHolderInstalled: true, isDaemonInstalled: false })).toContain(
       "(missing: seatd);",
     );
-    expect(startDaemonHint("darwin", { isHolderInstalled: true, isDaemonInstalled: true })).toBe(
-      startDaemonHint("darwin"),
+  });
+
+  test("on a Mac whose agents could not be looked for names no agent", () => {
+    expect(startDaemonHint("darwin")).toBe(
+      "start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing",
     );
   });
 

@@ -18,7 +18,7 @@ archive_name() {
 }
 # The build folder's links whose target is exactly seatd, named by one find(1) rather than a readlink(1) each: every
 # process start counts on a loaded Mac (#163).
-linked=$'\n'$(cd -- "$out" && find . -mindepth 1 -maxdepth 1 -type l -lname seatd)$'\n'
+linked=$'\n'$(CDPATH= cd -P -- "$out" && find . -mindepth 1 -maxdepth 1 -type l -lname seatd)$'\n'
 links_to_seatd() {
   case $linked in
     *$'\n'"./$1"$'\n'*) return 0 ;;

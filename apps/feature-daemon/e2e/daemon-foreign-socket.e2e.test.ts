@@ -89,17 +89,11 @@ async function answersAt(socketPath: string): Promise<boolean> {
   return isAnswered;
 }
 
-/** Whether anything is at `path`; a stat, since exists() answers false for a socket. */
-async function isPresent(path: string): Promise<boolean> {
-  try {
-    await Bun.file(path).stat();
-    return true;
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return false;
-    }
-    throw error;
-  }
+/** The names in `folder`, sorted: what a start left there. */
+async function namesIn(folder: string): Promise<string[]> {
+  // ls(1), since Bun's glob lists no sockets.
+  const listed = await new Response(Bun.spawn(["ls", "-A", "--", folder]).stdout).text();
+  return listed.split("\n").filter((name) => name !== "");
 }
 
 /** The lines a daemon logged as errors. */
@@ -127,6 +121,7 @@ function refusedStartTest(start: Start): void {
       await makeFolders([`${dir}/home`]);
       await makeFolders([root], OTHER_ROOT_MODE);
       const other = startOtherDaemon(socketPath);
+      const before = await namesIn(root);
       try {
         const env = Object.fromEntries([
           ...Object.entries(Bun.env).filter(
@@ -156,10 +151,8 @@ function refusedStartTest(start: Start): void {
         // root folder keeps the mode its program gave it.
         expect(await answersAt(socketPath)).toBe(true);
         expect(other.greeted()).toBeGreaterThan(0);
-        const written = await Promise.all(
-          ["host.token", "seatd.db"].map((name) => isPresent(`${root}/${name}`)),
-        );
-        expect(written).toEqual([false, false]);
+        expect(before).toEqual(["seatd.sock"]);
+        expect(await namesIn(root)).toEqual(before);
         expect(await modeOf(root)).toBe(OTHER_ROOT_MODE);
       } finally {
         other.stop();

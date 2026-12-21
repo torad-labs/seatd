@@ -264,10 +264,17 @@ there after launchd restarts the job.
 
 An older daemon may already answer on the socket of the root seatd would use, often `~/.torad`, which seatd picks
 when a `host.token` is there. seatd's daemon takes no socket it did not make: it logs `socket lease refused` with
-the reason `livePeer` in `daemon.log`, changes nothing in that root, not even the folder's mode, and exits 0, so its
-agent stays stopped. `seatd doctor` says the same in its `hello` line. Either give seatd a root of its own (set the
-same `SEATD_ROOT` in both seatd agents' plists and in your shell, then bootstrap them again as
-[Settings](#settings-1) shows), or retire the older daemon:
+the reason `livePeer` in `daemon.log` and exits 0, so its agent stays stopped, and it changes nothing in that root
+itself: not the folder's mode, and it makes no lock, token or database there. (The agent's line of `sh` writes
+`daemon.log` into `$SEATD_ROOT`, by default `~/.local/state/seatd`, before the daemon starts.) `seatd doctor` says
+the same in its `hello` line. seatd's **holder** is another matter: started on that root, it makes the folder owner-only and writes
+`holder.token` and `holder.sock` there, whatever the daemon does. So start neither seatd agent on a root another
+daemon uses. Either:
+
+- **Give seatd a root of its own.** This is the way that is easy to undo: set the same `SEATD_ROOT` in both seatd
+  agents' plists and in your shell, bootstrap them again as [Settings](#settings-1) shows, and the older daemon runs
+  on untouched. To go back, unload seatd's agents.
+- **Or retire the older daemon** and let seatd take its root over:
 
 1. Find the older daemon's job. Seats it runs are its own: retiring it ends them, and seatd cannot take them over.
 
@@ -277,37 +284,72 @@ same `SEATD_ROOT` in both seatd agents' plists and in your shell, then bootstrap
    launchctl list | awk -v pid="$pid" '$1 == pid { print $3 }'   # the job's label
    ```
 
-2. Keep a way back: copy that job's plist (`~/Library/LaunchAgents/<label>.plist`) somewhere outside
-   `~/Library/LaunchAgents`, and back up the root's database files if it has any.
-3. Stop it, and keep it from starting at the next login:
+2. Stop it, keep it from starting at the next login, and wait until it is gone and nothing answers on the socket.
+   `bootout` returns before the job has ended, and a seatd started while it still answers refuses the root and
+   stays stopped.
 
    ```sh
    launchctl bootout gui/$(id -u)/<label>
    launchctl disable gui/$(id -u)/<label>
+   while launchctl print gui/$(id -u)/<label> > /dev/null 2>&1; do sleep 0.2; done
+   while lsof -t -- "$root/seatd.sock" > /dev/null 2>&1; do sleep 0.2; done
    ```
 
-4. Start seatd's agents, holder first. If they are loaded (`launchctl print gui/$(id -u)/ai.torad.seatd` prints
-   the job), start them with `launchctl kickstart gui/$(id -u)/ai.torad.seatd-holder`, then the same for
-   `ai.torad.seatd`; otherwise bootstrap them as [Install](#install-1) shows. A stale socket the older daemon left
-   behind is removed by seatd once it holds the root's lease. If the root is the legacy `~/.torad`, consider
-   [moving off it](#moving-off-the-legacy-root) now, while nothing runs.
-5. Run `seatd doctor`.
+3. Keep a way back, now that nothing writes there: copy the job's plist (`~/Library/LaunchAgents/<label>.plist`)
+   somewhere outside `~/Library/LaunchAgents`, and copy the whole root, which keeps its database and any fleet ledger
+   together, as one consistent copy:
 
-To roll back, stop seatd's agents (this ends seatd's terminal seats), keep them from starting at login, and start
-the older job again from its plist:
+   ```sh
+   cp -Rp "$root" "$root.before-seatd"
+   ```
+
+   seatd's daemon migrates that database when it opens it, and an older daemon may not open the migrated one (see
+   [Upgrading](#upgrading-or-restarting-the-daemon-without-losing-seats)), so a way back puts this copy in place. If
+   the root is the legacy `~/.torad`, consider [moving off it](#moving-off-the-legacy-root) now, while nothing runs.
+
+4. Start seatd's agents, holder first, each as its state calls for:
+
+   ```sh
+   for job in ai.torad.seatd-holder ai.torad.seatd; do
+     launchctl enable gui/$(id -u)/$job
+     if launchctl print gui/$(id -u)/$job > /dev/null 2>&1; then
+       launchctl kickstart gui/$(id -u)/$job
+     else
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$job.plist
+     fi
+   done
+   ```
+
+   A stale socket the older daemon left behind is removed by seatd once it holds the root's lease.
+5. Give the daemon a second to listen, then run `seatd doctor`.
+
+To roll back, stop seatd's agents (this ends seatd's terminal seats), keep them from starting at login, and wait
+until both are gone and nothing answers on the socket:
 
 ```sh
-launchctl bootout gui/$(id -u)/ai.torad.seatd
-launchctl bootout gui/$(id -u)/ai.torad.seatd-holder
-launchctl disable gui/$(id -u)/ai.torad.seatd
-launchctl disable gui/$(id -u)/ai.torad.seatd-holder
+for job in ai.torad.seatd ai.torad.seatd-holder; do
+  launchctl bootout gui/$(id -u)/$job
+  launchctl disable gui/$(id -u)/$job
+done
+for job in ai.torad.seatd ai.torad.seatd-holder; do
+  while launchctl print gui/$(id -u)/$job > /dev/null 2>&1; do sleep 0.2; done
+done
+while lsof -t -- "$root/seatd.sock" > /dev/null 2>&1; do sleep 0.2; done
+```
+
+Then put the copy back, keeping what seatd wrote beside it, and start the older job from its plist:
+
+```sh
+mv "$root" "$root.seatd" && mv "$root.before-seatd" "$root"
 launchctl enable gui/$(id -u)/<label>
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist
 ```
 
-Undo the two `disable` lines with `launchctl enable` when you come back to seatd. On Linux the same refusal exits 73,
-which `seatd.service` does not restart (`RestartPreventExitStatus=73`); `systemctl --user status seatd` shows it
-failed with that code until you act, and `systemctl --user start seatd` tries again.
+What seatd recorded after the copy stays in `$root.seatd`; the older daemon does not see it. When you come back to
+seatd, retire the older daemon again from step 2. On Linux the daemon's refusal exits 73, which `seatd.service` does
+not restart (`RestartPreventExitStatus=73`); `systemctl --user status seatd` shows it failed with that code until you
+act, and `systemctl --user start seatd` tries again. `seatd-holder.service` is started before it and changes the
+root as on a Mac, so the same choice applies before either unit starts.
 
 ### Login, sleep and containment
 
@@ -327,7 +369,7 @@ failed with that code until you act, and `systemctl --user start seatd` tries ag
 |---|---|
 | Daemon restart (`systemctl --user restart seatd`) | With the separate holder running, the PTYs it owns keep running: the daemon hands them to the holder, exits within 15 seconds, and the new daemon takes them back. Pipe seats' launchers can re-register them if admitted. |
 | Daemon crash or watchdog kill | With the separate holder running, the PTYs it owns keep running. systemd restarts the daemon after its configured delay (2 seconds in the shipped unit); launchd relaunches it subject to its two-second launch throttle. The new daemon takes the seats over. |
-| Daemon refused at start (another program answers on its root's socket) | Nothing of seatd's runs, and nothing in that root changes. The daemon exits 73 on Linux, which the shipped unit does not restart, and 0 under its launchd agent, so neither manager starts it again every two seconds. See [Replacing an older daemon](#replacing-an-older-daemon). |
+| Daemon refused at start (another program answers on its root's socket) | The daemon changes nothing in that root: not its mode, and no lock, token or database. seatd's holder, started on the same root, does change it, so give seatd a root of its own or retire the other program before starting either service. The daemon exits 73 on Linux, which the shipped unit does not restart, and 0 under its launchd agent, so neither manager starts it again every two seconds. See [Replacing an older daemon](#replacing-an-older-daemon). |
 | Holder restart (graceful stop: `systemctl --user restart seatd-holder`, or `launchctl bootout` / `kickstart -k` of the holder job) | The PTYs the holder owns end: the holder announces its stop, closes each PTY (SIGHUP to each seat), sends SIGKILL to anything left after 10 seconds, and exits. Pipe seats are not affected. Terminal seats are restored as described below once the new holder answers. |
 | Holder crash (no announced stop) | The PTYs the holder owns end. Nothing resumes automatically. `seatd recover` attempts a fresh start of every declared seat that isn't live. |
 | Reboot or shutdown | On Linux, the daemon detects that the whole user manager is stopping, ends its seats itself, and records the stop. On either platform, the daemon records the kernel boot identity, and a changed boot identity restores eligible interrupted declarations when the next daemon serves. |

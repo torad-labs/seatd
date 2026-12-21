@@ -1,6 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { testsOn } from "../packages/host/src/_platform-tests.ts";
-import { runToEnd, setUp, withTree } from "./_temp-tree.ts";
+import { RUNNING_BUN_ENV, runToEnd, setUp, withTree } from "./_temp-tree.ts";
+import { withVariable } from "./environment.ts";
 import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 
 /**
@@ -98,13 +99,16 @@ test("preserves relative multi-call symlinks in the full archive while dereferen
   );
 });
 
-test("refuses a slim pipe archive when out/seatd-pipe is a symlink pointing outside seatd", async () => {
+test("refuses a slim pipe archive when out/seatd-pipe is a symlink pointing outside seatd, whatever CDPATH names", async () => {
   await withTree(
-    { "out/seatd": "#!/bin/sh\nexit 0\n", "outside/exec": "#!/bin/sh\nexit 0\n" },
+    { "out/seatd": "#!/bin/sh\nexit 0\n", "outside/exec": "#!/bin/sh\nexit 0\n", "shadow/out/seatd": "x\n" },
     async (tree) => {
       await setUp(["chmod", "+x", "out/seatd", "outside/exec"], { cwd: tree });
       await setUp(["ln", "-s", "../outside/exec", "out/seatd-pipe"], { cwd: tree });
-      const run = await runToEnd([PACKER, "out", "seatd-full", "packed", "seatd-pipe-slim"], { cwd: tree });
+      // A folder of the same name on CDPATH whose seatd-pipe does link to seatd: the check must read the real one.
+      await setUp(["ln", "-s", "seatd", "shadow/out/seatd-pipe"], { cwd: tree });
+      const env = withVariable(RUNNING_BUN_ENV, ["CDPATH", `${tree}/shadow`]);
+      const run = await runToEnd([PACKER, "out", "seatd-full", "packed", "seatd-pipe-slim"], { cwd: tree, env });
       expect(run.exit).toBe(REFUSED);
       expect((await runToEnd(["test", "-e", "packed"], { cwd: tree })).exit).toBe(1);
     },

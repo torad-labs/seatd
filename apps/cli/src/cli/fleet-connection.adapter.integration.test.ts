@@ -112,7 +112,16 @@ describe("a host token that is not there", () => {
       );
       await Bun.write(`${root}/Library/LaunchAgents/ai.torad.seatd-holder.plist`, "");
       await Bun.write(`${root}/Library/LaunchAgents/ai.torad.seatd.plist`, "");
-      expect(await connectionHintWith(env, root)).toBe(startDaemonHint("darwin"));
+      expect(await connectionHintWith(env, root)).toContain(
+        "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.torad.seatd-holder.plist",
+      );
+    });
+
+    test("on a Mac with no HOME to look in, names no launch agent", async () => {
+      const hint = await connectionHintWith(NO_ENV, await newRoot());
+
+      expect(hint).toBe("start seatd-holder, then seatd-daemon, or run 'seatd doctor' to see what is missing");
+      expect(hint).not.toContain("LaunchAgents");
     });
   });
 

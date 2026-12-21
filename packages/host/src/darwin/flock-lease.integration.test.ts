@@ -119,3 +119,47 @@ describe("the lock-file lease: the lock file", () => {
     }),
   );
 });
+
+/** The names in a folder, sorted, to show what an acquire left there. */
+async function namesIn(folder: string): Promise<string[]> {
+  // ls(1), since Bun's glob lists no sockets.
+  const listed = await new Response(Bun.spawn(["ls", "-A", "--", folder]).stdout).text();
+  return listed.split("\n").filter((name) => name !== "");
+}
+
+describe("the lock-file lease: a root another program answers in", () => {
+  for (const mode of ["755", "555"]) {
+    test.serial(`with no lock file there, a folder at ${mode} is refused as livePeer and nothing is made in it`, () =>
+      inWorld(async (world) => {
+        const path = await world.path("other");
+        const folder = path.slice(0, path.lastIndexOf("/"));
+        const other = Bun.listen({ unix: path, socket: IDLE_SOCKET_HANDLER });
+        const before = await namesIn(folder);
+        expect(before).toContain("other");
+        await run(["chmod", mode, folder]);
+        try {
+          const acquired = await createFlockLease().acquire(path);
+          expect(refusalOf(acquired)?.reason, JSON.stringify(acquired)).toBe("livePeer");
+          expect(await namesIn(folder)).toEqual(before);
+        } finally {
+          await run(["chmod", "755", folder]);
+          other.stop(true);
+        }
+      }),
+    );
+  }
+
+  test.serial("with a lock file there and free, the lease is taken and the path refuses it as before", () =>
+    inWorld(async (world) => {
+      const path = await world.path("marked");
+      await released(await createFlockLease().acquire(path));
+      const other = Bun.listen({ unix: path, socket: IDLE_SOCKET_HANDLER });
+      try {
+        expect(refusalOf(await createFlockLease().acquire(path))?.reason).toBe("livePeer");
+        expect(await hasFileAt(`${path}.lock`)).toBe(true);
+      } finally {
+        other.stop(true);
+      }
+    }),
+  );
+});

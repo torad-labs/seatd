@@ -232,7 +232,7 @@ for member in seatd "$library"; do
   fi
 done
 # One find(1) names every link in the folder whose target is exactly seatd, in place of a readlink(1) for each.
-linked=$'\n'$(cd -- "$full_tree" && find . -mindepth 1 -maxdepth 1 -type l -lname seatd)$'\n'
+linked=$'\n'$(CDPATH= cd -P -- "$full_tree" && find . -mindepth 1 -maxdepth 1 -type l -lname seatd)$'\n'
 for member in seatd-daemon seatd-holder seatd-attach seatd-send seat seatd-pipe seatd-web; do
   case $linked in
     *$'\n'"./$member"$'\n'*) ;;
