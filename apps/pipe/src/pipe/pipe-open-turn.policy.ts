@@ -251,7 +251,8 @@ function matchingAnonymous(
 
 /** An unfamiliar UUID can belong to a generated echo, a tool result or a replay unrelated to this queue. */
 function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): AnonymousInput | undefined {
-  if (!line.includes('"isReplay"')) {
+  // The mark's name as it is usually written, or an escape: the only other way a line can spell it.
+  if (!(line.includes('"isReplay"') || line.includes("\\u"))) {
     return undefined;
   }
   for (const key of pending) {

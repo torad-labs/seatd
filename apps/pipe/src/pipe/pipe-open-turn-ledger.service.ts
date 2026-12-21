@@ -132,7 +132,8 @@ function isShownAgain(echoes: Set<string>, line: string): boolean {
 /**
  * A line of a turn. A user line that pays for no message held here, at a point where only it would open a turn, is
  * history when the launch saw that echo before; any other line of a turn is work. Echoes are remembered for the
- * launch either way: one that pays for a message, by the identity it paid under, and one read mid-turn, by its mark.
+ * launch either way, each by the identity its whole line gives (`pipe-replayed-echo.policy.ts`); a line that pays for
+ * a message Desktop named and gives no identity of its own, by that name.
  */
 function noteTurnLine(
   ledger: Ledger,
@@ -140,7 +141,6 @@ function noteTurnLine(
   read: {
     readonly isUser: boolean;
     readonly echoed: InputKey | undefined;
-    readonly uuid: string | undefined;
     readonly echoes: Set<string>;
   },
 ): void {
@@ -154,13 +154,13 @@ function noteTurnLine(
     ledger.isOnlyReplayed = isShownAgain(echoes, line);
     return;
   }
-  // A line that pays for a message is known by the identity it paid under; any other is an echo only by its mark.
-  let { uuid } = read;
-  if (echoed === undefined) {
-    uuid = replayedEchoOf(line);
+  // An echo is known by the identity its whole line gives; a line that gives none, by the name Desktop paid under.
+  let shown = replayedEchoOf(line);
+  if (typeof echoed === "string") {
+    shown ??= echoed;
   }
-  if (uuid !== undefined) {
-    echoes.add(uuid);
+  if (shown !== undefined) {
+    echoes.add(shown);
   }
 }
 
@@ -182,7 +182,7 @@ function readTurnLine(ledger: Ledger, line: string, read: { isUser: boolean; ech
       ledger.taken.add(uuid);
     }
   }
-  noteTurnLine(ledger, line, { isUser, echoed, uuid, echoes });
+  noteTurnLine(ledger, line, { isUser, echoed, echoes });
   if (!ledger.isTurnStarted) {
     ledger.isTurnStarted = true;
     ledger.first = echoed;

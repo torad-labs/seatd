@@ -22,6 +22,9 @@ const TWICE_NAMED = `{"type":"user","uuid":"${OWN_MESSAGE}","uuid":"${LATER_MESS
 const ESCAPED_SECOND_NAME = TWICE_NAMED.replace(',"uuid"', `,"${["", "0075uid"].join("\\u")}"`);
 const NAMELESS = '{"type":"user","uuid":"","isReplay":true,"message":{"role":"user","content":"one"}}';
 
+const SIDECHAIN_REPLAY = `"isReplay":true,"${["is", "0053idechain"].join("\\u")}":true`;
+const PARENTED_REPLAY = `"isReplay":true,"${["parent_tool_use_", "0069d"].join("\\u")}":"child"`;
+
 /** A user line the program writes mid-turn that is no echo of a message: a tool's result, with `fields` added. */
 function toolResult(fields: string): string {
   return `{"type":"user","uuid":"${TOOL_RESULT}",${fields}}`;
@@ -49,6 +52,9 @@ describe.each([
   { name: "holds the mark's name in its text", line: toolResult('"content":"isReplay"') },
   { name: "holds the mark in a nested object", line: toolResult('"message":{"isReplay":true}') },
   { name: "says it is no replay", line: toolResult('"isReplay":false') },
+  { name: "is a subagent's by a sidechain mark spelled with an escape", line: toolResult(SIDECHAIN_REPLAY) },
+  { name: "is a subagent's by a parent named with an escape", line: toolResult(PARENTED_REPLAY) },
+  { name: "names another type after its first", line: toolResult('"isReplay":true,"type":"assistant"') },
 ])("a mid-turn user line that is no echo and $name", ({ line }) => {
   test("is not remembered as one: a message later shown under its identity is a turn, closed for Desktop once", async () => {
     const seat = createSeat();
