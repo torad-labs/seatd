@@ -72,6 +72,12 @@ flowchart LR
   before it answered, starts the program it replaced again, as when the replacement
   cannot start, so Desktop and the running program agree. If that program cannot start either, the
   launcher tells Desktop the session ended and exits 1. No holder or screen parser is involved.
+  The permission mode a replacement is started in follows what became of each mode Desktop asked
+  for, not the asking (`pipe-mode-record.policy.ts`). An accepted mode, or the mode the program
+  last said it is in, is carried. A mode the program refused, or left unanswered when it was
+  replaced, is not: the replacement starts in the mode before it, unless the request could only
+  restrict the session (to plan, or off bypass), which is still asked of the replacement. The mode
+  on a replacement's argv is a seed, not a reading of the mode it runs in.
 
 [Harness profiles](harness-profiles.md) provide program-specific behavior as data, not code.
 See the [CLI reference](cli-reference.md) for the commands that operate on seats.

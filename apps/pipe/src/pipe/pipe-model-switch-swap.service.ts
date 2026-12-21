@@ -1,6 +1,7 @@
 import { err as errOf, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { PipeModelSwitch } from "@seatd/protocol/verb-pipe-seat-results";
 import { stopAbandonedChild, stopOutgoingChild } from "./pipe-child-stop.service.ts";
+import { carryModes } from "./pipe-mode-record.service.ts";
 import { replacementArgvOf, rollbackArgvOf, withLauncherFlags } from "./pipe-model-launch.policy.ts";
 import { awaitAnswer } from "./pipe-model-switch-answer.service.ts";
 import { abortIfSignalled, inSwap, isFreshSessionFor, tellDaemon } from "./pipe-model-switch-span.service.ts";
@@ -160,11 +161,11 @@ async function replaceOrRollback(
   previous: PreviousProgram,
 ): Promise<SwapResult> {
   const { model, nextSwitch, line, cancelScopeOf, watch, freshSessionId } = request;
-  state.permissionMode = state.stdoutRelay?.takeModeSaid() ?? state.permissionMode;
+  carryModes(state);
   const isFresh = freshSessionId !== undefined || (await isFreshSessionFor(state, nextSwitch));
   await abortIfSignalled(state);
   const argv = replacementArgvOf(
-    { ...state, sessionId: freshSessionId ?? state.sessionId },
+    { ...state, permissionMode: state.modes.carried, sessionId: freshSessionId ?? state.sessionId },
     { model, nextSwitch, isFreshSession: isFresh },
   );
   let succeeds: string | undefined;
@@ -220,11 +221,14 @@ async function rollBack(
     await state.deps.releaseScope?.(state.plan.scope, state.env);
   }
   const prevFresh = await isFreshSessionFor(state, previous.previousSwitch);
-  const prevArgv = rollbackArgvOf(state, {
-    model: previous.previousModel,
-    previousSwitch: previous.previousSwitch,
-    isFreshSession: prevFresh,
-  });
+  const prevArgv = rollbackArgvOf(
+    { ...state, permissionMode: state.modes.carried },
+    {
+      model: previous.previousModel,
+      previousSwitch: previous.previousSwitch,
+      isFreshSession: prevFresh,
+    },
+  );
   await abortIfSignalled(state);
   const rolledBack = await tryStartChild(state, {
     argv: prevArgv,
