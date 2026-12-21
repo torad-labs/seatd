@@ -23,6 +23,9 @@ const STOPPED_TERMINAL_REASONS = ["aborted_tools", "aborted_streaming"] as const
 
 type StoppedTerminalReason = (typeof STOPPED_TERMINAL_REASONS)[number];
 
+/** The same reasons, for telling whether a result read from the wire carries one. */
+const STOPPED_TERMINAL_REASON_SET: ReadonlySet<unknown> = new Set(STOPPED_TERMINAL_REASONS);
+
 interface StoppedResultFields {
   readonly subtype: "error_during_execution";
   readonly isError: true;
@@ -63,7 +66,7 @@ function isStoppedResult(line: Readonly<Record<string, unknown>>): boolean {
     line.subtype === "error_during_execution" &&
     line.is_error === true &&
     line.stop_reason === STOPPED_REASON &&
-    STOPPED_TERMINAL_REASONS.some((reason) => reason === line.terminal_reason) &&
+    STOPPED_TERMINAL_REASON_SET.has(line.terminal_reason) &&
     Array.isArray(errors) &&
     errors[0] === INTERRUPTED_ERROR
   );

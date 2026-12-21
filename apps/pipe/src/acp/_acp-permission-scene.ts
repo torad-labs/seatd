@@ -110,7 +110,7 @@ function startSession(
         },
       });
       await waitUntil(
-        () => answers.length >= asked || (!isHeld && askedOfDesktop(emitted).length > asksBefore),
+        () => answers.length >= asked || (isHeld !== true && askedOfDesktop(emitted).length > asksBefore),
       );
       return { kind: "result", result: { stopReason: "end_turn" } };
     }
@@ -149,7 +149,7 @@ async function write(world: World, id: string, permissions: JsonRecord): Promise
   await waitUntil(() => findControlReply(world.emitted, id) !== undefined, "the write's answer");
   const subtype = recordField(findControlReply(world.emitted, id), "response")?.subtype;
   if (subtype !== "success") {
-    throw new Error(`the write ${id} was answered ${String(subtype)}`);
+    throw new Error(`the write ${id} was answered ${JSON.stringify(subtype)}`);
   }
 }
 
