@@ -35,8 +35,7 @@ function namesIn(listed: ReturnType<typeof listPrivateFolderSync>): readonly str
 
 /**
  * Whether the folder's bindings are known not to be whole, for the call `callId`: launches recorded with no folder of
- * names at all, a launch whose shell has arrived and that no binding names, or a binding under a task's name of a
- * launch of the call. `unreadable` when what is there cannot
+ * names at all, a launch that no binding names, or a binding under a task's name of a launch of the call. `unreadable` when what is there cannot
  * all be read, which is not known to be whole either.
  */
 function isBindingLostSync(dir: string, callId: string): boolean | "unreadable" {
@@ -61,8 +60,9 @@ function isBindingLostSync(dir: string, callId: string): boolean | "unreadable" 
       bound.add(token ?? "");
     }
   }
-  // A launch whose shell has not arrived may still be having its bindings written: its hook writes them first.
-  return tokens.some((token) => !bound.has(token) && linesOf(`${dir}/launches/${token}`).join("") !== "");
+  // A launch no binding names was announced and its bindings are gone, arrived or not. One whose hook is still
+  // writing them reads so too, for that moment: what an earlier use owns is then not known, and is not taken as none.
+  return tokens.some((token) => !bound.has(token));
 }
 
 /**

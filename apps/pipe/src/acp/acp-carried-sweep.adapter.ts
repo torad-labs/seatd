@@ -50,6 +50,8 @@ type Records = Map<string, string>;
 /** Every launch a folder records, and the records they were read from. */
 interface FolderLaunches {
   readonly launches: readonly (LaunchIdentity | undefined)[];
+  /** The tokens of the launches read, each of which the sweep verifies ended before it removes the folder. */
+  readonly tokens: readonly string[];
   readonly records: Records;
 }
 
@@ -140,7 +142,7 @@ async function launchesIn(
   if (!isWhole) {
     return undefined;
   }
-  return { launches, records };
+  return { launches, tokens: tokens.names, records };
 }
 
 /** Whether every one of `launches` is verified gone, asked a bounded batch at a time and no further than the first that is not. */
@@ -200,7 +202,7 @@ async function sweep(runtime: Runtime, dir: string, pass: SweepPass): Promise<vo
       );
       return;
     }
-    removeEndedLaunchDirSync(dir);
+    removeEndedLaunchDirSync(dir, found.tokens);
     lease.retire();
   } finally {
     lease.release();

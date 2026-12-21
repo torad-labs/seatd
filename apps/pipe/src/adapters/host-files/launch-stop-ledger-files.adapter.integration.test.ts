@@ -37,8 +37,14 @@ test("a folder removed with a launch of it not verified ended leaves what its st
   expect(isInLedgerSync(dir, "signalled", token)).toBe(true);
 });
 
-test("a folder removed once every launch of it was verified ended takes what its stops did with it", () => {
+test("a folder removed once its launches were verified ended takes what its stops did to those alone", () => {
   const { dir, token } = signalledFolder();
-  removeEndedLaunchDirSync(dir);
-  expect(isInLedgerSync(dir, "signalled", token)).toBe(false);
+  const later = crypto.randomUUID();
+  writeLedgerSync(dir, "signalled", later);
+  // A launch that came into the folder after its launches were read and verified is not among them.
+  removeEndedLaunchDirSync(dir, [token]);
+  expect([isInLedgerSync(dir, "signalled", token), isInLedgerSync(dir, "signalled", later)]).toEqual([
+    false,
+    true,
+  ]);
 });

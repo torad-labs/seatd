@@ -129,6 +129,9 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
   if (task.taskType === "local_agent" || task.isBackgrounded) {
     emitBackgroundTasksSnapshot(state);
   }
+  if (name !== task.taskId) {
+    state.onOwnedBeside?.(name, record);
+  }
 }
 
 export type { ExternalTaskRegistration };

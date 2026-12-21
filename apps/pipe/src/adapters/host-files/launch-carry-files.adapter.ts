@@ -48,16 +48,24 @@ const MACHINERY: readonly string[] = [".agents", "bin", "calls", "doubt"];
 /** Where an owner record is while it is being replaced (`launch-owner-files.adapter.ts`). */
 const OWNER_TAKEN = "owner.json.taken";
 
+/** How many times both an owner record's names are read before neither is taken to hold one. */
+const OWNER_LOOKS = 3;
+
 /**
  * A folder's owner record. While a replace has it aside, the one aside is still the folder's owner, until the new one
- * is linked at the name: a reader in between reads it there, and never takes the folder for nobody's.
+ * is linked at the name: a reader in between reads it there, and never takes the folder for nobody's. A replace
+ * keeps a record at one name or the other at every moment, so one missed at both was moved between the two reads,
+ * and both are read again: none is there only when none is found at either, each time.
  */
 function readOwnerSync(dir: string): RecordRead {
-  const read = readPrivateRecordSync(`${dir}/owner.json`, RECORD_BYTES);
-  if (read.kind !== "absent") {
-    return read;
+  let read: RecordRead = { kind: "absent" };
+  for (let look = 0; look < OWNER_LOOKS && read.kind === "absent"; look += 1) {
+    read = readPrivateRecordSync(`${dir}/owner.json`, RECORD_BYTES);
+    if (read.kind === "absent") {
+      read = readPrivateRecordSync(`${dir}/${OWNER_TAKEN}`, RECORD_BYTES);
+    }
   }
-  return readPrivateRecordSync(`${dir}/${OWNER_TAKEN}`, RECORD_BYTES);
+  return read;
 }
 
 function writeRowSync(dir: string, rowId: string, text: string): void {

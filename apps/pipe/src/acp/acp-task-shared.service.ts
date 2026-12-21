@@ -18,8 +18,10 @@ import type { ExternalTaskCompletion } from "./acp-turn-tasks.service.ts";
  * `acp-task-link.service.ts`). The report says one of their commands ended, and not which: it ends no row. It is
  * taken as the sign to look instead. The command of every call left under the name is watched through the
  * connection's own witness, with no signal, and each call's row ends once its own launch's group is seen gone, told no
- * terminal status, as any command nobody reported the end of (`acp-task-unconfirmed.service.ts`). A call bound to no
- * one launch is not watched: its row stays listed until a Stop of it finds it gone.
+ * terminal status, as any command nobody reported the end of (`acp-task-unconfirmed.service.ts`). A call shown under
+ * a name of its own beside another's is watched so from when its row is shown, whether or not a report came before,
+ * since none of the name may end it. A call bound to no one launch is not watched: its row stays listed until a Stop
+ * of it finds it gone.
  */
 
 /** Ends the row of the call known by `name` once its own launch is seen gone, if it is still that call's open row. */
@@ -73,10 +75,14 @@ function completeNamedTask(state: DrawerState, taskId: string, completion: Exter
   return false;
 }
 
-/** The drawer's own handling of `agy`'s task reports, in place of the one that ends a row on any report. */
+/**
+ * The drawer's own handling of `agy`'s task reports, in place of the one that ends a row on any report; and from now
+ * on, each row shown under a name of its own beside another's is watched for its own launch's end.
+ */
 function sharedTaskMethodsOf(state: DrawerState): {
   completeExternalTask(taskId: string, completion: ExternalTaskCompletion): boolean;
 } {
+  state.onOwnedBeside = (name: string, record: TaskLifecycle): void => watchOwnLaunch(state, name, record);
   return {
     completeExternalTask: (taskId: string, completion: ExternalTaskCompletion): boolean =>
       completeNamedTask(state, taskId, completion),

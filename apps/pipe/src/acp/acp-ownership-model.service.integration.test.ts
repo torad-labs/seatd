@@ -95,6 +95,9 @@ function stubbornUnwritten(kept: readonly Kept[]): readonly ModelOp[] {
 /** A launch's stop mark, in its folder or in the ledger its root keeps, as a run's note names it. */
 const SIGNALLED_MARK = /^(?:signalled\/|seatd-pipe-stops\/signalled-)/u;
 
+/** A row's record, as a run's note names it by the row's id. */
+const ROW_RECORD = /^rows\/[^=]+/u;
+
 /** What the run's `unwritten` left of each record its Stop wrote, as its note says. */
 function leftOf(trace: readonly string[]): readonly string[] {
   return (trace.find((line) => line.startsWith("unwritten: ")) ?? "").slice("unwritten: ".length).split(", ");
@@ -117,14 +120,22 @@ test("a Stop's writes left part-way reach the durable states drawn: its mark mid
 });
 
 test("a Stop left between its intent and the entry kept outside the folder reaches that durable state, and signals nothing more", async () => {
-  // In the order of their paths, the Stop wrote its row, its mark, the launch's unsignalled record and its entry.
-  const played = await playedOver(stubbornUnwritten(["kept", "midway", "kept", "undone"]), { host: process });
+  // In the order of their paths, the Stop wrote its row, its mark, the launch's unsignalled record and its entry: of
+  // these, only its intent was written before the entry.
+  const played = await playedOver(stubbornUnwritten(["undone", "midway", "undone", "undone"]), {
+    host: process,
+  });
   expect({
-    left: leftOf(played.trace).filter((record) => SIGNALLED_MARK.test(record)),
+    left: leftOf(played.trace).map((record) => record.replace(ROW_RECORD, "rows/<row>")),
     violations: played.violations.map(nameOf),
     signals: played.signals,
   }).toEqual({
-    left: ["signalled/<id>=midway", "seatd-pipe-stops/signalled-<id>=undone"],
+    left: [
+      "rows/<row>=undone",
+      "signalled/<id>=midway",
+      "unsignalled/<id>=undone",
+      "seatd-pipe-stops/signalled-<id>=undone",
+    ],
     violations: [],
     signals: [1],
   });

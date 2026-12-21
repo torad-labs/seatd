@@ -50,9 +50,8 @@ function listedNow(world: SessionScene): readonly unknown[] {
     .map((task) => task.task_id);
 }
 
-/** `agy` answers the second call as left running under the first's task, and its shell then runs. */
-async function secondUnderTheSameTask(world: SessionScene): Promise<Launched> {
-  const line = await announced(world, "call-b", STEP);
+/** `agy` answers the second call as left running under the first's task. */
+function answeredUnderTheSameTask(world: SessionScene): void {
   world.agy.emit(commandRun("call-b"));
   world.agy.emit(
     commandEnd(
@@ -60,6 +59,12 @@ async function secondUnderTheSameTask(world: SessionScene): Promise<Launched> {
       `Tool is running as a background task with task id: ${taskOf(STEP)}\nTask Description: ${COMMAND}`,
     ),
   );
+}
+
+/** `agy` answers the second call as left running under the first's task, and its shell then runs. */
+async function secondUnderTheSameTask(world: SessionScene): Promise<Launched> {
+  const line = await announced(world, "call-b", STEP);
+  answeredUnderTheSameTask(world);
   await waitUntil(() =>
     world.emitted.some((frame) => frame.subtype === "task_started" && frame.tool_use_id === OWNED),
   );
@@ -160,6 +165,17 @@ test("a report of a name the witness saw two launches announced under ends no ro
     expect(world.ends(STEP)).toEqual([]);
     expect(listedNow(world)).toContain(firstRow);
     expect(isProcessRunning(first.pid)).toBe(true);
+    // The second call's result comes after: its row is shown under a name of its own, and leaves the list once its
+    // command, gone already, is seen gone, while the first's runs on listed.
+    answeredUnderTheSameTask(world);
+    await waitUntil(
+      () => world.emitted.some((frame) => frame.subtype === "task_started" && frame.tool_use_id === OWNED),
+      "the second call's row",
+    );
+    const secondRow = taskRowId(world.emitted, OWNED);
+    await waitUntil(() => !listedNow(world).includes(secondRow), "the second call's row leave the list");
+    expect(listedNow(world)).toContain(firstRow);
+    expect(world.endsOf(OWNED)).toEqual([]);
     await ended(first);
   });
 });

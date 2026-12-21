@@ -3,7 +3,6 @@ import { forgetLaunchesSync } from "./launch-stop-ledger-files.adapter.ts";
 import { mintLaunchTokenSync } from "./launch-token.adapter.ts";
 import {
   appendPrivateRecordSync,
-  listPrivateFolderSync,
   type RecordMaking,
   type RecordWrite,
   readPrivateRecordSync,
@@ -267,18 +266,13 @@ function removeLaunchWitnessDirSync(dir: string): void {
 }
 
 /**
- * Removes a folder every launch of which was verified ended, with what its stops did: no launch of it is left that
- * a copy put back could signal again.
+ * Removes a folder whose launches `ended` were each verified ended, with what its stops did to those alone: no
+ * launch of them is left that a copy put back could signal again, and one that came into the folder after they were
+ * read keeps its own.
  */
-function removeEndedLaunchDirSync(dir: string): void {
-  const listed = listPrivateFolderSync(`${dir}/launches`);
+function removeEndedLaunchDirSync(dir: string, ended: readonly string[]): void {
   rmSync(dir, { recursive: true, force: true });
-  if (listed.kind === "names") {
-    forgetLaunchesSync(
-      dir,
-      listed.names.filter((name) => TOKEN.test(name)),
-    );
-  }
+  forgetLaunchesSync(dir, ended);
 }
 
 export type { AnnouncedCall };
