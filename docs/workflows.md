@@ -52,8 +52,8 @@ new one each time it starts, and `seatd upgrade` restarts `seatd-workflows` alon
 ### What the daemon needs
 
 Seeing what seats do needs nothing new: the coordinator is its sessions' pipe caller, and any client can subscribe
-to every seat's events (see Sessions are pipe seats). The additions below are about rules inside the daemon that a client
-cannot fence from outside. Each is behind a capability and has a conservative path until it lands.
+to every seat's events (see Sessions are pipe seats). The additions below are about rules inside the daemon that a
+client cannot fence from outside. Each is behind a capability and has a conservative path until it lands.
 
 1. **A manager's report.** Fleet takes `report` only from the attempt's own worker today. The coordinator needs to
    record the report for an attempt from the turn result it read, so the worker never calls `fleet report`. Until
