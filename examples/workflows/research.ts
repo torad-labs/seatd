@@ -16,10 +16,12 @@ function review(seat: typeof astra, input: typeof draft.output) {
 const panel = parallel("review", [review(astra, draft.output), review(carbon, draft.output)], { deadline: "1h" });
 const approval = human("approval", { role: "approver", protects: [draft.output, panel.output], deadline: "48h" });
 const lock = agent("lock", {
-  session: researcher, requires: [approval.receipt], prompt: "Lock the approved plan.", deadline: "15m",
+  session: researcher, requires: [approval.receipt], reads: [draft.output],
+  prompt: "Lock the approved plan.", deadline: "15m",
 });
 const measure = agent("measure", {
-  session: researcher, prompt: "Measure the locked plan and report the receipt channel.",
+  session: researcher, requires: [approval.receipt], reads: [draft.output],
+  prompt: "Measure the locked plan and report the receipt channel.",
   result: { channel: "string" }, deadline: "6h",
 });
 const receipt = activity("receipt", {

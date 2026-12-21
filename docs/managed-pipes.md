@@ -69,6 +69,10 @@ Install `seatd-pipe` beside the daemon or set the daemon's
   require the same workId. Use `{op:"lookup",launchKey,id:actionId}` for
   `{receipt}`, including after exit. A missing receipt is null. Never infer
   success from admission, or resend uncertain input with a new ID.
+* `fleet dispatch` binds the exact brief to the assignment attempt. Its `messageId`
+  works with `deliveryStatus` and receiver lookup. `fleet show` and a repeated
+  dispatch of the same brief return the original handle even after worker exit,
+  task archival or daemon restart. Reusing the attempt for a different brief fails.
 * `sendMessage` returns an opaque `messageId` scoped to the launch. Use it
   with `deliveryStatus`, not as the receiver action ID. An exact keyed retry
   under the same work fence reads the original receipt; reusing the key on

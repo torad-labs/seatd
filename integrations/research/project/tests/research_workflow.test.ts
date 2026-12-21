@@ -1,6 +1,16 @@
 import { expect, test } from "bun:test";
 import { compare } from "../.seatd/workflows/observe.ts";
 import { choose, type Facts } from "../.seatd/workflows/research-policy.ts";
+import { sameFraming } from "../.seatd/workflows/research-checks.ts";
+
+test("delegation cannot carry a terminal receipt across a framing change", () => {
+  const expected = { protocol_path: "first", experiment_id: "study", topic: "topic", protocol_sha256: "original" };
+  expect(sameFraming(expected, { ...expected })).toBeTrue();
+  for (const key of Object.keys(expected)) {
+    expect(sameFraming(expected, { ...expected, [key]: "changed" })).toBeFalse();
+  }
+  expect(sameFraming({}, {})).toBeFalse();
+});
 
 const idle: Facts = {
   agent: { state: "idle", pending_messages: 0 }, progress: "p", waits: [], in_flight: [], receipts_since_wake: [],

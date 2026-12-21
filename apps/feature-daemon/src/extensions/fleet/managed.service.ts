@@ -1,4 +1,4 @@
-import type { FleetRequest } from "@seatd/protocol/fleet";
+import type { FleetRequest, FleetTask } from "@seatd/protocol/fleet";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   MANAGED_CAPABILITY,
@@ -15,6 +15,7 @@ import type { ExtensionCall, VerbExtension } from "#server/verb-extension.port.t
 import { isManager } from "./fleet-access.policy.ts";
 import type { Registration } from "./managed.port.ts";
 import { assign, bundle } from "./managed-bundle.service.ts";
+import { fleetReceipt } from "./managed-delivery.service.ts";
 import { busy, intercept, message } from "./managed-dispatch.service.ts";
 import { current, observe, retire, start } from "./managed-launch.service.ts";
 import { managedRecord, reserveLaunch, sameLaunch } from "./managed-reservation.service.ts";
@@ -261,6 +262,7 @@ function createManaged(deps: ManagedDeps): ManagedService {
     extension,
     usage,
     recover: () => recover(deps, ensure, usage),
+    receipt: (task: FleetTask) => fleetReceipt(deps, task),
     intercept: (request: FleetRequest, caller: Principal) => intercept(deps, request, caller),
     message: (input: ManagedMessage) => message(deps, input),
   };
@@ -269,6 +271,7 @@ interface ManagedService {
   readonly usage: ManagedUsage;
   readonly extension: VerbExtension;
   recover(): Promise<void>;
+  receipt(task: FleetTask): FleetTask | undefined;
   intercept(request: FleetRequest, caller: Principal): Promise<Reply> | undefined;
   message(input: ManagedMessage): Promise<Reply> | undefined;
 }

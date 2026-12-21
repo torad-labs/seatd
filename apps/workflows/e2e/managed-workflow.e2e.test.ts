@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { WorkflowPlan } from "@seatd/workflow/plan";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { replayDirectory } from "../src/adapters/host-files/workflow-files.adapter.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { verified } from "../src/control/commands.service.ts";
 import { planOf, WAIT } from "../src/run/_fixtures.ts";
@@ -10,6 +11,7 @@ import { Coordinator } from "../src/run/coordinator.service.ts";
 import { newRun } from "../src/run/graph.machine.ts";
 import type { Graph } from "../src/run/graph.types.ts";
 import { answerPrompt } from "../src/run/prompt.policy.ts";
+import { type Interruption, interruptDispatch } from "./_managed-reply-gap.ts";
 
 const LIMIT_MS = 30_000;
 const TICK_MS = 25;
@@ -81,8 +83,13 @@ function planAt(cwd: string): WorkflowPlan {
   });
 }
 
-async function runToGate(root: string, cwd: string, restart: () => Promise<void>): Promise<Graph> {
-  const path = `${root}/workflows.sqlite`;
+async function runToGate(
+  root: string,
+  cwd: string,
+  restart: () => Promise<void>,
+): Promise<{ run: Graph; gaps: Interruption[] }> {
+  using directory = replayDirectory();
+  const path = `${directory.path}/workflows.sqlite`;
   const reached = Promise.withResolvers<Graph>();
   const at = Date.now();
   const graph = newRun(planAt(cwd), { id: "managed", at });
@@ -91,6 +98,7 @@ async function runToGate(root: string, cwd: string, restart: () => Promise<void>
     using store = new WorkflowStore(path);
     store.create(graph);
   }
+  const gaps = await interruptDispatch(directory.path, root, { runId: graph.id });
   // Reopen after every durable step. Neither an old connection nor a pending
   // promise in a coordinator can supply the result after this boundary.
   const drive = async (): Promise<void> => {
@@ -122,11 +130,11 @@ async function runToGate(root: string, cwd: string, restart: () => Promise<void>
     void drive().catch((error: unknown) => reached.reject(error));
   }
   launch();
-  return await reached.promise;
+  return { run: await reached.promise, gaps };
 }
 
 test(
-  "managed ACP reply, fleet archive, checker and approval survive coordinator replacement",
+  "managed ACP, archive and approval survive SIGKILL before launch, assignment and input replies",
   async () => {
     const place = await plainPlace("private");
     const settings = {
@@ -139,7 +147,13 @@ test(
       daemon = await bootPlainDaemon(place, settings);
     };
     try {
-      const run = await runToGate(place.root, place.home, restart);
+      const { run, gaps } = await runToGate(place.root, place.home, restart);
+      const pending = { accepted: 0, effects: 1, state: "fenced" };
+      expect(gaps).toEqual([
+        { ...pending, gap: "launch", isLaunched: false, isAssigned: false },
+        { ...pending, gap: "assign", isLaunched: true, isAssigned: false },
+        { ...pending, gap: "action", isLaunched: true, isAssigned: true },
+      ]);
       expect(run.effects[0]?.episode).not.toBe(run.effects[0]?.origin);
       const permission = run.effects[0]?.proof.prompts[0];
       expect(permission).toMatchObject({ outcome: "allowed", answer: { decision: "allow" } });

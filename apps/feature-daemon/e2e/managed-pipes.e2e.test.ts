@@ -168,6 +168,7 @@ test(
       throw new Error("missing dispatch receipt");
     }
     const { messageId } = sent.task;
+    expect((await role.deliveryStatus(messageId)).ok).toBe(false);
     expect(unwrap(await managed(host, { op: "lookup", launchKey, id: messageId })).receipt?.id).toBe(
       messageId,
     );

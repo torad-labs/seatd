@@ -362,8 +362,10 @@ analyzes.
 const draft = agent("draft", { session: researcher, result: Draft, attempts: 2, deadline: "30m" });
 const panel = parallel("review", [review(astra, draft.output), review(carbon, draft.output)], { deadline: "1h" });
 const approval = human("approval", { role: "approver", protects: [draft.output, panel.output], deadline: "48h" });
-const lock = agent("lock", { session: researcher, requires: [approval.receipt], deadline: "15m" });
-const measure = agent("measure", { session: researcher, result: Measured, deadline: "6h" });
+const lock = agent("lock", { session: researcher, requires: [approval.receipt], reads: [draft.output], deadline: "15m" });
+const measure = agent("measure", {
+  session: researcher, requires: [approval.receipt], reads: [draft.output], result: Measured, deadline: "6h",
+});
 const receipt = activity("receipt", { reads: [measure.output.channel], run: readReceipt, deadline: "10m" });
 
 flow(

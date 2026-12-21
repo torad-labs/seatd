@@ -53,16 +53,24 @@ export async function snapshot({ inputs: [settings, turn, prior] }: { inputs: [S
 
 // A terminal turn can still own an outstanding supervisor. Reuse snapshot's
 // exact channel binding and watch-before-read path, without another agent turn.
-export async function finalReceipt(invocation: Parameters<typeof snapshot>[0]) {
-  const { output: { facts } } = await snapshot(invocation);
-  const channel = invocation.inputs[1].channel;
+export function sameFraming(expected: RecordData, observed: RecordData): boolean {
+  return ["protocol_path", "experiment_id", "topic", "protocol_sha256"].every(key =>
+    typeof expected[key] === "string" && expected[key] !== "" && expected[key] === observed[key]);
+}
+
+export async function finalReceipt({ inputs: [settings, turn, prior, expected] }: {
+  inputs: [Settings, RecordData, RecordData, RecordData];
+}) {
+  const { output: { facts, binding } } = await snapshot({ inputs: [settings, turn, prior] });
+  const channel = turn.channel;
   const [receipt] = facts.receipts_since_wake;
-  const ok = receipt?.channel === channel && receipt.ok === true && !facts.experiment.human_decision_pending;
+  const ok = receipt?.channel === channel && receipt.ok === true && !facts.experiment.human_decision_pending
+    && sameFraming(expected, binding);
   return { outcome: "accepted", output: { channel, ok } };
 }
 
 export function confirm({ inputs: [settings, expected, receipt] }: { inputs: [Settings, RecordData, RecordData] }) {
   const { binding, approval } = read(settings, {}, {});
-  const valid = !!approval && approval === receipt.approval_sha256 && JSON.stringify(expected) === JSON.stringify(binding);
+  const valid = !!approval && approval === receipt.approval_sha256 && sameFraming(expected, binding);
   return { outcome: "accepted", output: { valid, approval: valid ? approval : "" } };
 }

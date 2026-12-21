@@ -1,5 +1,6 @@
 import { managed } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
+import { type FleetTask, readFleetReply } from "@seatd/protocol/fleet";
 import { ROOT_FILE } from "@seatd/protocol/root-folder";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
@@ -140,6 +141,45 @@ test(
     expect(unwrap(await managed(second.host, asked))).toEqual(after);
     const next = unwrap(await managed(second.host, { ...asked, launchKey: "next" }));
     expect(next.episode).toBeDefined();
+  },
+  DEADLINE,
+);
+
+test(
+  "archived Fleet dispatch stays readable and replayable after worker exit and daemon restart",
+  async () => {
+    const place = await home();
+    const daemon = await boot(place);
+    const { host } = daemon;
+    unwrap(await managed(host, { ...target, template: { ...BASE, cwd: place.home } }));
+    const { episode } = await ready(host);
+    const task = { id: "work", attempt: 1 };
+    const bundle = "brief";
+    const assign = { op: "assign", launchKey, bundle, episode, goal: "work", criteria: "proof" } as const;
+    unwrap(await managed(host, { op: "reserve", bundle, ids: [task.id] }));
+    unwrap(await managed(host, { ...assign, id: task.id }));
+    const dispatch = { action: "dispatch", ...task, text: "  keep   this space  " };
+    const sent: { task: FleetTask } | { tasks: readonly FleetTask[] } = unwrap(
+      await host.call("fleet", { args: dispatch, read: readFleetReply }),
+    );
+    if (!("task" in sent) || sent.task.messageId === undefined) {
+      throw new Error("missing dispatch receipt");
+    }
+    const { messageId } = sent.task;
+    expect(unwrap(await host.deliveryStatus(messageId)).text).toBe(dispatch.text);
+    await settle(host, episode);
+    unwrap(await managed(host, { op: "report", ...task, episode, artifact: "ready" }));
+    unwrap(await managed(host, { op: "archive", ...task, episode }));
+    await daemon.kill();
+    const resumed = await boot(place);
+    const status = unwrap(await resumed.host.deliveryStatus(messageId));
+    expect(status).toMatchObject({ messageId, text: dispatch.text, state: "confirmed" });
+    for (const args of [{ action: "show", ...task }, dispatch]) {
+      const result = unwrap(await resumed.host.call("fleet", { args, read: readFleetReply }));
+      expect(result).toMatchObject({ task: { ...task, messageId, deliveryState: status.state } });
+    }
+    const changed = { ...dispatch, text: "different" };
+    expect((await resumed.host.call("fleet", { args: changed, read: readFleetReply })).ok).toBe(false);
   },
   DEADLINE,
 );

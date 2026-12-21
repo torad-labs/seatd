@@ -47,7 +47,7 @@ const turn = agent("turn", {
 
 const finalReceipt = activity("final-receipt", {
   effect: "read", run: implementation("./research-checks.ts", "finalReceipt"), deadline: "6h",
-  reads: [inspect.output.settings, turn.output, confirm.output.or({})],
+  reads: [inspect.output.settings, turn.output, confirm.output.or({}), inspect.output.binding],
   result: { ok: "boolean", channel: "string" },
 });
 const complete = branch({ read: turn.output.channel, equals: "", isNegated: false }, {

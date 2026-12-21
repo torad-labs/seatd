@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { register } from "../.splice/mods/research/hooks/register.ts";
 import { choose } from "../.seatd/workflows/research-policy.ts";
+import { finalReceipt, readerDigest } from "../.seatd/workflows/research-checks.ts";
 
 const seatd = realpathSync(process.argv[2]);
 const archive = process.argv[3] && process.argv[3] !== "--failed-final" && realpathSync(process.argv[3]);
@@ -121,6 +122,29 @@ try {
     console.log("legacy fixture cases:", cases.length);
   }
   const protocol_path = python("fixture(root); print(PROTOCOL)");
+  if (!process.argv.includes("--failed-final")) {
+    // A delegated checkout has no pending human gate after a protocol edit.
+    // The final positive supervisor receipt must still match the original binding.
+    const delegated = place + "/delegated";
+    cpSync(repo + "/scripts", delegated + "/scripts", { recursive: true });
+    const expected = JSON.parse(python(
+      'root = root.parent / "delegated"; fixture(root); ' +
+      'rule = "research/review-policy/" + FIXTURE_EXP_ID.partition("/")[0] + ".json"; ' +
+      '(root / rule).parent.mkdir(); (root / rule).write_text(json.dumps(dict(human_review="delegated", ' +
+      'from_experiment=1, require_human=[], authority="Test delegation"))); commit(root, rule); ' +
+      'print(json.dumps(framing(root, PROTOCOL, {})[1])); ' +
+      'path = rt.completion_path(signals.signals_dir_for_experiment(root, FIXTURE_EXP_ID), CHANNEL); ' +
+      'path.write_text(json.dumps(dict(completion_channel=CHANNEL, ok=True, mode="room")))'));
+    const settings = { root: delegated, protocol: protocol_path, state: env.XDG_STATE_HOME, reader: readerDigest(delegated) };
+    const turn = { channel: python("print(CHANNEL)"), next_step: "", evidence: "" };
+    const read = () => finalReceipt({ inputs: [settings, turn, {}, expected] });
+    assert.equal((await read()).output.ok, true);
+    python('root = root.parent / "delegated"; p = root / PROTOCOL; ' +
+      'p.write_text(p.read_text().replace("Synthetic hypotheses", "Changed hypotheses")); ' +
+      'assert not framing(root, PROTOCOL, {})[0]["human_decision_pending"]');
+    assert.equal((await read()).output.ok, false);
+    console.log("unchanged delegated receipt accepted; changed protocol refused");
+  }
   start("daemon");
   await when("seatd socket", () => existsSync(root + "/seatd.sock") ? true : undefined);
   start("workflows");

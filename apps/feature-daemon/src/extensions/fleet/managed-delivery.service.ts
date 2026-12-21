@@ -1,12 +1,14 @@
+import type { FleetTask } from "@seatd/protocol/fleet";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { formatPrincipal, type Principal } from "#kernel/principal.ts";
 import { ok } from "#kernel/result.ts";
 import { isManager } from "./fleet-access.policy.ts";
 import type { ManagedDelivery, Registration } from "./managed.port.ts";
 import { observe } from "./managed-launch.service.ts";
-import { type Context, DENIED, type Reply, refuse } from "./managed-work.service.ts";
+import { type Context, DENIED, type Reply, refuse, workId } from "./managed-work.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
+const FLEET_ID = /^[0-9a-f]{64}$/u;
 type Intent = Omit<ManagedDelivery, "updatedAt" | "receipt">;
 type Receipt = ManagedDelivery["receipt"];
 
@@ -102,7 +104,8 @@ async function statusReply(deps: ManagedDeps, store: TaskStore, saved: ManagedDe
   });
 }
 function deliveryStatus(deps: ManagedDeps, caller: Principal, id: string): Promise<Reply> | undefined {
-  if (!id.startsWith("managed:")) {
+  // Fleet handles retain the original 64-hex action ID allowed by wire 1.
+  if (!(id.startsWith("managed:") || FLEET_ID.test(id))) {
     return;
   }
   const store = deps.store(false);
@@ -134,4 +137,33 @@ function accepted(ctx: Context, intent: Intent, receipt: ActionReceipt): Reply {
   return ok({ messageId: row.messageId, state: verdict(ctx.store, row).state });
 }
 
-export { accepted, deliveryStatus, type Intent, replay };
+function dispatchKey(deps: ManagedDeps, task: FleetTask): string {
+  return deps.io.dispatchId(workId(task));
+}
+
+// A single saved receipt links dispatch, status, show and archived attempts.
+// No live episode or second write to the task row is needed to recover it.
+function fleetReceipt(deps: ManagedDeps, task: FleetTask): FleetTask | undefined {
+  const store = deps.store(false);
+  const messageId = dispatchKey(deps, task);
+  let row = store?.delivery(messageId);
+  if (store === undefined || row === undefined || row.workId !== workId(task)) {
+    return;
+  }
+  if (row.receipt.outcome === "accepted" || row.receipt.outcome === "uncertain") {
+    const record = store.launch(row.launchKey);
+    if (record?.source === row.source) {
+      try {
+        const latest = deps.io.history(record, row.receipt.id);
+        if (latest !== null && latest.generation === row.receipt.generation) {
+          row = progress(store, row, latest, deps.now());
+        }
+      } catch (error) {
+        deps.io.logger.warn("managed dispatch history unavailable", { kind: typeof error });
+      }
+    }
+  }
+  return { ...task, messageId, deliveryState: verdict(store, row).state };
+}
+
+export { accepted, deliveryStatus, dispatchKey, fleetReceipt, type Intent, replay };

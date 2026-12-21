@@ -69,6 +69,22 @@ async function record(plan: WorkflowPlan, scenario: WorkflowCase): Promise<Workf
   return { ...scenario, facts: await Promise.all(jobs) };
 }
 
+test("fresh lock and measure workers receive the approved revision, not the rejected draft", async () => {
+  const plan = await buildWorkflow(`${EXAMPLES}/research.ts`);
+  const scenario = plan.cases.find((example) => example.name === "revise after a finding and a rejection");
+  if (scenario === undefined) {
+    throw new Error("missing revised draft scenario");
+  }
+  const run = start(plan, scenario);
+  for (const [index, fact] of scenario.facts.entries()) {
+    supply(run, fact, { at: index + 1, expected: undefined });
+  }
+  const inputs = run.effects
+    .filter((effect) => effect.node === "lock" || effect.node === "measure")
+    .map((effect) => JSON.parse(brief(run, effect)).inputs);
+  expect(inputs).toEqual([[{ text: "V3" }], [{ text: "V3" }]]);
+});
+
 test.each(["research", "closeout"])(
   "the %s workflow simulates all sealed ACP recordings and replays the pinned pure decisions",
   async (name) => {
