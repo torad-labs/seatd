@@ -134,8 +134,11 @@ test("resuming updates --resume, turns --session-id into --resume, or appends --
 });
 
 test.each([
-  { spelling: "joined", checkpoint: ["--resume-session-at=checkpoint"] },
-  { spelling: "separate", checkpoint: ["--resume-session-at", "checkpoint"] },
+  { spelling: "joined", checkpoint: ["--resume-session-at=checkpoint", "--resume-drops-turn=discarded"] },
+  {
+    spelling: "separate",
+    checkpoint: ["--resume-session-at", "checkpoint", "--resume-drops-turn", "discarded"],
+  },
 ])("a replacement never replays the $spelling rewind on a new id", ({ checkpoint }) => {
   const args = ["--resume=parent", "--fork-session", ...checkpoint, "--verbose"];
   expect(withResume(args, "fork")).toEqual(["--resume=fork", "--verbose"]);

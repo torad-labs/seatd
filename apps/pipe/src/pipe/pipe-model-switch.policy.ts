@@ -23,7 +23,7 @@ const CONTROL_PREFIXES = [
 const MODEL_FLAG = "--model";
 const RESUME_FLAG = "--resume";
 const SESSION_ID_FLAG = "--session-id";
-const REWIND_FLAG = "--resume-session-at";
+const REWIND_FLAGS = ["--resume-session-at", "--resume-drops-turn"];
 const FLAG_AND_VALUE_LEN = 2;
 
 /** What program the seat began on: plain, or already the translator standing in for `plainExecutable`. */
@@ -188,10 +188,10 @@ function sessionIdOf(args: readonly string[]): string | undefined {
 
 function withoutRewind(args: readonly string[]): string[] {
   return args.filter((arg, index) => {
-    if (arg === "--fork-session" || arg === REWIND_FLAG || arg.startsWith(`${REWIND_FLAG}=`)) {
+    if (arg === "--fork-session" || REWIND_FLAGS.some((flag) => arg === flag || arg.startsWith(`${flag}=`))) {
       return false;
     }
-    return args[index - 1] !== REWIND_FLAG || arg.startsWith("-");
+    return arg.startsWith("-") || !REWIND_FLAGS.includes(args[index - 1] ?? "");
   });
 }
 
