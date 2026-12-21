@@ -1,5 +1,6 @@
 import type { ProcessSignalsMemory } from "@seatd/host/process-signals.memory";
 import { seatCapCeilingsOf } from "#composition/cap-ceilings.ts";
+import { nudgingParents } from "#composition/child-seat-nudges.ts";
 import {
   createRevocationPost,
   createSeatCredentials,
@@ -153,7 +154,11 @@ export function createMemoryCore(doubles: MemoryDoubles, options: MemoryCoreOpti
   const { clock, logger } = doubles;
   const revocation = createRevocationPost();
   const access = createMemoryAccess(doubles);
-  const events = createEventService({ limits: DEFAULT_EVENT_LIMITS, logger });
+  let seatsOrUndefined: SeatService | undefined;
+  const events = nudgingParents(
+    createEventService({ limits: DEFAULT_EVENT_LIMITS, logger }),
+    () => seatsOrUndefined,
+  );
   const replies = createReplySlot();
   const screens = createSeatScreenService({ engines: doubles.engines, events, replies, clock, logger });
   const credentials = createSeatCredentials(access, revocation);
@@ -161,6 +166,7 @@ export function createMemoryCore(doubles: MemoryDoubles, options: MemoryCoreOpti
   const seatChanges = createSeatChangeFeed(logger);
   const seats = createMemorySeats(doubles, { credentials, screens, events, seatInput, seatChanges }, options);
   replies.sink = seats;
+  seatsOrUndefined = seats;
   const harnessOf = (seat: SeatName): HarnessProfile | undefined =>
     harnessOfSeat(seat, { seats, harnesses: doubles.harnesses });
   const submitDeps = { seats, screens, seatInput, harnessOf, clock, limits: MEMORY_SUBMIT_LIMITS };
