@@ -18,7 +18,17 @@ const MODE_FLAG = "--permission-mode";
 const SECOND_LAUNCH = 2;
 
 type Answer = "success" | "error" | "none";
-type Step = { readonly ask: string; readonly answer: Answer } | { readonly said: string };
+/** One thing done before the switch: a mode asked and how the program answers, or a mode the program says. */
+type Step =
+  | {
+      readonly ask: string;
+      readonly answer: Answer;
+      /** A mode the program says before it answers. */
+      readonly first?: string;
+    }
+  | { readonly said: string };
+
+const UNANSWERED_BEYOND_KEPT = 32;
 
 interface Row {
   readonly name: string;
@@ -119,6 +129,21 @@ const ROWS: readonly Row[] = [
     steps: [{ ask: "bypassPermissions", answer: "error" }, { said: "acceptEdits" }],
     seeded: "acceptEdits",
   },
+  {
+    name: "a mode the program said before it accepted another is the earlier word",
+    launched: "bypassPermissions",
+    steps: [{ ask: "default", answer: "success", first: "bypassPermissions" }],
+    seeded: "default",
+  },
+  {
+    name: "a bypass never answered is not the replacement's however many requests follow it unanswered",
+    launched: "default",
+    steps: [
+      { ask: "bypassPermissions", answer: "none" },
+      ...Array.from({ length: UNANSWERED_BEYOND_KEPT }, (): Step => ({ ask: "acceptEdits", answer: "none" })),
+    ],
+    seeded: "default",
+  },
 ];
 
 function askLine(id: string, mode: string): string {
@@ -161,6 +186,37 @@ function modesOn(argv: readonly string[]): readonly string[] {
   });
 }
 
+/** The edges one step is played at. */
+interface Stage {
+  /** Desktop sends a line to the launcher. */
+  send(line: string): void;
+  /** The running program writes a line. */
+  say(line: string): void;
+  /** Whether the running program has read `text`. */
+  hasRead(text: string): boolean;
+  /** Every line Desktop was handed. */
+  seen(): readonly string[];
+}
+
+/** Plays one step before the switch. Says how the program answered when the step asked for a mode under `id`. */
+async function play(stage: Stage, step: Step, id: string): Promise<Answer | undefined> {
+  if ("said" in step) {
+    stage.say(saidLine(step.said));
+    await until(() => stage.seen().includes(saidLine(step.said)), "the program's mode reached Desktop");
+    return undefined;
+  }
+  stage.send(`${askLine(id, step.ask)}\n`);
+  await until(() => stage.hasRead(askLine(id, step.ask)), "the program was asked");
+  if (step.first !== undefined) {
+    stage.say(saidLine(step.first));
+  }
+  if (step.answer !== "none") {
+    stage.say(answerLine(id, step.answer));
+    await until(() => toldOf(stage.seen(), id).length > 0, "Desktop was told the answer");
+  }
+  return step.answer;
+}
+
 describe("the mode a replacement program is started in", () => {
   test.each(ROWS)("$name", async (row) => {
     const args = [...PLAIN_ARGS, `${MODE_FLAG}=${row.launched}`];
@@ -172,25 +228,17 @@ describe("the mode a replacement program is started in", () => {
       await until(() => host.started.length === 1 && daemon.reports().length === 1, "started");
       const [first] = host.started;
       const asked: { readonly id: string; readonly answer: Answer }[] = [];
+      const stage: Stage = {
+        send: (line: string): void => host.send(line),
+        say: (line: string): void => first?.say(line),
+        hasRead: (text: string): boolean => first?.read?.join("").includes(text) === true,
+        seen: (): readonly string[] => desktop.seen(),
+      };
       for (const step of row.steps) {
-        if ("said" in step) {
-          first?.say(saidLine(step.said));
-          await until(
-            () => desktop.seen().includes(saidLine(step.said)),
-            "the program's mode reached Desktop",
-          );
-        } else {
-          const id = `m${asked.length + 1}`;
-          asked.push({ id, answer: step.answer });
-          host.send(`${askLine(id, step.ask)}\n`);
-          await until(
-            () => first?.read?.join("").includes(askLine(id, step.ask)) === true,
-            "the program was asked",
-          );
-          if (step.answer !== "none") {
-            first?.say(answerLine(id, step.answer));
-            await until(() => toldOf(desktop.seen(), id).length > 0, "Desktop was told the answer");
-          }
+        const id = `m${asked.length + 1}`;
+        const answer = await play(stage, step, id);
+        if (answer !== undefined) {
+          asked.push({ id, answer });
         }
       }
 

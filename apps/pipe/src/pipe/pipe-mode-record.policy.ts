@@ -2,36 +2,33 @@
  * The permission mode a replacement program is started in, kept as what was asked and what became of it. Desktop
  * asking for a mode is not the program taking it: the program answers each `set_permission_mode`, and may refuse.
  * A replacement seeded with a mode the program refused would run with authority nobody was given, so a request
- * counts by its outcome:
+ * changes nothing until it is answered, and then counts by its outcome:
  *
  * - accepted: the mode asked is the session's mode;
  * - refused, or never answered by the time the program is replaced (Desktop is told that request failed): the
- *   session stays in the mode it was in, unless the request could only restrict it, and then the replacement is
+ *   session stays in the mode it is in, unless the request could only restrict it, and then the replacement is
  *   still started in the mode asked. A restriction somebody asked for is not dropped because one program could not
  *   apply it.
  *
  * Only two things are known to restrict, and no order of modes is invented beyond them: moving to plan, and moving
- * off bypass. The mode a program says it is in (`status`) is its own word and stands over anything asked before it.
+ * off a bypass the session is settled in. The mode a program says it is in (`status`) is its own word. Everything
+ * here is read in the order it came, and a later word stands over an earlier one: a mode the program says after a
+ * request stands over that request unless the program then accepts it, and an acceptance stands over a mode said
+ * before it.
  *
  * What is kept here is a seed for the next program's argv. It is not a reading of the mode any program runs in.
  */
 
 const PLAN_MODE = "plan";
 const BYPASS_MODE = "bypassPermissions";
-/** Requests kept while unanswered. One dropped for room counts as it did before outcomes were read: by its asking. */
+/** Requests kept while unanswered. To make room the oldest is settled as refused: it is never left to count. */
 const OPEN_REQUESTS_KEPT = 32;
-
-/** A mode and whose word it is: an unanswered request's (`by`), or settled (no `by`). No mode is the launch's own. */
-interface ModeSeed {
-  readonly mode: string | undefined;
-  readonly by?: string;
-}
 
 interface ModeRequest {
   readonly id: string;
   readonly mode: string;
-  /** What the seed was when this was asked: what a refusal goes back to. */
-  readonly replaced: ModeSeed;
+  /** Whether the program said a mode of its own after this was asked: only its acceptance stands over that word. */
+  readonly isOvertaken?: true;
 }
 
 interface ModeRecord {
@@ -39,49 +36,25 @@ interface ModeRecord {
   readonly launched: string | undefined;
   /** The mode the last replacement was started in; none is the first launch's own argv, mode and all. */
   readonly carried: string | undefined;
-  readonly seed: ModeSeed;
+  /** The mode the session is settled in since the running program started; none is the mode it was launched in. */
+  readonly settled: string | undefined;
+  /** What Desktop asked and the program has not answered, oldest first. */
   readonly open: readonly ModeRequest[];
 }
 
 function newModeRecord(launched: string | undefined): ModeRecord {
-  return { launched, carried: undefined, seed: { mode: undefined }, open: [] };
-}
-
-/** Desktop asked the running program for `mode` under request `id`. */
-function modeRequested(record: ModeRecord, id: string, mode: string): ModeRecord {
-  const others = record.open.filter((request) => request.id !== id);
-  let replaced = record.seed;
-  if (replaced.by === id) {
-    // The same request asked again is one request: a refusal goes back to the mode before it was first asked.
-    replaced = record.open.find((request) => request.id === id)?.replaced ?? { mode: undefined };
-  }
-  const open = [...others, { id, mode, replaced }].slice(-OPEN_REQUESTS_KEPT);
-  return { ...record, seed: { mode, by: id }, open };
-}
-
-/** The running program said it is in `mode` now. */
-function modeSaid(record: ModeRecord, mode: string): ModeRecord {
-  return { ...record, seed: { mode } };
+  return { launched, carried: undefined, settled: undefined, open: [] };
 }
 
 /**
- * Whether a refused request still seeds the next program: it could only have restricted the session. A bypass that
- * is itself only asked for is no bypass to move off.
+ * Whether a refused request still seeds the next program: it could only have restricted the session, and the program
+ * has said no mode of its own since it was asked.
  */
-function isRestriction(record: ModeRecord, request: ModeRequest): boolean {
-  if (request.mode === PLAN_MODE) {
-    return true;
+function isKeptRestriction(record: ModeRecord, request: ModeRequest): boolean {
+  if (request.isOvertaken === true) {
+    return false;
   }
-  const { replaced } = request;
-  return replaced.by === undefined && (replaced.mode ?? record.launched) === BYPASS_MODE;
-}
-
-/** `seed` once request `id` is settled: `settled` in its place when the seed was that request's word. */
-function seedAfter(seed: ModeSeed, id: string, settled: ModeSeed): ModeSeed {
-  if (seed.by === id) {
-    return settled;
-  }
-  return seed;
+  return request.mode === PLAN_MODE || (record.settled ?? record.launched) === BYPASS_MODE;
 }
 
 /** The program answered request `id`. An answer to a request not kept changes nothing. */
@@ -90,14 +63,31 @@ function modeAnswered(record: ModeRecord, id: string, isAccepted: boolean): Mode
   if (request === undefined) {
     return record;
   }
-  let settled: ModeSeed = request.replaced;
-  if (isAccepted || isRestriction(record, request)) {
-    settled = { mode: request.mode };
+  const open = record.open.filter((candidate) => candidate.id !== id);
+  if (isAccepted || isKeptRestriction(record, request)) {
+    return { ...record, settled: request.mode, open };
   }
-  const open = record.open
-    .filter((candidate) => candidate.id !== id)
-    .map((later) => ({ ...later, replaced: seedAfter(later.replaced, id, settled) }));
-  return { ...record, seed: seedAfter(record.seed, id, settled), open };
+  return { ...record, open };
+}
+
+/** Desktop asked the running program for `mode` under request `id`. Asked again under the same id, it is one request. */
+function modeRequested(record: ModeRecord, id: string, mode: string): ModeRecord {
+  const others = record.open.filter((request) => request.id !== id);
+  let asked: ModeRecord = { ...record, open: [...others, { id, mode }] };
+  while (asked.open.length > OPEN_REQUESTS_KEPT) {
+    const [oldest] = asked.open;
+    asked = modeAnswered(asked, oldest?.id ?? id, false);
+  }
+  return asked;
+}
+
+/**
+ * The running program said it is in `mode` now. That is a later word than anything asked before it and not yet
+ * answered: such a request changes the mode again only if the program goes on to accept it.
+ */
+function modeSaid(record: ModeRecord, mode: string): ModeRecord {
+  const open = record.open.map((request): ModeRequest => ({ ...request, isOvertaken: true }));
+  return { ...record, settled: mode, open };
 }
 
 /**
@@ -110,8 +100,8 @@ function modeCarried(record: ModeRecord): ModeRecord {
   for (const request of record.open) {
     settled = modeAnswered(settled, request.id, false);
   }
-  const { mode } = settled.seed;
-  return { launched: mode ?? record.launched, carried: mode, seed: { mode }, open: [] };
+  const mode = settled.settled;
+  return { launched: mode ?? record.launched, carried: mode, settled: mode, open: [] };
 }
 
 /**

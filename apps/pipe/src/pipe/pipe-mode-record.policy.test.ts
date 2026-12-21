@@ -9,9 +9,9 @@ import {
 } from "./pipe-mode-record.policy.ts";
 
 /*
- * The mode a replacement program is started in, as each thing asked, answered and said leaves it. A request counts
- * by its outcome: a refused or unanswered one goes back to the mode before it, unless it could only restrict the
- * session (to plan, or off bypass). No mode at all means the replacement keeps the first launch's own argv.
+ * The mode a replacement program is started in, as each thing asked, answered and said leaves it, read in the order
+ * it came. A request counts by its outcome: a refused or unanswered one changes nothing, unless it could only
+ * restrict the session (to plan, or off a settled bypass). No mode at all means the first launch's own argv.
  */
 
 type Event =
@@ -134,12 +134,41 @@ const ROWS: readonly Row[] = [
     carried: "acceptEdits",
   },
   {
-    name: "what the program says stands over an accepted request before it",
+    name: "an acceptance after the program said another mode is the later word",
+    launched: "bypassPermissions",
+    events: [
+      ["ask", "a", "default"],
+      ["said", "bypassPermissions"],
+      ["accept", "a"],
+    ],
+    carried: "default",
+  },
+  {
+    name: "what the program says after an acceptance is the later word",
     launched: "default",
     events: [
       ["ask", "a", "plan"],
-      ["said", "acceptEdits"],
       ["accept", "a"],
+      ["said", "acceptEdits"],
+    ],
+    carried: "acceptEdits",
+  },
+  {
+    name: "what the program says after a move to plan was asked stands, when plan is then refused",
+    launched: "bypassPermissions",
+    events: [
+      ["ask", "a", "plan"],
+      ["said", "acceptEdits"],
+      ["refuse", "a"],
+    ],
+    carried: "acceptEdits",
+  },
+  {
+    name: "what the program says after a move to plan was asked stands, when plan is never answered",
+    launched: "bypassPermissions",
+    events: [
+      ["ask", "a", "plan"],
+      ["said", "acceptEdits"],
     ],
     carried: "acceptEdits",
   },
@@ -226,13 +255,21 @@ describe("the mode a replacement is started in, after", () => {
     expect(modeCarried(record).carried).toBe(row.carried);
   });
 
-  test("unanswered requests are kept in bounded number: one dropped for room counts by its asking", () => {
-    const Kept = 32;
-    let record = modeRequested(newModeRecord("default"), "first", "bypassPermissions");
-    for (let asked = 0; asked < Kept; asked += 1) {
-      record = modeRequested(record, `later-${asked}`, "bypassPermissions");
-    }
-    expect(record.open).toHaveLength(Kept);
-    expect(modeAnswered(record, "first", false)).toBe(record);
-  });
+  test.each([
+    { name: "a bypass is not the replacement's", first: "bypassPermissions", carried: undefined },
+    { name: "a move to plan is still asked of the replacement", first: "plan", carried: "plan" },
+  ])(
+    "unanswered requests are kept in bounded number, the one dropped for room settled as refused: $name",
+    (row) => {
+      const kept = 32;
+      let record = modeRequested(newModeRecord("default"), "first", row.first);
+      for (let asked = 0; asked < kept; asked += 1) {
+        record = modeRequested(record, `later-${asked}`, "acceptEdits");
+      }
+      expect(record.open).toHaveLength(kept);
+      // Its answer, coming late, changes nothing.
+      expect(modeAnswered(record, "first", true)).toBe(record);
+      expect(modeCarried(record).carried).toBe(row.carried);
+    },
+  );
 });
