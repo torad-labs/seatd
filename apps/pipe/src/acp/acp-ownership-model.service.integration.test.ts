@@ -116,6 +116,20 @@ test("a Stop's writes left part-way reach the durable states drawn: its mark mid
   });
 });
 
+test("a Stop left between its intent and the entry kept outside the folder reaches that durable state, and signals nothing more", async () => {
+  // In the order of their paths, the Stop wrote its row, its mark, the launch's unsignalled record and its entry.
+  const played = await playedOver(stubbornUnwritten(["kept", "midway", "kept", "undone"]), { host: process });
+  expect({
+    left: leftOf(played.trace).filter((record) => SIGNALLED_MARK.test(record)),
+    violations: played.violations.map(nameOf),
+    signals: played.signals,
+  }).toEqual({
+    left: ["signalled/<id>=midway", "seatd-pipe-stops/signalled-<id>=undone"],
+    violations: [],
+    signals: [1],
+  });
+});
+
 test("the model sees a command ended by a signal no Stop of its own invocation sent, so a run with none found has looked", async () => {
   // Nothing under test sends this signal: the test ends the command itself, after the second operation, with the
   // signal a Stop sends. The same run without it is clean.

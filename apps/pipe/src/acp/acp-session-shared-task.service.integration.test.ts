@@ -144,3 +144,22 @@ test("the first call's command stopped before the second call is answered, the s
     await ended(second);
   });
 });
+
+test("a report of a name the witness saw two launches announced under ends no row, before the second call's result names it", async () => {
+  await inSessionScene(async (world) => {
+    const first = await served(world, { callId: "call-a", step: STEP, command: COMMAND });
+    await waitReady(first);
+    const firstRow = taskRowId(world.emitted, taskOf(STEP));
+    // The second call's hook announces it under the same task, and its command ends before `agy` answers the call.
+    const second = world.scene.launch(await announced(world, "call-b", STEP));
+    await recorded(world.scene.witness, "call-b");
+    await waitReady(second);
+    await ended(second);
+    world.endTask(STEP);
+    await waitUntil(() => world.logs.some((line) => line.includes(REPORT_HELD)), "the report's refusal");
+    expect(world.ends(STEP)).toEqual([]);
+    expect(listedNow(world)).toContain(firstRow);
+    expect(isProcessRunning(first.pid)).toBe(true);
+    await ended(first);
+  });
+});

@@ -10,6 +10,7 @@ import { endUnreported } from "./acp-task-unconfirmed.service.ts";
 import { endReportedLate } from "./acp-task-unreported.service.ts";
 import { sleepOnTimer, timerOf } from "./acp-timer.service.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
+import { isDrawerClosed } from "./acp-turn-stop.service.ts";
 import type { ExternalTaskCompletion } from "./acp-turn-tasks.service.ts";
 
 /*
@@ -37,7 +38,8 @@ function watchOwnLaunch(state: DrawerState, name: string, record: TaskLifecycle)
       return;
     }
     await sleepOnTimer(timerOf(state.deps), state.deps.stopSettleMs ?? STOP_SETTLE_MS);
-    if (state.trackedTasks.get(name)?.rowId === rowId && record.phase !== "ended") {
+    // A drawer closed meanwhile has handed its rows over: what it would draw now is stale.
+    if (!isDrawerClosed(state) && state.trackedTasks.get(name)?.rowId === rowId && record.phase !== "ended") {
       endUnreported(state, name, "shared_task_exit_seen_by_watch");
     }
   };
@@ -50,10 +52,13 @@ function watchOwnLaunch(state: DrawerState, name: string, record: TaskLifecycle)
 
 /**
  * Ends a task on a report of `agy`'s, as any task's report ends it, unless more than one call was left under its
- * name: then no row ends on it, and the command of each call still open under the name is watched instead.
+ * name, or the witness saw more than one launch announced under it: then no row ends on it, and the command of each
+ * call still open under the name is watched instead.
  */
 function completeNamedTask(state: DrawerState, taskId: string, completion: ExternalTaskCompletion): boolean {
-  if (!isTaskNameShared(state, taskId)) {
+  // Two launches the witness saw announced under the name share it too, before the second call's result says so.
+  const isWitnessedTwice = state.deps.launchBindings?.callOf(taskId) === "ambiguous";
+  if (!(isTaskNameShared(state, taskId) || isWitnessedTwice)) {
     return endReportedLate(state, taskId, completion) || completeReportedTask(state, taskId, completion);
   }
   state.deps.log?.(

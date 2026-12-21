@@ -4,7 +4,7 @@ import {
   readLaunchSync,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
 import { settleOwnerSync } from "../adapters/host-files/launch-owner-files.adapter.ts";
-import { removeLaunchWitnessDirSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
+import { removeEndedLaunchDirSync } from "../adapters/host-files/launch-witness-files.adapter.ts";
 import { classOf, sweptLaunchIn } from "./acp-carried-class.adapter.ts";
 import type { Runtime, SweepBounds } from "./acp-carried-folders.adapter.ts";
 import { isRecordedHere, maySweep, originScopeOf } from "./acp-carried-launches.policy.ts";
@@ -200,7 +200,7 @@ async function sweep(runtime: Runtime, dir: string, pass: SweepPass): Promise<vo
       );
       return;
     }
-    removeLaunchWitnessDirSync(dir);
+    removeEndedLaunchDirSync(dir);
     lease.retire();
   } finally {
     lease.release();

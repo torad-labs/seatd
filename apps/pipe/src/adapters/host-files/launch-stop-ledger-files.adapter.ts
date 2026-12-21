@@ -15,8 +15,9 @@ import { replacePrivateFileSync } from "./replace-file.adapter.ts";
  * it. What is kept here is not restored with it, and is found by the launch's identity, not the folder's path, so the
  * two disagree, and that a stop's history was lost is told apart from no stop having been begun
  * (`acp-command-stop-markers.adapter.ts`). It holds one empty record for each launch a stop has begun on
- * (`signalled-<token>`) and for each launch that is nobody's (`disputed-<token>`). A launch's records go once its
- * folder has gone (`forgetLaunchesSync`).
+ * (`signalled-<token>`) and for each launch that is nobody's (`disputed-<token>`). A launch's records go only with a
+ * folder removed once every launch of it was verified ended (`forgetLaunchesSync`); any other removal leaves them, as
+ * a launch of it may still run.
  */
 
 type LedgerEntry = "signalled" | "disputed";
@@ -82,7 +83,7 @@ function listLedgerDisputesSync(dir: string): RecordNames {
   return { names, isComplete: listed.isComplete };
 }
 
-/** Removes what was kept of the launches `tokens`, once the folder that held them has gone. */
+/** Removes what was kept of the launches `tokens`, each verified ended, once the folder that held them has gone. */
 function forgetLaunchesSync(dir: string, tokens: readonly string[]): void {
   for (const token of tokens) {
     removeFromLedgerSync(dir, "signalled", token);

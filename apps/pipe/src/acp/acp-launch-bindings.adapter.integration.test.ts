@@ -99,14 +99,14 @@ test("a call id whose own record is not there while a task's record names its la
   expect(bindings.callBindingOf?.("call-a")).toMatchObject({ callId: "call-a", task: "conv-1/task-4" });
 });
 
-test("a call id whose launches' records are moved away whole, once a launch's shell has arrived, reads as not read, never as none", () => {
+test("a call id whose launches' records are moved away whole reads as not read, never as none, before its shell arrives or after", () => {
   const dir = witnessDir();
   const bindings = launchBindingsOf({ dir }, (): void => undefined);
   const names = { conversationId: "conv-1", callId: "call-a", command: "sleep 300" } as const;
   const token = announceLaunchSync(dir, { ...names, names: ["call-a", `conv-1/task-${STEP}`] });
-  // Before its shell arrives, a launch's bindings may still be on their way: that alone says nothing is lost.
+  // The hook made the folder of names before it returned: with a launch recorded, one not there was lost.
   run("mv", `${dir}/names`, `${dir}/names-away`);
-  expect(bindings.callBindingOf?.("call-a")).toBeUndefined();
+  expect(bindings.callBindingOf?.("call-a")).toBe("unreadable");
   expect(recordLaunchArrivalSync(dir, token, "arrived")).toEqual({ kind: "written" });
   expect(bindings.callBindingOf?.("call-a")).toBe("unreadable");
   run("mv", `${dir}/names-away`, `${dir}/names`);

@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { readOwnerSync } from "./launch-carry-files.adapter.ts";
 import { replaceOwnerIfSync, settleOwnerSync } from "./launch-owner-files.adapter.ts";
 import { replacePrivateFileSync } from "./replace-file.adapter.ts";
 
@@ -94,4 +95,13 @@ test("a record a replace took aside and never wrote over is put back where the r
   settleOwnerSync(done);
   expect(ownerIn(done)).toBe(OURS);
   expect(readdirSync(done)).toEqual(["owner.json"]);
+});
+
+test("a reader while a replace has the record aside reads the one aside as the owner, and the one at the name beside it once linked", () => {
+  const swapping = folderWith(undefined);
+  replacePrivateFileSync(`${swapping}/owner.json.taken`, FOUND);
+  expect(readOwnerSync(swapping)).toEqual({ kind: "record", text: FOUND });
+  replacePrivateFileSync(`${swapping}/owner.json`, OURS);
+  expect(readOwnerSync(swapping)).toEqual({ kind: "record", text: OURS });
+  expect(readOwnerSync(folderWith(undefined))).toEqual({ kind: "absent" });
 });

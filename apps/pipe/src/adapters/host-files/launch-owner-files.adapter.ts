@@ -1,6 +1,6 @@
 import { linkSync, rmSync } from "node:fs";
 import { swapPrivateFile } from "@seatd/host/files/private-file";
-import { RECORD_BYTES } from "./launch-carry-files.adapter.ts";
+import { OWNER_TAKEN, RECORD_BYTES } from "./launch-carry-files.adapter.ts";
 import { readPrivateRecordSync } from "./private-record.adapter.ts";
 import { noteWritten } from "./replace-file.adapter.ts";
 
@@ -9,13 +9,11 @@ import { noteWritten } from "./replace-file.adapter.ts";
  * what its replacer read, with no other writer able to come between the two (`swapPrivateFile`). The record now at
  * its name is taken aside, which moves that very file and no later one, and read there; the new record is then made
  * at the name by link(2), which refuses a name that is taken. A record written at the name meanwhile is never written
- * over, and one not as expected goes back. While a record is aside its name is empty, which every reader takes for a
- * record not known, never for a folder that is nobody's (`acp-carried-reads.adapter.ts`). Only a holder of the
- * folder's lease replaces it, and one that dies part-way leaves the record aside for `settleOwnerSync`.
+ * over, and one not as expected goes back. While a record is aside its name is empty, and every reader reads the one
+ * aside as the folder's owner until the new one is linked (`readOwnerSync`), never a folder that is nobody's. Only a
+ * holder of the folder's lease replaces it, and one that dies part-way leaves the record aside for `settleOwnerSync`.
  */
 
-/** Where an owner record is while it is being replaced: never read as the folder's owner. */
-const OWNER_TAKEN = "owner.json.taken";
 const OWNER_FILE_MODE = 0o600;
 const encoder = new TextEncoder();
 

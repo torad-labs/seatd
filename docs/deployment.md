@@ -440,14 +440,15 @@ unknown", with its Stop refused, for as long as that translator runs. In a folde
   included, and a folder whose record has one is never removed by a start's cleanup.
 - A takeover replaces `owner.json` only if it still says what the takeover read. The record is renamed to
   `owner.json.taken`, read again, and the new record is linked in only if it matched; otherwise the old record is
-  put back. A record left as `owner.json.taken` by a translator that ended in between is put back by the next
+  put back. Until the new record is linked, readers take the one at `owner.json.taken` as the folder's owner. A record left as `owner.json.taken` by a translator that ended in between is put back by the next
   reader. A folder whose record changed during a takeover is left as it is, and its rows are shown as "State
   unknown": Stop is refused for them there, and the session that holds the folder can still stop them.
 - Outside the folders, `seatd-pipe-stops` in the same recovery root keeps a stop ledger by launch, not by folder:
   `signalled-<launch>` once a Stop begins on a launch, written after the folder's own mark, and `disputed-<launch>`
   before the folder's own dispute is written. If the folder's marks were lost, or the folder was put back, at its own
   name or another, as it was before a Stop, the ledger still has that Stop. The row is then shown as "State unknown",
-  its Stop is refused, and nothing is signalled a second time. A launch's entries go once its folder is removed.
+  its Stop is refused, and nothing is signalled a second time. A launch's entries go only when its folder is removed
+  after every launch of it was verified ended; a folder removed for any other reason leaves them.
 - A row's record keeps what a Stop on its connection did, as `stop`. It is `signalled` once that Stop's signal
   reached the command, and `failed` once `agy` reported the command failed after that. If the connection is lost
   and the command is later found gone, the row ends as failed in the first case, and in the second says "No longer

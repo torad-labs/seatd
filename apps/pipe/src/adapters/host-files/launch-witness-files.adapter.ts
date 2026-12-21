@@ -258,10 +258,21 @@ function readLaunchRecordSync(dir: string, name: string): LaunchRecord | "ambigu
   };
 }
 
+/**
+ * Removes a folder. What its stops did is kept outside it and stays: a launch of it may still run, and a copy of the
+ * folder put back would otherwise show nothing of a stop that signalled it.
+ */
 function removeLaunchWitnessDirSync(dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
+}
+
+/**
+ * Removes a folder every launch of which was verified ended, with what its stops did: no launch of it is left that
+ * a copy put back could signal again.
+ */
+function removeEndedLaunchDirSync(dir: string): void {
   const listed = listPrivateFolderSync(`${dir}/launches`);
   rmSync(dir, { recursive: true, force: true });
-  // What its stops did, kept beside it, goes once the folder has gone.
   if (listed.kind === "names") {
     forgetLaunchesSync(
       dir,
@@ -280,5 +291,6 @@ export {
   readLaunchRecordSync,
   readLaunchTokenSync,
   recordLaunchArrivalSync,
+  removeEndedLaunchDirSync,
   removeLaunchWitnessDirSync,
 };

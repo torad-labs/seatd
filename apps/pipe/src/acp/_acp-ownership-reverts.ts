@@ -13,8 +13,12 @@ import { isExpectedFsError } from "./acp-error.policy.ts";
  * what is left. `unwritten` does the same for any set of the records the Stop changed: the set it keeps is a prefix of
  * some order of those writes, and every prefix of every order is such a set, so the generator draws every durable
  * state between two writes of any Stop. A record a Stop writes twice, a stop's mark written as an intent and then
- * completed, may be kept as it was between the two (`midway`). What is kept outside the folder is never put back: a
- * Stop writes it before it signals, so no state after a signal lacks it, and no folder put back whole reaches it.
+ * completed, may be kept as it was between the two (`midway`). What is kept outside the folder, which no folder put
+ * back whole reaches, is put back only where it was not yet written in the order a Stop writes: a launch's entry
+ * that a stop began on, after the folder's intent and before the signal, so only beside that intent left midway; a
+ * dispute's, before the folder's own, so only with the folder's put back too. The state between the intent and the
+ * entry is then drawn after the signal was sent, and is the same durable state the signal had not yet left: a command
+ * that runs on through its signal is as running either way.
  *
  * Each is replayed after the fact, and not made by a death timed to fall there: a state that holds only while the
  * writer is in the middle of one call (a record renamed away before its replacement is linked) is not one of them.
@@ -130,6 +134,28 @@ function placeOf(path: string): string {
     .replaceAll(ID, "<id>");
 }
 
+/**
+ * What is drawn of a record the Stop wrote, kept outside the folder: put back only where the Stop writes it after
+ * what the folder is drawn as saying (`launch-stop-ledger-files.adapter.ts`); otherwise kept.
+ */
+function choiceOf(path: string, drawn: ReadonlyMap<string, Kept>): Kept {
+  const choice = drawn.get(path) ?? "kept";
+  const at = path.lastIndexOf(`/${LEDGER}/`);
+  if (at < 0 || choice !== "undone") {
+    return choice;
+  }
+  const [entry, ...token] = path.slice(at + LEDGER.length + 2).split("-");
+  const folderPlace = `/${entry}/${token.join("-")}`;
+  const counterpart = [...drawn].find(([other]) => other.endsWith(folderPlace))?.[1];
+  if (entry === "signalled" && counterpart === "midway") {
+    return "undone";
+  }
+  if (entry === "disputed" && counterpart === "undone") {
+    return "undone";
+  }
+  return "kept";
+}
+
 /** What a record the Stop wrote is left saying: what it said before, nothing, or its mark's intent. */
 async function leave(path: string, was: string | undefined, kept: Kept): Promise<Kept> {
   if (kept === "midway" && (await textOf(path)) === SENT) {
@@ -137,7 +163,7 @@ async function leave(path: string, was: string | undefined, kept: Kept): Promise
     Bun.spawnSync(["chmod", PRIVATE, path]);
     return "midway";
   }
-  if (kept !== "undone" || path.includes(`/${LEDGER}/`)) {
+  if (kept !== "undone") {
     return "kept";
   }
   if (was === undefined) {
@@ -157,11 +183,13 @@ async function leave(path: string, was: string | undefined, kept: Kept): Promise
  */
 async function unwrite(run: Run, kept: readonly Kept[]): Promise<void> {
   const written = await writtenByLastStop(run);
-  const choices = written.map((_, index) => kept[index % Math.max(kept.length, 1)] ?? "kept");
+  const drawn = new Map(
+    written.map(([path], index) => [path, kept[index % Math.max(kept.length, 1)] ?? "kept"] as const),
+  );
+  const choices = written.map(([path]) => choiceOf(path, drawn));
   const isChanged = written.some(
     ([path], index) =>
-      (choices[index] === "undone" && !path.includes(`/${LEDGER}/`)) ||
-      (choices[index] === "midway" && path.includes("/signalled/")),
+      choices[index] === "undone" || (choices[index] === "midway" && path.includes("/signalled/")),
   );
   if (!isChanged) {
     skipped(run, "the last Stop wrote no record, or every record it wrote is kept as it is");

@@ -45,8 +45,19 @@ const LAUNCHES_READ = 4096;
 /** What a connection needs of the folder while it runs, and nothing needs after: the hook, the shims, old layouts. */
 const MACHINERY: readonly string[] = [".agents", "bin", "calls", "doubt"];
 
+/** Where an owner record is while it is being replaced (`launch-owner-files.adapter.ts`). */
+const OWNER_TAKEN = "owner.json.taken";
+
+/**
+ * A folder's owner record. While a replace has it aside, the one aside is still the folder's owner, until the new one
+ * is linked at the name: a reader in between reads it there, and never takes the folder for nobody's.
+ */
 function readOwnerSync(dir: string): RecordRead {
-  return readPrivateRecordSync(`${dir}/owner.json`, RECORD_BYTES);
+  const read = readPrivateRecordSync(`${dir}/owner.json`, RECORD_BYTES);
+  if (read.kind !== "absent") {
+    return read;
+  }
+  return readPrivateRecordSync(`${dir}/${OWNER_TAKEN}`, RECORD_BYTES);
 }
 
 function writeRowSync(dir: string, rowId: string, text: string): void {
@@ -319,6 +330,7 @@ export {
   listLaunchTokensSync,
   listRowIdsSync,
   listWitnessCandidatesSync,
+  OWNER_TAKEN,
   PRIVATE_FOLDER,
   RECORD_BYTES,
   readLaunchSync,
