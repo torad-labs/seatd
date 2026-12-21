@@ -134,7 +134,7 @@ test("a completion for this turn that comes before Codex answers turn/start ends
   expect(resultsOf(world)[0]?.is_error).toBe(false);
 });
 
-test("a turn the person stops after Codex's error notice ends cancelled, not as an error", async () => {
+test("a turn the person stops after Codex's error notice ends interrupted, not failed by the notice", async () => {
   const server = fakeCodex(() => turnAnswer("turn-1"));
   const world = await openCodexWorld([server]);
   world.stdin.push(userLine("u-1", "Run the migration"));
@@ -152,7 +152,11 @@ test("a turn the person stops after Codex's error notice ends cancelled, not as 
   world.stdin.end();
   await world.running;
 
+  // Claude Code's interrupted turn (#90): the notice's reason is not why the turn ended, so it is not named.
   const [result] = resultsOf(world);
+  expect(result?.subtype).toBe("error_during_execution");
+  expect(result?.is_error).toBe(true);
+  expect(result?.errors).toEqual(["interrupted"]);
+  expect(result?.terminal_reason).toBe("aborted_streaming");
   expect(result?.stop_reason).toBe("cancelled");
-  expect(result?.is_error).toBe(false);
 });

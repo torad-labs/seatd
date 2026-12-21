@@ -1,5 +1,6 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import type { CommandTokens } from "./command-tokens.policy.ts";
+import { parseSilentFor } from "./silent-for.policy.ts";
 
 export type SubscribeTarget =
   | { readonly kind: "seat"; readonly seat: string }
@@ -10,6 +11,8 @@ export interface SubscribeCommand {
   readonly name: "subscribe";
   readonly target: SubscribeTarget;
   readonly isUntilStdinCloses: boolean;
+  /** `--silent-for`: the stream also says when the seat goes silent this long, and when it resumes. One seat only. */
+  readonly silentForMs?: number | undefined;
 }
 
 export function buildSubscribe(tokens: CommandTokens): Result<SubscribeCommand, string> {
@@ -28,6 +31,13 @@ export function buildSubscribe(tokens: CommandTokens): Result<SubscribeCommand, 
   if (selected > 1) {
     return err("subscribe takes only one of <seat>, --group, or --all");
   }
+  const silentForMs = parseSilentFor(tokens);
+  if (!silentForMs.ok) {
+    return silentForMs;
+  }
+  if (silentForMs.value !== undefined && seat === undefined) {
+    return err("subscribe --silent-for watches one seat; name it instead of --group or --all");
+  }
   if (isAll) {
     return ok({ name: "subscribe", target: { kind: "all" }, isUntilStdinCloses });
   }
@@ -37,5 +47,10 @@ export function buildSubscribe(tokens: CommandTokens): Result<SubscribeCommand, 
     }
     return ok({ name: "subscribe", target: { kind: "group", group }, isUntilStdinCloses });
   }
-  return ok({ name: "subscribe", target: { kind: "seat", seat: seat ?? "" }, isUntilStdinCloses });
+  return ok({
+    name: "subscribe",
+    target: { kind: "seat", seat: seat ?? "" },
+    isUntilStdinCloses,
+    ...(silentForMs.value !== undefined && { silentForMs: silentForMs.value }),
+  });
 }

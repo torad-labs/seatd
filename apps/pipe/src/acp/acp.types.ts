@@ -69,6 +69,8 @@ interface TurnEnd {
   readonly userMessageUuid?: string | null;
   readonly stopReason: string | undefined;
   readonly error: string | undefined;
+  /** Whether a tool call the turn started was still running when it ended; read only for a stopped turn. */
+  readonly isToolCut?: boolean | undefined;
   readonly durationMs: number;
   readonly usage: TurnUsage;
   /** Only the provider's prompt total is spend. Desktop's usage can repeat a context or transcript sample. */
@@ -243,6 +245,13 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
   openSessionRecord(sessionId: string): SessionRecordStore;
   readonly sessionMap?: AcpSessionMapStore;
   readAgyUsage?(agySessionId: string): Promise<TurnUsage | undefined>;
+  /**
+   * A path's real form, symbolic links followed through its longest existing part; undefined when it cannot be read.
+   * Without it no path is proven, so no path or folder rule lets a call through (`acp-permission-rules.policy.ts`).
+   */
+  realPlaceOf?(path: string): string | undefined;
+  /** The home folder `~/` rules and folders name; without it they are not understood. */
+  readonly home?: string | undefined;
   discoverSkills?(): Promise<DiscoveredSkills>;
   readonly subagentWatch?: SubagentWatchPort | undefined;
   readonly wakeupWatch?: WakeupWatchPort | undefined;
@@ -269,6 +278,7 @@ export type { McpRegistration } from "./acp-delivery.types.ts";
 export type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 export type { AcpMcpServer, NameValuePair, RemoteMcpServer } from "./acp-mcp-transport.types.ts";
 export type {
+  CallApproval,
   SdkBridgeHandle,
   SdkBridgeOptions,
   SdkMcpManifest,

@@ -60,8 +60,8 @@ const READ_SEQUENCES: readonly Regression[] = [
 
 /**
  * Reads of the copies `agy`s lost on the conversation kept, which are the read only of a message the `agy` reading them
- * was given again, whether they come or not. A turn `agy` ends as cancelled is a success saying so (#90), which a named
- * exception excuses. So is the copy an `agy` keeps of a prompt it ended cancelled on its own, which it reads after that
+ * was given again, whether they come or not. A turn `agy` ends as cancelled ends with an error result, as Claude Code's
+ * does (#90). Named exceptions excuse the copy an `agy` keeps of a prompt it ended cancelled on its own, which it reads after that
  * end.
  */
 const LOST_COPY_SEQUENCES: readonly Regression[] = [
@@ -185,8 +185,8 @@ const LOST_COPY_SEQUENCES: readonly Regression[] = [
 
 /*
  * Messages `agy` was stopped holding unread: given again as one prompt, the first opening the turn, each shown once at
- * `agy`'s read. A Stop's turn ends as a success saying cancelled, which an exception excuses (#90), so these hold every
- * invariant no exception excuses.
+ * `agy`'s read. A Stop's turn ends with an error result, as Claude Code's does (#90), and these hold every invariant no
+ * exception excuses.
  */
 const HELD_SEQUENCES: readonly Regression[] = [
   {

@@ -22,13 +22,11 @@ const SIGTERM_EXIT = 143;
 const REPLACEMENT_FAIL_EXIT = 4;
 const SECOND_LAUNCH = 2;
 const THIRD_LAUNCH = 3;
-const REPLAYED_CONTROL_COUNT = 8;
-const TOTAL_REPLAYED_AND_SET_MODEL = 9;
+const REPLAYED_CONTROL_COUNT = 6;
+const TOTAL_REPLAYED_AND_SET_MODEL = 7;
 const REQUEST_ID_KEY = "request_id";
 const POST_INIT_CONTROLS = [
-  '{"type":"control_request","request_id":"rules","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"deny":["mcp__ccd_session__start_session"]}}}}',
-  '{"type":"control_request","request_id":"ask","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"ask":["mcp__ccd_session__start_session"]}}}}',
-  '{"type":"control_request","request_id":"other","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"allow":["Read"]}}}}',
+  '{"type":"control_request","request_id":"rules","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"deny":["mcp__ccd_session__start_session"],"ask":["Bash"],"allow":["Read"]}}}}',
   '{"type":"control_request","request_id":"flag-1","request":{"subtype":"apply_flag_settings","settings":{"effortLevel":"high"}}}',
   '{"type":"control_request","request_id":"mcp-1","request":{"subtype":"mcp_set_servers","sdkMcpServers":["ccd_turn"]}}',
   '{"type":"control_request","request_id":"think-1","request":{"subtype":"set_max_thinking_tokens","max_thinking_tokens":8192}}',
@@ -200,7 +198,7 @@ test("replays initialize and post-init control state with synthetic request_ids 
     first?.say(OLD_INIT);
     host.send(`${POST_INIT_CONTROLS.join("\n")}\n`);
     await until(() => first?.read?.join("").includes('"cwd-1"') === true, "post-init controls sent to first");
-    for (const id of ["rules", "ask", "other", "flag-1", "mcp-1", "think-1", "cwd-1"]) {
+    for (const id of ["rules", "flag-1", "mcp-1", "think-1", "cwd-1"]) {
       first?.say(controlResponse(id));
     }
     await until(() => desktop.seen().some((line) => line.includes("cwd-1")), "settings accepted");
@@ -209,7 +207,7 @@ test("replays initialize and post-init control state with synthetic request_ids 
     const [, translator] = host.started;
     await until(
       () => parseSentFrames(translator?.read?.join("") ?? "").length === TOTAL_REPLAYED_AND_SET_MODEL,
-      "replayed init + 7 post-init controls + set_model reached translator",
+      "replayed init + 5 post-init controls + set_model reached translator",
     );
 
     const sentLines = parseSentFrames(translator?.read?.join("") ?? "");
@@ -267,7 +265,7 @@ test.each([false, true])(
         host.setSessionId(first.pid, SESSION_ID);
       }
       const refused =
-        '{"type":"control_request","request_id":"rejected","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"allow":["Read"]}}}}';
+        '{"type":"control_request","request_id":"rejected","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"allow":["Read"],"defaultMode":"bypassPermissions"}}}}';
       host.send(`${refused}\n`);
       await until(
         () => first?.read?.join("").includes(refused) === true,

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { launchRuleChange, launchRuleRefusalOf, START_SESSION } from "./acp-launch-rules.policy.ts";
+import { START_SESSION } from "./acp-launch-rules.policy.ts";
+import { launchRulesOf, permissionScopeOf, permissionsRefusalOf } from "./acp-permission-scope.policy.ts";
 import { namesListOf, settingsRefusalOf } from "./acp-refusal-names.policy.ts";
 
 const CUT_AT = 40;
@@ -26,20 +27,20 @@ test("a settings refusal carries no value", () => {
   expect(refusal).not.toContain("private");
 });
 
-test("a permissions write the session takes has no refusal to name, and one it refuses is the same verdict", () => {
-  expect(launchRuleChange({ permissions: { ask: [START_SESSION], deny: [] } })).toEqual({
-    shouldAsk: true,
-    isDenied: false,
-  });
-  expect(launchRuleChange({ permissions: { allow: [] } })).toBeUndefined();
-  expect(launchRuleRefusalOf({ permissions: { allow: [] } })).toContain("Permission kinds refused: allow.");
+test("a permissions write the session takes sets its launch rules, and one it refuses names the kind", () => {
+  const scope = permissionScopeOf({ permissions: { ask: [START_SESSION], deny: [] } }, undefined);
+  expect(scope && launchRulesOf(scope)).toEqual({ shouldAsk: true, isDenied: false });
+  expect(permissionScopeOf({ permissions: { mode: [] } }, undefined)).toBeUndefined();
+  expect(permissionsRefusalOf({ permissions: { mode: [] } }, undefined)).toContain(
+    "Permission kinds refused: mode.",
+  );
 });
 
 test("each way a permissions write is not an object has its own sentence", () => {
-  const ofSettings = launchRuleRefusalOf("x");
+  const ofSettings = permissionsRefusalOf("x", undefined);
   expect(ofSettings).toContain("The write's settings were not an object.");
   expect(ofSettings).not.toContain("permissions was not an object");
-  const ofPermissions = launchRuleRefusalOf({ permissions: "x" });
+  const ofPermissions = permissionsRefusalOf({ permissions: "x" }, undefined);
   expect(ofPermissions).toContain("permissions was not an object.");
   expect(ofPermissions).not.toContain("settings were not an object");
 });

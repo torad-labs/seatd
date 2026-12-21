@@ -118,12 +118,18 @@ function folderMarksOf(
       everywhere.push(read.error.reason);
     }
   }
-  return new Map(
-    rows.map((row): [SeatName, string] => [
-      row.seat,
-      [...(byFolder.get(String(row.workDir)) ?? []), ...everywhere].join(" "),
-    ]),
-  );
+  // Each folder's mark is joined once and shared by its seats: a fleet in one folder would otherwise join every
+  // seat's marks once for each of its seats, every period (#112).
+  const joined = new Map<string, string>();
+  const markOf = (folder: string): string => {
+    let mark = joined.get(folder);
+    if (mark === undefined) {
+      mark = [...(byFolder.get(folder) ?? []), ...everywhere].join(" ");
+      joined.set(folder, mark);
+    }
+    return mark;
+  };
+  return new Map(rows.map((row): [SeatName, string] => [row.seat, markOf(String(row.workDir))]));
 }
 
 function createSessionLookups<Found>(deps: SessionLookupsDeps<Found>): SessionLookups<Found> {

@@ -8,7 +8,6 @@ import type { Violation } from "./_acp-session-invariants.ts";
 import { applyOp, startModelRun } from "./_acp-session-model.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
 import {
-  isCancelledAsSuccess,
   isCreditedWithLostCopy,
   isSentNowAhead,
   isSteerHeldPastFailure,
@@ -25,20 +24,6 @@ import type { AcpSessionDeps } from "./acp.types.ts";
  */
 
 const EXCEPTIONS: readonly Exception[] = [
-  {
-    invariant: "a turn agy stopped ends with an error result, as Claude Code's does",
-    subject: "a turn agy ended as cancelled, reported as a success",
-    verdict: "defect",
-    why:
-      "Claude Code ends a turn Desktop interrupted with an error result (subtype error_during_execution, is_error " +
-      'true, errors ["interrupted"]; the recorded Desktop session\'s second turn). The translator writes a success ' +
-      "result with stop_reason cancelled (endPromptTurn passes no error for any result answer), so Desktop shows a " +
-      "stopped turn as one that finished. The corpus replay pins this divergence (EXPECTED_MILESTONES), and the " +
-      "Codex translator does the same. #90; whether to follow Claude Code is the owner's call.",
-    cite: "endPromptTurn, resultFrame",
-    holdsFor: isCancelledAsSuccess,
-    minimal: [{ kind: "user" }, { kind: "interrupt" }, { kind: "finish", end: "cancelled" }],
-  },
   {
     invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
     subject: "a steered message agy refused, in a turn that ended as a success",
@@ -98,28 +83,6 @@ const EXCEPTIONS: readonly Exception[] = [
       { kind: "user" },
       { kind: "exit", isPromptFirst: false },
       { kind: "read", isCut: true },
-    ],
-    flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
-  },
-  {
-    invariant: "a message agy refused or lost is given to it again, or its turn's result is an error",
-    subject: "a steered message agy was stopped before reading, in a turn that ended as a success",
-    verdict: "intended",
-    why:
-      "The same read the echo rule takes as the read of every message a prompt either carried: a steered message " +
-      "given with the turn's own to the agy resuming the conversation, shown at the cut read of the copy the lost " +
-      "agy kept, is not given again when that turn ends cancelled. Taken as unread instead, it would be given to agy " +
-      "once more, where agy read the prompt it held, and run twice.",
-    cite: "withUnnamedRead, noteJoinedRead, unreadAtEnd",
-    holdsFor: isCreditedWithLostCopy,
-    minimal: [
-      { kind: "user" },
-      { kind: "read", isCut: false },
-      { kind: "user" },
-      { kind: "user" },
-      { kind: "exit", isPromptFirst: false },
-      { kind: "read", isCut: true },
-      { kind: "finish", end: "cancelled" },
     ],
     flags: { ...DEFAULT_FLAGS, isLostCopyRead: true },
   },

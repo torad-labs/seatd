@@ -11,6 +11,7 @@ import type {
   SwitchState,
 } from "./pipe-model-switch-swap.types.ts";
 import type { ReplacedBy } from "./pipe-open-turn-words.policy.ts";
+import { boundLaunchOf } from "./pipe-permission-replay.policy.ts";
 import type { RelaySink, SwapResult } from "./pipe-relay.types.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild } from "./pipe-run.types.ts";
@@ -164,7 +165,7 @@ async function replaceOrRollback(
   const isFresh = freshSessionId !== undefined || (await isFreshSessionFor(state, nextSwitch));
   await abortIfSignalled(state);
   const argv = replacementArgvOf(
-    { ...state, sessionId: freshSessionId ?? state.sessionId },
+    { ...state, initial: boundLaunchOf(state), sessionId: freshSessionId ?? state.sessionId },
     { model, nextSwitch, isFreshSession: isFresh },
   );
   let succeeds: string | undefined;
@@ -220,11 +221,14 @@ async function rollBack(
     await state.deps.releaseScope?.(state.plan.scope, state.env);
   }
   const prevFresh = await isFreshSessionFor(state, previous.previousSwitch);
-  const prevArgv = rollbackArgvOf(state, {
-    model: previous.previousModel,
-    previousSwitch: previous.previousSwitch,
-    isFreshSession: prevFresh,
-  });
+  const prevArgv = rollbackArgvOf(
+    { ...state, initial: boundLaunchOf(state) },
+    {
+      model: previous.previousModel,
+      previousSwitch: previous.previousSwitch,
+      isFreshSession: prevFresh,
+    },
+  );
   await abortIfSignalled(state);
   const rolledBack = await tryStartChild(state, {
     argv: prevArgv,

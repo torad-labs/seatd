@@ -2,6 +2,7 @@ import { cliFrameKeyOf } from "../pipe/pipe-protocol-corpus.policy.ts";
 import type { AcpAnswer, JsonRecord, JsonValue } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField } from "./acp-json.policy.ts";
 import { isWorkNoticeUpdate } from "./acp-notifications.policy.ts";
+import { isStoppedResult } from "./acp-stop-reason.policy.ts";
 import { UNREAD_NOTICE } from "./acp-wakeup.service.ts";
 
 /*
@@ -189,7 +190,7 @@ function withdrawnOf(line: JsonRecord): string | undefined {
 
 /**
  * A `result` frame's `user_message_uuid` (a Desktop message's, `null` for a turn `agy` began itself), whether it is an
- * error, and whether it says the turn was stopped (stop reason `cancelled`).
+ * error, and whether it says the turn was stopped, as `stoppedResultFieldsOf` ends one.
  */
 function resultOf(
   line: JsonRecord,
@@ -200,7 +201,7 @@ function resultOf(
   return {
     uuid: stringField(line, "user_message_uuid") ?? null,
     isError: line.is_error === true,
-    isStopped: line.stop_reason === "cancelled",
+    isStopped: isStoppedResult(line),
   };
 }
 
