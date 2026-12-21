@@ -174,9 +174,13 @@ interface AcpSessionState {
   readonly context: AcpContextState;
   contextWindowOverride: number | undefined;
   wakeup: (WakeupHooks & Pick<WakeupCoordinator, "detachLive">) | undefined;
-  isTurnRunning: boolean;
-  /** True from the moment a turn stops taking work until its final `result` and state have been emitted. */
-  isFinalizingTurn: boolean;
+  /** True while a Desktop turn is open and drawing. Moved only by `moveTurn` (`acp-turn-phase.service.ts`). */
+  readonly isTurnRunning: boolean;
+  /**
+   * True from the moment a turn stops taking work until its final `result` and state have been emitted. Moved only by
+   * `moveTurn` (`acp-turn-phase.service.ts`).
+   */
+  readonly isFinalizingTurn: boolean;
   /** Dead `agy` connection whose detachment waited for the finalizing turn to finish emitting its result. */
   pendingDeadConnection?: AcpConnection | undefined;
   /** The state Desktop was last told (`acp-desktop-state.service.ts`), so a state is told once per change. */
