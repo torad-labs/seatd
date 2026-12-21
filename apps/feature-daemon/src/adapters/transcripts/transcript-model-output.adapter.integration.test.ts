@@ -13,8 +13,13 @@ import { readTranscriptModelOutput } from "./transcript-model-output.adapter.ts"
 const BASE_MS = 1_797_822_000_000;
 const SECOND_MS = 1000;
 const LARGE_RECORD_BYTES = 300_000;
+/** A record larger than the read reaches back, so the newest message cannot be taken in. */
+const BEYOND_REACH_BYTES = 4_400_000;
 /** Enough of a record to be cut inside it. */
 const PARTIAL_BYTES = 40;
+/** The message the assistant records of one turn belong to, as Claude Code stamps each of them. */
+const MESSAGE = "msg_01";
+const EARLIER_MESSAGE = "msg_00";
 const PROMPT_AT = 1;
 const TOOL_AT = 2;
 const RESULT_AT = 3;
@@ -56,6 +61,7 @@ const CLAUDE_MODEL: TranscriptModelAsk = {
           field: "tool_use_id",
         },
       ],
+      inMessage: [{ match: { type: "assistant" }, field: "message.id" }],
     },
   },
 };
@@ -64,10 +70,11 @@ const msAt = (seconds: number): number => BASE_MS + seconds * SECOND_MS;
 const timestamp = (seconds: number): string => new Date(msAt(seconds)).toISOString();
 const prompt = (at: number): string =>
   JSON.stringify({ type: "user", message: { role: "user", content: "build it" }, timestamp: timestamp(at) });
-const toolUse = (id: string, at: number, command = ""): string =>
+const toolUse = (id: string, at: number, command = "", message = MESSAGE): string =>
   JSON.stringify({
     type: "assistant",
     message: {
+      id: message,
       content: [
         { type: "text", text: "running" },
         { type: "tool_use", id, name: "Bash", input: { command } },
@@ -77,10 +84,10 @@ const toolUse = (id: string, at: number, command = ""): string =>
   });
 const toolResult = (id: string, at: number): string =>
   `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":${JSON.stringify(id)},"content":"ok"}]},"timestamp":"${timestamp(at)}"}`;
-const answer = (at: number): string =>
+const answer = (at: number, message = MESSAGE): string =>
   JSON.stringify({
     type: "assistant",
-    message: { content: [{ type: "text", text: "done" }] },
+    message: { id: message, content: [{ type: "text", text: "done" }] },
     isApiErrorMessage: false,
     timestamp: timestamp(at),
   });
@@ -183,10 +190,11 @@ test("a retry loop longer than the tail holds is silent at least since the tail'
     retry(second),
     retry(third),
   ]);
+  // The silence is bounded by the tail; who the turn waits on comes from the wider read, which reaches the one message.
   expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
     since: msAt(second),
-    waitingOn: "unknown",
-    openTools: undefined,
+    waitingOn: "model",
+    openTools: 0,
   });
 });
 
@@ -203,8 +211,9 @@ test("a cut tail that holds a tool's records still says who the turn waits on", 
   });
 });
 
-test("a cut tail that shows only the end of one of several tool uses does not say the model is waited on", async () => {
+test("a cut tail that shows only the end of one of several tool uses reads the rest of its message", async () => {
   const path = await transcript([
+    answer(PROMPT_AT, EARLIER_MESSAGE),
     toolUse("a", PROMPT_AT),
     toolUse("b", PROMPT_AT),
     toolUse("c", PROMPT_AT),
@@ -213,30 +222,30 @@ test("a cut tail that shows only the end of one of several tool uses does not sa
   ]);
   expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
     since: msAt(RESULT_AT),
-    waitingOn: "unknown",
-    openTools: undefined,
+    waitingOn: "tool",
+    openTools: 2,
   });
 });
 
-test("a cut tail that begins among tool uses started together does not say the model is waited on", async () => {
+test("a tool use of an earlier message that never ended is still a tool at work, never the model", async () => {
   const path = await transcript([
-    toolUse("slow", PROMPT_AT, "x".repeat(LARGE_RECORD_BYTES)),
-    toolUse("b", PROMPT_AT),
-    toolUse("c", PROMPT_AT),
-    toolResult("b", TOOL_AT),
-    toolResult("c", RESULT_AT),
+    toolUse("stranded", PROMPT_AT, "", EARLIER_MESSAGE),
+    answer(TOOL_AT, EARLIER_MESSAGE),
+    retry(TOOL_AT, "x".repeat(LARGE_RECORD_BYTES)),
+    toolUse("a", RESULT_AT),
+    toolResult("a", LATER_TOOL_AT),
   ]);
   expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
-    since: msAt(RESULT_AT),
-    waitingOn: "unknown",
-    openTools: undefined,
+    since: msAt(LATER_TOOL_AT),
+    waitingOn: "tool",
+    openTools: 1,
   });
 });
 
-test("a cut tail that holds its newest tool uses whole, all ended, says the model is waited on", async () => {
+test("a cut tail that holds its newest message whole, every tool use ended, says the model is waited on", async () => {
   const path = await transcript([
     retry(PROMPT_AT, "x".repeat(LARGE_RECORD_BYTES)),
-    answer(PROMPT_AT),
+    answer(PROMPT_AT, EARLIER_MESSAGE),
     toolUse("a", TOOL_AT),
     toolUse("b", TOOL_AT),
     toolResult("b", RESULT_AT),
@@ -247,6 +256,33 @@ test("a cut tail that holds its newest tool uses whole, all ended, says the mode
     waitingOn: "model",
     openTools: 0,
   });
+});
+
+test("a newest message further back than the read reaches leaves who the turn waits on unknown", async () => {
+  const path = await transcript([
+    answer(PROMPT_AT, EARLIER_MESSAGE),
+    toolUse("a", PROMPT_AT),
+    retry(TOOL_AT, "x".repeat(BEYOND_REACH_BYTES)),
+    toolResult("a", RESULT_AT),
+  ]);
+  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
+    since: msAt(RESULT_AT),
+    waitingOn: "unknown",
+    openTools: undefined,
+  });
+});
+
+test("a program whose records do not name their message, in a file past the reach, says nothing of who waits", async () => {
+  const path = await transcript([
+    answer(PROMPT_AT, EARLIER_MESSAGE),
+    toolUse("a", PROMPT_AT),
+    retry(TOOL_AT, "x".repeat(BEYOND_REACH_BYTES)),
+    toolResult("a", RESULT_AT),
+  ]);
+  const { inMessage, ...tools } = CLAUDE_MODEL.model.tools;
+  expect(
+    readTranscriptModelOutput(path, { ...CLAUDE_MODEL, model: { ...CLAUDE_MODEL.model, tools } }),
+  ).toEqual({ since: msAt(RESULT_AT), waitingOn: "unknown", openTools: undefined });
 });
 
 test("a record still being written is left for the next read", async () => {

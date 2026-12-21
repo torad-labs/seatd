@@ -1,8 +1,14 @@
 import { fstatSync } from "node:fs";
 import type { TranscriptModelOutput } from "#kernel/model-output.ts";
-import { holdsNewestToolUses, movesSince, runningToolUses, valueAt } from "#kernel/record-rules.ts";
+import {
+  holdsNewestMessage,
+  movesSince,
+  runningToolUses,
+  type ToolUseRules,
+  valueAt,
+} from "#kernel/record-rules.ts";
 import type { TranscriptModelAsk } from "./seat-reader.types.ts";
-import { isCutByTail, writtenTail } from "./transcript-activity.adapter.ts";
+import { isCutByTail, MAX_TAIL_BYTES, writtenTail, writtenWindow } from "./transcript-activity.adapter.ts";
 import { NotRegularFileError, withDescriptor } from "./transcript-bytes.adapter.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 
@@ -17,10 +23,12 @@ import { isExpectedFsError } from "./transcript-files.ts";
  * silence, it began before the tail: the tail's oldest record bounds it, so a seat retrying for longer than the tail
  * holds still reads as silent, for at least that long. A last record still being written is left for the next read.
  *
- * A tool use the tail starts and does not end is open. A cut tail may have lost the start of one still at work: of
- * tool uses started together, some before the cut, it shows only the ends of those that ended. So with none open in
- * it, the turn waits on the model only when the tail holds its newest tool uses whole, a record before the first and
- * no end of one it did not see start; otherwise who the turn waits on is unknown, never guessed.
+ * A tool use the tail starts and does not end is open. A cut tail may have lost the start of one still at work: the
+ * program writes a tool's end between two starts of one message, so of tool uses started together it may show only the
+ * ends of those that ended. So with none open in it, the turn waits on the model only once the records read hold the
+ * program's newest message whole, or the whole file. Where the tail does not, the read goes back from it in bounded
+ * steps until one of those holds; past that bound who the turn waits on is unknown, never guessed, and so it is for a
+ * program whose records do not say which message wrote them, since only the whole file ends that search.
  */
 
 interface DatedRecord {
@@ -78,23 +86,65 @@ function sinceOf(
   return newest;
 }
 
+/** How far back the read goes to take in the newest message, when the tail does not hold it whole. */
+const MAX_REACH_BYTES = 4_194_304;
+/** Each step back doubles the window, so the reach is spent in a handful of reads. */
+const REACH_STEP = 2;
+
+interface ToolReading {
+  readonly waitingOn: "model" | "tool" | "unknown";
+  readonly openTools: number | undefined;
+}
+
+function toolReadingOf(records: readonly unknown[], rules: ToolUseRules, isCut: boolean): ToolReading {
+  const openTools = runningToolUses(records, rules).length;
+  if (openTools > 0) {
+    return { waitingOn: "tool", openTools };
+  }
+  if (isCut && !holdsNewestMessage(records, rules)) {
+    return { waitingOn: "unknown", openTools: undefined };
+  }
+  return { waitingOn: "model", openTools };
+}
+
+/**
+ * Who the turn waits on. A cut window that does not hold the newest message whole is read again from further back, in
+ * doubling steps, until it does or the reach is spent.
+ */
+function waitingOf(
+  descriptor: number,
+  options: { readonly size: number; readonly rules: ToolUseRules; readonly timestamp: string },
+): ToolReading {
+  const { size, rules, timestamp } = options;
+  let bytes = MAX_TAIL_BYTES;
+  let reading = toolReadingOf(datedRecordsOf(writtenTail(descriptor), timestamp), rules, isCutByTail(size));
+  while (reading.waitingOn === "unknown" && bytes < MAX_REACH_BYTES && bytes < size) {
+    bytes *= REACH_STEP;
+    const window = writtenWindow(descriptor, bytes);
+    reading = toolReadingOf(datedRecordsOf(window, timestamp), rules, size > bytes);
+  }
+  return reading;
+}
+
+function datedRecordsOf(lines: readonly string[], timestamp: string): unknown[] {
+  return datedRecords(lines, timestamp).map(({ record }) => record);
+}
+
 function outputOf(descriptor: number, ask: TranscriptModelAsk): TranscriptModelOutput | undefined {
-  const isCut = isCutByTail(fstatSync(descriptor).size);
+  const { size } = fstatSync(descriptor);
+  const isCut = isCutByTail(size);
   const dated = datedRecords(writtenTail(descriptor), ask.timestamp);
   const since = sinceOf(dated, { ask, isCut });
   if (since === undefined) {
     return undefined;
   }
-  const records = dated.map(({ record }) => record);
-  const toolRules = { toolStarted: ask.model.tools.started, toolEnded: ask.model.tools.ended };
-  const openTools = runningToolUses(records, toolRules).length;
-  if (openTools > 0) {
-    return { since, waitingOn: "tool", openTools };
-  }
-  if (isCut && !holdsNewestToolUses(records, toolRules)) {
-    return { since, waitingOn: "unknown", openTools: undefined };
-  }
-  return { since, waitingOn: "model", openTools };
+  const rules = {
+    toolStarted: ask.model.tools.started,
+    toolEnded: ask.model.tools.ended,
+    inMessage: ask.model.tools.inMessage,
+  };
+  const { waitingOn, openTools } = waitingOf(descriptor, { size, rules, timestamp: ask.timestamp });
+  return { since, waitingOn, openTools };
 }
 
 /** The transcript's model output, or undefined when the file cannot be read or holds no dated record to say it. */

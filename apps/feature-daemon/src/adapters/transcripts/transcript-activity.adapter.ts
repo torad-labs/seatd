@@ -47,10 +47,13 @@ function recordOf(line: string, rules: ActivityRecordRules): ActivityRecord | un
   return { state: rule.state, at };
 }
 
-/** The lines that begin and end inside the tail, oldest first, and whether the file's last line is one of them. */
-function tailLines(descriptor: number): { readonly lines: readonly string[]; readonly isLastWhole: boolean } {
+/** The lines that begin and end inside the last `window` bytes, oldest first, and whether the file's last is one. */
+function tailLines(
+  descriptor: number,
+  window = MAX_TAIL_BYTES,
+): { readonly lines: readonly string[]; readonly isLastWhole: boolean } {
   const { size } = fstatSync(descriptor);
-  const start = Math.max(0, size - MAX_TAIL_BYTES);
+  const start = Math.max(0, size - window);
   const bytes = readRange(descriptor, { from: Math.max(0, start - 1), to: size });
   const isLastWhole = bytes.at(-1) === NEWLINE_BYTE;
   let begin = 0;
@@ -76,6 +79,14 @@ export function completeTail(descriptor: number): readonly string[] {
 /** The tail's written lines: a last line still being written is left for the next read. */
 export function writtenTail(descriptor: number): readonly string[] {
   return tailLines(descriptor).lines;
+}
+
+/**
+ * The written lines of a window larger than the tail, for the one read that must take in more than a tail holds (a cut
+ * tail that cannot say whether a tool use is still open). Bounded by its caller, never the whole file.
+ */
+export function writtenWindow(descriptor: number, window: number): readonly string[] {
+  return tailLines(descriptor, window).lines;
 }
 
 /** One validated process-owned JSON record using the same declarative matching as JSONL. */
@@ -122,3 +133,5 @@ export function readTranscriptActivity(path: string, rules: ActivityRecordRules)
 export function isCutByTail(size: number): boolean {
   return size > MAX_TAIL_BYTES;
 }
+
+export { MAX_TAIL_BYTES };

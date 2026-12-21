@@ -311,7 +311,8 @@
                 "where": { "type": "tool_result" },
                 "field": "tool_use_id"
               }
-            ]
+            ],
+            "inMessage": [{ "match": { "type": "assistant" }, "field": "message.id" }]
           }
         }
       },

@@ -17,6 +17,8 @@ import type { ScreenStateRules } from "./screen-state.types.ts";
 export interface ToolRecordRules {
   readonly started: readonly PipeRecordRule[];
   readonly ended: readonly PipeRecordRule[];
+  /** How a record says which of the program's messages wrote it; absent for a program that does not say. */
+  readonly inMessage?: readonly PipeRecordRule[] | undefined;
 }
 
 /**

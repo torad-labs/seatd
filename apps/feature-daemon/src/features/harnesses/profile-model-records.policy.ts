@@ -10,7 +10,9 @@ import { MODEL_RECORD_KEYS, SINCE_RULE_KEYS, TOOL_RECORD_KEYS } from "./profile-
  * ordered list of rules, the first a record matches deciding whether it moves the start of the model's silence, so a
  * record of the program's own, such as a retried request or the error that ends one, can be named as never moving it.
  * `tools` names the records that start and end the program's tool uses, in the record grammar `pipeInbox.records`
- * uses, so a silent turn waits on a tool at work rather than on the model.
+ * uses, so a silent turn waits on a tool at work rather than on the model. `tools.inMessage` names how a record says
+ * which of the program's messages wrote it, so a bounded read can take in the newest message whole and see every tool
+ * use it started, wherever the tail was cut.
  */
 
 function readFieldValues(raw: unknown, at: string): Result<Readonly<Record<string, FieldValue>>, string> {
@@ -57,7 +59,14 @@ function readToolRecords(raw: unknown): Result<ToolRecordRules, string> {
   if (!ended.ok) {
     return ended;
   }
-  return ok({ started: started.value, ended: ended.value });
+  if (fields.value.inMessage === undefined) {
+    return ok({ started: started.value, ended: ended.value });
+  }
+  const inMessage = readList(fields.value.inMessage, { at: `${at}.inMessage`, read: readRule });
+  if (!inMessage.ok) {
+    return inMessage;
+  }
+  return ok({ started: started.value, ended: ended.value, inMessage: inMessage.value });
 }
 
 export function readModelRecords(raw: unknown): Result<ModelRecordRules, string> {

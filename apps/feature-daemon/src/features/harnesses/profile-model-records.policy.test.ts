@@ -90,6 +90,7 @@ test("Claude Code's profile: the model's output moves the silence's start, its A
           field: "tool_use_id",
         },
       ],
+      inMessage: [{ match: { type: "assistant" }, field: "message.id" }],
     },
   });
 });

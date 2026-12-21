@@ -35,6 +35,8 @@ interface SinceRule {
 interface ToolUseRules {
   readonly toolStarted: readonly RecordRule[];
   readonly toolEnded: readonly RecordRule[];
+  /** How a record names the message that wrote it; absent for a program whose records do not say. */
+  readonly inMessage?: readonly RecordRule[] | undefined;
 }
 
 /** The value at a field name, a dotted name reaching into objects. */
@@ -92,23 +94,29 @@ function toolUsesIn(record: unknown, rules: readonly RecordRule[]): string[] {
   return rules.flatMap((rule) => ruleValues(record, rule));
 }
 
+/** The message a record names as its own, or undefined for one that names none. */
+function messageOf(record: unknown, rules: ToolUseRules): string | undefined {
+  return toolUsesIn(record, rules.inMessage ?? [])[0];
+}
+
 /**
- * Whether records cut from the end of a longer list hold every tool use that may still run. A model starts tool uses
- * together, and starts more only once each of those has ended, so only the newest such run can be open. The records
- * hold all of it when a record of theirs comes before its first start, and no tool use ends after it that they did
- * not see start.
+ * Whether records cut from the end of a longer list hold every tool use the newest message started. A model waits on
+ * the tool uses of the message it is writing, and starts a new message only once it has stopped waiting, so a tool use
+ * of an older message is one the program itself no longer waits on. They hold it whole when a record of another
+ * message comes before the newest message's first record: the cut then fell outside the newest message. Records that
+ * name no message, as a program's own notes do, decide nothing either way.
  */
-function holdsNewestToolUses(records: readonly unknown[], rules: ToolUseRules): boolean {
-  const started = records.map((record) => toolUsesIn(record, rules.toolStarted));
-  const last = started.findLastIndex((uses) => uses.length > 0);
-  const first = started.findLastIndex((uses, index) => index < last && uses.length === 0) + 1;
-  if (last === -1 || first === 0) {
+function holdsNewestMessage(records: readonly unknown[], rules: ToolUseRules): boolean {
+  if (rules.inMessage === undefined) {
     return false;
   }
-  const seen = new Set(started.flat());
-  return records
-    .slice(last + 1)
-    .every((record) => toolUsesIn(record, rules.toolEnded).every((toolUse) => seen.has(toolUse)));
+  const messages = records.map((record) => messageOf(record, rules));
+  const newest = messages.findLast((message) => message !== undefined);
+  if (newest === undefined) {
+    return false;
+  }
+  const begins = messages.indexOf(newest);
+  return messages.slice(0, begins).some((message) => message !== undefined && message !== newest);
 }
 
 /** Whether a record moves the start of a model's silence: the first rule it matches says, and none means no. */
@@ -117,4 +125,4 @@ function movesSince(record: unknown, rules: readonly SinceRule[]): boolean {
 }
 
 export type { FieldValue, RecordRule, SinceRule, ToolUseRules };
-export { holdsNewestToolUses, isRecordMatch, movesSince, ruleValues, runningToolUses, valueAt };
+export { holdsNewestMessage, isRecordMatch, movesSince, ruleValues, runningToolUses, valueAt };
