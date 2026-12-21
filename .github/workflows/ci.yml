@@ -199,8 +199,7 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'static' }}
         run: bun scripts/ci-shards-check.ts
 
-      # Together with the static steps above this is bun run pre-review. Use this leg's verdict
-      # before dispatching a reviewer, while the full suite runs on both platforms.
+      # Repeat the quick regression pass on the proposed merge, not just the author's candidate.
       - name: Pre-review unit regressions
         if: ${{ !cancelled() && matrix.part == 'static' && runner.os == 'Linux' && steps.install.outcome == 'success' }}
         run: bun scripts/pre-review-tests.ts

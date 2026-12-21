@@ -190,11 +190,11 @@ being fetched at an unpinned version.
 
 ### Before independent review
 
-Run `bun run pre-review` on the candidate, or use the green
-`Pre-review (ubuntu-latest)` result for that head. Don't request or start
-review on a failed, missing or older result. Include the checked commit
-and result in the handoff. One pass is enough; don't repeat a green run
-on identical inputs.
+Run `bun run pre-review` from the clean candidate commit before requesting
+or starting review. Include the checked SHA and passing result in the
+handoff; don't repeat it on identical inputs. A failed, missing or stale
+result blocks review. The Linux CI job checks the proposed merge, not the
+candidate alone, so it is not a substitute for the candidate check.
 
 This runs the frozen install, whole-tree Biome, dependency-cruiser, knip,
 the shard check, ast-grep, both type checks and unit tests. It needs no
