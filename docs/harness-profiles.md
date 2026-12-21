@@ -210,8 +210,9 @@ embedded in user content. Both transcript and process-record timestamps can be I
 or epoch milliseconds. An exited process is always `dead`.
 
 `status.transcript` may also hold `model`, which says what the transcript tells of the model's
-output. Silence is a fact about output, not a verdict: a status read says when the model's silence
-began and whether its turn waits on the model or on a tool at work, for a watcher to judge.
+output. Silence is a fact about output, not a verdict: the daemon reads when the model's silence
+began and whether its turn waits on the model or on a tool at work, as evidence for its own
+watchers to judge. A status reply does not carry it.
 `model.since` is an ordered list of `{ "isProgress": true|false, "match": { ... } }` rules, whose
 `match` values may be strings or booleans; the first rule a record matches decides whether the
 record is the turn's progress (the model's output, the turn's opening, a tool's end), which moves
@@ -224,7 +225,10 @@ the tail's oldest dated record is reported: a bound, so the silence is at least 
 `model.tools` names the records that start and end the program's tool uses, `started` and `ended`
 each a list of rules in the record grammar of `pipeInbox.records` (`match`, optional `each` with
 `where`, and `field` naming the use's id): a tool use started in the tail and not ended there is
-open, and a cut tail with no tool record leaves who the turn waits on unknown. A last record still
+open. Tool uses started together may straddle the cut, so a cut tail with none open says the model
+is waited on only when it holds the newest tool uses whole: a record comes before the first of
+them, and no use ends after them that the tail did not see start. Otherwise who the turn waits on
+is unknown. A last record still
 being written is left for the next read. The transcript grows by whole records, so a model
 streaming one long block shows nothing until the block is written. The default Claude Code profile
 counts assistant records other than API-error messages (`isApiErrorMessage: true`) and user

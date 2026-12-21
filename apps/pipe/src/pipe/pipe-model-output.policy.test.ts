@@ -146,6 +146,16 @@ const ROWS: readonly Row[] = [
     reports: ["9000:quiet:model:1:3000"],
   },
   {
+    name: "a subagent left at work by an earlier turn does not end this turn's silence",
+    steps: [
+      { at: 0, open: true },
+      { at: 2000, line: output("earlier-agent") },
+      { at: 3000, line: toolUse("inner", "earlier-agent") },
+      { at: 6000, look: true },
+    ],
+    reports: ["6000:quiet:model:0:0"],
+  },
+  {
     name: "a subagent's own tool results neither end the silence nor close the program's tools",
     steps: [
       { at: 0, open: true },

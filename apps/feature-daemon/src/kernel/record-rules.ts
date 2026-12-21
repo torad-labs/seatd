@@ -87,10 +87,28 @@ function runningToolUses(records: readonly unknown[], rules: ToolUseRules): stri
   return [...new Set(started)].filter((toolUse) => !ended.has(toolUse));
 }
 
-/** Whether any record starts or ends a tool use. */
-function hasToolRecord(records: readonly unknown[], rules: ToolUseRules): boolean {
-  const all = [...rules.toolStarted, ...rules.toolEnded];
-  return records.some((record) => all.some((rule) => ruleValues(record, rule).length > 0));
+/** The tool uses one record starts, or ends, by the rules given for that. */
+function toolUsesIn(record: unknown, rules: readonly RecordRule[]): string[] {
+  return rules.flatMap((rule) => ruleValues(record, rule));
+}
+
+/**
+ * Whether records cut from the end of a longer list hold every tool use that may still run. A model starts tool uses
+ * together, and starts more only once each of those has ended, so only the newest such run can be open. The records
+ * hold all of it when a record of theirs comes before its first start, and no tool use ends after it that they did
+ * not see start.
+ */
+function holdsNewestToolUses(records: readonly unknown[], rules: ToolUseRules): boolean {
+  const started = records.map((record) => toolUsesIn(record, rules.toolStarted));
+  const last = started.findLastIndex((uses) => uses.length > 0);
+  const first = started.findLastIndex((uses, index) => index < last && uses.length === 0) + 1;
+  if (last === -1 || first === 0) {
+    return false;
+  }
+  const seen = new Set(started.flat());
+  return records
+    .slice(last + 1)
+    .every((record) => toolUsesIn(record, rules.toolEnded).every((toolUse) => seen.has(toolUse)));
 }
 
 /** Whether a record moves the start of a model's silence: the first rule it matches says, and none means no. */
@@ -99,4 +117,4 @@ function movesSince(record: unknown, rules: readonly SinceRule[]): boolean {
 }
 
 export type { FieldValue, RecordRule, SinceRule, ToolUseRules };
-export { hasToolRecord, isRecordMatch, movesSince, ruleValues, runningToolUses, valueAt };
+export { holdsNewestToolUses, isRecordMatch, movesSince, ruleValues, runningToolUses, valueAt };

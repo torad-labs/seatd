@@ -75,18 +75,20 @@ function turnClosed(): ModelOutputState {
 
 type WrittenLine = Extract<ModelLine, { readonly kind: "output" | "toolResult" }>;
 
-/** A subagent's line: it marks the tool it came under, and its model's output ends the silence. */
+/**
+ * A subagent's line: it marks the tool it came under, and its model's output ends the silence. One under a tool that
+ * is not open, as a subagent left at work by an earlier turn writes, says nothing of this turn's model.
+ */
 function afterSubagentLine(
   state: ModelOutputState,
   options: { readonly line: WrittenLine; readonly under: string; readonly now: number },
 ): ModelOutputState {
   const { line, under, now } = options;
-  let { openTools } = state;
-  if (openTools.get(under) === false) {
-    const marked = new Map(openTools);
-    marked.set(under, true);
-    openTools = marked;
+  if (!state.openTools.has(under)) {
+    return state;
   }
+  const openTools = new Map(state.openTools);
+  openTools.set(under, true);
   if (line.kind === "output") {
     return { since: now, cause: "output", openTools };
   }

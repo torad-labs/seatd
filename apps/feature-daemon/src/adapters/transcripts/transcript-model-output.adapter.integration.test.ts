@@ -64,13 +64,13 @@ const msAt = (seconds: number): number => BASE_MS + seconds * SECOND_MS;
 const timestamp = (seconds: number): string => new Date(msAt(seconds)).toISOString();
 const prompt = (at: number): string =>
   JSON.stringify({ type: "user", message: { role: "user", content: "build it" }, timestamp: timestamp(at) });
-const toolUse = (id: string, at: number): string =>
+const toolUse = (id: string, at: number, command = ""): string =>
   JSON.stringify({
     type: "assistant",
     message: {
       content: [
         { type: "text", text: "running" },
-        { type: "tool_use", id, name: "Bash", input: {} },
+        { type: "tool_use", id, name: "Bash", input: { command } },
       ],
     },
     timestamp: timestamp(at),
@@ -200,6 +200,52 @@ test("a cut tail that holds a tool's records still says who the turn waits on", 
     since: msAt(LATER_TOOL_AT),
     waitingOn: "tool",
     openTools: 1,
+  });
+});
+
+test("a cut tail that shows only the end of one of several tool uses does not say the model is waited on", async () => {
+  const path = await transcript([
+    toolUse("a", PROMPT_AT),
+    toolUse("b", PROMPT_AT),
+    toolUse("c", PROMPT_AT),
+    retry(TOOL_AT, "x".repeat(LARGE_RECORD_BYTES)),
+    toolResult("a", RESULT_AT),
+  ]);
+  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
+    since: msAt(RESULT_AT),
+    waitingOn: "unknown",
+    openTools: undefined,
+  });
+});
+
+test("a cut tail that begins among tool uses started together does not say the model is waited on", async () => {
+  const path = await transcript([
+    toolUse("slow", PROMPT_AT, "x".repeat(LARGE_RECORD_BYTES)),
+    toolUse("b", PROMPT_AT),
+    toolUse("c", PROMPT_AT),
+    toolResult("b", TOOL_AT),
+    toolResult("c", RESULT_AT),
+  ]);
+  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
+    since: msAt(RESULT_AT),
+    waitingOn: "unknown",
+    openTools: undefined,
+  });
+});
+
+test("a cut tail that holds its newest tool uses whole, all ended, says the model is waited on", async () => {
+  const path = await transcript([
+    retry(PROMPT_AT, "x".repeat(LARGE_RECORD_BYTES)),
+    answer(PROMPT_AT),
+    toolUse("a", TOOL_AT),
+    toolUse("b", TOOL_AT),
+    toolResult("b", RESULT_AT),
+    toolResult("a", LATER_TOOL_AT),
+  ]);
+  expect(readTranscriptModelOutput(path, CLAUDE_MODEL)).toEqual({
+    since: msAt(LATER_TOOL_AT),
+    waitingOn: "model",
+    openTools: 0,
   });
 });
 

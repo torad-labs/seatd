@@ -12,7 +12,7 @@ export interface TranscriptModelOutput {
    * tail's oldest record: the silence is at least this long, and a bound is better than nothing.
    */
   readonly since: number;
-  /** `unknown` when a tail cut from a longer file holds no tool record, so a tool started before it may be open. */
+  /** `unknown` when a tail cut from a longer file may have lost the start of a tool use still at work. */
   readonly waitingOn: "model" | "tool" | "unknown";
   /** The tool uses the tail starts and does not end; undefined when `waitingOn` is unknown. */
   readonly openTools: number | undefined;

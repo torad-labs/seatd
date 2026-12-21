@@ -1,6 +1,6 @@
 import { fstatSync } from "node:fs";
 import type { TranscriptModelOutput } from "#kernel/model-output.ts";
-import { hasToolRecord, movesSince, runningToolUses, valueAt } from "#kernel/record-rules.ts";
+import { holdsNewestToolUses, movesSince, runningToolUses, valueAt } from "#kernel/record-rules.ts";
 import type { TranscriptModelAsk } from "./seat-reader.types.ts";
 import { isCutByTail, writtenTail } from "./transcript-activity.adapter.ts";
 import { NotRegularFileError, withDescriptor } from "./transcript-bytes.adapter.ts";
@@ -17,8 +17,10 @@ import { isExpectedFsError } from "./transcript-files.ts";
  * silence, it began before the tail: the tail's oldest record bounds it, so a seat retrying for longer than the tail
  * holds still reads as silent, for at least that long. A last record still being written is left for the next read.
  *
- * A tool use the tail starts and does not end is open. A cut tail with no tool record cannot say whether a tool
- * started before it is still open, so who the turn waits on is unknown there, never guessed.
+ * A tool use the tail starts and does not end is open. A cut tail may have lost the start of one still at work: of
+ * tool uses started together, some before the cut, it shows only the ends of those that ended. So with none open in
+ * it, the turn waits on the model only when the tail holds its newest tool uses whole, a record before the first and
+ * no end of one it did not see start; otherwise who the turn waits on is unknown, never guessed.
  */
 
 interface DatedRecord {
@@ -85,12 +87,12 @@ function outputOf(descriptor: number, ask: TranscriptModelAsk): TranscriptModelO
   }
   const records = dated.map(({ record }) => record);
   const toolRules = { toolStarted: ask.model.tools.started, toolEnded: ask.model.tools.ended };
-  if (isCut && !hasToolRecord(records, toolRules)) {
-    return { since, waitingOn: "unknown", openTools: undefined };
-  }
   const openTools = runningToolUses(records, toolRules).length;
   if (openTools > 0) {
     return { since, waitingOn: "tool", openTools };
+  }
+  if (isCut && !holdsNewestToolUses(records, toolRules)) {
+    return { since, waitingOn: "unknown", openTools: undefined };
   }
   return { since, waitingOn: "model", openTools };
 }
