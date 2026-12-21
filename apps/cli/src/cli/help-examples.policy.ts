@@ -21,7 +21,7 @@ function displayArgument(argument: string): string {
 function exampleTextOf(argv: readonly string[]): string {
   return `seatd ${argv.map(displayArgument).join(" ")}`;
 }
-/** Examples whose printed form carries a stdin redirect an argv cannot say, by example index. */
+/** Each topic's three examples, as argv after `seatd`; `help-example-text.policy.ts` writes out the ones argv cannot say. */
 const EXAMPLES: Readonly<Record<HelpTopic, readonly (readonly string[])[]>> = {
   declare: [
     ["declare", "demo", "--provider", "bash"],

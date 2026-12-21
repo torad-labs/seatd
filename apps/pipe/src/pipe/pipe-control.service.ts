@@ -11,7 +11,12 @@ import {
   runPipeSetEffort,
   runPipeSetModel,
 } from "./pipe-control-local.service.ts";
-import { type DesktopCall, type DesktopMcpChannel, runDesktopCall } from "./pipe-desktop-control.service.ts";
+import {
+  type DesktopCall,
+  type DesktopMcpChannel,
+  desktopUnavailable,
+  runDesktopCall,
+} from "./pipe-desktop-control.service.ts";
 import type { QuestionTracker } from "./pipe-questions.service.ts";
 import type { Relay } from "./pipe-relay.types.ts";
 import { pickerFormOf } from "./pipe-start-model.policy.ts";
@@ -66,8 +71,22 @@ function desktopSetModelCall(command: PipeDesktopSetModelCommand): DesktopCall |
     subject: "model",
     does: "switch the model",
     unchanged: "the model was not switched",
+    may: "the switch may still take effect",
     hostSession: command.hostSession,
     arguments: { model: pickerModel },
+  };
+}
+
+/** A name that leaves no model: the channel's own trouble is still reported before the name's, as it was. */
+function refuseUnnamedModel(state: RunnerState, command: PipeDesktopSetModelCommand): PipeControlOutcome {
+  if (state.isStopped || state.options.desktopMcp === undefined) {
+    return desktopUnavailable(command.id);
+  }
+  return {
+    id: command.id,
+    ok: false,
+    reason: `"${command.model}" names no model once its context-window suffix is removed`,
+    errorKind: "refused",
   };
 }
 
@@ -78,6 +97,7 @@ function desktopSetEffortCall(command: PipeDesktopSetEffortCommand): DesktopCall
     subject: "effort",
     does: "set the effort",
     unchanged: "the effort was not set",
+    may: "the change may still take effect",
     hostSession: command.hostSession,
     arguments: { effort: command.effort },
   };
@@ -89,12 +109,7 @@ function executeCommand(state: RunnerState, command: PipeControlCommand): Promis
   if (command.kind === "desktopSetModel") {
     const call = desktopSetModelCall(command);
     if (call === undefined) {
-      return Promise.resolve({
-        id: command.id,
-        ok: false,
-        reason: `"${command.model}" names no model once its context-window suffix is removed`,
-        errorKind: "refused",
-      });
+      return Promise.resolve(refuseUnnamedModel(state, command));
     }
     return runDesktopCall(state, call);
   }

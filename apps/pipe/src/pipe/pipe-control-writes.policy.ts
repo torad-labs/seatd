@@ -15,6 +15,10 @@ const PIPE_EFFORT_FALLBACK_NOTE =
 interface LocalWrite {
   readonly id: string;
   readonly label: string;
+  /** How a request that never went says the seat is as it was. */
+  readonly unchanged: string;
+  /** How one that went unanswered says it may yet happen. */
+  readonly may: string;
   readonly request: Readonly<Record<string, unknown>>;
   readonly note: string;
 }
@@ -23,6 +27,8 @@ function setModelWrite(command: PipeLocalSetModelCommand): LocalWrite {
   return {
     id: command.id,
     label: "set_model",
+    unchanged: "the model is unchanged",
+    may: "; the switch may still take effect",
     request: { subtype: "set_model", model: command.model },
     note: PIPE_FALLBACK_NOTE,
   };
@@ -32,6 +38,8 @@ function setEffortWrite(command: PipeLocalSetEffortCommand): LocalWrite {
   return {
     id: command.id,
     label: "apply_flag_settings",
+    unchanged: "the effort is unchanged",
+    may: "; the change may still take effect",
     request: { subtype: "apply_flag_settings", settings: { effortLevel: command.effort } },
     note: PIPE_EFFORT_FALLBACK_NOTE,
   };

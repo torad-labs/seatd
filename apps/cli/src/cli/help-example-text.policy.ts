@@ -1,6 +1,6 @@
 import type { HelpTopic } from "./usage.policy.ts";
 
-/* Example lines written out in full, where a command's argv alone would not show what it does. */
+/* Examples whose printed form carries a stdin redirect an argv cannot say, by example index. */
 
 const EXAMPLE_TEXT: Partial<Record<HelpTopic, Readonly<Record<number, string>>>> = {
   spawn: {

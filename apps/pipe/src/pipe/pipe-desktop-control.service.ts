@@ -44,6 +44,8 @@ interface DesktopCall {
   readonly does: "switch the model" | "set the effort";
   /** How a call that never went says the seat is unchanged. */
   readonly unchanged: "the model was not switched" | "the effort was not set";
+  /** How a reply that cannot be matched says the change may yet happen. */
+  readonly may: "the switch may still take effect" | "the change may still take effect";
   readonly hostSession: string;
   /** Beside the session: a model name or an effort level, which are the only arguments these tools take. */
   readonly arguments: Readonly<Record<string, string>>;
@@ -53,8 +55,13 @@ type FirstLineWait =
   | { readonly ready: true }
   | { readonly ready: false; readonly outcome: PipeControlOutcome };
 
+/** The channel is gone: said of a command's own id, so a caller that never reached Desktop is told that first. */
+function desktopUnavailable(id: string): PipeControlOutcome {
+  return { id, ok: false, reason: "Desktop MCP channel is unavailable", errorKind: "transport" };
+}
+
 function unavailable(call: DesktopCall): PipeControlOutcome {
-  return { id: call.id, ok: false, reason: "Desktop MCP channel is unavailable", errorKind: "transport" };
+  return desktopUnavailable(call.id);
 }
 
 async function waitForFirstLine(
@@ -118,7 +125,7 @@ function callOutcome(call: DesktopCall, rpcId: string, reply: JsonObject): PipeC
     return {
       id: call.id,
       ok: false,
-      reason: `Desktop returned an unmatched or incomplete ${call.subject} reply; the change may still take effect`,
+      reason: `Desktop returned an unmatched or incomplete ${call.subject} reply; ${call.may}`,
       errorKind: "uncertain",
     };
   }
@@ -184,4 +191,4 @@ async function runDesktopCall(state: DesktopCallState, call: DesktopCall): Promi
 }
 
 export type { DesktopCall, DesktopCallState, DesktopMcpChannel };
-export { runDesktopCall };
+export { desktopUnavailable, runDesktopCall };

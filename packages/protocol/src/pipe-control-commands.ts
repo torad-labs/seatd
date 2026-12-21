@@ -101,6 +101,9 @@ function readPipeControlCommand(value: JsonValue): ParseResult<PipeControlComman
   if (!kind.ok) {
     return kind;
   }
+  if (!Object.hasOwn(COMMAND_READERS, kind.value)) {
+    return malformed(`unknown pipeInput control kind: ${kind.value}`);
+  }
   const read = COMMAND_READERS[kind.value];
   if (read === undefined) {
     return malformed(`unknown pipeInput control kind: ${kind.value}`);

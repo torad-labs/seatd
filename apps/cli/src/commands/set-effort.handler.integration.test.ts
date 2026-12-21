@@ -37,7 +37,9 @@ describe("seatd set-effort", () => {
       note: "Effort updated",
     });
   });
+});
 
+describe("seatd set-effort refusals", () => {
   test("a level the seat's launcher cannot set exits 4 and says so", async () => {
     const ran = await runCli(["set-effort", "term", "max", "--json"], {
       capabilities: EFFORT_CAPABILITIES,
@@ -69,7 +71,12 @@ describe("seatd set-effort", () => {
     });
     expect(ran.code).not.toBe(EXIT.ok);
     const printed = JSON.parse(ran.out[0] ?? "{}");
-    expect(printed).toMatchObject({ ok: false, command: "setEffort", seat: "eli" });
+    expect(printed).toMatchObject({
+      ok: false,
+      command: "setEffort",
+      seat: "eli",
+      status: "unsupported",
+    });
     expect(JSON.stringify(printed)).toContain("pipe-control-effort");
   });
 });

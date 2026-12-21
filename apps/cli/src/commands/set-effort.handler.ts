@@ -1,4 +1,7 @@
-import { PIPE_CONTROL_CAPABILITY, type PipeControlSetEffortResult } from "@seatd/protocol/verb-pipe-control";
+import {
+  PIPE_CONTROL_EFFORT_CAPABILITY,
+  type PipeControlSetEffortResult,
+} from "@seatd/protocol/verb-pipe-control";
 import { pipeControlResultOf } from "@seatd/protocol/verb-pipe-control-results";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
@@ -104,7 +107,9 @@ export async function setEffortCommand(
   const outcome = await context.client.setEffort(command.seat, command.effort);
   if (!outcome.ok) {
     const failure = failureOf(outcome.error);
-    const status = pipeControlFailureStatus(context.client.hasCapability(PIPE_CONTROL_CAPABILITY));
+    // A daemon that takes `pipe-control` but not the effort action cannot set it at all: that is `unsupported`,
+    // which a caller must be able to tell from a seat that refused the level.
+    const status = pipeControlFailureStatus(context.client.hasCapability(PIPE_CONTROL_EFFORT_CAPABILITY));
     return writeSetEffortFailure(context, { seat: command.seat, status, failure });
   }
   return reportSetEffortResult(context, outcome.value);

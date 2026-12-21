@@ -123,7 +123,7 @@ async function waitForIdleTurn(
   if (idle.kind === "timeout" || !idle.value) {
     return failed(
       write.id,
-      `the open turn did not end within ${idleWaitMs} ms, so ${write.label} was not sent and nothing changed`,
+      `the open turn did not end within ${idleWaitMs} ms, so ${write.label} was not sent and ${write.unchanged}`,
       "refused",
     );
   }
@@ -182,14 +182,14 @@ function unwrittenOutcome(
   written: Awaited<ReturnType<typeof writeRequest>>,
 ): PipeControlOutcome | undefined {
   const { id, label } = write;
-  const may = "; the change may still take effect";
+  const { may } = write;
   switch (written) {
     case "written":
       return undefined;
     case "timeout":
       return failed(
         id,
-        `${label} could not be written to the program within ${state.pipeTimeoutMs} ms, so it was not sent and nothing changed`,
+        `${label} could not be written to the program within ${state.pipeTimeoutMs} ms, so it was not sent and ${write.unchanged}`,
         "transport",
       );
     case "timeout-writing":
@@ -244,11 +244,11 @@ async function sendRequest(
     }),
   );
   if (answered === undefined) {
-    const reason = `the seat's launcher stopped before the program answered ${write.label}; the change may still take effect`;
+    const reason = `the seat's launcher stopped before the program answered ${write.label}${write.may}`;
     return failed(write.id, reason, "uncertain");
   }
   if (answered.kind === "timeout") {
-    const reason = `${write.label} was sent but the program did not answer within ${state.pipeTimeoutMs} ms; the change may still take effect`;
+    const reason = `${write.label} was sent but the program did not answer within ${state.pipeTimeoutMs} ms${write.may}`;
     return failed(write.id, reason, "uncertain");
   }
   return parseControlResponseOutcome(write, answered.value);

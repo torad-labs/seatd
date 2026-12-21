@@ -1804,8 +1804,9 @@ and `"error":"UNCERTAIN"`. It may still take effect: seatd never repeats it thro
 
 `set-effort` (also `setEffort`) sets the thinking effort the seat runs at. `EFFORT` is the level the program itself
 names (`low`, `medium`, `high`, `max`, whatever that program offers): seatd carries the word and holds no list of
-levels, so a program's new level needs no seatd release, and a level the program does not offer is refused in the
-program's own words. A launcher with Desktop control asks the seat's own Desktop session
+levels, so a program's new level needs no seatd release. A level that is not offered is refused in the words of
+whoever refused it: the program's on the launcher's own route, Desktop's on the Desktop one, where Desktop takes only
+the levels it knows. A launcher with Desktop control asks the seat's own Desktop session
 (`set_session_effort` for `self`), so Desktop keeps the level (`"via":"desktop"`, `"persistedInDesktop":true`); one
 without it writes the level to the program alone (`"via":"pipe"`, `"persistedInDesktop":false`), which takes effect at
 once and lasts until Desktop next pushes its own. A write waits for an open turn to end, as a model switch does, and
