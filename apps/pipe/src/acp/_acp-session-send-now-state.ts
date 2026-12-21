@@ -1,5 +1,6 @@
 import type { PromptEnding, TraceEvent } from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
+import type { Barrier } from "./_acp-session-send-now-barriers.ts";
 import type { createAgyActivity } from "./_acp-session-stop-checks.ts";
 
 const INVARIANT: Invariant = "a Send now answered applied takes effect in the turn it was pressed in";
@@ -32,7 +33,7 @@ interface SendNowWalk {
   at: number;
   /** Where each message was sent, and each change a message sent now may not pass (`BARRIERS`). */
   readonly sentAt: Map<string, number>;
-  readonly barriers: Map<string, number>;
+  readonly barriers: Map<string, Barrier>;
   /** The last prompt that carried each message, over the whole run. */
   readonly lastPromptOf: ReadonlyMap<string, number>;
   readonly sent: string[];
@@ -119,12 +120,12 @@ function isRefusedSteer(walk: SendNowWalk, message: string): boolean {
   );
 }
 
-/** Whether a change still unanswered, which the moved message may not pass, was sent between `ahead` and `moved`. */
+/** Whether a change still waiting, which the moved message may not pass, was sent between `ahead` and `moved`. */
 function isBarrierBetween(walk: SendNowWalk, ahead: string, moved: string): boolean {
   const from = walk.sentAt.get(ahead) ?? Number.POSITIVE_INFINITY;
   const to = walk.sentAt.get(moved) ?? Number.NEGATIVE_INFINITY;
   return [...walk.barriers].some(
-    ([id, at]: readonly [string, number]): boolean => walk.unanswered.has(id) && at > from && at < to,
+    ([id, { at }]: readonly [string, Barrier]): boolean => walk.unanswered.has(id) && at > from && at < to,
   );
 }
 

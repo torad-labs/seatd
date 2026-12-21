@@ -7,6 +7,7 @@ import {
   type TraceEvent,
 } from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
+import { noteAsked, noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
   isLostGiveBackReopening,
   isNothingTaken,
@@ -32,9 +33,9 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * - of the messages waiting as Desktop was answered, the one Send now moved is the first `agy` is given. A message
  *   `agy` refused at the door and given again later waits again until then; one never given again answers to the
  *   outcome rule, not to a waiting one. A steer shown and then refused, not read, waits again in the queue in the order
- *   sent, so a `too_late` behind it was right only if a change still unanswered at the press (of mode, model or
- *   effort: `sendNowBarrierOf`) waits between them, which the moved message may not pass: else it went ahead of the
- *   steer. The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
+ *   sent, so a `too_late` behind it was right only if a change still waiting its turn at the press (of mode, model
+ *   or effort, not yet sent to `agy`: `_acp-session-send-now-barriers.ts`) waits between them, which the moved
+ *   message may not pass: else it went ahead of the steer. The message that opened the open turn stays taken while that turn is open, refused or not: the turn gives it
  *   again itself; only once the turn ends without that does it wait.
  *   Pressed with no turn open, one message already on its way to `agy` may open a turn first, if that turn is
  *   stopped, or `agy` took nothing in it: the table counts that message's turn as work about to run.
@@ -187,9 +188,6 @@ function onStop(walk: SendNowWalk): void {
   }
 }
 
-/** Desktop's changes a message sent now may not pass while they wait their turn (`sendNowBarrierOf`). */
-const BARRIERS: ReadonlySet<string> = new Set(["set_permission_mode", "set_model", "apply_flag_settings"]);
-
 function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: "control" }>): void {
   const subtype = stringField(event.request, "subtype");
   const uuid = stringField(event.request, "message_uuid");
@@ -198,9 +196,7 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
     return;
   }
   walk.unanswered.add(event.id);
-  if (BARRIERS.has(subtype ?? "")) {
-    walk.barriers.set(event.id, walk.at);
-  }
+  noteBarrier(walk.barriers, event.id, event.request, walk.at);
   if (subtype === "interrupt") {
     onStop(walk);
   } else if (subtype === "cancel_async_message" && uuid !== undefined) {
@@ -257,6 +253,8 @@ function onEvent(walk: SendNowWalk, event: TraceEvent): void {
     onFrame(walk, event);
   } else if (event.kind === "prompt") {
     onPrompt(walk, event);
+  } else if (event.kind === "config") {
+    noteAsked(walk.barriers, event);
   } else {
     onAgyEvent(walk, event);
   }

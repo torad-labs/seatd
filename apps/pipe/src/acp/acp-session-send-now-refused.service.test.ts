@@ -13,7 +13,8 @@ import type { SendNowDecision, SendNowPair, SendNowRows } from "./acp-send-now.t
  * The Send now checker on a steer `agy` was shown and then refused unread: the steer waits in the queue again, in the
  * order sent, and a message sent now goes ahead of it unless a change it may not pass (of mode, model or effort) still
  * waits between them. A `too_late` behind it is judged at the press by that, never by where the steer runs later, which
- * the answer itself decides.
+ * the answer itself decides. A change of model or effort already sent to `agy` waits no more, though Desktop is still
+ * owed its answer (the review of #433).
  */
 
 const OPENED: TraceEvent = { kind: "opened", launch: 0 };
@@ -27,6 +28,26 @@ const MODE: TraceEvent = {
     ["mode", "default"],
   ]),
 };
+/** The model offered beside the one the session starts on, by its Desktop and its upstream name. */
+const ARGON_DESKTOP = "claude-antigravity--gem-4-argon";
+const ARGON_UPSTREAM = "gemini-4-argon";
+const MODEL_CHANGE: TraceEvent = {
+  kind: "control",
+  id: "d-model",
+  request: wireObject([
+    ["subtype", "set_model"],
+    ["model", ARGON_DESKTOP],
+  ]),
+};
+const EFFORT_CHANGE: TraceEvent = {
+  kind: "control",
+  id: "d-effort",
+  request: { subtype: "apply_flag_settings", settings: { effortLevel: "high" } },
+};
+/** `agy` is asked for `value` of `option`, its answer not given yet. */
+function asked(option: string, value: string): TraceEvent {
+  return { kind: "config", launch: 0, option, value, refusal: undefined };
+}
 /** The prompts after the refused steer's: the next give, and the one after it. */
 const GIVEN_AGAIN = 3;
 const AFTER_IT = 4;
@@ -98,6 +119,25 @@ test.each([
     [MODE, answer("d-mode")],
     [TOO_LATE],
   ],
+  ["a model change still waiting its turn holds it behind the steer: right", false, [MODEL_CHANGE], []],
+  [
+    "a model change agy was already sent, its answer still owed, holds nothing: wrong",
+    false,
+    [MODEL_CHANGE, asked("model", ARGON_UPSTREAM)],
+    [TOO_LATE],
+  ],
+  [
+    "an effort change agy was already sent, its answer still owed, holds nothing: wrong",
+    false,
+    [EFFORT_CHANGE, asked("thought_level", "high")],
+    [TOO_LATE],
+  ],
+  [
+    "a model change agy was not yet sent, an open asking the model held before, still holds it: right",
+    false,
+    [MODEL_CHANGE, asked("model", "gemini-4-neon")],
+    [],
+  ],
   [
     "a steer agy read before refusing it was taken, so a mode change excuses nothing: wrong",
     true,
@@ -141,3 +181,31 @@ test("the model holds the table's row: free behind a refused steer is applied, a
   expect(await tooLateOf()).toEqual([]);
   expect(await tooLateOf(FREE_TOO_LATE)).toHaveLength(1);
 });
+
+/** A steer refused, then a change sent to an `agy` that holds its answer, then Send now on a message sent later. */
+function changeInFlight(change: ModelOp): readonly ModelOp[] {
+  return [
+    ...NO_BARRIER.slice(0, -2),
+    { kind: "slow_open", isSlow: true },
+    change,
+    { kind: "user", priority: "later" },
+    { kind: "send_now", pick: 0 },
+    { kind: "deliver" },
+  ];
+}
+
+test.each([
+  ["model", { kind: "set_model", isOffered: true, pick: 1 }],
+  ["effort", { kind: "effort", level: "high" }],
+] as const)(
+  "a %s change already sent to agy is no barrier: a too_late behind the refused steer is reported",
+  async (_name, change) => {
+    const [barred] = RETURNED_SEND_NOW_REGRESSIONS;
+    const tooLateOf = async (rows?: SendNowRows): Promise<readonly string[]> =>
+      unexcused(await runModel(changeInFlight(change), barred?.flags, rows)).filter((found) =>
+        found.includes(TOO_LATE),
+      );
+    expect(await tooLateOf()).toEqual([]);
+    expect(await tooLateOf(FREE_TOO_LATE)).toHaveLength(1);
+  },
+);
