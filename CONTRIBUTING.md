@@ -194,11 +194,16 @@ being fetched at an unpinned version.
 bun run check
 ```
 
-Run this before opening a pull request. After the frozen install,
+Use this to reproduce the full check. There is no need to run it before
+opening a pull request: the two required CI checks run the suite on both
+platforms. While editing, use the individual tools and focused tests below.
+After the frozen install,
 `scripts/check.ts` overlaps independent checks: Biome, dependency-cruiser,
 knip, ast-grep, the workspace and package declaration type checks, and the
 native build. The full test suite and tmux parity corpus use the native
-library. The check reports failures together rather than stopping at the first.
+library. A failed install stops the check. If the library fails to build,
+the independent tools still report their findings, but tests and parity
+do not run against a missing or stale library.
 
 `bun run build` runs only on the Bun `.tool-versions` pins: on any other it
 stops before doing anything, names both versions and says how to install the
@@ -531,9 +536,11 @@ defects the model has found showed up about once in several hundred thousand.
 A change to the session model, or to anything under `apps/pipe/src/acp` that
 it drives, is swept before it merges: `bun run sweep:acp-model` runs 20 fresh
 seeds of 50,000 orderings each (`ACP_SWEEP_SEEDS` and `ACP_SWEEP_RUNS` change
-them), about twenty minutes on the build box, prints each failing seed with the
-command that replays it in the property test, and exits non-zero on any
-failure. It is not part of `bun run check`.
+them). Start it alongside CI and review. It runs independent seeds in
+parallel, bounded by the host's CPU count and the test worker budget.
+It prints the failing seeds and replay commands and exits non-zero on
+failure. Preserve that exit status; piping the run into a log filter can
+hide a failure. It is separate from `bun run check`.
 
 **A violation.** Decide from the code whether it is intended. Either fix the
 translator, or add the violation to `EXCEPTIONS` in
@@ -698,7 +705,12 @@ and [`sgconfig.yml`](sgconfig.yml) for the exact rules.
 ### The pull request
 
 - Fill in the pull request template and link the issue it closes.
-- `bun run check` must pass, and CI must be green on Linux and macOS.
+- Aim to merge within ten minutes of finishing the change, including the
+  push, independent review and CI. Start them together. The full check must
+  pass on Linux and macOS in CI; a second local pass isn't required.
+- Resolve review findings and any required model sweep before merging the
+  reviewed head. Don't wait for unrelated work. If a check fails, fix or
+  diagnose that failure immediately; the budget never overrides a gate.
 - Update the documentation the change moves: `README.md` and the relevant guide
   in `docs/` for user-facing or architectural changes, and state-machine test
   tables for machine changes.
