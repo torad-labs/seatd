@@ -4,7 +4,7 @@ import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pip
 import type { ActionDriver, ActionReply, DaemonBridge } from "../actions-v2/action-server.port.ts";
 import type { DrainState } from "../actions-v2/drain-barriers.machine.ts";
 import type { CurrentEntity } from "../actions-v2/pipe-capability.policy.ts";
-import type { Insertion, RelaySink } from "../pipe/pipe-relay.types.ts";
+import type { Insertion } from "../pipe/pipe-relay.types.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
 
 type DriverOutcome = Awaited<ReturnType<ActionDriver["actuate"]>>;
@@ -13,7 +13,6 @@ type ManagedLine = Parameters<NonNullable<PipeRunDeps["putManagedLine"]>>[0];
 type RelayInserter = (line: string, isCurrent?: () => boolean) => Promise<Insertion>;
 interface LiveChild {
   readonly generation: number;
-  readonly input: RelaySink;
   signal(name: string): void;
 }
 interface Pending {
@@ -43,13 +42,6 @@ function controlFields(
     return { kind: "set_model", class: "ordinary", payload: { ...command, value: command.model } };
   }
   return { kind: "set_effort", class: "ordinary", payload: { ...command, value: command.effort } };
-}
-
-function terminatedLine(text: string): string {
-  if (text.endsWith("\n")) {
-    return text;
-  }
-  return `${text}\n`;
 }
 
 function insertionOutcome(result: Insertion): DriverOutcome {
@@ -110,11 +102,10 @@ class StreamActionDriver implements ActionDriver {
     if (action.kind !== "input" || !isJsonObjectValue(payload) || typeof payload.text !== "string") {
       return { outcome: "refused", detail: "expected raw input with text" };
     }
-    if (this.insert !== undefined) {
-      return this.insert(payload.text, () => this.child === child).then(insertionOutcome);
+    if (this.insert === undefined) {
+      return { outcome: "refused", detail: "child input is not ready" };
     }
-    await child.input.write(new TextEncoder().encode(terminatedLine(payload.text)));
-    return { outcome: "applied" };
+    return this.insert(payload.text, () => this.child === child).then(insertionOutcome);
   }
 
   published(receipt: ActionReceipt): void {

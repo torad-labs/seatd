@@ -206,6 +206,47 @@ test("fleet meter never bills context snapshots as spend or token burn", () => {
   expect(snap.rejections.map((entry) => entry.factId)).toEqual(["c2", "c3"]);
 });
 
+test("self-started turns bind at observation and count only once at consumption", () => {
+  const owner = { attemptId: "first", owner: "a" };
+  const meter = createFleetMeterConsumer({
+    catalog: METER_CATALOG,
+    initialOwner: owner,
+    baselineMode: "zero",
+  });
+  const opening = makeFact("self", "turnOpened", { payload: { turn: "t", opener: null } });
+  expect(meter.recordTurnEntry(opening)).toEqual(owner);
+  meter.setActiveOwner({ attemptId: "next", owner: "b" });
+  expect(meter.recordTurnEntry(opening)).toEqual(owner);
+  expect(meter.consumeFact(opening, TIME_HUNDRED)).toBe(true);
+  expect(meter.consumeFact(spendFact("cost", 1, { scope: "t", quantity: 1 }), TIME_ONE_TEN)).toBe(true);
+  expect(meter.snapshot().attempts.first).toMatchObject({ turnsOpened: 1, spendUsd: 1 });
+  expect(meter.snapshot().attempts.next).toBeUndefined();
+});
+
+test("a reused input id binds to the new generation, including late replays", () => {
+  const meter = createFleetMeterConsumer({ catalog: METER_CATALOG, baselineMode: "zero" });
+  for (const generation of [1, 2]) {
+    const owner = { attemptId: `a${generation}`, owner: `worker${generation}` };
+    const turn = `turn${generation}`;
+    meter.setActiveOwner(owner);
+    const input = makeFact(`in${generation}`, "input", {
+      generation,
+      payload: { input: "same", status: "entered" },
+    });
+    expect(meter.recordTurnEntry(input)).toEqual(owner);
+    expect(meter.consumeFact(input, TIME_HUNDRED)).toBe(true);
+    const opening = makeFact(turn, "turnOpened", { generation, payload: { turn, opener: "same" } });
+    meter.consumeFact(opening, TIME_ONE_TEN);
+    meter.consumeFact(
+      spendFact(`cost${generation}`, generation, { scope: turn, quantity: 1 }),
+      TIME_ONE_TWENTY,
+    );
+  }
+  const late = makeFact("late", "input", { payload: { input: "same", status: "entered" } });
+  expect(meter.recordTurnEntry(late)?.attemptId).toBe("a1");
+  expect(meter.snapshot().records.map((record) => record.attemptId)).toEqual(["a1", "a2"]);
+});
+
 test("a dispatched turn belongs to the owner at confirmed entry", () => {
   const meter = createFleetMeterConsumer({
     catalog: METER_CATALOG,

@@ -14,7 +14,7 @@ import {
   writeStdoutWithBackpressure,
 } from "../pipe/pipe-output-writer.adapter.ts";
 import { childOf, sinkOf } from "../pipe/pipe-process.adapter.ts";
-import type { RelaySink } from "../pipe/pipe-relay.types.ts";
+import { createRelay, type Relay, type RelaySink } from "../pipe/pipe-relay.service.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
@@ -67,22 +67,6 @@ const DEFAULT_RAW_CATALOG: PipeCatalogFrameBody = {
 
 const STDERR_ENCODER = new TextEncoder();
 
-async function pumpInput(
-  source: AsyncIterable<Uint8Array>,
-  input: RelaySink,
-  canAdmit: () => boolean,
-): Promise<void> {
-  await readStreamWithDrain(source, {
-    onChunk: async (chunk: Uint8Array): Promise<void> => {
-      if (!canAdmit()) {
-        return;
-      }
-      await input.write(chunk);
-    },
-  });
-  await input.end();
-}
-
 async function reportStdoutForwardError(): Promise<void> {
   try {
     await writeStderrWithBackpressure(STDERR_ENCODER.encode("seatd-pipe: could not forward stdout\n"));
@@ -126,23 +110,16 @@ function createGuardedInput(run: StreamV2CaptureRun, rawInput: RelaySink): Relay
   };
 }
 
-function pumpCallerInput(
-  run: StreamV2CaptureRun,
-  callerInput: (() => AsyncIterable<Uint8Array>) | undefined,
-  guardedInput: RelaySink,
-  isRelayed: boolean,
-): void {
-  if (isRelayed || callerInput === undefined) {
-    return;
-  }
-  void pumpInput(callerInput(), guardedInput, () => run.journal.canAdmitInput()).catch((error: unknown) => {
+function pumpCallerInput(run: StreamV2CaptureRun, relay: Relay, source: AsyncIterable<Uint8Array>): void {
+  const { generation } = run;
+  void relay.pump(source).catch((error: unknown) => {
     let detail = String(error);
     if (error instanceof Error) {
       detail = error.message;
     }
     run.journal.append(
       { kind: "gap", reason: "stream-incomplete", stream: "stdin", detail },
-      { child: run.generation, at: run.timer.now() },
+      { child: generation, at: run.timer.now() },
     );
   });
 }
@@ -175,7 +152,16 @@ function startObservedV2Child(
   );
   const childGeneration = run.generation;
   const guardedInput = createGuardedInput(run, sinkOf(proc.stdin));
-  pumpCallerInput(run, callerInput, guardedInput, options.isRelayed === true);
+  // Registered launches bind the relay that also handles swaps. A standalone
+  // launch needs the same single boundary-aware writer, without control hooks.
+  let standalone: Relay | undefined;
+  if (options.isRelayed !== true) {
+    standalone = createRelay(guardedInput);
+    actions.bindRelayInsert(standalone.insertManaged);
+    if (callerInput !== undefined) {
+      pumpCallerInput(run, standalone, callerInput());
+    }
+  }
   forwardStream(
     capture,
     "stderr",
@@ -188,6 +174,7 @@ function startObservedV2Child(
   }
   const wrapped = childOf(proc, { input: guardedInput, output, signals: run.signals });
   const exited = wrapped.exited.then((result): ChildExit => {
+    standalone?.stop();
     actions.detachChild(childGeneration);
     capture.died(result);
     return result;
@@ -195,7 +182,6 @@ function startObservedV2Child(
   try {
     actions.attachChild({
       generation: childGeneration,
-      input: guardedInput,
       signal: wrapped.signal.bind(wrapped),
     });
   } catch (error) {

@@ -195,6 +195,29 @@ test("seatd-pipe --read-v2 live late subscription receives historical catch-up a
   }
 });
 
+test("a standalone socket action waits for the caller's partial line", async () => {
+  const dir = `${await realPathOf("/tmp")}/pipe-v2-boundary-${crypto.randomUUID()}`;
+  const launcher = Bun.spawn(
+    [process.execPath, ENTRY, "--root", `${dir}-absent`, "--stream-v2", dir, "--", "/bin/cat"],
+    { env: baseEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+  );
+  try {
+    launcher.stdin.write("half");
+    await launcher.stdin.flush();
+    const decoder = new TextDecoder();
+    expect(decoder.decode(await firstChunk(launcher.stdout))).toBe("half");
+    expect(await submitInput(dir, "message")).toMatchObject({ outcome: "accepted" });
+    launcher.stdin.write(" line\n");
+    await launcher.stdin.end();
+    const rest = await Array.fromAsync(launcher.stdout);
+    expect(decoder.decode(Bun.concatArrayBuffers(rest))).toBe(" line\nmessage\n");
+    expect(await launcher.exited).toBe(0);
+  } finally {
+    launcher.kill();
+    removeTree(dir);
+  }
+});
+
 test.each([false, true])("socket input without caller bytes, registered: %p", async (registered) => {
   const dir = `${await realPathOf("/tmp")}/pipe-v2-act-${crypto.randomUUID()}`;
   const argv = ["/bin/sh", "-c", 'printf "ready\\n"; IFS= read -r line; printf "got:%s\\n" "$line"; cat'];

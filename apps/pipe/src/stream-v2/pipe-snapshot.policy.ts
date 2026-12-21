@@ -36,6 +36,7 @@ interface SnapshotAccumulator {
   readonly turns: Map<string, PipeOpenEntity>;
   readonly prompts: Map<string, PipeOpenEntity>;
   readonly tasks: Map<string, PipeOpenEntity>;
+  readonly taskStarts: Map<string, string>;
   readonly processes: Map<string, PipeOpenProcess>;
   catalogRev: number;
   child: number;
@@ -82,6 +83,27 @@ function entityBucketOf(
   return undefined;
 }
 
+function snapshotKey(acc: SnapshotAccumulator, frame: PipeFactFrameBody): string | undefined {
+  const { entity, entityKind, fact, factId } = frame;
+  if (entityKind !== "task" || (fact !== "taskStarted" && fact !== "taskEnded")) {
+    return `${frame.generation}:${entity}`;
+  }
+  // Task identities span replacements. An end must cite that task's own start.
+  const key = `task:${entity}`;
+  if (fact === "taskStarted") {
+    if (factId !== undefined) {
+      acc.taskStarts.set(key, factId);
+    }
+    return key;
+  }
+  const start = acc.taskStarts.get(key);
+  if (start === undefined || !frame.parents?.includes(start)) {
+    return undefined;
+  }
+  acc.taskStarts.delete(key);
+  return key;
+}
+
 function applyFactFrame(
   acc: SnapshotAccumulator,
   frame: PipeFactFrameBody & { readonly child: number; readonly seq: number },
@@ -90,7 +112,10 @@ function applyFactFrame(
   if (bucket === undefined || frame.entity === undefined) {
     return;
   }
-  const key = `${frame.generation}:${frame.entity}`;
+  const key = snapshotKey(acc, frame);
+  if (key === undefined) {
+    return;
+  }
   const status = frame.status ?? "open";
   if (TERMINAL_STATUSES.has(status)) {
     bucket.delete(key);
@@ -160,6 +185,7 @@ function projectPipeSnapshot(input: {
     turns: new Map(),
     prompts: new Map(),
     tasks: new Map(),
+    taskStarts: new Map(),
     processes: new Map(),
     catalogRev: 0,
     child: 0,

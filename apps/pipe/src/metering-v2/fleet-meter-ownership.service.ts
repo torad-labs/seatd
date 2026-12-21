@@ -127,7 +127,8 @@ class MeterOwnershipTable {
       return undefined;
     }
     const { generation, payload } = core;
-    const turn = payload.turn ?? this.openerToTurn.get(openerKey(generation, payload.input));
+    const inputKey = openerKey(generation, payload.input);
+    const turn = payload.turn ?? this.openerToTurn.get(inputKey);
     let key: string | undefined;
     let priorTurn: SeatOwnerBinding | undefined;
     if (turn !== undefined) {
@@ -135,12 +136,12 @@ class MeterOwnershipTable {
       priorTurn = this.turnBindings.get(key);
     }
     const binding =
-      this.inputBindings.get(payload.input) ??
+      this.inputBindings.get(inputKey) ??
       priorTurn ??
       activeOwner ??
       this.resolveParent(core.parents) ??
       UNASSIGNED_OWNER;
-    this.inputBindings.set(payload.input, binding);
+    this.inputBindings.set(inputKey, binding);
     this.factBindings.set(core.id, binding);
     if (key !== undefined) {
       this.bindTurn(key, binding);
@@ -156,8 +157,9 @@ class MeterOwnershipTable {
     const key = turnKey(core.generation, turn);
     let binding = this.turnBindings.get(key);
     if (opener !== null) {
-      this.openerToTurn.set(openerKey(core.generation, opener), turn);
-      binding ??= this.inputBindings.get(opener);
+      const inputKey = openerKey(core.generation, opener);
+      this.openerToTurn.set(inputKey, turn);
+      binding ??= this.inputBindings.get(inputKey);
       if (binding === undefined) {
         const pending: DeferredAccounting = new Map();
         pending.set(core.id, (owner) => {
@@ -168,7 +170,7 @@ class MeterOwnershipTable {
         return;
       }
     }
-    binding ??= this.resolveParent(core.parents) ?? activeOwner ?? UNASSIGNED_OWNER;
+    binding ??= activeOwner ?? this.resolveParent(core.parents) ?? UNASSIGNED_OWNER;
     this.bindTurn(key, binding);
     this.factBindings.set(core.id, binding);
     this.ensureAttempt(binding).turnsOpened += 1;
@@ -177,6 +179,16 @@ class MeterOwnershipTable {
   bindEntry(core: MeterCoreFact, activeOwner: SeatOwnerBinding | undefined): SeatOwnerBinding | undefined {
     if (core.name === "input") {
       return this.bindInputEntry(core, activeOwner);
+    }
+    // A self-started turn has no later input entry. Capture ownership now;
+    // only consumeFact counts the opening, even if observation is repeated.
+    if (core.name === "turnOpened" && core.payload.opener === null) {
+      const key = turnKey(core.generation, core.payload.turn);
+      const binding =
+        this.turnBindings.get(key) ?? activeOwner ?? this.resolveParent(core.parents) ?? UNASSIGNED_OWNER;
+      this.bindTurn(key, binding);
+      this.factBindings.set(core.id, binding);
+      return binding;
     }
     return undefined;
   }
