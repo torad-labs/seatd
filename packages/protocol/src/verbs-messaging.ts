@@ -7,6 +7,7 @@ import {
 import type { JsonObject } from "./json-value.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 import { parseWorkId } from "./verb-done.ts";
+import { parseWaitTimeout } from "./waits.ts";
 
 export interface SendMessageArguments {
   readonly seat: string;
@@ -30,7 +31,11 @@ export interface SendMessageArguments {
 /** The hello lists it when `sendMessage` takes `verbatim`; a daemon without it would stamp the text. */
 export const VERBATIM_TURN_CAPABILITY = "verbatim-turn";
 
+export const DELIVERY_WAIT_CAPABILITY = "delivery-state-wait";
+export const ACTIVITY_WAIT_CAPABILITY = "seat-activity-wait";
+
 export interface DeliveryStatusArguments {
+  readonly change?: { readonly afterState: string; readonly timeoutMs: number };
   readonly messageId: string;
 }
 
@@ -78,5 +83,16 @@ export function parseDeliveryStatus(args: JsonObject | undefined): ParseResult<D
   if (!messageId.ok) {
     return messageId;
   }
-  return ok({ messageId: messageId.value });
+  const afterState = args?.afterState;
+  if (afterState === undefined) {
+    return ok({ messageId: messageId.value });
+  }
+  if (typeof afterState !== "string" || !["queued", "actuating", "actuated"].includes(afterState)) {
+    return malformed("afterState must name a non-terminal delivery state");
+  }
+  const timeout = parseWaitTimeout(args);
+  if (!timeout.ok) {
+    return timeout;
+  }
+  return ok({ messageId: messageId.value, change: { afterState, timeoutMs: timeout.value } });
 }

@@ -748,6 +748,20 @@ refused, and a skipped checkpoint leaves the previous replay intact. Small contr
 additional headroom. Exhausting that reserve ends the connection; the daemon reconnects without replaying
 keystrokes whose delivery is uncertain.
 
+## Wait notifications
+
+`seat-activity-wait` enables `subscribe {seat, activity: true}`. Only that seat's opted-in
+subscribers hear a payload-free `activity` event when the assessed state changes, including
+unknown ↔ working. The wait arms before its initial status read. Existing observers, replay,
+exit and silence semantics stay unchanged.
+
+`delivery-state-wait` enables `deliveryStatus {messageId, afterState, timeoutMs}` after an
+ordinary keyed read. The outbox publishes the message ID and new state after the outermost
+commit. A conditional read compares and subscribes in the same turn; it returns immediately
+if the row moved, otherwise on the next committed change or deadline. Disconnect disarms
+the watch. Managed receipts outside the outbox return `canWait: false`. Without the
+capability the CLI keeps the original 500 ms delivery and 2.5 s live-state clocks.
+
 ## Wire protocol 1 at a glance
 
 The client socket carries UTF-8 JSON, prefixed with a 4-byte big-endian body length. Frame

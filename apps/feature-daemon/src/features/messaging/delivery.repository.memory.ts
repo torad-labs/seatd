@@ -1,6 +1,12 @@
+import { CommittedChanges } from "#kernel/committed-changes.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { ChannelPacing, DeliveryRepository, DeliveryTargetOptions } from "./delivery.repository.ts";
+import type {
+  ChannelPacing,
+  DeliveryFact,
+  DeliveryRepository,
+  DeliveryTargetOptions,
+} from "./delivery.repository.ts";
 import type { DeliveryStateKind, StoredDelivery } from "./delivery.types.ts";
 
 interface Outbox {
@@ -217,9 +223,16 @@ export function createDeliveryRepositoryMemory(): DeliveryRepository {
     nextInsertionOrder: 0,
   };
 
+  const changes = new CommittedChanges<DeliveryFact>();
+  function publish({ messageId, state }: StoredDelivery): void {
+    changes.publish(messageId, { messageId, state });
+  }
   return {
+    nextChange: (messageId: string, signal: AbortSignal): Promise<DeliveryFact | undefined> =>
+      changes.next(messageId, signal),
     insert: (delivery: StoredDelivery): void => {
       insertDelivery(outbox, delivery);
+      publish(delivery);
     },
     get: (messageId: string): StoredDelivery | undefined => outbox.byId.get(messageId),
     findByIdempotency: (
@@ -233,6 +246,7 @@ export function createDeliveryRepositoryMemory(): DeliveryRepository {
     legacyMessageId: (): undefined => undefined,
     update: (delivery: StoredDelivery): void => {
       updateDelivery(outbox, delivery);
+      publish(delivery);
     },
     listByState: (state: DeliveryStateKind): readonly StoredDelivery[] =>
       listWhere(outbox, (row) => row.state === state),
@@ -241,6 +255,7 @@ export function createDeliveryRepositoryMemory(): DeliveryRepository {
     channelPacingOf: (recipient: SeatName): ChannelPacing => channelPacingOf(outbox, recipient),
     claimedOrdinals: (path: string, normalizedHash: string): readonly number[] =>
       claimedOrdinalsOf(outbox, path, normalizedHash),
-    transaction: <Outcome>(run: () => Outcome): Outcome => runInTransaction(outbox, run),
+    transaction: <Outcome>(run: () => Outcome): Outcome =>
+      changes.transaction(() => runInTransaction(outbox, run)),
   };
 }

@@ -202,6 +202,8 @@ export type DeliveryFailureKind = OrUnknown<(typeof DELIVERY_FAILURE_KINDS)[numb
 
 /** One outbox row (§4.1), in the wire's camelCase. Times are the daemon's wall milliseconds. */
 export interface DeliveryStatusResult {
+  /** Managed receipts outside the outbox cannot arm a row watch. */
+  readonly canWait?: false;
   readonly messageId: string;
   readonly sender: string;
   readonly recipient: string;
@@ -254,5 +256,9 @@ export function readDeliveryStatusResult(result: JsonValue): ParseResult<Deliver
   if (!progress.ok) {
     return progress;
   }
-  return ok({ ...identity.value, ...progress.value });
+  return ok({
+    ...identity.value,
+    ...progress.value,
+    ...(shape.value.canWait === false && { canWait: false as const }),
+  });
 }

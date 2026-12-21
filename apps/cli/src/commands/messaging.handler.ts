@@ -1,5 +1,6 @@
 import type { SendMessageRequest } from "@seatd/client/seatd-client";
 import type { DeliveryStatusResult, SendMessageResult } from "@seatd/protocol/verb-results-messaging";
+import { DELIVERY_WAIT_CAPABILITY } from "@seatd/protocol/verbs-messaging";
 import type { CommandContext } from "../cli/command-context.types.ts";
 import type { CommandOf } from "../cli/command-line.policy.ts";
 import {
@@ -139,6 +140,10 @@ async function awaitVerdict(accepted: SendMessageResult, context: CommandContext
     waited = await waitForVerdict({
       edges: {
         read: () => context.client.deliveryStatus(messageId),
+        ...(context.client.hello.capabilities.includes(DELIVERY_WAIT_CAPABILITY) && {
+          change: (afterState: string, timeoutMs: number) =>
+            context.client.deliveryStatus(messageId, { afterState, timeoutMs }),
+        }),
         now: () => performance.now(),
         sleep: (milliseconds: number) => Bun.sleep(milliseconds),
         observe: (row: DeliveryStatusResult) => spinner.say(waitText(row.state)),

@@ -312,7 +312,10 @@ export interface SeatdClient
   /** Queues the message. The receipt says it was accepted, never that it was delivered. */
   sendMessage(request: SendMessageRequest): Promise<Result<SendMessageResult, ClientFailure>>;
   /** The outbox row, with the reason the daemon's last confirmation poll left it actuated when it recorded one. */
-  deliveryStatus(messageId: string): Promise<Result<DeliveryStatusResult, ClientFailure>>;
+  deliveryStatus(
+    messageId: string,
+    change?: { afterState: string; timeoutMs: number },
+  ): Promise<Result<DeliveryStatusResult, ClientFailure>>;
   status(seat: string): Promise<Result<StatusResult, ClientFailure>>;
   /**
    * Which live seat a token names, behind `token-identify`. The host, a configured role and a seat
@@ -376,4 +379,5 @@ export interface SubscribeOptions {
    * milliseconds, and `resumed` when it prints again. Refused `BACKEND_DENIED` by a daemon without it.
    */
   readonly silentForMs?: number;
+  readonly shouldWatchActivity?: boolean;
 }

@@ -65,7 +65,7 @@ export interface VerbShapes {
   readonly restart: VerbShape<ResumeArguments, StartResult>;
   readonly recover: VerbShape<NoArguments, RecoverResult>;
   readonly sendMessage: VerbShape<SendMessageArguments, SendMessageResult>;
-  readonly deliveryStatus: VerbShape<DeliveryStatusArguments, DeliveryStatusResult>;
+  readonly deliveryStatus: VerbShape<DeliveryStatusArguments, DeliveryStatusResult, true>;
   readonly status: VerbShape<SeatArguments, StatusResult>;
   readonly identify: VerbShape<IdentifyArguments, IdentifyResult>;
 }

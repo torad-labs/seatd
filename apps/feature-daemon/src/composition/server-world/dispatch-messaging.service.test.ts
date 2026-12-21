@@ -36,6 +36,37 @@ const PRIVILEGED_CALLERS = [
   [orchestrator, "orchestrator"],
 ] as const;
 
+test("deliveryStatus arms after its keyed read and cannot miss a move before or after the request", async () => {
+  const world = harness();
+  const original = queuedRow();
+  const { messageId } = original;
+  const { deliveries } = world.features;
+  deliveries.insert(original);
+  const waiting = world.run("deliveryStatus", { messageId, afterState: "queued" });
+  await settle();
+  deliveries.update({ ...original, state: "actuating" });
+  expect(replyOf(await waiting)).toMatchObject({ messageId, state: "actuating" });
+  deliveries.update({ ...original, state: "confirmed" });
+  expect(replyOf(await world.run("deliveryStatus", { messageId, afterState: "actuating" }))).toMatchObject({
+    messageId,
+    state: "confirmed",
+  });
+});
+
+test("a delivery wait expires with its last durable row", async () => {
+  const world = harness();
+  const original = queuedRow();
+  world.features.deliveries.insert(original);
+  const waiting = world.run("deliveryStatus", {
+    messageId: original.messageId,
+    afterState: "queued",
+    timeoutMs: 1,
+  });
+  await settle();
+  world.features.clock.advance(1);
+  expect(replyOf(await waiting).state).toBe("queued");
+});
+
 describe("sendMessage stamps the sender", () => {
   test("a send is accepted as queued and the row reads back stamped with the sender", async () => {
     const world = harness();

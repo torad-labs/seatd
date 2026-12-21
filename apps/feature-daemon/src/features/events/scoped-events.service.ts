@@ -27,6 +27,7 @@ interface ScopedSeatMeta {
 }
 
 interface ScopedEventState {
+  readonly wake?: ((seat: SeatName) => void) | undefined;
   /** Subscribers that take output events, and those that leave them out, each up to its own cap. */
   readonly maxOutputObservers: number;
   readonly maxOutputFreeObservers: number;
@@ -126,6 +127,7 @@ function publishActivity(
   }
   state.lastActivity.set(seat, activity);
   state.lastAssessed.set(seat, assessed);
+  state.wake?.(seat);
   if (isWordKept && state.assessedObservers === 0) {
     return;
   }
@@ -242,11 +244,13 @@ export interface ScopedEventHub {
 }
 
 export function createScopedEventHub(deps: {
+  wake?(seat: SeatName): void;
   readonly maxOutputObservers: number;
   readonly maxOutputFreeObservers: number;
   readonly logger: Logger | undefined;
 }): ScopedEventHub {
   const state: ScopedEventState = {
+    wake: deps.wake,
     maxOutputObservers: deps.maxOutputObservers,
     maxOutputFreeObservers: deps.maxOutputFreeObservers,
     outputObservers: 0,

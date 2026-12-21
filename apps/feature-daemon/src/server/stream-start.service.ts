@@ -31,7 +31,14 @@ type SeatStreamOutcome = Extract<DispatchOutcome, { readonly kind: "attachStream
 /** The stream a streaming verb's outcome opens: a subscriber, a raw attach or a viewport. */
 function setupOf(outcome: SeatStreamOutcome): StreamSetup {
   if (outcome.kind === "subscribeStream") {
-    return { flavor: { kind: "subscriber", isExitDetailed: outcome.isExitDetailed }, canonical: undefined };
+    return {
+      flavor: {
+        kind: "subscriber",
+        isExitDetailed: outcome.isExitDetailed,
+        shouldWatchActivity: outcome.shouldWatchActivity === true,
+      },
+      canonical: undefined,
+    };
   }
   if (outcome.viewport === undefined) {
     return {
@@ -102,6 +109,7 @@ function newStream(
   const stream: SeatStream = {
     streamKind: "seat",
     shouldReceiveOutput: flavor.kind !== "subscriber",
+    shouldWatchActivity: flavor.kind === "subscriber" && flavor.shouldWatchActivity === true,
     deliver(event: SeatEvent): DeliveryOutcome {
       // Ack-before-replay (09-wire-protocol.md:143-144, SocketServer.kt:1424-1429,1495-1500):
       // the events service delivers retained history synchronously inside `subscribe`, so hold
