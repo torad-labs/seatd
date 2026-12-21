@@ -52,6 +52,48 @@ function _read(
   _wakeAll(state);
 }
 
+/**
+ * A holder outlives the process that started it by design, so a test run that ends before the holder's own cleanup
+ * runs would leave it running, a child of nothing. A test's cleanup can be skipped: Bun skips the cleanups registered
+ * after one that fails, and emits no `exit` for a test run to end children at. So each holder gets a reaper, a shell
+ * whose stdin this process holds open: once this process has gone, the pipe closes and the reaper ends the holder if
+ * it is still the same process, told apart from a later one given its pid by its start time. When the holder ends
+ * first, its reaper is let go and ends nothing.
+ */
+const REAPER = `pid=$1
+start=$(ps -o lstart= -p "$pid" 2>/dev/null)
+[ -n "$start" ] || exit 0
+cat >/dev/null
+same() { [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" = "$start" ]; }
+same || exit 0
+kill -TERM "$pid" 2>/dev/null
+tries=0
+while same && [ "$tries" -lt 40 ]; do sleep 0.1; tries=$((tries + 1)); done
+same && kill -KILL "$pid" 2>/dev/null
+exit 0`;
+
+/** Once the holder has ended, closes its reaper's stdin, which lets the reaper go without its ending anything. */
+async function letGoOnceEnded(
+  exited: Promise<number>,
+  reaper: { readonly stdin: Bun.FileSink },
+): Promise<void> {
+  await exited;
+  await reaper.stdin.end();
+}
+
+/** Starts the reaper for `holder`, and lets it go once the holder has ended. */
+function reapWithThisRun(holder: { readonly pid: number; readonly exited: Promise<number> }): void {
+  const reaper = Bun.spawn(["/bin/sh", "-c", REAPER, "reaper", String(holder.pid)], {
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  reaper.unref();
+  letGoOnceEnded(holder.exited, reaper).catch((error: unknown): void => {
+    process.stderr.write(`a holder's reaper could not be let go: ${String(error)}\n`);
+  });
+}
+
 /** How long a holder has to say it listens, and a controller to see what a test waits for. */
 export const WAIT_MS = 8000;
 
@@ -102,6 +144,7 @@ export async function startHolder(
     stdout: "ignore",
     stderr: "pipe",
   });
+  reapWithThisRun(holder);
   const listening = new Promise<void>((settle: () => void): void => {
     sink.wake = (): void => {
       if (sink.text.includes("the holder is listening")) {

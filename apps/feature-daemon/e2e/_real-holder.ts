@@ -23,6 +23,48 @@ async function collect(
   }
 }
 
+/**
+ * A holder outlives the process that started it by design, so a test run that ends before the holder's own cleanup
+ * runs would leave it running, a child of nothing. A test's cleanup can be skipped: Bun skips the cleanups registered
+ * after one that fails, and emits no `exit` for a test run to end children at. So each holder gets a reaper, a shell
+ * whose stdin this process holds open: once this process has gone, the pipe closes and the reaper ends the holder if
+ * it is still the same process, told apart from a later one given its pid by its start time. When the holder ends
+ * first, its reaper is let go and ends nothing.
+ */
+const REAPER = `pid=$1
+start=$(ps -o lstart= -p "$pid" 2>/dev/null)
+[ -n "$start" ] || exit 0
+cat >/dev/null
+same() { [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" = "$start" ]; }
+same || exit 0
+kill -TERM "$pid" 2>/dev/null
+tries=0
+while same && [ "$tries" -lt 40 ]; do sleep 0.1; tries=$((tries + 1)); done
+same && kill -KILL "$pid" 2>/dev/null
+exit 0`;
+
+/** Once the holder has ended, closes its reaper's stdin, which lets the reaper go without its ending anything. */
+async function letGoOnceEnded(
+  exited: Promise<number>,
+  reaper: { readonly stdin: Bun.FileSink },
+): Promise<void> {
+  await exited;
+  await reaper.stdin.end();
+}
+
+/** Starts the reaper for `holder`, and lets it go once the holder has ended. */
+function reapWithThisRun(holder: { readonly pid: number; readonly exited: Promise<number> }): void {
+  const reaper = Bun.spawn(["/bin/sh", "-c", REAPER, "reaper", String(holder.pid)], {
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  reaper.unref();
+  letGoOnceEnded(holder.exited, reaper).catch((error: unknown): void => {
+    process.stderr.write(`a holder's reaper could not be let go: ${String(error)}\n`);
+  });
+}
+
 /** Test children must be reaped even when readiness or graceful termination times out. */
 async function stopStartedHolder(holder: Bun.Subprocess<"ignore", "ignore", "pipe">): Promise<void> {
   if (holder.exitCode !== null) {
@@ -46,6 +88,10 @@ async function stopStartedHolder(holder: Bun.Subprocess<"ignore", "ignore", "pip
       `real-holder did not exit gracefully on SIGTERM (${String(gracefulError)}); killed with SIGKILL\n`,
     );
   }
+}
+
+function identityIn(pid: number, start: unknown): string {
+  return `${pid}@${encodeURIComponent(JSON.stringify(start))}`;
 }
 
 /** One holder process on a root. */
@@ -94,6 +140,7 @@ export async function startRealHolder(root: string): Promise<RealHolder> {
     stdout: "ignore",
     stderr: "pipe",
   });
+  reapWithThisRun(holder);
   onTestFinished(() => stopStartedHolder(holder));
   const listening = new Promise<void>((settle: () => void): void => {
     sink.wake = (): void => {
@@ -135,6 +182,33 @@ export async function lineageOf(
   const shown = Bun.spawn(["ps", "-o", "stat=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" });
   const [state] = await Promise.all([new Response(shown.stdout).text(), shown.exited]);
   return { parent: fact.value.parent, isSessionLeader: state.includes("s") };
+}
+
+/**
+ * The running process at `pid`, named by its pid and start so a later process given the same pid is told apart from
+ * it; undefined when no process runs there or the host will not say.
+ */
+export function identityOf(pid: number): string | undefined {
+  const fact = hostFacts().fact(pid);
+  if (fact.kind !== "known") {
+    return undefined;
+  }
+  return identityIn(pid, fact.value.start);
+}
+
+/**
+ * Whether the process `identityOf` named still runs: gone when no process has its pid or a later one does, and
+ * unknown, never gone, when the host will not read the process at its pid.
+ */
+export function stateOfProcess(pid: number, identity: string): "running" | "gone" | "unknown" {
+  const fact = hostFacts().fact(pid);
+  if (fact.kind === "unreadable") {
+    return "unknown";
+  }
+  if (fact.kind === "known" && identityIn(pid, fact.value.start) === identity) {
+    return "running";
+  }
+  return "gone";
 }
 
 /** Whether a process of this pid still runs: the host reads it, and a zombie waiting to be reaped reads as absent. */
