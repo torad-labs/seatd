@@ -8,7 +8,11 @@ import { nextRunnableActionIndex } from "./acp-inbox-steer.service.ts";
 import type { PeerInbox } from "./acp-peer.types.ts";
 import { servedChangeOf } from "./acp-served-change.service.ts";
 import { closeSdkBridge, settlePendingMcpCalls } from "./acp-session-bridge.service.ts";
-import { dropCards, dropPendingPermissions } from "./acp-session-detach.service.ts";
+import {
+  dropCards,
+  dropPendingPermissions,
+  flushPendingDeadAcpSession,
+} from "./acp-session-detach.service.ts";
 import { finishImmediateControls } from "./acp-session-immediate.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { answerPendingControls } from "./acp-session-pending-controls.service.ts";
@@ -164,6 +168,7 @@ async function closeAcpSession(
   // Nothing runs after the close, so a drain the launcher is waiting on is answered now, whatever was still running.
   runCloseStep(log, "answer drains", (): void => answerDrains(state));
   state.isClosed = true;
+  flushPendingDeadAcpSession(state);
   runCloseStep(log, "inbox beginShutdown", (): void => options.inbox?.beginShutdown());
   runCloseStep(log, "wakeup close", (): void => options.wakeup.close());
   runCloseStep(log, "close owned schedules", (): void => state.ownedSchedules?.close());

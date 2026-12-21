@@ -88,6 +88,16 @@ function confirmInput(
   if (!(removeFrom(turn.unconfirmed, input) || open.status === "requeued")) {
     return;
   }
+  // A transcript read after a complete no-tool step continues the same turn. That step was the earlier
+  // answer, not part of the reply to come. ACP may already have drawn the beginning of the next answer.
+  if (evidence === "read" && turn.replyStep !== undefined) {
+    const step = turn.replyStep.trimStart();
+    const drawn = turn.reply.trimStart();
+    if (step.length > 0 && drawn.startsWith(step)) {
+      turn.reply = drawn.slice(step.length);
+      turn.replyStep = undefined;
+    }
+  }
   turn.contributors.push({ input, evidence });
   open.status = "absorbed";
   emitInput(state, input, { status: "absorbed", generation: open.generation, turn: turn.id, evidence });

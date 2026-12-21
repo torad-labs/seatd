@@ -138,7 +138,7 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
     return;
   }
   if (state.isFinalizingTurn) {
-    state.pendingDeadConnection = connection;
+    state.pendingDeadConnection ??= { connection, detached: Promise.withResolvers<void>() };
     return;
   }
   state.deps.writeLine(
@@ -163,7 +163,11 @@ function flushPendingDeadAcpSession(state: AcpSessionState): void {
   const dead = state.pendingDeadConnection;
   state.pendingDeadConnection = undefined;
   if (dead !== undefined) {
-    detachDeadAcpSession(state, dead);
+    try {
+      detachDeadAcpSession(state, dead.connection);
+    } finally {
+      dead.detached.resolve();
+    }
   }
 }
 

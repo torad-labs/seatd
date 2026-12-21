@@ -37,7 +37,9 @@ interface Change {
  * (`applyWithoutAgent`).
  */
 async function makeChange(state: AcpSessionState, requestId: string, change: Change): Promise<void> {
-  const opening = state.liveOpening;
+  // A finalizing turn still owns the dead connection. Retrying the same change on it would
+  // starve the finalizer. Wait for detachment, then make the change on the next owner.
+  const opening = state.liveOpening ?? state.pendingDeadConnection?.detached.promise;
   if (state.isClosed) {
     state.deps.writeLine(controlError(requestId, CLOSED_BEFORE_ANSWER));
     return;

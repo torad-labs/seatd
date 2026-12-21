@@ -183,7 +183,12 @@ interface AcpSessionState {
    */
   readonly isFinalizingTurn: boolean;
   /** Dead `agy` connection whose detachment waited for the finalizing turn to finish emitting its result. */
-  pendingDeadConnection?: AcpConnection | undefined;
+  pendingDeadConnection?:
+    | {
+        readonly connection: AcpConnection;
+        readonly detached: PromiseWithResolvers<void>;
+      }
+    | undefined;
   /** The state Desktop was last told (`acp-desktop-state.service.ts`), so a state is told once per change. */
   toldSessionState?: "running" | "idle" | "requires_action";
   /** True once the active turn has drawn model output or a tool call, disabling silent dead-`agy` retry. */

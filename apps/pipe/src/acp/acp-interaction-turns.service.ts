@@ -22,7 +22,9 @@ function replyOf(
   if (outcome !== "succeeded") {
     return { outcome, reply: undefined };
   }
-  if (turn.replyStep !== undefined && turn.replyStep !== turn.reply) {
+  // ACP can prefix the next message with a separator the transcript omits. Compare as replyTailOf does,
+  // but keep the exact text drawn, separator included.
+  if (turn.replyStep !== undefined && turn.replyStep.trimStart() !== turn.reply.trimStart()) {
     return { outcome: "incomplete", reply: undefined };
   }
   if (turn.reply.length === 0) {

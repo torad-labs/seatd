@@ -30,6 +30,32 @@ function endsOf(trace: Trace): readonly { readonly uuid: string | null; readonly
     .map((result) => ({ uuid: result.uuid, isError: result.isError }));
 }
 
+test("a picker after EOF during a steer finish waits for detachment and the replacement takes the change", async () => {
+  const found = await runModel([
+    { kind: "user" },
+    { kind: "read", isCut: false },
+    { kind: "user" },
+    { kind: "finish", end: "end_turn" },
+    { kind: "exit" },
+    { kind: "effort", level: "medium" },
+    { kind: "advance", milliseconds: 1000 },
+    { kind: "user" },
+  ]);
+  expect(unexcused(found)).toEqual([]);
+  expect(found.trace).toContainEqual({
+    kind: "config",
+    launch: 1,
+    option: "thought_level",
+    value: "medium",
+    refusal: undefined,
+  });
+  expect(promptsOn(found.trace, 1)).toEqual([{ message: "user-4", joined: undefined }]);
+  expect(endsOf(found.trace)).toEqual([
+    { uuid: "user-1", isError: false },
+    { uuid: "user-4", isError: false },
+  ]);
+});
+
 test("#87: an opener read before a steer and exit is not resent; the unread steer runs next on the new agy", async () => {
   const found = await runModel([
     { kind: "user" },
