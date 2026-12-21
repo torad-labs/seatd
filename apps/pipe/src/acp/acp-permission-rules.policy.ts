@@ -36,6 +36,9 @@ import {
 const DOT_PARTS = /(?:^|\/)\.\.?(?:\/|$)/u;
 const REGEX_SPECIAL = /[.+^$|()]/gu;
 const TRAILING_DOT = /\.$/u;
+const TRIPLE_UNDERSCORE = /_{3}/u;
+/** `mcp`, a server and a tool. */
+const MCP_NAME_PARTS = 3;
 
 interface VerdictContext {
   readonly scope: PermissionScope;
@@ -55,12 +58,15 @@ function isInside(path: string, folder: string): boolean {
 }
 
 /**
- * Whether an MCP tool's name is its server's: the server `agy` named for the call, then one tool, so a name that a
- * server with another underscore would spell alike (`mcp__files___read`) is the server's own only when `agy` says so.
+ * Whether an MCP tool's name is plainly its server's: the server `agy` named for the call, then one tool, and a name
+ * no other server and tool would spell alike. `mcp__files___read` is server `files` and tool `_read` as much as server
+ * `files_` and tool `read`, and a rule written as that name says neither, so no rule allows it.
  */
 function isServersTool(tool: string, mcpServer: string | undefined): boolean {
   return (
     mcpServer !== undefined &&
+    tool.split("__").length === MCP_NAME_PARTS &&
+    !TRIPLE_UNDERSCORE.test(tool) &&
     tool.startsWith(`mcp__${mcpServer}__`) &&
     tool.length > `mcp__${mcpServer}__`.length
   );

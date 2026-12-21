@@ -9,10 +9,12 @@ import { runPipe } from "./pipe-run.service.ts";
 
 /*
  * A folder Desktop granted is replayed to the next program only for the place it was granted for (#135): a link
- * retargeted after the grant is left out of the replayed write, and a folder that stayed put is kept. The file system
+ * retargeted after the grant is left out of the replayed write, and a launch folder (`--add-dir`) retargeted after the
+ * grant is left out of the next program's arguments; a folder that stayed put is kept. The file system
  * is the edge: the scene's `realPlaceOf` is a table of links the test moves.
  */
 
+const ARGS: readonly string[] = [...PLAIN_ARGS, "--add-dir", "/work/launch-moved", "/work/launch-stays"];
 const PERMISSIONS = { additionalDirectories: ["/work/moved", "/work/stays"], deny: ["WebFetch"] };
 const GRANT = JSON.stringify(
   wireObject([
@@ -22,8 +24,11 @@ const GRANT = JSON.stringify(
   ]),
 );
 
-test("a granted folder whose link moved after the grant is not replayed to the next program", async () => {
-  const links = new Map([["/work/moved", "/work/first-place"]]);
+test("a granted or launch folder whose link moved after the grant is not given the next program", async () => {
+  const links = new Map([
+    ["/work/moved", "/work/first-place"],
+    ["/work/launch-moved", "/work/launch-first"],
+  ]);
   const realPlaceOf = (path: string): string | undefined => {
     for (const [link, target] of links) {
       if (path === link || path.startsWith(`${link}/`)) {
@@ -32,11 +37,11 @@ test("a granted folder whose link moved after the grant is not replayed to the n
     }
     return path;
   };
-  await inScene({ pipeSpawn: switchPlan(PROGRAM, PLAIN_ARGS) }, async ({ daemon, host, deps }) => {
+  await inScene({ pipeSpawn: switchPlan(PROGRAM, ARGS) }, async ({ daemon, host, deps }) => {
     wireHost(host);
     const desktop = asDesktop(deps, { session: DESKTOP_SESSION, bridge: pipeBindings.process.desktop });
     host.send(`${GRANT}\n${INITIALIZE}\n`);
-    const running = runPipe(cliArgv(daemon.root, PROGRAM, PLAIN_ARGS), { ...desktop.deps, realPlaceOf });
+    const running = runPipe(cliArgv(daemon.root, PROGRAM, ARGS), { ...desktop.deps, realPlaceOf });
     await until(() => daemon.reports().length === 1, "program started");
     const [first] = host.started;
     await until(() => first?.read?.join("").includes(INITIALIZE) === true, "program read the grant and init");
@@ -49,6 +54,7 @@ test("a granted folder whose link moved after the grant is not replayed to the n
       "the grant's answer reached Desktop",
     );
     links.set("/work/moved", "/etc");
+    links.set("/work/launch-moved", "/etc");
     host.send(`${SET_TRANSLATOR}\n`);
     await until(
       () => host.started[1]?.read?.join("").includes(SET_TRANSLATOR) === true,
@@ -62,5 +68,7 @@ test("a granted folder whose link moved after the grant is not replayed to the n
     expect(replayed).toContain('"additionalDirectories":["/work/stays"]');
     expect(replayed).toContain('"deny":["WebFetch"]');
     expect(replayed).not.toContain("/work/moved");
+    expect(next?.argv).toContain("--add-dir=/work/launch-stays");
+    expect(next?.argv.join(" ")).not.toContain("/work/launch-moved");
   });
 });

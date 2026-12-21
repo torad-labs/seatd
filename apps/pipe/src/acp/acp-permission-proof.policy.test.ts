@@ -220,7 +220,30 @@ test.each([
     { tool: "mcp__files___read", mcpServer: "files_" },
     undefined,
   ],
-  ["that server's own rule", ["mcp__files_"], { tool: "mcp__files___read", mcpServer: "files_" }, "allow"],
+  [
+    "a spelled-alike name by its server's rule",
+    ["mcp__files_"],
+    { tool: "mcp__files___read", mcpServer: "files_" },
+    undefined,
+  ],
+  [
+    "a spelled-alike name by its exact rule",
+    ["mcp__files___read"],
+    { tool: "mcp__files___read", mcpServer: "files_" },
+    undefined,
+  ],
+  [
+    "a spelled-alike name by its exact rule, other server",
+    ["mcp__files___read"],
+    { tool: "mcp__files___read", mcpServer: "files" },
+    undefined,
+  ],
+  [
+    "a server named with a separator",
+    ["mcp__a__b__read"],
+    { tool: "mcp__a__b__read", mcpServer: "a__b" },
+    undefined,
+  ],
   [
     "a tool no server was named for",
     ["mcp__files"],

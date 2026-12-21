@@ -13,8 +13,8 @@ const SYNTHETIC_REPLAY_PREFIX = "seatd-pipe-replay-";
 
 /** Binds the folders of a permissions write as it is kept for replay; any other line leaves the binding as it was. */
 function rememberFolders(state: SwitchState, line: string): void {
-  state.folderBinding =
-    folderBindingOf(line, state.deps.env.HOME, state.deps.realPlaceOf) ?? state.folderBinding;
+  const launch = { args: state.initial.plainArgs, home: state.deps.env.HOME };
+  state.folderBinding = folderBindingOf(line, launch, state.deps.realPlaceOf) ?? state.folderBinding;
 }
 
 function prepareReplayLine(state: SwitchState, line: string): string {

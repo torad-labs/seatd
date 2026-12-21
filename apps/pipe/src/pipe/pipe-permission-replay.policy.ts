@@ -1,12 +1,14 @@
 import type { JsonRecord } from "../acp/acp.types.ts";
+import { ADD_DIR_FLAG, collectFlagValues, takeFlagValues } from "../acp/acp-claude-flags.policy.ts";
 import { arrayField, parseJsonRecordLine, recordField } from "../acp/acp-json.policy.ts";
-import { permissionScopeOf } from "../acp/acp-permission-scope.policy.ts";
+import { normalPathOf, permissionScopeOf } from "../acp/acp-permission-scope.policy.ts";
 
 /*
  * The folders a permissions write granted, bound to their real places when the write was taken (#135). A model switch
  * replays the write to the next program, which binds each folder again; a folder whose real place has moved since, or
  * cannot be known, is left out of the replayed write, so a link retargeted after Desktop's grant grants nothing until
- * Desktop grants it again.
+ * Desktop grants it again. The folders the session was launched with (`--add-dir`) are bound at the same moment, as
+ * the translator binds them, and one that has moved is left out of the next program's arguments.
  */
 
 type RealPlaceOf = ((path: string) => string | undefined) | undefined;
@@ -16,6 +18,8 @@ interface FolderBinding {
   readonly line: string;
   /** Each folder the write granted, as it spells it, and its real place then. */
   readonly places: ReadonlyMap<string, string | undefined>;
+  /** Each absolute folder the session was launched with, lexically normal, and its real place then. */
+  readonly launchPlaces: ReadonlyMap<string, string | undefined>;
 }
 
 interface PermissionsWrite {
@@ -45,12 +49,13 @@ function realOf(entry: string, home: string | undefined, realPlaceOf: RealPlaceO
   return realPlaceOf?.(folder);
 }
 
-/** The folders `line` grants, bound now; undefined when `line` is no permissions write. */
+/** The folders `line` grants and those `launchArgs` launched the session with, bound now; undefined for any other line. */
 function folderBindingOf(
   line: string,
-  home: string | undefined,
+  launch: { readonly args: readonly string[]; readonly home: string | undefined },
   realPlaceOf: RealPlaceOf,
 ): FolderBinding | undefined {
+  const { home } = launch;
   const write = permissionsWriteOf(line);
   if (write === undefined) {
     return undefined;
@@ -61,7 +66,51 @@ function folderBindingOf(
       places.set(entry, realOf(entry, home, realPlaceOf));
     }
   }
-  return { line, places };
+  const launchPlaces = new Map<string, string | undefined>();
+  for (const folder of collectFlagValues(launch.args).get(ADD_DIR_FLAG) ?? []) {
+    if (folder.startsWith("/")) {
+      launchPlaces.set(normalPathOf(folder), realPlaceOf?.(normalPathOf(folder)));
+    }
+  }
+  return { line, places, launchPlaces };
+}
+
+/** Whether a launch folder may be given the next program: one that grants nothing, or still at its bound place. */
+function isLaunchFolderKept(folder: string, binding: FolderBinding, realPlaceOf: RealPlaceOf): boolean {
+  if (!folder.startsWith("/")) {
+    return true;
+  }
+  const bound = binding.launchPlaces.get(normalPathOf(folder));
+  return bound !== undefined && bound === realPlaceOf?.(normalPathOf(folder));
+}
+
+/**
+ * `args` for the next program, each `--add-dir` folder that moved since the binding left out, and the rest given as
+ * `--add-dir=<folder>`, which every program reads alike. With no binding (no permissions write taken), unchanged.
+ */
+function launchArgsBoundOf(
+  args: readonly string[],
+  binding: FolderBinding | undefined,
+  realPlaceOf: RealPlaceOf,
+): readonly string[] {
+  if (binding === undefined) {
+    return args;
+  }
+  const bound: string[] = [];
+  let at = 0;
+  while (at < args.length) {
+    const arg = args[at] ?? "";
+    if (arg === ADD_DIR_FLAG || arg.startsWith(`${ADD_DIR_FLAG}=`)) {
+      const folders: string[] = [];
+      at = takeFlagValues(args, at, folders);
+      const kept = folders.filter((folder) => isLaunchFolderKept(folder, binding, realPlaceOf));
+      bound.push(...kept.map((folder) => `${ADD_DIR_FLAG}=${folder}`));
+    } else {
+      bound.push(arg);
+      at += 1;
+    }
+  }
+  return bound;
 }
 
 /** `line` to replay: a permissions write keeps only the folders still at the real place they were granted for. */
@@ -94,5 +143,15 @@ function boundReplayLineOf(
   return JSON.stringify({ ...write.whole, request: { ...write.request, settings } });
 }
 
+/** The first launch as the next program is given it: without a launch folder that moved since it was bound. */
+function boundLaunchOf<Initial extends { readonly plainArgs: readonly string[] }>(launch: {
+  readonly initial: Initial;
+  readonly folderBinding?: FolderBinding | undefined;
+  readonly deps: { realPlaceOf?(path: string): string | undefined };
+}): Initial {
+  const { initial, folderBinding, deps } = launch;
+  return { ...initial, plainArgs: launchArgsBoundOf(initial.plainArgs, folderBinding, deps.realPlaceOf) };
+}
+
 export type { FolderBinding };
-export { boundReplayLineOf, folderBindingOf };
+export { boundLaunchOf, boundReplayLineOf, folderBindingOf };

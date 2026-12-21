@@ -70,7 +70,7 @@ function runsFrom(words: readonly string[], start: number): readonly string[] {
 
 /**
  * Every command one part of a command may be read as: as written, and after each leading assignment and wrapper
- * (`sudo -E`, `env -i`, `nice -n 5`) is set aside, so a rule names the wrapper itself as much as what it runs.
+ * (`sudo -E`, `/usr/bin/env -i`, `nice -n 5`, a wrapper by its path or its name) is set aside, so a rule names the wrapper itself as much as what it runs.
  */
 function runsOf(part: string): readonly string[] {
   const words = wordsOf(part);
@@ -80,7 +80,7 @@ function runsOf(part: string): readonly string[] {
     const word = words[start] ?? "";
     if (ASSIGNMENT.test(word)) {
       start += 1;
-    } else if (COMMAND_WRAPPERS.has(word)) {
+    } else if (COMMAND_WRAPPERS.has(word.slice(word.lastIndexOf("/") + 1))) {
       start += 1;
       while (start < words.length && WRAPPER_ARGUMENT.test(words[start] ?? "")) {
         start += 1;

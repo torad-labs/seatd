@@ -24,6 +24,8 @@ test.each([
   ["a word quoted in parts", "g'i't st\"a\"tus"],
   ["an escaped word", "g\\it status"],
   ["sudo with an option", "sudo -E git status"],
+  ["a wrapper by its path", "/usr/bin/env git status"],
+  ["wrappers by their paths", "/usr/bin/sudo -E /usr/bin/env -i git status"],
   ["env with an option and an assignment", "env -i HOME=/x git status"],
   ["nice with a priority", "nice -n 5 git status"],
   ["timeout with a duration", "timeout 10s git status"],
