@@ -21,8 +21,8 @@ interface SessionState {
 }
 
 function seatViewOf(features: WaitFeatures, seat: SeatName): SeatView {
-  const row = features.seats.list().find((candidate) => candidate.seat === seat);
-  if (row === undefined) {
+  const row = features.seats.summary(seat);
+  if (row === undefined || !features.seatChanges.hasCommittedRun(seat)) {
     return { seat, state: "absent", pid: undefined, episodeLabel: undefined, exit: undefined };
   }
   let state: SeatView["state"] = "running";

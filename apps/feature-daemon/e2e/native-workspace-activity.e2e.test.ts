@@ -9,7 +9,7 @@ afterEach(cleanups.runAll);
 const TIMEOUT_MS = 20_000;
 
 test(
-  "a native viewer shows a pane's program exit as its seat's activity, from the daemon's stream",
+  "a native viewer shows a pane's program exit as its seat's activity",
   async () => {
     const daemon = await realPair(cleanups);
     const workspace = await workspaceFor(daemon);

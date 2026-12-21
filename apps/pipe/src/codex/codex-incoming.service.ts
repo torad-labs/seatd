@@ -11,9 +11,10 @@ import {
   JSON_RPC_INTERNAL_ERROR,
   retireResolvedApproval,
 } from "./codex-events.service.ts";
+import { readIncoming } from "./codex-incoming-order.service.ts";
 import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { itemShownOf } from "./codex-items.policy.ts";
-import { type LiveLine, liveLineOf } from "./codex-live-line.service.ts";
+import type { LiveLine } from "./codex-live-line.service.ts";
 import { loggedNoticeLineOf, type NoticeDecision, noticeDecisionOf } from "./codex-notifications.policy.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
 import { requestDecisionOf } from "./codex-server-requests.policy.ts";
@@ -253,8 +254,7 @@ const HANDLERS = readerOf<NoticeDecision["kind"], Handler>(
 );
 
 /**
- * Handles one line from the session's Codex. A compaction returns the promise of writing it, and nothing after it is
- * handled until it is written, so no later step is drawn before the boundary.
+ * A compaction returns the promise of writing the boundary. Drawing and asking stay ordered behind it.
  */
 function dispatchCodexLine(state: CodexLineState, line: LiveLine): Promise<void> | undefined {
   if (line.id !== undefined) {
@@ -268,14 +268,7 @@ function dispatchCodexLine(state: CodexLineState, line: LiveLine): Promise<void>
 function drainCodexIncoming(state: CodexState, connection: CodexConnection): void {
   void (async (): Promise<void> => {
     try {
-      let hasBeenLive = false;
-      for await (const message of connection.incoming()) {
-        const line = liveLineOf(state, { connection, hasBeenLive }, message);
-        if (line !== undefined) {
-          hasBeenLive = true;
-          await dispatchCodexLine(state, line);
-        }
-      }
+      await readIncoming(state, connection, dispatchCodexLine);
     } catch (error: unknown) {
       state.deps.log(`seatd-pipe --codex: incoming stream failed: ${describeError(error)}`);
     }

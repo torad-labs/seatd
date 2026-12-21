@@ -13,6 +13,46 @@ const AT_ONCE_MS = 1000;
 const TIMEOUT_MS = 30_000;
 
 test(
+  "a lost subscribe reply reconnects without a refusal",
+  async () => {
+    using daemon = streamingDaemon(startWorkspaceDaemon());
+    daemon.state.subscribes = "disconnect";
+    const viewer = await openViewer(daemon);
+    try {
+      await within(PROMPT_MS, () => daemon.scopedStreams === 1, "the recovered stream");
+      expect(shows(viewer, "pane activity stream refused")).toBe(false);
+      daemon.publish({ event: "activity", seat: "left", activity: "waiting", seq: 1 });
+      await until(() => shows(viewer, "left | waiting"), "streamed activity");
+    } finally {
+      await closeViewer(viewer);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "a status without activity does not make repeated working events trigger fresh reads",
+  async () => {
+    using daemon = streamingDaemon(startWorkspaceDaemon());
+    const viewer = await openViewer(daemon);
+    try {
+      await until(() => daemon.scopedStreams === 1 && shows(viewer, "left | idle"), "initial activity");
+      daemon.activities.delete("left");
+      daemon.publish({ event: "activity", seat: "left", activity: "working", seq: 1 });
+      await until(() => shows(viewer, "left | unknown"), "status without activity");
+      const reads = requestsOf(daemon, "status");
+      daemon.publish({ event: "activity", seat: "left", activity: "working", seq: 2 });
+      daemon.publish({ event: "activity", seat: "right", activity: "waiting", seq: 3 });
+      await until(() => shows(viewer, "right | waiting"), "following stream word");
+      expect(requestsOf(daemon, "status")).toBe(reads);
+    } finally {
+      await closeViewer(viewer);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+test(
   "two viewers, one with its terminal output stalled, show the same activity and neither polls status",
   async () => {
     using daemon = streamingDaemon(startWorkspaceDaemon());

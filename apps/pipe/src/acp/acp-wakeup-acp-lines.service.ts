@@ -76,6 +76,15 @@ function releaseOwedReply(state: WakeupState): boolean {
 }
 
 function applyStopSelfTurn(state: WakeupState, isCancelling: boolean): void {
+  // A queued message would release these thoughts at its turn's start. Stop can keep
+  // that turn from starting, but must not discard its output with the cancelled prompt.
+  if (
+    !state.hasReadLateReply &&
+    state.lateReplyWithheld.length > 0 &&
+    state.session.queuedActions.some((action) => action.kind === "user")
+  ) {
+    releaseOwedReply(state);
+  }
   if (state.selfTurnSource === "acp" && isCancelling && state.acpStepText.trim().length > 0) {
     state.hasCancelledSelfTurn = true;
   }

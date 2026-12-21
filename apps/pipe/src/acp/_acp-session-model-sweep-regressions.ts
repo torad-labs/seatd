@@ -1,5 +1,6 @@
 import { DEFAULT_FLAGS, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
+import { QUEUE_REGRESSIONS } from "./_acp-session-model-queue-regressions.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 
 /*
@@ -14,6 +15,7 @@ const LATER: ModelOp = { kind: "user", priority: "later" };
 const USER: ModelOp = { kind: "user" };
 
 const SWEEP_REGRESSIONS: readonly Regression[] = [
+  ...QUEUE_REGRESSIONS,
   {
     name:
       "seed -192906748: a turn whose opening prompt agy answered with an error ends with that error's result, " +

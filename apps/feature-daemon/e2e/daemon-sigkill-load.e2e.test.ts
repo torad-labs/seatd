@@ -1,4 +1,4 @@
-import { expect, test } from "@seatd/host/_linux-tests";
+import { expect, test } from "@seatd/host/_seated-tests";
 import { type HolderActivityRig, holderActivityRig, until, unwrap } from "./_holder-activity-rig.ts";
 
 /*

@@ -195,7 +195,10 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
       harnesses: parts.harnesses,
       harnessOf: seatsGraph.harnessOf,
     }),
-    seatChanges: { watch: seatsGraph.seatChanges.watch },
+    seatChanges: {
+      watch: seatsGraph.seatChanges.watch,
+      hasCommittedRun: seatsGraph.seatChanges.hasCommittedRun,
+    },
     ...submitsMovingWork({ results: parts.done?.results, seats }, seatsGraph),
     events: seatsGraph.events,
     daemon: createServerDaemon(parts.daemon),

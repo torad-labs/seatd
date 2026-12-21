@@ -257,6 +257,17 @@ function queuedPlaceOf(state: AcpSessionState, asked: Asked): number {
 
 /** Serves a request the table serves from the queue: at once when its route allows, else in its turn. */
 function serveQueued(state: AcpSessionState, name: QueuedRequest, asked: Asked): void {
+  // A resend must not leave the same change behind initialize holding steers past the reply.
+  const prior = state.queuedActions[queuedPlaceOf(state, asked) - 1];
+  if (
+    prior?.kind === "control" &&
+    prior.requestId === asked.requestId &&
+    prior.serving === undefined &&
+    isHeldWhileServed(prior) &&
+    JSON.stringify(prior.request) === JSON.stringify(asked.request)
+  ) {
+    serveReadyControl(state, prior);
+  }
   const action = queuedControlOf(state, asked.requestId, asked.request);
   if (!canServeNow(state, name) || isHeldWhileServed(action)) {
     admitToQueue(state, action, { at: queuedPlaceOf(state, asked) });

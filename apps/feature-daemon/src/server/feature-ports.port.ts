@@ -179,6 +179,8 @@ export interface ServerSeats {
  * verbs); returns the unwatch.
  */
 export interface ServerSeatChanges {
+  /** A live fact was committed for this seat, not yet removed, including during normal cleanup. */
+  hasCommittedRun(seat: SeatName): boolean;
   watch(seat: SeatName, onChange: () => void): () => void;
 }
 

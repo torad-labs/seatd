@@ -155,6 +155,9 @@ class WorkspaceActivity implements Disposable {
       return;
     }
     if (!accepted.ok) {
+      if (accepted.error.kind !== "refused") {
+        throw new Error(`pane activity stream lost: ${describeFailure(accepted.error)}`);
+      }
       // The daemon's scoped observers are shared and capped; a refusal stands until the viewer reconnects.
       this.refusedBy = client;
       this.options.failed(new Error(`pane activity stream refused: ${describeFailure(accepted.error)}`));
@@ -263,7 +266,6 @@ class WorkspaceActivity implements Disposable {
     }
     const { activity } = result.value;
     known.activity = "unknown";
-    known.heard = undefined;
     if (activity !== undefined) {
       known.activity = assessedActivityState(activity);
       known.heard = activity.state;

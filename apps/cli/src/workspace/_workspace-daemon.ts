@@ -108,7 +108,7 @@ class WorkspaceDaemon implements Disposable {
   readonly requests: JsonObject[] = [];
   readonly writes: Array<{ readonly seat: string; readonly text: string }> = [];
   readonly heldStatuses: Array<() => void> = [];
-  readonly state: { shouldHoldStatuses: boolean; subscribes: "answer" | "hold" | "refuse" } = {
+  readonly state: { shouldHoldStatuses: boolean; subscribes: "answer" | "hold" | "refuse" | "disconnect" } = {
     shouldHoldStatuses: false,
     subscribes: "answer",
   };
@@ -246,6 +246,11 @@ class WorkspaceDaemon implements Disposable {
     }
   }
   private subscribe(peer: Peer): void {
+    if (this.state.subscribes === "disconnect") {
+      this.state.subscribes = "answer";
+      peer.socket.end();
+      return;
+    }
     if (this.state.subscribes === "refuse") {
       send(peer, { ok: false, error: "BACKEND_DENIED", reason: "scoped observer limit reached" });
       return;

@@ -16,4 +16,11 @@ type SendNowPair = `${SendNowPhase}:${SendNowPosition}`;
 /** The table's rows: what Send now does to a message at a position in a phase. */
 type SendNowRows = readonly (readonly [SendNowPair, SendNowDecision])[];
 
-export type { SendNowDecision, SendNowPair, SendNowPhase, SendNowPosition, SendNowRows };
+/** Raw order before a press changes the queue; no prompt bodies or computed decisions. */
+interface PressQueue {
+  readonly queue: readonly (string | { readonly control: string })[];
+  readonly taken: string | undefined;
+  readonly stopped: readonly string[];
+}
+
+export type { PressQueue, SendNowDecision, SendNowPair, SendNowPhase, SendNowPosition, SendNowRows };

@@ -47,7 +47,12 @@ function beginPromptTurn(
   // A message given again to an `agy` opened in place of a lost one (`reviveAndResendPrompt`) is the same turn: its
   // Stop and the steers it already had are kept. Any other is a turn of its own.
   if (!prompt.isResent) {
-    const steersFrom = state.steer.steerCount;
+    // An unread opener given back without a result continues the same Desktop turn.
+    const previous = state.promptStop;
+    let steersFrom = state.steer.steerCount;
+    if (state.dispatching?.entry.isHeldByAgy === true && previous?.uuid === prompt.uuid) {
+      ({ steersFrom } = previous);
+    }
     state.promptStop = { uuid: prompt.uuid, isStopped: false, steersFrom, steersUntil: undefined };
   }
   tellSessionState(state, live);

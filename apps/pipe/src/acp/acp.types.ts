@@ -6,7 +6,7 @@ import type { JsonRecord, JsonValue } from "./acp-json.types.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
 import type { AcpMcpServer } from "./acp-mcp-transport.types.ts";
 import type { SdkBridgeHandle, SdkBridgeOptions, SdkMcpManifest } from "./acp-sdk-bridge.types.ts";
-import type { SendNowRows } from "./acp-send-now.types.ts";
+import type { PressQueue, SendNowRows } from "./acp-send-now.types.ts";
 import type { AcpSessionEdges, ConnectionLaunches } from "./acp-session-deps.types.ts";
 import type { AgyCommand, DiscoveredSkills } from "./acp-skills.types.ts";
 import type { SubagentWatchPort } from "./acp-subagent.types.ts";
@@ -275,6 +275,7 @@ interface AcpSessionDeps extends AcpSessionEdges, DeliveryEdges {
    * own test gives a copy with one row changed, decided by the same code.
    */
   readonly sendNowRows?: SendNowRows | undefined;
+  observeSendNow?(id: string, snapshot: PressQueue): void;
   /**
    * Where the session's interaction facts go (`acp-interaction.types.ts`); none keeps them nowhere. The facts never
    * change what Desktop is told.
