@@ -10,6 +10,7 @@ import {
 } from "../adapters/host-files/private-record.adapter.ts";
 import type { Runtime } from "./acp-carried-folders.adapter.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
+import { namedBy } from "./acp-carried-names.policy.ts";
 import { ownerIn } from "./acp-carried-reads.adapter.ts";
 import type { FolderOwner } from "./acp-carried-records.policy.ts";
 import { emptyRootWhy } from "./acp-carried-rivals.policy.ts";
@@ -64,8 +65,8 @@ function noteAsked(runtime: Runtime, asked: AskedSession): void {
  * the two differ, as does every session this translator was started to go on with. Anything less proves nothing.
  */
 function isAnothers(runtime: Runtime, owner: FolderOwner): boolean {
-  const theirs = owner.session.id;
-  const mine = runtime.options.session.id;
+  const theirs = namedBy(owner.session.id);
+  const mine = namedBy(runtime.options.session.id);
   if (theirs === undefined || mine === undefined) {
     return false;
   }

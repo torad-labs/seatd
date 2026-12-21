@@ -3,7 +3,7 @@ import type { JsonRecord, SubagentWatcher, SubagentWatchPort, TranscriptStore } 
 import type { FrameContext } from "./acp-frames.policy.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import type { ActiveTaskSummary, TrackedTaskMeta } from "./acp-task.types.ts";
-import type { LaunchBindings, LifecycleLedger } from "./acp-task-lifecycle.types.ts";
+import type { LaunchBindings, LifecycleLedger, TaskLifecycle } from "./acp-task-lifecycle.types.ts";
 import type { TranscriptOwner } from "./acp-transcript.policy.ts";
 
 /*
@@ -86,6 +86,8 @@ interface DrawerState {
   /** The session's MCP servers, which tell a direct `mcp_<server>_<tool>` call's server from its tool. */
   mcpServerNames: readonly string[];
   onSubagentDiscoveryTimeout(taskId: string): void;
+  /** A call's row was shown under a name of its own beside another call's (`acp-task-shared.service.ts`). */
+  onOwnedBeside?(name: string, record: TaskLifecycle): void;
   parentUuid: string | null;
   transcriptChain: Promise<void>;
   isSilent: boolean;

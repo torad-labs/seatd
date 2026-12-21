@@ -3,6 +3,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { runDeliveryRepositoryContract } from "#features/messaging/delivery.repository.contract.ts";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { createDeliveryRepositorySqlite } from "./delivery.sqlite.ts";
 import { DELIVERY_CHOICE_MIGRATION_SQL } from "./delivery-schema.sqlite.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
@@ -142,15 +143,12 @@ describe("the SQLite delivery repository's columns", () => {
 });
 
 /** Two connections need a file. Each test owns its file, as in seatd-database.integration.test.ts. */
-const OUTBOX_TEMPORARY_ROOT = "/tmp/sqlite-adapter";
-
 function freshOutboxPath(): string {
-  Bun.spawnSync(["mkdir", "-p", OUTBOX_TEMPORARY_ROOT]);
-  return `${OUTBOX_TEMPORARY_ROOT}/outbox-${crypto.randomUUID()}.db`;
+  return ownDatabasePath("sqlite-outbox");
 }
 
 function removeOutbox(path: string): void {
-  Bun.spawnSync(["rm", "-f", path, `${path}-wal`, `${path}-shm`]);
+  removeOwnDatabase(path);
 }
 
 describe("the SQLite outbox between two connections", () => {

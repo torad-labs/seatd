@@ -4,7 +4,7 @@ import { replacePrivateFileSync } from "../adapters/host-files/replace-file.adap
 import { hostBootId, hostProcesses } from "../composition/platform.ts";
 import { LAUNCHER, NO_ONE } from "./_acp-carried-fixtures.ts";
 import { inCarriedWorld, launchFileOf, type Translator, taken } from "./_acp-carried-scene.ts";
-import { stopNamed, stopsUnder } from "./_acp-launch-stops-scene.ts";
+import { stopNamed, stopsUnder, tokenNamed } from "./_acp-launch-stops-scene.ts";
 import { heard, isProcessRunning, ownGroup } from "./_acp-launch-witness-scene.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import type { AskedSession } from "./acp-carried-launches.policy.ts";
@@ -38,6 +38,11 @@ const SETTLE_MS = 300;
 /** A stop given this long answers a command that does not end as still running, at once. */
 const AT_ONCE_MS = 20;
 const SECOND_MS = 1000;
+/** A carried row whose earlier Stop's history was lost. */
+const LOST_STATE = {
+  kind: "unresolved",
+  words: "State unknown: what an earlier Stop did to it was lost, so it is not stopped again.",
+} as const;
 
 function carriedOf(translator: Translator): Translator["witnesses"]["carried"] {
   return translator.witnesses.carried;
@@ -235,3 +240,55 @@ test("a command that outlives its Stop is sent the signal once, whichever connec
     }
   });
 });
+
+/** What is lost of a stopped launch's folder before the translator that resumes the session reads it. */
+const LOST_HISTORY = [
+  {
+    lost: "its stop's mark alone, moved aside",
+    lose: async (dir: string, token: string): Promise<void> => {
+      await Bun.$`mv ${dir}/signalled/${token} ${dir}/mark-moved-aside`.quiet();
+    },
+  },
+  {
+    lost: "the folder's whole record of the stop, as a restore from before it leaves it",
+    lose: async (dir: string, token: string): Promise<void> => {
+      await Bun.$`rm ${dir}/signalled/${token}`.quiet();
+      replacePrivateFileSync(`${dir}/unsignalled/${token}`, "");
+    },
+  },
+] as const;
+
+test.each(LOST_HISTORY)(
+  "a carried command whose earlier Stop's history was lost, by $lost, is shown as unknown, and its Stop sends nothing",
+  async ({ lose }) => {
+    await inCarriedWorld(async (world) => {
+      const first = world.translator({ session: SESSION });
+      const witness = first.connect();
+      const shell = await world.serve(witness, { callId: CALL, rowId: ROW, command: COUNTING });
+      const endGroup = ownGroup(process, shell);
+      try {
+        const said = heard(shell);
+        const live = stopsUnder({ witnessDir: witness.dir, facts: hostProcesses, observeMs: AT_ONCE_MS });
+        expect(await stopNamed(live, CALL)).toMatchObject({ outcome: "pending" });
+        await said.until("term");
+        const token = tokenNamed(live, CALL);
+        live.close();
+        witness.close();
+        first.witnesses.closeAll();
+        if (token === undefined || token === "ambiguous") {
+          throw new Error("the stopped launch is bound to no one token");
+        }
+        await lose(witness.dir, token);
+        const next = world.translator({ session: SESSION });
+        await taken(next, ASKED, ROW);
+        expect(await carriedOf(next).stateOf(ROW)).toEqual(LOST_STATE);
+        expect(await carriedOf(next).stop(ROW)).toMatchObject({ outcome: "uncertain" });
+        expect(isProcessRunning(shell.pid)).toBe(true);
+        endGroup();
+        expect((await said.rest()).split("\n").filter((line) => line === "term")).toHaveLength(1);
+      } finally {
+        endGroup();
+      }
+    });
+  },
+);

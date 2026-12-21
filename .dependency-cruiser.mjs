@@ -16,7 +16,7 @@ const BOUNDED_RECORD = "^apps/feature-daemon/src/adapters/host-files/bounded-rec
 // renamed, folder synced), shared rather than a copy per app that drifts; an I/O helper, not a contract or an adapter.
 const PRIVATE_FILE = "^packages/host/src/files/private-file[.]ts$";
 // Its own integration test, which proves it on a real folder, and the child process that test runs.
-const PRIVATE_FILE_TEST = "^packages/host/src/files/(private-file[.]integration[.]test|_private-file-child)[.]ts$";
+const PRIVATE_FILE_TEST = "^packages/host/src/files/(private-file(-swap)?[.]integration[.]test|_private-file-child)[.]ts$";
 
 /** @type {import("dependency-cruiser").IConfiguration} */
 export default {

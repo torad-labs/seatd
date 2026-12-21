@@ -2,8 +2,8 @@ import type { HeldPathLease } from "@seatd/host/path-lease.port";
 import {
   retireLaunchWitnessDirSync,
   witnessDirStateSync,
-  writeOwnerSync,
 } from "../adapters/host-files/launch-carry-files.adapter.ts";
+import { replaceOwnerIfSync, settleOwnerSync } from "../adapters/host-files/launch-owner-files.adapter.ts";
 import { candidatesOf, keep, type Runtime } from "./acp-carried-folders.adapter.ts";
 import { type AskedSession, carriedLabelOf, mayAdopt } from "./acp-carried-launches.policy.ts";
 import { isOwnerAsWritten } from "./acp-carried-owner.policy.ts";
@@ -12,6 +12,7 @@ import {
   type CarriedRowRecord,
   type FolderOwner,
   isRowId,
+  ownerOf,
   ownerTextOf,
 } from "./acp-carried-records.policy.ts";
 import { noteAsked } from "./acp-carried-rivals.adapter.ts";
@@ -30,14 +31,17 @@ import { describeError } from "./acp-error.policy.ts";
  * folder over or sweep it takes the lease first, which it is refused while any process holds it, and then reads the
  * folder's owner record again: what it decides, it decides on what the folder says with the lease in hand. A folder
  * whose owner record is not there, is not whole or is another build's is left exactly as it is, by everybody. The
- * owner record is changed by rename alone, so it is whole or the one before. Letting a folder go is giving its lease
- * back, which the host also does for a translator that dies.
+ * owner record is changed only by a compare-and-replace at the file system (`replaceOwnerIfSync`), so it is whole or
+ * the one before. Letting a folder go is giving its lease back, which the host also does for a translator that dies.
  *
- * A folder's rows are read over more than one turn, and a lease keeps other translators out, not everything else. So
- * what a take-over was decided on is asked again in the very turn that commits it, before anything is written,
- * removed or held: the owner record must read as the one the take-over began on, in every field. One that reads
- * otherwise, or cannot be read, is never written over. The folder is then left exactly as it is, as one found so
- * would have been: it is not held, and nothing is done through its rows (`acp-carried-rivals.adapter.ts`).
+ * A folder's rows are read over more than one turn, and a lease keeps other translators out, not everything else: it
+ * binds only a writer that takes it. So what a take-over was decided on is asked again in the very step that commits
+ * it, before anything is written, removed or held: the owner record is replaced only if it still reads as the one the
+ * take-over began on, in every field, and no writer can come between that read and the write. One that reads
+ * otherwise, or cannot be read, is never written over. The folder is then left as it is, as one found so would have
+ * been: it is not held, so the session its record names now may still take it, and nothing is done through its rows
+ * (`acp-carried-rivals.adapter.ts`). Desktop is still shown those rows, as rows whose state is not known
+ * (`showLeft`).
  *
  * Taking over looks at every folder under the recovery roots, once, at start: which folder is this session's is never
  * decided by a sample. It looks at them a bounded batch at a time, with the event loop turning between batches, and
@@ -90,6 +94,34 @@ function keepUnread(
   }
 }
 
+/** Whether an owner record's text reads as the very record `owner` a take-over began on, in every field. */
+function isAsFound(text: string, owner: FolderOwner): boolean {
+  const read = ownerOf(text);
+  return read !== undefined && isOwnerAsWritten({ kind: "owner", owner: read }, owner);
+}
+
+/**
+ * Shows the rows of a folder a take-over left because its owner record changed under it: the folder is not held, so
+ * the session its owner record now names may still take it, and nothing of it is written, removed or signalled
+ * through. Desktop was shown each of its rows by the translator that recorded it, and nothing here says what became
+ * of it: each is listed by its id, as a row whose state is not known, for as long as this translator runs, and a Stop
+ * of it is answered as one that could not be verified. The rows whose records could not be read are shown so too.
+ */
+function showLeft(
+  runtime: Runtime,
+  dir: string,
+  left: {
+    readonly generation: string;
+    readonly rows: readonly CarriedRowRecord[];
+    readonly unread: readonly string[];
+  },
+): void {
+  keepUnread(runtime, dir, {
+    generation: left.generation,
+    rowIds: [...left.rows.map((row) => row.rowId), ...left.unread],
+  });
+}
+
 /**
  * Keeps a folder whose lease is in hand as this translator's own, of the session it runs. What the folder records
  * is read first, a bounded batch at a time: its owner record names this session only once its rows were read whole
@@ -107,20 +139,29 @@ async function adopt(
     // The translator let its folders go while this one was read: it is left as it was found.
     return;
   }
-  if (!isOwnerAsWritten(ownerIn(dir, runtime.options), owner)) {
-    // Read again in the turn that commits: what the take-over began on is not what the folder says now.
-    runtime.options.log(
-      `seatd-pipe: a runtime folder's owner record changed while the folder was being taken over; it is left as it is, and nothing is done through its rows (connection ${owner.generation})`,
-    );
-    return;
-  }
   const isUnproven = !rows.isComplete;
   // What the folder is held to from here on is its owner record as it stands written: this translator's own, once
-  // it has written it, and otherwise the one it found.
+  // it has written it, and otherwise the one it found. Either is asked of the record in the very step that commits:
+  // the record is replaced only if it still reads as the one the take-over began on (`replaceOwnerIfSync`), and an
+  // unproven folder is held only if it reads so now.
   let written = owner;
-  if (!isUnproven) {
+  let isAsBegun: boolean;
+  if (isUnproven) {
+    isAsBegun = isOwnerAsWritten(ownerIn(dir, runtime.options), owner);
+  } else {
     written = { ...owner, session: runtime.options.session };
-    writeOwnerSync(dir, ownerTextOf(written));
+    isAsBegun = replaceOwnerIfSync(
+      dir,
+      (text: string): boolean => isAsFound(text, owner),
+      ownerTextOf(written),
+    );
+  }
+  if (!isAsBegun) {
+    runtime.options.log(
+      `seatd-pipe: a runtime folder's owner record changed while the folder was being taken over; it is left as it is, nothing is done through its rows, and they are shown as unresolved (connection ${owner.generation})`,
+    );
+    showLeft(runtime, dir, { generation: owner.generation, rows: rows.rows, unread: rows.unread });
+    return;
   }
   retireLaunchWitnessDirSync(dir);
   runtime.leases.set(dir, held.lease);
@@ -149,6 +190,7 @@ async function takeOrLeave(runtime: Runtime, dir: string, taking: Taking): Promi
   const lease = taken.value;
   let isSweepable = false;
   try {
+    settleOwnerSync(dir);
     const read = ownerIn(dir, options);
     isSweepable = read.kind === "owner";
     if (

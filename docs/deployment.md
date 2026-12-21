@@ -522,6 +522,29 @@ unknown", with its Stop refused, for as long as that translator runs. In a folde
   nobody's, because rows of more than one invocation claimed it: it is one record, no row's record is rewritten
   for it, and nothing removes it but the folder's removal. They hold ids alone: no command line, description or
   prompt is written in them.
+- Each field of `owner.json` is kept as it was read. A field given as blank text (a boot, a pid space, a session or
+  a launcher that is empty or spaces) is unknown wherever it is compared: it matches nothing, another blank
+  included, and a folder whose record has one is never removed by a start's cleanup.
+- A takeover replaces `owner.json` only if it still says what the takeover read. The record is renamed to
+  `owner.json.taken`, read again, and the new record is linked in only if it matched; otherwise the old record is
+  put back. Until the new record is linked, readers take the one at `owner.json.taken` as the folder's owner. A record left as `owner.json.taken` by a translator that ended in between is put back by the next
+  reader. A folder whose record changed during a takeover is left as it is, and its rows are shown as "State
+  unknown": Stop is refused for them there, and the session that holds the folder can still stop them.
+- Outside the folders, `seatd-pipe-stops` in the same recovery root keeps a stop ledger by launch, not by folder:
+  `signalled-<launch>` once a Stop begins on a launch, written after the folder's own mark, and `disputed-<launch>`
+  before the folder's own dispute is written. If the folder's marks were lost, or the folder was put back, at its own
+  name or another, as it was before a Stop, the ledger still has that Stop. The row is then shown as "State unknown",
+  its Stop is refused, and nothing is signalled a second time. A launch's entries go only when its folder is removed
+  after every launch of it was verified ended; a folder removed for any other reason leaves them.
+- A row's record keeps what a Stop on its connection did, as `stop`. It is `signalled` once that Stop's signal
+  reached the command, and `failed` once `agy` reported the command failed after that. If the connection is lost
+  and the command is later found gone, the row ends as failed in the first case, and in the second says "No longer
+  running; an earlier Stop signalled it, and its outcome is not available on this connection." Neither is told as
+  stopped.
+- When `agy` leaves two calls running under one task name, the first call keeps the name. The second gets a row of
+  its own, recorded as `<task>+<call id>`. Each row's Stop acts only on its own call's launch. A report from `agy`
+  that names the shared task ends neither row, because it does not say which call it means; each row ends when its
+  own command is seen gone.
 - A folder has one holder, the translator that has its lease: on Linux an abstract socket name of the folder's
   path, on macOS a lock on `<folder>.lock` beside the folder. The system gives the lease back when the translator
   ends, however it ends, and never because time has passed. Nothing in a kept folder is written, taken over or
@@ -606,6 +629,10 @@ this order. On any doubt, leave it.
    it reads `v1 <pid> <form> <start>`. That command is over only when the system has no process group of that
    number, which `kill -0 -- -<pid>` says with "No such process". A launch file with no such line, a record of an
    older build, or anything that cannot be read this way is not verified.
+
+Remove the entries of the folder's launches from `seatd-pipe-stops` together with the folder, and never on their
+own: without them, a folder put back from a copy would no longer show that a Stop had already signalled its
+commands.
 
 One case needs no check of pids: after a reboot of the very machine a folder was recorded on, none of its commands
 is left. The first condition still applies, and the machine must be proven. On Linux, `origin.pidDomain` names
