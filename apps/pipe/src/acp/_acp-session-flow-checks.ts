@@ -207,7 +207,10 @@ function onFrame(state: FlowState, line: JsonRecord, trace: Trace, at: number): 
   }
   const result = resultOf(line);
   if (result !== undefined) {
-    onResult(state, result, isLateSteerFinishOf(trace, at, state.open));
+    // The checker split the retry from the preceding Desktop turn. Only that turn's opener can
+    // finish it; an intervening result with no message UUID never opened or closed a Desktop turn.
+    const isLate = state.turns.at(-2)?.opener === result.uuid && isLateSteerFinishOf(trace, at, state.open);
+    onResult(state, result, isLate);
   }
 }
 

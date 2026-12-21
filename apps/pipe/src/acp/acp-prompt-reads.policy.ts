@@ -241,8 +241,10 @@ function withUnnamedRead(
   if (copy !== undefined) {
     const cut = withCutRead(reads, read.cut, read.own, cutOptions);
     const carried = [copy.uuid, ...copy.joined];
-    if (cut.read !== undefined) {
-      carried.push(cut.read, ...cut.joined);
+    // A re-given opener may carry more messages now. A different prompt that happens to start with the
+    // same text is not the copy's read: leave it waiting for its own step.
+    if (cut.read === copy.uuid) {
+      carried.push(...cut.joined);
     }
     const given = carried.filter((uuid, at) => isAwaitingRead(reads, uuid) && carried.indexOf(uuid) === at);
     return {

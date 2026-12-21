@@ -16,6 +16,48 @@ const EXIT: ModelOp = { kind: "exit", isPromptFirst: false };
 
 const ECHO_REGRESSIONS: readonly Regression[] = [
   {
+    name: "seed -1322043893: a cut read of lost user-1 does not echo the unrelated user-10",
+    flags: { ...DEFAULT_FLAGS, effort: "low", isLostCopyRead: true, agentVariant: "steer_cancelled" },
+    ops: [
+      USER,
+      { kind: "control", subtype: "future_desktop_control" },
+      EXIT,
+      USER,
+      { kind: "slow_open", isSlow: true },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      USER,
+      { kind: "send_now", pick: 0 },
+      READ,
+      { kind: "interrupt" },
+      { kind: "finish", end: "cancelled" },
+      { kind: "user", priority: "later" },
+      { kind: "initialize" },
+      USER,
+      EXIT,
+      { kind: "finish", end: "end_turn" },
+      CUT_READ,
+    ],
+  },
+  {
+    name: "seed 245149798: a prompt turned away before exit cannot mask the new agent's cut read",
+    flags: { ...DEFAULT_FLAGS, isLostCopyRead: false, agentVariant: "queue" },
+    ops: [
+      USER,
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "initialize" },
+      { kind: "set_model", isOffered: false, pick: 0 },
+      { kind: "send_now", pick: 0 },
+      { kind: "cancel_message", pick: 0 },
+      { kind: "set_model", isOffered: false, pick: 0 },
+      USER,
+      { kind: "mode", mode: "bypassPermissions" },
+      USER,
+      EXIT,
+      CUT_READ,
+      USER,
+    ],
+  },
+  {
     name:
       "seed -1565891804: a steered message the new agy turned away while a card was open, given again once its reads " +
       "can be seen, is echoed at its read, not at the next update",

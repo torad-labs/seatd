@@ -14,6 +14,7 @@ import type { LiveSession } from "./acp-open.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState, QueuedAction } from "./acp-session-mcp.service.ts";
 import { messageTextOf } from "./acp-transcript.policy.ts";
+import { moveTurn } from "./acp-turn-phase.service.ts";
 import { isTurnInProgress } from "./acp-turn-progress.service.ts";
 import { presentUserEntry } from "./acp-turn-prompt.service.ts";
 import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -184,7 +185,7 @@ async function answerBlockedPrompt(
   // `agy` was never given it: the turn drawn here is the hook's answer, and nobody's reply.
   state.interaction.settleInput(blocked.entry.uuid, { status: "dropped", reason: "blocked by hook" });
   // The blocked message's turn is drawn whole, at once: it runs only between these two lines.
-  state.isTurnRunning = true;
+  moveTurn(state, "began");
   tellSessionState(state, live);
   live.drawer.beginTurn({ model: state.currentModel, isSilent: false });
   live.drawer.onUpdate({
@@ -200,7 +201,7 @@ async function answerBlockedPrompt(
     model: state.currentModel,
     window: state.contextWindowOverride ?? live.roster.contextWindow,
   });
-  state.isTurnRunning = false;
+  moveTurn(state, "ended");
   tellSessionState(state, live);
   await state.wakeup?.afterUserTurn();
 }
