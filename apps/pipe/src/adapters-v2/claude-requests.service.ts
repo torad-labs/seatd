@@ -35,6 +35,8 @@ function answerOf(card: Card, payload: Fields): Fields | undefined {
 }
 class ClaudeRequests {
   readonly cards = new Map<string, Card>();
+  // Cancellation carries only the native id, even after a request settles.
+  readonly issued = new Set<string>();
   readonly source: Evidence;
   readonly owner: string;
   sequence = 0;
@@ -52,9 +54,10 @@ class ClaudeRequests {
     ) {
       return [];
     }
-    if (this.cards.has(native)) {
-      throw new Error("ambiguous live request id");
+    if (this.issued.has(native)) {
+      throw new Error("ambiguous reused request id");
     }
+    this.issued.add(native);
     this.sequence += 1;
     let kind = "permission";
     if (request.tool_name === "AskUserQuestion") {

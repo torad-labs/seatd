@@ -70,14 +70,18 @@ class LineDriver implements PipeDriver, PipeObserver {
   async receive(output: ProgramOutput): Promise<DriverResult> {
     return accepted([], await this.observe(output));
   }
-  observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
+  async observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
     const { protocol } = this;
     if (protocol === undefined || output.generation !== this.generation) {
-      return Promise.resolve([]);
+      return [];
     }
-    return Promise.resolve(
-      this.lines.push(output.chunk, output.isFinal).flatMap((line) => protocol.line(line)),
-    );
+    try {
+      return this.lines.push(output.chunk, output.isFinal).flatMap((line) => protocol.line(line));
+    } catch (error) {
+      // Earlier lines may already have mutated state without publishing their facts.
+      await this.close();
+      throw error;
+    }
   }
   close(): Promise<void> {
     this.lifetime.abort();

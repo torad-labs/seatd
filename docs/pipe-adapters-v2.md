@@ -15,6 +15,8 @@ of a stopped turn. Send decoded program text chunks to `driver.receive` for a dr
 `observer.observe` for read-only collection. They share a parser, so give a chunk to only one of them.
 Mark a last unterminated line with `isFinal`. Keep the retirement facts returned by `replace` before
 recording facts from the new generation. Close the driver on every exit, including errors.
+If a line handler throws, the driver closes permanently. Discard the failed batch and open a new
+adapter before processing more input.
 
 Each fact has an id unique within the source, causal parent fact ids, generation, catalog revision,
 name, evidence and object payload. Journal ordering and source identity belong to the enclosing stream.
@@ -32,6 +34,8 @@ It reads at subscription and again on SIGHUP. Close the subscription to remove i
 definition needs a new catalog revision. Existing instances keep their parser and revision. A missing or
 null `pipeAdapter` opens nothing. Use `"claude-stream"` for native stream JSON with user echoes enabled.
 An input UUID echo or an identified result binds entry. Without either, a write alone remains unconfirmed.
+The adapter retains early reply text until ownership is known. An ambiguous success ends as
+`incomplete`. Native prompt IDs must be unique within a generation because cancellation names only the ID.
 Use `{"kind":"jsonl","field":"event","catalog":...}` to select a named object by one top-level field.
 
 For a line-oriented test runner, this is a complete profile value.
@@ -74,7 +78,8 @@ sandbox. Pass the launch abort signal to `open` to cancel an outstanding handsha
 The executable writes its catalog first, one UTF-8 JSON object per line. Every following request names
 a monotonically increasing `sequence`, a `generation` and one `kind`.
 
-- `initialize` or `replace` selects the generation on acceptance.
+- `initialize` or `replace` selects the generation on acceptance. An accepted `replace` may return facts
+  from the retiring generation before any facts from the new one. All other replies use the request generation.
 - `action` carries an `action` with id, actor, generation, name and payload.
 - `output` carries a string `chunk` and boolean `isFinal`.
 

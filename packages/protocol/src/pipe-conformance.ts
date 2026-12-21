@@ -10,7 +10,7 @@ type Verdict =
   | { ok: false; index: number; reason: string; counterexample: readonly AdapterFact[] };
 
 class Trace {
-  conversation = new ConversationTrace();
+  readonly conversation = new ConversationTrace();
   readonly entities = new Entities();
   readonly processes = new Processes();
   readonly queued: Set<string> = new Set<string>();
@@ -24,7 +24,8 @@ class Trace {
     if (
       (measurement === "context") !== (mode === "snapshot") ||
       (measurement === "context" && unit !== "tokens") ||
-      (measurement === "spend" && (unit === "tokens" || provenance === "seatd_context_tokens"))
+      (measurement === "spend" && unit === "tokens") ||
+      (provenance === "seatd_context_tokens" && measurement !== "context")
     ) {
       throw new Error("context is a token snapshot, never spend");
     }
@@ -43,12 +44,11 @@ class Trace {
     if (generation === this.generation) {
       return;
     }
+    this.conversation.advance();
     this.settled();
-    this.conversation = new ConversationTrace();
     this.generation = generation;
   }
   settled(): void {
-    this.conversation.finish();
     if (this.entities.prompts.size > 0 || this.queued.size > 0) {
       throw new Error("open prompt or queued action");
     }
@@ -139,14 +139,19 @@ class Trace {
     if (
       contract !== "process@1" &&
       contract !== "task@1" &&
-      fact.parents.some((parent) => this.seen.get(parent) !== fact.generation)
+      fact.parents.some(
+        (parent) => this.seen.get(parent) !== fact.generation && !this.conversation.carries(fact, parent),
+      )
     ) {
       throw new Error("stale generation parent");
     }
-    this.exercised.add(contract);
+    if (fact.name !== "queue") {
+      this.exercised.add(contract);
+    }
     this.check(fact);
   }
   finish(claims: readonly InterfaceName[]): void {
+    this.conversation.finish();
     this.settled();
     if (this.entities.tasks.size > 0) {
       throw new Error("unfinished task");
