@@ -57,10 +57,15 @@ function depsOf(connection: AcpConnection, emitted: JsonRecord[]): CodexSessionD
 }
 
 /** A Codex mid-turn that asks approval to run `COMMAND`, the card Desktop was shown for it, and the session. */
-async function askedWorld(): Promise<AnswerWorld & { readonly card: JsonRecord }> {
+async function askedWorld(
+  readRolloutTail?: () => Promise<string>,
+): Promise<AnswerWorld & { readonly card: JsonRecord }> {
   const codex = createFakeCodex((method) => {
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
+    }
+    if (method === "thread/read") {
+      return { kind: "result", result: { thread: { path: "/rollouts/thread-1" } } };
     }
     return { kind: "result", result: { turn: { id: "turn-1" } } };
   });
@@ -74,7 +79,10 @@ async function askedWorld(): Promise<AnswerWorld & { readonly card: JsonRecord }
     },
   };
   const stdin = createLineStream();
-  const running = runCodexSession(depsOf(connection, emitted), stdin.iterable);
+  const running = runCodexSession(
+    { ...depsOf(connection, emitted), ...(readRolloutTail && { readRolloutTail }) },
+    stdin.iterable,
+  );
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Clean up" } });
   await waitUntil(() => codex.calls.some((call) => call.method === "turn/start"));
@@ -172,6 +180,39 @@ test("an allow arriving after the turn ended answers nothing", async () => {
       ["request_id", world.card.request_id],
     ]),
   );
+});
+
+test("only a resolution can overtake a held compaction, and a late allow answers nothing", async () => {
+  const reading = Promise.withResolvers<void>();
+  const tail = Promise.withResolvers<string>();
+  const world = await askedWorld(() => {
+    reading.resolve();
+    return tail.promise;
+  });
+  try {
+    world.codex.emit({ method: "thread/compacted", params: { turnId: "turn-1" } });
+    await reading.promise;
+    world.codex.emit({ method: "item/agentMessage/delta", params: { delta: "after boundary" } });
+    world.codex.emit({
+      id: "queued",
+      method: "item/commandExecution/requestApproval",
+      params: { itemId: "tool-2", command: COMMAND },
+    });
+    for (const requestId of ["queued", "approval"]) {
+      world.codex.emit({ method: "serverRequest/resolved", params: { requestId } });
+    }
+    await waitUntil(() => world.emitted.some((line) => Bun.deepEquals(line, cancelOf(world.card))));
+    world.stdin.push(answerLine(world.card, allowed({})));
+    await settled(world);
+    expect(JSON.stringify(world.emitted)).not.toContain("after boundary");
+    expect(world.answered).toEqual([]);
+  } finally {
+    tail.resolve("");
+    await endSession(world);
+  }
+  expect(JSON.stringify(world.emitted)).toContain("after boundary");
+  expect(cardsIn(world.emitted)).toHaveLength(1);
+  expect(world.answered).toEqual([]);
 });
 
 function cancelOf(card: JsonRecord): JsonRecord {
