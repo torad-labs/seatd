@@ -7,7 +7,7 @@ import { createMemoryDoubles } from "./server-world/memory-doubles.memory.ts";
 import { seatNameOf } from "./server-world/memory-names.memory.ts";
 
 /*
- * The fleet observer reads each record the seat registry commits, and writes a managed seat's open prompt ending to
+ * The fleet observer reads each fact the seat service commits, and writes a managed seat's open prompt ending to
  * its intervention ledger on disk. That write is an observation of a change already made: a ledger that fails must
  * not stop the kill it observes, keep the seat's token alive, or keep the seat's watchers from hearing the change.
  */
@@ -51,7 +51,7 @@ test("a kill stops the seat, revokes its token and tells its watchers when the i
   const core = createMemoryCore(doubles, undefined);
   using store = openFleetStore(":memory:");
   const observer = createFleetObserver("epoch-1", { now: () => doubles.clock.now(), ledger: () => store });
-  core.seatChanges.onRecord(observer.record);
+  core.seatChanges.subscribe(observer.fact);
   const { seat, child, token } = await spawnWorker(core, doubles);
   observer.meter(seat, { input: OPEN_QUESTION, owner: () => TASK_ATTEMPT, account: () => undefined });
   expect(store.interventions().map((entry) => entry.kind)).toEqual(["observed"]);
@@ -98,7 +98,7 @@ test("a result retires the live decision and wakes watchers even when its usage 
   const core = createMemoryCore(doubles, undefined);
   using store = openFleetStore(":memory:");
   const observer = createFleetObserver("epoch-1", { now: () => doubles.clock.now(), ledger: () => store });
-  core.seatChanges.onRecord(observer.record);
+  core.seatChanges.subscribe(observer.fact);
   const { seat } = await spawnWorker(core, doubles);
   const [worker] = core.seats.list();
   if (worker === undefined) {

@@ -12,6 +12,7 @@ import type { TerminalStamp } from "./episode.repository.ts";
 import type { ReplyFields } from "./episode-extensions.port.ts";
 import type { EpisodeEnd, SpawnRequest } from "./seat.types.ts";
 import type { CapacityWaiter } from "./seat-capacity-wait.types.ts";
+import { createSeatFactOutbox, type SeatFactOutbox, screensPublishing } from "./seat-fact-outbox.service.ts";
 import type { SeatPressureCounts } from "./seat-input.types.ts";
 import type { SeatProcess } from "./seat-launcher.port.ts";
 import type { OutputLogSink } from "./seat-output-log.port.ts";
@@ -102,7 +103,10 @@ export interface DecidedStamp {
  * time, so none of it is guarded.
  */
 export interface SeatCore {
+  /** The service's ports; `screens` among them commits each change of screen to `facts`. */
   readonly deps: SeatServiceDeps;
+  /** Where every transition commits the fact it is, published once the outermost seat operation returns. */
+  readonly facts: SeatFactOutbox;
   readonly runtimes: Map<SeatName, SeatRuntime>;
   /**
    * The settled natural exits kept for `list`, oldest first. A name leaves the moment its record is
@@ -190,8 +194,10 @@ export interface SeatGeneration {
 }
 
 export function createSeatCore(deps: SeatServiceDeps): SeatCore {
+  const facts = createSeatFactOutbox(deps.facts, deps.logger);
   return {
-    deps,
+    deps: { ...deps, screens: screensPublishing(deps.screens, facts) },
+    facts,
     runtimes: new Map<SeatName, SeatRuntime>(),
     tombstones: new Set<SeatName>(),
     rejectionMarkers: new Set<string>(),
