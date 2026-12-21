@@ -105,9 +105,11 @@ test("a marked run's witness keeps the turn a judge needs, reads back the same o
   expect(seen.map((observation) => readWitness(observation.record)?.seq)).toEqual(
     seen.map((_observation, index) => index + 1),
   );
-  const text = readTextSync(file) ?? "";
-  expect(text).not.toContain("ALPHA");
-  expect(text.toLowerCase()).not.toContain("word");
+  const text = (readTextSync(file) ?? "").toLowerCase();
+  expect(text).toContain('"status":"ended"');
+  for (const said of ["alpha", "asked"]) {
+    expect(text).not.toContain(said);
+  }
 });
 
 test("a translator the run did not mark keeps no witness, and the file's name is still taken out", () => {
