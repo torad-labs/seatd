@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { createProgram, createSeat, settle } from "./_pipe-watch-seat.ts";
 
 /*
@@ -16,6 +16,11 @@ const EARLIER = `{"type":"result","subtype":"success","uuid":"${EARLIER_RESULT}"
 const MESSAGE = "0d1e2f30-0000-4000-8000-0000000000a1";
 const SENT = `{"type":"user","uuid":"${MESSAGE}","message":{"role":"user","content":"hello"}}`;
 const ECHO = `{"type":"user","uuid":"${MESSAGE}","isReplay":true,"message":{"role":"user","content":"hello"}}`;
+const OWN_MESSAGE = "0d1e2f30-0000-4000-8000-0000000000b2";
+const OWN_ECHO = `{"type":"user","uuid":"${OWN_MESSAGE}","isReplay":true,"message":{"role":"user","content":"peer"}}`;
+const RUNNING = '{"type":"system","subtype":"session_state_changed","state":"running","session_id":"s-1"}';
+const ASKED = '{"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool"}}';
+const CANCELLED = '{"type":"control_cancel_request"';
 const STOPPED = '{"type":"result","subtype":"error_during_execution","is_error":true';
 const IDLE = '{"type":"system","subtype":"session_state_changed","state":"idle"';
 
@@ -27,6 +32,9 @@ function handed(lines: readonly string[]): readonly string[] {
     }
     if (line.startsWith(IDLE)) {
       return "idle";
+    }
+    if (line.startsWith(CANCELLED)) {
+      return "cancelled";
     }
     return line;
   });
@@ -102,6 +110,97 @@ test("the program that took its place shows that finished turn again and is left
   third.say(INIT_LINE);
   expect(handed(await seat.linesThrough(INIT_LINE))).toEqual([ECHO, EARLIER, ECHO, EARLIER, INIT_LINE]);
   third.stop();
+});
+
+test("a finished turn shown again with its echo's mark spelled by an escape has nothing added either", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  const second = createProgram(2);
+  // The same key once decoded, and one a search of the line's bytes does not find.
+  const escaped = ECHO.replace("isReplay", ["is", "0052eplay"].join("\\u"));
+  seat.attach(first);
+  seat.admit(SENT);
+  first.say(escaped);
+  first.say(EARLIER);
+  await settle();
+  seat.attach(second);
+  first.say(escaped);
+  first.say(EARLIER);
+  first.stop();
+  second.say(INIT_LINE);
+  expect(handed(await seat.linesThrough(INIT_LINE))).toEqual([escaped, EARLIER, escaped, EARLIER, INIT_LINE]);
+  second.stop();
+});
+
+test("a finished turn shown again and taken back is said not open to whoever keeps the open state", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  seat.attach(first);
+  seat.admit(SENT);
+  first.say(ECHO);
+  first.say(EARLIER);
+  first.say(ECHO);
+  first.say(EARLIER);
+  first.say(INIT_LINE);
+  await seat.linesThrough(INIT_LINE);
+  // The echo, its result, the echo again, and the turn the earlier result took back.
+  expect(seat.openSaid()).toEqual([true, false, true, false]);
+  expect(seat.isTurnOpen()).toBe(false);
+  first.stop();
+});
+
+describe.each([
+  { name: "alone", after: [], settled: [] },
+  { name: "and says it runs", after: [RUNNING], settled: [] },
+  { name: "and asks Desktop something", after: [ASKED], settled: ["cancelled"] },
+])("a turn the program starts on a message of its own, shown by an echo not seen before $name", (row) => {
+  const { after, settled } = row;
+  test("stays open when an earlier result comes by again, and is closed for Desktop once", async () => {
+    const seat = createSeat();
+    const first = createProgram(1);
+    const second = createProgram(2);
+    seat.attach(first);
+    seat.admit(SENT);
+    first.say(ECHO);
+    first.say(EARLIER);
+    // No message of Desktop's: the program took this one from elsewhere and shows it.
+    first.say(OWN_ECHO);
+    for (const line of after) {
+      first.say(line);
+    }
+    first.say(EARLIER);
+    first.say(INIT_LINE);
+    await seat.linesThrough(INIT_LINE);
+    expect(seat.isTurnOpen()).toBe(true);
+    seat.attach(second);
+    first.stop();
+    second.say(ASSISTANT_LINE);
+    const closed = [ECHO, EARLIER, OWN_ECHO, ...after, EARLIER, INIT_LINE, ...settled, "stopped", "idle"];
+    expect(handed(await seat.linesThrough(ASSISTANT_LINE))).toEqual([...closed, ASSISTANT_LINE]);
+    second.stop();
+  });
+});
+
+test("an echo seen before is no history once the program says it runs: the turn is closed for Desktop, once", async () => {
+  const seat = createSeat();
+  const first = createProgram(1);
+  const second = createProgram(2);
+  seat.attach(first);
+  seat.admit(SENT);
+  first.say(ECHO);
+  first.say(EARLIER);
+  first.say(ECHO);
+  first.say(RUNNING);
+  first.say(EARLIER);
+  first.say(INIT_LINE);
+  await seat.linesThrough(INIT_LINE);
+  expect(seat.isTurnOpen()).toBe(true);
+  seat.attach(second);
+  first.stop();
+  second.say(ASSISTANT_LINE);
+  const closed = [ECHO, EARLIER, ECHO, RUNNING, EARLIER, INIT_LINE, "stopped", "idle", ASSISTANT_LINE];
+  expect(handed(await seat.linesThrough(ASSISTANT_LINE))).toEqual(closed);
+  second.stop();
 });
 
 test("work after a replayed echo is a turn: an earlier result coming by again leaves it to be closed, once", async () => {

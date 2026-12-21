@@ -45,10 +45,14 @@ interface Seat {
    * before it is read to its end and closed, so a line of the newest program proves all before it are settled.
    */
   linesThrough(last: string): Promise<readonly string[]>;
+  isTurnOpen(): boolean;
+  /** Whether a turn was open, each time whoever keeps the open state was told: the meter's edge. */
+  openSaid(): readonly boolean[];
 }
 
 function createSeat(): Seat {
   const written: string[] = [];
+  const openSaid: boolean[] = [];
   let watch: ReturnType<typeof createOpenTurnWatch> | undefined;
   const stdout = createStdoutRelay(
     (bytes: Uint8Array): void => {
@@ -59,6 +63,9 @@ function createSeat(): Seat {
   watch = createOpenTurnWatch(stdout, {
     frames: pipeBindings.process.desktop.frames,
     uuid: () => "uuid-1",
+    onUsage: (_line: string, usage: { readonly isOpen: boolean }): void => {
+      openSaid.push(usage.isOpen);
+    },
   });
   const lines = (): readonly string[] =>
     written
@@ -71,6 +78,8 @@ function createSeat(): Seat {
     admit: (line: string): void => {
       watch.onUserLine(line);
     },
+    isTurnOpen: (): boolean => watch.isTurnOpen(),
+    openSaid: (): readonly boolean[] => openSaid,
     linesThrough: async (last: string): Promise<readonly string[]> => {
       for (let waited = 0; waited < LAST_LINE_WAIT_MS && !lines().includes(last); waited += 1) {
         await Bun.sleep(1);

@@ -26,44 +26,58 @@ interface OutputObservers {
 interface OutputState {
   /** The identity of every result that ended a turn on this launch, whichever program wrote it. */
   readonly endedResults: Set<string>;
+  /** The identity of every echo seen on this launch, whichever program showed it. */
+  readonly shownEchoes: Set<string>;
   readonly running: Ledger;
   readonly reading: Ledger;
 }
 
-/**
- * Reads a result against the launch's results so far and remembers a fresh one. A result that ends no turn changes
- * nothing live: history coming by again only takes back a turn that nothing but a replayed echo had opened.
- */
+/** Reads a result against the launch's results so far and remembers a fresh one. */
 function admitResult(state: OutputState, line: string): ResultRead {
   const result = readResult(state.endedResults, line);
   if (result.key !== undefined) {
     state.endedResults.add(result.key);
   }
-  if (isHistory(result.disposition)) {
-    forgetReplayedTurn(state.reading);
-  }
   return result;
+}
+
+/**
+ * A result that ends no turn changes nothing that runs. History coming by again only takes back a turn that nothing
+ * but echoes the launch had already seen opened, and whoever keeps the open state is told it is not open after all.
+ */
+function readSpentResult(
+  state: OutputState,
+  observers: OutputObservers,
+  line: string,
+  result: ResultRead,
+): void {
+  const isCurrent = state.reading === state.running;
+  const isTakenBack = isHistory(result.disposition) && forgetReplayedTurn(state.reading);
+  if (!isCurrent) {
+    return;
+  }
+  observers.onResult?.(result);
+  if (isTakenBack) {
+    observers.onUsage?.(line, { kind: "turn", isOpen: isLedgerOpen(state.running) });
+  }
 }
 
 function readChildLine(state: OutputState, observers: OutputObservers, line: string): void {
   const read = seatLineOf(line);
-  // Draining a replaced program settles its ledger but cannot open a prompt or bill its successor.
-  const isCurrent = state.reading === state.running;
   let result: ResultRead | undefined;
-  let kind: TurnUsage["kind"] | undefined;
   if (read.kind === "result") {
     result = admitResult(state, line);
+    if (!endsTurn(result.disposition)) {
+      readSpentResult(state, observers, line, result);
+      return;
+    }
   }
-  const isTaken = result === undefined || endsTurn(result.disposition);
-  if (isTaken) {
-    kind = readOutput(state.reading, line, read);
-  }
-  if (!isCurrent) {
+  const kind = readOutput(state.reading, line, read, state.shownEchoes);
+  // Draining a replaced program settles its ledger but cannot open a prompt or bill its successor.
+  if (state.reading !== state.running) {
     return;
   }
-  if (isTaken) {
-    observers.onCurrentLine?.(line);
-  }
+  observers.onCurrentLine?.(line);
   if (result !== undefined) {
     observers.onResult?.(result);
   }

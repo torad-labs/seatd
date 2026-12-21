@@ -96,8 +96,9 @@ any case, from the running program or the one it replaced), a subagent's or side
 no JSON end no turn and dismiss no question. The launcher decides this on the decoded line, however the line is
 spelled, for every launch, with `fleet-v1` or without (`pipe-result.policy.ts`); the turn ledger hears first, then
 the open questions, and the fleet meter is told last what was decided and bills from it. It decides nothing. A
-finished turn a program shows again, a replayed echo and then its earlier result, is history: it leaves no turn
-open, so replacing that program adds nothing for Desktop.
+finished turn a program shows again, an echo the launch has seen before and then its earlier result, is history:
+it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
+of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
 
 The ACP translator routes agent notifications by connection and session, not by the most recent prompt.
 An opening connection can announce a title or commands before its session ID is known. The translator

@@ -266,9 +266,16 @@ function anonymousEchoOf(line: string, pending: ReadonlySet<InputKey>): Anonymou
   return undefined;
 }
 
-/** Whether a user line is an echo the program marked a replay: a message it shows again, taken now or long ago. */
-function isReplayedEcho(line: string): boolean {
-  return line.includes('"isReplay"') && parsed(line)?.isReplay === true;
+/**
+ * The identity of an echo the program marked a replay (a message it shows, taken now or long ago), read from the
+ * decoded line, since the key may be spelled with an escape. None when the line is no such echo or names no identity.
+ */
+function replayedEchoOf(line: string): string | undefined {
+  const frame = parsed(line);
+  if (frame?.isReplay !== true) {
+    return undefined;
+  }
+  return stringOf(frame, "uuid");
 }
 
 /** A program no longer owes Desktop an answer to its request `line`: the request leaves `asked`. */
@@ -284,9 +291,9 @@ export {
   anonymousEchoOf,
   forgetAsked,
   inputKeyOf,
-  isReplayedEcho,
   parsed as parsedSeatLine,
   recordOf,
+  replayedEchoOf,
   resultOwnerOf,
   seatLineOf,
   uuidOfUserLine,

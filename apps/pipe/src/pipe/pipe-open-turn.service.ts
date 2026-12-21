@@ -112,6 +112,8 @@ interface WatchState {
   readonly idleWaiters: Set<() => void>;
   /** The identity of every result that ended a turn on this launch, whichever program wrote it. */
   readonly endedResults: Set<string>;
+  /** The identity of every echo seen on this launch (`pipe-open-turn-output.service.ts`). */
+  readonly shownEchoes: Set<string>;
   running: Ledger;
   reading: Ledger;
   drained: Promise<void> | undefined;
@@ -231,6 +233,7 @@ function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {
     terminalLines: [],
     idleWaiters: new Set(),
     endedResults: new Set(),
+    shownEchoes: new Set(),
     running: initial,
     reading: initial,
     drained: undefined,

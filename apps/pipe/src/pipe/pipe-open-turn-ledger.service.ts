@@ -2,8 +2,8 @@ import {
   anonymousEchoOf,
   type DesktopRequest,
   type InputKey,
-  isReplayedEcho,
   type RequestAnswer,
+  replayedEchoOf,
   resultOwnerOf,
   type SeatLine,
   seatLineOf,
@@ -22,7 +22,7 @@ interface Ledger {
   isTurnStarted: boolean;
   /** Whether `system/session_state_changed` last reported the program running (`running`/`requires_action`). */
   isRunningSaid: boolean;
-  /** Whether the open turn has only replayed echoes of no message held here to show for itself: maybe history. */
+  /** Whether the open turn has only echoes the launch had seen before to show for itself: maybe history. */
   isOnlyReplayed: boolean;
   readonly pending: Set<InputKey>;
   /** Repeated echoes of the same generated UUID cannot pay for two identical anonymous inputs. */
@@ -115,17 +115,55 @@ function takeEcho(ledger: Ledger, key: InputKey, uuid: string | undefined): void
   ledger.pending.delete(key);
 }
 
-/** A replayed echo that pays for no message held here may be history; any other line of a turn is work. */
-function noteWork(
-  ledger: Ledger,
-  line: string,
-  read: { isUser: boolean; echoed: InputKey | undefined },
-): void {
-  const isReplayed = read.isUser && read.echoed === undefined && isReplayedEcho(line);
-  ledger.isOnlyReplayed = isReplayed && (ledger.isOnlyReplayed || !ledger.isTurnStarted);
+/**
+ * Whether the user line shows again an echo this launch has seen: history, not a message taken now. It is read only
+ * where it could open a turn, since deciding it parses the whole line; an echo seen for the first time is remembered.
+ */
+function isShownAgain(echoes: Set<string>, line: string): boolean {
+  const echo = replayedEchoOf(line);
+  if (echo === undefined) {
+    return false;
+  }
+  const isKnown = echoes.has(echo);
+  echoes.add(echo);
+  return isKnown;
 }
 
-function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
+/**
+ * A line of a turn. A user line that pays for no message held here, at a point where only it would open a turn, is
+ * history when the launch saw that echo before; any other line of a turn is work. Echoes are remembered for the
+ * launch either way: one that pays for a message by its identity, and one read mid-turn that spells its mark plainly.
+ */
+function noteTurnLine(
+  ledger: Ledger,
+  line: string,
+  read: {
+    readonly isUser: boolean;
+    readonly echoed: InputKey | undefined;
+    readonly uuid: string | undefined;
+    readonly echoes: Set<string>;
+  },
+): void {
+  const { echoed, echoes } = read;
+  const couldOpen = ledger.isOnlyReplayed || !ledger.isTurnStarted;
+  ledger.isOnlyReplayed = false;
+  if (!read.isUser) {
+    return;
+  }
+  if (echoed === undefined && couldOpen) {
+    ledger.isOnlyReplayed = isShownAgain(echoes, line);
+    return;
+  }
+  if (echoed !== undefined || line.includes('"isReplay"')) {
+    const uuid = read.uuid ?? uuidOfUserLine(line);
+    if (uuid !== undefined) {
+      echoes.add(uuid);
+    }
+  }
+}
+
+function readTurnLine(ledger: Ledger, line: string, read: { isUser: boolean; echoes: Set<string> }): void {
+  const { isUser, echoes } = read;
   let echoed: InputKey | undefined;
   let uuid: string | undefined;
   if (isUser && ledger.pending.size > 0) {
@@ -142,7 +180,7 @@ function readTurnLine(ledger: Ledger, line: string, isUser: boolean): void {
       ledger.taken.add(uuid);
     }
   }
-  noteWork(ledger, line, { isUser, echoed });
+  noteTurnLine(ledger, line, { isUser, echoed, uuid, echoes });
   if (!ledger.isTurnStarted) {
     ledger.isTurnStarted = true;
     ledger.first = echoed;
@@ -183,14 +221,17 @@ function readResult(ledger: Ledger, line: string): void {
 }
 
 /**
- * A result the program wrote before came by again. It ends no turn, but a turn only replayed echoes opened is the
- * history that result ended long ago, and is taken back: nothing runs, and stopping the program owes Desktop nothing.
+ * A result the program wrote before came by again. It ends no turn, but a turn opened only by echoes the launch had
+ * already seen is the history that result ended long ago, and is taken back: nothing runs, and stopping the program
+ * owes Desktop nothing. Says whether a turn was taken back.
  */
-function forgetReplayedTurn(ledger: Ledger): void {
-  if (ledger.isOnlyReplayed) {
-    ledger.isTurnStarted = false;
-    ledger.isOnlyReplayed = false;
+function forgetReplayedTurn(ledger: Ledger): boolean {
+  if (!ledger.isOnlyReplayed) {
+    return false;
   }
+  ledger.isTurnStarted = false;
+  ledger.isOnlyReplayed = false;
+  return true;
 }
 
 interface TurnUsage {
@@ -221,13 +262,21 @@ function readResponse(
   return undefined;
 }
 
-function readOutput(ledger: Ledger, line: string, read: SeatLine): TurnUsage["kind"] | undefined {
+/** Reads one line of the program's output. `echoes` are the launch's: every echo seen, whichever program showed it. */
+function readOutput(
+  ledger: Ledger,
+  line: string,
+  read: SeatLine,
+  echoes: Set<string>,
+): TurnUsage["kind"] | undefined {
   if (read.kind === "sessionState") {
     ledger.isRunningSaid = read.state === "running";
+    // A program that says it runs is at work: its turn is no history.
+    ledger.isOnlyReplayed = ledger.isOnlyReplayed && !ledger.isRunningSaid;
     return undefined;
   }
   if (read.kind === "turn") {
-    readTurnLine(ledger, line, read.isUser === true);
+    readTurnLine(ledger, line, { isUser: read.isUser === true, echoes });
     return "turn";
   }
   if (read.kind === "result") {
@@ -236,6 +285,7 @@ function readOutput(ledger: Ledger, line: string, read: SeatLine): TurnUsage["ki
   }
   if (read.kind === "request") {
     ledger.programAsked.add(read.requestId);
+    ledger.isOnlyReplayed = false;
   } else if (read.kind === "response") {
     return readResponse(ledger, read);
   } else if (read.kind === "cancel") {
