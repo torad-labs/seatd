@@ -42,7 +42,11 @@ if (Bun.main === TRANSLATOR_PEER_PATH) {
             actions.push({ id: `peer-${sequence}`, name: "input", payload: { text: parsed.say } });
           }
         }
-        await Bun.stdout.write(`${JSON.stringify({ sequence, frames, actions })}\n`);
+        if (mode === "fail-closed" && kind === "stream" && request.event?.kind === "closed") {
+          await Bun.stdout.write("{}\n");
+        } else {
+          await Bun.stdout.write(`${JSON.stringify({ sequence, frames, actions })}\n`);
+        }
       }
     }
   }

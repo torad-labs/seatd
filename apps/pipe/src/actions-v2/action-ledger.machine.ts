@@ -1,5 +1,6 @@
 import type { ActionKey, ActionReason, ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
 import { configKey, strongerFailure } from "./config-tickets.machine.ts";
+import { barriers, type DrainState } from "./drain-barriers.machine.ts";
 import type { Grant, PipeIdentity } from "./pipe-capability.policy.ts";
 
 interface Entry {
@@ -22,6 +23,7 @@ interface Admission {
   readonly fingerprint: string;
   readonly grant?: Grant;
   readonly refusal?: ActionReason | undefined;
+  readonly activity?: DrainState;
 }
 interface Evidence extends ActionKey {
   readonly generation: number;
@@ -50,14 +52,18 @@ function changed(state: Ledger, entry: Entry, patch: Partial<ActionReceipt>): Le
     }),
   };
 }
-function abandon(state: Ledger, workId: string): Ledger {
+function abandon(state: Ledger, workId: string, activity: DrainState | undefined): Ledger {
+  // Entry settles a write, not its turn. Raw writes are applied, never entered;
+  // their cancellation fence concerns the queue, not an unobservable turn.
+  const settled =
+    activity !== undefined && barriers(activity, activity.generation !== state.generation).settlement;
   let next: Ledger = { ...state, cancelled: [...state.cancelled, workId] };
   for (const row of state.rows.filter(
     (candidate) => candidate.action.workId === workId && candidate.receipt.generation === state.generation,
   )) {
     if (row.receipt.outcome === "accepted") {
       next = changed(next, row, { outcome: "refused", reason: "cancelled" });
-    } else if (row.receipt.outcome === "uncertain") {
+    } else if (row.receipt.outcome === "uncertain" || (row.receipt.outcome === "entered" && !settled)) {
       next = { ...next, isRetired: true };
     }
   }
@@ -69,7 +75,7 @@ function disposition(state: Ledger, request: Admission): { ledger: Ledger; patch
     return { ledger: state, patch: { outcome: "refused", reason: refusal } };
   }
   if (action.kind === "cancel_work" && action.workId !== undefined) {
-    let ledger = abandon(state, action.workId);
+    let ledger = abandon(state, action.workId, request.activity);
     const abandoned = ledger.seq - state.seq;
     let dispositionOfWork: "abandoned" | "retire" = "abandoned";
     if (ledger.isRetired) {

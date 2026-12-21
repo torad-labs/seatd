@@ -1,6 +1,7 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { PathLease } from "@seatd/host/path-lease.port";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import type { Result } from "@seatd/protocol/protocol-result";
@@ -22,6 +23,8 @@ export interface ChildExit {
 /** The program, started with the launcher's own standard output and error, and its input as it was asked for. */
 export interface PipeChild {
   readonly pid: number;
+  /** Commit a candidate only after its model switch is accepted (or rolled back). */
+  commitDriver?(): void;
   /** The program's input when the launcher relays it; undefined when it has the launcher's own. */
   readonly input: RelaySink | undefined;
   /** The program's stdout stream when `isStdoutRelayed` was requested; undefined when inherited directly. */
@@ -83,6 +86,7 @@ export interface PipeRunDeps {
     options: {
       readonly cwd: string;
       readonly env: Record<string, string>;
+      readonly isCandidate?: boolean;
       readonly isRelayed?: boolean;
       readonly isStdoutRelayed?: boolean;
     },
@@ -119,7 +123,9 @@ export interface PipeRunDeps {
   readonly signals: ReadonlyMap<string, number>;
   /** Single-writer path lease for managed action sockets on `--stream-v2` directories. */
   readonly pathLease?: PathLease | undefined;
+  readonly processes?: ProcessFacts | undefined;
   /** Binds the active relayed stdin inserter into the Stream v2 managed action driver. */
+  namePipeSource?(seat: string): void;
   bindManagedRelay?(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
   /** Routes daemon `pipeInput` lines through the Stream v2 durable action ledger. */
   putManagedLine?(input: {
@@ -144,7 +150,8 @@ export interface PipeRunDeps {
 }
 
 /** What the launcher asks of the host it runs on, chosen for its platform once, at its start. */
-export interface PipeHost extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals" | "pathLease"> {
+export interface PipeHost
+  extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals" | "pathLease" | "processes"> {
   readonly linuxLauncherPid?: number;
 }
 

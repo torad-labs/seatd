@@ -166,7 +166,7 @@ export interface GlobalTake {
 export function takeGlobalOptions(
   words: readonly string[],
   messageSpecOf: (word: string) => CommandSpec | undefined,
-  options?: { readonly isAtArgvEnd: boolean },
+  options?: { readonly isAtArgvEnd: boolean; readonly shouldStopAtCommand?: boolean },
 ): GlobalTake {
   const queue = [...words];
   const isJson = options?.isAtArgvEnd === true && queue.at(-1) === "--json";
@@ -186,6 +186,11 @@ export function takeGlobalOptions(
   };
   for (let word = scan.queue.shift(); word !== undefined; word = scan.queue.shift()) {
     readWord(scan, word);
+    if (options?.shouldStopAtCommand === true && scan.isCommandRead) {
+      // A command with its own parser owns the entire tail, even words that look like global options.
+      scan.rest.push(...scan.queue);
+      break;
+    }
   }
   return {
     isJson: scan.draft.isJson,

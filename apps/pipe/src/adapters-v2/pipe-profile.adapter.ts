@@ -29,13 +29,13 @@ function selection(
     throw new Error("expected profile");
   }
   const spec = profile.pipeAdapter;
-  if (spec === undefined || spec === null) {
+  if (spec === undefined || spec === null || spec === "raw") {
     return { open: () => Promise.resolve(undefined) };
   }
   if (spec === "claude-stream") {
     return { open: (owner: string) => Promise.resolve(claudeStreamAdapter(owner)) };
   }
-  if (spec === "acp") {
+  if (spec === "acp" || spec === "agy") {
     return { open: (owner: string) => Promise.resolve(createAcpAdapter({ owner, cwd: process.cwd() })) };
   }
   if (spec === "codex") {

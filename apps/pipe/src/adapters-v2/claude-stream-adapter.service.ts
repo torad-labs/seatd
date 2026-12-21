@@ -51,10 +51,11 @@ class ClaudeStream implements Protocol {
   }
   act(action: DriverAction): DriverResult {
     const { id, name, actor, payload } = action;
-    if (actor !== this.requests.owner || this.used.has(id)) {
+    const key = JSON.stringify([action.deliveredBy ?? actor, id]);
+    if (actor !== this.requests.owner || this.used.has(key)) {
       return refused("unauthorized or duplicate action");
     }
-    this.used.add(id);
+    this.used.add(key);
     if (name === "input") {
       const line = framed({
         type: "user",

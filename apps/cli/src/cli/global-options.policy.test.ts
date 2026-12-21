@@ -6,6 +6,15 @@ function takenOf(words: readonly string[]): ReturnType<typeof takeGlobalOptions>
   return takeGlobalOptions(words, () => undefined);
 }
 
+test("a client that parses its own options keeps every word after its command", () => {
+  const args = ["workflow", "resolve", "demo", "--help", "--root", "--json"];
+  const taken = takeGlobalOptions(["--root", "workflow", ...args], () => undefined, {
+    isAtArgvEnd: false,
+    shouldStopAtCommand: true,
+  });
+  expect(taken).toMatchObject({ root: "workflow", isHelp: false, isJson: false, rest: args });
+});
+
 describe("--color", () => {
   test("is auto when the line does not give it", () => {
     expect(takenOf(["status", "a"]).color).toBe("auto");

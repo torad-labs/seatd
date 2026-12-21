@@ -6,6 +6,7 @@ import { runDaemonEntry } from "../apps/feature-daemon/src/daemon-entry.ts";
 import { runPipeEntry } from "../apps/pipe/src/pipe-entry.ts";
 import { runHolderEntry } from "../apps/terminal-holder/src/holder-entry.ts";
 import { runWebEntry } from "../apps/web/src/web-entry.ts";
+import { runWorkflowsEntry } from "../apps/workflows/src/workflows-entry.ts";
 import { resolveMulticallDispatch } from "./multicall-dispatch.ts";
 
 const ARGV_OFFSET = 2;
@@ -27,6 +28,9 @@ switch (dispatch.applet) {
     break;
   case "web":
     await runWebEntry(dispatch.args);
+    break;
+  case "workflows":
+    await runWorkflowsEntry(dispatch.args);
     break;
   case "attach":
     await runAttachEntry(dispatch.args);

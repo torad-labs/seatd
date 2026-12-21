@@ -1,0 +1,99 @@
+# Managed pipes on wire 1
+
+Use `managed(client, request)` from `@seatd/client/seatd-client`. `ManagedRequest`,
+`ManagedReply<Op>`, `ManagedLaunch` and the capability map `MANAGED_CAPABILITY`
+are in `@seatd/protocol/managed-pipes`. The client checks the capability for
+each operation before sending the `managedPipe` extension verb. There is no
+fallback to a PTY, a stamped message or an unregistered process. Attach tokens
+are never accepted. The host or role that launches owns the session, independently
+of the task assigned to it. A different role cannot inspect its private journal
+location, act, cancel or retire it.
+
+```ts
+const started = await managed(client, {
+  op: "launch", launchKey: "draft.1", session: "run-8:draft", seat: "draft",
+  template: {
+    id: "line-reader", cwd: "/work", workspace: "isolated",
+    argv: ["/bin/cat"], adapter: "raw",
+  },
+});
+```
+
+A template is frozen with the request in the fleet database. It is not a
+declaration and is never started by ordinary seat recovery. `shared` uses
+the named absolute directory; `isolated` creates a new private subdirectory
+for this launch. It does not copy a checkout. Supply a prepared checkout as
+a shared working directory when appropriate. The regular daemon launch
+policy, seat environment and containment apply. With `SEATD_EXEC_POLICY=profiles`,
+the daemon also resolves an executable adapter's first argument under that
+policy and pins the approved absolute path before starting the launcher.
+Install `seatd-pipe` beside the daemon or set the daemon's
+`SEATD_MANAGED_LAUNCHER` to its absolute path.
+
+* Retry **the same request** or send `{op:"inspect", launchKey}`. Keys cannot
+  be reused with new arguments. The daemon commits the reservation before
+  spawn. It either proves the original launcher by PID, scope and episode
+  continuity, reports exit or failure, or keeps an ambiguous reservation.
+  If a saved launcher dies before episode binding, the daemon stops its
+  captured scope before recording `failed` and freeing the seat and session.
+  A lost reply is not authorization to launch twice. Only a host inspecting
+  a missing key gets `BACKEND_DENIED` / `unknown managed launch`. Another
+  owner's key is always `PRINCIPAL_DENIED`, never a successful cleanup.
+* `reserved` precedes journal registration. `registered` is distinct from
+  `ready`: only the latter has the active driver's generation, child and
+  action socket. Save `directory`, `source`, `episode` and `origin`. The
+  private journal's stable episode field is the source UUID; the daemon
+  binds it to the changing `seat_N` episode. Never forward or log token files.
+* `{op:"identifyEpisode",token}` resolves a live seat token and its episode
+  together. `{op:"lineage",episode}` resolves the current episode and original
+  pipe episode independently of fleet. Proven adoption transfers an active
+  claim while retaining the first assignment's delivery identity.
+* Reserve capacity with `{op:"reserve",bundle,ids:["draft","review"]}` before
+  assignment. Every unused slot counts against the same 64 visible tasks as
+  ordinary fleet assignments. Repeating the bundle is a read; `release` with
+  the same bundle returns unused slots. `{op:"assign",bundle,launchKey,episode,
+  id,goal,criteria}` consumes one named slot and returns `{task}`. The owner’s
+  launch receipt retains the latest `assignment: {id, attempt}` even after
+  cancellation and archive. Check the ID and use the inspected episode when
+  cleaning up after a lost assignment reply. A release before reservation
+  records a fence and returns `BACKEND_DENIED` / `unknown managed bundle`.
+  Late reserve returns `released: true`; a released bundle cannot assign.
+* Send `{op:"action",launchKey,episode,task:{id,attempt},action}`. The action
+  is a [PipeAction](../packages/protocol/src/pipe-actions.types.ts): sender is
+  the launch seat; copy source, expectedChild and expectedGeneration from the
+  ready receipt. Use a fresh action ID and exact payload, for example
+  `kind:"input",class:"ordinary",payload:{text:" hello "}`. For a fleet
+  assignment include `workId` equal to `id + ":" + attempt`. Without work,
+  omit both task and workId. Fleet dispatch and sendMessage to a managed
+  seat use this receiver without a stamp; messages to an assigned worker
+  require the same workId. Use `{op:"lookup",launchKey,id:actionId}` for
+  `{receipt}`, including after exit. A missing receipt is null. Never infer
+  success from admission, or resend uncertain input with a new ID.
+* `sendMessage` returns an opaque `messageId` scoped to the launch. Use it
+  with `deliveryStatus`, not as the receiver action ID. An exact keyed retry
+  under the same work fence reads the original receipt; reusing the key on
+  another launch creates a distinct message. Only the owner can read the
+  status, including after restart or retirement. `send-message --wait` reads
+  the same row: acceptance is queued, entered or applied confirms input
+  (not turn completion), refusal fails, and uncertain is unverifiable until
+  stronger evidence arrives. Status checks never resubmit input.
+* Fleet consumes the launcher's private `usage.json` on change and reconciles
+  before handoff and on reads. `fleet show` and snapshots expose the task's
+  `tokens`, `costUsd`, `meteredMs`, latest `contextTokens` and up to eight
+  `provenances`. Context is never added to burn or cost. A measurement and
+  its credit commit together, keyed by source and measurement ID; the ledger
+  retains full provenance. Late records follow their original generation and
+  work ID, including after reassignment, archive or daemon restart.
+* `report`, `cancel` and `archive` take `id,attempt,episode`. Report also takes
+  `artifact` and accepts the exact recorded attempt even after the worker
+  exits. After adoption a closed claim also accepts the current episode
+  proven to belong to the original launch, never a replacement by name.
+  Archiving a managed report frees visibility without attesting a
+  check. Cancellation fences queued actions at the receiver. Raw capture
+  may reuse the worker after confirmed queue abandonment; an uncertain
+  write forces retirement. For a protocol driver, abandonment alone cannot
+  close a turn or prompt. The daemon requires a fresh post-cancellation
+  `drain` proving transport, settlement and handover, or retires the worker.
+* `{op:"retire",launchKey,episode}` targets only that episode, also under
+  session containment. Retry while `retiring`. `exited` alone is not
+  `settled`: scope cleanup must finish before ownership is released.

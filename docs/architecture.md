@@ -575,6 +575,52 @@ name match. A manual verification and structured check evidence can coexist. Onl
 towards checked-result metrics. The CLI reads explicitly selected Git object stores for the repository
 overview; the daemon does not open repositories or run verification programs.
 
+## Workflow coordinator
+
+`seatd-workflows` is a separate process, not a loader in the daemon. The client connects to
+`workflows.sock` under the daemon root. Each request checks current credentials, not a role from
+a prior connection. A host can load a plan or cancel a run; gates check the resolver role. A seat
+can read its own run only while its seat and episode match a participant. Attach grants are not
+workflow credentials.
+
+The [verified plan](workflow-sdk.md), activated graph and accepted versions are separate from Fleet
+execution claims. Each SQLite transaction changes the graph and publishes its new intents together.
+Pipe ingress binds each contiguous sequence to its source, persists the frame and advances its
+cursor with the transition. Replaying the same frame is a no-op; different bytes at that sequence
+are a conflict. A lost worker is never replaced on the strength of a name alone.
+
+An intent carries an invocation ID and fingerprint. Before dispatch the coordinator checks the
+activation, attempt, deadline, inputs and gate versions. The daemon enforces the launch, seat,
+episode, generation, child and work fences at delivery. Recovery looks up a managed request by
+its durable key. Decisions and repeatable reads can run again with the same inputs. A keyed
+activity uses the original invocation ID and fingerprint even when the attempt changes. An interrupted
+activity without either guarantee opens a reconciliation case, never an automatic second execution.
+Result evidence remains available in the graph when the corresponding Fleet task is archived.
+
+| Current state | Event and preconditions | Committed result |
+| --- | --- | --- |
+| Ready | Local choice, bounded transfer or terminal | Activate the chosen successor, exhaustion edge, or terminal state |
+| Ready | External producer or decision | Freeze inputs and their versions; publish an intended effect |
+| Intended | Current attempts and approvals | Fence before dispatch; a revoked attempt cannot be fenced |
+| Fenced | Registered worker with matching capabilities and assignment | Persist the input receipt; ingest from the original source |
+| Actuated | Prompt, answer or settlement | Keep the request open until its exact native call settles |
+| Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
+| Executing | Recoverable failure with budget | New attempt; repeat a keyed operation only under the same invocation ID |
+| Executing | Uncertain non-repeatable effect or exhausted budget | Frozen case, or the declared failure edge for a known failed member |
+| Waiting | Permitted answer and valid result | Commit the resolver, verdict and protected versions; expired cases require the host |
+| Forked | All winners, or the first winner of an any join | Publish only the accepted members together; revoke losers |
+| Forked | Failure, deadline, replacement or substitute | Route through failed, cancelled, replaced or resolved respectively |
+| Running | Cancel or terminal | Revoke pending work, fence late replies, settle claims and retire the launch |
+
+The scheduler rotates over active runs, independently of successful writes. A checked producer and
+its session verifier reserve both Fleet slots together. The verification slot moves to the exact
+accepted report's successor in the same commit, independent of sibling completion order.
+Inspection recovers committed launches and assignments even if their replies were lost. Cancellation
+does not launch a worker to find out whether it started.
+
+Keep the daemon root private. `workflows.sqlite` and managed journals may contain project code,
+prompts, responses, resource data and answers. Archiving a task does not erase them.
+
 ## A seat's own Done
 
 A seat ends its own run with `done` (capability `seat-done`), so a finished seat frees its capacity slot with no

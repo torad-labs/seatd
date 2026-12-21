@@ -198,6 +198,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     },
     membershipOf: (scope: string, pid: number) => host.membershipOf(scope, pid),
     signals: host.signals,
+    processes: host.processes,
     ...(host.pathLease !== undefined && { pathLease: host.pathLease }),
     sessionIdOfPid: (pid: number) => bindings.sessionIdOfPid(env, pid),
     realPlaceOf,

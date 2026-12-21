@@ -1,0 +1,203 @@
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
+import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import { isCoreFact } from "@seatd/protocol/pipe-interfaces-core";
+import { configKey } from "../actions-v2/config-tickets.machine.ts";
+import type { DrainState } from "../actions-v2/drain-barriers.machine.ts";
+import type { CurrentEntity } from "../actions-v2/pipe-capability.policy.ts";
+import type { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
+
+// One active generation. An unresolved ordinary action fences its lane, but never the
+// stream of replies or the control lane. A protocol write is not evidence of entry.
+class DriverState {
+  readonly actions: StreamV2ManagedActions;
+  readonly entities = new Map<string, CurrentEntity>();
+  readonly dispatched = new Map<string, PipeAction>();
+  readonly interrupts = new Map<string, PipeAction[]>();
+  readonly generation: number;
+  readonly hasConversation: boolean;
+  configuration: PipeAction | undefined;
+  readonly readiness = new AbortController();
+  get isReady(): boolean {
+    return this.readiness.signal.aborted;
+  }
+
+  constructor(actions: StreamV2ManagedActions, hasConversation: boolean) {
+    this.actions = actions;
+    this.generation = actions.driver.generation;
+    this.hasConversation = hasConversation;
+  }
+
+  ready(): void {
+    if (!this.isReady) {
+      this.readiness.abort();
+      this.actions.ready(this.generation);
+    }
+  }
+
+  entity(target: TargetEntity): CurrentEntity | undefined {
+    if (target.kind === "config" && this.isReady && configKey(`set_${target.id}`) !== undefined) {
+      return { ...target, state: "active" };
+    }
+    return this.entities.get(`${target.kind}:${target.id}`);
+  }
+
+  activity(): DrainState {
+    const { generation } = this;
+    // Partial process coverage cannot prove absence of survivors, even after settlement.
+    const active: DrainState["active"][number][] = [
+      { generation, kind: "child", id: "partial-coverage", phase: "open" },
+    ];
+    if (
+      !(this.isReady && this.hasConversation) ||
+      this.dispatched.size > 0 ||
+      this.configuration !== undefined
+    ) {
+      active.push({ generation, kind: "deferred", id: "pending", phase: "open" });
+    }
+    for (const { id, kind } of this.entities.values()) {
+      if (kind === "turn" || kind === "prompt" || kind === "task") {
+        active.push({ generation, kind, id, phase: "open" });
+      }
+    }
+    return { generation, active };
+  }
+
+  track(action: PipeAction): boolean {
+    if (this.hasConversation && (action.kind === "input" || action.kind === "steer")) {
+      this.dispatched.set(action.id, action);
+      return true;
+    }
+    if (
+      action.kind === "interrupt" &&
+      isJsonObjectValue(action.payload) &&
+      typeof action.payload.turn === "string"
+    ) {
+      const { turn } = action.payload;
+      this.interrupts.set(turn, [...(this.interrupts.get(turn) ?? []), action]);
+      return true;
+    }
+    if (configKey(action.kind) !== undefined || action.kind === "open") {
+      this.configuration = action;
+      return true;
+    }
+    return false;
+  }
+
+  confirm(input: string, status: string): void {
+    const action = this.dispatched.get(input);
+    if (action === undefined) {
+      return;
+    }
+    const { sender, id } = action;
+    if (status === "entered" || status === "absorbed") {
+      this.dispatched.delete(input);
+      this.actions.receiver?.server.evidence({ sender, id, generation: this.generation, outcome: "entered" });
+    } else if (status === "dropped" || status === "withdrawn") {
+      this.dispatched.delete(input);
+      this.actions.receiver?.server.evidence({
+        sender,
+        id,
+        generation: this.generation,
+        outcome: "refused",
+        detail: status,
+      });
+    }
+  }
+
+  session(status: unknown): void {
+    if (status !== "failed" && status !== "ready") {
+      return;
+    }
+    if (!this.isReady && status === "failed") {
+      throw new Error("program refused adapter initialization");
+    }
+    const action = this.configuration;
+    if (action !== undefined) {
+      this.configuration = undefined;
+      let outcome: "refused" | "applied" = "refused";
+      if (status === "ready") {
+        outcome = "applied";
+      }
+      this.actions.receiver?.server.evidence({
+        sender: action.sender,
+        id: action.id,
+        generation: this.generation,
+        outcome,
+      });
+    }
+    this.ready();
+  }
+
+  settleInterrupts(turn: string, status: string): void {
+    const pending = this.interrupts.get(turn) ?? [];
+    this.interrupts.delete(turn);
+    if (status === "interrupted") {
+      for (const { id, sender } of pending) {
+        this.actions.receiver?.server.evidence({
+          sender,
+          id,
+          generation: this.generation,
+          outcome: "applied",
+        });
+      }
+    }
+  }
+
+  record(fact: AdapterFact): void {
+    if (fact.generation !== this.generation) {
+      return;
+    }
+    if (fact.name === "session") {
+      this.session(fact.payload.status);
+    }
+    if (!isCoreFact(fact)) {
+      return;
+    }
+    switch (fact.name) {
+      case "input":
+        this.confirm(fact.payload.input, fact.payload.status);
+        break;
+      case "turnOpened":
+        this.entities.set(`turn:${fact.payload.turn}`, {
+          kind: "turn",
+          id: fact.payload.turn,
+          state: "open",
+        });
+        break;
+      case "turnEnded":
+        this.entities.delete(`turn:${fact.payload.turn}`);
+        this.settleInterrupts(fact.payload.turn, fact.payload.status);
+
+        break;
+      case "taskStarted":
+        this.entities.set(`task:${fact.payload.task}`, {
+          kind: "task",
+          id: fact.payload.task,
+          state: "open",
+        });
+        break;
+      case "taskEnded":
+        this.entities.delete(`task:${fact.payload.task}`);
+        break;
+      case "promptOpened": {
+        const { prompt, kind, callFingerprint } = fact.payload;
+        this.entities.set(`prompt:${prompt}`, {
+          kind: "prompt",
+          id: prompt,
+          state: "open",
+          promptType: kind,
+          ...(callFingerprint !== undefined && { callFingerprint }),
+        });
+        break;
+      }
+      case "promptSettled":
+        this.entities.delete(`prompt:${fact.payload.prompt}`);
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+export { DriverState };

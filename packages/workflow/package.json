@@ -1,0 +1,12 @@
+{
+  "name": "@seatd/workflow",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/workflow.ts",
+    "./compiler": "./src/compiler.adapter.ts",
+    "./plan": "./src/plan.types.ts",
+    "./verification": "./src/verified-output.policy.ts",
+    "./verify": "./src/verify.policy.ts"
+  }
+}

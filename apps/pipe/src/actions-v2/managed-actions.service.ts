@@ -1,5 +1,7 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import { actionJournal, launchJournal } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
 import { openActionSocket } from "../adapters/host-files/pipe-action-socket.adapter.ts";
 import type { ActionReply, DaemonBridge } from "./action-server.port.ts";
@@ -48,6 +50,32 @@ function lifecycle(
   };
 }
 
+function socketReply(
+  receiver: ActionServer | undefined,
+  value: JsonValue,
+): ActionReply | { granted: string } {
+  if (receiver === undefined) {
+    return { error: "unavailable" };
+  }
+  if (
+    isJsonObjectValue(value) &&
+    typeof value.token === "string" &&
+    value.grant !== undefined &&
+    Object.keys(value).length === 2
+  ) {
+    const parsed = readPipeAction(value.grant);
+    if (!parsed.ok) {
+      return { error: "invalid" };
+    }
+    const granted = receiver.preapprove(value.token, parsed.value);
+    if (granted === undefined) {
+      return { error: "forbidden" };
+    }
+    return { granted };
+  }
+  return receiver.socket(value);
+}
+
 // The launcher holds the sole writer. Reconnecting the daemon only acquires
 // the bridge. A socket peer presents its own grant, never the launcher token.
 function connectManagedActions(
@@ -58,7 +86,7 @@ function connectManagedActions(
   let receiver: ActionServer | undefined;
   const socket = openActionSocket(directory, {
     lease: ports.lease,
-    receive: (value: JsonValue): ActionReply => receiver?.socket(value) ?? { error: "unavailable" },
+    receive: (value: JsonValue): ActionReply | { granted: string } => socketReply(receiver, value),
     fault: ports.fault,
   });
   try {

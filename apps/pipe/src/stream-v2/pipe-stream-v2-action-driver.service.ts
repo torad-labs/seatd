@@ -66,11 +66,15 @@ function refusal(reply: ActionReply): string {
 
 class StreamActionDriver implements ActionDriver {
   child: LiveChild | undefined;
+  protocol: ActionDriver | undefined;
   insert: RelayInserter | undefined;
   readonly pending = new Map<string, Pending>();
   generation = 1;
 
   entity(target: TargetEntity): CurrentEntity | undefined {
+    if (this.protocol !== undefined) {
+      return this.protocol.entity(target);
+    }
     for (const pending of this.pending.values()) {
       if (target.kind === "prompt" && pending.promptId === target.id) {
         return { kind: "prompt", id: target.id, state: "open", promptType: "question" };
@@ -80,6 +84,9 @@ class StreamActionDriver implements ActionDriver {
   }
 
   activity(): DrainState {
+    if (this.protocol !== undefined) {
+      return this.protocol.activity();
+    }
     // Raw capture has no authoritative turn/descendant inventory.
     const { generation } = this;
     return { generation, active: [{ generation, kind: "deferred", id: "unobserved", phase: "open" }] };
@@ -93,6 +100,9 @@ class StreamActionDriver implements ActionDriver {
     const pending = this.pending.get(action.id);
     if (pending !== undefined) {
       return await pending.execute();
+    }
+    if (this.protocol !== undefined) {
+      return await this.protocol.actuate(action);
     }
     if (action.kind === "interrupt") {
       child.signal("SIGINT");

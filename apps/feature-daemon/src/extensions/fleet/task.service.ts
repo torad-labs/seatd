@@ -17,6 +17,7 @@ interface Input {
   readonly request: Mutation;
   readonly seatId: string | undefined;
   readonly now: number;
+  readonly bundle?: string;
 }
 
 const CAPACITY = 64;
@@ -48,7 +49,11 @@ function assign(store: TaskStore, request: Assignment, input: Input): Change {
     }
     return err("task id is already in use");
   }
-  if (store.list().length >= CAPACITY) {
+  const slot = store.slot(request.id);
+  if (slot !== input.bundle) {
+    return err("task requires its fleet reservation");
+  }
+  if (store.list().length + store.reserved() - Number(slot !== undefined) >= CAPACITY) {
     return err("fleet is full; archive a closed task first");
   }
   if (store.active(seatId) !== undefined) {
@@ -270,7 +275,7 @@ interface TaskManager {
   accountAttempt(key: Attempt, delta: Usage): void;
 }
 
-export type { Mutation };
+export { CAPACITY, type Mutation };
 export function createTaskManager(store: TaskStore): TaskManager {
   return {
     list: (now: number): readonly FleetTask[] => store.list().map((task) => elapsed(task, now)),

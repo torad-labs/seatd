@@ -1,0 +1,102 @@
+import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
+import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import type { ManagedLaunch, ManagedReply, ManagedRequest } from "@seatd/protocol/managed-pipes";
+import type { ActionKey, ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
+import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
+import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
+import type { IdSource } from "#kernel/id-source.port.ts";
+import type { Logger } from "#kernel/logger.port.ts";
+import type { ClientPrincipal } from "#kernel/principal.ts";
+import type { ScopeName } from "#kernel/scope-name.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
+
+type Launch = Extract<ManagedRequest, { op: "launch" }>;
+interface Registration {
+  readonly request: Launch;
+  readonly owner: ClientPrincipal;
+  readonly seat: SeatName;
+  readonly source: string;
+  readonly receipt: ManagedLaunch;
+  readonly scope?: ScopeName;
+  readonly pid?: number;
+  readonly start?: string;
+  readonly cancelling?: string;
+  readonly lastWork?: string;
+  readonly lastAdmission?: string;
+  readonly canReuse?: boolean;
+}
+interface Reservation {
+  readonly owner: string;
+  readonly receipt: ManagedReply<"reserve">;
+}
+type MeterAttempt = Readonly<{ id: string; attempt: number }>;
+type Measured = JsonObject & { measurementId: string; workId: string; generation: number };
+// The receiver owns actuation. This index must never enter the ordinary outbox's retry queue.
+interface ManagedDelivery {
+  readonly messageId: string;
+  readonly launchKey: string;
+  readonly source: string;
+  readonly sender: string;
+  readonly recipient: SeatName;
+  readonly text: string;
+  readonly idempotencyKey: string | null;
+  readonly workId: string | null;
+  readonly enqueuedAt: number;
+  readonly updatedAt: number;
+  readonly receipt: Pick<ActionReceipt, "id" | "generation" | "seq" | "outcome" | "reason">;
+}
+interface ManagedStore {
+  delivery(messageId: string): ManagedDelivery | undefined;
+  saveDelivery(row: ManagedDelivery): void;
+  bindWork(record: Registration, task: MeterAttempt): void;
+  measured(source: string, reading: Measured): MeterAttempt | undefined;
+  workLaunch(task: MeterAttempt): Registration | undefined;
+  launch(key: string): Registration | undefined;
+  origin(id: string): Registration | undefined;
+  openLaunches(): readonly Registration[];
+  saveLaunch(record: Registration): void;
+  canHandover(record: Registration, drainId: string): boolean;
+  bundle(id: string): Reservation | undefined;
+  reserve(record: Reservation): void;
+  release(record: Reservation): void;
+  fenceMissing(owner: string, bundle: string): void;
+  isFenced(owner: string, bundle: string): boolean;
+  slot(id: string): string | undefined;
+  reserved(): number;
+}
+interface ManagedIo {
+  readonly root: string;
+  dispatchId(work: string): string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly ids: IdSource;
+  readonly facts: ProcessFacts;
+  readonly membership: ContainmentMembership;
+  readonly scopes: SeatScopes;
+  readonly logger: Logger;
+  usage(record: Registration, prior?: string): { stamp: string; rows: readonly JsonValue[] } | undefined;
+  watchUsage(record: Registration, changed: (error?: unknown) => void): () => void;
+  prepare(record: Registration): void;
+  start(record: Registration, spec: ProcessSpec): { pid: number; exited: Promise<number> };
+  registration(
+    record: Registration,
+  ): { child: number; generation: number; isReady: boolean; hasEnded: boolean } | undefined;
+  credential(directory: string): string;
+  launcherPid(directory: string): number | undefined;
+  exchange(
+    record: Registration,
+    request: { action: PipeAction } | { lookup: ActionKey },
+  ): Promise<ActionReceipt | null>;
+  history(record: Registration, id: string): ActionReceipt | null;
+}
+
+export type {
+  Launch,
+  ManagedDelivery,
+  ManagedIo,
+  ManagedStore,
+  Measured,
+  MeterAttempt,
+  Registration,
+  Reservation,
+};

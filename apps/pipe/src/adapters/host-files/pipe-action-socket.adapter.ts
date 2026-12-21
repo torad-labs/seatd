@@ -14,7 +14,7 @@ interface Peer {
 }
 interface SocketOptions {
   readonly lease: PathLease;
-  receive(value: JsonValue): ActionReply;
+  receive(value: JsonValue): ActionReply | { granted: string };
   fault(error: unknown): void;
 }
 // One request and one reply per connection. A dropped reply never causes

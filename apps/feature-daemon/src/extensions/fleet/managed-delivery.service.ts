@@ -1,0 +1,137 @@
+import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
+import { formatPrincipal, type Principal } from "#kernel/principal.ts";
+import { ok } from "#kernel/result.ts";
+import { isManager } from "./fleet-access.policy.ts";
+import type { ManagedDelivery, Registration } from "./managed.port.ts";
+import { observe } from "./managed-launch.service.ts";
+import { type Context, DENIED, type Reply, refuse } from "./managed-work.service.ts";
+import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
+
+type Intent = Omit<ManagedDelivery, "updatedAt" | "receipt">;
+type Receipt = ManagedDelivery["receipt"];
+
+// Entering a turn is positive input evidence, not a promise the turn has finished.
+// An uncertain fence is never replayed; a later read can still find stronger evidence.
+const STATES = {
+  accepted: "queued",
+  entered: "confirmed",
+  applied: "confirmed",
+  uncertain: "unverifiable",
+  refused: "failed",
+} as const;
+
+function progress(store: TaskStore, intent: Intent, receipt: Receipt, now: number): ManagedDelivery {
+  // Another read or a racing duplicate may have committed newer evidence while the
+  // socket was in flight. Receiver sequence, not reply order, decides the winner.
+  const prior = store.delivery(intent.messageId);
+  if (prior !== undefined && prior.receipt.seq >= receipt.seq) {
+    return prior;
+  }
+  const { id, generation, seq, outcome, reason } = receipt;
+  const row = {
+    ...(prior ?? intent),
+    updatedAt: now,
+    receipt: { id, generation, seq, outcome, ...(reason !== undefined && { reason }) },
+  };
+  store.saveDelivery(row);
+  return row;
+}
+
+async function evidence(deps: ManagedDeps, record: Registration, id: string): Promise<ActionReceipt | null> {
+  if (record.receipt.status === "ready") {
+    try {
+      return await deps.io.exchange(record, { lookup: { sender: record.seat, id } });
+    } catch (error) {
+      // The socket may disappear between observing a live launcher and connecting.
+      deps.io.logger.warn("managed delivery checking durable history", { kind: typeof error });
+    }
+  }
+  return deps.io.history(record, id);
+}
+async function refresh(deps: ManagedDeps, store: TaskStore, row: ManagedDelivery): Promise<ManagedDelivery> {
+  const { outcome, id, generation } = row.receipt;
+  if (outcome !== "accepted" && outcome !== "uncertain") {
+    return row;
+  }
+  const saved = store.launch(row.launchKey);
+  if (saved === undefined || saved.source !== row.source) {
+    throw new Error("missing delivery launch");
+  }
+  const record = observe(deps, store, saved);
+  const latest = await evidence(deps, record, id);
+  if (latest === null || latest.generation !== generation) {
+    throw new Error("missing delivery evidence");
+  }
+  return progress(store, row, latest, deps.now());
+}
+
+function verdict(store: TaskStore, row: ManagedDelivery): { state: string; failureReason: string | null } {
+  const { outcome, reason } = row.receipt;
+  if (outcome === "accepted") {
+    const status = store.launch(row.launchKey)?.receipt.status;
+    if (status === "settled" || status === "exited" || status === "failed") {
+      return { state: "failed", failureReason: "receiver exited before actuation" };
+    }
+  }
+  if (outcome === "refused") {
+    return { state: "failed", failureReason: reason ?? "managed input refused" };
+  }
+  return { state: STATES[outcome], failureReason: null };
+}
+
+async function statusReply(deps: ManagedDeps, store: TaskStore, saved: ManagedDelivery): Promise<Reply> {
+  const row = await refresh(deps, store, saved);
+  const { messageId, sender, recipient, text, idempotencyKey, enqueuedAt, updatedAt } = row;
+  return ok({
+    messageId,
+    sender,
+    recipient,
+    text,
+    idempotencyKey,
+    enqueuedAt,
+    updatedAt,
+    ...verdict(store, row),
+    // As for a native channel, evidence is keyed by identity, never by transcript text.
+    normalizedHash: messageId,
+    attempts: 1,
+    baselineBytes: null,
+    priorMatches: 0,
+    lastCheck: null,
+    route: "pipe",
+    failureKind: null,
+  });
+}
+function deliveryStatus(deps: ManagedDeps, caller: Principal, id: string): Promise<Reply> | undefined {
+  if (!id.startsWith("managed:")) {
+    return;
+  }
+  const store = deps.store(false);
+  const row = store?.delivery(id);
+  if (row === undefined || store === undefined) {
+    return;
+  }
+  if (!isManager(caller) || formatPrincipal(caller) !== row.sender) {
+    return Promise.resolve(DENIED);
+  }
+  return statusReply(deps, store, row);
+}
+
+async function replay(ctx: Context, intent: Intent, prior: ManagedDelivery): Promise<Reply> {
+  if (
+    prior.sender !== intent.sender ||
+    prior.source !== intent.source ||
+    prior.workId !== intent.workId ||
+    prior.text !== intent.text ||
+    prior.idempotencyKey !== intent.idempotencyKey
+  ) {
+    return refuse("managed message key conflict");
+  }
+  const row = await refresh(ctx.deps, ctx.store, prior);
+  return ok({ messageId: row.messageId, state: verdict(ctx.store, row).state });
+}
+function accepted(ctx: Context, intent: Intent, receipt: ActionReceipt): Reply {
+  const row = progress(ctx.store, intent, receipt, ctx.deps.now());
+  return ok({ messageId: row.messageId, state: verdict(ctx.store, row).state });
+}
+
+export { accepted, deliveryStatus, type Intent, replay };

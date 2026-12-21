@@ -1,0 +1,1 @@
+Check or test the trusted checkout's research plan with seatd workflow. Show a run's pinned digest and migrations; replay an embedded case against the current source. Apply a tested change at a quiescent boundary or roll back the last migration with execute:true and run_id. Never edits Git or starts a replacement run.

@@ -23,7 +23,9 @@ git rev-list --objects --no-object-names "$before" "$after" | git pack-objects -
 # compares to the original fork point. Equal trees trigger the normal broad fallback.
 (
   cd "$stage"
-  rig run --kind portable --no-install -- bash -euc '
+  # In an agent seat the default returns at submission, before Rig has read
+  # trees.pack. Keep it alive through the gate and return the worker's verdict.
+  rig run --foreground --kind portable --no-install -- bash -euc '
     git init -q -b topic candidate
     cd candidate
     git unpack-objects -q < ../trees.pack

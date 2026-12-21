@@ -1,0 +1,133 @@
+import { expect } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { CampaignSpec } from "../../src/contracts/index.ts";
+import { GitWorkspace } from "../../src/git/index.ts";
+import { Ledger } from "../../src/ledger/index.ts";
+import { SeatMcpServer } from "../../src/seat-mcp/index.ts";
+import { SeatdWorkflowClient, workflowMode, type Resolution, type WorkflowClient } from "../../src/workflow/client.ts";
+import type { CampaignPlan, Fact } from "../../src/workflow/plan.ts";
+import { digest } from "../../src/workflow/receipt.ts";
+import { invoiceSpec } from "../fixtures/invoice.ts";
+import { changes, type CampaignRepo, withCampaignRepo } from "../fixtures/repo.ts";
+import { withState } from "../fixtures/state.ts";
+
+// The default suite has no seatd dependency. With a source checkout, run
+// the same fixtures against its actual CLI, authenticated daemon and socket.
+export async function withCoordinator(use: (client: WorkflowClient) => Promise<void>) {
+  const source = process.env.CAMPAIGN_TEST_SEATD_SOURCE;
+  if (!source) return use(new FixtureClient());
+  return withPrivateCoordinator(source, ({ client }) => use(client));
+}
+
+type PrivateCoordinator = {
+  client: SeatdWorkflowClient;
+  command: string[];
+  dir: string;
+  host: {
+    spawn(input: { seat: string; provider: string; extraArgs: string[] }): Promise<{
+      ok: boolean; value: { token: string };
+    }>;
+    mintAttachToken(seat: string): Promise<{ ok: boolean; value: { token: string } }>;
+    kill(seat: string): Promise<{ ok: boolean }>;
+  };
+};
+
+export async function withPrivateCoordinator(source: string, use: (ctx: PrivateCoordinator) => Promise<void>) {
+  const load = (path: string) => import(join(source, path));
+  const { bootPlainDaemon, plainPlace, removePlace } = await load("apps/feature-daemon/e2e/_plain-daemon.ts");
+  const { WorkflowStore } = await load("apps/workflows/src/adapters/sqlite/workflows.sqlite.ts");
+  const { Coordinator } = await load("apps/workflows/src/run/coordinator.service.ts");
+  const { respond } = await load("apps/workflows/src/control/commands.service.ts");
+  const { serve } = await load("apps/workflows/src/control/socket.adapter.ts");
+  const place = await plainPlace("private");
+  try {
+    const daemon = await bootPlainDaemon(place);
+    try {
+      using store = new WorkflowStore(join(place.root, "workflows.sqlite"));
+      const executor = new Coordinator(store, place.root);
+      using server = serve(join(place.root, "workflows.sock"), (request: unknown) => respond(executor, request));
+      try {
+        const command = [process.execPath, join(source, "apps/cli/src/cli/seatd-entry.ts"), "--root", place.root, "workflow"];
+        await use({ client: new SeatdWorkflowClient(place.dir, command), command, dir: place.dir, host: daemon.host });
+      } finally {
+        await executor.stop();
+      }
+    } finally {
+      await daemon.close();
+    }
+  } finally {
+    await removePlace(place);
+  }
+}
+
+class FixtureClient implements WorkflowClient {
+  private runs = new Map<string, { plan: CampaignPlan; facts: Fact[] }>();
+
+  async run(id: string, plan: CampaignPlan) {
+    if (!this.runs.has(id)) this.runs.set(id, { plan, facts: [] });
+    const { facts } = this.runs.get(id)!;
+    const steps = plan.nodes.publish ? ["build", "review", "publish", "check", "land"] : ["build", "review", "check", "land"];
+    const rejected = facts.some(f => f.output.approved === false || f.output.passed === false);
+    const status = rejected ? "abort" : facts.length === steps.length ? "end" : "running";
+    return structuredClone({
+      id, digest: digest(plan), status, effects: [],
+      accepted: facts.map(f => ({ ...f, outcome: f.node, actor: { kind: "host" } })),
+      cases: status === "running" ? [{
+        id: String(facts.length), outcomes: [steps[facts.length]], inputs: facts.map(f => f.output),
+      }] : [],
+    });
+  }
+
+  async resolve(id: string, { caseId, fact }: Resolution) {
+    const { plan, facts } = this.runs.get(id)!;
+    expect(caseId).toBe(String(facts.length));
+    facts.push(fact);
+    return this.run(id, plan);
+  }
+}
+
+export type Context = { repo: CampaignRepo; ledger: Ledger; git: GitWorkspace; client: WorkflowClient };
+export function fixture(use: (ctx: Context) => Promise<void>, mode: CampaignSpec["mode"] = "branch") {
+  return withCoordinator(client => withCampaignRepo(repo => withState(async dir => {
+    const spec = invoiceSpec(repo);
+    spec.baseRef = "main";
+    spec.mode = mode;
+    spec.cards = spec.cards.slice(0, 1);
+    spec.waveGate = { enabled: false, checks: [] };
+    if (mode === "pr") spec.postPr = { autoMerge: true, requiredChecks: ["ci"] };
+    const ledger = Ledger.create(dir, spec);
+    workflowMode(dir, "observe");
+    try {
+      const git = new GitWorkspace(repo.dir, dir, ledger.run().id);
+      await use({ repo, git, ledger, client });
+    } finally {
+      ledger.close();
+    }
+  })));
+}
+
+export async function submit({ ledger, git }: Context, seatId = "worker") {
+  const cardId = "price";
+  ledger.registerSeat({ seatId, cardId, role: "builder", model: "fixture", seatdName: seatId });
+  const { worktreeDir } = git.prepareWorktree({ seatId, cardId, baseRef: "main" });
+  const seat = new SeatMcpServer({ seatId, runDir: git.runDir, worktreeDir });
+  try {
+    expect((await seat.callTool("claim", {})).isError).toBe(false);
+    writeFileSync(join(worktreeDir, "price.txt"), changes.price.content);
+    expect((await seat.callTool("submit", { summary: "Set price" })).isError).toBe(false);
+  } finally {
+    seat.close();
+    git.cleanupWorktree(seatId);
+  }
+  return ledger.card(cardId).candidate!.checked!;
+}
+
+export function review({ ledger }: Context, approve = true, seatId = "reviewer") {
+  const cardId = "price";
+  ledger.registerSeat({ seatId, cardId, role: "reviewer", model: "fixture-review", seatdName: seatId });
+  ledger.claim(seatId);
+  const target = { cardId, treeSha: ledger.card(cardId).candidate!.treeSha, reviewerSeatId: seatId };
+  ledger.review(seatId, approve ? { ...target, verdict: "approve", notes: "Verified" } :
+    { ...target, verdict: "request_changes", findings: "Try again" });
+}

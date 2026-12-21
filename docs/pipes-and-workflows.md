@@ -1,7 +1,9 @@
 # Pipes and workflows
 
-Status: design and build plan. Step 1, interaction identity on the agy bridge, is built
-([pipe-interaction-identity.md](pipe-interaction-identity.md)); nothing after it is built yet.
+This document describes the design. For the implemented contracts see
+[interaction identity](pipe-interaction-identity.md), [managed pipes](managed-pipes.md),
+[the workflow SDK](workflow-sdk.md), and [the coordinator](architecture.md#workflow-coordinator).
+The [deployment guide](deployment.md#workflow-coordinator) covers service installation.
 
 seatd runs programs. This design makes it the place where those programs are understood and coordinated, in three
 layers that build on each other:
@@ -493,9 +495,9 @@ checked tree and the check's identity. The research project's loop engine goes a
 
 # Part 4: Build plan
 
-Each step lands as pull requests that keep the tree working, with checks that prove what they claim; where a step
-replaces a path, its check proves the old path is gone. The order tests the central premise first and gets one real
-workflow running end to end before anything is generalized.
+The sequence below describes the design dependencies, not release boundaries. Where a step replaces
+a path, its check must prove the old path is gone. See the [recorded example tests](../apps/workflows/e2e/recorded-examples.e2e.test.ts)
+and [managed workflow test](../apps/workflows/e2e/managed-workflow.e2e.test.ts) for the executable checks.
 
 1. **Interaction identity on the existing bridges**, without replacing them. Its first deliverable is the trace
    specification: identities, evidence, statuses and transitions, including mixed-input turns, steers, a replacement
@@ -506,14 +508,14 @@ workflow running end to end before anything is generalized.
 2. **The v2 stream and journal**: the envelope, lossless line framing per descriptor with the quiet-period flush, the
    stdio contract, process facts with each platform's coverage, catalogs and revisions, the identity mapping, the three
    reads, capture health and sealing, discoverability after exit, v1 untouched. *Check:* late subscription, restart, a
-   torn tail, a full disk, slow readers and explicit loss. *Opt-in recording with direct-child coverage only: `packages/protocol/src/pipe-stream-v2.ts`,
+   torn tail, a full disk, slow readers and explicit loss. *See [capture and coverage](pipe-stream-v2.md), `packages/protocol/src/pipe-stream-v2.ts`,
    `packages/protocol/src/pipe-line-framer.ts`, and `apps/pipe/src/stream-v2/`.*
 3. **Actions and managed launch**: the two-way socket, capabilities from the owner's claim, the action ledger across
    both routes, the ordered queue with control classes, managed first input, managed launch, the typed action path,
    the three drain barriers, lineage, retirement. *Check:* daemon death at every boundary, a program that says nothing
-   until commanded, and one that asks permission while ordinary input is pending. The opt-in launcher shares one
-   ledger across its action socket and existing daemon relay. Daemon-supervised launch, lineage and retirement
-   verbs remain to be integrated. *Receiver and launch contracts:
+   until commanded, and one that asks permission while ordinary input is pending. The launcher shares one
+   ledger across its action socket and existing daemon relay. [Managed launch, lineage and retirement](managed-pipes.md)
+   are capability-gated daemon operations. *Receiver and launch contracts:
    `packages/protocol/src/pipe-actions.ts` and [apps/pipe/src/actions-v2/README.md](../apps/pipe/src/actions-v2/README.md).*
 4. **A thin vertical slice**: a minimal coordinator with durable ingress, one real workflow on the agy driver, one
    checker activity, one gate, bounded retry, durable decisions and effects, and no reporting call from the worker.
@@ -531,7 +533,9 @@ workflow running end to end before anything is generalized.
    `apps/pipe/src/adapters-v2/`, `apps/pipe/src/translators-v2/`, and `apps/pipe/src/metering-v2/`.*
 8. **The research loop** runs in observation mode beside its current engine, comparing decisions and receipts without
    duplicating effects; one run cuts over with a way back; then the old engine and interop pull request #36 go.
-   Campaign follows.
+   Campaign follows. The [research package](../integrations/research/README.md) and
+   [Campaign package](../integrations/campaign/README.md) provide reversible source migrations and isolated
+   rehearsals. Deployment to a running project and retirement of its old owner are distinct from installing seatd.
 
 ## Open questions
 

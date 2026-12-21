@@ -1,0 +1,210 @@
+# Workflow SDK
+
+A project can keep a workflow at `.seatd/workflows/<name>.ts`. The entry file
+imports from `@seatd/workflow` and default-exports the result of
+`workflow(name, fragment, { cases })`. The compiler embeds the SDK; building
+does not install packages or require a local checkout of seatd.
+
+Try the [research review](../examples/workflows/research.ts) and
+[closeout](../examples/workflows/closeout.ts) workflows from this repository.
+Keep [sessions.ts](../examples/workflows/sessions.ts) and
+[checks.ts](../examples/workflows/checks.ts) next to them if copying them out.
+
+```bash
+seatd workflow build examples/workflows/research.ts -o research.json
+seatd workflow check research.json
+seatd workflow test research.json
+seatd workflow build examples/workflows/closeout.ts -o closeout.json
+seatd workflow test closeout.json "questions answered"
+```
+
+**Build runs trusted project code as the caller.** Use it only on code you
+would run yourself. Check reads the resulting JSON without importing project
+files or invoking activities. The bundled source and recorded cases are part
+of the plan, not secrets storage. A digest checks for mismatched bytes, not
+who approved a plan.
+
+## Building a graph
+
+```ts
+import { abort, agent, branch, end, flow, human, session, workflow } from "@seatd/workflow";
+
+const worker = session("author", {
+  adapter: "acp",
+  argv: ["agy", "acp"],
+  cwd: ".",
+  workspace: "isolated",
+  interfaces: ["conversation@1", "prompt@1"],
+  actions: ["input", "question", "permission"],
+});
+const draft = agent("draft", {
+  session: worker, prompt: "Draft a proposal.", result: { text: "string" }, deadline: "20m",
+});
+const approve = human("review", {
+  role: "reviewer", protects: [draft.output], deadline: "1d",
+});
+const publish = agent("publish", {
+  session: worker, prompt: "Publish this proposal.", reads: [draft.output.text],
+  requires: [approve.receipt], deadline: "10m",
+});
+
+export default workflow("publish", flow(
+  draft, approve, branch(approve.passed, { yes: publish, no: abort("not approved") }), end(),
+));
+```
+
+- A session name identifies a reusable workspace in this run. After retirement, a new
+  generation starts in that same workspace; prior process memory is not preserved.
+  Use declared reads for values that must survive a new process. Declare the
+  adapter, executable and argument vector, working directory, `isolated` or
+  explicitly `shared` workspace, versioned interfaces and actions. Input-driven
+  sessions need at least `conversation@1` and `input`. Verification checks the
+  declaration; the deployed adapter must actually supply these capabilities.
+- `flow(...steps)` sequences fragments. Use ordinary TypeScript functions to
+  make reusable fragments with distinct node IDs. `branch(predicate, { yes, no })`
+  accepts a boolean read, `not(predicate)`, a gate's `.passed`, or a declared
+  `.outcome.is("label")`. `skip()` rejoins the continuation. `end()` succeeds;
+  `abort(reason)` terminates the run.
+- `result` declares required fields of a JSON object. Available types are
+  `string`, `number`, `boolean`, `object`, `array` and `json`. Read a field or
+  the whole `.output`; `.or(fallback)` handles an absent optional producer.
+  A fallback must match the field type. Reads are in declaration order, not
+  whatever order a set of parallel replies arrives in.
+- A human with `protects` is a gate. An approved verdict has outcome `approved`
+  and `output.approved: true`; a rejected verdict has `rejected` and `false`.
+  A gate cannot protect a fallback. A new version of a protected fact
+  invalidates the old receipt even if the new value is identical. An ordinary
+  human response without `protects` uses `accepted`.
+- `loop([first, ...rest], { until, max, exhausted })` counts the first pass
+  toward `max`. `back(first, { max, exhausted })` counts only jumps. A bounded
+  edge redirects on the next traversal after its budget is spent. The
+  exhaustion route itself must not introduce an unbounded cycle.
+- `all(a, b)` and `any(a, b)` fork into independent arms, with a 24-hour join
+  deadline. Use `arm(prefix, finalMember)` for a multi-step arm and
+  `parallel("panel", [a, b], { mode: "all", deadline: "1h" })` for a named
+  join. Only final members publish: all accepted members for `all`, or just
+  the accepted winner for `any`. Do not read a particular winner without a
+  fallback. When all members declare a boolean `hasBlockingFindings`, the
+  panel exposes their logical OR. Optional `failed`, `cancelled`, `replaced`
+  and `resolved` fragments handle join outcomes. Failures default to abort;
+  validated resolution defaults to the success continuation.
+- `decide({ id, deadline, pool, answers })` opens an escalation. The pool is
+  an optional list of eligible sessions. A host or trusted role can still
+  resolve the case. The default answers are `continue` and `abort`; to
+  customize them, map each label to a fragment.
+- A deadline is a positive integer in milliseconds or a duration such as
+  `250ms`, `30s`, `5m`, `1h` or `2d`. `attempts` includes the initial attempt
+  and defaults to one. A retry budget is not permission to repeat an
+  activity whose outcome is uncertain.
+
+## Decisions and activities
+
+Name an ESM export relative to the workflow entry with
+`implementation("./checks.ts", "hasOpen")`. This is a reference, not a
+closure over the authoring process. At build time the compiler bundles the
+export and its static imports into a single JavaScript program and pins a
+SHA-256 digest of that program. Use static local imports, not runtime module
+lookups. Bundles target the portable JavaScript subset with Bun globals
+available at invocation. They must not depend on a module installation.
+
+```ts
+import type { CallResult, Invocation } from "@seatd/workflow/plan";
+
+export function hasOpen({ inputs: [questions] }: Invocation): CallResult {
+  if (!Array.isArray(questions)) throw new Error("Expected questions");
+  return { outcome: questions.length ? "open" : "none", output: {} };
+}
+```
+
+Declare the read and every possible outcome at the call site:
+
+```ts
+const questions = decision("questions", {
+  reads: [wrapup.output.questions], outcomes: ["none", "open"],
+  run: implementation("./checks.ts", "hasOpen"), deadline: "30s",
+});
+```
+
+Decisions must be pure and replayable. Their deadline defaults to 30 seconds.
+For file, network, model or other outside work use `activity` with an explicit
+deadline and a result schema. Its default outcome is `accepted`. Use the
+durable invocation ID for any external idempotency or reconciliation key.
+Feed the recorded result to a decision instead of calling the outside system
+from that decision.
+
+The activity's `effect` declaration tells recovery what is safe:
+
+- `"read"`: a repeatable observation, like the example's receipt lookup.
+- `"keyed"`: use the original invocation ID to look up an existing receipt
+  or perform the operation idempotently. A new key is not a safe retry.
+- `"reconcile"` (default): if the result is uncertain, reconcile it before
+  further action. Do not repeat an irreversible effect on a timeout.
+
+For mandatory verification, declare a second session, a pinned checker or
+both on an agent:
+
+```ts
+const candidate = agent("candidate", {
+  session: author, result: { commit: "string", tree: "string" }, deadline: "30m",
+  verifier: { session: reviewer, prompt: "Review this candidate.", deadline: "1h" },
+  check: { run: implementation("./checks.ts", "testTree"), deadline: "20m", effect: "read" },
+});
+```
+
+This expands to ordinary plan nodes. `candidate.report` is the producer;
+`candidate.verifier` (a different session) and `candidate.check` each read
+that entire report and return outcome `accepted` with `{ ok: boolean }`.
+Only declared steps run, in that order. A negative verdict aborts. After
+positive verdicts a pinned decision named `candidate` publishes the original
+report unchanged, including when it is a fork member. Include all these
+effect IDs in simulator cases, not the intervening branch nodes. A verifier
+opinion does not certify a check: a trusted checker must itself validate the
+claimed commit and tree against external evidence. A failed or missing mandatory
+check cannot be resolved by entering a positive verdict by hand. The coordinator
+accepts only the original verifier or checker evidence for success.
+
+The supervisor invokes a pinned program in a separate Bun process. Standard
+input is one JSON `{ id, inputs, fingerprint }` object, recursively frozen before the
+function runs. The function may return a promise. Standard output is reserved
+for exactly one JSON `{ outcome, output }` object; log to stderr. Record the
+invocation, exact inputs, result or failure before acting on the result.
+Cancellation and deadlines end the supervised process group and interrupt output
+draining. Code that deliberately escapes that group must arrange its own containment.
+
+## Verification and cases
+
+`@seatd/workflow/compiler` exports `buildWorkflow(path): Promise<WorkflowPlan>`.
+`@seatd/workflow/plan` exposes the [version 1 types](../packages/workflow/src/plan.types.ts).
+`@seatd/workflow/verify` provides `validOutput(schema, value)` and
+`verifyPlan(value)`. A failed check includes a diagnostic code, message and
+counterexample trace. A successful check includes the validated plan, peak
+demand, properties proved, declared case names and external assumptions.
+
+The verifier replaces counted jumps with exhaustion routes to detect residual
+cycles. It follows choices using the tested boolean and string values, tracks
+published versions and receipts and compares the session demands of concurrent
+arms. Demand is a conservative upper bound: after a counted edge has been
+traversed the verifier considers earlier exhaustion as well as further repeats
+when proving safety. It cannot prove a program is pure, that an adapter is
+installed, that someone will respond, or that external work will succeed.
+
+A case names an ordered sequence of accepted facts, expected effect IDs in
+dispatch order and an expected `end` or `abort` status. Each fact supplies
+`node`, `outcome`, `output` and a human responder's `role` where applicable.
+Optional `initial` facts seed the simulator, not gate approvals. Check validates
+case declarations; only test executes the traces. The two examples include
+both successful and unsuccessful cases, including a correction, a rejection,
+budget exhaustion and a skipped human response.
+
+For a recorded agent turn include `journal: { source, sender, actionId, generation, ndjson }`
+on its fact. The recording must include the entire contiguous, sealed v2 journal without a gap.
+Its input must match the generated brief, with the recorded action ID, not just the prompt.
+The simulator checks confirmed entry, the opener and final reply, unsettled prompts and
+foreign contributions. [The example tests](../apps/workflows/e2e/recorded-examples.e2e.test.ts)
+capture every agent turn through the live ACP adapter and a deterministic protocol peer.
+
+Replay recomputes the original pinned decisions, rejecting a recording that claims a different
+answer. It then runs the edited pure decisions and stops at an unknown external outcome if
+the node, session template, input values or accepted versions no longer match. Artifacts get
+`{ id, inputs, fingerprint }`: a keyed activity must use this id to look up or create its
+receipt, and reject a conflicting fingerprint. An attempt ID is not a replacement key.

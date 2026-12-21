@@ -12,7 +12,7 @@ import { printOut } from "./report.service.ts";
 /*
  * The help arm of `runSeatd`: prints the page a help line names, or the JSON index under `--json`,
  * and knows the one line the parser reports as usage that is really a help request: a bare `seatd`.
- * The workspace and inbox families print theirs through here too.
+ * Command families print theirs through here too.
  */
 
 /** Prints help's own envelope: the one command's entry, or the whole index for the other pages. */

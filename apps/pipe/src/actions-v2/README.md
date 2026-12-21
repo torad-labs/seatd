@@ -1,7 +1,7 @@
 # Managed pipe actions
 
-This is the opt-in receiver for a supervised launcher. It leaves the wire 1 relay, Desktop startup and ACP
-scheduler in place. The daemon must authenticate its caller before forwarding a request. Neither a stream
+The launcher opens this receiver with each [v2 stream](../../../../docs/pipe-stream-v2.md).
+The existing wire 1 relay, Desktop startup and ACP scheduler stay in place. The daemon must authenticate its caller before forwarding a request. Neither a stream
 subscription nor possession of a seat name is an action grant.
 
 ## Using the v2 launcher
@@ -15,8 +15,22 @@ line boundary and adds a newline only if missing. An action that cannot fit a 65
 line including its envelope returns `invalid` before admission, without reserving the action ID.
 The raw driver reports `applied` for a successful pipe write. It cannot attest to a model turn,
 settlement or safe handover.
-The existing daemon's relay lines and control requests share this ledger when recording is enabled.
+The existing daemon's relay lines and control requests share the same ledger.
 The standalone launcher creates no daemon supervision scope. Desktop still uses its existing bridges.
+
+The daemon's [managed API](../../../../docs/managed-pipes.md) starts `--managed-v2` in its
+own scope. Only the action socket drives a managed child. The first input need not wait for
+launcher stdin. Use `identity.json`'s positive child number for registration and wait until
+the healthy driver's generation matches it for readiness. See [driver selection and action
+payloads](../../../../docs/pipe-adapters-v2.md).
+
+To delegate delivery of an exact question or permission decision, send
+`{token, grant: action}` to the owner socket. The action names the **delegate** as sender
+and includes the expected child, generation, ID, prompt target and entire answer. The
+owner receives `{granted: token}` privately. The delegate uses that token with this same
+action or its own lookup for that ID; changing the target, arguments, ID or generation
+is refused. The action records the delivering sender. The answer delivered to the program
+is the owner's decision. No bearer token is copied into a fact or receipt.
 
 ## Wiring
 
@@ -51,7 +65,7 @@ are significant. The journal stores grant constraints and exact payloads, never 
 | Accepted control | Pass ordinary work. Drain samples all three barriers. Cancellation fences the work and abandons its queued rows atomically. |
 | Eligible action | Recheck the live target and grant. Commit `uncertain` before calling the driver. A crash on either side of the call requires evidence. |
 | Matching driver evidence | Record entry, application or refusal. A setting needs application or refusal. More specific failure evidence can refine the same ticket. |
-| Cancellation during an unresolved write | Retire the generation and refuse its remaining queue. A late answer cannot reactivate it. |
+| Cancellation during an unresolved write or after entry but before interaction settlement | Retire the generation and refuse its remaining queue. A late answer cannot reactivate it. |
 | Generation advances | Revoke grants and refuse waiting rows. Keep earlier receipts available for lookup and reconciliation. |
 
 The driver takes a complete frame synchronously and may await interaction evidence afterward. It must

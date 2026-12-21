@@ -11,6 +11,7 @@ interface Grant {
   readonly source: string;
   readonly generation: number;
   readonly allowedActions: readonly string[];
+  readonly exact?: { readonly id: string; readonly fingerprint: string };
   readonly targetEntity?: TargetEntity;
   readonly argsDigest?: string;
   readonly callFingerprint?: string;

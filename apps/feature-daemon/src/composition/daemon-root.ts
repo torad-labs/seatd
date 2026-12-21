@@ -194,8 +194,8 @@ async function buildRoot(
   }
   const base = built.value;
   const switches = switchSourceFor(loaded, harnesses, base.logger);
-  const { extensions, ...supervision } = supervisionOf(base, { config, parts, stack });
   const containment = containmentOf(config, { ...base, parts, plan });
+  const { extensions, ...supervision } = supervisionOf(base, { config, parts, stack, containment });
   const seatsGraph = seatsForRoot({ config, base, containment, parts, extensions, switches });
   const signals = signalsWithReload({ config, harnesses, switches, base, parts, stack, seatsGraph });
   const daemon: DaemonSlot = createDaemonSlot();
@@ -218,6 +218,8 @@ async function buildRoot(
     stack,
   );
   const resumeDrained = buildRecovery({ base, config, daemon, fleet, seatsGraph, signals }, stack);
+  const { pending } = resumeDrained;
+  resumeDrained.pending = (): Promise<void> => supervision.recoverManaged().then(() => pending?.());
   const lifecycle = daemonLifecycleOf({ base, fleet, daemon, inbox, resumeDrained, stack });
   const service = buildDaemon({
     config,

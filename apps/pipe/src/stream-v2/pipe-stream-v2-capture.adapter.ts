@@ -19,6 +19,7 @@ import {
 } from "../pipe/pipe-stream-drain.service.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
+import { observeProcesses } from "./pipe-process-samples.service.ts";
 
 /*
  * Per-child Pipe Stream v2 capture: frames stdout and stderr losslessly via `PipeLineFramer`,
@@ -42,6 +43,7 @@ interface StreamV2CaptureRun {
   readonly quietFlushMs: number;
   readonly parentPid: number | null;
   readonly coverage?: PipeProcessCoverage;
+  readonly processes?: PipeRunDeps["processes"];
   generation: number;
 }
 
@@ -53,6 +55,7 @@ class ChildV2Capture {
   readonly #run: StreamV2CaptureRun;
   readonly #child: number;
   readonly #pid: number;
+  readonly #stopSampling: ReturnType<typeof observeProcesses>;
   readonly #command: string;
   readonly #cwd: string;
   readonly #readers = new Map<PipeStreamV2Descriptor, OutputReader>();
@@ -72,6 +75,7 @@ class ChildV2Capture {
     run.generation += 1;
     this.#child = run.generation;
     run.pending.add(this);
+    this.#stopSampling = observeProcesses(run, proc.pid);
     this.#initDescriptor("stdout", proc.stdout, !isStdoutRelayed);
     this.#initDescriptor("stderr", proc.stderr, true);
     run.journal.append(
@@ -149,6 +153,7 @@ class ChildV2Capture {
     }
     if (this.#run.pending.delete(this)) {
       const { code, signal } = this.#exit;
+      const use = this.#stopSampling();
       this.#run.journal.append(
         {
           kind: "process",
@@ -158,6 +163,7 @@ class ChildV2Capture {
           command: this.#command,
           cwd: this.#cwd,
           coverage: this.#run.coverage ?? "partial",
+          ...(use !== undefined && { use }),
           code: code ?? null,
           signal: signal ?? null,
         },

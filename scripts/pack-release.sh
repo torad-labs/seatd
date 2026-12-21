@@ -55,7 +55,7 @@ data=()
 for artifact in "$out/"*; do
   if [ -L "$artifact" ]; then
     case "${artifact##*/}" in
-      seat | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web)
+      seat | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web | seatd-workflows)
         if links_to_seatd "${artifact##*/}" && [ -f "$out/seatd" ] && [ ! -L "$out/seatd" ]; then
           ln -s seatd "$stage/$name/${artifact##*/}"
         fi
@@ -65,7 +65,7 @@ for artifact in "$out/"*; do
   fi
   [ -f "$artifact" ] || continue
   case "${artifact##*/}" in
-    seat | seatd | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web) programs+=("$artifact") ;;
+    seat | seatd | seatd-daemon | seatd-holder | seatd-attach | seatd-send | seatd-pipe | seatd-web | seatd-workflows) programs+=("$artifact") ;;
     *) data+=("$artifact") ;;
   esac
 done

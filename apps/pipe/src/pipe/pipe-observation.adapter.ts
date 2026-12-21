@@ -1,5 +1,7 @@
 import type { PipeEvent, PipeEventBody, PipeEventStream } from "@seatd/protocol/pipe-events";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { openPipeEventServer } from "../adapters/host-files/pipe-events.adapter.ts";
+import type { mirrorLegacy } from "../stream-v2/pipe-legacy-events.service.ts";
 import { ChildCapture, type ObservationRun } from "./pipe-child-capture.adapter.ts";
 import { writeStderrWithBackpressure, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 import { childOf, sinkOf } from "./pipe-process.adapter.ts";
@@ -8,6 +10,7 @@ import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
 
+type Mirror = ReturnType<typeof mirrorLegacy>;
 interface PipeObservation {
   readonly start: PipeRunDeps["start"];
   close(code: number | undefined): Promise<void>;
@@ -33,14 +36,17 @@ function forward(capture: ChildCapture, stream: PipeEventStream, copying: Promis
 }
 
 function observeChild(
-  run: ObservationRun,
+  run: ObservationRun & { mirror?: Mirror },
   argv: readonly string[],
   options: Parameters<PipeRunDeps["start"]>[1],
 ): PipeChild {
   const proc = Bun.spawn({
     cmd: [...argv],
     cwd: options.cwd,
-    env: options.env,
+    env: {
+      ...options.env,
+      ...(run.mirror !== undefined && { [SEATD_VARIABLE.pipeParentSource.current]: run.mirror.source }),
+    },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -61,11 +67,22 @@ function observeChild(
     output = undefined;
   }
   const wrapped = childOf(proc, { input, output, signals: run.signals });
+  const commitDriver = run.mirror?.attach(run.generation, {
+    command: argv[0] ?? "",
+    cwd: options.cwd,
+    child: wrapped,
+    isCandidate: options.isCandidate === true,
+  });
   const exited = wrapped.exited.then((result): ChildExit => {
     capture.died(result);
     return result;
   });
-  return { ...wrapped, exited, abandonOutput: (): void => capture.abandonOutput() };
+  return {
+    ...wrapped,
+    exited,
+    ...(commitDriver !== undefined && { commitDriver }),
+    abandonOutput: (): void => capture.abandonOutput(),
+  };
 }
 
 /** One identity and sequence space per launcher, one child number per actual spawn, including swaps. */
@@ -73,6 +90,7 @@ function openPipeObservation(
   directory: string,
   signals: PipeRunDeps["signals"],
   timer: PipeTimer,
+  mirror?: Mirror,
 ): PipeObservation {
   const server = openPipeEventServer(directory);
   const run = crypto.randomUUID();
@@ -83,9 +101,17 @@ function openPipeObservation(
       seq += 1;
       const event: PipeEvent = { v: 1, run, seq, at: timer.now(), ...body };
       server.publish(`${JSON.stringify(event)}\n`);
+      mirror?.event(body);
     }
   };
-  const state: ObservationRun = { signals, publish, pending: new Set(), timer, generation: 0 };
+  const state: ObservationRun & { mirror?: Mirror } = {
+    ...(mirror !== undefined && { mirror }),
+    signals,
+    publish,
+    pending: new Set(),
+    timer,
+    generation: 0,
+  };
   return {
     start: (argv: readonly string[], options: Parameters<PipeRunDeps["start"]>[1]): PipeChild =>
       observeChild(state, argv, options),

@@ -1,0 +1,33 @@
+import type { CampaignSpec, CardSpec, CheckedTree } from "../contracts/index.ts";
+
+export function digest(value: unknown): string {
+  return Bun.CryptoHasher.hash("sha256", JSON.stringify(value), "hex");
+}
+
+// The spec is immutable. A name alone does not identify a check: bind its
+// executable and every argument (including order), directory and deadline.
+export function checkId(spec: CampaignSpec, names: readonly string[]): string {
+  return digest(["torad-campaign/detached/v1", ...[...new Set(names)].map(name => {
+    const check = spec.checks.find(c => c.name === name);
+    if (!check) throw new Error("Missing check: " + name);
+    return [name, check.command, check.cwdRel, check.timeoutSec];
+  })]);
+}
+
+export function submitReceipt(spec: CampaignSpec, card: CardSpec, frozen: {
+  commitSha: string; effectiveBaseSha: string; treeSha: string;
+}): CheckedTree {
+  return {
+    commitSha: frozen.commitSha, baseSha: frozen.effectiveBaseSha,
+    treeSha: frozen.treeSha, checkId: checkId(spec, card.checks),
+  };
+}
+
+export function assertReceipt(actual: CheckedTree | undefined, expected: CheckedTree) {
+  if (!actual || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(actual.commitSha) ||
+      ![actual.baseSha, actual.treeSha].every(sha => /^[0-9a-f]+$/.test(sha) && sha.length === actual.commitSha.length) ||
+      actual.commitSha !== expected.commitSha || actual.baseSha !== expected.baseSha ||
+      actual.treeSha !== expected.treeSha || actual.checkId !== expected.checkId) {
+    throw new Error("Missing or stale checked tree receipt");
+  }
+}

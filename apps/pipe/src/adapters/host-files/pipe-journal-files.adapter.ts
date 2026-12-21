@@ -198,6 +198,13 @@ function initStore(
     options.directory,
     options.isExisting === true,
   );
+  const source = options.source ?? receipt?.source ?? scanned.source ?? crypto.randomUUID();
+  if (
+    (scanned.source !== undefined && scanned.source !== source) ||
+    (receipt !== undefined && receipt.source !== source)
+  ) {
+    throw new Error("refusing to recover a different source");
+  }
   const truncatedBytes = Math.max(0, scanned.totalBytes - scanned.validBytes);
   if (truncatedBytes > 0) {
     truncateTailSync(paths.journalFile, scanned.validBytes);
@@ -208,7 +215,6 @@ function initStore(
     throw new Error(`${paths.journalFile} is not a regular file`);
   }
   const state = stateFromJournalFrames(scanned.frames, receipt);
-  const source = options.source ?? receipt?.source ?? scanned.source ?? crypto.randomUUID();
   const baseIdentity =
     receipt ??
     createIdentityMapping({

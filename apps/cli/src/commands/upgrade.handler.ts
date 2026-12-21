@@ -147,7 +147,7 @@ function settledInstead(
     "a daemon started while the change was cut off may run the other build, and systemctl --user restart seatd puts it on this one; run seatd upgrade again for the change asked";
   if (recovered.kind === "finished") {
     did = "finished";
-    hint = `seatd ${recovered.to} is in place, and no service was restarted onto it: systemctl --user restart seatd (then seatd-agy-mirror and seatd-web where they run); run seatd upgrade again if this is not the change asked`;
+    hint = `seatd ${recovered.to} is in place, and no service was restarted onto it: systemctl --user restart seatd (then seatd-agy-mirror, seatd-web and seatd-workflows where they run); run seatd upgrade again if this is not the change asked`;
   }
   return reportFailure(input.report, {
     failure: upgradeRefusal("EARLIER_UPGRADE_SETTLED", {

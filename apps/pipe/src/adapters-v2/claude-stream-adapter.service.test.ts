@@ -77,6 +77,25 @@ test("permission is answered only on its live card by its owner, even after nati
   expect(next?.payload.prompt).not.toBe(card?.payload.prompt);
   expect((await adapter.driver.act({ ...answer, generation: 2 })).outcome).toBe("refused");
 });
+test("preapproved delivery can reuse the input's ID, but not another decision from the same sender", async () => {
+  const adapter = claudeStreamAdapter("owner");
+  await adapter.driver.initialize(1);
+  await adapter.driver.act(action);
+  const [card] = await observe(adapter, ask);
+  const answer = {
+    ...action,
+    name: "permission",
+    payload: { native: "q", call: "tool", prompt: card?.payload.prompt, decision: "allow" },
+  };
+  expect((await adapter.driver.act(answer)).outcome).toBe("refused");
+  const delegated = { ...answer, deliveredBy: "delegate" };
+  expect((await adapter.driver.act(delegated)).outcome).toBe("accepted");
+  const [next] = await observe(adapter, ask.replace('"q"', '"second"'));
+  const payload = { ...answer.payload, native: "second", prompt: next?.payload.prompt };
+  expect((await adapter.driver.act({ ...delegated, payload })).outcome).toBe("refused");
+  expect((await adapter.driver.act({ ...delegated, payload, id: "next" })).outcome).toBe("accepted");
+});
+
 test("interrupt acknowledgement fails until that turn has stop evidence", async () => {
   const adapter = claudeStreamAdapter("owner");
   await adapter.driver.initialize(1);

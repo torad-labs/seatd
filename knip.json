@@ -63,6 +63,10 @@
       ],
       "project": ["src/**/*.ts", "e2e/**/*.ts"]
     },
+    "apps/workflows": {
+      "entry": ["src/**/*.test.ts", "e2e/**/*.test.ts", "e2e/_journal-peer.ts"],
+      "project": ["src/**/*.ts!", "e2e/**/*.ts!"]
+    },
     "packages/*": {
       "entry": [
         "src/**/*.test.ts"

@@ -9,6 +9,7 @@
 import cliManifest from "../apps/cli/package.json" with { type: "json" };
 import pipeManifest from "../apps/pipe/package.json" with { type: "json" };
 import webManifest from "../apps/web/package.json" with { type: "json" };
+import workflowsManifest from "../apps/workflows/package.json" with { type: "json" };
 import { SEATD_BUILD_DEFINE } from "../packages/protocol/src/seatd-variables.ts";
 import { DEFAULT_LIBRARY_PATH, LIBRARY_FILE_NAME } from "../packages/screen-engine/src/rio-screen-library.ts";
 import { buildArchive } from "./build-archive.ts";
@@ -23,8 +24,6 @@ const WEB_APP_DIR = Bun.fileURLToPath(new URL("../apps/web/", import.meta.url));
 const ROOT = Bun.fileURLToPath(new URL("..", import.meta.url));
 const NATIVE_DIR = `${ROOT}packages/screen-engine/native/`;
 const DEFAULT_OUT = `${ROOT}dist`;
-const CLI_APP_DIR = "apps/cli/";
-const PIPE_APP_DIR = "apps/pipe/";
 
 /** The daemon has no bin of its own: it is started by the unit, not found on a PATH. */
 const DAEMON_NAME = "seatd-daemon";
@@ -32,7 +31,7 @@ const DAEMON_ENTRY = "apps/feature-daemon/src/main.ts";
 /** The terminal holder is started by its own unit, seatd-holder.service, and has no bin either. */
 const HOLDER_NAME = "seatd-holder";
 const HOLDER_ENTRY = "apps/terminal-holder/src/main.ts";
-const PIPE_NAME = "seatd-pipe";
+const NO_SCREEN_LIBRARY = new Set(["seatd-pipe", "seatd-workflows"]);
 const MULTICALL_NAME = "seatd";
 const MULTICALL_ENTRY = "scripts/seatd-multicall.ts";
 const MULTICALL_DEFINE: string = `${SEATD_BUILD_DEFINE.multicall}=true`;
@@ -77,9 +76,10 @@ const manifestBins = (dir: string, bin: Readonly<Record<string, string>>): Execu
 const executables = (): readonly Executable[] => [
   { name: DAEMON_NAME, entry: DAEMON_ENTRY },
   { name: HOLDER_NAME, entry: HOLDER_ENTRY },
-  ...manifestBins(CLI_APP_DIR, cliManifest.bin),
-  ...manifestBins(PIPE_APP_DIR, pipeManifest.bin),
+  ...manifestBins("apps/cli/", cliManifest.bin),
+  ...manifestBins("apps/pipe/", pipeManifest.bin),
   ...manifestBins(WEB_APP_DIR, webManifest.bin),
+  ...manifestBins("apps/workflows/", workflowsManifest.bin),
 ];
 
 const newestSourceTimeOf = async (pattern: string): Promise<number> => {
@@ -170,8 +170,8 @@ const stageLibrary = async (
   stage: string,
   { built, target }: BuildRequest,
 ): Promise<string[] | undefined> => {
-  // The standalone pipe never opens the screen engine.
-  if (built.length === 1 && built[0]?.name === PIPE_NAME) {
+  // Neither the standalone pipe nor the coordinator opens the screen engine.
+  if (built.every(({ name }) => NO_SCREEN_LIBRARY.has(name))) {
     return [];
   }
   let library = DEFAULT_LIBRARY_PATH;

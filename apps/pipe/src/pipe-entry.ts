@@ -1,5 +1,6 @@
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { findSource, listSources } from "./adapters/host-files/pipe-sources.adapter.ts";
 import { runCheckCommand } from "./check/check-command.adapter.ts";
 import { CHECK_RECORD_FLAG } from "./check/check-launch.policy.ts";
 import { runCheckRecorder } from "./check/check-recorder.adapter.ts";
@@ -15,6 +16,9 @@ import { createPipeProcessDeps } from "./pipe/pipe-process.adapter.ts";
 import { runPipe } from "./pipe/pipe-run.service.ts";
 import { CODEX_MODE_FLAG, starterMismatchLine } from "./pipe/pipe-starter-build.policy.ts";
 import { subscribeToPipe } from "./pipe/pipe-subscribe.adapter.ts";
+import { checkLivePipe } from "./stream-v2/pipe-live-check.service.ts";
+import { testRecording } from "./stream-v2/pipe-recording-test.adapter.ts";
+import { recoverCapture } from "./stream-v2/pipe-recovery.service.ts";
 import { readPipeStreamV2Command } from "./stream-v2/pipe-stream-v2-read.adapter.ts";
 
 const SUBSCRIBE_ARGUMENTS = 2;
@@ -35,6 +39,49 @@ async function sayStarterMismatch(args: readonly string[]): Promise<void> {
   }
 }
 
+const SOURCE_PREFIX = 3;
+async function streamCommand(args: readonly string[]): Promise<number | undefined> {
+  if ((args[0] === "adapter" || args[0] === "translator") && args[1] === "test") {
+    return await testRecording(args);
+  }
+  if (args[0] === "--sources-v2" || args[0] === "--recover-v2") {
+    return sourceCommand(args);
+  }
+  if (args[0] === READ_V2_FLAG) {
+    if (args[1] !== "--source") {
+      return await readPipeStreamV2Command(args.slice(1));
+    }
+    try {
+      return await readPipeStreamV2Command([
+        findSource(Bun.env, args[2] ?? ""),
+        ...args.slice(SOURCE_PREFIX),
+      ]);
+    } catch (error) {
+      process.stderr.write(`seatd-pipe: ${String(error)}\n`);
+      return 1;
+    }
+  }
+  if (args[0] === CHECK_FLAG && args[1] === "--v2") {
+    return await checkLivePipe(args.slice(2), createPipeProcessDeps(pipeHost(), pipeBindings.process));
+  }
+}
+
+function sourceCommand(args: readonly string[]): 0 | 1 | 2 {
+  try {
+    if (args[0] === "--sources-v2" && args.length === 1) {
+      listSources(Bun.env);
+      return 0;
+    }
+    if (args[0] === "--recover-v2" && args.length === 2 && args[1] !== undefined) {
+      return recoverCapture(args[1], pipeHost().pathLease);
+    }
+    return USAGE_EXIT;
+  } catch (error) {
+    process.stderr.write(`seatd-pipe: ${String(error)}\n`);
+    return 1;
+  }
+}
+
 /** `seatd-pipe`: the launcher, or one of the translators it starts itself as, by the first argument. */
 async function runPipeCommand(args: readonly string[]): Promise<number> {
   await sayStarterMismatch(args);
@@ -45,8 +92,9 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
     }
     return await subscribeToPipe(args[1]);
   }
-  if (args[0] === READ_V2_FLAG) {
-    return await readPipeStreamV2Command(args.slice(1));
+  const utility = await streamCommand(args);
+  if (utility !== undefined) {
+    return utility;
   }
   if (args[0] === CHECK_FLAG) {
     return await runCheckCommand(args.slice(1));
@@ -59,6 +107,10 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
   }
   if (args[0] === ACP_LAUNCH_START_FLAG) {
     return pipeBindings.runAcpLaunchStart(args.slice(1));
+  }
+  if (args[0] === "--managed-v2") {
+    // Already placed by the daemon. Never escape this supervisor's scope.
+    return await runPipe(args, createPipeProcessDeps(pipeHost(), pipeBindings.process));
   }
   const escaped = await pipeEscape().run(args);
   if (escaped !== undefined) {

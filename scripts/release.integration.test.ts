@@ -174,6 +174,15 @@ test("dry-run does not send an export with a possible credential to a runner", a
   });
 });
 
+test("a full release missing the workflow applet is rejected before finalizing", async () => {
+  await withReleaseTree(async (_tree, commit, options) => {
+    options.env.OMIT_WORKFLOWS_LANE = "linux-x86_64";
+    const run = await runToEnd(["bash", "scripts/release.sh", "--dry-run", commit], options);
+    expect(run.exit, run.stderr).toBe(1);
+    expect(run.stderr).toContain("seatd-workflows must be a relative symlink to seatd");
+  });
+});
+
 test("a received library for the wrong architecture fails before finalizing", async () => {
   await withReleaseTree(async (tree, commit, options) => {
     options.env.WRONG_ARCH_LANE = "linux-aarch64";

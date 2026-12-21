@@ -88,6 +88,14 @@ function cost(value: JsonValue | undefined): boolean {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
+function validUsage(row: JsonObject): boolean {
+  return (
+    (row.costUsd === undefined || cost(row.costUsd)) &&
+    (row.meteredMs === undefined || cost(row.meteredMs)) &&
+    (row.contextTokens === undefined || count(row.contextTokens)) &&
+    (row.provenances === undefined || (Array.isArray(row.provenances) && row.provenances.every(label)))
+  );
+}
 function only(row: JsonObject, fields: readonly string[]): boolean {
   return Object.keys(row).every((name) => fields.includes(name));
 }
@@ -169,4 +177,5 @@ export {
   only,
   rows,
   seatReference,
+  validUsage,
 };

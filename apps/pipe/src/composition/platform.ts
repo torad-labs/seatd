@@ -76,6 +76,7 @@ function pipeHost(): PipeHost {
     membershipOf: (scope: string, pid: number): Membership =>
       membership.membership({ id: scope, leader: pid }, pid),
     signals: signalNumbersOf(platform),
+    processes: hostProcesses(),
     launcher: ownIdentity(),
     ...(linuxLauncherPid !== undefined && { linuxLauncherPid }),
     ...(pathLease !== undefined && { pathLease }),

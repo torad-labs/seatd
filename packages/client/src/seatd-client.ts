@@ -1,9 +1,17 @@
 import { isCapabilityAdvertised } from "@seatd/protocol/capabilities";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
+import {
+  MANAGED_CAPABILITY,
+  type ManagedReply,
+  type ManagedRequest,
+  readManagedReply,
+} from "@seatd/protocol/managed-pipes";
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
 import { WAIT_ANSWER_GRACE_MS, WAIT_TIMEOUT_ARGUMENT } from "@seatd/protocol/waits";
 import { type ClientFailure, closedFailure } from "./client-failure.ts";
 import { inboxStoreVerbsOf } from "./inbox-store-verbs.service.ts";
+import { unadvertisedFailure } from "./launch-capabilities.service.ts";
 import { nameVerbsOf } from "./name-verbs.service.ts";
 import { pipeControlVerbsOf } from "./pipe-control-verbs.service.ts";
 import { seatDoneVerbsOf } from "./seat-done-verbs.service.ts";
@@ -59,6 +67,21 @@ function clientOver(connection: SeatdConnection): SeatdClient {
 /** Whether the caller has aborted, read afresh each time, since an abort may come between two reads. */
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
+}
+
+/** Managed operations never fall back to legacy start, sendMessage or an unregistered process. */
+export function managed<R extends ManagedRequest>(
+  client: Pick<SeatdClient, "hasCapability" | "call">,
+  request: R,
+): Promise<Result<ManagedReply<R["op"]>, ClientFailure>> {
+  const capability = MANAGED_CAPABILITY[request.op];
+  if (!client.hasCapability(capability)) {
+    return Promise.resolve(err(unadvertisedFailure(capability)));
+  }
+  return client.call<ManagedReply<R["op"]>>("managedPipe", {
+    args: request,
+    read: (row: JsonValue) => readManagedReply<R["op"]>(request.op, row),
+  });
 }
 
 export type {

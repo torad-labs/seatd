@@ -3,6 +3,8 @@ import { ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
+import { sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
+import { launchDriven } from "../stream-v2/pipe-driven-launch.service.ts";
 import { launchWithStream } from "../stream-v2/pipe-stream-launch.service.ts";
 import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.service.ts";
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
@@ -213,6 +215,7 @@ async function runSeated(deps: PipeRunDeps, input: AdmitInput & Admitted): Promi
     self: deps.self(),
     launcher: deps.launcher,
   });
+  deps.namePipeSource?.(plan.seat);
   const started = startSeatedChild(deps, {
     planned,
     plan,
@@ -254,8 +257,21 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
     deps.err(PIPE_USAGE);
     return USAGE_EXIT;
   }
-  if (asked.streamV2 !== undefined) {
-    return await launchWithStream(asked, asked.streamV2, deps, launch);
+  if (asked.managedV2 !== undefined) {
+    return await launchDriven(asked, asked.managedV2, deps);
+  }
+  if (asked.streamV2 !== undefined || deps.pathLease !== undefined) {
+    try {
+      const source = crypto.randomUUID();
+      const directory = asked.streamV2 ?? `${sourceRoot(deps.env)}/${source}`;
+      if (asked.adapter !== undefined || asked.pipeProfile !== undefined || asked.translator !== undefined) {
+        return await launchDriven({ ...asked, source }, directory, deps);
+      }
+      return await launchWithStream({ ...asked, source }, directory, deps, launch);
+    } catch (error) {
+      deps.err(`seatd-pipe: journal failed: ${describeError(error)}`);
+      return 1;
+    }
   }
   const eventsDir = asked.events;
   if (eventsDir === undefined) {

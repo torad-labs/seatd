@@ -89,7 +89,7 @@ function createPrivateJournalDir(directory: string): JournalPaths {
   return verifyExistingPrivateJournalDir(directory);
 }
 
-function writePrivateJsonAtomic(filePath: string, value: object): void {
+function writePrivateJsonAtomic(filePath: string, value: object | number): void {
   const bytes = encoder.encode(`${JSON.stringify(value)}\n`);
   const written = replacePrivateFile(filePath, bytes, {
     mode: PRIVATE_FILE_MODE,
@@ -143,6 +143,7 @@ function readIdentityReceiptSync(identityFile: string): PipeIdentityMapping | un
       return {
         v: 2,
         source: parsed.source,
+        ...(typeof parsed.parentSource === "string" && { parentSource: parsed.parentSource }),
         child: parsed.child,
         driverGeneration: parsed.driverGeneration,
         seat,
@@ -210,5 +211,6 @@ export {
   verifyTrustedAncestors,
   WATERMARKS_FILE_NAME,
   writeIdentityReceiptSync,
+  writePrivateJsonAtomic,
   writeWatermarksReceiptSync,
 };

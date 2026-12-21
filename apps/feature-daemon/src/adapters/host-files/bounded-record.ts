@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { isJsonRecord } from "#kernel/json-shape.ts";
 
 /**
@@ -71,4 +71,25 @@ function readBoundedJsonRecord(
   return undefined;
 }
 
-export { readBoundedJsonRecord };
+/** Read an owner-only, bounded regular file through the descriptor that passed the checks. */
+function readPrivateText(path: string, limit: number): string {
+  const fd = openSync(path, READ_ONLY_NO_FOLLOW_NO_WAIT);
+  try {
+    const metadata = fstatSync(fd);
+    const modeRange = 0o1000;
+    const ownerOnly = 0o600;
+    if (
+      !metadata.isFile() ||
+      metadata.mode % modeRange !== ownerOnly ||
+      metadata.uid !== process.getuid?.() ||
+      metadata.size > limit
+    ) {
+      throw new Error("unsafe managed record");
+    }
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export { readBoundedJsonRecord, readPrivateText };

@@ -14,7 +14,7 @@ import { helpCommandJson, helpFamilyJson, helpIndexJson } from "./help-json.poli
 /** The examples every entry carries: common, modifier, and scripted. */
 const EXAMPLES_PER_COMMAND = 3;
 /** The command families the index lists after the commands. */
-const FAMILIES = ["workspace", "inbox"] as const;
+const FAMILIES = ["workspace", "inbox", "workflow"] as const;
 
 /** A flag spelled as one argv word: `--` and lower-case words joined by dashes. */
 const ONE_FLAG_WORD = /^--[a-z][a-z-]*$/u;
@@ -64,6 +64,7 @@ test("the index carries the schema version, the CLI version, globals, exit codes
     "seatd-attach",
     "seatd-send",
     "seatd-pipe",
+    "seatd-workflows",
     "seatd-daemon",
     "seatd-holder",
   ]);
@@ -139,6 +140,18 @@ test("each family's entry lists every action its page lists, by name, synopsis a
     const inIndex = recordsOf(helpIndexJson().commands).find((candidate) => candidate.name === family);
     expect(inIndex).toEqual(entry);
   }
+  expect(recordsOf(helpFamilyJson("workflow").actions).map((action) => action.name)).toEqual([
+    "build",
+    "check",
+    "test",
+    "replay",
+    "run",
+    "show",
+    "list",
+    "resolve",
+    "cancel",
+    "migrate",
+  ]);
   expect(recordsOf(helpFamilyJson("workspace").actions).map((action) => action.name)).toContain("pane-split");
   expect(recordsOf(helpFamilyJson("inbox").actions).map((action) => action.name)).toEqual([
     "send",
