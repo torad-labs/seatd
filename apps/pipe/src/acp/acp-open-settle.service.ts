@@ -1,7 +1,7 @@
 import type { AcpSessionDeps, AgyRoster } from "./acp.types.ts";
 import { unwaitedWatchOf, watchesOf } from "./acp-mcp-status.policy.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
-import type { Handshaken } from "./acp-open.types.ts";
+import type { EffortRefusal, Handshaken } from "./acp-open.types.ts";
 import { type McpFolderSettled, settleMcpFolder } from "./acp-open-gate.service.ts";
 import { applyInitialConfig } from "./acp-open-handshake.service.ts";
 
@@ -11,7 +11,7 @@ import { applyInitialConfig } from "./acp-open-handshake.service.ts";
  */
 
 /** The MCP folder settled, and what `agy` said when it opened without taking the effort asked for. */
-type ConfiguredAndSettled = McpFolderSettled & { readonly effortRefusal: string | undefined };
+type ConfiguredAndSettled = McpFolderSettled & { readonly effortRefusal: EffortRefusal | undefined };
 
 /**
  * Applies the session's model, effort and mode, then has `agy` connect the servers of its MCP folder; none when
@@ -29,6 +29,7 @@ async function configureAndSettle(
     deps,
     model: chosen.model,
     effort: sessionOptions.currentEffort,
+    onEffortRefused: sessionOptions.onEffortRefused,
     permissionMode: sessionOptions.permissionMode,
   });
   if (configured.kind === "refused") {

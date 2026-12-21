@@ -11,6 +11,7 @@ import type { TurnOutput } from "./acp-interaction.types.ts";
 import { withLaunchMcpConfigs } from "./acp-mcp.policy.ts";
 import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { type LiveSession, type OpenedAcpResult, openLiveAcpSession } from "./acp-open.service.ts";
+import type { EffortRefusal } from "./acp-open.types.ts";
 import { adoptOrRollback, type OpenedSnapshot } from "./acp-session-adopt.service.ts";
 import { resetAcpMcp, resolveAcpServers } from "./acp-session-bridge.service.ts";
 import { loadClaudeMemory } from "./acp-session-context.service.ts";
@@ -65,6 +66,13 @@ async function spawnLiveAcp(
       mcp: mcpViewOf(state),
       currentModel: options.openedModel,
       currentEffort: options.openedEffort,
+      // Recorded the moment `agy` answers, so a close during the rest of the open does not lose its words.
+      onEffortRefused: (refusal: EffortRefusal): void => {
+        state.effortRefusal = refusal;
+        if (state.currentEffort === refusal.effort) {
+          state.currentEffort = undefined;
+        }
+      },
       permissionMode: options.openedPermissionMode,
       resumeSessionId: state.resumeSessionId,
       shouldSkipSystemInit: state.hasEmittedSystemInit,
@@ -91,6 +99,41 @@ async function spawnLiveAcp(
     if (openedConnection !== undefined) {
       state.openingConnections.delete(openedConnection);
     }
+  }
+}
+
+/**
+ * An open that adopted no `agy` leaves the session as it found it, so the level it was holding is asked for again at
+ * the next open: a refusal recorded during an open that then failed is no reason to stop asking, which is the rule
+ * `rollbackFailedAdoption` keeps for an open that failed after adopting. A closed session keeps the refusal, which
+ * is the answer its own change is given.
+ */
+function takeEffortBack(state: AcpSessionState, snapshot: Pick<OpenedSnapshot, "openedEffort">): void {
+  if (state.isClosed || state.currentEffort !== undefined) {
+    return;
+  }
+  if (state.effortRefusal?.effort === snapshot.openedEffort) {
+    state.currentEffort = snapshot.openedEffort;
+    state.effortRefusal = undefined;
+  }
+}
+
+/** Put the level back whether a failed open returns no agent or throws. */
+async function openOrTakeEffortBack(
+  state: AcpSessionState,
+  wakeup: WakeupCoordinator,
+  options: Parameters<typeof spawnLiveAcp>[2],
+): Promise<OpenedAcpResult> {
+  try {
+    const opened = await spawnLiveAcp(state, wakeup, options);
+    // A failed open omits the refusal from its result. Restore from the callback before clearing it.
+    if (opened.live === undefined) {
+      takeEffortBack(state, options);
+    }
+    return opened;
+  } catch (error: unknown) {
+    takeEffortBack(state, options);
+    throw error;
   }
 }
 
@@ -129,7 +172,7 @@ async function openAndAdoptLiveSession(
     openedPermissionMode: state.permissionMode,
   };
   const opening: JsonRecord[] = [];
-  const opened = await spawnLiveAcp(state, wakeup, { ...snapshot, servers, acpServers, opening });
+  const opened = await openOrTakeEffortBack(state, wakeup, { ...snapshot, servers, acpServers, opening });
   if (state.isClosed) {
     opened.live?.connection.close();
     return undefined;
@@ -137,11 +180,10 @@ async function openAndAdoptLiveSession(
   if (state.currentModel === snapshot.openedModel) {
     state.currentModel = opened.currentModel;
   }
-  // `agy` kept its own effort: the session stops holding, and telling Desktop, the level it did not take.
-  state.effortRefusal = undefined;
-  if (opened.effortRefusal !== undefined && state.currentEffort === snapshot.openedEffort) {
-    state.currentEffort = undefined;
-    state.effortRefusal = opened.effortRefusal;
+  // `agy` kept its own effort: the session stopped holding the level, and telling Desktop about it, the moment
+  // `agy` refused it (`onEffortRefused`). An `agy` that took it leaves no refusal to report.
+  if (opened.effortRefusal === undefined) {
+    state.effortRefusal = undefined;
   }
   if (opened.pendingHandoff !== undefined) {
     state.pendingHandoff = opened.pendingHandoff;

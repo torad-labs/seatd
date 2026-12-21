@@ -182,7 +182,7 @@ test("a refused initial effort leaves agy open at the level it has, and the open
   });
   expect(attempt.result.live).toBeDefined();
   expect(attempt.result.unusableReason).toBeUndefined();
-  expect(attempt.result.effortRefusal).toBe("effort max unsupported");
+  expect(attempt.result.effortRefusal).toEqual({ effort: "max", message: "effort max unsupported" });
   expect(attempt.isClosed()).toBe(false);
   expect(attempt.logs.some((line) => line.includes("effort max unsupported"))).toBe(true);
   expect(attempt.calls.some((call) => call.method === "session/set_mode")).toBe(true);

@@ -39,6 +39,12 @@ interface LiveSession {
   readonly noticeChars: number | undefined;
 }
 
+/** What `agy` said when it would not run at a level, and the level it refused. */
+interface EffortRefusal {
+  readonly effort: string;
+  readonly message: string;
+}
+
 interface OpenedAcpResult {
   readonly live: LiveSession | undefined;
   readonly currentModel: string;
@@ -49,7 +55,7 @@ interface OpenedAcpResult {
     | undefined;
   readonly unusableReason: string | undefined;
   /** What `agy` said when it opened but refused the effort asked for; it runs at the level it has. */
-  readonly effortRefusal?: string | undefined;
+  readonly effortRefusal?: EffortRefusal | undefined;
 }
 
 interface OpenSessionOptions {
@@ -73,6 +79,11 @@ interface OpenSessionOptions {
    * `agy` refused is not asked for again at every reopen.
    */
   readonly currentEffort: string | undefined;
+  /**
+   * Called the moment `agy` answers the effort request, before the open awaits anything else, so a session closed
+   * during the rest of the open still answers the change with `agy`'s own words.
+   */
+  readonly onEffortRefused?: ((refusal: EffortRefusal) => void) | undefined;
   readonly permissionMode: string;
   readonly resumeSessionId?: string | undefined;
   readonly shouldSkipSystemInit?: boolean | undefined;
@@ -106,4 +117,4 @@ interface Handshaken {
   readonly opened: { readonly agyStartedAt: number; readonly since: number };
 }
 
-export type { Handshaken, LiveSession, OpenedAcpResult, OpenSessionOptions };
+export type { EffortRefusal, Handshaken, LiveSession, OpenedAcpResult, OpenSessionOptions };
