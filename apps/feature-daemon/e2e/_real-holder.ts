@@ -1,3 +1,4 @@
+import { onTestFinished } from "bun:test";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
 
 /*
@@ -49,6 +50,8 @@ async function stopStartedHolder(holder: Bun.Subprocess<"ignore", "ignore", "pip
 
 /** One holder process on a root. */
 export interface RealHolder {
+  /** The holder's process. */
+  readonly pid: number;
   /** The holder's log lines so far, which are JSON. */
   logs(): string;
   /** Ends this test's holder and waits for its exit, forcing it if a graceful stop times out. */
@@ -72,7 +75,13 @@ export function within<T>(promise: Promise<T>, what: string): Promise<T> {
   });
 }
 
-/** Starts the holder on `root`, and settles once it logs that it listens. */
+/**
+ * Starts the holder on `root`, and settles once it logs that it listens. The holder ends with the test that started
+ * it, whatever way the test ends: a test that throws before it stops its holder, or never reaches its own stop, would
+ * otherwise leave the holder running, a child of nothing, once the test's process exits. A test that stops it sooner
+ * finds it already gone then. It is for a test of a file whose cases run one at a time, as every e2e file's do:
+ * Bun refuses onTestFinished inside a concurrent case.
+ */
 export async function startRealHolder(root: string): Promise<RealHolder> {
   const sink = { text: "", wake: (): void => undefined };
   const holder = Bun.spawn({
@@ -85,6 +94,7 @@ export async function startRealHolder(root: string): Promise<RealHolder> {
     stdout: "ignore",
     stderr: "pipe",
   });
+  onTestFinished(() => stopStartedHolder(holder));
   const listening = new Promise<void>((settle: () => void): void => {
     sink.wake = (): void => {
       if (sink.text.includes("the holder is listening")) {
@@ -105,6 +115,7 @@ export async function startRealHolder(root: string): Promise<RealHolder> {
     throw error;
   }
   return {
+    pid: holder.pid,
     logs: (): string => sink.text,
     stop: (): Promise<void> => stopStartedHolder(holder),
   };
