@@ -5,6 +5,7 @@ import {
   CWD,
   commandCall,
   end,
+  readCall,
   selected,
   startSession,
   turn,
@@ -42,7 +43,7 @@ test("a call agy names nothing of, titled as a read, is asked of Desktop rather 
 });
 
 test("a deny written while a card is open refuses the call Desktop then approves", async () => {
-  const world = startSession("default", [commandCall("rm -rf build")], undefined, true);
+  const world = startSession("default", [commandCall("rm -rf build")], { isHeld: true });
   try {
     await turn(world, 1);
     await write(world, "w-1", { deny: ["Bash(rm:*)"] });
@@ -58,6 +59,33 @@ test("a deny written while a card is open refuses the call Desktop then approves
     await waitUntil(() => world.answers.length > 0, "agy's answer");
     expect(world.answers).toEqual([{ id: 1, result: selected("reject") }]);
     expect(findControlReply(world.emitted, "w-1")).toBeDefined();
+  } finally {
+    await end(world);
+  }
+});
+
+test("a launch folder is bound at the first write taken: a later write does not grant it where its link moved", async () => {
+  const links = new Map([["/work/launched", "/work/first-place"]]);
+  const placeOf = (path: string): string | undefined => {
+    const target = links.get("/work/launched");
+    if (target !== undefined && (path === "/work/launched" || path.startsWith("/work/launched/"))) {
+      return `${target}${path.slice("/work/launched".length)}`;
+    }
+    return path;
+  };
+  const calls = [readCall("/work/launched/a.md"), readCall("/work/launched/b.md")];
+  const world = startSession("default", calls, { placeOf, args: ["--add-dir", "/work/launched"] });
+  try {
+    await write(world, "w-1", { deny: ["WebFetch"] });
+    await turn(world, 1);
+    links.set("/work/launched", "/etc");
+    await write(world, "w-2", { deny: ["WebSearch"] });
+    await turn(world, 2);
+    const decided = world.answers.filter(
+      (answer) => recordField(answer.result, "outcome")?.outcome === "selected",
+    );
+    expect(decided).toEqual([{ id: 1, result: selected("allow") }]);
+    expect(askedOfDesktop(world.emitted).map((ask) => ask.tool_use_id)).toEqual(["call-2"]);
   } finally {
     await end(world);
   }

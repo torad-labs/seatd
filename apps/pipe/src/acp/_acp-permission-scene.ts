@@ -78,10 +78,16 @@ function askedOfDesktop(emitted: readonly JsonRecord[]): readonly JsonRecord[] {
 function startSession(
   mode: string,
   calls: readonly JsonRecord[],
-  placeOf: (path: string) => string | undefined = realPlaceOf,
-  /** Whether `agy` holds each turn until its request is answered, so a card stays open past the turn's start. */
-  isHeld = false,
+  options: {
+    /** A path's real place; the scene's one link by default. */
+    placeOf?(path: string): string | undefined;
+    /** Whether `agy` holds each turn until its request is answered, so a card stays open past the turn's start. */
+    readonly isHeld?: boolean;
+    /** More arguments the session is launched with. */
+    readonly args?: readonly string[];
+  } = {},
 ): World {
+  const { placeOf = realPlaceOf, isHeld = false, args = [] } = options;
   const answers: Answer[] = [];
   const emitted: JsonRecord[] = [];
   let prompts = 0;
@@ -120,7 +126,7 @@ function startSession(
       },
     },
   };
-  const harness = createSessionHarness({ argv: [MODEL, `--permission-mode=${mode}`], agy });
+  const harness = createSessionHarness({ argv: [MODEL, `--permission-mode=${mode}`, ...args], agy });
   const stdin = createLineStream();
   const running = runAcpSession(
     {

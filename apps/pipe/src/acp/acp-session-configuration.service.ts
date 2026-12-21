@@ -205,7 +205,9 @@ async function handleApplyFlagSettings(
     if (scope !== undefined) {
       state.permissionScope = scope;
       const { cwd, launch, realPlaceOf } = state.deps;
-      state.permissionPlaces = folderPlacesOf([cwd, ...launch.addDirs, ...scope.folders], realPlaceOf);
+      // The session's own folders are bound once, at the first write taken: a later write grants them nothing anew.
+      state.launchPlaces ??= folderPlacesOf([cwd, ...launch.addDirs], realPlaceOf);
+      state.permissionPlaces = [...state.launchPlaces, ...folderPlacesOf(scope.folders, realPlaceOf)];
       state.launchRules = launchRulesOf(scope);
       state.approvedSessionPlaces.clear();
       state.deps.writeLine(controlOk(requestId));

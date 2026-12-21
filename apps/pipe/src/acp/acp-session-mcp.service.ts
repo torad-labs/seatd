@@ -64,6 +64,8 @@ interface AcpSessionState {
   permissionScope?: PermissionScope | undefined;
   /** The scope's folders, the working directory and the launch folders, bound when the scope was accepted. */
   permissionPlaces?: readonly string[] | undefined;
+  /** The working directory and the launch folders, bound at the first write taken and kept through every later one. */
+  launchPlaces?: readonly string[] | undefined;
   readonly pendingMcpCalls: Map<string, PendingMcpCall>;
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   externalHttpTargets?: ExternalHttpRoutes | undefined;

@@ -7,8 +7,9 @@ import { normalPathOf, permissionScopeOf } from "../acp/acp-permission-scope.pol
  * The folders a permissions write granted, bound to their real places when the write was taken (#135). A model switch
  * replays the write to the next program, which binds each folder again; a folder whose real place has moved since, or
  * cannot be known, is left out of the replayed write, so a link retargeted after Desktop's grant grants nothing until
- * Desktop grants it again. The folders the session was launched with (`--add-dir`) are bound at the same moment, as
- * the translator binds them, and one that has moved is left out of the next program's arguments.
+ * Desktop grants it again. The folders the session was launched with (`--add-dir`) are bound at the first write
+ * taken, as the translator binds them, and kept through every later write; one that has moved is left out of the next
+ * program's arguments.
  */
 
 type RealPlaceOf = ((path: string) => string | undefined) | undefined;
@@ -49,10 +50,28 @@ function realOf(entry: string, home: string | undefined, realPlaceOf: RealPlaceO
   return realPlaceOf?.(folder);
 }
 
+function launchPlacesOf(
+  args: readonly string[],
+  realPlaceOf: RealPlaceOf,
+): ReadonlyMap<string, string | undefined> {
+  const launchPlaces = new Map<string, string | undefined>();
+  for (const folder of collectFlagValues(args).get(ADD_DIR_FLAG) ?? []) {
+    if (folder.startsWith("/")) {
+      launchPlaces.set(normalPathOf(folder), realPlaceOf?.(normalPathOf(folder)));
+    }
+  }
+  return launchPlaces;
+}
+
 /** The folders `line` grants and those `launchArgs` launched the session with, bound now; undefined for any other line. */
 function folderBindingOf(
   line: string,
-  launch: { readonly args: readonly string[]; readonly home: string | undefined },
+  launch: {
+    readonly args: readonly string[];
+    readonly home: string | undefined;
+    /** The launch folders as an earlier write bound them, kept: a later write grants them nothing anew. */
+    readonly bound: ReadonlyMap<string, string | undefined> | undefined;
+  },
   realPlaceOf: RealPlaceOf,
 ): FolderBinding | undefined {
   const { home } = launch;
@@ -66,13 +85,7 @@ function folderBindingOf(
       places.set(entry, realOf(entry, home, realPlaceOf));
     }
   }
-  const launchPlaces = new Map<string, string | undefined>();
-  for (const folder of collectFlagValues(launch.args).get(ADD_DIR_FLAG) ?? []) {
-    if (folder.startsWith("/")) {
-      launchPlaces.set(normalPathOf(folder), realPlaceOf?.(normalPathOf(folder)));
-    }
-  }
-  return { line, places, launchPlaces };
+  return { line, places, launchPlaces: launch.bound ?? launchPlacesOf(launch.args, realPlaceOf) };
 }
 
 /** Whether a launch folder may be given the next program: one that grants nothing, or still at its bound place. */

@@ -3,9 +3,9 @@
  * a prefix rule allows only a command with no shell syntax, and spacing or quoting it does not spell as written is not
  * allowed. A deny or an ask is generous: it looks at each part of the command, as the shell would split it, with quotes
  * and escapes taken out, runs of spaces made one and letter case ignored, both as written and with each leading
- * assignment and wrapper (`sudo`, `env -i`, `nice -n 5`) set aside, and a program by its path or its name alone. A
- * command the shell would rewrite before running (an expansion, `eval`, `sh -c`) is unreadable: where a deny or an ask
- * names commands, such a command is asked, never allowed by a rule.
+ * assignment set aside, after a wrapper (`sudo`, `env -u PAGER`) from any later word, and a program by its path or its
+ * name alone. A command the shell would rewrite before running (an expansion, `eval`, `sh -c`) is unreadable: where a
+ * deny or an ask names commands, such a command is asked, never allowed by a rule.
  */
 
 /** What makes a command more than one plain command: operators, substitution, redirection, escapes, line breaks. */
@@ -14,7 +14,6 @@ const COMMAND_SPLIT = /\$\(|[;&|<>`(){}\n\r]/u;
 const QUOTES_AND_ESCAPES = /["'\\]/gu;
 const SPACES = /\s+/u;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/u;
-const WRAPPER_ARGUMENT = /^(?:-.*|\d+(?:\.\d+)?[smhd]?)$/u;
 const COMMAND_WRAPPERS: ReadonlySet<string> = new Set([
   "sudo",
   "doas",
@@ -69,26 +68,24 @@ function runsFrom(words: readonly string[], start: number): readonly string[] {
 }
 
 /**
- * Every command one part of a command may be read as: as written, and after each leading assignment and wrapper
- * (`sudo -E`, `/usr/bin/env -i`, `nice -n 5`, a wrapper by its path or its name) is set aside, so a rule names the wrapper itself as much as what it runs.
+ * Every command one part of a command may be read as: as written, after each leading assignment, and, after a wrapper
+ * (`sudo`, `/usr/bin/env`, `nice`, by its path or its name), from every word that follows it. A wrapper's options may
+ * take values of their own (`env -u PAGER`, `sudo -u root`) that cannot be told apart from the command it runs, so
+ * any later word may begin that command, and a rule names the wrapper itself as much as what it runs.
  */
 function runsOf(part: string): readonly string[] {
   const words = wordsOf(part);
   const runs = [...runsFrom(words, 0)];
   let start = 0;
-  while (start < words.length) {
-    const word = words[start] ?? "";
-    if (ASSIGNMENT.test(word)) {
-      start += 1;
-    } else if (COMMAND_WRAPPERS.has(word.slice(word.lastIndexOf("/") + 1))) {
-      start += 1;
-      while (start < words.length && WRAPPER_ARGUMENT.test(words[start] ?? "")) {
-        start += 1;
-      }
-    } else {
-      break;
-    }
+  while (start < words.length && ASSIGNMENT.test(words[start] ?? "")) {
+    start += 1;
     runs.push(...runsFrom(words, start));
+  }
+  const program = words[start] ?? "";
+  if (COMMAND_WRAPPERS.has(program.slice(program.lastIndexOf("/") + 1))) {
+    for (let at = start + 1; at < words.length; at += 1) {
+      runs.push(...runsFrom(words, at));
+    }
   }
   return runs;
 }
