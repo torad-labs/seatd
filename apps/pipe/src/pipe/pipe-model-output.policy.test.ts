@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import {
   afterLine,
+  type ModelLine,
   type ModelOutputState,
   type ModelReport,
-  modelLineOf,
   quietDueAt,
   reportDue,
   turnClosed,
@@ -11,29 +11,29 @@ import {
 } from "./pipe-model-output.policy.ts";
 
 /*
- * The policy's table: a turn's lines, each written at a time, and what the launcher tells the daemon after each, with
- * a grace of 5 s. A step is a line the program wrote, the turn opening or closing, or a look at the clock with
- * nothing written (the launcher's timer firing). Silence is a fact about output: a tool at work is reported as the
- * tool, never as a silent model.
+ * The policy's table: a turn's lines, each written at a time and named as the open turn's owner names it, and what the
+ * launcher tells the daemon after each, with a grace of 5 s. A step is a line the program wrote, the turn opening or
+ * closing, or a look at the clock with nothing written (the launcher's timer firing). Silence is a fact about output:
+ * a tool at work is reported as the tool, never as a silent model, and the program's own lines, a retried request to
+ * the model among them, never end it.
  */
 
 const GRACE_MS = 5000;
 const OPENED_AT = 1000;
 const WROTE_AT = 3000;
 
-const delta = (parent: string | null = null): string =>
-  `{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"\\"type\\":\\"user\\""}},"parent_tool_use_id":${JSON.stringify(parent)}}`;
-const toolUse = (id: string, parent: string | null = null): string =>
-  `{"type":"assistant","message":{"content":[{"type":"text","text":"running it"},{"type":"tool_use","id":${JSON.stringify(id)},"name":"X"}]},"parent_tool_use_id":${JSON.stringify(parent)}}`;
-const toolResult = (id: string, parent: string | null = null): string =>
-  `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":${JSON.stringify(id)},"content":"done"}]},"parent_tool_use_id":${JSON.stringify(parent)}}`;
-const result = '{"type":"result","subtype":"success","is_error":false}';
-const control = '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool"}}';
+const output = (under?: string): ModelLine => ({ kind: "output", under, started: [] });
+const toolUse = (id: string, under?: string): ModelLine => ({ kind: "output", under, started: [id] });
+const toolResult = (id: string, under?: string): ModelLine => ({ kind: "toolResult", under, ended: [id] });
+/** Claude Code's `system` `api_retry` line, its API error's message, a `result` or a control request. */
+const programOwn: ModelLine = { kind: "other" };
+/** A replayed or duplicate line, a user echo marked a replay, or a finished turn's result taken back. */
+const history: ModelLine = { kind: "history" };
 
 type Step =
   | { readonly at: number; readonly open: true }
   | { readonly at: number; readonly close: true }
-  | { readonly at: number; readonly line: string }
+  | { readonly at: number; readonly line: ModelLine }
   | { readonly at: number; readonly look: true };
 
 interface Row {
@@ -58,7 +58,7 @@ function stateAfter(state: ModelOutputState, step: Step): ModelOutputState {
     return turnClosed();
   }
   if ("line" in step) {
-    return afterLine(state, modelLineOf(step.line), step.at);
+    return afterLine(state, step.line, step.at);
   }
   return state;
 }
@@ -83,10 +83,10 @@ const ROWS: readonly Row[] = [
     name: "a turn that keeps writing costs no report",
     steps: [
       { at: 0, open: true },
-      { at: 1000, line: delta() },
-      { at: 4000, line: delta() },
-      { at: 8000, line: delta() },
-      { at: 9000, line: result },
+      { at: 1000, line: output() },
+      { at: 4000, line: output() },
+      { at: 8000, line: output() },
+      { at: 9000, line: programOwn },
       { at: 9000, close: true },
     ],
     reports: [],
@@ -105,10 +105,10 @@ const ROWS: readonly Row[] = [
     name: "output after a quiet clears it, once",
     steps: [
       { at: 0, open: true },
-      { at: 2000, line: delta() },
+      { at: 2000, line: output() },
       { at: 7000, look: true },
-      { at: 9000, line: delta() },
-      { at: 9500, line: delta() },
+      { at: 9000, line: output() },
+      { at: 9500, line: output() },
     ],
     reports: ["7000:quiet:model:0:2000", "9000:flowing"],
   },
@@ -129,7 +129,7 @@ const ROWS: readonly Row[] = [
       { at: 0, open: true },
       { at: 1000, line: toolUse("t1") },
       { at: 3000, line: toolResult("t1") },
-      { at: 4000, line: delta() },
+      { at: 4000, line: output() },
     ],
     reports: [],
   },
@@ -138,7 +138,7 @@ const ROWS: readonly Row[] = [
     steps: [
       { at: 0, open: true },
       { at: 1000, line: toolUse("agent") },
-      { at: 2000, line: delta("agent") },
+      { at: 2000, line: output("agent") },
       { at: 3000, line: toolUse("inner", "agent") },
       { at: 4000, line: toolResult("inner", "agent") },
       { at: 9000, look: true },
@@ -161,21 +161,43 @@ const ROWS: readonly Row[] = [
       { at: 0, open: true },
       { at: 1000, line: toolUse("bash") },
       { at: 1000, line: toolUse("agent") },
-      { at: 2000, line: delta("agent") },
+      { at: 2000, line: output("agent") },
       { at: 8000, look: true },
     ],
     reports: ["8000:quiet:tool:2:2000"],
   },
   {
-    name: "a result, a control request and a tool result nobody opened are not output",
+    name: "the program's own lines and a tool result nobody opened are not output",
     steps: [
       { at: 0, open: true },
-      { at: 1000, line: control },
+      { at: 1000, line: programOwn },
       { at: 2000, line: toolResult("never-opened") },
-      { at: 3000, line: "not json" },
       { at: 5000, look: true },
     ],
     reports: ["5000:quiet:model:0:0"],
+  },
+  {
+    name: "a program retrying its request to the model stays quiet from the model's last output, and sends no flowing",
+    steps: [
+      { at: 0, open: true },
+      { at: 2000, line: output() },
+      { at: 7000, look: true },
+      { at: 8000, line: programOwn },
+      { at: 9000, line: programOwn },
+      { at: 600_000, look: true },
+    ],
+    reports: ["7000:quiet:model:0:2000"],
+  },
+  {
+    name: "history moves nothing: a replayed tool result neither ends the tool nor clears the quiet",
+    steps: [
+      { at: 0, open: true },
+      { at: 1000, line: toolUse("t1") },
+      { at: 6000, look: true },
+      { at: 7000, line: history },
+      { at: 60_000, look: true },
+    ],
+    reports: ["6000:quiet:tool:1:1000"],
   },
   {
     name: "the turn's close clears a pending quiet, and lines after it open nothing",
@@ -183,7 +205,7 @@ const ROWS: readonly Row[] = [
       { at: 0, open: true },
       { at: 5000, look: true },
       { at: 6000, close: true },
-      { at: 7000, line: delta("background-agent") },
+      { at: 7000, line: output("background-agent") },
       { at: 7000, line: toolUse("late") },
       { at: 60_000, look: true },
     ],
@@ -208,17 +230,6 @@ test.each(ROWS.map((row) => [row.name, row] as const))("a pipe seat's model outp
 test("the launcher's one timer is due at the grace after the silence began, and never between turns", () => {
   const open = turnOpened(OPENED_AT);
   expect(quietDueAt(open, GRACE_MS)).toBe(OPENED_AT + GRACE_MS);
-  expect(quietDueAt(afterLine(open, modelLineOf(delta()), WROTE_AT), GRACE_MS)).toBe(WROTE_AT + GRACE_MS);
+  expect(quietDueAt(afterLine(open, output(), WROTE_AT), GRACE_MS)).toBe(WROTE_AT + GRACE_MS);
   expect(quietDueAt(turnClosed(), GRACE_MS)).toBeUndefined();
-});
-
-test("a stream event is read without parsing it whole, its subagent named by its own field", () => {
-  expect(modelLineOf(delta())).toEqual({ isOutput: true, under: undefined, started: [], ended: [] });
-  expect(modelLineOf(delta("agent"))).toEqual({ isOutput: true, under: "agent", started: [], ended: [] });
-  expect(modelLineOf(`${delta().slice(0, 60)}`)).toEqual({
-    isOutput: true,
-    under: undefined,
-    started: [],
-    ended: [],
-  });
 });

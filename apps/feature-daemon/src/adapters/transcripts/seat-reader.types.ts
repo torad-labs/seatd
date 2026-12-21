@@ -1,4 +1,4 @@
-import type { ToolRecordRules, TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import type { ModelRecordRules, TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
 import type { ActivityRecord, ActivityRecordRules } from "#kernel/activity-record.ts";
 import type { Clock } from "#kernel/clock.port.ts";
@@ -43,8 +43,14 @@ interface TranscriptAsk {
   readonly record?: ActivityRecordRules | undefined;
   /** Whether the newest assistant text is read too. */
   readonly hasAssistant: boolean;
-  /** The seat profile's rules for its tool uses, when the transcript's model output is read too. */
-  readonly tools?: ToolRecordRules | undefined;
+  /** The seat profile's rules for its model's output, when that is read too. */
+  readonly model?: TranscriptModelAsk | undefined;
+}
+
+/** The rules a transcript's model output is read by: where a record keeps its time, and `status.transcript.model`. */
+interface TranscriptModelAsk {
+  readonly timestamp: string;
+  readonly model: ModelRecordRules;
 }
 
 /** What one seat's transcript says. */
@@ -156,4 +162,5 @@ export type {
   SeatTableRow,
   TranscriptAsk,
   TranscriptEvidence,
+  TranscriptModelAsk,
 };

@@ -8,8 +8,8 @@ import type { SeatTable, TranscriptAsk, TranscriptEvidence } from "./seat-reader
 import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import { readTranscriptActivity } from "./transcript-activity.adapter.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
+import { readTranscriptModelOutput } from "./transcript-model-output.adapter.ts";
 import type { TranscriptAdapterDeps } from "./transcript-seats.types.ts";
-import { readTranscriptModelOutput } from "./transcript-tools.adapter.ts";
 
 /*
  * The reads the seat reader makes for the daemon (seat-reader-child.adapter.ts): a seat's processes, through the
@@ -131,9 +131,8 @@ function readLocated(
     );
   }
   let model: TranscriptModelOutput | undefined;
-  if (ask.tools !== undefined) {
-    const rules = ask.tools;
-    // The file's stamp holds its modification time, so a remembered read never answers an older `grewAt`.
+  if (ask.model !== undefined) {
+    const rules = ask.model;
     model = rememberedRead(memory.models, { key: JSON.stringify([path, rules]), path }, () =>
       readTranscriptModelOutput(path, rules),
     );
@@ -170,7 +169,7 @@ function createSeatReadingWork(settings: SeatReadingSettings): SeatReadingWork {
         program = transcripts.readProcessActivity(seat, ask.record);
       }
       let path: string | undefined;
-      if (ask.turn !== undefined || ask.hasAssistant || ask.tools !== undefined) {
+      if (ask.turn !== undefined || ask.hasAssistant || ask.model !== undefined) {
         path = transcripts.locate(seat)?.path;
       }
       if (path === undefined) {

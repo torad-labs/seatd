@@ -5,7 +5,7 @@ import { isJsonRecord } from "./json-shape.ts";
  * matches a record whose fields equal its `match`, a dotted name reaching into an object, and reads the string at its
  * `field`. A rule with `each` reads the record's list at that name, item by item, an item counting when its fields
  * equal the rule's `where`, and reads `field` on the item. The inbox reads a message's fate with them, and status
- * reads which tool uses a turn still runs.
+ * reads which tool uses a turn still runs and which records move the start of a model's silence.
  */
 
 const PATH_SEPARATOR = ".";
@@ -16,6 +16,19 @@ interface RecordRule {
   readonly each?: string | undefined;
   readonly where?: Readonly<Record<string, string>> | undefined;
   readonly field: string;
+}
+
+/** A field's wanted value: a literal string, or a literal boolean for a program's flags. */
+type FieldValue = string | boolean;
+
+/**
+ * One rule of an ordered list: the first rule whose `match` a record meets decides whether the record is the turn's
+ * progress (the model's output, the turn's opening, a tool's end), which moves the start of a model's silence. A record
+ * no rule matches is not.
+ */
+interface SinceRule {
+  readonly isProgress: boolean;
+  readonly match: Readonly<Record<string, FieldValue>>;
 }
 
 /** The rules that name a tool use's start and its end. */
@@ -36,7 +49,7 @@ function valueAt(record: unknown, field: string): unknown {
   return value;
 }
 
-function isRecordMatch(record: unknown, match: Readonly<Record<string, string>>): boolean {
+function isRecordMatch(record: unknown, match: Readonly<Record<string, FieldValue>>): boolean {
   return Object.entries(match).every(([field, wanted]) => valueAt(record, field) === wanted);
 }
 
@@ -80,5 +93,10 @@ function hasToolRecord(records: readonly unknown[], rules: ToolUseRules): boolea
   return records.some((record) => all.some((rule) => ruleValues(record, rule).length > 0));
 }
 
-export type { RecordRule, ToolUseRules };
-export { hasToolRecord, isRecordMatch, ruleValues, runningToolUses, valueAt };
+/** Whether a record moves the start of a model's silence: the first rule it matches says, and none means no. */
+function movesSince(record: unknown, rules: readonly SinceRule[]): boolean {
+  return rules.find((rule) => isRecordMatch(record, rule.match))?.isProgress === true;
+}
+
+export type { FieldValue, RecordRule, SinceRule, ToolUseRules };
+export { hasToolRecord, isRecordMatch, movesSince, ruleValues, runningToolUses, valueAt };

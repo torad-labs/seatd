@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { appendFileSync, utimesSync } from "node:fs";
-import type { ToolRecordRules } from "#features/harnesses/harness.types.ts";
+import { appendFileSync } from "node:fs";
 import type { ActivityRecordRules } from "#kernel/activity-record.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
@@ -14,6 +13,7 @@ import {
   writeFile,
 } from "./_transcript-locator-fixtures.ts";
 import { PROCESS_START_MS, SECOND_MS } from "./_transcript-moments.ts";
+import type { TranscriptModelAsk } from "./seat-reader.types.ts";
 import { createSeatReadingWork, type SeatReadingWork } from "./seat-reading.adapter.ts";
 import type { SeatProcess } from "./transcript-locator.adapter.ts";
 
@@ -31,20 +31,31 @@ const RESUMED = "cfb182dd-0000-4000-8000-000000000001";
 const SESSION = "e2955dba-0000-4000-8000-000000000002";
 const PROCESS: SeatProcess = { pid: 4101, startedAtMs: PROCESS_START_MS };
 const IDLE_AT = "2026-10-16T12:00:05.000Z";
-const GREW_SECONDS = 1_797_822_000;
-/** Claude Code's profile's tool records (`status.tools` in default-profiles.json). */
-const CLAUDE_TOOLS: ToolRecordRules = {
-  started: [
-    { match: { type: "assistant" }, each: "message.content", where: { type: "tool_use" }, field: "id" },
-  ],
-  ended: [
-    {
-      match: { type: "user" },
-      each: "message.content",
-      where: { type: "tool_result" },
-      field: "tool_use_id",
+const TOOL_AT = "2026-10-16T12:00:09.000Z";
+const RETRY_AT = "2026-10-16T12:00:30.000Z";
+/** Claude Code's profile's rules for its model's output (`status.transcript` in default-profiles.json). */
+const CLAUDE_MODEL: TranscriptModelAsk = {
+  timestamp: "timestamp",
+  model: {
+    since: [
+      { isProgress: false, match: { type: "assistant", isApiErrorMessage: true } },
+      { isProgress: true, match: { type: "assistant" } },
+      { isProgress: true, match: { type: "user" } },
+    ],
+    tools: {
+      started: [
+        { match: { type: "assistant" }, each: "message.content", where: { type: "tool_use" }, field: "id" },
+      ],
+      ended: [
+        {
+          match: { type: "user" },
+          each: "message.content",
+          where: { type: "tool_result" },
+          field: "tool_use_id",
+        },
+      ],
     },
-  ],
+  },
 };
 const TURN_RULES: ActivityRecordRules = {
   timestamp: "timestamp",
@@ -132,28 +143,33 @@ describe("a seat's reader asked for its transcript", () => {
     });
   });
 
-  test("answers when the transcript last grew and who its turn waits on, never a remembered answer once it grew", () => {
+  test("answers when the model last wrote and who its turn waits on, read again once the transcript grows", () => {
     withHome((homeDir) => {
       const { reading } = rigged(homeDir);
       const path = claudeTranscriptPath(homeDir, WORK_DIR, SESSION);
-      const tools = CLAUDE_TOOLS;
-      utimesSync(path, GREW_SECONDS, GREW_SECONDS);
+      const model = CLAUDE_MODEL;
 
-      expect(reading.transcript(SEAT, { hasAssistant: false, tools }).model).toEqual({
-        grewAt: GREW_SECONDS * SECOND_MS,
+      expect(reading.transcript(SEAT, { hasAssistant: false, model }).model).toEqual({
+        since: Date.parse(IDLE_AT),
         waitingOn: "model",
         openTools: 0,
       });
       appendFileSync(
         path,
-        `${JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1" }] } })}\n`,
+        `${JSON.stringify({ type: "assistant", timestamp: TOOL_AT, message: { content: [{ type: "tool_use", id: "t1" }] } })}\n`,
       );
-      utimesSync(path, GREW_SECONDS + 1, GREW_SECONDS + 1);
-
-      expect(reading.transcript(SEAT, { hasAssistant: false, tools }).model).toEqual({
-        grewAt: (GREW_SECONDS + 1) * SECOND_MS,
+      expect(reading.transcript(SEAT, { hasAssistant: false, model }).model).toEqual({
+        since: Date.parse(TOOL_AT),
         waitingOn: "tool",
         openTools: 1,
+      });
+      // The program's own record of a retried request grows the file and moves nothing.
+      appendFileSync(
+        path,
+        `${JSON.stringify({ type: "system", subtype: "api_error", timestamp: RETRY_AT })}\n`,
+      );
+      expect(reading.transcript(SEAT, { hasAssistant: false, model }).model).toMatchObject({
+        since: Date.parse(TOOL_AT),
       });
     });
   });

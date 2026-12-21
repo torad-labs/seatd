@@ -20,8 +20,8 @@ import { createStatusTranscriptMemory } from "./status-transcript.memory.ts";
 
 const builder = seatNamed("builder-a");
 const READ_AT = 1000;
-const GREW_AT = 900;
-const TOOL_AT_WORK: TranscriptModelOutput = { grewAt: GREW_AT, waitingOn: "tool", openTools: 1 };
+const SILENT_SINCE = 900;
+const TOOL_AT_WORK: TranscriptModelOutput = { since: SILENT_SINCE, waitingOn: "tool", openTools: 1 };
 
 function world(): {
   readonly readings: StatusReading[];

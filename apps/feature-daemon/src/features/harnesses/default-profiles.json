@@ -288,25 +288,32 @@
           { "state": "working", "match": { "type": "assistant" } },
           { "state": "working", "match": { "type": "progress" } },
           { "state": "idle", "match": { "type": "system", "subtype": "turn_duration" } }
-        ]
-      },
-      "tools": {
-        "started": [
-          {
-            "match": { "type": "assistant" },
-            "each": "message.content",
-            "where": { "type": "tool_use" },
-            "field": "id"
-          }
         ],
-        "ended": [
-          {
-            "match": { "type": "user" },
-            "each": "message.content",
-            "where": { "type": "tool_result" },
-            "field": "tool_use_id"
+        "model": {
+          "since": [
+            { "isProgress": false, "match": { "type": "assistant", "isApiErrorMessage": true } },
+            { "isProgress": true, "match": { "type": "assistant" } },
+            { "isProgress": true, "match": { "type": "user" } }
+          ],
+          "tools": {
+            "started": [
+              {
+                "match": { "type": "assistant" },
+                "each": "message.content",
+                "where": { "type": "tool_use" },
+                "field": "id"
+              }
+            ],
+            "ended": [
+              {
+                "match": { "type": "user" },
+                "each": "message.content",
+                "where": { "type": "tool_result" },
+                "field": "tool_use_id"
+              }
+            ]
           }
-        ]
+        }
       },
       "waiting": [
         {

@@ -1,5 +1,3 @@
-import { topLevelStringOf } from "./pipe-json-field.policy.ts";
-
 /*
  * When a pipe seat's model last wrote, read from the stream-json lines its program writes to Desktop: Claude Code's
  * own, and the translators' for agy and codex, which the launcher relays the same way. A turn's silence counts from
@@ -7,12 +5,19 @@ import { topLevelStringOf } from "./pipe-json-field.policy.ts";
  * on, since the model owes the next output from then. Silence is a fact about output, never a verdict: whether the
  * model or a tool is owed the next line is reported beside it, for a watcher to judge.
  *
- * Model output is an `assistant` line or a `stream_event`, a subagent's included: a subagent's model writing is the
- * seat's model at work. A tool is open from the program's own `tool_use` to its `tool_result`; a subagent's tool uses
- * and results stay inside the subagent. An open tool a subagent's lines have come under is the subagent, whose model
- * owes the output; an open tool none has come under is a tool at work. Nothing else counts: a `result`, a control
- * request or answer, a `system` line. Lines outside an open turn are read as nothing, as a background subagent's after
- * its turn's `result`.
+ * The policy reads each line as the open turn's owner names it, never the line's text, so whether a line is history
+ * is decided once, where replays and duplicates are told apart. Model output is an `assistant` line that carries no
+ * `error` (Claude Code marks the message of a request its model's API failed with one) or a `stream_event`, a
+ * subagent's included: a subagent's model writing is the seat's model at work. A tool result is a user line not marked
+ * a replay. History is a line shown again: a replayed or duplicate line, a user echo marked a replay, or a finished
+ * turn's result taken back. Everything else is the program's own and moves nothing: a `system` line such as
+ * `api_retry`, an API error's message, a `result`, a control request or answer. A program retrying its request to the
+ * model for an hour is silent for an hour.
+ *
+ * A tool is open from the program's own tool use to its result; a subagent's tool uses and results stay inside the
+ * subagent. An open tool a subagent's lines have come under is the subagent, whose model owes the output; an open
+ * tool none has come under is a tool at work. Lines outside an open turn are read as nothing, as a background
+ * subagent's after its turn's `result`.
  *
  * The launcher tells the daemon of edges, never of each line: `quiet` once the turn has been silent for the grace
  * (again when what it waits on changes, or a tool's end moves the silence's start), and `flowing` at the first model
@@ -20,21 +25,15 @@ import { topLevelStringOf } from "./pipe-json-field.policy.ts";
  * report at all.
  */
 
-const STREAM_EVENT_PREFIX = '{"type":"stream_event"';
-const PARENT_FIELD = "parent_tool_use_id";
-const OUTPUT_TYPES: ReadonlySet<string> = new Set(["assistant", "stream_event"]);
-
-/** What one line says of the model's output. */
-interface ModelLine {
-  /** An `assistant` line or a `stream_event`. */
-  readonly isOutput: boolean;
-  /** The tool use whose subagent wrote the line; undefined for the program's own line. */
-  readonly under: string | undefined;
-  /** The program's own tool uses the line starts. */
-  readonly started: readonly string[];
-  /** The program's own tool uses the line ends. */
-  readonly ended: readonly string[];
-}
+/**
+ * One line, as the open turn's owner names it. `under` is the tool use whose subagent wrote it, undefined for the
+ * program's own line; `started` and `ended` are the tool uses it starts and ends.
+ */
+type ModelLine =
+  | { readonly kind: "output"; readonly under: string | undefined; readonly started: readonly string[] }
+  | { readonly kind: "toolResult"; readonly under: string | undefined; readonly ended: readonly string[] }
+  | { readonly kind: "history" }
+  | { readonly kind: "other" };
 
 /** Who owes the turn its next output once it is silent. */
 type WaitingOn = "model" | "tool";
@@ -63,80 +62,6 @@ type ModelReport =
 
 const NO_TURN: ModelOutputState = { since: undefined, cause: "turn", openTools: new Map() };
 const FLOWING: ModelReport = { state: "flowing" };
-const NOTHING: ModelLine = { isOutput: false, under: undefined, started: [], ended: [] };
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function nonEmpty(value: unknown): string | undefined {
-  if (typeof value === "string" && value.length > 0) {
-    return value;
-  }
-  return undefined;
-}
-
-/** The string at `field` of a block of the message's content whose `type` is `blockType`, or undefined. */
-function blockId(block: unknown, blockType: string, field: string): string | undefined {
-  if (isRecord(block) && block.type === blockType) {
-    return nonEmpty(block[field]);
-  }
-  return undefined;
-}
-
-/** The string at `field` of each block in the message's content whose `type` is `blockType`. */
-function contentIds(record: Readonly<Record<string, unknown>>, blockType: string, field: string): string[] {
-  const { message } = record;
-  if (!(isRecord(message) && Array.isArray(message.content))) {
-    return [];
-  }
-  const ids: string[] = [];
-  for (const block of message.content) {
-    const id = blockId(block, blockType, field);
-    if (id !== undefined) {
-      ids.push(id);
-    }
-  }
-  return ids;
-}
-
-function parsedRecord(line: string): Readonly<Record<string, unknown>> | undefined {
-  try {
-    const value: unknown = JSON.parse(line);
-    if (isRecord(value)) {
-      return value;
-    }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
-  return undefined;
-}
-
-/** Reads one line. A stream event, the bulk of a turn, is read without parsing it whole. */
-function modelLineOf(line: string): ModelLine {
-  if (line.startsWith(STREAM_EVENT_PREFIX)) {
-    return { ...NOTHING, isOutput: true, under: nonEmpty(topLevelStringOf(line, PARENT_FIELD)) };
-  }
-  const record = parsedRecord(line);
-  const type = record?.type;
-  if (record === undefined || typeof type !== "string") {
-    return NOTHING;
-  }
-  const under = nonEmpty(record[PARENT_FIELD]);
-  if (OUTPUT_TYPES.has(type)) {
-    let started: string[] = [];
-    if (type === "assistant" && under === undefined) {
-      started = contentIds(record, "tool_use", "id");
-    }
-    return { isOutput: true, under, started, ended: [] };
-  }
-  if (type === "user" && under === undefined) {
-    return { ...NOTHING, ended: contentIds(record, "tool_result", "tool_use_id") };
-  }
-  return { ...NOTHING, under };
-}
 
 /** A turn opened: its silence counts from now, with no tool open. */
 function turnOpened(now: number): ModelOutputState {
@@ -148,56 +73,60 @@ function turnClosed(): ModelOutputState {
   return NO_TURN;
 }
 
+type WrittenLine = Extract<ModelLine, { readonly kind: "output" | "toolResult" }>;
+
 /** A subagent's line: it marks the tool it came under, and its model's output ends the silence. */
 function afterSubagentLine(
   state: ModelOutputState,
-  line: ModelLine & { readonly under: string },
-  now: number,
+  options: { readonly line: WrittenLine; readonly under: string; readonly now: number },
 ): ModelOutputState {
+  const { line, under, now } = options;
   let { openTools } = state;
-  if (openTools.get(line.under) === false) {
+  if (openTools.get(under) === false) {
     const marked = new Map(openTools);
-    marked.set(line.under, true);
+    marked.set(under, true);
     openTools = marked;
   }
-  if (line.isOutput) {
+  if (line.kind === "output") {
     return { since: now, cause: "output", openTools };
   }
   return { ...state, openTools };
 }
 
-/** The program's own line: its tool uses open and close, and its output ends the silence. */
-function afterOwnLine(state: ModelOutputState, line: ModelLine, now: number): ModelOutputState {
-  const ended = line.ended.filter((id) => state.openTools.has(id));
-  if (!line.isOutput && line.started.length === 0 && ended.length === 0) {
+/** The program's own output: the tool uses it starts open, and it ends the silence. */
+function afterOwnOutput(state: ModelOutputState, started: readonly string[], now: number): ModelOutputState {
+  const openTools = new Map(state.openTools);
+  for (const id of started) {
+    openTools.set(id, false);
+  }
+  return { since: now, cause: "output", openTools };
+}
+
+/** The program's own tool results: an open tool's end moves the silence to the model. */
+function afterOwnResults(state: ModelOutputState, ended: readonly string[], now: number): ModelOutputState {
+  const closing = ended.filter((id) => state.openTools.has(id));
+  if (closing.length === 0) {
     return state;
   }
   const openTools = new Map(state.openTools);
-  for (const id of line.started) {
-    openTools.set(id, false);
-  }
-  for (const id of ended) {
+  for (const id of closing) {
     openTools.delete(id);
   }
-  if (line.isOutput) {
-    return { since: now, cause: "output", openTools };
-  }
-  if (ended.length > 0) {
-    return { since: now, cause: "toolEnded", openTools };
-  }
-  return { ...state, openTools };
+  return { since: now, cause: "toolEnded", openTools };
 }
 
-/** The state after one line the program wrote at `now`. */
+/** The state after one line the program wrote at `now`. History and the program's own lines move nothing. */
 function afterLine(state: ModelOutputState, line: ModelLine, now: number): ModelOutputState {
-  if (state.since === undefined) {
+  if (state.since === undefined || line.kind === "history" || line.kind === "other") {
     return state;
   }
-  const { under } = line;
-  if (under !== undefined) {
-    return afterSubagentLine(state, { ...line, under }, now);
+  if (line.under !== undefined) {
+    return afterSubagentLine(state, { line, under: line.under, now });
   }
-  return afterOwnLine(state, line, now);
+  if (line.kind === "output") {
+    return afterOwnOutput(state, line.started, now);
+  }
+  return afterOwnResults(state, line.ended, now);
 }
 
 /** A tool none of a subagent's lines came under is at work; otherwise the model owes the output. */
@@ -260,5 +189,5 @@ function quietDueAt(state: ModelOutputState, graceMs: number): number | undefine
   return state.since + graceMs;
 }
 
-export type { ModelOutputState, ModelReport };
-export { afterLine, modelLineOf, quietDueAt, reportDue, turnClosed, turnOpened };
+export type { ModelLine, ModelOutputState, ModelReport };
+export { afterLine, quietDueAt, reportDue, turnClosed, turnOpened };

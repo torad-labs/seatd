@@ -136,10 +136,12 @@ export const STATUS_KEYS: readonly string[] = [
   "idleAfterMs",
   "transcript",
   "record",
-  "tools",
 ];
 export const TOOL_RECORD_KEYS: readonly string[] = ["started", "ended"];
 export const ACTIVITY_RECORD_KEYS: readonly string[] = ["timestamp", "rules"];
+export const TRANSCRIPT_STATUS_KEYS: readonly string[] = [...ACTIVITY_RECORD_KEYS, "model"];
+export const MODEL_RECORD_KEYS: readonly string[] = ["since", "tools"];
+export const SINCE_RULE_KEYS: readonly string[] = ["isProgress", "match"];
 export const ACTIVITY_RULE_KEYS: readonly string[] = ["state", "match"];
 export const SCREEN_STATE_KEYS: readonly string[] = [
   "placeholder",
