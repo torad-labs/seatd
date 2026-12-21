@@ -1,6 +1,7 @@
 import { createSeatdClient, type SeatdClient } from "@seatd/client/seatd-client";
 import type { StatusResult } from "@seatd/protocol/verb-results-status";
 import { DEFAULT_LIBRARY_PATH } from "@seatd/screen-engine/rio-screen-library";
+import { reapWithThisRun } from "./_holder-reaper.ts";
 
 const ROOT = Bun.fileURLToPath(new URL("../../..", import.meta.url)).replace(/\/$/u, "");
 const WAIT_MS = 10_000;
@@ -193,6 +194,8 @@ export async function holderActivityRig(
     daemon: undefined,
     host: undefined,
   };
+  // A suite's rig is closed by its test or its `afterAll`; this ends the holder with the run when neither did.
+  reapWithThisRun(state.holder);
   try {
     await until(
       async () =>

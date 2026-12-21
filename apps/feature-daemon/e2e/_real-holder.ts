@@ -1,5 +1,6 @@
 import { onTestFinished } from "bun:test";
 import { hostFacts } from "#adapters/transcripts/_process-scope-fixtures.ts";
+import { reapWithThisRun } from "./_holder-reaper.ts";
 
 /*
  * The real terminal holder, `seatd-holder`, run from its source on a test's own root, beside the feature
@@ -11,6 +12,8 @@ const HOLDER_MAIN = `${import.meta.dir}/../../terminal-holder/src/main.ts`;
 const WAIT_MS = 8000;
 /** How often a wait asks again. */
 const POLL_MS = 20;
+/** How long a process stopped by its identity has to end on SIGTERM before it is killed. */
+const SAME_PROCESS_STOP_MS = 2000;
 
 async function collect(
   stream: ReadableStream<Uint8Array>,
@@ -21,48 +24,6 @@ async function collect(
     sink.text += decoder.decode(chunk, { stream: true });
     sink.wake();
   }
-}
-
-/**
- * A holder outlives the process that started it by design, so a test run that ends before the holder's own cleanup
- * runs would leave it running, a child of nothing. A test's cleanup can be skipped: Bun skips the cleanups registered
- * after one that fails, and emits no `exit` for a test run to end children at. So each holder gets a reaper, a shell
- * whose stdin this process holds open: once this process has gone, the pipe closes and the reaper ends the holder if
- * it is still the same process, told apart from a later one given its pid by its start time. When the holder ends
- * first, its reaper is let go and ends nothing.
- */
-const REAPER = `pid=$1
-start=$(ps -o lstart= -p "$pid" 2>/dev/null)
-[ -n "$start" ] || exit 0
-cat >/dev/null
-same() { [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" = "$start" ]; }
-same || exit 0
-kill -TERM "$pid" 2>/dev/null
-tries=0
-while same && [ "$tries" -lt 40 ]; do sleep 0.1; tries=$((tries + 1)); done
-same && kill -KILL "$pid" 2>/dev/null
-exit 0`;
-
-/** Once the holder has ended, closes its reaper's stdin, which lets the reaper go without its ending anything. */
-async function letGoOnceEnded(
-  exited: Promise<number>,
-  reaper: { readonly stdin: Bun.FileSink },
-): Promise<void> {
-  await exited;
-  await reaper.stdin.end();
-}
-
-/** Starts the reaper for `holder`, and lets it go once the holder has ended. */
-function reapWithThisRun(holder: { readonly pid: number; readonly exited: Promise<number> }): void {
-  const reaper = Bun.spawn(["/bin/sh", "-c", REAPER, "reaper", String(holder.pid)], {
-    stdin: "pipe",
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  reaper.unref();
-  letGoOnceEnded(holder.exited, reaper).catch((error: unknown): void => {
-    process.stderr.write(`a holder's reaper could not be let go: ${String(error)}\n`);
-  });
 }
 
 /** Test children must be reaped even when readiness or graceful termination times out. */
@@ -140,8 +101,8 @@ export async function startRealHolder(root: string): Promise<RealHolder> {
     stdout: "ignore",
     stderr: "pipe",
   });
-  reapWithThisRun(holder);
   onTestFinished(() => stopStartedHolder(holder));
+  reapWithThisRun(holder);
   const listening = new Promise<void>((settle: () => void): void => {
     sink.wake = (): void => {
       if (sink.text.includes("the holder is listening")) {
@@ -209,6 +170,24 @@ export function stateOfProcess(pid: number, identity: string): "running" | "gone
     return "running";
   }
   return "gone";
+}
+
+/**
+ * Ends the process `identityOf` named, and only that process: each signal goes only while the process at its pid is
+ * still that one, so a later process given its pid is never signalled, and one the host will not read is left alone.
+ */
+export async function stopSameProcess(pid: number, identity: string): Promise<void> {
+  if (stateOfProcess(pid, identity) !== "running") {
+    return;
+  }
+  process.kill(pid, "SIGTERM");
+  const deadline = Date.now() + SAME_PROCESS_STOP_MS;
+  while (stateOfProcess(pid, identity) === "running" && Date.now() < deadline) {
+    await Bun.sleep(POLL_MS);
+  }
+  if (stateOfProcess(pid, identity) === "running") {
+    process.kill(pid, "SIGKILL");
+  }
 }
 
 /** Whether a process of this pid still runs: the host reads it, and a zombie waiting to be reaped reads as absent. */

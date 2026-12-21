@@ -1,5 +1,5 @@
 import { describe, expect, test } from "@seatd/host/_seated-tests";
-import { stateOfProcess, stopHolderProcess } from "./_real-holder.ts";
+import { stateOfProcess, stopSameProcess } from "./_real-holder.ts";
 
 /*
  * A real holder a test starts ends with that test. A holder outlives the process that started it by design, so a test
@@ -11,7 +11,7 @@ const LEFT_BY_A_THROW = `${import.meta.dir}/_holder-left-by-a-throw.ts`;
 const HOLDER = /^holder (?<identity>(?<pid>\d+)@\S+)$/mu;
 const ONE_FAILURE = /^ 1 fail$/mu;
 /** How long a holder whose run has exited may take to end, well inside the test's own time. */
-const SETTLE_MS = 3000;
+const SETTLE_MS = 3500;
 const POLL_MS = 50;
 
 interface FixtureRun {
@@ -57,13 +57,6 @@ async function settled(run: FixtureRun): Promise<void> {
   }
 }
 
-/** Ends the run's holder only while it is still that same process, never a later one given its pid. */
-async function stopIfStillRunning(run: FixtureRun): Promise<void> {
-  if (holderState(run) === "running") {
-    await stopHolderProcess(run.pid);
-  }
-}
-
 describe("a real holder ends with the test that started it", () => {
   test("a test that throws before stopping its holder has it stopped by the holder's own cleanup", async () => {
     const run = await runFixture(false);
@@ -82,7 +75,7 @@ describe("a real holder ends with the test that started it", () => {
         holder: "gone",
       });
     } finally {
-      await stopIfStillRunning(run);
+      await stopSameProcess(run.pid, run.identity);
     }
   });
 
@@ -97,7 +90,7 @@ describe("a real holder ends with the test that started it", () => {
         holder: holderState(run),
       }).toEqual({ code: 1, earlierCleanupFailed: true, holder: "gone" });
     } finally {
-      await stopIfStillRunning(run);
+      await stopSameProcess(run.pid, run.identity);
     }
   });
 });
