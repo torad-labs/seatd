@@ -4,7 +4,7 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 /*
  * The one writer of the translator's queue (`AcpSessionState.queuedActions`): what waits for `agy`, in the order it
  * will be given. The session holds the queue read-only; the writable array behind it is kept here, so the compiler
- * refuses any other way to change it. Where an action goes is decided by its own rules (a mode barrier, Send now's
+ * and the `queue-written-by-its-owner` rule refuse any other way to change it. Where an action goes is decided by its own rules (a mode barrier, Send now's
  * place, the send order of refused steers); what may change the queue is only these operations, by family:
  *
  *   admission     admitToQueue           new work joins, at its decided place
@@ -22,31 +22,18 @@ import type { QueuedUserAction } from "./acp-turn-steer.types.ts";
 
 type Queue = AcpSessionState["queuedActions"];
 
-/** The writable array behind each session's queue, found by the read-only view the session holds. */
-const WRITABLE = new WeakMap<Queue, QueuedAction[]>();
-
-function refuseWrite(): never {
-  throw new TypeError("the translator's queue changes only through acp-scheduler.service.ts");
-}
-
 /**
- * What the session holds: a live view of its queue that reads like the array and refuses every write, so neither a
- * cast nor `Object.assign` nor an array method borrowed by `call` reaches the array behind it.
+ * Each session's queue, as made here. The session holds it typed read-only; a cast, `Object.assign` or an array
+ * method borrowed by `call` would still reach it, so the `queue-written-by-its-owner` rule refuses those in every other
+ * file. The queue is read on every turn and stays a plain array, which reads at the engine's own speed.
  */
-const READ_ONLY: ProxyHandler<QueuedAction[]> = {
-  set: refuseWrite,
-  defineProperty: refuseWrite,
-  deleteProperty: refuseWrite,
-  setPrototypeOf: refuseWrite,
-  preventExtensions: refuseWrite,
-};
+const WRITABLE = new WeakMap<Queue, QueuedAction[]>();
 
 /** A session's queue, empty, which only this file can change. */
 function createQueue(): Queue {
   const queue: QueuedAction[] = [];
-  const view: Queue = new Proxy(queue, READ_ONLY);
-  WRITABLE.set(view, queue);
-  return view;
+  WRITABLE.set(queue, queue);
+  return queue;
 }
 
 function writableOf(state: Pick<AcpSessionState, "queuedActions">): QueuedAction[] {
