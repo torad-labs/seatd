@@ -4,11 +4,10 @@ import { runTurnInboxRepositoryContract } from "#features/messaging/turn-inbox.r
 import type { StoredTurnMessage } from "#features/messaging/turn-inbox.types.ts";
 import { createMemoryLogger } from "#kernel/logger.memory.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
 import { createTurnInboxRepositorySqlite } from "./turn-inbox.sqlite.ts";
 
-/** File-backed coverage: surviving a restart needs a file. Each test owns its file. */
-const TEMPORARY_ROOT = "/tmp/sqlite-turn-inbox";
 const ADMITTED_AT = 1000;
 const FINAL_AT = 5000;
 
@@ -182,10 +181,10 @@ describe("the SQLite turn inbox's checks", () => {
   });
 });
 
+/** File-backed coverage: surviving a restart needs a file. Each test owns its file. */
 describe("the SQLite turn inbox across a restart", () => {
   test("a message stored by one daemon is found, open, by the next one to open the file", () => {
-    Bun.spawnSync(["mkdir", "-p", TEMPORARY_ROOT]);
-    const path = `${TEMPORARY_ROOT}/seatd-${crypto.randomUUID()}.db`;
+    const path = ownDatabasePath("sqlite-turn-inbox");
     try {
       const message = waitingMessage("m-1");
       {
@@ -197,7 +196,7 @@ describe("the SQLite turn inbox across a restart", () => {
       expect(repository.openOf(message.seat)).toEqual([message]);
       expect(repository.find(message.seat, message.id)).toEqual(message);
     } finally {
-      Bun.spawnSync(["rm", "-f", path, `${path}-wal`, `${path}-shm`]);
+      removeOwnDatabase(path);
     }
   });
 });

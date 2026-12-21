@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
 import { runSeatNameRepositoryContract } from "#features/seats/seat-name.repository.contract.ts";
+import { ownDatabasePath, removeOwnDatabase } from "./_own-database-file.ts";
 import { SEATD_MIGRATIONS } from "./migrations.ts";
 import { createSeatNameRepositorySqlite, SEAT_NAME_PIPE_MIGRATION_SQL } from "./seat-name.sqlite.ts";
 import { openSeatdDatabase } from "./seatd-database.ts";
@@ -16,14 +17,12 @@ runSeatNameRepositoryContract("the renames of running seats in seatd.db", () =>
   createSeatNameRepositorySqlite(openDatabases.use(openSeatdDatabase({ path: ":memory:" })).database),
 );
 
-const TEMPORARY_ROOT = "/tmp/sqlite-adapter";
 /** The schema before the migration that marked the renames of pipe seats. */
 const SCHEMA_BEFORE_PIPE_MARK: number = SEATD_MIGRATIONS.indexOf(SEAT_NAME_PIPE_MIGRATION_SQL);
 
 describe("a seatd.db a daemon before the pipe mark left", () => {
   test("reads its renames back as the renames of seats the terminal holder hands on", () => {
-    Bun.spawnSync(["mkdir", "-p", TEMPORARY_ROOT]);
-    const path = `${TEMPORARY_ROOT}/seat-names-${crypto.randomUUID()}.db`;
+    const path = ownDatabasePath("sqlite-seat-names");
     try {
       const older = new Database(path, { create: true, strict: true });
       for (const migration of SEATD_MIGRATIONS.slice(0, SCHEMA_BEFORE_PIPE_MARK)) {
@@ -37,7 +36,7 @@ describe("a seatd.db a daemon before the pipe mark left", () => {
         { seat: "eli-1", name: "seatd-dev-composer", isPipe: false },
       ]);
     } finally {
-      Bun.spawnSync(["rm", "-f", path, `${path}-wal`, `${path}-shm`]);
+      removeOwnDatabase(path);
     }
   });
 });
