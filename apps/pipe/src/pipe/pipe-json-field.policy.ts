@@ -126,33 +126,4 @@ function topLevelStringOf(text: string, name: string): string | undefined {
   return undefined;
 }
 
-/**
- * Whether the object's own field `name` is the literal `true`, read as a JSON reader would: of a name written twice,
- * the last counts. False when it has none, or its value has not come yet.
- */
-function topLevelTrueOf(text: string, name: string): boolean {
-  const reader: Reader = { depth: 0, place: "other" };
-  let isTrue = false;
-  let at = 0;
-  while (at < text.length) {
-    const code = text.charCodeAt(at);
-    if (reader.depth === 1 && reader.place === "wanted" && code > SPACE && code !== COLON) {
-      isTrue = text.startsWith("true", at);
-      reader.place = "other";
-    }
-    at += 1;
-    if (code === QUOTE) {
-      const end = stringEndOf(text, at - 1);
-      if (end === -1) {
-        return isTrue;
-      }
-      stepOverString(reader, text, { at: at - 1, name });
-      at = end + 1;
-    } else {
-      stepOver(reader, code);
-    }
-  }
-  return isTrue;
-}
-
-export { topLevelStringOf, topLevelTrueOf };
+export { topLevelStringOf };

@@ -3,12 +3,12 @@ import {
   type DesktopRequest,
   type InputKey,
   type RequestAnswer,
-  replayedEchoOf,
   resultOwnerOf,
   type SeatLine,
   seatLineOf,
   uuidOfUserLine,
 } from "./pipe-open-turn.policy.ts";
+import { replayedEchoOf } from "./pipe-replayed-echo.policy.ts";
 
 /**
  * Reads lines for one program under a Desktop pipe seat (`pipe-open-turn.service.ts`) into what it has open with
