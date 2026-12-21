@@ -1,7 +1,6 @@
 import type { AcpConnection, JsonRecord, JsonValue, ToolCard } from "./acp.types.ts";
-import { closeCard, openCard } from "./acp-card-close.service.ts";
-import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
-import { canUseToolRequest, controlCancelRequest } from "./acp-control-frames.policy.ts";
+import { openCard } from "./acp-card-close.service.ts";
+import { canUseToolRequest } from "./acp-control-frames.policy.ts";
 import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { elicitationPlanOf } from "./acp-elicitation.policy.ts";
 import type {
@@ -17,7 +16,6 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
-import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
 
 /*
  * Runtime bridge for `agy acp` `elicitation/create` requests:
@@ -197,54 +195,6 @@ function settleElicitationResponse(
   });
 }
 
-/** A message the person typed in Desktop, not one an agent sent through the `seatd` inbox or a peer socket. */
-function isTypedByHuman(line: JsonRecord): boolean {
-  return (
-    line.seatdInbox !== true &&
-    line.text_not_typed !== true &&
-    line.isSynthetic !== true &&
-    line.initiator !== "other" &&
-    isTypedTurn({ origin: queuedOriginOf(line) })
-  );
-}
-
-function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boolean {
-  if (!isTypedByHuman(line)) {
-    return false;
-  }
-  const priority = stringField(line, "priority");
-  if (priority === "now") {
-    return true;
-  }
-  return (priority === undefined || priority === "next") && state.deps.canSteerTurns === true;
-}
-
-/**
- * The person typed instead of answering: every open card is closed so their message goes into the turn at once, as
- * `agy` takes no message while one is open. A question is cancelled ("Answered in chat."), a tool permission is
- * denied, and a place approval is refused. "later" leaves the cards open, and so does a message from an agent here.
- */
-function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void {
-  if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {
-    return;
-  }
-  for (const [questionId, pending] of [...state.pendingPermissions.entries()]) {
-    closeCard(state, questionId);
-    if (pending.kind === "elicitation") {
-      settleElicitationCard(state.live, pending, "Answered in chat.");
-      state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
-    } else if (pending.kind === "place" || pending.kind === "change") {
-      pending.resolve("Session approval cancelled by a new chat message.");
-    } else {
-      const denied = pickPermissionOption(pending.options, "reject");
-      state.live?.drawer.noteLeaveRefused(pending.toolUseId);
-      state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(denied));
-    }
-    state.deps.writeLine(controlCancelRequest(questionId));
-  }
-  tellSessionState(state);
-}
-
 /**
  * Puts `entry` back first in the queue while a card is open, as `agy` would refuse it at the door: taken while it
  * waited for its hooks or a mode change, it waits for the card's answer as a message still queued does
@@ -265,10 +215,4 @@ function waitsForCard(
   return true;
 }
 
-export {
-  closeOpenCardsForHuman,
-  handleElicitationRequest,
-  settleElicitationCard,
-  settleElicitationResponse,
-  waitsForCard,
-};
+export { handleElicitationRequest, settleElicitationCard, settleElicitationResponse, waitsForCard };

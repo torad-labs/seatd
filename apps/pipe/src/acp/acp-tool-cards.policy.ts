@@ -274,4 +274,4 @@ function toolCardOf(call: JsonRecord, mcpServerNames: readonly string[] = [], so
   return namedToolCardOf(call, raw, title) ?? kindCardOf(call, raw, title) ?? genericCardOf(call, raw, title);
 }
 
-export { toolCardOf };
+export { kindCardOf, namedToolCardOf, toolCardOf };

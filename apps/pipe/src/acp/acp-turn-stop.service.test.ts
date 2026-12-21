@@ -106,18 +106,18 @@ test("one launch recorded for two invocations is neither's: both Stops are refus
   expect(scene.logs.filter((line) => line.includes("outcome=launch_binding_conflict"))).toHaveLength(2);
 });
 
-test("a task's name that a second launch comes to claim takes away the launch both its rows were bound to", () => {
+test("a task's name that a second launch comes to claim leaves both rows bound to the launch their own call was announced with", () => {
   const scene = sceneOf();
   beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
   tellTask(scene, { step: STEP_A });
   const callRow = rowOf(scene, "call-a");
   const taskRow = rowOf(scene, taskName(STEP_A));
   expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
-  // Another call's hook then announces the very same task name: which launch the task is, nothing says any more.
+  // Another call's hook then announces the very same task name: the call's own id still tells which launch is its.
   announce(scene, { names: ["call-other", taskName(STEP_A)], step: STEP_LATER });
 
-  expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ launch: "conflict" });
-  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: "conflict" });
+  expect(scene.drawer.taskToStop(taskRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
+  expect(scene.drawer.taskToStop(callRow)).toMatchObject({ launch: launchToken(scene, STEP_A) });
 });
 
 test("for a call id used again, Stop on either row of the new command names that command's launch, by its task's name alone", () => {

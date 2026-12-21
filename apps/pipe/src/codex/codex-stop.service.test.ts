@@ -97,7 +97,9 @@ for (const [phase, stops] of STOP_ROWS) {
     );
     const results = resultsOf(world);
     expect(results.map((frame) => frame.stop_reason)).toEqual([...stopReasonsOf(expected, stopped)]);
-    expect(results.map((frame) => frame.is_error)).toEqual(results.map(() => false));
+    expect(results.map((frame) => frame.is_error)).toEqual(
+      results.map((frame) => frame.stop_reason === "cancelled"),
+    );
   });
 }
 
@@ -124,7 +126,7 @@ for (const phase of PREPARING) {
     await world.running;
 
     expect(recordField(findControlReply(world.emitted, "stop"), "response")?.subtype).toBe("success");
-    expect(answeredWhileHeld).toEqual([["u-1", "cancelled", false]]);
+    expect(answeredWhileHeld).toEqual([["u-1", "cancelled", true]]);
     expect(givenWhileHeld).toEqual(hold.before.filter((given) => given !== "u-1"));
     expect(endedWhileHeld).toEqual([]);
     expect(world.given).toEqual(expected);

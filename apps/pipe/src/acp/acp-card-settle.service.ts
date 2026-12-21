@@ -1,0 +1,159 @@
+import type { JsonRecord } from "./acp.types.ts";
+import { closeCard } from "./acp-card-close.service.ts";
+import { type CancelledBy, type CardOutcome, cardOutcomeOf } from "./acp-card-decision.policy.ts";
+import { permissionOutcomeOf, pickPermissionOption } from "./acp-control.policy.ts";
+import { controlCancelRequest } from "./acp-control-frames.policy.ts";
+import { tellSessionState } from "./acp-desktop-state.service.ts";
+import { settleElicitationCard, settleElicitationResponse } from "./acp-elicitation.service.ts";
+import { stringField } from "./acp-json.policy.ts";
+import type { AcpSessionState } from "./acp-session-mcp.service.ts";
+import type { PendingPermission } from "./acp-session-state.types.ts";
+import { isTypedTurn, queuedOriginOf } from "./acp-typed-turn.policy.ts";
+
+/*
+ * The one way an open card is settled: Desktop answered it (`answerCard`), or the translator closed it first
+ * (`withdrawCard`: it expired, its turn or session ended, the person typed instead, `agy` withdrew it, or Desktop
+ * switched to dontAsk). Either way the card leaves the open set through `closeCard` before anything is written, so a
+ * card is settled once: a late, repeated or unknown answer finds no card and settles nothing. What closed it is a typed
+ * outcome (`acp-card-decision.policy.ts`); this file alone encodes that outcome for whoever waits on the card.
+ */
+
+type PermissionCard = Extract<PendingPermission, { readonly kind: "permission" }>;
+
+/**
+ * Banks the approval of a Desktop launch for the MCP call it was given for (`acp-place-grants.service.ts`). Another
+ * server's card of the same name funds no launch, and nothing is banked outside a running turn, whose end drops every
+ * grant.
+ */
+function bankLaunchGrant(state: AcpSessionState, pending: PermissionCard): void {
+  const { placeKey, callId, toolUseId } = pending;
+  const isGranted = state.isTurnRunning && pending.isDesktopLaunch === true;
+  if (!isGranted || placeKey === undefined || callId === undefined) {
+    return;
+  }
+  state.approvedSessionPlaces.bank({ placeKey, toolUseId, callId });
+}
+
+/**
+ * Answers `agy`'s permission request: only an approval of the exact call, not forbidden by launch rules or by a deny
+ * Desktop wrote while the card was open (`isDeniedNow`), allows it.
+ */
+function settlePermission(state: AcpSessionState, pending: PermissionCard, outcome: CardOutcome): void {
+  const isForbidden =
+    (pending.placeKey !== undefined && state.launchRules?.isDenied === true) ||
+    pending.isDeniedNow?.() === true;
+  const isAllowed = outcome.kind === "approved" && !isForbidden;
+  let choice: "allow" | "reject" = "reject";
+  if (isAllowed) {
+    choice = "allow";
+  }
+  let picked: string | undefined;
+  // A card withdrawn without the person's word is cancelled; one they answered, typing over it included, is chosen.
+  if (outcome.kind !== "cancelled" || outcome.by === "typed-over") {
+    picked = pickPermissionOption(pending.options, choice);
+  }
+  if (isAllowed && picked !== undefined) {
+    bankLaunchGrant(state, pending);
+    // `agy` is told it may run the call: from here the command may be running, whatever more is heard of it.
+    state.live?.drawer.noteLeaveGiven(pending.toolUseId);
+  } else {
+    state.live?.drawer.noteLeaveRefused(pending.toolUseId);
+  }
+  state.live?.connection.respond(pending.agyRequestId, permissionOutcomeOf(picked));
+}
+
+/** Settles a card the translator closed for `by`, without an answer from Desktop. */
+function settleWithdrawn(
+  state: AcpSessionState,
+  pending: PendingPermission,
+  by: CancelledBy | "expired",
+): void {
+  let outcome: CardOutcome = { kind: "expired" };
+  if (by !== "expired") {
+    outcome = { kind: "cancelled", by };
+  }
+  if (pending.kind === "elicitation") {
+    let note = "Cancelled.";
+    if (by === "typed-over") {
+      note = "Answered in chat.";
+    }
+    settleElicitationCard(state.live, pending, note);
+    state.live?.connection.respond(pending.agyRequestId, { action: "cancel" });
+  } else if (pending.kind === "permission") {
+    settlePermission(state, pending, outcome);
+  } else {
+    pending.resolve(outcome);
+  }
+}
+
+/**
+ * Desktop's answer to the card `questionId`, settled if the card is still open. False when no card of that id is open
+ * (it was answered or withdrawn already, or the id names no card), so nothing is settled.
+ */
+function answerCard(state: AcpSessionState, questionId: string, response: JsonRecord): boolean {
+  const pending = closeCard(state, questionId);
+  if (pending === undefined) {
+    return false;
+  }
+  if (pending.kind === "elicitation") {
+    settleElicitationResponse(state, pending, response);
+  } else if (pending.kind === "permission") {
+    settlePermission(state, pending, cardOutcomeOf(response, pending));
+  } else {
+    pending.resolve(cardOutcomeOf(response, pending));
+  }
+  if (state.live !== undefined && state.pendingPermissions.size === 0) {
+    tellSessionState(state);
+  }
+  return true;
+}
+
+/** Closes the card `questionId` for `by`, if it is still open, settles it so, and tells Desktop to drop it. */
+function withdrawCard(state: AcpSessionState, questionId: string, by: CancelledBy | "expired"): boolean {
+  const pending = closeCard(state, questionId);
+  if (pending === undefined) {
+    return false;
+  }
+  settleWithdrawn(state, pending, by);
+  state.deps.writeLine(controlCancelRequest(questionId));
+  return true;
+}
+
+/** A message the person typed in Desktop, not one an agent sent through the `seatd` inbox or a peer socket. */
+function isTypedByHuman(line: JsonRecord): boolean {
+  return (
+    line.seatdInbox !== true &&
+    line.text_not_typed !== true &&
+    line.isSynthetic !== true &&
+    line.initiator !== "other" &&
+    isTypedTurn({ origin: queuedOriginOf(line) })
+  );
+}
+
+function canHumanAnswerOpenCard(state: AcpSessionState, line: JsonRecord): boolean {
+  if (!isTypedByHuman(line)) {
+    return false;
+  }
+  const priority = stringField(line, "priority");
+  if (priority === "now") {
+    return true;
+  }
+  return (priority === undefined || priority === "next") && state.deps.canSteerTurns === true;
+}
+
+/**
+ * The person typed instead of answering: every open card is closed so their message goes into the turn at once, as
+ * `agy` takes no message while one is open. A question is cancelled ("Answered in chat."), a tool permission is
+ * denied, and a place approval is refused. "later" leaves the cards open, and so does a message from an agent here.
+ */
+function closeOpenCardsForHuman(state: AcpSessionState, line: JsonRecord): void {
+  if (!canHumanAnswerOpenCard(state, line) || state.pendingPermissions.size === 0) {
+    return;
+  }
+  for (const questionId of [...state.pendingPermissions.keys()]) {
+    withdrawCard(state, questionId, "typed-over");
+  }
+  tellSessionState(state);
+}
+
+export { answerCard, closeOpenCardsForHuman, withdrawCard };
