@@ -42,16 +42,18 @@ const OPENED: AcpAnswer = { kind: "result", result: ROSTER_RESULT };
 const DONE: AcpAnswer = { kind: "result", result: {} };
 
 /** An `agy` that opens on the roster; asked for `low`, it does what `onLow` says. */
-function rosterAgy(onLow: (self: FakeAgy) => AcpAnswer): FakeAgy {
-  return createFakeAgy((method: string, params: JsonRecord, self: FakeAgy): AcpAnswer => {
-    if (isAskedLow(method, params)) {
-      return onLow(self);
-    }
-    if (method === "session/new" || method === "session/resume") {
-      return OPENED;
-    }
-    return DONE;
-  });
+function rosterAgy(onLow: (self: FakeAgy) => AcpAnswer | Promise<AcpAnswer>): FakeAgy {
+  return createFakeAgy(
+    (method: string, params: JsonRecord, self: FakeAgy): AcpAnswer | Promise<AcpAnswer> => {
+      if (isAskedLow(method, params)) {
+        return onLow(self);
+      }
+      if (method === "session/new" || method === "session/resume") {
+        return OPENED;
+      }
+      return DONE;
+    },
+  );
 }
 
 /** An `agy` that ends while it is asked for `low`, and one started after it that refuses `low`. */
