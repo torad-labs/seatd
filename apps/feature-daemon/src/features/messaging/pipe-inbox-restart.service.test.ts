@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { PipeTarget } from "#kernel/pipe-target.ts";
 import { takingTurns, world } from "./_inbox-sockets-world.ts";
 import { messageFor, RUN, SEAT } from "./_turn-inbox-contract-fixtures.ts";
+import type { PipeMark } from "./pipe-session.port.ts";
 import type { PipeFacts, StoredTurnMessage } from "./turn-inbox.types.ts";
 import { answerOf, storedAnswerOf } from "./turn-inbox-answers.service.ts";
 
@@ -15,15 +16,26 @@ type World = ReturnType<typeof world>;
 
 const UUID = "5d0c3e7a-41b2-4f39-8e1d-2a7b9c6f0e43";
 const MARK = { path: "memory-transcript", offset: 0 } as const;
+const EARLY_UUID = "b1f6a2c4-0d3e-4c58-9a7b-6e2f1d8c3a05";
+
+interface Handed {
+  readonly target?: PipeTarget | undefined;
+  readonly name?: string;
+  readonly uuid?: string;
+  readonly mark?: PipeMark;
+  /** How the row was admitted, when not the fixture's default. */
+  readonly admitted?: Parameters<typeof messageFor>[1];
+}
 
 /** A row the last daemon handed to the launcher: stored `entering`, at `write`, with its mark. */
-function handedRow(write: PipeFacts["write"], target?: PipeTarget): StoredTurnMessage {
-  const row = messageFor("handed");
+function handedRow(write: PipeFacts["write"], handed: Handed = {}): StoredTurnMessage {
+  const { target, name = "handed", uuid = UUID, mark = MARK, admitted } = handed;
+  const row = messageFor(name, admitted);
   let phase: PipeFacts["phase"] = "inSession";
   if (write === "handed") {
     phase = "sending";
   }
-  const seam: PipeFacts = { kind: "pipe", uuid: UUID, target, phase, isNow: false, mark: MARK, write };
+  const seam: PipeFacts = { kind: "pipe", uuid, target, phase, isNow: false, mark, write };
   return {
     ...row,
     stage: "entering",
@@ -50,16 +62,24 @@ async function during(next: World, outage: Outage, text: string): Promise<void> 
   }
 }
 
+interface Restart {
+  readonly sent?: PipeTarget;
+  readonly now?: PipeTarget;
+  /** The launcher has not yet asked for input since the restart. */
+  readonly isLauncherUnheard?: boolean;
+}
+
 async function restarted(
   write: PipeFacts["write"],
   outage: Outage,
-  targets: { readonly sent?: PipeTarget; readonly now?: PipeTarget } = {},
+  restart: Restart = {},
 ): Promise<{ next: World; row: StoredTurnMessage }> {
-  const row = handedRow(write, targets.sent);
+  const row = handedRow(write, { target: restart.sent });
   const next = world([{ ...takingTurns(SEAT), run: RUN, isPipe: true }]);
   next.inbox.insert(row);
   await during(next, outage, row.text);
-  next.pipeSession.setTarget(targets.now);
+  next.pipeSession.setTarget(restart.now);
+  next.pipeSession.setLauncherAsked(restart.isLauncherUnheard !== true);
   await next.sockets.reconcile();
   next.sockets.tick();
   await next.sockets.settled();
@@ -165,9 +185,13 @@ const FIRST_CHILD: PipeTarget = { childId: "child-1" };
 const SUCCESSOR: PipeTarget = { childId: "child-2" };
 
 test("a held line stays open until its launcher asks for input again after a restart, then is entered", async () => {
-  const { next, row } = await restarted("written", "held, then entered", { sent: FIRST_CHILD });
+  const { next, row } = await restarted("written", "held, then entered", {
+    sent: FIRST_CHILD,
+    isLauncherUnheard: true,
+  });
   expect(next.inbox.openOf(SEAT).map(({ id }) => id)).toEqual([row.id]);
 
+  next.pipeSession.setLauncherAsked(true);
   next.pipeSession.setTarget(FIRST_CHILD);
   next.pipeSession.endTurn();
   next.sockets.tick();
@@ -192,5 +216,34 @@ test("a restored line begun before its program was replaced is still entered", a
   const { next, row } = await restarted("written", "entered", { sent: FIRST_CHILD, now: SUCCESSOR });
 
   expect(receiptsOf(next, row)).toEqual(["accepted", "entering", "entered", "settled"]);
+  await next.sockets.stop();
+});
+
+test("a restored line whose launcher has asked for input and names no child is uncertain, its bridge replaced", async () => {
+  const { next, row } = await restarted("written", "never shown", { sent: FIRST_CHILD });
+  const last = next.inbox.find(SEAT, row.id)?.answers.map(answerOf).at(-1);
+
+  expect(last).toMatchObject({ receipt: "uncertain", reason: "write-unconfirmed" });
+  expect(JSON.stringify(last)).toContain("replaced");
+  expect(next.inbox.openOf(SEAT)).toEqual([]);
+  await next.sockets.stop();
+});
+
+test("each restored line is read from its own mark, so one begun before another's mark is still entered", async () => {
+  const next = world([{ ...takingTurns(SEAT), run: RUN, isPipe: true }]);
+  const early = handedRow("written", { name: "early-mark", uuid: EARLY_UUID });
+  await next.pipeSession.send(SEAT, { text: early.text, uuid: EARLY_UUID, isNow: false });
+  next.pipeSession.endTurn();
+  const mark = next.pipeSession.mark(SEAT);
+  const late = handedRow("written", { name: "late-mark", mark, admitted: { admittedAt: 0 } });
+  await next.pipeSession.send(SEAT, { text: late.text, uuid: UUID, isNow: false });
+  next.inbox.insert(late);
+  next.inbox.insert(early);
+  await next.sockets.reconcile();
+  next.sockets.tick();
+  await next.sockets.settled();
+
+  expect(receiptsOf(next, late)).toEqual(["accepted", "entering", ...ENTERED]);
+  expect(receiptsOf(next, early)).toEqual(["accepted", "entering", ...ENTERED]);
   await next.sockets.stop();
 });

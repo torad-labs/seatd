@@ -31,17 +31,48 @@ function readForMessage(
 }
 
 /**
- * Whether the program its line went to was replaced. A restarted daemon knows no launcher's child until the launcher
- * next asks for input, so for a line restored in the session, an unknown target is not yet a replaced one.
+ * Whether the launcher has not asked for input since this daemon started, and may yet within the first poll's window:
+ * until it asks, a restarted daemon knows no launcher's child.
+ */
+function isLauncherUnheard(state: PipeState): boolean {
+  return state.session.isReady?.(state.seat) === false && state.clock.monotonicMs() < state.launcherWaitUntil;
+}
+
+/**
+ * Whether the program its line went to was replaced. For a line restored in the session, an unknown target is not
+ * yet a replaced one while the launcher is unheard; once it has asked and names no child, or another, it is.
  */
 function isTargetLost(
+  state: PipeState,
   message: PipeMessage,
   now: { readonly target: PipeTarget | undefined; readonly isPending: boolean },
 ): boolean {
   if (now.isPending || samePipeTarget(now.target, message.target)) {
     return false;
   }
-  return !(message.isRestoredInSession && now.target === undefined);
+  return !(message.isRestoredInSession && now.target === undefined && isLauncherUnheard(state));
+}
+
+/**
+ * A line restored in the session is read once from its own mark, by its uuid alone, so another line's mark cannot
+ * hide what it shows and words of the session's own cannot stand in for it. After that it is read with the others.
+ */
+function evidenceFor(
+  state: PipeState,
+  message: PipeMessage,
+  outcome: { readonly read: PipeRead; readonly hasLostTarget: boolean },
+): PipeRead {
+  const { handedAt, uuid } = message;
+  if (message.shouldReadFromOwnMark && handedAt !== undefined) {
+    message.shouldReadFromOwnMark = false;
+    return state.session.read(state.seat, {
+      from: handedAt,
+      uuids: [uuid],
+      texts: [message.text],
+      uuidOnly: [uuid],
+    });
+  }
+  return readForMessage(state, message, outcome);
 }
 
 function look(state: PipeState): void {
@@ -54,20 +85,22 @@ function look(state: PipeState): void {
   }
   const target = state.session.target?.(state.seat);
   const isPending = state.session.isTargetPending?.(state.seat) === true;
-  const lost = open.filter((message) => isTargetLost(message, { target, isPending }));
+  const lost = open.filter((message) => isTargetLost(state, message, { target, isPending }));
   const read = state.session.read(state.seat, {
     from: state.mark ?? state.session.mark(state.seat),
     uuids: open.map((message) => message.uuid),
     texts: open.map((message) => message.text),
     uuidOnly: open
-      .filter((message) => message.target?.cancelScope !== undefined || lost.includes(message))
+      .filter(
+        (message) =>
+          message.target?.cancelScope !== undefined || message.isRestoredInSession || lost.includes(message),
+      )
       .map((message) => message.uuid),
   });
   state.mark = read.mark;
   for (const message of open) {
     const hasLostTarget = lost.includes(message);
-    const evidence = readForMessage(state, message, { read, hasLostTarget });
-    judge(state, message, { read: evidence, hasLostTarget });
+    judge(state, message, { read: evidenceFor(state, message, { read, hasLostTarget }), hasLostTarget });
   }
 }
 

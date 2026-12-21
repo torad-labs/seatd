@@ -26,6 +26,7 @@ function newMessage(
     isNow: false,
     unconfirmedUntil: undefined,
     isRestoredInSession: false,
+    shouldReadFromOwnMark: false,
     queuedSince: undefined,
     queuedAfterMs: 0,
     cancel: undefined,
@@ -59,8 +60,9 @@ function isHandedLine(row: Pick<StoredTurnMessage, "seam">): boolean {
 }
 
 /**
- * A handed line goes back in the session from its mark. One the launcher never said it wrote is judged at the first
- * read: the program had the whole restart to show it, so a transcript silent about it leaves it uncertain.
+ * A handed line goes back in the session, to be read first from its own mark. One the launcher never said it wrote is
+ * judged at that read: the program had the whole restart to show it, so a transcript silent about it leaves it
+ * uncertain.
  */
 function backInSession(state: PipeState, message: PipeMessage, seam: PipeFacts): void {
   message.phase = "inSession";
@@ -68,10 +70,10 @@ function backInSession(state: PipeState, message: PipeMessage, seam: PipeFacts):
   message.write = seam.write;
   message.handedAt = seam.mark;
   message.isRestoredInSession = true;
+  message.shouldReadFromOwnMark = true;
   if (seam.write !== "written") {
     message.unconfirmedUntil = state.clock.now();
   }
-  state.mark ??= seam.mark;
 }
 
 /** The queue a restarted daemon opens for a run: its waiting rows, and the lines the last daemon handed over. */
