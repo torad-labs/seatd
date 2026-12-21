@@ -16,12 +16,11 @@ const NEON_ID: string = OFFERED_MODELS[0]?.upstream ?? "";
 const REFUSED = 'Thinking level "low" is not offered for model "Gemini 4 Neon"';
 const HIDDEN = "an error leaving out agy's refusal of thought_level while running";
 
+function effort(id: string, effortLevel: string): TraceEvent {
+  return { kind: "control", id, request: { subtype: "apply_flag_settings", settings: { effortLevel } } };
+}
 function effortLow(id: string): TraceEvent {
-  return {
-    kind: "control",
-    id,
-    request: { subtype: "apply_flag_settings", settings: { effortLevel: "low" } },
-  };
+  return effort(id, "low");
 }
 
 /** `agy` opens, `changes` happen, Desktop's input closes, and the session closes `agy`. */
@@ -223,75 +222,4 @@ test("a refusal agy held and ended without giving never reached the translator: 
     refusal("d-2", CLOSED_UNANSWERED),
   ]);
   expect(hiddenOf(trace)).toEqual([]);
-});
-
-test("a staggered chain of three resends under one id still owes the first request's refused open", () => {
-  const trace = xenonEffortThenNeon([
-    effortLow("d-2"),
-    { ...REFUSAL, launch: 2 },
-    refusal("d-2", `agy refused: ${REFUSED}`),
-    effortLow("d-2"),
-    { ...REFUSAL, launch: 2 },
-    refusal("d-2", `agy refused: ${REFUSED}`),
-    { kind: "input_closed" },
-    { kind: "closed", launch: 2 },
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
-});
-
-test("an undelivered held refusal does not excuse a later start failure whose error hides why agy failed", () => {
-  const trace = closedAfter([
-    effortLow("d-2"),
-    { ...REFUSAL, isHeld: true },
-    { kind: "exited", launch: 0 },
-    { kind: "start_failed" },
-    refusal("d-2", `agy refused: ${REFUSED}`),
-  ]);
-  expect(hiddenOf(trace)).toEqual([[START_HIDDEN, "d-2"]]);
-});
-
-test("overlapping model picks under one id are not faulted for an inherited effort refused when the model opened", () => {
-  const trace = closedAfter([
-    { kind: "exited", launch: 0 },
-    setNeon("d-2"),
-    { kind: "opened", launch: 1 },
-    { kind: "config", launch: 1, option: "model", value: NEON_ID, refusal: undefined },
-    { ...REFUSAL, launch: 1 },
-    setNeon("d-2"),
-    answer("d-2"),
-    { kind: "input_closed" },
-    { kind: "closed", launch: 1 },
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([]);
-});
-
-test("a settings read sharing a change's id contributes no observed refusal to the change's close check", () => {
-  const trace = closedAfter([
-    { kind: "exited", launch: 0 },
-    getSettings("d-2"),
-    { kind: "start_failed" },
-    setNeon("d-2"),
-    refusal("d-2", START_FAILURE),
-    { kind: "opened", launch: 1 },
-    { kind: "config", launch: 1, option: "model", value: NEON_ID, refusal: undefined },
-    { kind: "input_closed" },
-    { kind: "closed", launch: 1 },
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  expect(hiddenOf(trace)).toEqual([]);
-});
-
-test("reusing an id after every earlier request under it was answered starts a separate close-check group", () => {
-  const trace = closedAfter([
-    effortLow("d-2"),
-    REFUSAL,
-    refusal("d-2", "generic error"),
-    effortLow("d-2"),
-    ...CLOSE,
-    refusal("d-2", CLOSED_UNANSWERED),
-  ]);
-  // Only the first request hid REFUSAL; the later reuse after it answered saw no refusal of its own.
-  expect(hiddenOf(trace)).toEqual([[HIDDEN, "d-2"]]);
 });

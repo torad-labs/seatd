@@ -135,12 +135,11 @@ function refusalStage(refusal: Refusal): "at open" | "while running" {
 }
 
 /**
- * Whether `refusal` reached the translator and may be a reason for `reply`: a refusal `agy` held and ended without
- * giving never reached it, and a refused initial effort does not fail a model open (`acp-open-handshake.service.ts`),
- * so a `set_model` change never owes an inherited effort's refusal.
+ * Whether `refusal` failed an open itself (so any change waiting on that open may carry it): a refused initial effort
+ * leaves the open standing (`acp-open-handshake.service.ts`), so it accounts only for a change asking for that value.
  */
-function isOpenRefusalFor(reply: PickerReply, refusal: Refusal): boolean {
-  return refusal.isAtOpen && !(reply.subtype === "set_model" && refusal.option === "thought_level");
+function failsOpen(refusal: Refusal): boolean {
+  return refusal.isAtOpen && refusal.option !== "thought_level";
 }
 
 function reasonsFor(reply: PickerReply): readonly Refusal[] {
@@ -151,7 +150,7 @@ function reasonsFor(reply: PickerReply): readonly Refusal[] {
   if (asked.length > 0) {
     return asked;
   }
-  return delivered.filter((refusal: Refusal): boolean => isOpenRefusalFor(reply, refusal));
+  return delivered.filter(failsOpen);
 }
 
 /** The refusal a change's error must carry: the last of those that may be its reason. */
@@ -164,9 +163,7 @@ function reasonsWhileWaiting(reply: PickerReply): readonly (Refusal | number)[] 
   const refusals = reply.refusals.filter(
     (refusal: Refusal): boolean =>
       refusal.isHeld !== true &&
-      (isOpenRefusalFor(reply, refusal) ||
-        reply.value === refusal.value ||
-        reply.value === desktopOf(refusal.value)),
+      (failsOpen(refusal) || reply.value === refusal.value || reply.value === desktopOf(refusal.value)),
   );
   return [...refusals, ...reply.startFailures];
 }
