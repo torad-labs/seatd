@@ -9,7 +9,7 @@ import {
 } from "./_acp-session-config-ledger.ts";
 import { heldShownViolations, takenShownViolations } from "./_acp-session-config-shown.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
-import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
+import { CLOSED_BEFORE_ANSWER, CLOSED_UNANSWERED } from "./acp-control.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -30,7 +30,10 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * - a refused change's error carries `agy`'s own reason: the words of `agy`'s last refusal, between the request and
  *   its reply, of the option changed (or of any, when the open the change started failed on another), or why `agy`
  *   could not start, never a fixed sentence that hides it. An `agy` that exited while opening, or one whose session
- *   closed before its answer reached the translator, gave no reason.
+ *   closed before its answer reached the translator, gave no reason: the error then says the session closed, in the
+ *   words of the change's own handler, or of the close's answer to every request still owed one when each refusal
+ *   `agy` gave meanwhile answered another change (a change waiting behind another when the session closed was never
+ *   asked of `agy`).
  * A message an effort refusal keeps from running is the flow invariants' case (`_acp-session-flow-checks.ts`).
  */
 
@@ -132,19 +135,90 @@ function refusalStage(refusal: Refusal): "at open" | "while running" {
 }
 
 /**
- * The refusal a change's error must carry: `agy`'s last refusal of the value asked for, else of any option at an open
- * (the open the change started failed on another option).
+ * The refusals of `agy`'s that may be a change's reason: those of the value asked for, else those of any option at an
+ * open (the open the change started failed on another option).
  */
+function reasonsFor(reply: PickerReply): readonly Refusal[] {
+  const asked = reply.refusals.filter(
+    (refusal: Refusal): boolean => reply.value === refusal.value || reply.value === desktopOf(refusal.value),
+  );
+  if (asked.length > 0) {
+    return asked;
+  }
+  return reply.refusals.filter((refusal: Refusal): boolean => refusal.isAtOpen);
+}
+
+/** The refusal a change's error must carry: the last of those that may be its reason. */
 function refusalFor(reply: PickerReply): Refusal | undefined {
-  const isAsked = (refusal: Refusal): boolean =>
-    reply.value === refusal.value || reply.value === desktopOf(refusal.value);
-  return reply.refusals.findLast(isAsked) ?? reply.refusals.findLast((refusal) => refusal.isAtOpen);
+  return reasonsFor(reply).at(-1);
+}
+
+/**
+ * Every reason that reached the translator while `reply`'s change waited and may have been its own: each refusal of
+ * the value it asked for, each refusal at an open (one the change started may fail on another option), and each start
+ * of `agy` that failed. A refusal is named by itself; a failed start by where it is in the trace.
+ */
+function reasonsWhileWaiting(reply: PickerReply): readonly (Refusal | number)[] {
+  const refusals = reply.refusals.filter(
+    (refusal: Refusal): boolean =>
+      refusal.isAtOpen || reply.value === refusal.value || reply.value === desktopOf(refusal.value),
+  );
+  return [...refusals, ...reply.startFailures];
+}
+
+/** Whether `other`'s reply carries `reason` to Desktop: the refusal's words, or why `agy` could not start. */
+function carries(other: PickerReply, reason: Refusal | number): boolean {
+  if (typeof reason === "number") {
+    return other.startFailures.includes(reason) && other.error.includes(START_FAILURE);
+  }
+  return other.refusals.includes(reason) && other.error.includes(reason.words);
+}
+
+/**
+ * Whether each of `reasons` is carried by a reply of its own among `others`, no reply carrying two: one reply's words
+ * account for one reason, however many changes waited when `agy` gave it. Matched by augmenting paths.
+ */
+function isEachCarriedOnce(reasons: readonly (Refusal | number)[], others: readonly PickerReply[]): boolean {
+  const carrierOf = new Map<PickerReply, number>();
+  const place = (at: number, seen: Set<PickerReply>): boolean => {
+    const reason = reasons[at];
+    const free = others.filter(
+      (other: PickerReply): boolean => reason !== undefined && !seen.has(other) && carries(other, reason),
+    );
+    return free.some((other: PickerReply): boolean => {
+      seen.add(other);
+      const taken = carrierOf.get(other);
+      if (taken !== undefined && !place(taken, seen)) {
+        return false;
+      }
+      carrierOf.set(other, at);
+      return true;
+    });
+  };
+  return reasons.every((_reason: Refusal | number, at: number): boolean => place(at, new Set()));
+}
+
+/**
+ * Whether the session's close cut `reply`'s change off before `agy` gave a reason for it: its handler says so, or the
+ * close answers it as one still owed when every reason `agy` gave while it waited is carried by the reply to another
+ * change, one reply to each. A reason no other reply carries, a refused open or a failed start included, is this
+ * change's, so a later launch the close ended, or another reply with the same words, does not account for it.
+ */
+function isClosedBeforeReason(reply: PickerReply, replies: readonly PickerReply[]): boolean {
+  if (!reply.hasClosedBeforeAnswer) {
+    return false;
+  }
+  if (reply.error === CLOSED_BEFORE_ANSWER) {
+    return true;
+  }
+  const others = replies.filter((other: PickerReply): boolean => other !== reply);
+  return reply.error === CLOSED_UNANSWERED && isEachCarriedOnce(reasonsWhileWaiting(reply), others);
 }
 
 /** What a refused change's error leaves out of `agy`'s reason, if anything. */
-function hiddenReasonOf(reply: PickerReply): string | undefined {
+function hiddenReasonOf(reply: PickerReply, replies: readonly PickerReply[]): string | undefined {
   const refusal = refusalFor(reply);
-  if (reply.hasDiedOpening || (reply.hasClosedBeforeAnswer && reply.error === CLOSED_BEFORE_ANSWER)) {
+  if (reply.hasDiedOpening || isClosedBeforeReason(reply, replies)) {
     return undefined;
   }
   if (reply.hasStartFailed) {
@@ -168,7 +242,7 @@ function reasonViolations(replies: readonly PickerReply[]): readonly Violation[]
   return replies
     .filter((reply) => reply.subtype !== "get_settings" && !reply.isSuccess)
     .flatMap((reply) => {
-      const subject = hiddenReasonOf(reply);
+      const subject = hiddenReasonOf(reply, replies);
       if (subject === undefined) {
         return [];
       }
