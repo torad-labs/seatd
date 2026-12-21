@@ -271,6 +271,7 @@ export {
   echoReply,
   givenCount,
   initializeQuiet,
+  OWN_REPLY,
   readPrompts,
   SETTLE_WAIT_MS,
   sayWaiting,
