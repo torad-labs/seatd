@@ -22,6 +22,7 @@ import { enqueueMcpMutation } from "./acp-mcp-refresh.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import type { PeerDelivery } from "./acp-peer.types.ts";
 import { answerOfRefusedOpener } from "./acp-refused-opener.service.ts";
+import { admitToQueue } from "./acp-scheduler.service.ts";
 import { enqueuePriorityNow } from "./acp-send-now.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -277,7 +278,7 @@ function enqueueUserLine(state: AcpSessionState, parsed: JsonRecord, peerDeliver
     peerDelivery,
     enqueued,
   };
-  state.queuedActions.push(entry);
+  admitToQueue(state, entry);
   tellCommandLifecycle(state, { entry, lifecycle: "queued" });
   observeQueuedPeerDrop(state, { entry, live: queuedLive });
   steerQueuedUser(state, { isFreshOnly: true });

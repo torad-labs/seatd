@@ -1,5 +1,6 @@
 import { isSettingsChange } from "./acp-request-decisions.policy.ts";
-import type { AcpSessionState, QueuedControlAction } from "./acp-session-mcp.service.ts";
+import { reorderQueue, takeFromQueue } from "./acp-scheduler.service.ts";
+import type { AcpSessionState, QueuedAction, QueuedControlAction } from "./acp-session-mcp.service.ts";
 import { steerQueuedUser } from "./acp-turn-steer.service.ts";
 
 /*
@@ -24,25 +25,21 @@ function serveQueuedControl(
   serve: () => Promise<void>,
 ): Promise<void> {
   if (!isHeldWhileServed(action)) {
-    const at = state.queuedActions.indexOf(action);
-    if (at >= 0) {
-      state.queuedActions.splice(at, 1);
-    }
+    takeFromQueue(state, action);
     return serve();
   }
   // Marked before `serve` runs, so a change sent to `agy` at once is still found and released.
   action.serving = Promise.withResolvers<void>();
   return serve().finally((): void => {
-    release(state, state.queuedActions.indexOf(action));
+    release(state, action);
   });
 }
 
-function release(state: AcpSessionState, at: number): void {
-  if (at < 0) {
+function release(state: AcpSessionState, action: QueuedAction | undefined): void {
+  if (action === undefined || !takeFromQueue(state, action)) {
     return;
   }
-  const [action] = state.queuedActions.splice(at, 1);
-  if (action?.kind === "control") {
+  if (action.kind === "control") {
     action.serving?.resolve();
   }
   // Not a step's end: a steer `agy` refused in this turn still waits for one (`steerAtStepEnd`).
@@ -55,10 +52,10 @@ function release(state: AcpSessionState, at: number): void {
  * another way, and lets the messages it held go: into the running turn, or to the action runner.
  */
 function releaseServedChange(state: AcpSessionState, requestId: string): void {
-  const at = state.queuedActions.findIndex(
+  const served = state.queuedActions.find(
     (action) => action.kind === "control" && action.serving !== undefined && action.requestId === requestId,
   );
-  release(state, at);
+  release(state, served);
 }
 
 /**
@@ -83,10 +80,12 @@ function carryServedChanges(state: AcpSessionState, at: number, sentAt: number):
   const carried = state.queuedActions
     .slice(at, sentAt)
     .filter((action) => action.kind === "control" && action.serving !== undefined);
-  for (const action of carried) {
-    state.queuedActions.splice(state.queuedActions.indexOf(action), 1);
+  if (carried.length === 0) {
+    return at;
   }
-  state.queuedActions.splice(at, 0, ...carried);
+  const moving = new Set(carried);
+  const rest = state.queuedActions.filter((action) => !moving.has(action));
+  reorderQueue(state, [...rest.slice(0, at), ...carried, ...rest.slice(at)]);
   return at + carried.length;
 }
 

@@ -12,6 +12,7 @@ import {
 import { stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import { isAwaitingRead } from "./acp-prompt-reads.policy.ts";
+import { putBackInQueue, reviseQueued, withdrawFromQueue } from "./acp-scheduler.service.ts";
 import { detachDeadAcpSession } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
 import { stopRefusedSteer } from "./acp-stop-steers.service.ts";
@@ -45,9 +46,9 @@ function requeueInSendOrder(state: AcpSessionState, entry: QueuedUserAction): vo
     return queued.steerOrder === undefined || queued.steerOrder > order;
   });
   if (at < 0) {
-    state.queuedActions.push(entry);
+    putBackInQueue(state, entry, { at: state.queuedActions.length });
   } else {
-    state.queuedActions.splice(at, 0, entry);
+    putBackInQueue(state, entry, { at });
   }
 }
 
@@ -95,7 +96,7 @@ function yieldToWaitingNow(
   if (pending !== undefined) {
     state.steer.inboxPrompts.delete(entry.uuid);
   }
-  state.queuedActions.splice(lastNow + 1, 0, entry);
+  putBackInQueue(state, entry, { at: lastNow + 1 });
   return true;
 }
 
@@ -117,9 +118,8 @@ function yieldPlaceOf(state: AcpSessionState, entry: QueuedUserAction): number {
 
 /** Records `enqueue` for any non-`now` user prompt already waiting when a turn starts so the inbox marks it `held`. */
 function markWaitingEnqueued(state: AcpSessionState, live: LiveSession): void {
-  for (let index = 0; index < state.queuedActions.length; index += 1) {
-    const action = state.queuedActions[index];
-    if (action?.kind === "user" && !action.isQueued && stringField(action.line, "priority") !== "now") {
+  for (const action of [...state.queuedActions]) {
+    if (action.kind === "user" && !action.isQueued && stringField(action.line, "priority") !== "now") {
       const enqueued = recordEnqueued(live, {
         parsed: action.line,
         uuid: action.uuid,
@@ -127,7 +127,7 @@ function markWaitingEnqueued(state: AcpSessionState, live: LiveSession): void {
         log: state.deps.log,
       });
       const updated: QueuedUserAction = { ...action, isQueued: true, enqueued };
-      state.queuedActions[index] = updated;
+      reviseQueued(state, action, updated);
       observeQueuedPeerDrop(state, { entry: updated, live });
     }
   }
@@ -140,11 +140,11 @@ function observeQueuedPeerDrop(
 ): void {
   const { entry, live } = options;
   entry.peerDelivery?.onDrop((): void => {
-    const position = state.queuedActions.findIndex(
+    const queued = state.queuedActions.find(
       (action) => action === entry || (action.kind === "user" && action.uuid === entry.uuid),
     );
-    if (position >= 0) {
-      state.queuedActions.splice(position, 1);
+    if (queued !== undefined) {
+      withdrawFromQueue(state, queued);
     }
     live?.drawer.recordQueueOperation({
       operation: "remove",
@@ -283,12 +283,11 @@ function retireSteer(
 
 /** Withdraws a re-queued typed or peer steer once `agy`'s transcript shows it already read that prompt. */
 function withdrawReadSteer(state: AcpSessionState, uuid: string): void {
-  const at = state.queuedActions.findIndex((action) => action.kind === "user" && action.uuid === uuid);
-  const queued = state.queuedActions[at];
+  const queued = state.queuedActions.find((action) => action.kind === "user" && action.uuid === uuid);
   if (queued?.kind !== "user" || isInboxEntry(queued)) {
     return;
   }
-  state.queuedActions.splice(at, 1);
+  withdrawFromQueue(state, queued);
   if (queued.isReplayed !== true) {
     state.steer.unshown.push(queued);
     showSteered(state);

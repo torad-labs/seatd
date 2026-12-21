@@ -4,6 +4,7 @@ import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { isHeldByHooks } from "./acp-hook-admission.policy.ts";
 import { markWaitingEnqueued } from "./acp-inbox-steer.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { reviseQueued } from "./acp-scheduler.service.ts";
 import { compactsBeforeAnswering } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import { interruptAcpTurn } from "./acp-session-detach.service.ts";
@@ -23,18 +24,16 @@ function takeStopOwedAtStart(state: AcpSessionState, uuid: string): boolean {
   if (work?.uuid !== uuid) {
     return false;
   }
-  const at = state.queuedActions.findIndex(
+  const owing = state.queuedActions.find(
     (action) =>
       action.kind === "user" &&
       action.stopsFor?.work === work &&
       (action.stopsFor.isAtStart === true || !isHeldByHooks(state.hookState, action.line)),
   );
-  const owing = state.queuedActions[at];
   if (owing?.kind !== "user") {
     return false;
   }
-  state.queuedActions[at] = { ...owing, stopsFor: undefined };
-  return true;
+  return reviseQueued(state, owing, { ...owing, stopsFor: undefined });
 }
 
 function beginPromptTurn(

@@ -8,6 +8,7 @@ import {
   type OwnedSchedules,
   type OwnedScheduleTiming,
 } from "./acp-owned-schedules.service.ts";
+import { admitToQueue, withdrawQueuedWhere } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { TurnDrawer } from "./acp-turn.service.ts";
 
@@ -193,7 +194,7 @@ function enqueueScheduleWake(state: AcpSessionState, task: OwnedSchedule, iterat
   const origin = { kind: SCHEDULE_ORIGIN, taskId: task.id };
   const uuid = state.deps.uuid();
   const content = `Seatd schedule ${task.id} fired (iteration ${iteration}). Saved prompt:\n\n${task.prompt}`;
-  state.queuedActions.push({
+  admitToQueue(state, {
     kind: "user",
     uuid,
     isQueued: state.isTurnRunning,
@@ -215,16 +216,13 @@ function stopOwnedSchedule(state: AcpSessionState, id: string): boolean {
   if (state.ownedSchedules?.stop(id) !== true) {
     return false;
   }
-  for (let i = state.queuedActions.length - 1; i >= 0; i -= 1) {
-    const action = state.queuedActions[i];
-    if (
-      action?.kind === "user" &&
+  withdrawQueuedWhere(
+    state,
+    (action) =>
+      action.kind === "user" &&
       action.origin?.kind === SCHEDULE_ORIGIN &&
-      stringField(recordField(action.line, "origin"), "taskId") === id
-    ) {
-      state.queuedActions.splice(i, 1);
-    }
-  }
+      stringField(recordField(action.line, "origin"), "taskId") === id,
+  );
   closeOwnedScheduleOnDrawer(state, id, "stopped");
   return true;
 }
