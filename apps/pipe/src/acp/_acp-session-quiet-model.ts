@@ -275,7 +275,7 @@ async function runQuietModel(
     isOwnTurnSaid: false,
     hasOwnTurnText: false,
     hasOwnTurnWords: false,
-    recordWatch: { dedup: newDedup(), seenTo: 0, wasPersonTurn: false, wasOwnTurn: false },
+    recordWatch: { dedup: newDedup(), seenTo: 0, isPersonTurnOpen: false, isOwnTurnOpen: false },
     ownTurnFrom: 0,
     promptsSeen: 0,
   };

@@ -32,8 +32,8 @@ interface RecordWatch {
   readonly dedup: DedupModel;
   /** How much of the trace was read, and whether a person's turn, or one of `agy`'s own, was open then. */
   seenTo: number;
-  wasPersonTurn: boolean;
-  wasOwnTurn: boolean;
+  isPersonTurnOpen: boolean;
+  isOwnTurnOpen: boolean;
 }
 
 /** A step `agy` writes: its words, and whether it is a reply or a step of calls. */
@@ -65,14 +65,14 @@ function restart(dedup: DedupModel, isOwnEnding: boolean): void {
 
 function onWords(watch: RecordWatch, text: string): void {
   const { dedup } = watch;
-  if (watch.wasPersonTurn) {
+  if (watch.isPersonTurnOpen) {
     if (!dedup.isTurnTextOn) {
       dedup.turnText = "";
       dedup.stepText = "";
     }
     dedup.turnText += text;
     dedup.isTurnTextOn = true;
-  } else if (watch.wasOwnTurn) {
+  } else if (watch.isOwnTurnOpen) {
     dedup.ownText += text;
   }
 }
@@ -80,7 +80,7 @@ function onWords(watch: RecordWatch, text: string): void {
 /** A call begun: the words before it are its step's, in a person's turn or in one of `agy`'s own. */
 function onCall(watch: RecordWatch): void {
   const { dedup } = watch;
-  if (watch.wasPersonTurn) {
+  if (watch.isPersonTurnOpen) {
     dedup.turnText = "";
     dedup.stepText = "";
     dedup.isTurnTextOn = false;
@@ -91,18 +91,18 @@ function onCall(watch: RecordWatch): void {
 
 /** A person's turn begins or ends at `event`, as Desktop is shown (`desktopViewOf`), if it does. */
 function onTurnEdge(watch: RecordWatch, event: TraceEvent): void {
-  if (event.kind === "prompt" && event.message !== undefined && !watch.wasPersonTurn) {
-    restart(watch.dedup, watch.wasOwnTurn);
-    watch.wasPersonTurn = true;
+  if (event.kind === "prompt" && event.message !== undefined && !watch.isPersonTurnOpen) {
+    restart(watch.dedup, watch.isOwnTurnOpen);
+    watch.isPersonTurnOpen = true;
     return;
   }
-  if (event.kind !== "frame" || !watch.wasPersonTurn) {
+  if (event.kind !== "frame" || !watch.isPersonTurnOpen) {
     return;
   }
   const result = resultOf(event.line);
   if (result !== undefined && result.uuid !== null) {
     endPersonTurn(watch.dedup);
-    watch.wasPersonTurn = false;
+    watch.isPersonTurnOpen = false;
   }
 }
 
@@ -114,7 +114,7 @@ function catchUp(watch: RecordWatch, trace: Trace): void {
     } else if (event.kind === "update" && event.update === "tool_call") {
       onCall(watch);
     } else if (event.kind === "exited") {
-      restart(watch.dedup, watch.wasOwnTurn);
+      restart(watch.dedup, watch.isOwnTurnOpen);
     } else {
       onTurnEdge(watch, event);
     }
@@ -145,9 +145,9 @@ function readAtRest(watch: RecordWatch, step: WrittenStep): boolean {
   if (isPassedOver && drawn.slice(at + said.length).trim().length > 0) {
     dedup.record = drawn.slice(at + said.length);
   }
-  if (watch.wasOwnTurn && !step.isReply) {
+  if (watch.isOwnTurnOpen && !step.isReply) {
     dedup.ownText = textPastStep(dedup.ownText, step.content);
-  } else if (watch.wasOwnTurn && !isPassedOver) {
+  } else if (watch.isOwnTurnOpen && !isPassedOver) {
     let ownSaid = dedup.ownText;
     if (ownSaid.length === 0) {
       ownSaid = step.content;
@@ -183,7 +183,7 @@ function noteRecord(watch: RecordWatch, trace: Trace, step: WrittenStep | undefi
   if (step === undefined) {
     return false;
   }
-  if (watch.wasPersonTurn) {
+  if (watch.isPersonTurnOpen) {
     readInTurn(watch.dedup, step);
     return false;
   }

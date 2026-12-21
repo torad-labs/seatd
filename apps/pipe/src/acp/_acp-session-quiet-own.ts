@@ -94,7 +94,7 @@ function noteOwnTurn(quiet: QuietRun & OwnTurn, op: QuietOp): void {
     quiet.hasOwnTurnWords = false;
   }
   noteOwnWords(quiet, op, isOwnLine && isTextOp(op));
-  quiet.recordWatch.wasOwnTurn = quiet.isOwnTurnSaid;
+  quiet.recordWatch.isOwnTurnOpen = quiet.isOwnTurnSaid;
 }
 
 /** The step `op` has the live `agy` write, if any: what ACP streamed of it, or a reply's own words when none. */
