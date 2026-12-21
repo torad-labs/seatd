@@ -2,7 +2,7 @@ import { readRecordLines, transcriptEnd } from "#adapters/transcripts/pipe-recor
 import type { HarnessProfile } from "#features/harnesses/harness.types.ts";
 import { pipeInboxLine } from "#features/harnesses/pipe-inbox.policy.ts";
 import type { PipeInbox, PipeLineTemplate } from "#features/harnesses/pipe-inbox.types.ts";
-import { ruleNeedles, runningToolUses } from "#features/harnesses/pipe-inbox-records.policy.ts";
+import { ruleNeedles } from "#features/harnesses/pipe-inbox-records.policy.ts";
 import type {
   PipeMark,
   PipeMessageLine,
@@ -14,6 +14,7 @@ import type {
 import type { TranscriptPort } from "#features/messaging/transcript.port.ts";
 import type { SeatService } from "#features/seats/seat.service.ts";
 import { type PipeTarget, samePipeTarget } from "#kernel/pipe-target.ts";
+import { runningToolUses } from "#kernel/record-rules.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import { factsOf, recordOf } from "./pipe-session-facts.policy.ts";
 

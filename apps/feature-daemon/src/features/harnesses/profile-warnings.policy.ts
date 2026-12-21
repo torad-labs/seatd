@@ -28,6 +28,7 @@ import {
   SESSION_REGISTRY_KEYS,
   SIMPLE_DIRECTORY_KEYS,
   STATUS_KEYS,
+  TOOL_RECORD_KEYS,
   VISIBLE_ROWS_KEYS,
 } from "./profile-keys.policy.ts";
 import { NAMING_KEYS } from "./session-naming.policy.ts";
@@ -200,6 +201,34 @@ function visitPipeHarnessMap(raw: unknown, warnings: string[]): void {
   }
 }
 
+function visitToolRecords(raw: unknown, warnings: string[]): void {
+  visit(raw, warnings, { at: "status.tools", keys: TOOL_RECORD_KEYS });
+  if (!isFields(raw)) {
+    return;
+  }
+  for (const kind of TOOL_RECORD_KEYS) {
+    const rules = raw[kind];
+    if (Array.isArray(rules)) {
+      for (const rule of rules) {
+        visit(rule, warnings, { at: `status.tools.${kind}[]`, keys: PIPE_RECORD_RULE_KEYS });
+      }
+    }
+  }
+}
+
+function visitStatus(raw: unknown, warnings: string[]): void {
+  visit(raw, warnings, { at: "status", keys: STATUS_KEYS });
+  if (!isFields(raw)) {
+    return;
+  }
+  visitActivityRecords(raw.transcript, warnings, "status.transcript");
+  visitActivityRecords(raw.record, warnings, "status.record");
+  visitToolRecords(raw.tools, warnings);
+  for (const key of ["working", "waiting", "idle"]) {
+    visitPatterns(raw[key], warnings, `status.${key}`);
+  }
+}
+
 /** Unknown data is diagnosed while known malformed values are left to the validators. */
 export function profileWarnings(raw: unknown): readonly string[] {
   const warnings: string[] = [];
@@ -225,13 +254,6 @@ export function profileWarnings(raw: unknown): readonly string[] {
     }
   }
   visitPipeHarnessMap(raw.pipeHarnessMap, warnings);
-  visit(raw.status, warnings, { at: "status", keys: STATUS_KEYS });
-  if (isFields(raw.status)) {
-    visitActivityRecords(raw.status.transcript, warnings, "status.transcript");
-    visitActivityRecords(raw.status.record, warnings, "status.record");
-    for (const key of ["working", "waiting", "idle"]) {
-      visitPatterns(raw.status[key], warnings, `status.${key}`);
-    }
-  }
+  visitStatus(raw.status, warnings);
   return warnings;
 }

@@ -1,3 +1,4 @@
+import type { RecordRule } from "#kernel/record-rules.ts";
 /*
  * The shape of `pipeInbox`, a pipe seat's inbox as profile data (34-seat-inbox.md section 14). Its reader and its
  * lines are pipe-inbox.policy.ts.
@@ -11,12 +12,7 @@ export type PipeLineTemplate = Readonly<Record<string, unknown>>;
  * name is read item by item, and an item whose fields equal `where` counts; `field` is read on the item, else on the
  * record.
  */
-export interface PipeRecordRule {
-  readonly match: Readonly<Record<string, string>>;
-  readonly each?: string | undefined;
-  readonly where?: Readonly<Record<string, string>> | undefined;
-  readonly field: string;
-}
+export type PipeRecordRule = RecordRule;
 
 /** A record that names nothing, known by its fields alone. */
 export interface PipeRecordMatch {

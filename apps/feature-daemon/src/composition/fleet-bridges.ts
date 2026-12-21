@@ -167,11 +167,16 @@ export function createStatusActivityBridge(deps: {
     read: async (seat: SeatName): Promise<StatusActivityObservation> => {
       const patterns = deps.harnessOf(seat)?.status;
       let transcriptRead: ReturnType<TranscriptReads["transcript"]> | undefined;
-      if (patterns?.record !== undefined || patterns?.transcript !== undefined) {
+      if (
+        patterns?.record !== undefined ||
+        patterns?.transcript !== undefined ||
+        patterns?.tools !== undefined
+      ) {
         transcriptRead = deps.transcripts?.transcript(seat, {
           turn: patterns.transcript,
           record: patterns.record,
           hasAssistant: false,
+          tools: patterns.tools,
         });
       }
       const [processes, evidence] = await Promise.all([deps.readProcesses?.(seat), transcriptRead]);
@@ -186,6 +191,7 @@ export function createStatusActivityBridge(deps: {
       return {
         turn: evidence?.turn,
         program: evidence?.program,
+        model: evidence?.model,
         observedAt: deps.clock.now(),
         openedAt: activity?.openedAt,
         startedAt: deps.startedAtOf?.(seat),

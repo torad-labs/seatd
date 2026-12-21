@@ -290,6 +290,24 @@
           { "state": "idle", "match": { "type": "system", "subtype": "turn_duration" } }
         ]
       },
+      "tools": {
+        "started": [
+          {
+            "match": { "type": "assistant" },
+            "each": "message.content",
+            "where": { "type": "tool_use" },
+            "field": "id"
+          }
+        ],
+        "ended": [
+          {
+            "match": { "type": "user" },
+            "each": "message.content",
+            "where": { "type": "tool_result" },
+            "field": "tool_use_id"
+          }
+        ]
+      },
       "waiting": [
         {
           "source": "Quick safety check:|Enter to confirm",

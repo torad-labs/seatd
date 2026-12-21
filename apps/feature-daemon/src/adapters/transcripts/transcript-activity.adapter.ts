@@ -47,7 +47,8 @@ function recordOf(line: string, rules: ActivityRecordRules): ActivityRecord | un
   return { state: rule.state, at };
 }
 
-function completeTail(descriptor: number): readonly string[] {
+/** The tail's complete lines, none when its last line is still being written or no line ends inside it. */
+export function completeTail(descriptor: number): readonly string[] {
   const { size } = fstatSync(descriptor);
   const start = Math.max(0, size - MAX_TAIL_BYTES);
   const bytes = readRange(descriptor, { from: Math.max(0, start - 1), to: size });
@@ -102,4 +103,9 @@ export function readTranscriptActivity(path: string, rules: ActivityRecordRules)
     }
     throw error;
   }
+}
+
+/** Whether a file of this many bytes is longer than the tail a read keeps to. */
+export function isCutByTail(size: number): boolean {
+  return size > MAX_TAIL_BYTES;
 }

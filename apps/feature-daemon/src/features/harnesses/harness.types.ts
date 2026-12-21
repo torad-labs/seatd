@@ -3,7 +3,7 @@ import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
 import type { ActivityRecordRules } from "#kernel/activity-record.ts";
 import type { InputBox } from "#kernel/input-box.ts";
 import type { Result } from "#kernel/result.ts";
-import type { PipeInbox } from "./pipe-inbox.types.ts";
+import type { PipeInbox, PipeRecordRule } from "./pipe-inbox.types.ts";
 import type { PipeTurn } from "./pipe-turn.policy.ts";
 import type { ScreenStateRules } from "./screen-state.types.ts";
 
@@ -12,6 +12,12 @@ import type { ScreenStateRules } from "./screen-state.types.ts";
  * ones configuration adds are values of this shape, and every consumer reads only the part it needs,
  * through a port of its own that the composition root satisfies from the catalog.
  */
+/** `status.tools`: the records that start a tool use and those that end it, each naming the use's id. */
+export interface ToolRecordRules {
+  readonly started: readonly PipeRecordRule[];
+  readonly ended: readonly PipeRecordRule[];
+}
+
 export interface HarnessProfile {
   /** The provider name a declaration stores and the wire carries. */
   readonly provider: string;
@@ -28,6 +34,8 @@ export interface HarnessProfile {
         readonly idleAfterMs: number;
         readonly transcript?: ActivityRecordRules | undefined;
         readonly record?: ActivityRecordRules | undefined;
+        /** The transcript records that start and end the program's tool uses, for who a silent turn waits on. */
+        readonly tools?: ToolRecordRules | undefined;
       }
     | undefined;
   /** How the seat's executable is found. */

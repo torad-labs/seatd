@@ -136,7 +136,9 @@ export const STATUS_KEYS: readonly string[] = [
   "idleAfterMs",
   "transcript",
   "record",
+  "tools",
 ];
+export const TOOL_RECORD_KEYS: readonly string[] = ["started", "ended"];
 export const ACTIVITY_RECORD_KEYS: readonly string[] = ["timestamp", "rules"];
 export const ACTIVITY_RULE_KEYS: readonly string[] = ["state", "match"];
 export const SCREEN_STATE_KEYS: readonly string[] = [

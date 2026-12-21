@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import type { SessionBindingRepository } from "#features/sessions/session-binding.repository.ts";
-import type { ActivityRecord, ActivityRecordRules } from "#kernel/activity-record.ts";
+import type { ActivityRecord } from "#kernel/activity-record.ts";
+import type { TranscriptModelOutput } from "#kernel/model-output.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ProcessObservation, ProcessObserver, ProcessOwner } from "./process-observation.types.ts";
 import type { SeatTable, TranscriptAsk, TranscriptEvidence } from "./seat-reader.types.ts";
@@ -8,6 +9,7 @@ import { createTranscriptAdapter } from "./transcript.adapter.ts";
 import { readTranscriptActivity } from "./transcript-activity.adapter.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 import type { TranscriptAdapterDeps } from "./transcript-seats.types.ts";
+import { readTranscriptModelOutput } from "./transcript-tools.adapter.ts";
 
 /*
  * The reads the seat reader makes for the daemon (seat-reader-child.adapter.ts): a seat's processes, through the
@@ -101,6 +103,44 @@ interface SeatReadingWork {
   transcript(seat: SeatName, ask: TranscriptAsk): TranscriptEvidence;
 }
 
+/** What a transcript read remembers, by file and rules, so an unchanged file is not read again. */
+interface TranscriptMemory {
+  readonly turns: Map<string, RememberedTail<ActivityRecord | undefined>>;
+  readonly replies: Map<string, RememberedTail<string | undefined>>;
+  readonly models: Map<string, RememberedTail<TranscriptModelOutput | undefined>>;
+}
+
+/** The transcript's newest assistant text, its newest lifecycle record and its model's output, each as asked. */
+function readLocated(
+  transcripts: ReturnType<typeof createTranscriptAdapter>,
+  memory: TranscriptMemory,
+  options: { readonly path: string; readonly ask: TranscriptAsk },
+): Omit<TranscriptEvidence, "program"> {
+  const { path, ask } = options;
+  let turn: ActivityRecord | undefined;
+  if (ask.turn !== undefined) {
+    const rules = ask.turn;
+    turn = rememberedRead(memory.turns, { key: JSON.stringify([path, rules]), path }, () =>
+      readTranscriptActivity(path, rules),
+    );
+  }
+  let assistant: string | undefined;
+  if (ask.hasAssistant) {
+    assistant = rememberedRead(memory.replies, { key: path, path }, () =>
+      transcripts.readLatestAssistantText(path),
+    );
+  }
+  let model: TranscriptModelOutput | undefined;
+  if (ask.tools !== undefined) {
+    const rules = ask.tools;
+    // The file's stamp holds its modification time, so a remembered read never answers an older `grewAt`.
+    model = rememberedRead(memory.models, { key: JSON.stringify([path, rules]), path }, () =>
+      readTranscriptModelOutput(path, rules),
+    );
+  }
+  return { turn, assistant, model };
+}
+
 function createSeatReadingWork(settings: SeatReadingSettings): SeatReadingWork {
   let table = EMPTY_TABLE;
   const current = (): SeatTable => table;
@@ -117,12 +157,7 @@ function createSeatReadingWork(settings: SeatReadingSettings): SeatReadingWork {
     recordRunningSession: settings.recordRunningSession,
   };
   const transcripts = createTranscriptAdapter(deps);
-  const turns = new Map<string, RememberedTail<ActivityRecord | undefined>>();
-  const replies = new Map<string, RememberedTail<string | undefined>>();
-  const turnOf = (path: string, rules: ActivityRecordRules): ActivityRecord | undefined =>
-    rememberedRead(turns, { key: JSON.stringify([path, rules]), path }, () =>
-      readTranscriptActivity(path, rules),
-    );
+  const memory: TranscriptMemory = { turns: new Map(), replies: new Map(), models: new Map() };
   return {
     takeTable: (next: SeatTable): void => {
       table = next;
@@ -135,21 +170,13 @@ function createSeatReadingWork(settings: SeatReadingSettings): SeatReadingWork {
         program = transcripts.readProcessActivity(seat, ask.record);
       }
       let path: string | undefined;
-      if (ask.turn !== undefined || ask.hasAssistant) {
+      if (ask.turn !== undefined || ask.hasAssistant || ask.tools !== undefined) {
         path = transcripts.locate(seat)?.path;
       }
-      let turn: ActivityRecord | undefined;
-      let assistant: string | undefined;
-      if (path !== undefined && ask.turn !== undefined) {
-        turn = turnOf(path, ask.turn);
+      if (path === undefined) {
+        return { turn: undefined, program, assistant: undefined };
       }
-      if (path !== undefined && ask.hasAssistant) {
-        const located = path;
-        assistant = rememberedRead(replies, { key: located, path: located }, () =>
-          transcripts.readLatestAssistantText(located),
-        );
-      }
-      return { turn, program, assistant };
+      return { ...readLocated(transcripts, memory, { path, ask }), program };
     },
   };
 }

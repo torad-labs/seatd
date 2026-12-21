@@ -1,8 +1,9 @@
-import type { TranscriptLayout } from "#features/harnesses/harness.types.ts";
+import type { ToolRecordRules, TranscriptLayout } from "#features/harnesses/harness.types.ts";
 import type { SessionBinding } from "#features/sessions/session-binding.repository.ts";
 import type { ActivityRecord, ActivityRecordRules } from "#kernel/activity-record.ts";
 import type { Clock } from "#kernel/clock.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
+import type { TranscriptModelOutput } from "#kernel/model-output.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { ProcessObservation, ProcessOwner } from "./process-observation.types.ts";
 import type { SeatProcess } from "./transcript-locator.adapter.ts";
@@ -42,6 +43,8 @@ interface TranscriptAsk {
   readonly record?: ActivityRecordRules | undefined;
   /** Whether the newest assistant text is read too. */
   readonly hasAssistant: boolean;
+  /** The seat profile's rules for its tool uses, when the transcript's model output is read too. */
+  readonly tools?: ToolRecordRules | undefined;
 }
 
 /** What one seat's transcript says. */
@@ -50,6 +53,8 @@ interface TranscriptEvidence {
   readonly program: ActivityRecord | undefined;
   /** Undefined when it was not asked, or the transcript holds none in reach. */
   readonly assistant: string | undefined;
+  /** Undefined when it was not asked, or the transcript cannot be read. */
+  readonly model?: TranscriptModelOutput | undefined;
 }
 
 /** One read the reader is asked for: one seat's processes, or one seat's transcript. */

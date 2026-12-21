@@ -4,6 +4,7 @@ import { readPattern } from "./configured-profile-sections.policy.ts";
 import type { HarnessProfile } from "./harness.types.ts";
 import { readActivityRecords } from "./profile-activity-records.policy.ts";
 import { STATUS_KEYS } from "./profile-keys.policy.ts";
+import { readToolRecords } from "./profile-tool-records.policy.ts";
 
 const DEFAULT_IDLE_AFTER_MS = 2000;
 
@@ -62,8 +63,13 @@ export function readStatus(raw: unknown): Result<NonNullable<HarnessProfile["sta
   if (!record.ok) {
     return record;
   }
+  const tools = optional(status.tools, readToolRecords);
+  if (!tools.ok) {
+    return tools;
+  }
   return ok({
     record: record.value,
+    tools: tools.value,
     working: working.value,
     waiting: waiting.value,
     idle: idle.value,

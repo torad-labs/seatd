@@ -1,6 +1,7 @@
 import type { ActivityRecord, ActivityState } from "#kernel/activity-record.ts";
 import type { InputRefusal } from "#kernel/input-refusal.ts";
 import type { IsolationSummary } from "#kernel/isolation.ts";
+import type { TranscriptModelOutput } from "#kernel/model-output.ts";
 import type { SeatKind } from "#kernel/seat-classification.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 
@@ -143,6 +144,8 @@ export interface StatusActivityObservation {
   readonly processes?: StatusProcessActivityObservation | undefined;
   readonly turn?: ActivityRecord | undefined;
   readonly program?: ActivityRecord | undefined;
+  /** What the seat's transcript says of its model's output, when its profile names its tool records. */
+  readonly model?: TranscriptModelOutput | undefined;
 }
 
 export interface StatusActivity {

@@ -209,6 +209,17 @@ field name and a `rules` array of `{ "state": "...", "match": { ... } }` objects
 embedded in user content. Both transcript and process-record timestamps can be ISO strings
 or epoch milliseconds. An exited process is always `dead`.
 
+`tools` names the transcript records that start and end the program's tool uses, in the record
+grammar of `pipeInbox.records` (`match`, optional `each` with `where`, and `field` naming the use's
+id): `started` and `ended` are each a list of such rules. With it, a status read also says when the
+seat's transcript last grew (its modification time) and whether its turn waits on the model or on
+a tool at work: a tool use started in the transcript's bounded tail and not ended there is open.
+A tail cut from a longer file with no tool record in it, or a last record still being written,
+says neither. This is a fact about output, never a verdict: the transcript grows by whole records,
+so a model streaming one long block shows nothing until the block is written. The default Claude
+Code profile names every `tool_use` in an assistant message and every `tool_result` in a user
+message.
+
 `screenState` classifies a rendered snapshot independently of `status`. It requires a
 `placeholder` pattern and a `rules` array; optional `defaultContext` must account for the full
 frame prefix before a rule's match unless that rule supplies its own `restContext`.
