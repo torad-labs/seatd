@@ -1,11 +1,13 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { DEFAULT_QUIET_FLUSH_MS } from "@seatd/protocol/pipe-line-framer";
-import { adapterFactFromFrame, factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeCatalogFrameBody, PipeStreamV2Body } from "@seatd/protocol/pipe-stream-v2.types";
+import { adapterFactFromFrame, factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-v2-facts";
 import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
-import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-files.adapter.ts";
+import { JournalRetention } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
+import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-store.adapter.ts";
 import { openPipeStreamV2Socket } from "../adapters/host-files/pipe-stream-v2-socket.adapter.ts";
+import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
@@ -39,9 +41,12 @@ interface PipeStreamV2Options {
   readonly session?: string;
   readonly catalog?: PipeCatalogFrameBody;
   readonly parentPid?: number | null;
+  /** The bytes all journals beside this one may hold, as the user set it. */
+  readonly journalBytes?: string | undefined;
   readonly meter?: { recordTurnEntry(fact: AdapterFact): unknown };
   callerInput?(): AsyncIterable<Uint8Array>;
   onUnhealthy?(reason: string): void;
+  err(line: string): void;
 }
 
 interface PipeStreamV2Session {
@@ -54,6 +59,16 @@ interface PipeStreamV2Session {
   publishAdapterFacts(facts: readonly AdapterFact[], options?: { readonly child?: number }): boolean;
   drain(): Promise<void>;
   close(exitCode: number | undefined): Promise<void>;
+}
+
+const SWEEP_DELAY_MS = 5000;
+
+function sweepNow(retention: JournalRetention, options: PipeStreamV2Options): void {
+  try {
+    retention.sweep();
+  } catch (error: unknown) {
+    options.err(`seatd-pipe: old journals could not be removed: ${describeError(error)}`);
+  }
 }
 
 const DEFAULT_RAW_CATALOG: PipeCatalogFrameBody = {
@@ -85,16 +100,18 @@ function publishers(
   };
 }
 
-/** Opens a durable v2 stream session (journal directory + identity receipt + live stream & action sockets). */
 interface Resources {
   opened: ReturnType<typeof openPipeJournalFiles>;
   socketServer: ReturnType<typeof openPipeStreamV2Socket>;
   managedActions: StreamV2ManagedActions;
   release(): void;
 }
-function openResources(options: PipeStreamV2Options): Resources {
+function openResources(options: PipeStreamV2Options, retention: JournalRetention): Resources {
   const opened = openPipeJournalFiles({
     directory: options.directory,
+    // A workflow acts on what is recorded, so it stops where the record does. Any other program outlives its record.
+    isRequired: options.isManaged === true,
+    keptBytes: (): number => retention.sweep(),
     ...(options.source !== undefined && { source: options.source }),
     ...(options.seat !== undefined && { seat: options.seat }),
     ...(options.episode !== undefined && { episode: options.episode }),
@@ -141,8 +158,40 @@ function openResources(options: PipeStreamV2Options): Resources {
   }
   return { opened, socketServer, managedActions, release: (): void => lease.value.release() };
 }
+/** Ends the session once: what the child still says is read, the journal is sealed, and the readers get its last line. */
+async function closeResources(
+  { opened, socketServer, managedActions, release }: Resources,
+  options: PipeStreamV2Options,
+  exitCode: number | undefined,
+): Promise<void> {
+  try {
+    managedActions.close();
+    if (exitCode !== undefined) {
+      const result = opened.journal.seal(exitCode, { at: options.timer.now() });
+      if (!result.ok) {
+        throw new Error(result.reason);
+      }
+    }
+  } finally {
+    socketServer.close();
+    await socketServer.drained;
+    opened.close();
+    release();
+  }
+}
+
+/** Opens a durable v2 stream session (journal directory + identity receipt + live stream & action sockets). */
 function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
-  const { opened, socketServer, managedActions, release } = openResources(options);
+  const retention = new JournalRetention({
+    directory: options.directory,
+    lease: options.pathLease,
+    budget: options.journalBytes,
+    now: (): number => options.timer.now(),
+  });
+  const resources = openResources(options, retention);
+  const { opened, socketServer, managedActions } = resources;
+  // After the program is up: it does not wait for old journals to go.
+  const stopSweep = options.timer.after(SWEEP_DELAY_MS, () => sweepNow(retention, options));
   const run: StreamV2CaptureRun = {
     journal: opened.journal,
     signals: options.signals,
@@ -181,20 +230,11 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
         return;
       }
       isClosed = true;
+      stopSweep();
       try {
         await drain();
-        managedActions.close();
-        if (exitCode !== undefined) {
-          const result = opened.journal.seal(exitCode, { at: options.timer.now() });
-          if (!result.ok) {
-            throw new Error(result.reason);
-          }
-        }
       } finally {
-        socketServer.close();
-        await socketServer.drained;
-        opened.close();
-        release();
+        await closeResources(resources, options, exitCode).finally(() => sweepNow(retention, options));
       }
     },
   };

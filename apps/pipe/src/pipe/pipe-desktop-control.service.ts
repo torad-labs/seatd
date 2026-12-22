@@ -26,6 +26,7 @@ interface DesktopCallState {
   readonly options: {
     readonly relay?: Pick<Relay, "hasFirstLine" | "waitForFirstLine"> | undefined;
     readonly desktopMcp?: DesktopMcpChannel | undefined;
+    readonly openTurn?: { hasQueuedMessages(): boolean } | undefined;
   };
   uuid(): string;
   readonly desktopTimeoutMs: number;
@@ -178,6 +179,14 @@ async function runDesktopCall(state: DesktopCallState, call: DesktopCall): Promi
     },
     { timeoutMs: remainingMs },
   );
+  if (reply === undefined && state.options.openTurn?.hasQueuedMessages() === true) {
+    return {
+      id: call.id,
+      ok: false,
+      reason: `this session still has messages waiting to run; once they have, Desktop may still ${call.does}`,
+      errorKind: "uncertain",
+    };
+  }
   if (reply === undefined) {
     // The call went to Desktop; only its answer is missing, so Desktop may still make the change.
     return {

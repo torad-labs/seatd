@@ -1,9 +1,6 @@
 import { isJsonObjectValue } from "./field-readers.ts";
-import type { JsonObject, JsonValue } from "./json-value.types.ts";
-import type { AdapterFact, Fields } from "./pipe-interfaces.types.ts";
-import { isCoreFact } from "./pipe-interfaces-core.ts";
+import type { JsonValue } from "./json-value.types.ts";
 import type {
-  PipeFactFrameBody,
   PipeOutputFrameBody,
   PipeStreamV2End,
   PipeStreamV2Failure,
@@ -14,8 +11,10 @@ import type {
 import { frameFromWireObject, wireObjectFromFrame } from "./pipe-stream-v2-parse.ts";
 import { err, ok, type Result } from "./protocol-result.ts";
 
-/** Maximum serialized NDJSON line length including the trailing LF. */
-const MAX_PIPE_V2_LINE_BYTES = 65_536;
+/** Maximum serialized NDJSON line length including the trailing LF. A long reply or tool input is one fact. */
+const MAX_PIPE_V2_LINE_BYTES = 4_194_304;
+/** What a decoder holds for an unfinished line before it needs more. */
+const INITIAL_LINE_BYTES = 65_536;
 const LINE_FEED = 0x0a;
 const OPEN_BRACE = 0x7b;
 const textEncoder = new TextEncoder();
@@ -74,93 +73,15 @@ function decodeOutputFrameBytes(frame: PipeOutputFrameBody): Uint8Array {
   return Uint8Array.fromBase64(frame.base64);
 }
 
-function jsonValueOf(value: unknown): JsonValue {
-  if (value === null || typeof value === "string" || typeof value === "boolean") {
-    return value;
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map((fieldValue) => jsonValueOf(fieldValue));
-  }
-  if (typeof value === "object" && value !== null) {
-    const entries: [string, JsonValue][] = [];
-    for (const [key, fieldValue] of Object.entries(value)) {
-      if (fieldValue !== undefined) {
-        entries.push([key, jsonValueOf(fieldValue)]);
-      }
-    }
-    return Object.fromEntries(entries);
-  }
-  return null;
-}
-
-function jsonObjectOf(fields: Fields): JsonObject {
-  const entries: [string, JsonValue][] = [];
-  for (const [key, fieldValue] of Object.entries(fields)) {
-    if (fieldValue !== undefined) {
-      entries.push([key, jsonValueOf(fieldValue)]);
-    }
-  }
-  return Object.fromEntries(entries);
-}
-
-function lifecycleOf(fact: AdapterFact): Pick<PipeFactFrameBody, "entityKind" | "entity" | "status"> {
-  if (!isCoreFact(fact)) {
-    return {};
-  }
-  switch (fact.name) {
-    case "turnOpened":
-      return { entityKind: "turn", entity: fact.payload.turn, status: "opened" };
-    case "turnEnded":
-      return { entityKind: "turn", entity: fact.payload.turn, status: fact.payload.status };
-    case "promptOpened":
-      return { entityKind: "prompt", entity: fact.payload.prompt, status: "opened" };
-    case "promptSettled":
-      return { entityKind: "prompt", entity: fact.payload.prompt, status: fact.payload.outcome };
-    case "taskStarted":
-      return { entityKind: "task", entity: fact.payload.task, status: "started" };
-    case "taskEnded":
-      return { entityKind: "task", entity: fact.payload.task, status: fact.payload.status };
-    default:
-      return {};
-  }
-}
-
-/** Converts an `AdapterFact` into a lossless `PipeFactFrameBody` for journal persistence. */
-function factBodyFromAdapterFact(fact: AdapterFact, catalogRev = 1): PipeFactFrameBody {
-  return {
-    kind: "fact",
-    catalogRev,
-    generation: fact.generation,
-    ...lifecycleOf(fact),
-    factId: fact.id,
-    revision: fact.revision,
-    fact: fact.name,
-    evidence: fact.evidence,
-    ...(fact.parents.length > 0 && { parents: [...fact.parents] }),
-    payload: jsonObjectOf(fact.payload),
-  };
-}
-
-/** Reconstructs the exact `AdapterFact` from a journaled `fact` frame. */
-function adapterFactFromFrame(frame: Extract<PipeStreamV2Frame, { readonly kind: "fact" }>): AdapterFact {
-  return {
-    id: frame.factId ?? `seq:${frame.seq}`,
-    generation: frame.generation,
-    revision: frame.revision ?? String(frame.catalogRev),
-    parents: frame.parents ?? [],
-    evidence: frame.evidence,
-    name: frame.fact,
-    payload: frame.payload,
-  };
+/** Frames are contiguous, except that a `gap` may stand for frames that were seen live and could not be kept. */
+function followsSequence(frame: PipeStreamV2Frame, lastSeq: number): boolean {
+  return frame.seq === lastSeq + 1 || (frame.kind === "gap" && frame.seq > lastSeq);
 }
 
 /** Incremental NDJSON decoder for one v2 stream connection. First failure is sticky. */
 class PipeStreamV2Decoder {
   readonly #textDecoder = new TextDecoder("utf-8", { fatal: true });
-  readonly #line = new Uint8Array(MAX_PIPE_V2_LINE_BYTES);
+  #line = new Uint8Array(INITIAL_LINE_BYTES);
   #lineLength = 0;
   #source: string | undefined;
   #firstSeq = 0;
@@ -214,6 +135,11 @@ class PipeStreamV2Decoder {
       this.#fail("oversize", `a line exceeds ${MAX_PIPE_V2_LINE_BYTES} bytes`);
       return chunk.byteLength;
     }
+    if (this.#line.byteLength < contentLength && (newline === -1 || this.#lineLength > 0)) {
+      const grown = new Uint8Array(Math.max(contentLength, this.#line.byteLength * 2));
+      grown.set(this.#line.subarray(0, this.#lineLength));
+      this.#line = grown;
+    }
     if (newline === -1) {
       this.#line.set(chunk.subarray(start, end), this.#lineLength);
       this.#lineLength = contentLength;
@@ -260,7 +186,7 @@ class PipeStreamV2Decoder {
       this.#fail("source-changed", "the stream changed to another source");
       return true;
     }
-    if (frame.seq !== this.#lastSeq + 1) {
+    if (!followsSequence(frame, this.#lastSeq)) {
       this.#fail("sequence-gap", `expected seq ${this.#lastSeq + 1}, got ${frame.seq}`);
       return true;
     }
@@ -273,10 +199,9 @@ class PipeStreamV2Decoder {
 }
 
 export {
-  adapterFactFromFrame,
   decodeOutputFrameBytes,
   encodePipeStreamV2Frame,
-  factBodyFromAdapterFact,
+  followsSequence,
   MAX_PIPE_V2_LINE_BYTES,
   PipeStreamV2Decoder,
   parsePipeStreamV2Line,

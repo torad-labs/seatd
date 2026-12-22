@@ -6,6 +6,7 @@ import { endsTurn, readResultFrame } from "../pipe/pipe-result.policy.ts";
 import { CATALOG } from "./claude-catalog.policy.ts";
 import { assistantText, streamText, taskOf, usageOf } from "./claude-observations.policy.ts";
 import { ClaudeRequests } from "./claude-requests.service.ts";
+import { ClaudeTools } from "./claude-tools.service.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
 import { accepted, lineAdapter, type Protocol, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
@@ -36,6 +37,8 @@ function ending(frame: Fields): CorePayloads["turnEnded"]["status"] {
 class ClaudeStream implements Protocol {
   readonly source: Evidence;
   readonly requests: ClaudeRequests;
+  readonly tools: ClaudeTools;
+  readonly foreground = new Map<string, Fields>();
   readonly tasks = new Map<string, AdapterFact>();
   readonly pending = new Map<string, string>();
   readonly interrupts = new Set<string>();
@@ -47,6 +50,7 @@ class ClaudeStream implements Protocol {
   constructor(source: Evidence, owner: string, results: Set<string>) {
     this.source = source;
     this.requests = new ClaudeRequests(source, owner);
+    this.tools = new ClaudeTools(source);
     this.results = results;
   }
   act(action: DriverAction): DriverResult {
@@ -167,7 +171,7 @@ class ClaudeStream implements Protocol {
     if (active === undefined || (owner !== undefined && owner !== active.opener)) {
       return [];
     }
-    facts.push(...this.requests.clear("withdrawn"));
+    facts.push(...this.requests.clear("withdrawn"), ...this.tools.lost());
     let status = ending(frame);
     if (status === "succeeded" && active.isAmbiguous) {
       status = "incomplete";
@@ -213,6 +217,7 @@ class ClaudeStream implements Protocol {
       reply.partial = "";
       reply.text = assistantText(reply.text, frame.message);
     }
+    facts.push(...this.tools.started(frame.message, this.active));
     return facts;
   }
   line(line: string): AdapterFact[] {
@@ -221,7 +226,7 @@ class ClaudeStream implements Protocol {
       return [];
     }
     if (frame.type === "user") {
-      return this.echo(frame.uuid);
+      return [...this.tools.ended(frame.message), ...this.echo(frame.uuid)];
     }
     if (frame.isReplay === true) {
       return [];
@@ -244,6 +249,7 @@ class ClaudeStream implements Protocol {
       case "system":
         return taskOf(this.source, frame, {
           tasks: this.tasks,
+          foreground: this.foreground,
           owner: this.requests.owner,
           parent: active?.turn ?? this.requests.owner,
         });
@@ -255,7 +261,7 @@ class ClaudeStream implements Protocol {
     }
   }
   retire(): AdapterFact[] {
-    const facts = this.requests.clear("lost");
+    const facts = [...this.requests.clear("lost"), ...this.tools.lost()];
     for (const [input, id] of this.pending) {
       facts.push(this.source.fact("input", { input, status: "uncertain" }, { parents: [id] }));
     }
@@ -270,12 +276,13 @@ class ClaudeStream implements Protocol {
     return facts;
   }
 }
-function claudeStreamAdapter(owner: string): PipeAdapter {
+/** `name` is the program behind a bridge that speaks this wire, and is what its catalog says it is. */
+function claudeStreamAdapter(owner: string, name = CATALOG.adapter): PipeAdapter {
   if (!isName(owner)) {
     throw new Error("missing owner");
   }
   const results = new Set<string>();
-  return lineAdapter(CATALOG, (source) => new ClaudeStream(source, owner, results));
+  return lineAdapter({ ...CATALOG, adapter: name }, (source) => new ClaudeStream(source, owner, results));
 }
 
 export { claudeStreamAdapter };

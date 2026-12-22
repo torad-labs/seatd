@@ -6,7 +6,12 @@ import type {
   TranslatorRequirements,
   TranslatorStreamEvent,
 } from "@seatd/protocol/pipe-translators.types";
-import type { PipeTranslator, ReplacementNotice, TranslatorSessionContext } from "./pipe-translator.port.ts";
+import type {
+  ClientRefusal,
+  PipeTranslator,
+  ReplacementNotice,
+  TranslatorSessionContext,
+} from "./pipe-translator.port.ts";
 import {
   buildTranslatorAction,
   emptyTranslatorOutput,
@@ -40,6 +45,10 @@ function buildFilterRequirements(options: FilterTranslatorOptions): TranslatorRe
     requiredActions,
     optionalActions,
   };
+}
+
+function refusedOutput(refusal: ClientRefusal): TranslatorOutput {
+  return { frames: [framedWire({ kind: "refused", ...refusal })], actions: [] };
 }
 
 class FilterTranslatorState implements PipeTranslator {
@@ -89,54 +98,63 @@ class FilterTranslatorState implements PipeTranslator {
     return this.allowedFacts?.has(factName) === true;
   }
 
+  /** Whether the client asked for this kind of event, or gets it without asking. */
+  forwards(event: TranslatorStreamEvent): boolean {
+    switch (event.kind) {
+      case "fact":
+        return this.allowsFact(event.fact.name);
+      case "output":
+        return this.shouldForwardOutput;
+      case "process":
+        return this.allowedInterfaces === undefined || this.allowedInterfaces.has("process@1");
+      case "outcome":
+      case "action":
+        return this.shouldForwardOutcomes;
+      default:
+        return event.kind === "gap" || event.kind === "closed" || event.kind === "catalog";
+    }
+  }
+
   onStream(event: TranslatorStreamEvent): TranslatorOutput {
-    if (event.kind === "fact") {
-      if (!this.allowsFact(event.fact.name)) {
-        return emptyTranslatorOutput();
-      }
+    if (this.forwards(event)) {
       return { frames: [framedWire(event)], actions: [] };
     }
-    if (event.kind === "output") {
-      if (!this.shouldForwardOutput) {
-        return emptyTranslatorOutput();
-      }
-      return { frames: [framedWire(event)], actions: [] };
-    }
-    if (event.kind === "outcome") {
-      if (!this.shouldForwardOutcomes) {
-        return emptyTranslatorOutput();
-      }
-      return { frames: [framedWire(event)], actions: [] };
-    }
-    if (event.kind === "gap" || event.kind === "closed" || event.kind === "catalog") {
-      return { frames: [framedWire(event)], actions: [] };
+    if (event.kind === "outcome" && event.receipt.outcome === "refused") {
+      const { id, detail, reason } = event.receipt;
+      return refusedOutput({ id, reason: detail ?? reason ?? "refused" });
     }
     return emptyTranslatorOutput();
   }
 
+  readonly onRefused = refusedOutput;
+
   onClient(line: string): TranslatorOutput {
+    const { context } = this;
+    if (line.trim().length === 0 || context === undefined) {
+      return emptyTranslatorOutput();
+    }
     const record = parseWireLine(line);
-    if (record === undefined || !isName(record.name) || this.context === undefined) {
-      return emptyTranslatorOutput();
+    if (record === undefined || !isName(record.name)) {
+      return refusedOutput({ reason: "expected one JSON object with the name of an action" });
     }
-    if (this.allowedActions !== undefined && !this.allowedActions.has(record.name)) {
-      return emptyTranslatorOutput();
+    const { name } = record;
+    let given: string | undefined;
+    if (isName(record.id)) {
+      given = record.id;
     }
-    if (!Object.hasOwn(this.context.catalog.actions, record.name)) {
-      return emptyTranslatorOutput();
+    const isAllowed = this.allowedActions === undefined || this.allowedActions.has(name);
+    if (!(isAllowed && Object.hasOwn(context.catalog.actions, name))) {
+      return refusedOutput({ id: given, name, reason: "this program takes no such action here" });
     }
     this.sequence += 1;
-    let id = `filter:${this.generation}:${this.sequence}`;
-    if (isName(record.id)) {
-      ({ id } = record);
-    }
+    const id = given ?? `filter:${this.generation}:${this.sequence}`;
     let payload: Fields = {};
     if (isObject(record.payload)) {
       ({ payload } = record);
     }
     const targetEntity = parseTargetEntity(record.targetEntity);
     if (record.targetEntity !== undefined && targetEntity === undefined) {
-      throw new Error("invalid filter action targetEntity");
+      return refusedOutput({ id, name, reason: "targetEntity needs a kind and an id" });
     }
     let workId: string | undefined;
     if (isName(record.workId)) {
@@ -144,10 +162,10 @@ class FilterTranslatorState implements PipeTranslator {
     }
     const action = buildTranslatorAction({
       id,
-      source: this.context.source,
-      actor: this.context.actor,
+      source: context.source,
+      actor: context.actor,
       generation: this.generation,
-      name: record.name,
+      name,
       payload,
       ...(targetEntity !== undefined && { targetEntity }),
       ...(workId !== undefined && { workId }),

@@ -1,6 +1,6 @@
 import type { DesktopRecord, DesktopTurnFrames } from "./pipe-desktop.port.ts";
 import { seatLineOf } from "./pipe-open-turn.policy.ts";
-import { endTurn, isLedgerOpen, type Ledger } from "./pipe-open-turn-ledger.service.ts";
+import { endTurn, isLedgerOpen, type Ledger } from "./pipe-open-turn-inputs.service.ts";
 import { type ClosingWords, unstartedWords } from "./pipe-open-turn-words.policy.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 

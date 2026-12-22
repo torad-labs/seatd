@@ -6,6 +6,7 @@ const threadId = "thread";
 const turnId = "turn";
 const request = 7;
 const CONTEXT = 12;
+const WINDOW = 100;
 const lines = new Lines();
 const decoder = new TextDecoder();
 
@@ -51,10 +52,9 @@ function acp(line: string): void {
     }
   } else if (id === request && result.outcome.optionId === "yes") {
     update(" approved");
-    write({
-      id: pending,
-      result: { stopReason: "end_turn", ...Object.fromEntries([["seatd_context_tokens", CONTEXT]]) },
-    });
+    const used = { sessionUpdate: "usage_update", used: CONTEXT, size: WINDOW };
+    write({ method: "session/update", params: { sessionId, update: used } });
+    write({ id: pending, result: { stopReason: "end_turn" } });
     process.stdin.pause();
   }
 }

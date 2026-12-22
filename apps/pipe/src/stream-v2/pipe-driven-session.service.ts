@@ -1,0 +1,200 @@
+import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
+import { envDenylistOf, isDenied, isSeatdOwnKey, isSeatIdentityKey } from "@seatd/protocol/seatd-environment";
+import type { Environment } from "@seatd/protocol/variable-names";
+import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
+import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
+import { createRelay } from "../pipe/pipe-relay.service.ts";
+import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
+import { exitCodeOf } from "../pipe/pipe-relayed-run.service.ts";
+import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
+import type { OpenTranslatorResult } from "../translators-v2/pipe-translator.service.ts";
+import { LiveDriver } from "./pipe-live-driver.service.ts";
+import { nativeInput } from "./pipe-native-input.service.ts";
+import type { PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
+import { Translation } from "./pipe-translate.service.ts";
+import { followUsage } from "./pipe-usage.service.ts";
+
+/*
+ * One run of a program under an adapter, a translator, or both: the program is started, the adapter reads what it
+ * writes and writes what is asked of it, and the translator speaks for it to whoever started the launcher.
+ */
+
+const RAW: AdapterCatalog = {
+  adapter: "raw",
+  revision: "1",
+  interfaces: ["process@1"],
+  facts: {},
+  actions: { input: { type: "object", required: ["text"] }, interrupt: { type: "object" } },
+  evidenceKinds: ["process"],
+};
+type Opened = Extract<OpenTranslatorResult, { ok: true }>;
+
+function environment(env: Environment): Record<string, string> {
+  const deny = envDenylistOf(env);
+  if (!deny.ok) {
+    throw new Error(deny.error);
+  }
+  return Object.fromEntries(
+    Object.entries(env).filter((entry): entry is [string, string] => {
+      const [name, value] = entry;
+      return (
+        value !== undefined &&
+        (!isSeatdOwnKey(name) || isSeatIdentityKey(name)) &&
+        !isDenied(name, deny.value)
+      );
+    }),
+  );
+}
+
+interface DrivenOptions {
+  readonly directory: string;
+  readonly source: string;
+  readonly owner: string;
+  readonly episode: string;
+  readonly argv: readonly string[];
+  readonly isManaged: boolean;
+}
+const FAILED = 1;
+type Configured = DrivenOptions & {
+  readonly adapter: PipeAdapter | undefined;
+  readonly opened: Opened | undefined;
+};
+interface Link {
+  live: PipeChild;
+  stream: PipeStreamV2Session;
+  deps: PipeRunDeps;
+  translation: Translation | undefined;
+  fail(error: unknown): void;
+}
+function handlesInput(options: Configured): boolean {
+  return (
+    options.adapter !== undefined ||
+    (options.opened !== undefined && options.opened.session.name !== "passthrough")
+  );
+}
+async function endClientInput(driver: LiveDriver | undefined, live: PipeChild): Promise<void> {
+  if (driver === undefined) {
+    await live.input?.end();
+    return;
+  }
+  await driver.endClientInput();
+}
+async function session(link: Link, options: Configured): Promise<number> {
+  const { live, stream, deps, translation, fail } = link;
+  const { adapter, isManaged } = options;
+  deps.onSignal((signal: string) => live.signal(signal));
+  let driver: LiveDriver | undefined;
+  if (live.input === undefined) {
+    throw new Error("missing driver input");
+  }
+  if (adapter !== undefined) {
+    driver = new LiveDriver(adapter, stream, { input: live.input, pid: live.pid, isManaged, fail });
+    stream.actions.driver.protocol = driver;
+    followUsage(driver, options.directory, deps.err);
+    await driver.initialize();
+  }
+  if (!isManaged && handlesInput(options) && translation !== undefined) {
+    if (driver === undefined) {
+      stream.actions.bindRelayInsert(createRelay(live.input).insertManaged);
+    }
+    if (driver !== undefined && translation.session.name === "passthrough") {
+      void nativeInput(deps.callerInput(), driver, deps.err).catch(fail);
+    } else {
+      void translation
+        .client(deps.callerInput())
+        .then(() => endClientInput(driver, live), fail)
+        .catch(fail);
+    }
+  }
+  const { output } = live;
+  let read = Promise.resolve();
+  if (output !== undefined) {
+    read = readStreamWithDrain(output, {
+      async onChunk(bytes: Uint8Array): Promise<void> {
+        await driver?.receive(bytes);
+        await translation?.tail;
+      },
+    })
+      .then(() => driver?.receive())
+      .catch(fail);
+  }
+  const exit = await live.exited;
+  const code = exitCodeOf(deps, exit);
+  await read;
+  await stream.drain();
+  await driver?.finish(code);
+  if (driver !== undefined && !driver.isReady) {
+    throw new Error("child exited before adapter readiness");
+  }
+  return code;
+}
+
+async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Configured): Promise<number> {
+  const { opened, adapter, argv } = options;
+  let child: PipeChild | undefined;
+  let failure: unknown;
+  function fail(error: unknown): void {
+    failure ??= error;
+    child?.signal("SIGKILL");
+  }
+  function endInput(): void {
+    void Promise.resolve(child?.input?.end()).catch(fail);
+  }
+  let translation: Translation | undefined;
+  let code: number | undefined;
+  try {
+    if (adapter !== undefined) {
+      writePrivateJsonAtomic(`${options.directory}/catalog.json`, adapter.catalog);
+    }
+    child = stream.start(argv, {
+      cwd: deps.cwd,
+      env: environment(deps.env),
+      isRelayed: handlesInput(options),
+      isStdoutRelayed: adapter !== undefined || opened !== undefined,
+    });
+    if (opened !== undefined) {
+      translation = new Translation(opened.session, stream, {
+        err: deps.err,
+        stopped(error: unknown): void {
+          // Nobody can speak to the program any more, so it gets the end of its input and may finish.
+          deps.err(`seatd-pipe: ${describeError(error)}; the program goes on without it`);
+          endInput();
+        },
+      });
+      translation.start(adapter?.catalog ?? RAW, opened.initial);
+    }
+    code = await session({ live: child, stream, deps, translation, fail }, options);
+    if (failure !== undefined) {
+      throw failure;
+    }
+  } catch (error) {
+    if (child !== undefined) {
+      child.signal("SIGKILL");
+      child.abandonOutput?.();
+      await child.exited;
+    }
+    stream.publish({
+      kind: "gap",
+      reason: "stream-incomplete",
+      stream: "journal",
+      detail: describeError(error),
+    });
+    code = FAILED;
+    throw error;
+  } finally {
+    try {
+      await stream.close(code);
+    } finally {
+      await translation?.close();
+    }
+  }
+  if (code === 0 && translation?.hasFailed === true) {
+    // The program did its work, and what its caller was to read of it is not all there.
+    return FAILED;
+  }
+  return code;
+}
+
+export type { Configured, DrivenOptions, Opened };
+export { drive, RAW };

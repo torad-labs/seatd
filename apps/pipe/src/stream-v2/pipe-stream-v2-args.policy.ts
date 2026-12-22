@@ -8,14 +8,17 @@ type ReadV2Mode =
 interface ReadV2Options {
   readonly directory: string;
   readonly request: ReadV2Mode;
+  /** What puts the frames in the reader's own words: a translator's name, or its definition as JSON. */
+  readonly translator?: string;
 }
 
 const READ_V2_USAGE =
-  "usage: seatd-pipe --read-v2 /absolute/journal/directory [--after SEQ | --range FROM:TO | --snapshot [SEQ]]";
+  "usage: seatd-pipe --read-v2 /absolute/journal/directory [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME]";
 
 const NON_NEGATIVE_INTEGER = /^[0-9]+$/u;
 const MODE_FLAG_ARGS = 3;
 const SNAPSHOT_ONLY_ARGS = 2;
+const TRANSLATOR_ARGS = 2;
 
 function parseWholeNumber(text: string | undefined): number | undefined {
   if (text === undefined || !NON_NEGATIVE_INTEGER.test(text)) {
@@ -77,7 +80,20 @@ function parseReadV2Mode(
   return undefined;
 }
 
+/** A translator comes last, and reads frames, which a snapshot is not. */
 function parseReadV2Args(args: readonly string[]): ReadV2Options | "usage" {
+  if (args.at(-TRANSLATOR_ARGS) !== "--translator") {
+    return parsePlainReadV2Args(args);
+  }
+  const translator = args.at(-1);
+  const plain = parsePlainReadV2Args(args.slice(0, -TRANSLATOR_ARGS));
+  if (plain === "usage" || plain.request.mode === "snapshot" || translator === undefined) {
+    return "usage";
+  }
+  return { ...plain, translator };
+}
+
+function parsePlainReadV2Args(args: readonly string[]): ReadV2Options | "usage" {
   const [directory, flag, value] = args;
   if (directory === undefined || !directory.startsWith("/")) {
     return "usage";

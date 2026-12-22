@@ -6,7 +6,7 @@ import { formatPrincipal, type Principal } from "#kernel/principal.ts";
 import { ok } from "#kernel/result.ts";
 import { isManager } from "./fleet-access.policy.ts";
 import type { ManagedDelivery, Registration } from "./managed.port.ts";
-import { observe } from "./managed-launch.service.ts";
+import { observe } from "./managed-observation.service.ts";
 import { type Context, DENIED, type Reply, refuse, workId } from "./managed-work.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 

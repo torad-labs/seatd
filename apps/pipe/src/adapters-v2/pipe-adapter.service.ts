@@ -1,10 +1,12 @@
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { acceptsPayload, isAdapterCatalog } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeAdapter, PipeDriver, PipeObserver } from "./pipe-adapter.port.ts";
 import type { DriverAction, DriverResult, ProgramOutput } from "./pipe-adapter.types.ts";
 import { Evidence } from "./pipe-evidence.service.ts";
 import { Lines } from "./pipe-lines.policy.ts";
+import { UnreadLines } from "./unread-lines.service.ts";
 
 interface Protocol {
   act(action: DriverAction): DriverResult;
@@ -23,6 +25,8 @@ class LineDriver implements PipeDriver, PipeObserver {
   generation = 0;
   lines = new Lines();
   protocol: Protocol | undefined;
+  evidence: Evidence | undefined;
+  readonly unread = new UnreadLines();
   readonly lifetime = new AbortController();
   constructor(catalog: AdapterCatalog, factory: (source: Evidence) => Protocol) {
     if (!isAdapterCatalog(catalog)) {
@@ -47,11 +51,13 @@ class LineDriver implements PipeDriver, PipeObserver {
     if (this.lifetime.signal.aborted || generation <= this.generation || !Number.isSafeInteger(generation)) {
       return Promise.resolve(refused("invalid generation"));
     }
-    const next = this.factory(new Evidence(generation, this.catalog));
+    const evidence = new Evidence(generation, this.catalog);
+    const next = this.factory(evidence);
     const retired = this.protocol?.retire?.() ?? [];
     this.lines = new Lines();
     this.generation = generation;
     this.protocol = next;
+    this.evidence = evidence;
     return Promise.resolve(accepted([], retired));
   }
   act(action: DriverAction): Promise<DriverResult> {
@@ -69,24 +75,39 @@ class LineDriver implements PipeDriver, PipeObserver {
   }
   async receive(output: ProgramOutput): Promise<DriverResult> {
     const facts = await this.observe(output);
+    const unread = this.unread.say();
+    const result = { ...accepted([], facts), ...(unread !== undefined && { unread }) };
     if (output.isFinal === true && output.generation === this.generation && this.protocol !== undefined) {
       const retired = this.protocol.retire?.() ?? [];
       this.protocol = undefined;
-      return accepted([], [...facts, ...retired]);
+      return { ...result, facts: [...facts, ...retired] };
     }
-    return accepted([], facts);
+    return result;
   }
-  async observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
-    const { protocol } = this;
+  observe(output: ProgramOutput): Promise<readonly AdapterFact[]> {
+    const { protocol, lines } = this;
     if (protocol === undefined || output.generation !== this.generation) {
-      return [];
+      return Promise.resolve([]);
+    }
+    const { skipped } = lines;
+    const facts = lines.push(output.chunk, output.isFinal).flatMap((line) => this.read(protocol, line));
+    if (lines.skipped > skipped) {
+      this.unread.note("it was too long");
+    }
+    return Promise.resolve(facts);
+  }
+  /** One line the adapter cannot take costs that line alone: the program wrote it, and goes on. */
+  read(protocol: Protocol, line: string): readonly AdapterFact[] {
+    const { evidence } = this;
+    if (evidence !== undefined) {
+      evidence.made = [];
     }
     try {
-      return this.lines.push(output.chunk, output.isFinal).flatMap((line) => protocol.line(line));
+      return protocol.line(line);
     } catch (error) {
-      // Earlier lines may already have mutated state without publishing their facts.
-      await this.close();
-      throw error;
+      this.unread.note(describeError(error));
+      // What it had established by then stands, and later facts may cite it.
+      return evidence?.made ?? [];
     }
   }
   close(): Promise<void> {

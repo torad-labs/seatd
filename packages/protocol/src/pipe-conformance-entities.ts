@@ -40,6 +40,22 @@ class Entities {
   }
   readonly tasks: Map<string, TaskStart> = new Map<string, TaskStart>();
   readonly started: Set<string> = new Set<string>();
+  readonly tools: Map<string, string> = new Map<string, string>();
+  tool(fact: Extract<CoreFact, { name: "toolStarted" | "toolEnded" }>): void {
+    const { call } = fact.payload;
+    const start = this.tools.get(call);
+    if (fact.name === "toolStarted") {
+      if (start !== undefined) {
+        throw new Error("tool call already open");
+      }
+      this.tools.set(call, fact.id);
+      return;
+    }
+    if (start === undefined || !fact.parents.includes(start)) {
+      throw new Error("no matching tool call");
+    }
+    this.tools.delete(call);
+  }
   prompt(fact: Extract<CoreFact, { name: "promptOpened" | "promptSettled" }>): void {
     const { prompt, native } = fact.payload;
     if (fact.name === "promptOpened") {

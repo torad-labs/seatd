@@ -4,6 +4,10 @@ The launcher records normal program launches as well as managed launches. Pipe E
 (`--events` and `--subscribe`) keeps its endpoint, frame set, sequence and stdin observation.
 Neither v2 nor a subscriber writes anything into the normal caller's stdout.
 
+The program comes first. A launch whose recording cannot start, or cannot go on, runs the program
+all the same, says so once on stderr, and keeps the program's exit code. Only a managed launch ends
+when it cannot be recorded, because its record is what a workflow accepts a result by.
+
 ## Finding a stream
 
 ```sh
@@ -40,10 +44,13 @@ seatd-pipe --read-v2 DIR --range 1:10
 seatd-pipe --read-v2 DIR --after 10
 seatd-pipe --read-v2 DIR --snapshot
 seatd-pipe --read-v2 DIR --snapshot 10
+seatd-pipe --read-v2 DIR --after 0 --translator filter
 ```
 
 A range is inclusive. A cursor resumes at the following sequence. A snapshot projects
-open turns, prompts, tasks and processes through N and is followed by N+1 onward. An
+open turns, prompts, tasks and processes through N and is followed by N+1 onward.
+`--translator` comes last and puts the frames in a consumer's own words, live or after exit: a
+built-in name, or a definition as JSON. It reads only, so an action it would send goes nowhere. An
 active reader connects to the private Unix socket; after exit the reader scans the
 journal. A live peer sends one JSON line: `{"mode":"range","fromSeq":1,"toSeq":10}`,
 `{"mode":"after","cursorSeq":10}`, `{"mode":"snapshot","seq":10}` (seq optional), or
@@ -60,25 +67,49 @@ The catalog and each fact carry the revision used for interpretation. See the
 [codec](../packages/protocol/src/pipe-stream-v2.ts) rather than guessing wire spelling.
 
 Output includes newlines, bare CR and invalid UTF-8 (base64). Concatenate decoded output
-by child and descriptor. Large lines and unfinished prompts are emitted in partial pieces;
-a partial piece is not an end of line. Interception uses pipes, **not a PTY**. Programs may
+by child and descriptor. A line of the journal holds at most 4 MiB. Longer output lines and
+unfinished prompts are emitted in partial pieces; a partial piece is not an end of line. Interception uses pipes, **not a PTY**. Programs may
 change buffering or terminal detection. A caller that stops reading can backpressure
 forwarding. A broken caller or a descendant keeping a descriptor open past the exit drain
 allowance can cause an explicit gap. Managed capture drains independently of caller stdio.
 
 The direct child's start and exit come from the actual spawn and wait. The tree is
 **partial** on Linux and macOS. The launcher additionally samples host process facts,
-checks PID lifetimes, and reports observed descendant starts, resource use when readable,
-and confirmed disappearances. A short-lived helper may never be sampled. Neither an
+checks PID lifetimes, and reports each observed descendant once when it starts and once when it is
+gone, with the resources it had used when readable. A program that does nothing adds nothing. A short-lived helper may never be sampled. Neither an
 empty snapshot nor an exit proves that no descendant survived. Handover therefore stays
 false without complete containment evidence.
 
 ## Loss and recovery
 
-The file writer syncs each frame before publication. Child exit is distinct from
+Frames are written to the file before they are published. Actions, their outcomes, facts, gaps and
+the end are synced to the disk first, since somebody decides by them; output and process frames are
+not, so a power cut can lose the last of those and nothing else. Child exit is distinct from
 `closed`. The reader reports an unsealed or torn stream as incomplete (exit 2); a
-range alone cannot certify a whole launch. An append failure stops admission once
-capture is unhealthy. Check health, gaps and the seal before relying on any proof.
+range alone cannot certify a whole launch. Check health, gaps and the seal before relying on any
+proof. A `gap` says what is missing in its `reason` and `detail`:
+
+| `reason` | Meaning |
+|---|---|
+| `append-failed` | The disk did not take some frames. Recording is tried again, and this gap says how many were lost. A managed launch stops taking input instead. |
+| `stream-incomplete` | A descriptor closed or broke before all of it was read. |
+| `unreadable` | An adapter could not read some lines. They are on record as the program wrote them, and the lines after them are read. |
+| `adapter-stopped` | The adapter cannot go on. The program and the recording do; no more facts follow. |
+| `torn-tail` | Recovery cut an unfinished last frame. |
+
+## Files and disk
+
+A journal is one or more files. The first is `journal.ndjson`. Past 16 MiB it goes on in
+`journal-SEQ-BYTES.ndjson`, named for its first sequence and for the bytes before it, so a byte
+cursor stays valid when earlier files are gone. Every file begins with the catalog. Readers take all
+of them as one journal; use [the naming rules](../packages/protocol/src/pipe-journal-segments.ts)
+when reading the files yourself.
+
+All journals of one folder together hold at most a tenth of the disk they could have: what is free
+and what they hold already. `SEATD_PIPE_JOURNAL_BYTES` sets a fixed number of bytes instead. Past it
+the oldest ended journals are removed first. A running one is never removed; when the ended ones were
+not enough it gives up its own oldest files. A managed journal is kept for a day after its last
+change, so a workflow can still read it. A reader whose place is gone starts at the oldest frame kept.
 
 ```sh
 seatd-pipe --recover-v2 DIR
@@ -88,7 +119,8 @@ Recovery verifies the private registration, takes the capture lease (refusing a 
 writer), and truncates a torn tail at the last whole frame. It records a gap and ends
 an abandoned journal **unsealed**, returning 2. Recovery never starts a program, repeats an
 action, or assumes the child stopped. A sealed journal returns 0. Do not delete a journal
-or its ledger while receipts or durable readers still refer to it.
+or its ledger yourself while receipts or durable readers still refer to it. `--sources-v2` passes over
+a directory it cannot read, with a line on stderr.
 
 See [adapters and translators](pipe-adapters-v2.md) and the
 [action protocol](../apps/pipe/src/actions-v2/README.md).

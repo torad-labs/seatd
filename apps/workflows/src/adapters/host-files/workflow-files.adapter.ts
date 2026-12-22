@@ -1,5 +1,6 @@
-import { chmodSync, lstatSync, mkdtempSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
+import { journalSegmentsOf, segmentAt } from "@seatd/protocol/pipe-journal-segments";
 import { MAX_PIPE_V2_LINE_BYTES, parsePipeStreamV2Line } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import type { Artifact } from "@seatd/workflow/plan";
@@ -65,12 +66,31 @@ interface Captured {
   offset: number;
 }
 
+/** The file of a journal that a cursor reads from, and where in it. A long journal goes on in new files. */
+function journalPlace(directory: string, offset: number): { readonly path: string; readonly start: number } {
+  const segment = segmentAt(journalSegmentsOf(readdirSync(directory)), offset);
+  if (segment === undefined) {
+    throw new Error("the journal no longer has what follows the committed cursor");
+  }
+  return { path: `${directory}/${segment.name}`, start: offset - segment.base };
+}
+
+/** Whether what was read is the start of one long line, which takes a wider window to read whole. */
+function isPartOfLine(bytes: Uint8Array): boolean {
+  return bytes.length === WINDOW && !bytes.includes(LF);
+}
+
 async function readFrames(directory: string, offset: number): Promise<Captured[]> {
-  const file = Bun.file(`${directory}/journal.ndjson`);
-  if (file.size < offset) {
+  const { path, start } = journalPlace(directory, offset);
+  const file = Bun.file(path);
+  if (file.size < start) {
     throw new Error("journal truncated before committed cursor");
   }
-  return framesOf(await file.slice(offset, offset + WINDOW).bytes(), offset);
+  let bytes = await file.slice(start, start + WINDOW).bytes();
+  if (isPartOfLine(bytes)) {
+    bytes = await file.slice(start, start + MAX_PIPE_V2_LINE_BYTES).bytes();
+  }
+  return framesOf(bytes, offset);
 }
 
 function framesOf(bytes: Uint8Array, offset: number): Captured[] {
@@ -103,6 +123,8 @@ function replayDirectory(): Disposable & { path: string } {
 export type { Captured };
 export {
   framesOf,
+  isPartOfLine,
+  journalPlace,
   materialize,
   publish,
   readFrames,

@@ -1,0 +1,151 @@
+import { statSync } from "node:fs";
+import { writePrivateFile } from "@seatd/host/files/private-file";
+import { isJsonObjectValue } from "@seatd/protocol/field-readers";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
+import type { ManagedIo, Registration } from "../../extensions/fleet/managed.port.ts";
+import { readPrivateText } from "./bounded-record.ts";
+
+/* The `seatd-pipe` that runs a managed session: whether the installed one can, starting it, and what it said last. */
+
+const OWNER_FILE = 0o600;
+const MAX_WORDS = 1_048_576;
+const MAX_SAID = 500;
+
+function adapterForLaunch(raw: string, resolve: (program: string) => string): string {
+  if (!raw.trimStart().startsWith("{")) {
+    return raw;
+  }
+  const adapter: JsonValue = JSON.parse(raw);
+  if (!isJsonObjectValue(adapter) || adapter.kind !== "executable") {
+    return raw;
+  }
+  if (!Array.isArray(adapter.argv) || typeof adapter.argv[0] !== "string") {
+    throw new Error("invalid executable adapter");
+  }
+  const [program, ...args] = adapter.argv;
+  return JSON.stringify({ ...adapter, argv: [resolve(program), ...args] });
+}
+/** Where a launcher's own words go, beside its journal's directory, which it makes itself. */
+function wordsOf(directory: string): string {
+  return `${directory}.stderr`;
+}
+/** What a launcher said last, which is why it ended when it ended early. */
+function lastWords(record: Registration): string | undefined {
+  const path = wordsOf(record.receipt.directory);
+  const size = statSync(path, { throwIfNoEntry: false })?.size;
+  if (size === undefined || size > MAX_WORDS) {
+    return;
+  }
+  return readPrivateText(path, MAX_WORDS)
+    .split("\n")
+    .findLast((line) => line.trim().length > 0)
+    ?.replace("seatd-pipe: ", "")
+    .slice(0, MAX_SAID);
+}
+
+const LAUNCHER_FLAG = "--managed-v2";
+const USAGE_MS = 10_000;
+async function usageOf(launcher: string): Promise<string> {
+  const asked = Bun.spawn([launcher, "--help"], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: USAGE_MS,
+  });
+  const said = await Promise.all([new Response(asked.stdout).text(), new Response(asked.stderr).text()]);
+  await asked.exited;
+  return said.join("");
+}
+/** The launchers found able to run managed sessions, each as the file it was then. An install replaces the file. */
+const ABLE = new Set<string>();
+/**
+ * Why the installed launcher cannot run a managed session, if it cannot. The two programs are installed apart, and a
+ * launcher from before these sessions would take the request for a program to start.
+ */
+async function launcherProblem(launcher: string): Promise<string | undefined> {
+  const file = statSync(launcher, { throwIfNoEntry: false });
+  if (file === undefined || !launcher.startsWith("/")) {
+    return `there is no seatd-pipe at ${launcher}`;
+  }
+  const stamp = `${launcher}:${file.ino}:${file.mtimeMs}:${file.size}`;
+  if (ABLE.has(stamp)) {
+    return;
+  }
+  let offered: string;
+  try {
+    offered = await usageOf(launcher);
+  } catch (error: unknown) {
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    return `${launcher} does not run: ${error.message}`;
+  }
+  if (!offered.includes(LAUNCHER_FLAG)) {
+    return `${launcher} is from before workflow sessions: install seatd-pipe from the same release as this daemon`;
+  }
+  ABLE.add(stamp);
+}
+function persist(path: string, text: string): void {
+  const saved = writePrivateFile(path, new TextEncoder().encode(text), {
+    mode: OWNER_FILE,
+    unique: crypto.randomUUID(),
+  });
+  if (!saved.ok || saved.value.folderSync !== "confirmed") {
+    throw new Error(`could not write ${path}`);
+  }
+}
+function start(
+  record: Registration,
+  spec: ProcessSpec,
+  options: { root: string; launcher: string; resolveAdapter(program: string): string },
+): ReturnType<ManagedIo["start"]> {
+  const { directory } = record.receipt;
+  const { scope, owner } = spec;
+  if (scope === undefined || !options.launcher.startsWith("/") || Bun.which(options.launcher) === null) {
+    throw new Error("no supervised launcher");
+  }
+  const adapter = adapterForLaunch(record.request.template.adapter, options.resolveAdapter);
+  // Keep the original credential outside the receipt, task and action journal. Adoption restores it.
+  persist(`${directory}.seat`, owner.token);
+  // A file, since the launcher may outlive this daemon and a pipe would not. It says little: what the program itself
+  // writes goes into its journal.
+  persist(wordsOf(directory), "");
+  const child = Bun.spawn(
+    [
+      ...scope.argvPrefix,
+      options.launcher,
+      "--managed-v2",
+      directory,
+      "--name",
+      owner.seat,
+      "--root",
+      options.root,
+      "--",
+      spec.executable,
+      ...spec.args,
+    ],
+    {
+      cwd: spec.cwd,
+      stdin: "pipe",
+      stdout: "ignore",
+      stderr: Bun.file(wordsOf(directory)),
+      env: {
+        ...spec.env,
+        [SEATD_VARIABLE.managedAdapter.current]: adapter,
+        [SEATD_VARIABLE.managedSource.current]: record.source,
+        [SEATD_VARIABLE.managedEpisode.current]: record.source,
+      },
+    },
+  );
+  // Keep stdin open, but never send a first line; only the receiver drives the child.
+  return {
+    pid: child.pid,
+    exited: child.exited.finally(() => {
+      child.stdin.end();
+    }),
+  };
+}
+
+export { lastWords, launcherProblem, start };

@@ -9,35 +9,9 @@ import type {
   TranslatorRequirements,
   TranslatorStreamEvent,
 } from "@seatd/protocol/pipe-translators.types";
-import { Lines } from "../adapters-v2/pipe-lines.policy.ts";
+import { type HelperOptions, HelperProcess } from "../adapters-v2/helper-process.adapter.ts";
 import type { PipeTranslator, ReplacementNotice, TranslatorSessionContext } from "./pipe-translator.port.ts";
-import {
-  buildTranslatorAction,
-  emptyTranslatorOutput,
-  framedWire,
-  parseTargetEntity,
-} from "./translator-wire.policy.ts";
-
-type Child = Bun.Subprocess<"pipe", "pipe", "ignore">;
-type Replies = AsyncGenerator<unknown, void>;
-
-async function* readReplies(child: Child): Replies {
-  const lines = new Lines();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  for await (const chunk of child.stdout) {
-    for (const line of lines.push(decoder.decode(chunk, { stream: true }))) {
-      yield JSON.parse(line);
-    }
-  }
-  throw new Error("executable translator closed its output");
-}
-
-async function terminateChild(child: Child): Promise<void> {
-  if (child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGKILL");
-  }
-  await child.exited;
-}
+import { buildTranslatorAction, emptyTranslatorOutput, parseTargetEntity } from "./translator-wire.policy.ts";
 
 function parseExecutableActions(
   rawActions: unknown,
@@ -79,16 +53,10 @@ function parseExecutableActions(
 }
 
 function parseExecutableOutput(
-  value: unknown,
-  expectedSequence: number,
+  value: Fields,
   options: { readonly context: TranslatorSessionContext | undefined; readonly generation: number },
 ): TranslatorOutput {
-  if (
-    !isObject(value) ||
-    value.sequence !== expectedSequence ||
-    !Array.isArray(value.frames) ||
-    !value.frames.every((frame) => typeof frame === "string")
-  ) {
+  if (!(Array.isArray(value.frames) && value.frames.every((frame) => typeof frame === "string"))) {
     throw new Error("invalid executable translator reply");
   }
   const actions = parseExecutableActions(value.actions, options.context, options.generation);
@@ -102,46 +70,28 @@ function parseExecutableOutput(
 }
 
 class ExecutableTranslator implements PipeTranslator {
-  readonly child: Child;
-  readonly replies: Replies;
+  readonly helper: HelperProcess;
   readonly requirements: TranslatorRequirements;
-  readonly lifetime = new AbortController();
   context: TranslatorSessionContext | undefined;
   generation = 0;
-  sequence = 0;
-  pending: number | undefined;
 
-  constructor(child: Child, replies: Replies, requirements: TranslatorRequirements) {
-    this.child = child;
-    this.replies = replies;
+  constructor(helper: HelperProcess, requirements: TranslatorRequirements) {
+    this.helper = helper;
     this.requirements = requirements;
+  }
+
+  get hasEnded(): boolean {
+    return this.helper.isClosed;
   }
 
   get name(): string {
     return this.requirements.translator;
   }
 
-  async exchange(request: Fields): Promise<TranslatorOutput> {
-    if (this.pending !== undefined || this.lifetime.signal.aborted) {
-      throw new Error("executable translator unavailable");
-    }
-    this.pending = this.sequence + 1;
-    try {
-      this.sequence += 1;
-      const expected = this.sequence;
-      this.child.stdin.write(framedWire({ ...request, sequence: expected }));
-      await this.child.stdin.flush();
-      const { value } = await this.replies.next();
-      return parseExecutableOutput(value, expected, {
-        context: this.context,
-        generation: this.generation,
-      });
-    } catch (error: unknown) {
-      await this.terminate();
-      throw error;
-    } finally {
-      this.pending = undefined;
-    }
+  exchange(request: Fields): Promise<TranslatorOutput> {
+    return this.helper.exchange(request, (value) =>
+      parseExecutableOutput(value, { context: this.context, generation: this.generation }),
+    );
   }
 
   async open(context: TranslatorSessionContext): Promise<TranslatorOutput> {
@@ -182,56 +132,27 @@ class ExecutableTranslator implements PipeTranslator {
     });
   }
 
-  async terminate(): Promise<void> {
-    this.lifetime.abort();
-    await terminateChild(this.child);
-  }
-
   async close(): Promise<TranslatorOutput> {
-    if (this.lifetime.signal.aborted) {
+    if (this.helper.isClosed) {
       return emptyTranslatorOutput();
     }
-    let output = emptyTranslatorOutput();
     try {
-      output = await this.exchange({ kind: "close" });
-    } catch (error: unknown) {
-      if (!(error instanceof Error)) {
-        throw error;
-      }
+      return await this.exchange({ kind: "close" });
     } finally {
-      await this.terminate();
+      await this.helper.close();
     }
-    return output;
   }
 }
 
-function signalOptions(signal: AbortSignal | undefined): { readonly signal?: AbortSignal } {
-  if (signal === undefined) {
-    return {};
-  }
-  return { signal };
-}
-
-async function executableTranslator(argv: readonly string[], signal?: AbortSignal): Promise<PipeTranslator> {
-  signal?.throwIfAborted();
-  const child = Bun.spawn([...argv], {
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "ignore",
-    env: Object.fromEntries([["PATH", process.env.PATH ?? ""]]),
-    ...signalOptions(signal),
-  });
-  const replies = readReplies(child);
-  try {
-    const { value } = await replies.next();
+async function executableTranslator(options: Omit<HelperOptions, "what">): Promise<PipeTranslator> {
+  const helper = new HelperProcess({ ...options, what: "translator" });
+  const requirements = await helper.introduction((value) => {
     if (!isTranslatorRequirements(value)) {
       throw new Error("expected translator requirements first");
     }
-    return new ExecutableTranslator(child, replies, value);
-  } catch (error: unknown) {
-    await terminateChild(child);
-    throw error;
-  }
+    return value;
+  });
+  return new ExecutableTranslator(helper, requirements);
 }
 
 export { executableTranslator };

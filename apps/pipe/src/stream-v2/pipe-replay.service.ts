@@ -1,6 +1,7 @@
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-import { adapterFactFromFrame, decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
+import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { diffFrameStreams } from "../pipe/pipe-protocol-corpus.policy.ts";
 import { runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
@@ -76,7 +77,7 @@ class Replay {
     }
   }
   async process(frame: Extract<Frame, { kind: "process" }>): Promise<void> {
-    if (frame.coverage === "sampled" || frame.event === "snapshot") {
+    if (frame.coverage === "sampled") {
       return;
     }
     const { adapter } = this;

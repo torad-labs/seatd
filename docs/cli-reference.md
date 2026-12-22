@@ -1746,7 +1746,7 @@ Exit 0 on success or help, 1 on any error (including bad usage). No JSON output.
 seatd-pipe [--name NAME] [--program WORD] [--group GROUP] [--kind interactive|worker] [--ephemeral] [--tag KEY=VALUE]... [--root PATH] [--events NEW_DIR | --stream-v2 NEW_DIR] [--adapter NAME | --pipe-profile FILE] [--translator NAME] [--] PROGRAM [ARGS...]
 seatd-pipe --subscribe DIR
 seatd-pipe --sources-v2
-seatd-pipe --read-v2 (DIR | --source UUID) [--after SEQ | --range FROM:TO | --snapshot [SEQ]]
+seatd-pipe --read-v2 (DIR | --source UUID) [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME]
 seatd-pipe --recover-v2 DIR
 seatd-pipe adapter test PROFILE RECORDING [--conformance]
 seatd-pipe translator test PROFILE RECORDING
@@ -1775,7 +1775,7 @@ Selecting an [adapter or translator](pipe-adapters-v2.md) explicitly starts a st
 | `--recover-v2 DIR` | separate command | Take the abandoned writer lease, recover whole frames and mark any loss. Does not restart the child. |
 | `--adapter NAME`, `--pipe-profile FILE` | none | Select a built-in adapter or resolved JSON profile. |
 | `--translator NAME` | filter for a selected adapter | Select a consumer protocol. See [negotiation and replay](pipe-adapters-v2.md). |
-| `--read-v2 DIR` | separate command | Read v2 NDJSON live or after exit. Use `--after SEQ` for a cursor, `--range FROM:TO` for an inclusive range or `--snapshot [SEQ]` for state at a sequence. Process coverage is partial. |
+| `--read-v2 DIR` | separate command | Read v2 NDJSON live or after exit. Use `--after SEQ` for a cursor, `--range FROM:TO` for an inclusive range or `--snapshot [SEQ]` for state at a sequence. A last `--translator NAME` puts the frames in a consumer's words. Process coverage is partial. |
 
 Options take a separate value (no `=`) and go before the program. Absolute paths are used as given, relative paths
 containing `/` resolve from the working directory, and bare names use `PATH`. No shell is used; the daemon's launch

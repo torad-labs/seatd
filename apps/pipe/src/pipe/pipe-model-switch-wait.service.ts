@@ -51,7 +51,25 @@ function afterQueuedTurns(state: SwitchState, line: string): Later | "consume" |
     return undefined;
   }
   state.waitingSwap ??= { line, reason: SWITCH_RUNS_FIRST, done: Promise.withResolvers<void>() };
-  return { later: watch.waitUntilIdle() };
+  return { ...askWhatIsRead(state), later: watch.waitUntilIdle() };
+}
+
+/**
+ * A message can be over without the launcher having seen its echo or its result, and nothing more would come of it.
+ * So the program is asked something harmless: it answers in the order it reads, and once it has, whatever was written
+ * before is either still running or over.
+ */
+function askWhatIsRead(state: Pick<SwitchState, "stdoutRelay" | "openTurn">): {
+  readonly inquiry?: Uint8Array;
+} {
+  const { stdoutRelay, openTurn } = state;
+  if (stdoutRelay === undefined || openTurn === undefined) {
+    return {};
+  }
+  const id = crypto.randomUUID();
+  stdoutRelay.absorbResponse(id, openTurn.onceRead());
+  const line = `{"type":"control_request","request_id":"${id}","request":{"subtype":"cancel_async_message","message_uuid":"${crypto.randomUUID()}"}}\n`;
+  return { inquiry: new TextEncoder().encode(line) };
 }
 
 /** Install the private filter before the inquiry goes to the child. It remains through terminal stdout drain. */

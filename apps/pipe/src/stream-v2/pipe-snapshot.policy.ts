@@ -38,11 +38,13 @@ interface SnapshotAccumulator {
   readonly tasks: Map<string, PipeOpenEntity>;
   readonly taskStarts: Map<string, string>;
   readonly processes: Map<string, PipeOpenProcess>;
+  catalog: Extract<PipeStreamV2Frame, { readonly kind: "catalog" }> | undefined;
   catalogRev: number;
   child: number;
   hasGap: boolean;
   isSealed: boolean;
   health: PipeJournalHealthKind;
+  lastSeq: number;
 }
 
 function applyProcessFrame(
@@ -137,11 +139,13 @@ function applyFactFrame(
 }
 
 function applyFrameToSnapshot(acc: SnapshotAccumulator, frame: PipeStreamV2Frame): void {
+  acc.lastSeq = frame.seq;
   if (frame.child > acc.child) {
     acc.child = frame.child;
   }
   switch (frame.kind) {
     case "catalog":
+      acc.catalog = frame;
       acc.catalogRev = frame.catalogRev;
       return;
     case "process":
@@ -172,69 +176,79 @@ function applyFrameToSnapshot(acc: SnapshotAccumulator, frame: PipeStreamV2Frame
   }
 }
 
-/** Projects the exact set of open entities, processes, identity, and health at committed sequence `atSeq`. */
-function projectPipeSnapshot(input: {
-  readonly frames: readonly PipeStreamV2Frame[];
-  readonly atSeq: number;
-  readonly identity: PipeIdentityMapping;
-  readonly health: PipeJournalHealthKind;
-  readonly watermarks: Readonly<Record<string, PipeConsumerWatermark>>;
-}): PipeStreamSnapshot {
-  const isAtTip = input.atSeq >= input.frames.length;
-  const acc: SnapshotAccumulator = {
+function emptySnapshotState(): SnapshotAccumulator {
+  return {
     turns: new Map(),
     prompts: new Map(),
     tasks: new Map(),
     taskStarts: new Map(),
     processes: new Map(),
+    catalog: undefined,
     catalogRev: 0,
     child: 0,
     hasGap: false,
     isSealed: false,
     health: "active",
+    lastSeq: 0,
   };
-  let lastSeq = 0;
-  for (const frame of input.frames) {
-    if (frame.seq > input.atSeq) {
-      break;
+}
+
+interface SnapshotFacts {
+  readonly isAtTip: boolean;
+  readonly identity: PipeIdentityMapping;
+  readonly health: PipeJournalHealthKind;
+  readonly watermarks: Readonly<Record<string, PipeConsumerWatermark>>;
+}
+
+/** What the accumulated frames say is open, with the identity and health as of their last sequence. */
+function snapshotOfState(acc: SnapshotAccumulator, facts: SnapshotFacts): PipeStreamSnapshot {
+  let { catalogRev, health, child } = acc;
+  if (catalogRev === 0) {
+    catalogRev = 1;
+    if (facts.isAtTip) {
+      ({ catalogRev } = facts.identity);
     }
-    applyFrameToSnapshot(acc, frame);
-    lastSeq = frame.seq;
   }
-  if (isAtTip) {
-    if (acc.catalogRev === 0) {
-      acc.catalogRev = input.identity.catalogRev;
-    }
-    if (acc.health === "active") {
-      acc.health = input.health;
-    }
-  } else if (acc.catalogRev === 0) {
-    acc.catalogRev = 1;
+  if (facts.isAtTip && health === "active") {
+    ({ health } = facts);
   }
-  let childValue = acc.child;
-  if (input.atSeq === input.identity.lastSeq) {
-    childValue = Math.max(acc.child, input.identity.child);
+  if (acc.lastSeq === facts.identity.lastSeq) {
+    child = Math.max(child, facts.identity.child);
   }
-  const snapshotIdentity: PipeIdentityMapping = {
-    ...input.identity,
-    child: childValue,
-    catalogRev: acc.catalogRev,
-    health: acc.health,
-    isSealed: acc.isSealed,
-    lastSeq,
-  };
   return {
-    atSeq: lastSeq,
-    identity: snapshotIdentity,
-    health: acc.health,
+    atSeq: acc.lastSeq,
+    identity: {
+      ...facts.identity,
+      child,
+      catalogRev,
+      health,
+      isSealed: acc.isSealed,
+      lastSeq: acc.lastSeq,
+    },
+    health,
     isSealed: acc.isSealed,
     hasGap: acc.hasGap,
     turns: [...acc.turns.values()],
     prompts: [...acc.prompts.values()],
     tasks: [...acc.tasks.values()],
     processes: [...acc.processes.values()],
-    watermarks: { ...input.watermarks },
+    watermarks: { ...facts.watermarks },
   };
 }
 
-export { projectPipeSnapshot };
+/** Projects the exact set of open entities, processes, identity, and health at committed sequence `atSeq`. */
+function projectPipeSnapshot(
+  input: SnapshotFacts & { readonly frames: Iterable<PipeStreamV2Frame>; readonly atSeq: number },
+): PipeStreamSnapshot {
+  const acc = emptySnapshotState();
+  for (const frame of input.frames) {
+    if (frame.seq > input.atSeq) {
+      break;
+    }
+    applyFrameToSnapshot(acc, frame);
+  }
+  return snapshotOfState(acc, input);
+}
+
+export type { SnapshotAccumulator };
+export { applyFrameToSnapshot, emptySnapshotState, projectPipeSnapshot, snapshotOfState };

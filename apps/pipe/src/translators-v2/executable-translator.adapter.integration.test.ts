@@ -18,7 +18,7 @@ const CATALOG: AdapterCatalog = {
 };
 
 test("executableTranslator speaks the stdio translator contract across open, client, stream, replace, and close", async () => {
-  const translator = await executableTranslator([process.execPath, TRANSLATOR_PEER_PATH]);
+  const translator = await executableTranslator({ argv: [process.execPath, TRANSLATOR_PEER_PATH] });
   const opened = await openTranslator(translator, {
     source: "pipe:exec",
     sessionId: "sess-exec",
@@ -77,6 +77,6 @@ test("executableTranslator speaks the stdio translator contract across open, cli
 
 test("executableTranslator rejects an executable that emits malformed requirements", async () => {
   await expect(
-    executableTranslator([process.execPath, TRANSLATOR_PEER_PATH, "bad-requirements"]),
+    executableTranslator({ argv: [process.execPath, TRANSLATOR_PEER_PATH, "bad-requirements"] }),
   ).rejects.toThrow("expected translator requirements first");
 });

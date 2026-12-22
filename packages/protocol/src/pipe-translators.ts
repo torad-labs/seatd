@@ -211,10 +211,14 @@ function isTranslatorStreamEvent(value: unknown): value is TranslatorStreamEvent
       return isAdapterFact(value.fact);
     case "outcome":
       return isObject(value.receipt) && isName(value.receipt.id) && isName(value.receipt.sender);
+    case "process":
+      return (value.event === "started" || value.event === "exited") && isNonNegativeInt(value.pid);
+    case "action":
+      return isName(value.actionId) && isName(value.action) && isName(value.sender) && isObject(value.args);
     case "catalog":
       return isAdapterCatalog(value.catalog);
     case "gap":
-      return isName(value.reason);
+      return isName(value.reason) && (value.detail === undefined || typeof value.detail === "string");
     case "closed":
       return typeof value.isComplete === "boolean";
     default:

@@ -1,6 +1,7 @@
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { Registration } from "./managed.port.ts";
-import { liveEpisode, retire } from "./managed-launch.service.ts";
+import { retire } from "./managed-launch.service.ts";
+import { liveEpisode } from "./managed-observation.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 // Older launchers acknowledge queue abandonment even when the input has already

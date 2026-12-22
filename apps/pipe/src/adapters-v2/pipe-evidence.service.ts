@@ -6,10 +6,15 @@ import type {
 } from "@seatd/protocol/pipe-interfaces.types";
 import { isCatalogFact } from "@seatd/protocol/pipe-interfaces-catalog";
 
+/** How much of a payload no fact may have is repeated in the reason. */
+const SAID_CHARS = 200;
+
 class Evidence {
   readonly generation: number;
   readonly catalog: AdapterCatalog;
   sequence = 0;
+  /** The facts made from the line being read, so that those made before it turned out unreadable are not lost. */
+  made: AdapterFact[] = [];
   constructor(generation: number, catalog: AdapterCatalog) {
     this.generation = generation;
     this.catalog = catalog;
@@ -30,8 +35,10 @@ class Evidence {
       evidence: options.evidence ?? "protocol",
     };
     if (!isCatalogFact(fact, this.catalog)) {
-      throw new Error(`fact outside catalog: ${name}`);
+      const given = JSON.stringify(payload).slice(0, SAID_CHARS);
+      throw new Error(`the fact "${name}" cannot be ${given}`);
     }
+    this.made.push(fact);
     return fact;
   }
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-v2";
+import { factBodyFromAdapterFact } from "@seatd/protocol/pipe-stream-v2-facts";
 import { type JournalContractOpenOptions, runPipeJournalContract } from "./pipe-journal.contract.ts";
 import { createMemoryPipeJournal } from "./pipe-journal.memory.ts";
 

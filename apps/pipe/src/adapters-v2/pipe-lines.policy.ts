@@ -1,16 +1,15 @@
-import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 
 const CARRIAGE_RETURN = /\r$/u;
-function bounded(line: string): string {
-  if (line.length > MAX_FRAME_BYTES || new TextEncoder().encode(line).byteLength > MAX_FRAME_BYTES) {
-    throw new Error("oversized adapter frame");
-  }
-  return line;
+/** A program's line may carry a picture or a whole file. Past this it is a program that forgot to end its line. */
+const MAX_LINE_CHARS = 67_108_864;
+/** Bytes that are not text are shown as such, never a reason to stop reading. */
+function textReader(): TextDecoder {
+  return new TextDecoder("utf-8");
 }
 function framed(value: unknown): string {
-  return `${bounded(JSON.stringify(value))}\n`;
+  return `${JSON.stringify(value)}\n`;
 }
 function recordOf(line: string): Fields | undefined {
   try {
@@ -26,16 +25,50 @@ function recordOf(line: string): Fields | undefined {
   return undefined;
 }
 class Lines {
-  tail = "";
+  readonly limit: number;
+  /** Lines passed over because they never seemed to end. */
+  skipped = 0;
+  #parts: string[] = [];
+  #length = 0;
+  #isSkipping: boolean;
+  constructor(limit = MAX_LINE_CHARS) {
+    this.limit = limit;
+    this.#isSkipping = false;
+  }
   push(chunk: string, isFinal = false): string[] {
-    const lines = (this.tail + chunk).split("\n");
-    this.tail = bounded(lines.pop() ?? "");
-    if (isFinal && this.tail.length > 0) {
-      lines.push(this.tail);
-      this.tail = "";
+    const lines: string[] = [];
+    let start = 0;
+    for (let end = chunk.indexOf("\n"); end !== -1; end = chunk.indexOf("\n", start)) {
+      this.#add(chunk.slice(start, end));
+      this.#end(lines);
+      start = end + 1;
     }
-    return lines.map((line) => bounded(line.replace(CARRIAGE_RETURN, "")));
+    this.#add(chunk.slice(start));
+    if (isFinal && this.#length > 0) {
+      this.#end(lines);
+    }
+    return lines;
+  }
+  #add(part: string): void {
+    this.#length += part.length;
+    if (this.#length > this.limit) {
+      this.#parts = [];
+      this.#isSkipping = true;
+    }
+    if (!this.#isSkipping && part.length > 0) {
+      this.#parts.push(part);
+    }
+  }
+  #end(lines: string[]): void {
+    if (this.#isSkipping) {
+      this.skipped += 1;
+    } else {
+      lines.push(this.#parts.join("").replace(CARRIAGE_RETURN, ""));
+    }
+    this.#parts = [];
+    this.#length = 0;
+    this.#isSkipping = false;
   }
 }
 
-export { framed, Lines, recordOf };
+export { framed, Lines, recordOf, textReader };

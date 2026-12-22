@@ -6,7 +6,9 @@ import type { ActionDriver } from "../actions-v2/action-server.port.ts";
 import type { RpcAdapter } from "../adapters-v2/acp/rpc-adapter.service.ts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import type { DriverAction, DriverResult } from "../adapters-v2/pipe-adapter.types.ts";
+import { textReader } from "../adapters-v2/pipe-lines.policy.ts";
 import type { RelaySink } from "../pipe/pipe-relay.types.ts";
+import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { DriverState } from "./pipe-driver-state.service.ts";
 import type { PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
 
@@ -70,15 +72,18 @@ class LiveDriver extends DriverState implements ActionDriver {
   readonly stream: PipeStreamV2Session;
   readonly input: RelaySink;
   readonly nativeLines = new Map<string, string>();
-  readonly decoder = new TextDecoder("utf-8", { fatal: true });
+  readonly decoder = textReader();
   readonly encoder = new TextEncoder();
   readonly pid: string;
   readonly fail: (error: unknown) => void;
+  readonly isManaged: boolean;
+  /** Why the adapter reads the program no more. The program goes on, and its output is still recorded. */
+  stopped: string | undefined;
   tail = Promise.resolve();
   constructor(
     adapter: PipeAdapter,
     stream: PipeStreamV2Session,
-    options: { input: RelaySink; pid: number; fail(error: unknown): void },
+    options: { input: RelaySink; pid: number; isManaged: boolean; fail(error: unknown): void },
   ) {
     super(stream.actions, adapter.catalog.interfaces.includes("conversation@1"));
     this.adapter = adapter;
@@ -86,12 +91,34 @@ class LiveDriver extends DriverState implements ActionDriver {
     this.input = options.input;
     this.pid = String(options.pid);
     this.fail = options.fail;
+    this.isManaged = options.isManaged;
   }
 
   run<T>(step: () => Promise<T>): Promise<T> {
     const next = this.tail.then(step);
-    this.tail = next.then(() => undefined, this.fail);
+    this.tail = next.then(
+      () => undefined,
+      (error: unknown) => this.stop(error),
+    );
     return next;
+  }
+
+  /**
+   * The adapter cannot go on. A workflow has nothing left to act on, so its program ends. Any other program is no
+   * worse for it and runs to its own end; whatever the adapter had open, the gap says nobody watched it close.
+   */
+  stop(error: unknown): void {
+    if (this.stopped !== undefined) {
+      return;
+    }
+    this.stopped = describeError(error);
+    this.stream.publish(
+      { kind: "gap", reason: "adapter-stopped", stream: "stdout", detail: this.stopped },
+      { child: this.generation },
+    );
+    if (this.isManaged) {
+      this.fail(error);
+    }
   }
 
   publish(facts: readonly AdapterFact[]): void {
@@ -103,14 +130,28 @@ class LiveDriver extends DriverState implements ActionDriver {
     }
   }
 
+  async write(input: readonly string[]): Promise<void> {
+    if (input.length > 0) {
+      await this.input.write(this.encoder.encode(input.join("")));
+    }
+  }
+
   async apply(result: DriverResult): Promise<void> {
     if (result.outcome === "refused") {
       throw new Error("adapter refused protocol transition");
     }
-    if (result.input.length > 0) {
-      await this.input.write(this.encoder.encode(result.input.join("")));
-    }
+    await this.write(result.input);
+    this.report(result);
+  }
+
+  report(result: DriverResult): void {
     this.publish(result.facts);
+    if (result.unread !== undefined) {
+      this.stream.publish(
+        { kind: "gap", reason: "unreadable", stream: "stdout", detail: result.unread },
+        { child: this.generation },
+      );
+    }
   }
 
   initialize(): Promise<void> {
@@ -139,47 +180,79 @@ class LiveDriver extends DriverState implements ActionDriver {
     return line;
   }
 
+  /** Why an action cannot be tried now, if it cannot. */
+  unready(): string | undefined {
+    if (this.actions.driver.child?.generation !== this.generation || !this.stream.canAdmitInput()) {
+      return "the program takes no input now";
+    }
+    if (this.stopped !== undefined) {
+      return `the adapter stopped: ${this.stopped}`;
+    }
+    return undefined;
+  }
+
   actuate(action: PipeAction): Promise<Application> {
     return this.run(async (): Promise<Application> => {
       const request = driverAction(action, this.generation, this.actions.owner);
-      if (
-        request === undefined ||
-        this.actions.driver.child?.generation !== this.generation ||
-        !this.stream.canAdmitInput()
-      ) {
-        return { outcome: "refused", detail: "invalid action or inactive driver" };
+      const unready = this.unready();
+      if (request === undefined || unready !== undefined) {
+        return { outcome: "refused", detail: unready ?? "the action's payload or target does not fit it" };
       }
-      const result = await this.adapter.driver.act(request);
+      let result: DriverResult;
+      try {
+        result = await this.adapter.driver.act(request);
+      } catch (error) {
+        this.stop(error);
+        return { outcome: "refused", detail: describeError(error) };
+      }
       if (result.outcome === "refused") {
         return { outcome: "refused", detail: result.reason ?? "driver refused action" };
       }
-      const waitsForEvidence = trackable(action, result) && this.track(action);
-      const native = this.takeNative(action);
-      if (native === undefined) {
-        await this.apply(result);
-      } else {
-        await this.apply({ ...result, input: [native] });
-      }
-      if (result.outcome !== "accepted") {
-        return { outcome: result.outcome };
-      }
-      if (waitsForEvidence || (result.input.length === 0 && result.facts.length === 0)) {
-        return { outcome: "uncertain" };
-      }
-      return { outcome: "applied" };
+      return await this.deliver(action, result);
     });
+  }
+
+  /** Writes what an admitted action needs written, and says how far that settles it. */
+  async deliver(action: PipeAction, result: DriverResult): Promise<Application> {
+    const waitsForEvidence = trackable(action, result) && this.track(action);
+    const native = this.takeNative(action);
+    let { input } = result;
+    if (native !== undefined) {
+      input = [native];
+    }
+    try {
+      await this.write(input);
+    } catch (error) {
+      // Some of it may have gone in, so nobody can say that it did not.
+      return { outcome: "uncertain", detail: `the program did not take it all: ${describeError(error)}` };
+    }
+    this.report(result);
+    if (result.outcome !== "accepted") {
+      return { outcome: result.outcome };
+    }
+    if (waitsForEvidence || (result.input.length === 0 && result.facts.length === 0)) {
+      return { outcome: "uncertain" };
+    }
+    return { outcome: "applied" };
   }
 
   receive(bytes?: Uint8Array): Promise<void> {
     return this.run(async () => {
       const chunk = this.decoder.decode(bytes, { stream: bytes !== undefined });
-      await this.apply(
-        await this.adapter.driver.receive({
-          generation: this.generation,
-          chunk,
-          isFinal: bytes === undefined,
-        }),
-      );
+      if (this.stopped !== undefined) {
+        return;
+      }
+      try {
+        await this.apply(
+          await this.adapter.driver.receive({
+            generation: this.generation,
+            chunk,
+            isFinal: bytes === undefined,
+          }),
+        );
+      } catch (error) {
+        this.stop(error);
+      }
     });
   }
 
@@ -217,7 +290,7 @@ class LiveDriver extends DriverState implements ActionDriver {
 
   async finish(code: number): Promise<void> {
     await this.tail;
-    if (asRpc(this.adapter)) {
+    if (asRpc(this.adapter) && this.stopped === undefined) {
       const isComplete = !this.stream.journal.health().hasGap;
       this.publish(this.adapter.process(this.generation, { kind: "exit", process: this.pid, code }));
       this.publish(this.adapter.process(this.generation, { kind: "output", process: this.pid, isComplete }));

@@ -53,6 +53,7 @@ type SwitchOpenTurn = Pick<
   | "isTurnOpen"
   | "hasTurnStarted"
   | "hasQueuedMessages"
+  | "onceRead"
   | "waitUntilIdle"
   | "payOwed"
   | "untilOutputRead"

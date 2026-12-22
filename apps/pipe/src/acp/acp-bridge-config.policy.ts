@@ -24,6 +24,8 @@ const DEFAULT_AGY_COMPACT_AT = 512_000;
 const WHOLE_TOKENS = /^\d+$/u;
 const AGY_READS = "--agy-reads";
 const EXTRA_SETTINGS = "--extra-settings";
+/** Where the default `agy` is, for a launcher that found it itself. Another agent is `--acp-bin`. */
+const AGY_BIN = "--agy-bin";
 const PEER_SOCKET = "--peer-socket";
 /**
  * Flags whose value is a word: written bare they take none, so the value reader refuses them by name. A launcher's
@@ -35,6 +37,7 @@ const ACP_FLAGS = new Set([
   AGY_READS,
   PEER_SOCKET,
   "--acp-bin",
+  AGY_BIN,
   "--acp-arg",
   "--acp-prefix",
   "--acp-add-dir-flag",
@@ -238,7 +241,7 @@ function parseAcpBridgeConfig(argv: readonly string[], homeDir?: string | undefi
   const { values, restArgv, boundary } = extractBridgeFlags(argv, ACP_FLAGS);
   const rawBin = lastNonEmpty(values.get("--acp-bin"));
   const isDefaultAgy = rawBin === undefined;
-  const binary = expandHomePath(rawBin ?? DEFAULT_ACP_BINARY, homeDir);
+  const binary = expandHomePath(rawBin ?? lastNonEmpty(values.get(AGY_BIN)) ?? DEFAULT_ACP_BINARY, homeDir);
   let binaryArgs: readonly string[] = values.get("--acp-arg") ?? [];
   if (binaryArgs.length === 0 && isDefaultAgy) {
     binaryArgs = DEFAULT_ACP_ARGS;

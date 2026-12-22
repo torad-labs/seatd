@@ -2,7 +2,8 @@ import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
-import { Lines, recordOf } from "../adapters-v2/pipe-lines.policy.ts";
+import { Lines, recordOf, textReader } from "../adapters-v2/pipe-lines.policy.ts";
+import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { desktopTextOf } from "../translators-v2/desktop-translator.policy.ts";
 import type { PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
@@ -15,8 +16,8 @@ class NativeObserver {
   readonly generation: number;
   readonly owner: string;
   readonly lines = new Lines();
-  readonly incoming = new TextDecoder("utf-8", { fatal: true });
-  readonly outgoing = new TextDecoder("utf-8", { fatal: true });
+  readonly incoming = textReader();
+  readonly outgoing = textReader();
   readonly adapter: ReturnType<typeof claudeStreamAdapter>;
   tail: Promise<void>;
   readonly failure = new AbortController();
@@ -47,7 +48,7 @@ class NativeObserver {
         // fails. Never present the partial interpretation as sealed evidence.
         if (
           !this.stream.publish(
-            { kind: "gap", stream: descriptor, reason: "stream-incomplete" },
+            { kind: "gap", stream: descriptor, reason: "adapter-stopped", detail: describeError(error) },
             { child: this.generation },
           )
         ) {
@@ -92,6 +93,12 @@ class NativeObserver {
         isFinal: bytes === undefined,
       });
       this.publish(result.facts);
+      if (result.unread !== undefined) {
+        this.stream.publish(
+          { kind: "gap", stream: "stdout", reason: "unreadable", detail: result.unread },
+          { child: this.generation },
+        );
+      }
     });
   }
 }

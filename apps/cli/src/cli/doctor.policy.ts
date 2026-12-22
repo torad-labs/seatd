@@ -11,8 +11,9 @@ const START_ORDER: readonly string[] = ["seatd-holder", "seatd-daemon"];
  * a Linux seat's scope is started through. `build` is whether the daemon runs this seatd's build, with its holder's
  * said beside it (doctor-build.policy.ts). For an installed seatd with `seatd-pipe` beside it, `agent-check` says,
  * for each agent a Desktop session can run on, whether it passed on the installed build, and `pipe-builds` whether
- * running sessions run that build, and `check-data` what is wrong with the agent check data, when anything is
- * (doctor-agents.policy.ts); none ever fails doctor.
+ * running sessions run that build, `workflow-sessions` that it is too old to run a workflow's, when it is, and
+ * `check-data` what is wrong with the agent check data, when anything is (doctor-agents.policy.ts); none ever fails
+ * doctor.
  */
 export type DoctorCheckName =
   | "socket"
@@ -25,6 +26,7 @@ export type DoctorCheckName =
   | "build"
   | "agent-check"
   | "pipe-builds"
+  | "workflow-sessions"
   | "check-data";
 
 /** A check passed (`ok`, the wire value scripts already read), failed, passed with a warning, or could not run. */

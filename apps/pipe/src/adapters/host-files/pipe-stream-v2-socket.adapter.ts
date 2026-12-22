@@ -52,6 +52,7 @@ function removeClient(server: SocketServerState, socket: Bun.Socket): void {
   const client = server.clients.get(socket);
   if (client !== undefined) {
     client.subscription?.unsubscribe();
+    client.replay?.return?.();
     server.clients.delete(socket);
   }
   if (server.isClosed && server.clients.size === 0) {
@@ -71,7 +72,9 @@ function enqueueLive(
   client: SocketClientState,
   bytes: Uint8Array,
 ): boolean {
-  const exceedsBytes = client.pendingBytes + bytes.byteLength > server.maxPendingBytes;
+  // One frame may be larger than the bound by itself. Only what has built up says the reader is slow.
+  const exceedsBytes =
+    client.pendingBytes > 0 && client.pendingBytes + bytes.byteLength > server.maxPendingBytes;
   const exceedsChunks = client.chunks.length >= server.maxPendingChunks;
   if (exceedsBytes || exceedsChunks) {
     disconnectClient(server, socket);
@@ -110,13 +113,9 @@ function attachLiveSubscription(
 }
 
 function stepReplay(server: SocketServerState, socket: Bun.Socket, client: SocketClientState): boolean {
-  if (client.replayMode === "range" && client.nextReplaySeq > client.stopSeq) {
-    client.isReplaying = false;
-    client.isClosing = true;
-    return false;
-  }
-  const [frame] = server.journal.range(client.nextReplaySeq, client.nextReplaySeq);
-  if (frame === undefined) {
+  client.replay ??= server.journal.from(client.nextReplaySeq)[Symbol.iterator]();
+  const next = client.replay.next();
+  if (next.done === true || (client.replayMode === "range" && next.value.seq > client.stopSeq)) {
     if (client.replayMode === "range") {
       client.isReplaying = false;
       client.isClosing = true;
@@ -125,6 +124,7 @@ function stepReplay(server: SocketServerState, socket: Bun.Socket, client: Socke
     }
     return false;
   }
+  const { value: frame } = next;
   client.nextReplaySeq = frame.seq + 1;
   const encoded = encodePipeStreamV2Frame(frame);
   if (!encoded.ok) {

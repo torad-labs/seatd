@@ -1,4 +1,4 @@
-import type { CorePayloads, EvidenceKind, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { JsonRecord } from "../../acp/acp.types.ts";
@@ -100,11 +100,9 @@ function nativeOf(value: unknown): string | undefined {
 }
 class Entities {
   readonly cards = new Map<string, Card>();
-  readonly tasks = new Map<string, { task: string; id: string; evidence: EvidenceKind }>();
   readonly events: Conversation;
   readonly options: ConnectionOptions;
   sequence = 0;
-  hasLost = false;
   constructor(events: Conversation, options: ConnectionOptions) {
     this.events = events;
     this.options = options;
@@ -214,42 +212,8 @@ class Entities {
     this.settle(card, { ...credentials, outcome });
     return line;
   }
-  start(
-    native: string,
-    kind: "background" | "subagent",
-    parent = this.events.active?.turn ?? this.options.owner,
-    evidence: EvidenceKind = "protocol",
-  ): void {
-    if (this.tasks.has(native)) {
-      return;
-    }
-    const task = this.key("task");
-    const id = this.events.emit(
-      "taskStarted",
-      { task, native, kind, parent, owner: this.options.owner },
-      this.events.parents,
-      evidence,
-    );
-    this.tasks.set(native, { task, id, evidence });
-  }
-  end(
-    native: string,
-    status: CorePayloads["taskEnded"]["status"],
-    evidence: EvidenceKind = "protocol",
-  ): void {
-    const start = this.tasks.get(native);
-    if (start === undefined || (start.evidence === "protocol" && evidence === "transcript")) {
-      return;
-    }
-    this.tasks.delete(native);
-    this.hasLost ||= status === "lost";
-    this.events.emit("taskEnded", { task: start.task, status }, [start.id], evidence);
-  }
   retire(): void {
     this.clear("lost");
-    for (const name of this.tasks.keys()) {
-      this.end(name, "lost", "inferred");
-    }
   }
 }
 

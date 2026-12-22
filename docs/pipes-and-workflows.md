@@ -92,8 +92,9 @@ Pipe Events v1 stays as it is, so its readers keep working; they refuse unknown 
   the journal; retention is its own decision.
 - **Capture health** is tracked apart from the last frame written. A journal is sealed when the launcher closed it after
   every descriptor settled; until then it is incomplete, even if its tail looks well-formed. On a persistent append
-  failure the launcher stops admitting input and marks the pipe unhealthy wherever it still can (the daemon, its
-  socket), and no workflow accepts a result whose required evidence is missing.
+  failure a managed launcher stops admitting input and marks the pipe unhealthy wherever it still can (the daemon, its
+  socket), and no workflow accepts a result whose required evidence is missing. Any other program goes on, and the
+  journal says what it lacks.
 - The launcher's end is a `closed` frame. A child's exit is not the launcher's end, and a launcher lost without
   `closed` is recovered by a durable recheck, not assumed.
 - **Identities.** One durable mapping ties the source, each spawned child, each committed driver generation (a model
@@ -178,11 +179,11 @@ one adapter (for programs that speak ACP) and one translator (for editors that d
 
 ### Kinds of adapter
 
-- **Built in**, shipped with `seatd-pipe`: `claude-stream` (Claude Code), `acp` (agy and any ACP agent), `codex`, and
-  `jsonl` (one JSON object per line, named by a field the profile picks). `acp` and `codex` are extracted from today's
-  translators by responsibility, not rewritten: those translators already perform the real handshakes, background-job
-  turn ends and inline history handoffs that a passive parser would get wrong.
-- **Declarative**, as profile data reloaded on `SIGHUP`: framing, the catalog with each fact's rules (a regular
+- **Built in**, shipped with `seatd-pipe`: `claude-stream` (Claude Code), `agy` and `codex`, `acp` (any other ACP
+  agent), and `jsonl` (one JSON object per line, named by a field the profile picks). `agy` and `codex` are not second
+  implementations: they run the agent behind the bridge Desktop's sessions use, which already performs the real
+  handshakes, background-job turn ends and inline history handoffs, and read what the bridge says.
+- **Declarative**, as profile data read at launch: framing, the catalog with each fact's rules (a regular
   expression or JSON field matches) and interfaces, and a template for each action (the profile's `pipeTurn` template
   is already one). A test runner's adapter can declare `tests` from `^(\d+) pass` and `^(\d+) fail` as `progress@1`.
 - **An executable** named by the profile, speaking the contract over stdio: its catalog first, then the program's

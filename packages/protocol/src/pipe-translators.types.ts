@@ -1,5 +1,6 @@
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import type { AdapterCatalog, AdapterFact, Fields, InterfaceName } from "./pipe-interfaces.types.ts";
+import type { PipeActionFrameBody, PipeProcessFrameBody } from "./pipe-stream-v2.types.ts";
 
 interface TranslatorRequirements {
   readonly translator: string;
@@ -58,6 +59,8 @@ type TranslatorOutputEvent =
 
 type TranslatorStreamEvent =
   | TranslatorOutputEvent
+  | ({ readonly child: number; readonly seq: number; readonly at: number } & PipeProcessFrameBody)
+  | ({ readonly child: number; readonly seq: number; readonly at: number } & PipeActionFrameBody)
   | {
       readonly kind: "fact";
       readonly child: number;
@@ -85,6 +88,7 @@ type TranslatorStreamEvent =
       readonly seq: number;
       readonly at: number;
       readonly reason: string;
+      readonly detail?: string;
     }
   | {
       readonly kind: "closed";

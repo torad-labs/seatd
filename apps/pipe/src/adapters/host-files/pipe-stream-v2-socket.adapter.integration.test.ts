@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { openPipeJournalFiles } from "./pipe-journal-files.adapter.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
+import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 import { openPipeStreamV2Socket } from "./pipe-stream-v2-socket.adapter.ts";
 import type { SocketRequest } from "./pipe-stream-v2-socket-bind.adapter.ts";
 

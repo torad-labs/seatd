@@ -1,5 +1,4 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
 import type { PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
@@ -48,14 +47,7 @@ function wireObject(entries: readonly (readonly [string, unknown])[]): Fields {
 }
 
 function framedWire(value: unknown): string {
-  const serialized = JSON.stringify(value);
-  if (
-    serialized.length > MAX_FRAME_BYTES ||
-    new TextEncoder().encode(serialized).byteLength > MAX_FRAME_BYTES
-  ) {
-    throw new Error("oversized translator frame");
-  }
-  return `${serialized}\n`;
+  return `${JSON.stringify(value)}\n`;
 }
 
 function parseWireLine(line: string): Fields | undefined {

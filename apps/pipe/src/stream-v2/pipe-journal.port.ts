@@ -52,6 +52,8 @@ interface PipeJournalReadOnly {
   health(): PipeJournalState;
   range(fromSeq: number, toSeq: number): readonly PipeStreamV2Frame[];
   after(cursorSeq: number, options?: { readonly limit?: number }): readonly PipeStreamV2Frame[];
+  /** Kept frames from a sequence on, each read when it is asked for. Ends once nothing later is recorded. */
+  from(seq: number): Iterable<PipeStreamV2Frame>;
   snapshotAt(seq?: number): PipeStreamSnapshot;
   watermarkOf(consumer: string): PipeConsumerWatermark | undefined;
 }

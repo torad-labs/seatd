@@ -272,3 +272,13 @@ test("another agent keeps its own schedules and launches unless Seatd is named t
     true,
   );
 });
+
+test("the default agy may be named by its path, and stays the default agy", () => {
+  const named = parseAcpBridgeConfig(["--agy-bin=/opt/agy", "--verbose"]);
+  expect(named).toEqual({ ...parseAcpBridgeConfig(["--verbose"]), binary: "/opt/agy" });
+  expect(named.isDefaultAgy).toBe(true);
+  expect(parseAcpBridgeConfig(["--agy-bin=/opt/agy", "--acp-bin=/opt/other"])).toMatchObject({
+    binary: "/opt/other",
+    isDefaultAgy: false,
+  });
+});

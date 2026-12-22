@@ -1,7 +1,7 @@
 import type { DesktopTurnFrames } from "./pipe-desktop.port.ts";
 import { unwrittenFrame } from "./pipe-held-input.policy.ts";
 import type { InputKey } from "./pipe-open-turn.policy.ts";
-import type { Ledger } from "./pipe-open-turn-ledger.service.ts";
+import type { Ledger } from "./pipe-open-turn-inputs.service.ts";
 import type { StdoutRelay } from "./pipe-stdout-relay.service.ts";
 
 interface ExitOutput {

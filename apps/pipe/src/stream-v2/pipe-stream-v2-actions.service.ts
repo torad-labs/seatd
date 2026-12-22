@@ -5,9 +5,14 @@ import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.typ
 import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
 import { encodePipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeActionFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
+import { keptOnFailure } from "../actions-v2/action-ledger.port.ts";
 import { connectManagedActions } from "../actions-v2/managed-actions.service.ts";
 import type { Registration } from "../actions-v2/managed-launch.service.ts";
-import { launchJournal, writeActionOwnerToken } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
+import {
+  actionJournal,
+  launchJournal,
+  writeActionOwnerToken,
+} from "../adapters/host-files/pipe-action-ledger.adapter.ts";
 import type { Insertion } from "../pipe/pipe-relay.types.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
@@ -28,12 +33,14 @@ interface OpenManagedActionsOptions {
   readonly seat?: string;
   readonly episode?: string;
   readonly isDriven?: boolean;
+  readonly isManaged?: boolean;
   readonly launchKey?: string;
   readonly session?: string;
   readonly cwd: string;
   readonly argv: readonly string[];
   readonly pathLease: PathLease;
   now(): number;
+  err(line: string): void;
 }
 
 type Receiver = ReturnType<typeof connectManagedActions>;
@@ -103,7 +110,15 @@ class StreamV2ManagedActions {
   connect(registration: Registration): Receiver {
     const { options, driver, owner, source } = this;
     const { directory, cwd, argv, journal, pathLease } = options;
-    launchJournal(directory).commit(0, {
+    let launches = launchJournal(directory);
+    let ledger = actionJournal(directory);
+    if (options.isManaged !== true) {
+      const say = (error: Error): void =>
+        options.err(`seatd-pipe: actions are no longer saved: ${error.message}`);
+      launches = keptOnFailure(launches, say);
+      ledger = keptOnFailure(ledger, say);
+    }
+    launches.commit(0, {
       request: {
         launchKey: options.launchKey ?? source,
         session: options.session ?? source,
@@ -119,6 +134,8 @@ class StreamV2ManagedActions {
     });
     return connectManagedActions(directory, {
       lease: pathLease,
+      launches,
+      ledger,
       driver,
       canPublish(action: PipeAction, generation: number): boolean {
         // Admission is durable. Reserve room for the entire NDJSON envelope before committing it.
@@ -165,9 +182,22 @@ class StreamV2ManagedActions {
     this.registration = registration;
     driver.generation = generation;
     driver.child = child;
-    writeActionOwnerToken(options.directory, this.receiver.server.ownerToken);
+    this.saveToken(this.receiver.server.ownerToken);
     if (options.isDriven !== true && !isCandidate) {
       this.ready(generation);
+    }
+  }
+
+  /** Without it only callers from outside cannot act. */
+  saveToken(token: string): void {
+    const { directory, isManaged } = this.options;
+    try {
+      writeActionOwnerToken(directory, token);
+    } catch (error: unknown) {
+      if (isManaged === true || !(error instanceof Error)) {
+        throw error;
+      }
+      this.options.err(`seatd-pipe: the action token was not saved: ${error.message}`);
     }
   }
 

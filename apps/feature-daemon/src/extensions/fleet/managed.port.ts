@@ -78,6 +78,10 @@ interface ManagedIo {
   readonly logger: Logger;
   usage(record: Registration, prior?: string): { stamp: string; rows: readonly JsonValue[] } | undefined;
   watchUsage(record: Registration, changed: (error?: unknown) => void): () => void;
+  /** Why no managed session can start here, if none can. */
+  launcherProblem(): Promise<string | undefined>;
+  /** What the launcher said last on its own account. */
+  lastWords(record: Registration): string | undefined;
   prepare(record: Registration): void;
   start(record: Registration, spec: ProcessSpec): { pid: number; exited: Promise<number> };
   registration(

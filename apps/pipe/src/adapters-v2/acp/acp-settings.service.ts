@@ -2,7 +2,6 @@ import type { ConfigFailure } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { stringField } from "../../acp/acp-json.policy.ts";
-import { agyModeOf } from "../../acp/acp-permission-mode.policy.ts";
 import { configKey, type Ticket, ticketsAfter } from "../../actions-v2/config-tickets.machine.ts";
 import type { DriverAction } from "../pipe-adapter.types.ts";
 import type { Session } from "./rpc-session.service.ts";
@@ -71,7 +70,7 @@ class Adoption {
     let params: Fields = { sessionId, configId, value };
     if (key === "mode") {
       method = "session/set_mode";
-      params = { sessionId, modeId: agyModeOf(value) };
+      params = { sessionId, modeId: value };
     }
     this.host.request(method, params, (result, error) => {
       if (result === undefined) {

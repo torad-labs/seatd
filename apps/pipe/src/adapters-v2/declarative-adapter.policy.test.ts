@@ -57,7 +57,7 @@ test("JSON fields select records and whole placeholders preserve types without s
     value: 7,
   });
   expect(profile.match("garbage")).toEqual([]);
-  expect(profile.render("run", { suite: "{other}" })).toEqual({ args: ["{other}"] });
+  expect(profile.render("run", { suite: "{other}" })).toBe(`${JSON.stringify({ args: ["{other}"] })}\n`);
   expect(() => profile.render("run", {})).toThrow("missing");
   expect(() => compileProfile({ ...runner, templates: {} })).toThrow("mismatch");
 });

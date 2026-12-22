@@ -16,7 +16,7 @@ const ANSWER = {
 const CATALOG: AdapterCatalog = {
   adapter: "claude-stream",
   revision: "1",
-  interfaces: ["conversation@1", "prompt@1", "task@1", "usage@1"],
+  interfaces: ["conversation@1", "prompt@1", "task@1", "tool@1", "usage@1"],
   evidenceKinds: ["protocol"],
   facts: {
     input: objectWith("input", "status"),
@@ -27,6 +27,8 @@ const CATALOG: AdapterCatalog = {
     promptSettled: objectWith("prompt", "native", "call", "kind", "outcome"),
     taskStarted: objectWith("task", "kind", "owner", "parent"),
     taskEnded: objectWith("task", "status"),
+    toolStarted: objectWith("call", "tool", "turn"),
+    toolEnded: objectWith("call", "result"),
     usage: objectWith("quantity", "unit", "scope", "measurement", "mode", "provenance"),
   },
   actions: {

@@ -11,12 +11,12 @@ import {
 } from "../../acp/acp-control.policy.ts";
 import type { TurnOutcome } from "../../acp/acp-interaction.types.ts";
 import { arrayField, recordField, stringField } from "../../acp/acp-json.policy.ts";
-import type { DriverAction, ProgramOutput } from "../pipe-adapter.types.ts";
+import type { DriverAction } from "../pipe-adapter.types.ts";
 import type { Evidence } from "../pipe-evidence.service.ts";
 import { AcpObservations } from "./acp-observations.service.ts";
 import { Adoption, type SettingsLedger } from "./acp-settings.service.ts";
 import { type RpcAdapter, rpcAdapter } from "./rpc-adapter.service.ts";
-import { catalogOf } from "./rpc-catalog.policy.ts";
+import { ACP_CATALOG } from "./rpc-catalog.policy.ts";
 import type { ConnectionOptions } from "./rpc-entities.service.ts";
 import { type Lifetime, type Message, Session } from "./rpc-session.service.ts";
 
@@ -34,10 +34,7 @@ function permission(params: JsonRecord, payload: Fields): Fields | undefined {
 class AcpSession extends Session {
   readonly adoption: Adoption;
   observations = new AcpObservations(this);
-  latest: string | undefined;
-  readonly steers = new Map<string, Message>();
   readonly stop: { requestedFor: string | undefined } = { requestedFor: undefined };
-  readonly answered = new Map<string, JsonRecord | undefined>();
   constructor(source: Evidence, life: Lifetime, ledger: SettingsLedger) {
     super(source, life);
     this.adoption = new Adoption(ledger, this);
@@ -97,21 +94,9 @@ class AcpSession extends Session {
   override configure(action: DriverAction): boolean {
     return this.adoption.configure(action);
   }
-  override transcript(output: ProgramOutput): void {
-    this.observations.transcript(output);
-  }
-  send(message: Message, isSteer: boolean): void {
-    const { input, text } = message;
-    if (!isSteer) {
-      this.stop.requestedFor = undefined;
-      this.answered.clear();
-    }
-    if (isSteer) {
-      this.steers.set(input, message);
-    }
-    this.latest = input;
+  send({ input, text }: Message): void {
+    this.stop.requestedFor = undefined;
     const prompt = [{ type: "text", text }];
-    this.observations.sent(input, prompt, isSteer);
     const { active } = this.events;
     this.request("session/prompt", { sessionId: this.session, prompt }, (result) => {
       if (active !== this.events.active) {
@@ -119,35 +104,19 @@ class AcpSession extends Session {
       }
       if (result !== undefined) {
         this.usage(usageOfPromptResult(result).promptTokens, "incremental", "session/prompt");
-        this.usage(result.seatd_context_tokens, "snapshot", "seatd_context_tokens");
       }
-      if (isSteer && result === undefined && this.events.unread.has(input)) {
-        this.events.trace.requeue(input, "steer refused");
-        this.queued.push(message);
-        this.events.emit("queue", { action: input, status: "queued" });
-        this.steers.delete(input);
-        this.latest = Array.from(this.steers.keys()).at(-1) ?? active?.opener ?? undefined;
-        if (this.latest !== undefined && this.answered.has(this.latest)) {
-          this.complete(this.answered.get(this.latest));
-        }
-        return;
+      if (result !== undefined && stopReasonOf(result) !== "cancelled") {
+        this.events.confirm(input);
       }
-      this.answered.set(input, result);
-      if (this.latest === input) {
-        this.complete(result);
-      }
+      this.complete(result);
     });
   }
   complete(result: JsonRecord | undefined): void {
-    const status = this.outcome(result);
-    if (status === undefined) {
-      return;
-    }
+    this.observations.lost();
     this.entities.clear("withdrawn");
-    this.events.finish(status, result === undefined);
-    this.steers.clear();
+    this.events.finish(this.outcome(result), result === undefined);
   }
-  outcome(result: JsonRecord | undefined): TurnOutcome | undefined {
+  outcome(result: JsonRecord | undefined): TurnOutcome {
     if (result === undefined) {
       return "failed";
     }
@@ -161,14 +130,8 @@ class AcpSession extends Session {
     if (reason === "refusal") {
       return "failed";
     }
-    if (this.observations.plannerState.hasCancelled) {
-      return undefined;
-    }
     if (reason !== "end_turn") {
       return "incomplete";
-    }
-    for (const input of this.events.unread) {
-      this.events.confirm(input);
     }
     return "succeeded";
   }
@@ -200,35 +163,15 @@ class AcpSession extends Session {
       this.unsupported(id);
     }
   }
-  override settled(turn: string): void {
-    if (
-      this.events.active?.turn !== turn ||
-      this.events.unread.size > 0 ||
-      this.entities.cards.size > 0 ||
-      !this.observations.plannerState.hasReply
-    ) {
-      return;
-    }
-    this.events.finish("succeeded");
-    this.steers.clear();
-  }
   override retire(): AdapterFact[] {
-    for (const [input, message] of this.steers) {
-      if (this.events.unread.has(input)) {
-        this.events.trace.requeue(input, "unread at retirement");
-        this.life.returned.push(message);
-        // Transfer custody back to the queue. A new generation admits it anew.
-        this.events.trace.settleInput(input, { status: "withdrawn", reason: "returned to launcher" });
-      }
-    }
-
+    this.observations.lost();
     this.adoption.close();
     return super.retire();
   }
 }
 function createAcpAdapter(options: ConnectionOptions): RpcAdapter {
   const ledger: SettingsLedger = { number: 0, active: {} };
-  return rpcAdapter(options, catalogOf("acp"), (source, life) => new AcpSession(source, life, ledger));
+  return rpcAdapter(options, ACP_CATALOG, (source, life) => new AcpSession(source, life, ledger));
 }
 
 export { createAcpAdapter };

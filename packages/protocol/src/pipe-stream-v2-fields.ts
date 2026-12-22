@@ -39,7 +39,7 @@ function isDescriptor(value: JsonValue | undefined): value is PipeStreamV2Descri
 }
 
 function isProcessEvent(value: JsonValue | undefined): value is PipeProcessEventKind {
-  return value === "started" || value === "exited" || value === "snapshot";
+  return value === "started" || value === "exited";
 }
 
 function isProcessCoverage(value: JsonValue | undefined): value is PipeProcessCoverage {
@@ -86,7 +86,9 @@ function isGapReason(value: JsonValue | undefined): value is PipeGapReason {
     value === "drain-timeout" ||
     value === "post-exit-limit" ||
     value === "append-failed" ||
-    value === "dropped"
+    value === "dropped" ||
+    value === "unreadable" ||
+    value === "adapter-stopped"
   );
 }
 
@@ -239,7 +241,7 @@ function parseProcessBody(fields: JsonObject, child: number): PipeProcessFrameBo
 }
 
 function parseCatalogBody(fields: JsonObject): PipeCatalogFrameBody | undefined {
-  const { catalogRev, adapter, facts, actions, interfaces } = fields;
+  const { catalogRev, adapter, revision, facts, actions, interfaces, evidenceKinds } = fields;
   const parsedFacts = parseSchemaMap(facts);
   const parsedActions = parseSchemaMap(actions);
   const parsedInterfaces = parseStringList(interfaces);
@@ -248,13 +250,25 @@ function parseCatalogBody(fields: JsonObject): PipeCatalogFrameBody | undefined 
   if (!(isPositive(catalogRev) && isNonEmptyString(adapter)) || hasMissingSchema) {
     return undefined;
   }
+  if (revision !== undefined && !isNonEmptyString(revision)) {
+    return undefined;
+  }
+  let kinds: readonly PipeFactEvidence[] | undefined;
+  if (evidenceKinds !== undefined) {
+    kinds = parseStringList(evidenceKinds)?.filter(isFactEvidence);
+    if (kinds === undefined) {
+      return undefined;
+    }
+  }
   return {
     kind: "catalog",
     catalogRev,
     adapter,
+    ...(revision !== undefined && { revision }),
     facts: parsedFacts,
     actions: parsedActions,
     interfaces: parsedInterfaces,
+    ...(kinds !== undefined && { evidenceKinds: kinds }),
   };
 }
 

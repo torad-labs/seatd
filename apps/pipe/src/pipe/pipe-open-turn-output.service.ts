@@ -1,11 +1,6 @@
 import { parsedSeatLine, type SeatFrame, type SeatLine, seatLineOfFrame } from "./pipe-open-turn.policy.ts";
-import {
-  forgetReplayedTurn,
-  isLedgerOpen,
-  type Ledger,
-  readOutput,
-  type TurnUsage,
-} from "./pipe-open-turn-ledger.service.ts";
+import { isLedgerOpen, type Ledger } from "./pipe-open-turn-inputs.service.ts";
+import { forgetReplayedTurn, readOutput, type TurnUsage } from "./pipe-open-turn-ledger.service.ts";
 import { endsTurn, isHistory, type ResultRead, readResultFrame } from "./pipe-result.policy.ts";
 
 /*

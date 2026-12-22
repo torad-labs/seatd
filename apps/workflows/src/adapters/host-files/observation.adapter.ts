@@ -1,8 +1,9 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
+import { MAX_PIPE_V2_LINE_BYTES } from "@seatd/protocol/pipe-stream-v2";
 import type { ObserveNode } from "@seatd/workflow/plan";
-import { type Captured, framesOf, WINDOW } from "./workflow-files.adapter.ts";
+import { type Captured, framesOf, isPartOfLine, journalPlace, WINDOW } from "./workflow-files.adapter.ts";
 
 const GROUP_AND_OTHER = 0o100;
 const STICKY = 0o1000;
@@ -31,7 +32,7 @@ function checkDirectory(directory: string): void {
   }
 }
 
-function read(path: string, offset?: number): Uint8Array {
+function read(path: string, start?: number, window: number = WINDOW): Uint8Array {
   const fd = openSync(path, constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
@@ -40,16 +41,16 @@ function read(path: string, offset?: number): Uint8Array {
       stat.uid !== process.getuid?.() ||
       stat.nlink !== 1 ||
       stat.mode % GROUP_AND_OTHER !== 0 ||
-      (offset === undefined && stat.size > WINDOW)
+      (start === undefined && stat.size > WINDOW)
     ) {
       throw new Error("unsafe observation file");
     }
-    const start = offset ?? 0;
-    if (stat.size < start) {
+    const from = start ?? 0;
+    if (stat.size < from) {
       throw new Error("observation truncated before committed cursor");
     }
-    const bytes = new Uint8Array(Math.min(stat.size - start, WINDOW));
-    const length = readSync(fd, bytes, 0, bytes.length, start);
+    const bytes = new Uint8Array(Math.min(stat.size - from, window));
+    const length = readSync(fd, bytes, 0, bytes.length, from);
     if (length !== bytes.length) {
       throw new Error("short observation read");
     }
@@ -103,7 +104,11 @@ function registration(node: ObserveNode): string {
 
 function observedFrames(node: ObserveNode, offset: number): { binding: string; frames: Captured[] } {
   const binding = registration(node);
-  const bytes = read(`${node.directory}/journal.ndjson`, offset);
+  const { path, start } = journalPlace(node.directory, offset);
+  let bytes = read(path, start);
+  if (isPartOfLine(bytes)) {
+    bytes = read(path, start, MAX_PIPE_V2_LINE_BYTES);
+  }
   return { binding, frames: framesOf(bytes, offset) };
 }
 

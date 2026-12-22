@@ -1,6 +1,6 @@
 // An ACP protocol edge. All attribution, metering and journaling are the production launcher's.
 const METER_PEER: string = import.meta.path;
-const CONTEXT = "seatd_context_tokens";
+const CONTEXT = { sessionUpdate: "usage_update", used: 9000, size: 200_000 };
 const decoder = new TextDecoder();
 let tail = "";
 function reply(id: number, result: Record<string, unknown>): void {
@@ -13,7 +13,9 @@ function receive(line: string): void {
   } else if (method === "session/new") {
     reply(id, { sessionId: "meter" });
   } else if (method === "session/prompt") {
-    reply(id, { stopReason: "end_turn", usage: { totalTokens: 37 }, [CONTEXT]: 9000 });
+    const params = { sessionId: "meter", update: CONTEXT };
+    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "session/update", params })}\n`);
+    reply(id, { stopReason: "end_turn", usage: { totalTokens: 37 } });
   }
 }
 if (Bun.main === METER_PEER) {

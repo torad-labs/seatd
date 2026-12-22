@@ -8,7 +8,7 @@ import { isManager } from "./fleet-access.policy.ts";
 import { live } from "./fleet-recovery.service.ts";
 import type { Registration } from "./managed.port.ts";
 import { accepted, deliveryStatus, dispatchKey, type Intent, replay } from "./managed-delivery.service.ts";
-import { observe } from "./managed-launch.service.ts";
+import { observe } from "./managed-observation.service.ts";
 import {
   byEpisode,
   type Context,

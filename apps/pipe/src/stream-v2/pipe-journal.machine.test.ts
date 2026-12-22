@@ -116,9 +116,16 @@ const rows: readonly Row[] = [
     effects: [],
   },
   {
-    name: "degraded moves to unhealthy on a second consecutive append failure",
+    name: "degraded stays degraded while passing append failures go on",
     from: DEGRADED_ONE,
     event: { kind: "appendFailed", reason: "ENOSPC", isPersistent: false },
+    to: { ...DEGRADED_ONE, consecutiveAppendFailures: 2, lastFailure: "ENOSPC" },
+    effects: [],
+  },
+  {
+    name: "degraded moves to unhealthy on a persistent append failure",
+    from: DEGRADED_ONE,
+    event: { kind: "appendFailed", reason: "ENOSPC", isPersistent: true },
     to: UNHEALTHY_ONE,
     effects: [
       { kind: "stopInputAdmission", reason: "ENOSPC" },

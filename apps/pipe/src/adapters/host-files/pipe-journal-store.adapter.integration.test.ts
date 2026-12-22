@@ -13,8 +13,8 @@ import {
   runPipeJournalContract,
 } from "../../stream-v2/pipe-journal.contract.ts";
 import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "./pipe-journal-dir.adapter.ts";
-import { openPipeJournalFiles } from "./pipe-journal-files.adapter.ts";
 import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
+import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 
 const MODE_MASK = 0o1000;
 const PID = 9001;

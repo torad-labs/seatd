@@ -1,5 +1,4 @@
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
-import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { JsonRecord } from "../../acp/acp.types.ts";
 import { parseJsonRecordLine, recordField } from "../../acp/acp-json.policy.ts";
 import { type ActivityEdge, barriers } from "../../actions-v2/drain-barriers.machine.ts";
@@ -20,7 +19,6 @@ interface Lifetime {
   readonly options: ConnectionOptions;
   readonly processes: Processes;
   readonly returned: Message[];
-  hasLost: boolean;
 }
 
 abstract class Session {
@@ -45,12 +43,10 @@ abstract class Session {
   }
   abstract initialize(): void;
   abstract open(settings: Fields): void;
-  abstract send(message: Message, isSteer: boolean): void;
+  abstract send(message: Message): void;
   abstract interrupt(): void;
   abstract incoming(method: string, params: JsonRecord, id: unknown): void;
   configure?(action: DriverAction): boolean;
-  transcript?(output: ProgramOutput): void;
-  settled?(turn: string): void;
   request(method: string, params: Fields, reply: Reply): void {
     this.sequence += 1;
     this.writes.push(framed({ jsonrpc: "2.0", id: this.sequence, method, params }));
@@ -124,9 +120,6 @@ abstract class Session {
     if (this.state.isBusy || this.life.returned.length > 0) {
       mark("deferred");
     }
-    if (this.life.hasLost || this.entities.hasLost || this.entities.tasks.size > 0) {
-      mark("task");
-    }
     if (this.life.processes.hasLive) {
       mark("child");
     }
@@ -185,24 +178,8 @@ abstract class Session {
     return this.ordinary(action);
   }
   ordinary(action: DriverAction): boolean {
-    const { name, id, payload } = action;
+    const { name, payload } = action;
     const { active } = this.events;
-    if (
-      name === "steer" &&
-      !this.events.inputs.has(id) &&
-      isName(payload.text) &&
-      active !== undefined &&
-      active.turn === payload.turn &&
-      active.opener !== null &&
-      this.canSteer()
-    ) {
-      this.events.admit(id);
-      const message = { input: id, text: payload.text };
-
-      this.events.dispatch(id);
-      this.send(message, true);
-      return true;
-    }
     if (active !== undefined || this.entities.cards.size > 0 || this.queued.length > 0) {
       return false;
     }
@@ -211,9 +188,6 @@ abstract class Session {
       return true;
     }
     return this.configure?.(action) ?? false;
-  }
-  canSteer(): boolean {
-    return this.entities.cards.size === 0 && this.queued.length === 0;
   }
   enqueue(message: Message): void {
     this.events.admit(message.input);
@@ -235,7 +209,7 @@ abstract class Session {
     }
     this.events.emit("queue", { action: next.input, status: "removed" });
     this.events.dispatch(next.input);
-    this.send(next, false);
+    this.send(next);
   }
   usage(quantity: unknown, mode: "snapshot" | "incremental" | "cumulative", provenance: string): void {
     if (typeof quantity !== "number" || !Number.isSafeInteger(quantity) || quantity < 0) {
@@ -264,7 +238,6 @@ abstract class Session {
     }
     this.state.isRetired = true;
     this.entities.retire();
-    this.life.hasLost ||= this.entities.hasLost;
     this.events.finish("replaced");
     for (const message of this.queued) {
       this.events.emit("queue", { action: message.input, status: "removed" });

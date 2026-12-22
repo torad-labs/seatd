@@ -1,0 +1,132 @@
+import { closeSync } from "node:fs";
+import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { applyIdentityPatch, createIdentityMapping } from "../../stream-v2/pipe-identity.policy.ts";
+import type {
+  PipeIdentityMapping,
+  PipeIdentityPatch,
+  PipeJournalState,
+} from "../../stream-v2/pipe-journal.types.ts";
+import { createJournalBroker } from "../../stream-v2/pipe-journal-broker.memory.ts";
+import { appendToStore, sealStore } from "./pipe-journal-append.adapter.ts";
+import { writeIdentityReceiptSync } from "./pipe-journal-dir.adapter.ts";
+import {
+  applyStoreTransition,
+  buildFileJournalFacade,
+  type FileJournalOptions,
+  isTerminalStoreState,
+  type LiveJournalStore,
+  type OpenedFileJournal,
+  syncStoreIdentity,
+} from "./pipe-journal-facade.adapter.ts";
+import { APPEND_FLAGS, truncateTailSync } from "./pipe-journal-files.adapter.ts";
+import { loadJournalDiskState, stateFromJournalFrames } from "./pipe-journal-reader.adapter.ts";
+
+/*
+ * Opens a durable journal directory: a new one, or one a launcher left. Reopening detects a torn tail, truncates at
+ * the last whole valid frame, and commits an explicit `gap` frame.
+ */
+
+function initStore(
+  options: FileJournalOptions,
+  clock: () => number,
+): { readonly store: LiveJournalStore; readonly truncatedBytes: number } {
+  const isExisting = options.isExisting === true;
+  const { paths, receipt, frames, scanned, watermarks } = loadJournalDiskState(options.directory, isExisting);
+  const source = options.source ?? receipt?.source ?? frames.source ?? crypto.randomUUID();
+  if (
+    (frames.source !== undefined && frames.source !== source) ||
+    (receipt !== undefined && receipt.source !== source)
+  ) {
+    throw new Error("refusing to recover a different source");
+  }
+  let fd: number;
+  if (isExisting) {
+    fd = frames.reopen(APPEND_FLAGS);
+    if (scanned.truncatedBytes > 0) {
+      truncateTailSync(fd, frames.activeBytes);
+    }
+  } else {
+    fd = frames.begin(APPEND_FLAGS);
+  }
+  const state = stateFromJournalFrames(frames, receipt);
+  const baseIdentity =
+    receipt ??
+    createIdentityMapping({
+      source,
+      ...(options.seat !== undefined && { seat: options.seat }),
+      ...(options.episode !== undefined && { episode: options.episode }),
+      ...(options.catalogRev !== undefined && { catalogRev: options.catalogRev }),
+      at: clock(),
+    });
+  const store: LiveJournalStore = {
+    paths,
+    fd,
+    frames,
+    watermarks: new Map(Object.entries(watermarks)),
+    broker: createJournalBroker("fsub"),
+    clock,
+    options,
+    state,
+    identity: applyIdentityPatch(baseIdentity, {}, { state, lastSeq: frames.lastSeq, at: clock() }),
+    pendingGapDetail: undefined,
+    lost: undefined,
+    isFdClosed: false,
+    isClosed: false,
+    isReceiptStale: false,
+  };
+  writeIdentityReceiptSync(paths.identityFile, store.identity);
+  return { store, truncatedBytes: scanned.truncatedBytes };
+}
+
+/** Creates a new durable journal directory (or reopens an existing one with torn-tail recovery). */
+function openPipeJournalFiles(options: FileJournalOptions): OpenedFileJournal {
+  const clock = options.now ?? ((): number => Date.now());
+  const { store, truncatedBytes } = initStore(options, clock);
+  let gapFrame: PipeStreamV2Frame | undefined;
+  if (truncatedBytes > 0 && !isTerminalStoreState(store.state)) {
+    const gap = appendToStore(
+      store,
+      {
+        kind: "gap",
+        reason: "torn-tail",
+        stream: "journal",
+        detail: "truncated incomplete trailing bytes after crash",
+        lostBytes: truncatedBytes,
+      },
+      { child: 0, at: clock() },
+    );
+    if (gap.ok) {
+      gapFrame = gap.frame;
+    }
+  }
+  const journal = buildFileJournalFacade({
+    paths: store.paths,
+    frames: store.frames,
+    watermarks: store.watermarks,
+    broker: store.broker,
+    clock,
+    state: (): PipeJournalState => store.state,
+    identity: (): PipeIdentityMapping => store.identity,
+    syncIdentity: (patch: PipeIdentityPatch, opts: { readonly at: number; readonly isPersisted: boolean }) =>
+      syncStoreIdentity(store, patch, opts),
+    descriptorOpened: (): void => applyStoreTransition(store, { kind: "descriptorOpened" }, clock()),
+    descriptorSettled: (): void => applyStoreTransition(store, { kind: "descriptorSettled" }, clock()),
+    append: (body: PipeStreamV2Body, opts?: { readonly child?: number; readonly at?: number }) =>
+      appendToStore(store, body, opts),
+    seal: (exitCode: number, opts?: { readonly at?: number }) => sealStore(store, exitCode, opts),
+  });
+  return {
+    journal,
+    paths: store.paths,
+    recovery: { committedSeq: store.frames.lastSeq, truncatedBytes, gapFrame },
+    close: (): void => {
+      store.isClosed = true;
+      if (!store.isFdClosed) {
+        store.isFdClosed = true;
+        closeSync(store.fd);
+      }
+    },
+  };
+}
+
+export { openPipeJournalFiles };

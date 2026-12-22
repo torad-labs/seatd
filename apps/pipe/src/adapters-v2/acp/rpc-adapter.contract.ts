@@ -111,15 +111,6 @@ class Scene {
       await this.adapter.driver.receive({ generation: this.generation, chunk: chunks.join("") }),
     );
   }
-  transcript(...frames: Fields[]): void {
-    this.facts.push(
-      ...this.adapter.transcript({
-        session: "s",
-        generation: this.generation,
-        chunk: frames.map((frame) => `${JSON.stringify(frame)}\n`).join(""),
-      }),
-    );
-  }
   get turn(): unknown {
     return last(this.facts, "turnOpened").turn;
   }
