@@ -59,8 +59,8 @@ function childTests(open: () => ProcessEvents): void {
 
   test("a process that was already there is told of, and what it starts outlives it", async () => {
     // Not `sh`, which on macOS starts as a launcher and then becomes the shell it chooses. The `:` keeps bash from
-    // becoming its last command, so `cat` is a child, and it lasts until its input closes. `-p` reads no startup file.
-    const child = Bun.spawn(["bash", "-p", "-c", "read line; cat; :"], { cwd: "/", stdin: "pipe" });
+    // becoming its last command, so `cat` is a child, and it lasts until its input closes. It reads no startup file.
+    const child = Bun.spawn(["bash", "--norc", "-p", "-c", "read line; cat; :"], { cwd: "/", stdin: "pipe" });
     const events = open();
     try {
       const heard: ProcessEvent[] = [];
