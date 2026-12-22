@@ -42,7 +42,12 @@ test("totals are comparable, and share a scope, until something breaks their cha
   // A result with no total, then one with no identity.
   expect(await spendScopes(result(FIRST_USD) + result(null) + result(NEXT_USD))).toEqual(["same", "same:2"]);
   const unnamed = result(NEXT_USD, { uuid: "" });
-  expect(await spendScopes(result(FIRST_USD) + unnamed + result(LATER_USD))).toEqual(["same", "same:2"]);
+  expect(await spendScopes(result(FIRST_USD) + unnamed + unnamed + result(LATER_USD))).toEqual([
+    "same",
+    "same:2",
+    "same:2",
+    "same:3",
+  ]);
 });
 
 test("a copy of a result breaks the chain only when it is ahead of the last total", async () => {

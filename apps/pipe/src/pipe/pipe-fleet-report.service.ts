@@ -1,6 +1,7 @@
 import { FLEET_CAPABILITY } from "@seatd/protocol/fleet";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { readPipeReportResult } from "@seatd/protocol/verb-pipe-seat-results";
+import { UNNAMED } from "../adapters-v2/claude-usage.service.ts";
 import { isMetered as isMeterFact } from "../metering-v2/fleet-meter.policy.ts";
 import { createFleetMeterConsumer } from "../metering-v2/fleet-meter.service.ts";
 import type { FleetMeterConsumer } from "../metering-v2/fleet-meter.types.ts";
@@ -131,7 +132,11 @@ function isCounted(state: ReportState, fact: AdapterFact): boolean {
   if (fact.name !== "usage") {
     return true;
   }
-  return state.canMeterUsage && (state.isNative || !NATIVE_COUNTERS.has(fact.payload.provenance));
+  const { provenance } = fact.payload;
+  // A resumed conversation replays old results, and one with no identity cannot be told from those.
+  return (
+    state.canMeterUsage && provenance !== UNNAMED && (state.isNative || !NATIVE_COUNTERS.has(provenance))
+  );
 }
 
 /**

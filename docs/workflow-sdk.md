@@ -173,7 +173,7 @@ translator: { derives: ["suiteGreen"], run: implementation("./suite.ts", "reduce
 import type { TranslatorAnswer, TranslatorStep } from "@seatd/workflow/plan";
 
 export function reduce({ state, frame }: TranslatorStep): TranslatorAnswer {
-  const green = frame.kind === "fact" && frame.name === "progress" ? Number(state ?? 0) + 1 : state;
+  const green = frame.kind === "fact" && frame.fact === "progress" ? Number(state ?? 0) + 1 : state;
   return { state: green, facts: green === 3 ? [{ fact: "suiteGreen", payload: { runs: 3 } }] : [] };
 }
 ```

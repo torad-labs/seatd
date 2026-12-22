@@ -59,7 +59,6 @@ function claudeEndChunk(): string {
       ["type", "result"],
       ["subtype", "success"],
       ["is_error", false],
-      ["uuid", "271fd683-d1cd-4f1a-aecf-c8526ab09319"],
       ["user_message_uuid", "in-claude-1"],
       ["session_id", "cs-1"],
       ["total_cost_usd", CLAUDE_COST_USD],

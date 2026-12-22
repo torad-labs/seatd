@@ -9,6 +9,18 @@ interface Spent {
   readonly id: string;
 }
 
+const UNNAMED = "result.unidentified";
+
+function tokenSource(isNamed: boolean, isPrompt: boolean): "prompt.usage" | "result.usage" | typeof UNNAMED {
+  if (!isNamed) {
+    return UNNAMED;
+  }
+  if (isPrompt) {
+    return "prompt.usage";
+  }
+  return "result.usage";
+}
+
 /**
  * What a program says it used. A result's dollars are a session's total so far, which may include what was spent
  * before this launch, so they mean something only beside the total before them. Totals that can be compared share a
@@ -16,7 +28,7 @@ interface Spent {
  */
 class ClaudeUsage {
   readonly source: Evidence;
-  last: Reading | undefined;
+  last: (Reading & { readonly isNamed: boolean }) | undefined;
   run = 1;
   constructor(source: Evidence) {
     this.source = source;
@@ -43,14 +55,18 @@ class ClaudeUsage {
       this.run += 1;
     }
   }
-  spend(current: Reading, spent: Spent | undefined): AdapterFact {
-    if (this.last?.session !== current.session) {
+  spend(current: Reading, spent: Spent | undefined, isNamed: boolean): AdapterFact {
+    if (this.last?.session !== current.session || this.last.isNamed !== isNamed) {
       this.unchain();
     }
-    this.last = current;
+    this.last = { ...current, isNamed };
     let scope = current.session;
     if (this.run > 1) {
       scope = `${scope}:${this.run}`;
+    }
+    let provenance = "result.total_cost_usd";
+    if (!isNamed) {
+      provenance = UNNAMED;
     }
     return this.measured(current.total, {
       spent,
@@ -58,28 +74,25 @@ class ClaudeUsage {
       scope,
       mode: "cumulative",
       measurement: "spend",
-      provenance: "result.total_cost_usd",
+      provenance,
     });
   }
-  /** A result that counts. One with no identity may have been seen before, so what it says was used proves nothing. */
+  /** A result that counts. One with no identity may have been seen before, and its usage says that nobody can tell. */
   of({ disposition, frame }: ResultRead, spent: Spent | undefined): AdapterFact[] {
-    if (disposition !== "fresh" || frame === undefined) {
-      this.unchain();
+    if (frame === undefined) {
       return [];
     }
+    const isNamed = disposition === "fresh";
     const { tokens, isPrompt, current, contextTokens } = turnReadingOf(frame);
     const facts: AdapterFact[] = [];
     if (tokens !== undefined) {
-      let provenance = "result.usage";
-      if (isPrompt) {
-        provenance = "prompt.usage";
-      }
+      const provenance = tokenSource(isNamed, isPrompt);
       facts.push(this.measured(tokens, { spent, mode: "incremental", measurement: "tokens", provenance }));
     }
     if (current === undefined) {
       this.unchain();
     } else {
-      facts.push(this.spend(current, spent));
+      facts.push(this.spend(current, spent, isNamed));
     }
     if (contextTokens !== undefined) {
       facts.push(this.context(contextTokens, spent, "seatd_context_tokens"));
@@ -98,4 +111,4 @@ class ClaudeUsage {
   }
 }
 
-export { ClaudeUsage };
+export { ClaudeUsage, UNNAMED };
