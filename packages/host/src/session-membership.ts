@@ -100,7 +100,7 @@ function matesOf(
   },
 ): Read<readonly number[]> {
   const { containment, tree, budget } = request;
-  const terminal = ownTerminalOf(facts, request.leader);
+  const terminal = ownTerminalOf(request.leader);
   if (terminal === 0) {
     return { kind: "known", value: [] };
   }

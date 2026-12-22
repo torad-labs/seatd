@@ -44,7 +44,16 @@ function launchedWith(environments: readonly Readonly<Record<string, string>>[])
     if (start === undefined) {
       throw new Error(`no start for ${pid}`);
     }
-    const fact = { pid, start, parent: 0, group: pid, terminal: 0, foregroundGroup: 0, cpuTicks: 0 };
+    const fact = {
+      pid,
+      start,
+      parent: 0,
+      group: pid,
+      terminal: 0,
+      foregroundGroup: 0,
+      isSessionLeader: false,
+      cpuTicks: 0,
+    };
     facts.put({ ...fact, run: "sleeping", command: "codex" }, { environment });
   });
   return createProcessObserver({ facts, membership: createContainmentMembershipMemory() });

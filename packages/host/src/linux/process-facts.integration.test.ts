@@ -130,6 +130,7 @@ describe("Linux's /proc reader", () => {
         group: SLEEPER,
         terminal: 0,
         foregroundGroup: 0,
+        isSessionLeader: true,
         run: "sleeping",
         cpuTicks: WRITTEN_TICKS,
         command: "we) ird (name",

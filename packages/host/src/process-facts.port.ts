@@ -38,6 +38,8 @@ export interface ProcessFact extends ProcessIdentity {
   readonly group: number;
   /** That terminal's foreground process group, 0 when it has no terminal. */
   readonly foregroundGroup: number;
+  /** Whether it leads its session: the one process a terminal opened for a session belongs to, whatever its parent. */
+  readonly isSessionLeader: boolean;
   readonly run: RunState;
   /** CPU time it has used, user and system together, in units of 10 ms on every platform. */
   readonly cpuTicks: number;

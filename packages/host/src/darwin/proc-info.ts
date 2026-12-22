@@ -72,6 +72,8 @@ const PATH_BYTES = 1024;
 const STATUS_STOPPED = 4;
 /** `PROC_FLAG_INEXIT` (sys/proc_info.h), which libproc sets in `pbi_flags` of a process whose exit has begun. */
 const PROC_FLAG_INEXIT = 4;
+/** `PROC_FLAG_SLEADER` (sys/proc_info.h), which libproc sets in `pbi_flags` of a session's leader, as a place value. */
+const PROC_FLAG_SLEADER = 0x20;
 /**
  * `fi_openflags`' write bit, FWRITE (2), as a place value; and `vst_mode`'s file type, the bits S_IFMT (0o170000)
  * holds, read as the mode's quotient by 0o10000, which is 0o10 for S_IFREG.
@@ -217,6 +219,7 @@ function factOf(task: TaskAllInfo, timebase: Timebase): Read<ProcessFact> {
       parent: task.parent,
       group: task.group,
       ...terminal,
+      isSessionLeader: Math.floor(task.flags / PROC_FLAG_SLEADER) % BIT_VALUES === 1,
       run: runOf(task),
       cpuTicks: Number(ticks),
       command: task.command,

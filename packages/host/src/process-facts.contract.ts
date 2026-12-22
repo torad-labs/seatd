@@ -193,6 +193,13 @@ function terminalTests(makeWorld: () => ProcessWorld): void {
       expect(fact.group).toBe(child.pid);
     }));
 
+  test("a child given a terminal leads its session, and one started without leads none", () =>
+    inWorld(makeWorld, async (run: Run) => {
+      const [leading, following] = [await run.start("on-terminal"), await run.start("sleeping")];
+      const facts = [leading, following].map((child) => known(run.world.facts.fact(child.pid)));
+      expect(facts.map((fact) => fact.isSessionLeader)).toEqual([true, false]);
+    }));
+
   test("every process on a terminal lists the child on it, and no terminal lists none", () =>
     inWorld(makeWorld, async (run: Run) => {
       const child = await run.start("on-terminal");

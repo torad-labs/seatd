@@ -38,6 +38,7 @@ function seatdProgram(input: {
       group: PROGRAM_PID,
       terminal: 0,
       foregroundGroup: 0,
+      isSessionLeader: false,
       cpuTicks: 0,
       run: "sleeping",
       command: input.command ?? "seatd-daemon",

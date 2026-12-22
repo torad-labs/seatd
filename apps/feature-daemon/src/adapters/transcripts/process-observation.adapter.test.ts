@@ -58,6 +58,7 @@ function factOf(pid: number, options: { readonly parent: number; readonly start:
     group: pid,
     terminal: 0,
     foregroundGroup: 0,
+    isSessionLeader: false,
     run: "sleeping",
     cpuTicks: 0,
     command: "process",

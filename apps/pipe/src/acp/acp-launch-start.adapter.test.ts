@@ -30,6 +30,7 @@ function processOf(pid: number, parent: number, start: string): ProcessFact {
     terminal: 0,
     group: pid,
     foregroundGroup: 0,
+    isSessionLeader: false,
     run: "sleeping",
     cpuTicks: 0,
     command: "sh",
