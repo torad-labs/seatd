@@ -1,13 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { SEAT_READER_FLAG } from "#adapters/transcripts/seat-reader-child.adapter.ts";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
-import { holderLaunch, ownCommandOf, seatReaderLaunch } from "./own-build.ts";
+import type { ScopeRoot } from "#kernel/scope-name.ts";
+import { holderLaunch, ownCommandOf, placementWithheld, seatReaderLaunch } from "./own-build.ts";
 
 /*
  * The daemon's own programs, the holder and the seat reader, start with its environment less the service manager's
  * variables (.dev/plans/macos-support, milestone 05): they speak for the daemon alone, and a holder that inherited
- * them would tell the manager it is ready in the daemon's name. Nor do they get the placement of a seat the daemon was
- * started in, by which a stop of that seat would end them.
+ * them would tell the manager it is ready in the daemon's name. Nor does the holder get the placement of a
+ * seat of the daemon's own root the daemon was started in, by which a stop of that seat would end it.
  */
 
 /** A manager's variables, named for this test alone so no other test's environment meets them. */
@@ -49,13 +50,43 @@ test("no variable of the service manager's reaches the holder or the seat reader
   }
 });
 
-test("a daemon started inside a seat hands that seat's placement to neither the holder nor the seat reader", () => {
+/** Which placement variables the holder of a daemon on `root` is started with, once the daemon carries `scope`. */
+function placementOfHolder(root: ScopeRoot, scope: readonly (readonly [string, string])[]): string[] {
   for (const name of PLACEMENT) {
-    Bun.env[name] = "seatd-spawn-a-seat.scope";
+    delete Bun.env[name];
   }
-  for (const launch of [holderLaunch(testRoot(), []), seatReaderLaunch([])]) {
-    expect(PLACEMENT.filter((name) => name in launch.env)).toEqual([]);
+  for (const [name, value] of scope) {
+    Bun.env[name] = value;
   }
+  const launch = holderLaunch(testRoot(), placementWithheld(root));
+  return PLACEMENT.filter((name) => name in launch.env);
+}
+
+test("a daemon started inside a seat of its own root hands that seat's placement to no holder", () => {
+  const tagged = { tag: "r0a1b2c3d", isDefault: false };
+  const untagged = { tag: "r0a1b2c3d", isDefault: true };
+  const ownScope = "seatd-spawn-a-seat-0a1_r0a1b2c3d.scope";
+
+  expect(
+    placementOfHolder(tagged, [
+      ["SEATD_SCOPE", ownScope],
+      ["SEATD_SCOPE_GROUP", "a-group"],
+    ]),
+  ).toEqual([]);
+  expect(placementOfHolder(tagged, [["PTY_SCOPE_ID", ownScope]])).toEqual([]);
+  expect(placementOfHolder(untagged, [["SEATD_SCOPE", "seatd-spawn-a-seat-0a1.scope"]])).toEqual([]);
+});
+
+test("a daemon started inside a seat of another root hands the placement on, so that root's stop ends its holder too", () => {
+  const root = { tag: "r0a1b2c3d", isDefault: false };
+
+  expect(
+    placementOfHolder(root, [
+      ["SEATD_SCOPE", "seatd-spawn-a-seat-0a1_r99999999.scope"],
+      ["SEATD_SCOPE_GROUP", "a-group"],
+    ]),
+  ).toEqual(["SEATD_SCOPE", "SEATD_SCOPE_GROUP"]);
+  expect(placementOfHolder(root, [["SEATD_SCOPE", "seatd-spawn-a-seat-0a1.scope"]])).toEqual(["SEATD_SCOPE"]);
 });
 
 test("ownCommandOf routes multi-call seatd by subcommand and falls back to sibling binaries when dereferenced as seatd-daemon", () => {

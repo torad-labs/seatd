@@ -60,29 +60,41 @@ function sparedByScope(deps: SweepDeps): ReadonlyMap<string, ReadonlySet<number>
   return byScope;
 }
 
-/** Whether `pid` is one of `tops` or was started below one, by its parents up to the first that is gone or unread. */
-function isAtOrBelow(
-  facts: ProcessFacts,
-  request: { readonly pid: number; readonly tops: ReadonlySet<number> | undefined },
-): boolean {
-  const { tops } = request;
-  if (tops === undefined) {
-    return false;
+/** A process's parent, or 0 when the process is gone or unread. */
+function parentOf(facts: ProcessFacts, pid: number): number {
+  const fact = facts.fact(pid);
+  if (fact.kind !== "known") {
+    return 0;
   }
-  const seen = new Set<number>();
-  let at = request.pid;
-  while (at > 1 && !seen.has(at)) {
-    if (tops.has(at)) {
-      return true;
-    }
-    seen.add(at);
-    const fact = facts.fact(at);
-    if (fact.kind !== "known") {
+  return fact.value.parent;
+}
+
+/**
+ * Answers whether a process is one of `tops` or was started below one, by its parents up to the first that is gone or
+ * unread. It keeps what it found of each process on the way, so one pass reads no process's parent twice.
+ */
+function startedFrom(facts: ProcessFacts, tops: ReadonlySet<number> | undefined): (pid: number) => boolean {
+  const found = new Map<number, boolean>();
+  return (pid: number): boolean => {
+    if (tops === undefined) {
       return false;
     }
-    at = fact.value.parent;
-  }
-  return false;
+    const walked: number[] = [];
+    let at = pid;
+    while (at > 1 && !tops.has(at) && !found.has(at)) {
+      walked.push(at);
+      // Until the walk's end says otherwise, which also ends a walk that comes round to itself.
+      found.set(at, false);
+      at = parentOf(facts, at);
+    }
+    const isFromTops = tops.has(at) || found.get(at) === true;
+    if (isFromTops) {
+      for (const below of walked) {
+        found.set(below, true);
+      }
+    }
+    return isFromTops;
+  };
 }
 
 /**
@@ -173,14 +185,11 @@ function matesOf(
       reason: `${containment.id}'s tree and terminal hold more than its budget can read`,
     };
   }
-  const tops = sparedByScope(deps).get(containment.id);
+  const isFromSpared = startedFrom(facts, sparedByScope(deps).get(containment.id));
   return {
     kind: "known",
     value: onTerminal.value.filter(
-      (pid) =>
-        spared?.has(pid) !== true &&
-        isOurs(facts, { id: containment.id, pid }) &&
-        !isAtOrBelow(facts, { pid, tops }),
+      (pid) => spared?.has(pid) !== true && isOurs(facts, { id: containment.id, pid }) && !isFromSpared(pid),
     ),
   };
 }
@@ -227,9 +236,11 @@ function userPlacements(deps: SweepDeps): Read<Placements> {
       placements.set(pid, placement.value);
     }
   }
-  const spared = sparedByScope(deps);
+  const fromSpared = new Map(
+    [...sparedByScope(deps)].map(([scope, tops]) => [scope, startedFrom(facts, tops)]),
+  );
   for (const [pid, { scope }] of placements) {
-    if (scope !== undefined && isAtOrBelow(facts, { pid, tops: spared.get(scope) })) {
+    if (scope !== undefined && fromSpared.get(scope)?.(pid) === true) {
       placements.delete(pid);
     }
   }

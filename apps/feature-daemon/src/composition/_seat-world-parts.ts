@@ -90,11 +90,8 @@ interface SeatServiceWiring {
   readonly engines: ScreenEngineFactory;
   readonly limits: SeatLimits;
   readonly extensions: EpisodeExtensions | undefined;
-  /** Renames, host process control, and profile model switch for pipe seats. */
-  readonly names?: Pick<
-    SeatServiceDeps,
-    "seatNames" | "onNameFolded" | "pids" | "lives" | "pipeModelSwitchOf" | "pipeModelSwitchesOf"
-  >;
+  /** The optional deps a world adds: renames, host process control, the daemon's pid, pipe seats' model switches. */
+  readonly names?: Partial<SeatServiceDeps>;
 }
 
 function createWorldAccess(wiring: SeatServiceWiring): AccessService {

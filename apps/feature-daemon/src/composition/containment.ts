@@ -314,4 +314,4 @@ async function resolveContainmentHost<
 }
 
 export type { Containment, ContainmentKind, ContainmentParts, ContainmentPlan };
-export { containmentOf, hostForContainment, planContainment, resolveContainmentHost };
+export { containmentOf, hostForContainment, planContainment, resolveContainmentHost, scopeRootOf };

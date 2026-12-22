@@ -1,7 +1,7 @@
 import { CANONICAL_GRID_SIZE, replayEndSize } from "#kernel/grid-size.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
 import type { SeatEffect, SeatLifecycleEvent, SeatRecord, SeatState, SeatTransition } from "./seat.types.ts";
-import { isCurrent, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
+import { isCurrent, isLedByDaemon, type SeatCore, type SeatGeneration } from "./seat-core.service.ts";
 import {
   closeKeptScreen,
   closeOutputLog,
@@ -17,6 +17,7 @@ import { transitionSeat } from "./seat-lifecycle.machine.ts";
 import { releaseSeatName } from "./seat-names.service.ts";
 import { runScopeStop, scheduleScopeStop, scheduleStuckHeal } from "./seat-scope-stop.service.ts";
 import { stamp } from "./seat-stamps.service.ts";
+import { isKillEvent } from "./seat-state-view.policy.ts";
 import { notifyStateWaiters } from "./seat-state-waiters.service.ts";
 
 /** The newest settled natural exits kept for `list` and `alive` (`pty/Lifecycle.kt:1073-1079`). */
@@ -242,10 +243,6 @@ function afterStateChange(generation: SeatGeneration, record: SeatRecord, change
   notifyStateWaiters(generation.core);
 }
 
-function isKillEvent(state: SeatState, event: SeatLifecycleEvent): boolean {
-  return state.kind === "live" && (event.kind === "killRequested" || event.kind === "backlogHardCap");
-}
-
 /** A transition the registry now holds, and the phases it moved the seat between. */
 interface Committed {
   readonly record: SeatRecord;
@@ -255,12 +252,17 @@ interface Committed {
 /**
  * Feeds one event to the seat's machine and commits the transition: the record is written before the effects, so they
  * read the state they move the seat to, and again after them. Only that second write commits it, with its fact.
+ * An event that would kill the daemon's own process moves nothing: the seat ends when the daemon does.
  */
 function commitTransition(generation: SeatGeneration, event: SeatLifecycleEvent): Committed | undefined {
   const { core, seat } = generation;
   const { registry } = core.deps;
   const current = registry.get(seat);
   if (current === undefined || !isCurrent(generation)) {
+    return undefined;
+  }
+  if (isKillEvent(current.state, event) && isLedByDaemon(core, current)) {
+    core.deps.logger.warn("a seat that runs this daemon was not ended", { seat, event: event.kind });
     return undefined;
   }
   const transition = transitionSeat(current.state, exitOnThisHost(event, core.deps.scopes.capabilities));

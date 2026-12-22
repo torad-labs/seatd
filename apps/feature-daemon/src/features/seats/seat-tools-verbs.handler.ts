@@ -10,7 +10,11 @@ import type { RespawnArguments } from "@seatd/protocol/verb-respawn";
 import type { SeatProcessCheckArguments } from "@seatd/protocol/verb-seat-process-check";
 import type { SignalLeaderArguments } from "@seatd/protocol/verb-signal-leader";
 import type { SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
-import { invalidSeatNameFailure, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
+import {
+  invalidSeatNameFailure,
+  seatRunsDaemonFailure,
+  seatUnknownFailure,
+} from "@seatd/protocol/wire-refusals";
 import { type AbsolutePath, parseAbsolutePath } from "#kernel/absolute-path.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { launchedEpisodeField } from "#kernel/seat-id.ts";
@@ -179,6 +183,9 @@ async function runRespawn(context: Context, args: RespawnArguments): Promise<Ver
     const failure = spawned.error;
     if (failure.kind === "seatGone") {
       return { kind: "refused", failure: seatUnknownFailure(args.seat) };
+    }
+    if (failure.kind === "seatRunsDaemon") {
+      return { kind: "refused", failure: seatRunsDaemonFailure(args.seat) };
     }
     if (failure.kind === "pipeSeat") {
       return {

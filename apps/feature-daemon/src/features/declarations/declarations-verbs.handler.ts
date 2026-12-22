@@ -4,7 +4,12 @@ import type { WireFailure } from "@seatd/protocol/protocol-result";
 import type { VerbReply } from "@seatd/protocol/verb-reply.types";
 import type { DeclareArguments, ResumeArguments, StartArguments } from "@seatd/protocol/verbs-lifecycle";
 import type { NoArguments, SeatArguments } from "@seatd/protocol/verbs-seat-or-nothing";
-import { invalidSeatNameFailure, launchRefusalOf, seatUnknownFailure } from "@seatd/protocol/wire-refusals";
+import {
+  invalidSeatNameFailure,
+  launchRefusalOf,
+  seatRunsDaemonFailure,
+  seatUnknownFailure,
+} from "@seatd/protocol/wire-refusals";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatGroup, type SeatGroup } from "#kernel/seat-group.ts";
 import { launchedEpisodeField } from "#kernel/seat-id.ts";
@@ -132,7 +137,7 @@ async function runStart(context: DeclarationsContext, args: StartArguments): Pro
  * live process is not the same as a seat the daemon never heard of (§3.4 lists `stop` among the
  * verbs that name an unknown seat). A name the daemon still tracks or has a declaration for has
  * nothing to stop and answers `{killed: false}`, as `kill` does. Only a name it knows nowhere is
- * `UNKNOWN_SEAT`.
+ * `UNKNOWN_SEAT`. The seat that runs this daemon is refused, as `kill` refuses it.
  *
  * A seat whose spawn is still in flight is waited for first, as long as that spawn takes, and then
  * killed: answering `killed: false` while it waits for admission would be followed by the seat
@@ -153,6 +158,9 @@ async function runStop(context: DeclarationsContext, args: SeatArguments): Promi
   const stopped = await features.seats.kill(seat.value);
   if (stopped.ok) {
     return { kind: "reply", result: { killed: true } };
+  }
+  if (stopped.error.kind === "seatRunsDaemon") {
+    return { kind: "refused", failure: seatRunsDaemonFailure(args.seat) };
   }
   if (wasSpawning || features.knownSeats.isKnown(seat.value)) {
     return { kind: "reply", result: { killed: false } };
@@ -260,7 +268,7 @@ export interface DeclarationsVerbPorts {
   readonly seats: {
     stopIsolated?(seat: SeatName): Promise<boolean> | undefined;
     awaitSpawns(seat: SeatName): Promise<boolean>;
-    kill(seat: SeatName): Promise<Result<void, unknown>>;
+    kill(seat: SeatName): Promise<Result<void, { readonly kind: "seatGone" | "seatRunsDaemon" }>>;
   };
   /** Whether the daemon tracks the seat or holds a declaration for it. */
   readonly knownSeats: { isKnown(seat: SeatName): boolean };

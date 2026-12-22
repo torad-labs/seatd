@@ -1,7 +1,7 @@
 import { err, type Result } from "#kernel/result.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import type { SeatName } from "#kernel/seat-name.ts";
-import type { SeatExit, SeatGone, SeatState } from "./seat.types.ts";
+import type { SeatExit, SeatGone, SeatLifecycleEvent, SeatRunsDaemon, SeatState } from "./seat.types.ts";
 
 /** The process id a live or killing seat holds, and nothing for any other state. */
 export function pidOf(state: SeatState): number | undefined {
@@ -45,6 +45,15 @@ export function hasExited(state: SeatState): boolean {
  */
 export function isEndPending(state: SeatState): boolean {
   return state.kind === "exitedAwaitingScope" && state.deferredStamp !== undefined;
+}
+
+/** Whether the event has a seat in this state killed. */
+export function isKillEvent(state: SeatState, event: SeatLifecycleEvent): boolean {
+  return state.kind === "live" && (event.kind === "killRequested" || event.kind === "backlogHardCap");
+}
+
+export function seatRunsDaemon(seat: SeatName): Result<never, SeatRunsDaemon> {
+  return err({ kind: "seatRunsDaemon", seat });
 }
 
 export function seatGone(seat: SeatName): Result<never, SeatGone> {
