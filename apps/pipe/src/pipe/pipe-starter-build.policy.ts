@@ -32,7 +32,7 @@ function starterMismatchLine(input: {
   if (mismatch === undefined) {
     return undefined;
   }
-  return `seatd-pipe: ${mismatch}\n`;
+  return `seatd-pipe: ${mismatch}`;
 }
 
 export { CODEX_MODE_FLAG, starterMismatchLine };
