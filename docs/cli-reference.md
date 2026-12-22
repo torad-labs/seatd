@@ -909,8 +909,10 @@ seatd wait --capacity [--timeout DURATION]
 ```
 
 Blocks until the seat's activity matches one of `STATES` (default `idle,waiting,dead`; any of
-`idle,waiting,working,dead`, with `exited` as an alias for `dead`). No timeout unless given. Event-driven, with a
-2.5-second status recheck while waiting for a live state. The timeout covers the daemon handshake, subscription,
+`idle,waiting,working,dead`, with `exited` as an alias for `dead`). No timeout unless given. The CLI subscribes before the initial status read.
+With `seat-activity-wait`, changes in the daemon's assessed activity wake the wait even without output.
+Quiet process changes are noticed on the daemon's activity sweep (normally within 7.5 seconds).
+Older daemons retain the 2.5-second status recheck for live states. The timeout covers the daemon handshake, subscription,
 waiting for events and all status reads together. A status arriving after the deadline cannot turn a timeout into a match.
 
 - `DURATION`: a positive integer with optional `ms`, `s`, `m` or `h` (bare number = milliseconds), up to `24h`.
@@ -1469,7 +1471,9 @@ non-TTY stdin. Blank text is a usage error. Put options first, and option-like t
 - Result: `{"messageId":"...","state":"queued"}`. **Without `--wait`, exit 0 means accepted, not delivered:** the
   message can still fail at the seat, and only `confirmed` is delivered. The text output says so and names the
   `delivery-status` command that reads the verdict.
-- `--wait` polls every 500 ms with a 210 s deadline and up to 500 ms for the final poll: `confirmed` exits 0 with the
+- `--wait` reads the outbox row once, then waits on a change to that message with a 210 s deadline.
+  Older daemons and managed receipts without an outbox row keep the 500 ms poll. Allow up to 500 ms
+  for the final answer: `confirmed` exits 0 with the
   row; failed, unverifiable or unsettled exits 5 (`DELIVERY_FAILED`, `DELIVERY_UNVERIFIABLE`, `DELIVERY_UNSETTLED`).
   If no status row could be read, the CLI reports that read error with the acceptance receipt. A native-channel
   `unverifiable` can later become `confirmed`, and an unsettled message may still land — query the existing id with

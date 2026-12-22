@@ -21,6 +21,12 @@ const REFUSAL_LINES = 3;
  * connection the client actually held.
  */
 
+test("a new daemon receives a conditional delivery read after the opening row", async () => {
+  const run = await runSendWait({ reaction: "watch", statusAnswer: ACTUATED_ROW }, true);
+  expect(run.code).toBe(0);
+  expect(run.out.join(" ")).toContain("confirmed");
+});
+
 describe("sendMessage delivery choice", () => {
   test("a terminal choice makes it from the command handler to the daemon", async () => {
     const run = await withDaemon({ reaction: "answer" }, async (daemon) => {

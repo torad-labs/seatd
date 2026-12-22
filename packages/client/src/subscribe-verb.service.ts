@@ -2,6 +2,7 @@ import { isCapabilityAdvertised } from "@seatd/protocol/capabilities";
 import type { SubscribeAck } from "@seatd/protocol/messages.types";
 import { err, type Result } from "@seatd/protocol/protocol-result";
 import { SILENT_FOR_CAPABILITY } from "@seatd/protocol/seat-silence";
+import { ACTIVITY_WAIT_CAPABILITY } from "@seatd/protocol/verbs-messaging";
 import { type ClientFailure, refusedFailure } from "./client-failure.ts";
 import type { SubscribeOptions } from "./seatd-client.types.ts";
 import type { SeatdConnection } from "./seatd-connection.service.ts";
@@ -18,6 +19,14 @@ export function subscribeOn(
 ): Promise<Result<SubscribeAck, ClientFailure>> {
   const { silentForMs } = options;
   if (
+    options.shouldWatchActivity === true &&
+    !isCapabilityAdvertised(connection.hello.capabilities, ACTIVITY_WAIT_CAPABILITY)
+  ) {
+    return Promise.resolve(
+      err(refusedFailure("BACKEND_DENIED", `daemon does not offer ${ACTIVITY_WAIT_CAPABILITY}`)),
+    );
+  }
+  if (
     silentForMs !== undefined &&
     !isCapabilityAdvertised(connection.hello.capabilities, SILENT_FOR_CAPABILITY)
   ) {
@@ -27,6 +36,11 @@ export function subscribeOn(
   }
   return connection.sendVerb(
     "subscribe",
-    argsOf({ seat, exitDetail: exitDetailArgOf(options), silentForMs }),
+    argsOf({
+      seat,
+      exitDetail: exitDetailArgOf(options),
+      silentForMs,
+      activity: options.shouldWatchActivity,
+    }),
   );
 }

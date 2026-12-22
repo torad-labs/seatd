@@ -23,7 +23,13 @@ export interface ChannelPacing {
  * The messaging outbox: one row per sendMessage (15-fleet-commands.md §4.1).
  * Synchronous; each operation commits its row atomically, and `transaction` groups several of them.
  */
+export interface DeliveryFact {
+  readonly messageId: string;
+  readonly state: DeliveryStateKind;
+}
+
 export interface DeliveryRepository {
+  nextChange(messageId: string, signal: AbortSignal): Promise<DeliveryFact | undefined>;
   /** Persists one stamped delivery. Throws when the idempotency key is already taken for this recipient. */
   insert(delivery: StoredDelivery): void;
   /** The delivery with this id, if any. */

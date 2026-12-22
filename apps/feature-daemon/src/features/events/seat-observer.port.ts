@@ -17,6 +17,7 @@ import type { DeliveryOutcome, ScopedSeatEvent, ScopedWantedKind, SeatEvent } fr
  */
 export interface SeatObserver {
   readonly shouldReceiveOutput: boolean;
+  readonly shouldWatchActivity?: boolean;
   deliver(event: SeatEvent): DeliveryOutcome;
 }
 

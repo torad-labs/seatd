@@ -26,7 +26,7 @@ import type {
   StoredDelivery,
   WorkBoundSend,
 } from "#features/messaging/delivery.types.ts";
-import type { SendMessageRequest } from "#features/messaging/messaging.service.ts";
+import type { MessagingService, SendMessageRequest } from "#features/messaging/messaging.service.ts";
 import type { MessagingVerbPorts } from "#features/messaging/messaging-verbs.handler.ts";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
@@ -234,6 +234,7 @@ export interface ServerMessaging {
   /** With a work id, the message also makes it the running seat's current work (`seat-done`). */
   sendMessage(request: SendMessageRequest & WorkBoundSend): Result<SendReceipt, SendFailure>;
   deliveryStatus(messageId: string): StoredDelivery | undefined;
+  waitDelivery: MessagingService["waitDelivery"];
 }
 
 /** Whether the daemon knows a seat: it tracks the seat, live or exited, or holds a declaration for it. */

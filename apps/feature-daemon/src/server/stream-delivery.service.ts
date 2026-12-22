@@ -163,6 +163,8 @@ export function deliverToStream(ctx: ConnectionContext, delivery: StreamDelivery
   switch (event.kind) {
     case "output":
       return deliverOutput(ctx, stream, event.bytes);
+    case "activity":
+      return enqueueCounted(ctx, { stream, payload: buildEventFrame("activity", stream.label) });
     case "screenHashChange":
       return deliverHashChange(ctx, stream, event.seat);
     case "exit":

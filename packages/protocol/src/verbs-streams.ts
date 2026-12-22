@@ -17,6 +17,7 @@ function requireStreamSeat(args: JsonObject | undefined, verb: string): ParseRes
 }
 
 export interface SubscribeArguments {
+  readonly shouldWatchActivity?: boolean;
   readonly seat: string;
   /**
    * `exitDetail: true`, behind `exit-detail`: the exit event names how the episode ended, its pid
@@ -96,8 +97,14 @@ export function parseSubscribe(args: JsonObject | undefined): ParseResult<Subscr
   if (!silentForMs.ok) {
     return silentForMs;
   }
-  if (silentForMs.value === undefined) {
-    return ok({ seat: seat.value, isExitDetailed: exitDetail === true });
+  const activity = rawField(argumentsOf(args), "activity");
+  if (activity !== undefined && typeof activity !== "boolean") {
+    return malformed("subscribe activity must be a boolean");
   }
-  return ok({ seat: seat.value, isExitDetailed: exitDetail === true, silentForMs: silentForMs.value });
+  return ok({
+    seat: seat.value,
+    isExitDetailed: exitDetail === true,
+    ...(activity === true && { shouldWatchActivity: true }),
+    ...(silentForMs.value !== undefined && { silentForMs: silentForMs.value }),
+  });
 }

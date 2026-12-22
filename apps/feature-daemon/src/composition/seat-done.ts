@@ -222,6 +222,7 @@ function gatedSend(
 function gatedMessaging(gate: MessageGate): ServerMessaging {
   const { inner } = gate;
   return {
+    waitDelivery: inner.waitDelivery,
     deliveryStatus: (messageId: string): ReturnType<ServerMessaging["deliveryStatus"]> =>
       inner.deliveryStatus(messageId),
     sendMessage: (request: SendMessageRequest & WorkBoundSend): Result<SendReceipt, SendFailure> => {
