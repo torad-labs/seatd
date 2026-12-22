@@ -75,17 +75,31 @@ async function pipe(
   return { code, said, stderr };
 }
 
-async function inFolder(run: (root: string) => Promise<void>): Promise<void> {
+async function inFolder<Outcome>(run: (root: string) => Promise<Outcome>): Promise<Outcome> {
   const root = parent();
   try {
-    await run(root);
+    return await run(root);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+}
+
+/** An adapter of the user's own that answers each request with the next of some lines, running `late` before the second. */
+async function answering(path: string, answers: readonly unknown[], late = ""): Promise<string> {
+  await Bun.write(path, JSON.stringify(answers.map((answer) => `${JSON.stringify(answer)}\n`)));
+  const code = `const answers = await Bun.file(${JSON.stringify(path)}).json();
+    let asked = 0;
+    process.stdout.write(answers.shift());
+    for await (const line of console) {
+      asked += 1;
+      if (asked === 2) { ${late} }
+      process.stdout.write(answers.shift() ?? "");
+    }`;
+  return JSON.stringify({ kind: "executable", argv: [process.execPath, "-e", code] });
 }
 
 function ofKind(ran: Ran, kind: string): (JsonObject | undefined)[] {
   return ran.said.filter((event) => event?.kind === kind);
 }
 
-export { CATALOG, inFolder, lingering, ofKind, pipe, RUNNER };
+export { answering, CATALOG, inFolder, lingering, ofKind, pipe, RUNNER };

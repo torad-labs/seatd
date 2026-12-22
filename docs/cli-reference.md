@@ -337,6 +337,7 @@ before the process has exited.
 
 - `--episode-label` returns `{"killed":false}` if the current generation differs or the seat is absent. A daemon that
   cannot honor the guard refuses.
+- A seat whose program is the daemon itself is refused: stop the daemon instead.
 - If the daemon restarts mid-command, `stop` reconnects and retries for up to 60 seconds. If an unguarded stop loses
   its reply and the retry finds the seat unknown, the result is `{"killed":true,"confirmed":false}`.
 
@@ -790,10 +791,11 @@ final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on
 seatd subscribe SEAT [--silent-for DURATION] [--until-stdin-closes]
 seatd subscribe --group GROUP [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
 seatd subscribe --all [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
+seatd subscribe --memory-below SIZE [--memory-recovered SIZE] [--until-stdin-closes]
 ```
 
-Follows seat events so a program need not poll. Exactly one of `SEAT`, `--group GROUP` or `--all` is required;
-conflicting combinations exit 2. It prints an acknowledgement, then one line per event:
+Follows seat events, or the host's available memory, so a program need not poll. Exactly one of `SEAT`,
+`--group GROUP`, `--all` or `--memory-below SIZE` is required; conflicting combinations exit 2. It prints an acknowledgement, then one line per event:
 
 ```
 $ seatd --json subscribe worker-1
@@ -900,6 +902,45 @@ $ seatd --json subscribe --all --events activity --assessed
 - A seat not assessed since it started is `unknown`, and a reading that assesses nothing then is no news.
 - It needs the `subscribe-events-assessed` capability, and is refused the same way `--events` is without its own.
   `--assessed` with a single `SEAT` exits 2.
+
+**`--memory-below SIZE`** follows no seat: it says when the host's available memory drops below `SIZE`, and when it is
+back at `--memory-recovered SIZE`, so a program can start less, or move work elsewhere, before the machine runs out.
+seatd only reports; it stops and ranks nothing over memory.
+
+```
+$ seatd --json subscribe --memory-below 14G --memory-recovered 16G
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"memory","availableBytes":21474836480,"totalBytes":68719476736,"belowBytes":15032385536,"recoveredBytes":17179869184}}
+{"event":"memory-low","availableBytes":14992540672,"totalBytes":68719476736,"belowBytes":15032385536,"recoveredBytes":17179869184}
+{"event":"memory-recovered","availableBytes":17341349888,"totalBytes":68719476736,"belowBytes":15032385536,"recoveredBytes":17179869184}
+```
+
+- The figure is the Linux kernel's own estimate, `MemAvailable` in `/proc/meminfo`: what programs can still be given
+  without swapping. It is not free memory, which leaves out the cache the kernel would drop.
+- One line per crossing. After `memory-low` nothing comes until memory is back at the recovery level, which must be
+  above `SIZE` (exit 2 otherwise) and is a tenth above it when not given, so memory that hovers around one value is
+  told of once. When memory is low already, `memory-low` comes right after the acknowledgement.
+- `SIZE` is a number with an optional `K`, `M`, `G` or `T`, in units of 1024 (`14G`, `1.5G`, `512M`), or bytes.
+- The daemon reads the figure once a second however many callers wait, and not at all while none does. A dip shorter
+  than a second can pass unseen.
+- A read that fails while the daemon waits is made again the next second. One that fails just as the daemon has to
+  answer, at the start and then once a minute, ends the watch with exit 4 and the reason, never with an old figure.
+- As on a quiet seat's stream, a closed standard output is noticed only when the next line is printed, which may be
+  long after; `--until-stdin-closes` ends the watch as soon as the caller goes.
+- A host that gives no such figure is refused `BACKEND_DENIED`, exit 4, as is every macOS host: macOS has no equal of
+  `MemAvailable`, and seatd prints no figure of its own making. A recovery level above the host's whole memory is
+  refused `MALFORMED`, and a daemon without the `memory-wait` capability `BACKEND_DENIED`, both exit 4.
+- The watch ends like the other streams: exit 4 when the daemon goes away or quiesces for a restart. Subscribe again,
+  and memory that is still low is told at once. It takes none of the flags about seat events (exit 2).
+
+To put the notice in a seat's [inbox](#inbox) as a turn, send each event line there:
+
+```bash
+seatd --json subscribe --memory-below 14G | while IFS= read -r line; do
+  case $line in
+    '{"event":'*) printf '%s\n' "$line" | seatd inbox send worker-1 --program --from memory-watch - ;;
+  esac
+done
+```
 
 ### wait
 
@@ -1765,7 +1806,7 @@ Selecting an [adapter or translator](pipe-adapters-v2.md) explicitly starts a st
 |---|---|---|
 | `--name NAME` | generated | Full seat name. |
 | `--program WORD` | program name | The program part of a generated name (does not change what runs). |
-| `--group GROUP` | ungrouped | Resource group. |
+| `--group GROUP` | ungrouped | Resource group. In a seat, without `--adapter` or `--translator`, the program starts on the [CPUs named for the group](deployment.md#cgroup-limits-and-seat-groups), if any. |
 | `--kind interactive\|worker` | `interactive` | Classification kind stored with the seat and surfaced in `list`, `status`, and `seatInfo`. |
 | `--ephemeral` | off | Marks the seat as short-lived (`ephemeral: true`) so `seatd list --exclude-ephemeral` hides it. |
 | `--tag KEY=VALUE` | none | Repeatable metadata tag (later values override earlier keys). Bounded to 16 entries, key `[A-Za-z0-9._:/-]{1,64}`, value 1–128 Unicode code points with no control characters or lone surrogates, and 256 UTF-8 bytes after `JSON.stringify(tags)`. |
@@ -1931,7 +1972,9 @@ the order, never the thought's length: the message is given within `givenMs`; th
 as the step after the one it was in, with no step it started after the handover before it; the read comes within
 `readAfterUpdateMs` of the last thought, text or command the agent streamed before it; and Desktop is shown the
 message as taken in (its echo) no earlier than the read and within `echoMs` after it. The time from the
-send to the read is printed as information, with the step it waited behind.
+send to the read is printed as information, with the step it waited behind. What the agent is only told, such as
+that a background command ended, is no step of its own: agy writes all that waited for its step to end together, in
+the order it came. The check data's `notice` names those records.
 
 `held-at-stop` sends two messages 4 s into the same thought, each asking the agent to run `echo` with the message's own
 marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
@@ -2085,7 +2128,9 @@ Supply the exact plan digest you inspected with `--from`; a concurrent migration
 plan says [how renamed steps and changed results are carried over](workflow-sdk.md#changing-the-plan-of-a-running-workflow).
 `steer` adds text to the turn a step is running, by the effect ID `show` gives. The step's `steers`
 must allow the role; the host may steer any step that has `steers`. A steer that comes after the turn has ended is refused.
-Large responses are split into ordered, bounded frames from the same snapshot and reassembled by the client.
+Large requests and responses are split into ordered, bounded frames and put together again at the other end. A plan
+may be at most 1 MiB of JSON: `build`, `check`, `run`, `migrate` and the coordinator all refuse a larger one. A
+coordinator that was started before an upgrade may hang up on a plan over 256 KiB; restart it.
 For `resolve`, pass a JSON object as one argument, quoting it for your shell. The answer can give
 `outcome` and `output` explicitly, or an approval gate can take `'{"approved":true}'`.
 
@@ -2133,6 +2178,7 @@ Runs eight checks in order, then, for an installed `seatd`, the agent lines belo
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
 | `build` | The daemon is this seatd's build, as its `builds` verb names it. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). The holder's build is said on the same line and never warned of: it keeps its build across daemon upgrades by design, and the daemon refuses a holder of another holder protocol at its welcome, so the holder it names always serves it. Builds run from source are not compared, and a daemon that lists `builds` but could not be asked is skipped with the reason, never taken for an older one. Commits are compared whole and shown by their first seven characters. |
+| `rosetta` | Only on a Mac with Apple silicon where Rosetta 2 translates some of seatd: whether this `seatd` is an Intel build, and which of your running seatd programs are, by pid. It names the step that changes each, and only warns. |
 | `agent-check`, `pipe-builds` | Only for an installed `seatd` with `seatd-pipe` beside it: what that pipe's [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
@@ -2220,6 +2266,16 @@ macOS) beside it; a lone copy of `seatd` elsewhere, or a run from source, is `NO
 beside it. A folder another program installed and updates, marked with `.managed-by` (see
 [deployment.md](deployment.md#installing-seatd-on-its-own)), is `MANAGED_INSTALL` in every mode, `--check` included
 (which still reports the newest release in `result`): the message names that program and the command that updates it.
+
+**An Intel build on Apple silicon.** Rosetta 2 runs one there, more slowly, and a program in one of its seats that is
+built for both runs as Intel too. The archive fetched is the machine's own (`darwin-arm64`), whatever the build in
+place is of, so the version already installed is then a change and not "nothing to do". `--check`, and the change
+itself, say so under `platform` (`{"from":"darwin-x86_64","to":"darwin-arm64"}`), as does a `--rollback` that puts the
+Intel build back; it is there only in this case. An
+Intel build newer than the latest release stays until a release catches up with it. Then restart the daemon by hand, as
+with any upgrade on macOS. That makes the daemon native, but the holder starts the terminal seats' programs, so new
+seats still run as Intel until it is restarted too, which ends every seat it holds; do that when none is in use.
+`seatd doctor`'s `rosetta` line says what is still running as Intel.
 
 **One run at a time.** A run takes the folder's lock (`.seatd-upgrade.lock`, an empty SQLite file whose lock the
 system drops when the process ends, however it ends) before it fetches anything; a second run while one holds it is

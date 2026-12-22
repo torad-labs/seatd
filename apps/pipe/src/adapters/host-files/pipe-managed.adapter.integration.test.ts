@@ -83,7 +83,7 @@ test("a held ACP handshake fences ordinary input; permission passes it once for 
     expect(identity).toMatchObject({ source, seat: sender, driverGeneration: 0, child: 1 });
     expect(await send(dir, token, { workId: "task:1" })).toMatchObject({ outcome: "accepted" });
     expect(await release(dir)).toBe(false);
-    const prompt = await until(`${dir}/journal.ndjson`, () =>
+    const prompt = await until(() =>
       framesOf(dir).find((frame) => frame.kind === "fact" && frame.fact === "promptOpened"),
     );
     if (prompt.kind !== "fact" || !isJsonObjectValue(prompt.payload)) {
@@ -135,7 +135,7 @@ async function replayAcp(dir: string): Promise<{ code: number; stderr: string }>
 }
 
 async function release(dir: string): Promise<boolean> {
-  const held = await until(`${dir}/journal.ndjson`, () =>
+  const held = await until(() =>
     framesOf(dir).find(
       (frame) => frame.kind === "output" && "text" in frame && frame.text.includes("test/holding"),
     ),
@@ -175,7 +175,7 @@ test("crash recovery requires the live capture lease and never certifies or rela
     const pid = await Bun.file(`${dir}/launcher.pid`).json();
     expect(pid).toBe(launcher.pid);
     expect(await send(dir, token, {})).toMatchObject({ outcome: "accepted" });
-    await until(`${dir}/journal.ndjson`, () => framesOf(dir).find((frame) => frame.kind === "output"));
+    await until(() => framesOf(dir).find((frame) => frame.kind === "output"));
     expect(await recover()).toBe(1);
     launcher.kill("SIGKILL");
     await launcher.exited;
@@ -227,3 +227,28 @@ async function deliverGrant(
   const delivered = await send(dir, result.granted, grant);
   return { wrong, delivered };
 }
+
+test("the program's own exit is recorded, also when the launcher fails for a reason of its own", async () => {
+  const root = parent();
+  const dir = `${root}/run`;
+  const flags = ["--managed-v2", dir, "--record-program", "--name", sender, "--root", root];
+  const child = Bun.spawn([process.execPath, ENTRY, ...flags, "--", "/bin/sh", "-c", "exit 4"], {
+    cwd: root,
+    env: {
+      ...env,
+      [SEATD_VARIABLE.managedSource.current]: source,
+      [SEATD_VARIABLE.managedAdapter.current]: "acp",
+    },
+    stdin: "pipe",
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  try {
+    expect(await child.exited).toBe(1);
+    expect(await Bun.file(`${dir}/program.json`).json()).toMatchObject({ exit: { code: 4 } });
+  } finally {
+    child.kill("SIGKILL");
+    await child.exited;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

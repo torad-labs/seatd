@@ -260,6 +260,12 @@ function startsJsonObjectMidLine(bytes: Uint8Array, isMarked: boolean | undefine
   return isMarked !== true && bytes[0] === OPEN_BRACE && bytes.at(-1) !== NEWLINE;
 }
 
+/**
+ * Why a write failed whose program had ended before it began, or had let go of its input to end, so that none of it was
+ * the program's to miss.
+ */
+class ProgramEnded extends Error {}
+
 /** Formats an unknown thrown value into a concise message for stderr diagnostics. */
 function describeError(error: unknown): string {
   if (error instanceof Error) {
@@ -279,6 +285,7 @@ export {
   NEWLINE,
   nextPlainSegment,
   opensUserFrame,
+  ProgramEnded,
   scanPrefix,
   sniffLimitOf,
   startSniff,

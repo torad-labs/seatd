@@ -1,15 +1,19 @@
-import { FrameDecoder } from "@seatd/protocol/frame-codec";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
-import { AUTH_DEADLINE_MS, MAX_UNAUTHENTICATED_CONNECTIONS } from "@seatd/protocol/limits";
+import {
+  AUTH_DEADLINE_MS,
+  FRAME_HEADER_BYTES,
+  MAX_FRAME_BYTES,
+  MAX_UNAUTHENTICATED_CONNECTIONS,
+} from "@seatd/protocol/limits";
 import { removeSocket, sealSocket } from "../adapters/host-files/workflow-files.adapter.ts";
-import { encode, ResponseReader, responseFrames } from "./workflow-frames.policy.ts";
+import { MAX_REQUEST_BYTES, MessageReader, messageFrames } from "./workflow-frames.policy.ts";
 
 type Respond = (request: JsonValue, authenticated: () => AbortSignal) => Promise<unknown>;
 const CLIENT_DEADLINE = 30_000;
 
 class Peer {
   readonly closed = new AbortController();
-  readonly decoder = new FrameDecoder({ maxFramesPerPush: 1 });
+  readonly request = new MessageReader(MAX_REQUEST_BYTES);
   pending = new Uint8Array(0);
   isAnswered: boolean;
   constructor() {
@@ -33,16 +37,12 @@ class Peer {
   }
 
   read(bytes: Uint8Array): JsonValue | undefined {
-    const result = this.decoder.push(bytes);
-    const [frame] = result.frames;
-    if (this.isAnswered || result.hasHitFrameCap || frame?.kind === "malformed") {
+    if (this.isAnswered) {
       throw new Error("malformed workflow exchange");
     }
-    if (frame !== undefined) {
-      this.isAnswered = true;
-      return frame.payload;
-    }
-    return undefined;
+    const request = this.request.read(bytes);
+    this.isAnswered = request !== undefined;
+    return request;
   }
 }
 
@@ -59,13 +59,13 @@ async function replyTo(
       }
       return peer.closed.signal;
     });
-    peer.pending = responseFrames({ ok: true, reply });
+    peer.pending = messageFrames({ ok: true, reply });
   } catch (error) {
     let message = "workflow request failed";
     if (error instanceof Error) {
       ({ message } = error);
     }
-    peer.pending = responseFrames({ ok: false, message });
+    peer.pending = messageFrames({ ok: false, message });
   }
   if (!peer.closed.signal.aborted) {
     peer.send(socket);
@@ -139,10 +139,21 @@ function serve(path: string, respond: Respond): Disposable {
   };
 }
 
+/** Why nothing came back. A coordinator from before requests came in pieces hangs up at the first one. */
+function hungUp(sent: number): Error {
+  if (sent <= FRAME_HEADER_BYTES + MAX_FRAME_BYTES) {
+    return new Error("workflow service disconnected");
+  }
+  return new Error(
+    "workflow service disconnected; a plan this large needs a coordinator of this release, so restart one that was started before the upgrade",
+  );
+}
+
 async function exchange(path: string, request: unknown): Promise<JsonValue> {
   const peer = new Peer();
-  peer.pending = Uint8Array.from(encode(request));
-  const reader = new ResponseReader();
+  peer.pending = messageFrames(request);
+  const sent = peer.pending.length;
+  const reader = new MessageReader();
   const answer = Promise.withResolvers<JsonValue>();
   const socket = await Bun.connect({
     unix: path,
@@ -164,7 +175,7 @@ async function exchange(path: string, request: unknown): Promise<JsonValue> {
         }
       },
       close(): void {
-        answer.reject(new Error("workflow service disconnected"));
+        answer.reject(hungUp(sent));
       },
       error(_s: Bun.Socket, error: Error): void {
         answer.reject(error);

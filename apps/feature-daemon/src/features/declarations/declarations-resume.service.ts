@@ -73,8 +73,8 @@ function restartBasis(
 /**
  * Kills the seat if it was live, then waits for its exit. A stop answers after the first scope stop, while
  * the seat stays alive until its process exit is seen, and a start in that gap is refused alreadyLive. A
- * seatGone answer means the seat left on its own, which is what restart wants. Answers the deadline the
- * start that follows waits to.
+ * seatGone answer means the seat left on its own, which is what restart wants; a stop refused fails the restart, the
+ * seat still running. Answers the deadline the start that follows waits to.
  */
 async function stopForRestart(
   state: DeclarationsState,
@@ -83,7 +83,10 @@ async function stopForRestart(
 ): Promise<Result<number, DeclarationsFailure>> {
   const pid = state.seats.pidOf(seat);
   if (isLive) {
-    await state.seats.stop(seat);
+    const stopped = await state.seats.stop(seat);
+    if (!stopped.ok && stopped.error.kind === "stopRefused") {
+      return err({ kind: "launchFailed", reason: stopped.error.reason });
+    }
   }
   const deadline = state.clock.monotonicMs() + REAP_DEADLINE_MS;
   if (isLive && !(await waitUntilReaped(state, seat, { deadline, pid }))) {

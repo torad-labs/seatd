@@ -7,7 +7,15 @@ import { formatSeatId } from "#kernel/seat-id.ts";
 import { isManager } from "./fleet-access.policy.ts";
 import { live } from "./fleet-recovery.service.ts";
 import type { Registration } from "./managed.port.ts";
-import { accepted, deliveryStatus, dispatchKey, type Intent, replay } from "./managed-delivery.service.ts";
+import {
+  accepted,
+  deliveryStatus,
+  dispatchKey,
+  type Intent,
+  messageIdOf,
+  replay,
+  replayEarlier,
+} from "./managed-delivery.service.ts";
 import { observe } from "./managed-observation.service.ts";
 import {
   byEpisode,
@@ -79,7 +87,7 @@ async function deliver(
   let id = idempotencyKey ?? io.ids.uuid();
   // A receiver key is local to one launch. Its public delivery handle must not
   // alias the same key on a replacement, even if the seat and sender match.
-  const messageId = `managed:${io.dispatchId(JSON.stringify([record.source, id]))}`;
+  const messageId = messageIdOf(io, record, id);
   if (
     id.length === 0 ||
     id.length > ACTION_NAME_LIMIT ||
@@ -99,7 +107,9 @@ async function deliver(
     workId: work ?? null,
     enqueuedAt: ctx.deps.now(),
   };
-  return await inputAction(ctx, record, { text, id, task, intent });
+  return (
+    (await replayEarlier(ctx, record, intent)) ?? (await inputAction(ctx, record, { text, id, task, intent }))
+  );
 }
 function assignment(
   deps: ManagedDeps,

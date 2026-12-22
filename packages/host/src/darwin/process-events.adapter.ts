@@ -19,13 +19,14 @@ class KqueueListener implements ProcessEvents {
   readonly coverage = "partial";
   readonly #queue: number;
   readonly #followers: ProcessFollowers;
-  readonly #asked = new Set<number>();
+  /** Who was asked about and not yet looked below since, and whether it was still there to ask about. */
+  readonly #asked: { readonly pid: number; readonly isThere: boolean }[] = [];
   readonly #buffer = new Uint8Array(ROOM * KEVENT_BYTES);
   readonly #timer: Timer;
 
   constructor(queue: number, facts: ProcessFacts) {
     this.#queue = queue;
-    this.#followers = new ProcessFollowers(facts, workDirOf);
+    this.#followers = new ProcessFollowers(facts, workDirOf, (pid) => this.#ask(pid));
     this.#timer = setInterval(() => this.#read(), READ_MS);
     this.#timer.unref();
   }
@@ -52,7 +53,6 @@ class KqueueListener implements ProcessEvents {
       this.#followers.replaced(pid);
     }
     if (hasExited) {
-      this.#asked.delete(pid);
       this.#followers.exited(pid, { code: null, signal: null });
     }
   }
@@ -60,42 +60,25 @@ class KqueueListener implements ProcessEvents {
   /** Follows what is below `pid`, and again whatever a new one started before the kernel was asked about it. */
   #look(pid: number): void {
     this.#followers.scan(pid);
-    // Asking about one looks below it again, and what that finds has to be asked about too.
-    let unasked = this.#unasked();
-    while (unasked.length > 0) {
-      for (const next of unasked) {
-        this.#ask(next);
+    // Looking below one may find others, which are asked about and have to be looked below too.
+    for (let next = this.#asked.shift(); next !== undefined; next = this.#asked.shift()) {
+      if (next.isThere) {
+        this.#followers.scan(next.pid);
+      } else {
+        this.#followers.exited(next.pid, { code: null, signal: null });
       }
-      unasked = this.#unasked();
     }
-  }
-
-  #unasked(): readonly number[] {
-    return this.#followers.pids.filter((pid) => !this.#asked.has(pid));
   }
 
   #ask(pid: number): void {
-    if (keventAdd(this.#queue, followChange(pid)).ok) {
-      this.#asked.add(pid);
-      this.#followers.scan(pid);
-    } else {
-      this.#followers.exited(pid, { code: null, signal: null });
-    }
+    this.#asked.push({ pid, isThere: keventAdd(this.#queue, followChange(pid)).ok });
   }
 
   follow(root: number, hear: (event: ProcessEvent) => void): Following {
-    const { isWhole, stop: stopFollowing } = this.#followers.follow(root, hear);
+    const following = this.#followers.follow(root, hear);
     this.#look(root);
-    const stop = (): void => {
-      stopFollowing();
-      // The kernel goes on telling of them until they end, which nobody hears.
-      for (const pid of this.#asked) {
-        if (!this.#followers.isFollowed(pid)) {
-          this.#asked.delete(pid);
-        }
-      }
-    };
-    return { isWhole, stop };
+    // The kernel goes on telling of those nobody follows any more until they end, which nobody hears.
+    return following;
   }
 
   close(): void {

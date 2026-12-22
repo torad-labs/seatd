@@ -217,6 +217,13 @@ const standIn = async (read: Line): Promise<void> => {
   switch (read.do) {
     case "startTurn":
       isWorking = true;
+      await append([
+        {
+          type: "user",
+          uuid: crypto.randomUUID(),
+          message: { role: "user", content: "Desktop's own message" },
+        },
+      ]);
       return;
     case "toolStep":
       await toolStep();

@@ -186,6 +186,8 @@ async function upgrade(input: {
   readonly systemctl: string;
   readonly processes?: ProcessFacts | undefined;
   readonly isSystemdHere?: boolean | undefined;
+  /** The platform the installed build is of, when it is not this machine's. */
+  readonly builtPlatform?: string | undefined;
   /** How writes reach the disk: this host's own unless a test gives one. */
   readonly disk?: DiskFlush | undefined;
 }): Promise<UpgradeRun> {
@@ -211,6 +213,7 @@ async function upgrade(input: {
       host: {
         install: { folder: input.installed, executable: `${input.installed}/seatd` },
         platform: PLATFORM,
+        builtPlatform: input.builtPlatform,
         systemctlFolders: [input.systemctl],
         systemdBooted: await systemdMarker(input.home, input.isSystemdHere === true),
         processes: input.processes ?? createProcessFactsMemory(),

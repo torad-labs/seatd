@@ -79,16 +79,22 @@ change buffering or terminal detection. A caller that stops reading can backpres
 forwarding. A broken caller or a descendant keeping a descriptor open past the exit drain
 allowance can cause an explicit gap. Managed capture drains independently of caller stdio.
 
+A program goes on when the terminal its launcher writes to closes, if it outlives the hang-up, and all it says
+is still recorded. It is not told that its writes reach nobody, so one that would stop at the first failed write
+runs on until it is stopped. When nobody reads the pipe the launcher writes to any more, as after `| head`, the
+launcher stops reading that output, and the program's next write there fails, which ends most programs.
+
 The direct child's start and exit come from the actual spawn and wait, and carry the coverage
 **partial**. Every process below it is reported when it starts and when it ends, with its command,
 working directory, parent, how it ended and what it had used when that could be read. A process that
-becomes another program after it was reported gets one more `started` with the new command. An empty
+becomes another program after it was reported gets one more `started` with the new command where the host
+says so (`events`); of several changes in quick succession, macOS may tell only the last. An empty
 command means the process ended before anyone could read what it was. The frame says how it was seen:
 
 | `coverage` | How the process was seen |
 |---|---|
-| `events` | The host said so. On Linux (6.6 or later, outside a container) the kernel tells of every process, however short, with its exit code or signal. On macOS the kernel tells of each fork, program change and exit, and children are looked up when a fork is told of, at most 50 ms later, so one that ends sooner is missed. |
-| `sampled` | The launcher found it by looking every 250 ms, where the host tells nothing. Shorter ones are missed. |
+| `events` | The host said so. On Linux (6.6 or later, outside a container) the kernel tells of every process, however short, with its exit code or signal. On macOS the kernel tells of each fork, program change and exit, and children are looked up when a fork is told of, about every 50 ms, so one that ends sooner is missed. |
+| `sampled` | The launcher found it by looking every 250 ms, where the host tells nothing. Shorter ones are missed, and each keeps the command it was first seen with. |
 
 One listener in the daemon hears the whole machine and serves every launcher through the `processEvents` verb, so
 seats do not each pay for one. A launcher with no daemon listens itself, and one whose daemon is older samples. If the
@@ -114,8 +120,12 @@ proof. A `gap` says what is missing in its `reason` and `detail`:
 | `stream-incomplete` | A descriptor closed or broke before all of it was read. |
 | `unreadable` | An adapter could not read some lines. They are on record as the program wrote them, and the lines after them are read. |
 | `adapter-stopped` | The adapter cannot go on. The program and the recording do; no more facts follow. |
-| `dropped` | Part of the journal was gone before a translator got to it, or the program did not take what was written to it. |
+| `dropped` | Part of the journal was gone before a translator got to it, or the program, while it ran, did not take what was written to it. |
 | `torn-tail` | Recovery cut an unfinished last frame. |
+
+What is written to a program that has already ended, or that closes its input as it ends, leaves no gap and
+does not change its exit code. A message among it that its adapter had taken gets the outcome `uncertain`. One
+the program ends in the middle of was written while it ran, and leaves the gap it always does.
 
 ## Files and disk
 

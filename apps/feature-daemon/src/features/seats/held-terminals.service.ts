@@ -6,6 +6,7 @@ import { clearRetry, createEntry, finish, forget, type Holding } from "./held-te
 import type { HeldTerminalsDeps, HoldingLimits } from "./held-terminals.port.ts";
 import { bind, openLink } from "./holder-link.service.ts";
 import { holderProcessOf } from "./holder-presence.service.ts";
+import type { HolderProcess } from "./holder-process.types.ts";
 import type { HoldingListener, SeatHolding, TakenTerminal } from "./seat-holding.port.ts";
 import type { ProcessSpawnFailure, ProcessSpec, SeatLauncher, SeatProcess } from "./seat-launcher.port.ts";
 import type { ScreenDrawing } from "./seat-screens.port.ts";
@@ -210,6 +211,8 @@ export interface HeldTerminals extends SeatHolding {
   readonly instance: string | undefined;
   /** The connected holder's build: null for a holder too old to name it, undefined while none is connected. */
   readonly holderBuild: BuildIdentity | null | undefined;
+  /** The process of the holder that answered last, kept through an outage; undefined until one has answered. */
+  readonly holderProcess: HolderProcess | undefined;
   observeInput(
     pid: number,
     startIdentity: string,
@@ -251,6 +254,9 @@ export function createHeldTerminals(deps: HeldTerminalsDeps): HeldTerminals {
         return undefined;
       }
       return connection.identity.build ?? null;
+    },
+    get holderProcess(): HolderProcess | undefined {
+      return holding.state.holderProcess;
     },
     observeInput: (pid: number, identity: string, options: { readonly cpuTicks: number }) =>
       observeInput(holding, pid, identity, options.cpuTicks),

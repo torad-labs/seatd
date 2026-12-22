@@ -184,3 +184,41 @@ describe("process-signals adapter, in a child process", () => {
     expect(child.signalCode).toBe("SIGTERM");
   });
 });
+
+/*
+ * A terminal that closes hangs up what runs in it, so the reload that SIGHUP starts is the one whose failure has a
+ * closed stderr to be said on.
+ */
+test("a reload that fails once the terminal under stderr has closed leaves no rejection unhandled", async () => {
+  const report = `/tmp/seatd-reload-${crypto.randomUUID()}.json`;
+  const script = `
+    const { createProcessSignalsAdapter } = await import(${JSON.stringify(ADAPTER_PATH)});
+    const signals = createProcessSignalsAdapter();
+    const failures = [];
+    signals.onFatal((failure) => failures.push(String(failure)));
+    signals.onReload(async () => {
+      setTimeout(async () => {
+        await Bun.write(${JSON.stringify(report)}, JSON.stringify(failures));
+        process.exit(0);
+      }, 100);
+      throw new Error("the configuration would not load");
+    });
+    console.log("ready");
+    setInterval(() => undefined, 60_000);
+  `;
+  const ready = Promise.withResolvers<void>();
+  const child = Bun.spawn([process.execPath, "--eval", script], {
+    terminal: { cols: 200, rows: 24, data: (): void => ready.resolve() },
+  });
+  try {
+    await ready.promise;
+    child.terminal?.close();
+    await child.exited;
+    expect(await Bun.file(report).json()).toEqual([]);
+  } finally {
+    child.kill("SIGKILL");
+    await Bun.file(report)
+      .delete()
+      .catch((error: unknown): unknown => error);
+  }
+});

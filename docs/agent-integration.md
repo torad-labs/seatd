@@ -217,6 +217,7 @@ Never log the token.
 | Messaging | `sendMessage(request)`, `deliveryStatus(messageId)`, `resolveSession(ref)`, `inboxStatus(seat, id)` |
 | A run's end | `done({ result, workId? })` from a seat's own token, `result({ seat, episode? })` (both need `seat-done`) |
 | A seat slot | `call("waitCapacity", { args: { timeoutMs }, read: CAPACITY_WAIT_VERB.readResult })` (needs `capacity-wait`) |
+| Host memory | `call("waitMemory", { args: writeMemoryWait({ level, timeoutMs }), read: MEMORY_WAIT_VERB.readResult })` (needs `memory-wait`) |
 | Groups & names | `groupSet(group, caps)`, `groupStatus(group)`, `seatRename(seat, to)` (a running pipe seat too, with `pipe-seat-rename`) |
 | Workspaces | `workspaceList`, `workspaceGet`, `workspaceCreate`, `workspaceEdit`, `workspaceDelete` |
 | Attach tokens | `mintAttachToken(seat)`, `identify(token)` |
@@ -364,6 +365,7 @@ Treat unknown codes as a generic refusal and always keep the `reason`.
 | Pipe seats | `pipeSpawn`, `pipeReport`, `pipeInput` |
 | A run's end | [`done`](#a-seats-own-done), [`result`](cli-reference.md#result) (requires `seat-done`) |
 | A seat slot | [`waitCapacity`](cli-reference.md#wait) (requires `capacity-wait`) |
+| Host memory | [`waitMemory`](#waiting-for-host-memory) (requires `memory-wait`) |
 | Fleet management | [`fleet`](cli-reference.md#fleet), `fleetMeter` (registered launchers only; requires `fleet-v1`) |
 | Isolated environments | [`attemptLeases`](cli-reference.md#attempt-leases) (local host only; requires `attempt-leases-v1`) |
 | Local host extension | [`taskSignals`](cli-reference.md#task-signals) (requires `task-signals-v1`) |
@@ -510,6 +512,28 @@ spawn decides. Ask again on `full`, as `seatd wait --capacity` does in rounds; c
 the daemon keeps nothing for the caller. A daemon without the capability does not know the verb, so check `hello`
 first. At a quiesce for a restart every held caller is refused `BACKEND_DENIED`, `server is quiesced — not accepting
 new frames`, as any verb after it is; ask the next daemon once it serves. See [Waiting for a seat slot](architecture.md#waiting-for-a-seat-slot) for what releases a caller.
+
+### Waiting for host memory
+
+`waitMemory` (capability `memory-wait`) holds the caller until the host's available memory meets one level. It names no
+seat and takes exactly one of `belowBytes` and `atLeastBytes`, a whole number of bytes above 0, and `timeoutMs`, from 0
+to `MAX_WAIT_MS` (300000, the default); 0 only looks:
+
+```json
+{"verb":"waitMemory","args":{"belowBytes":15032385536,"timeoutMs":60000}}
+{"ok":true,"result":{"met":true,"availableBytes":14992540672,"totalBytes":68719476736,"waited":true}}
+```
+
+The answer comes at once when the level is met now, and otherwise at the first read that meets it; `met` is `false`
+when the deadline came first. `availableBytes` is the figure judged, the Linux kernel's `MemAvailable`, and `totalBytes`
+the host's memory, or `null` where the host does not say. `waited` says whether the caller was held. To hear each
+crossing once, ask alternately for `belowBytes` and, once that is met, for a higher `atLeastBytes`, as
+[`seatd subscribe --memory-below`](cli-reference.md#subscribe) does. seatd only reports the figure and acts on nothing.
+
+A host that gives no such figure, macOS among them, refuses with `BACKEND_DENIED`; there is no substitute figure. So
+does a read that failed as the answer was due, with the reason; that one is worth asking again. At a quiesce every
+held caller is refused `BACKEND_DENIED`, `server is quiesced — not accepting new frames`. See
+[Waiting for memory](architecture.md#waiting-for-memory).
 
 ### Attempt leases
 
@@ -793,6 +817,7 @@ fi
 | Is it busy? | `status SEAT` → `activity.state`: `working`, `idle`, `waiting`, `dead` |
 | Wait until the seat reports a target activity state | `wait SEAT --until idle,waiting --timeout 30m` |
 | Know when to look | `subscribe SEAT` → content-free `output` / `screen-hash-change` / `exit` events |
+| Know when the host runs low on memory | `subscribe --memory-below 14G` → one `memory-low` and one `memory-recovered` event per crossing (Linux) |
 | The latest assistant text | `status SEAT` → `lastAssistant.text` (source `transcript`, `screen` or `none`) |
 | Classify an arbitrary frame | `screenState --provider claude < frame.txt` |
 

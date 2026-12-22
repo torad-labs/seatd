@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "@seatd/protocol/protocol-result";
+import { releasePlatformOf } from "../../upgrade/release-assets.policy.ts";
 
 /*
  * What a build says of itself when run here, asked of the build in its own folder before `seatd upgrade` puts it in
@@ -15,6 +16,8 @@ const TRIAL_TIMEOUT_MS: number = TRIAL_TIMEOUT_SECONDS * MS_PER_SECOND;
 /** What a build said of itself. `schema` and `screenLibrary` are absent from a build that predates them. */
 interface BuildFacts {
   readonly version: string;
+  /** The archive platform it is of; absent where it names none a release is built for. */
+  readonly platform?: string | undefined;
   readonly schema?: number | undefined;
   readonly screenLibrary?: { readonly isLoaded: boolean; readonly reason?: string | undefined } | undefined;
 }
@@ -45,12 +48,17 @@ function factsInReply(reply: unknown): BuildFacts | undefined {
   if (!(isRecord(reply) && isRecord(reply.result)) || typeof reply.result.version !== "string") {
     return undefined;
   }
-  const { version, schema, screenLibrary } = reply.result;
+  const { version, platform, arch, schema, screenLibrary } = reply.result;
   let named: number | undefined;
   if (typeof schema === "number" && Number.isInteger(schema)) {
     named = schema;
   }
-  return { version: String(version), schema: named, screenLibrary: libraryOf(screenLibrary) };
+  return {
+    version: String(version),
+    platform: releasePlatformOf(String(platform), String(arch)),
+    schema: named,
+    screenLibrary: libraryOf(screenLibrary),
+  };
 }
 
 /** The first line a program wrote to its error stream, as ": line", or "" when it wrote none. */

@@ -2,82 +2,78 @@ import type { FleetRequest, FleetTask } from "@seatd/protocol/fleet";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import {
   MANAGED_CAPABILITY,
+  MANAGED_LAUNCH_RESTORE_CAPABILITY,
   MANAGED_UNKNOWN_LAUNCH,
   type ManagedRequest,
   parseManagedRequest,
 } from "@seatd/protocol/managed-pipes";
-import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler.ts";
 import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatGroup } from "#kernel/seat-group.ts";
-import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
-import type { ExtensionCall, VerbExtension } from "#server/verb-extension.port.ts";
+import type { ExtensionCall, ExtensionVerb, VerbExtension } from "#server/verb-extension.port.ts";
 import { isManager } from "./fleet-access.policy.ts";
 import type { Registration } from "./managed.port.ts";
 import { assign, bundle } from "./managed-bundle.service.ts";
 import { fleetReceipt } from "./managed-delivery.service.ts";
 import { busy, intercept, message } from "./managed-dispatch.service.ts";
-import { current, retire, start } from "./managed-launch.service.ts";
+import { retire } from "./managed-launch.service.ts";
+import { isRunning } from "./managed-loss.service.ts";
 import { observe } from "./managed-observation.service.ts";
+import { type Ensure, openings } from "./managed-openings.service.ts";
+import { identify, lineage, lookup } from "./managed-queries.service.ts";
 import { managedRecord, reserveLaunch, sameLaunch } from "./managed-reservation.service.ts";
+import { progressed } from "./managed-restore.policy.ts";
+import { endRestoring, withRestore } from "./managed-restore.service.ts";
+import { endStopped, type SeatStop } from "./managed-stops.service.ts";
 import { terminalTurn } from "./managed-terminal.service.ts";
 import { createManagedUsage, type ManagedUsage } from "./managed-usage.service.ts";
-import { type Context, DENIED, finish, type Reply, refuse, send, workId } from "./managed-work.service.ts";
-import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
+import {
+  byEpisode,
+  type Context,
+  DENIED,
+  finish,
+  type Reply,
+  refuse,
+  send,
+  workId,
+} from "./managed-work.service.ts";
+import type { ManagedDeps } from "./task-store.port.ts";
 
 type Target = Extract<ManagedRequest, { launchKey: string }>;
-type Fence = Extract<ManagedRequest, { op: "assign" | "action" | "retire" }>;
-function identify(deps: ManagedDeps, token: string): Reply {
-  const { access, seats } = deps.features;
-  const seat = access.identify(token);
-  if (seat === undefined) {
-    return refuse("unknown live seat token");
-  }
-  const run = seats.liveRun(seat);
-  if (run === undefined) {
-    return refuse("unknown live seat token");
-  }
-  return ok({ seat: seats.nameOf(seat), episode: formatSeatId(run) });
+type Fence = Extract<ManagedRequest, { op: "assign" | "action" | "retire" | "progress" }>;
+/** Whether a caller may mean the launch by this episode: one of its own, for a launch that comes back and may just have. */
+function namesLaunch(ctx: Context, { launchKey, episode }: Fence): boolean {
+  const record = ctx.store.launch(launchKey);
+  return (
+    record?.receipt.restore !== undefined &&
+    (record.receipt.episode === episode || byEpisode(ctx, episode)?.request.launchKey === launchKey)
+  );
 }
-function lineage(ctx: Context, id: string): Reply {
-  const parsed = parseSeatId(id);
-  if (parsed === undefined) {
-    return refuse("unknown episode");
+function progress({ store, deps }: Context, record: Registration): Reply {
+  const { restore } = record.receipt;
+  if (restore === undefined) {
+    return refuse("managed launch does not come back");
   }
-  const storedEpisode = ctx.deps.episodes.get(parsed);
-  if (storedEpisode === undefined) {
-    return refuse("unknown episode");
+  if (restore.state === "ended") {
+    return refuse("managed launch has ended");
   }
-  const origin = storedEpisode.pipeOrigin ?? storedEpisode.id;
-  const latest = ctx.deps.episodes.latestAdoptionOf(origin) ?? storedEpisode;
-  const core = { seat: latest.seat, episode: formatSeatId(latest.id), origin: formatSeatId(origin) };
-  const row = ctx.store.origin(core.origin);
-  if (row === undefined) {
-    return ok(core);
+  if (restore.state !== "armed" || !isRunning(deps, record)) {
+    // Taken from a program that fails each time, it would never let the count reach the limit.
+    return refuse("managed episode is over");
   }
-  const { launchKey, session, declaration, source, generation, child } = observe(
-    ctx.deps,
-    ctx.store,
-    row,
-  ).receipt;
-  return ok({
-    ...core,
-    launchKey,
-    session,
-    declaration,
-    ...(source !== undefined && { source }),
-    ...(generation !== undefined && { generation }),
-    ...(child !== undefined && { child }),
-  });
+  return ok(withRestore(store, record, progressed(restore)).receipt);
 }
 async function target(ctx: Context, record: Registration, request: Fence): Promise<Reply> {
-  if (request.episode !== record.receipt.episode) {
+  const isMeant = request.op === "retire" && namesLaunch(ctx, request);
+  if (request.episode !== record.receipt.episode && !isMeant) {
     return refuse("stale managed episode");
   }
   switch (request.op) {
     case "retire":
       return ok((await retire(ctx.deps, ctx.store, record)).receipt);
+    case "progress":
+      return progress(ctx, record);
     case "assign":
       return assign(ctx, record, request);
     case "action":
@@ -86,20 +82,6 @@ async function target(ctx: Context, record: Registration, request: Fence): Promi
       throw new Error("unknown managed operation");
   }
 }
-async function lookup(ctx: Context, record: Registration, id: string): Promise<Reply> {
-  const { io } = ctx.deps;
-  const { status } = record.receipt;
-  let receipt: ActionReceipt | null;
-  if (status === "ready" || status === "registered") {
-    receipt = await io.exchange(record, { lookup: { sender: record.seat, id } });
-  } else {
-    receipt = io.history(record, id);
-  }
-  if (receipt === null) {
-    return ok({ receipt: null });
-  }
-  return ok({ receipt: { ...receipt } });
-}
 
 function context(deps: ManagedDeps, caller: ClientPrincipal): Context {
   const store = deps.store(true);
@@ -107,29 +89,6 @@ function context(deps: ManagedDeps, caller: ClientPrincipal): Context {
     throw new Error("fleet store unavailable");
   }
   return { deps, store, caller };
-}
-type Ensure = (store: TaskStore, record: Registration, isNew: boolean) => Promise<Registration>;
-function openings(deps: ManagedDeps): Ensure {
-  // Deduplicate launch and adoption only. A prompt answer or cancellation must be able to pass input.
-  const opening = new Map<string, Promise<Registration>>();
-  function ensure(store: TaskStore, record: Registration, isNew: boolean): Promise<Registration> {
-    const key = record.request.launchKey;
-    const prior = opening.get(key);
-    if (prior !== undefined) {
-      return prior;
-    }
-    let open = current;
-    if (isNew) {
-      open = start;
-    }
-    const pending = open(deps, store, record);
-    const done = pending.finally(() => {
-      opening.delete(key);
-    });
-    opening.set(key, done);
-    return done;
-  }
-  return ensure;
 }
 function missingLaunch(ctx: Context, request: Target): Reply {
   if (
@@ -158,7 +117,11 @@ async function operate(ctx: Context, request: Target, ensure: Ensure): Promise<R
   } else if (request.op === "launch" && !sameLaunch(record.request, request)) {
     return refuse("launch key conflict");
   }
-  await ensure(store, record, isNew);
+  if (request.op === "retire" && namesLaunch(ctx, request)) {
+    // Before anything is awaited, so that no start under way or due goes past it.
+    endRestoring(store, request.launchKey, "it was retired");
+  }
+  await ensure(store, store.launch(request.launchKey) ?? record, isNew);
   const bound = observe(deps, store, store.launch(request.launchKey) ?? record);
   if (request.op === "launch" || request.op === "inspect") {
     return ok(bound.receipt);
@@ -221,8 +184,25 @@ function groupProblem(request: ManagedRequest): string | undefined {
     return group.error;
   }
 }
+function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promise<Reply>): ExtensionVerb {
+  return {
+    access: { callers: "everyone", attach: "never" },
+    targetOf: () => undefined,
+    parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
+      const parsed = parseManagedRequest(args);
+      if (!parsed.ok) {
+        return err(parsed.error.reason);
+      }
+      const problem = groupProblem(parsed.value);
+      if (problem !== undefined) {
+        return err(problem);
+      }
+      return ok({ wait: (caller: Principal) => run(caller, parsed.value) });
+    },
+  };
+}
 function createManaged(deps: ManagedDeps): ManagedService {
-  const ensure = openings(deps);
+  const { ensure, restore, close } = openings(deps);
   const usage = createManagedUsage(deps);
   async function run(caller: Principal, request: ManagedRequest): Promise<Reply> {
     try {
@@ -255,36 +235,28 @@ function createManaged(deps: ManagedDeps): ManagedService {
     }
   }
   const extension: VerbExtension = {
-    shutdown: usage.close,
-    capabilities: [...new Set(Object.values(MANAGED_CAPABILITY))],
-    verbs: new Map([
-      [
-        "managedPipe",
-        {
-          access: { callers: "everyone", attach: "never" },
-          targetOf: () => undefined,
-          parse(args: JsonObject | undefined): Result<ExtensionCall, string> {
-            const parsed = parseManagedRequest(args);
-            if (!parsed.ok) {
-              return err(parsed.error.reason);
-            }
-            const problem = groupProblem(parsed.value);
-            if (problem !== undefined) {
-              return err(problem);
-            }
-            return ok({ wait: (caller: Principal) => run(caller, parsed.value) });
-          },
-        },
-      ],
-    ]),
+    shutdown(): void {
+      close();
+      usage.close();
+    },
+    // The hello's list grows only at its end, where the root adds the capability of launches that come back.
+    capabilities: [...new Set(Object.values(MANAGED_CAPABILITY))].filter(
+      (capability) => capability !== MANAGED_LAUNCH_RESTORE_CAPABILITY,
+    ),
+    verbs: new Map([["managedPipe", managedVerb(run)]]),
   };
   return {
     extension,
     usage,
-    recover: () => recover(deps, ensure, usage),
+    async recover(): Promise<void> {
+      await recover(deps, ensure, usage);
+      // Not awaited: the wait for what is left of one session holds up no other seat.
+      restore();
+    },
     receipt: (task: FleetTask) => fleetReceipt(deps, task),
     intercept: (request: FleetRequest, caller: Principal) => intercept(deps, request, caller),
     message: (input: ManagedMessage) => message(deps, input),
+    stopped: (stop: SeatStop) => endStopped(deps, stop),
   };
 }
 interface ManagedService {
@@ -294,6 +266,8 @@ interface ManagedService {
   receipt(task: FleetTask): FleetTask | undefined;
   intercept(request: FleetRequest, caller: Principal): Promise<Reply> | undefined;
   message(input: ManagedMessage): Promise<Reply> | undefined;
+  /** Somebody is stopping this seat, whether or not anything runs in it now. */
+  stopped(stop: SeatStop): void;
 }
 
 export { createManaged, type ManagedService };

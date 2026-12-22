@@ -3,9 +3,10 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { openPipeEventServer } from "../adapters/host-files/pipe-events.adapter.ts";
 import type { mirrorLegacy } from "../stream-v2/pipe-legacy-events.service.ts";
 import { ChildCapture, type ObservationRun } from "./pipe-child-capture.adapter.ts";
-import { writeStderrWithBackpressure, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
+import { forwardToStderr, forwardToStdout } from "./pipe-output-writer.adapter.ts";
 import { childOf, sinkOf } from "./pipe-process.adapter.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
+import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
@@ -16,11 +17,20 @@ interface PipeObservation {
   close(code: number | undefined): Promise<void>;
 }
 
-/** Pump only the streams the launcher normally inherits. The owner of the descriptor closes it. */
+/**
+ * Pump only the streams the launcher normally inherits. The owner of the descriptor closes it. What the caller sends
+ * once the program has ended is nothing the program was given, so what was captured of its input is still whole.
+ */
 async function copyInput(input: RelaySink): Promise<void> {
   await readStreamWithDrain(process.stdin, {
     onChunk: async (chunk: Uint8Array): Promise<void> => {
-      await input.write(chunk);
+      try {
+        await input.write(chunk);
+      } catch (error: unknown) {
+        if (!(error instanceof ProgramEnded)) {
+          throw error;
+        }
+      }
     },
   });
   await input.end();
@@ -52,18 +62,14 @@ function observeChild(
     stderr: "pipe",
   });
   const capture = new ChildCapture(run, proc, options.isStdoutRelayed === true);
-  const input = capture.input(sinkOf(proc.stdin));
+  const input = capture.input(sinkOf(proc));
   if (options.isRelayed !== true) {
     forward(capture, "stdin", copyInput(input));
   }
-  forward(
-    capture,
-    "stderr",
-    readStreamWithDrain(capture.output("stderr"), { onChunk: writeStderrWithBackpressure }),
-  );
+  forward(capture, "stderr", readStreamWithDrain(capture.output("stderr"), { onChunk: forwardToStderr }));
   let output: AsyncIterable<Uint8Array> | undefined = capture.output("stdout");
   if (options.isStdoutRelayed !== true) {
-    forward(capture, "stdout", readStreamWithDrain(output, { onChunk: writeStdoutWithBackpressure }));
+    forward(capture, "stdout", readStreamWithDrain(output, { onChunk: forwardToStdout }));
     output = undefined;
   }
   const wrapped = childOf(proc, { input, output, signals: run.signals });

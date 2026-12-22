@@ -30,7 +30,7 @@ import {
   tagOfUrl,
 } from "./release-assets.policy.ts";
 import { parseReleaseVersion } from "./release-version.policy.ts";
-import type { SwapName } from "./swap-journal.policy.ts";
+import type { Placed, SwapName } from "./swap-journal.policy.ts";
 
 /*
  * Bringing a release's build into an installed folder, or the kept one back, for `seatd upgrade`. Before anything is
@@ -255,11 +255,11 @@ async function installRelease(
   });
 }
 
-/** Puts back the build the last change kept; the version restored and what was replaced, or why nothing was. */
+/** Puts back the build the last change kept, or says why nothing was replaced. */
 async function restorePrevious(
   install: OwnInstall,
   input: { readonly from: string; readonly site: ChangeSite },
-): Promise<Result<{ readonly to: string; readonly replaced: readonly SwapName[] }, CliFailure>> {
+): Promise<Result<Placed, CliFailure>> {
   const { site } = input;
   const previous = previousBuild(install.folder);
   if (previous === undefined) {
@@ -288,7 +288,7 @@ async function restorePrevious(
   if (!placed.ok) {
     return placed;
   }
-  return ok({ to: facts.value.version, replaced: placed.value });
+  return ok({ to: facts.value.version, platform: facts.value.platform, replaced: placed.value });
 }
 
 /** Whether `--rollback` would be let through now: a kept build whose recorded schema the database has not passed. */

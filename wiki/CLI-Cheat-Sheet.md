@@ -46,6 +46,7 @@ literal `--`, where it is message text.
 | Wait until the seat reports the target activity state | `seatd wait worker-1 --until idle --timeout 30m` |
 | Wait for a seat slot after a spawn refused `SEAT_CAPACITY_EXHAUSTED` | `seatd --json wait --capacity --timeout 30m` |
 | Event stream | `seatd --json subscribe worker-1` |
+| Told when the host's available memory drops below a level, and when it recovers (Linux) | `seatd --json subscribe --memory-below 14G --memory-recovered 16G` |
 | Memory, CPU time and tasks | `seatd seatUsage` |
 | Activity history over the last two hours | `seatd activityHistory --since 120` |
 

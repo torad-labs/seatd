@@ -7,6 +7,7 @@ import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { ClientPrincipal } from "#kernel/principal.ts";
@@ -29,6 +30,26 @@ interface Registration {
   readonly lastWork?: string;
   readonly lastAdmission?: string;
   readonly canReuse?: boolean;
+  /** Of a launch that comes back, once an episode of it was started. */
+  readonly run?: LaunchRun;
+}
+/** The current episode of a launch that comes back, as it was started: what a later daemon proves its end by. */
+interface LaunchRun {
+  /** The host's boot it was started in, where the host tells. */
+  readonly bootId?: string;
+  readonly containment?: SeatScopes["containment"];
+  /** Wall time in ms. */
+  readonly at: number;
+}
+/** The program under a launcher, by the launcher's own record of it. */
+interface ProgramRecord {
+  /** Absent from the moment before it was started until it is known which process it is. */
+  readonly pid?: number;
+  readonly start?: string;
+  /** A bridge of seatd's own stands in for the program, and its exit is not the program's. */
+  readonly isBridge: boolean;
+  /** How it ended, once the launcher saw it end. `isStopped`: after the launcher was told to stop. */
+  readonly exit?: { readonly code?: number; readonly signal?: string; readonly isStopped: boolean };
 }
 interface Reservation {
   readonly owner: string;
@@ -59,9 +80,15 @@ interface ManagedStore {
   measured(source: string, reading: Measured): MeterAttempt | undefined;
   workLaunch(task: MeterAttempt): Registration | undefined;
   launch(key: string): Registration | undefined;
+  /** The launch whose current episode, or an earlier one, began as this seat episode. */
   origin(id: string): Registration | undefined;
   openLaunches(): readonly Registration[];
+  /** An end of a launch's restoring is final here: what is saved over it keeps it. */
   saveLaunch(record: Registration): void;
+  /** Puts `next`, a new episode, in the place of `prior`, which stays readable as an earlier one. */
+  succeed(prior: Registration, next: Registration): void;
+  /** The launch's lost episodes, the newest first. */
+  earlier(launchKey: string): readonly Registration[];
   canHandover(record: Registration, drainId: string): boolean;
   bundle(id: string): Reservation | undefined;
   reserve(record: Reservation): void;
@@ -70,6 +97,10 @@ interface ManagedStore {
   isFenced(owner: string, bundle: string): boolean;
   slot(id: string): string | undefined;
   reserved(): number;
+}
+interface ManagedRetry {
+  run(): Promise<void>;
+  stop(): void;
 }
 interface ManagedIo {
   readonly root: string;
@@ -84,9 +115,26 @@ interface ManagedIo {
   watchUsage(record: Registration, changed: (error?: unknown) => void): () => void;
   /**
    * Why the session cannot start with the launcher installed here, if it cannot. `hasGroupedTerminal`: the launcher
-   * has to start the session's terminal in the session's group.
+   * has to start the session's terminal in the session's group. `isRestored`: it has to record its program.
    */
-  launcherProblem(session: { readonly hasGroupedTerminal: boolean }): Promise<string | undefined>;
+  launcherProblem(session: {
+    readonly hasGroupedTerminal: boolean;
+    readonly isRestored: boolean;
+  }): Promise<string | undefined>;
+  /** Whether the episode's launcher has made its journal. */
+  hasJournal(record: Registration): boolean;
+  /** What the launcher of a launch that comes back recorded of its program. */
+  program(record: Registration): ProgramRecord | undefined;
+  /** Takes the place of the episode's journal, so that a launcher which has not begun by now never starts its program. */
+  fence(record: Registration): void;
+  /** Whether this run of a seat recorded its Done. */
+  isDone(run: EpisodeId): boolean;
+  /** The host's current boot, where the host tells. */
+  bootId(): string | undefined;
+  /** Whether the user's service manager is stopping as a whole, and would end anything started now. */
+  isHostStopping(): Promise<boolean>;
+  /** Runs `attempt` while the daemon serves, and again after growing waits while it says that something is left. */
+  retrying(attempt: () => Promise<boolean>): ManagedRetry;
   /** The adapter the session asks for: its own, or the one its program's profile names, if any. */
   adapterOf(record: Registration): string | undefined;
   /** How the transcript of the program at `executable` ends a turn, when its harness profile says. */
@@ -117,11 +165,14 @@ interface ManagedIo {
 
 export type {
   Launch,
+  LaunchRun,
   ManagedDelivery,
   ManagedIo,
+  ManagedRetry,
   ManagedStore,
   Measured,
   MeterAttempt,
+  ProgramRecord,
   Registration,
   Reservation,
 };

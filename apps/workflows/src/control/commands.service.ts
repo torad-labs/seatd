@@ -11,6 +11,7 @@ import { answerPrompt } from "../run/prompt.policy.ts";
 import { steer } from "../run/steer.policy.ts";
 import { digest } from "../run/values.policy.ts";
 import { authenticate } from "./authority.adapter.ts";
+import { requireFit } from "./workflow-frames.policy.ts";
 
 const IDENTIFIER = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,100}$/u;
 
@@ -70,6 +71,7 @@ function begin(coordinator: Coordinator, id: string, options: { actor: Principal
   }
   const { store } = coordinator;
   const plan = verified(options.plan);
+  requireFit(plan);
   if (store.list().some((row) => row.id === id)) {
     const prior = store.read(id);
     if (prior.digest !== digest(plan)) {
@@ -104,7 +106,9 @@ function change(run: Graph, request: JsonObject, actor: Principal): void {
   } else if (actor.kind === "host" && action === "cancel") {
     stopRun(run, { status: "cancelled", reason: "cancelled by host" });
   } else if (actor.kind === "host" && action === "migrate" && typeof request.digest === "string") {
-    migrate(run, verified(request.plan), { at: Date.now(), digest: request.digest });
+    const plan = verified(request.plan);
+    requireFit(plan);
+    migrate(run, plan, { at: Date.now(), digest: request.digest });
   } else {
     throw new Error("invalid or unauthorized workflow command");
   }

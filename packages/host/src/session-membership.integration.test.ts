@@ -48,6 +48,22 @@ function orphaning(scope: string): string {
 }
 const WRITTEN_PID = /pid (?<pid>\d+)/gu;
 
+/**
+ * Waits until the forked shell has become the sleep and shows the sleep's environment: until then it is the shell's,
+ * without the scope. macOS shows nobody the environment of its own sleep.
+ */
+async function untilPlaced(pid: number, scope: string): Promise<void> {
+  for (;;) {
+    const read = facts.fact(pid);
+    const environment = facts.environment(pid, [SCOPE_VARIABLE]);
+    const isShown = environment.kind !== "known" || environment.value.get(SCOPE_VARIABLE) === scope;
+    if (read.kind === "known" && read.value.command === "sleep" && isShown) {
+      return;
+    }
+    await Bun.sleep(1);
+  }
+}
+
 test("a leader orphaned on the terminal of what started it is swept alone, without the others on it", async () => {
   const id = "seatd-spawn-session-orphan-0000.scope";
   let written = "";
@@ -67,6 +83,7 @@ test("a leader orphaned on the terminal of what started it is swept alone, witho
     const [neighbor = 0, leader = 0] = [...written.matchAll(WRITTEN_PID)].map((match) =>
       Number(match.groups?.pid),
     );
+    await untilPlaced(leader, id);
     const orphan = facts.fact(leader);
     const shared = facts.fact(neighbor);
     expect(orphan.kind === "known" && shared.kind === "known").toBe(true);

@@ -56,6 +56,7 @@ export interface BootOptions
     | "resumeAfterDrain"
     | "userManager"
     | "bootId"
+    | "machine"
     | "execPolicy"
     | "scopes"
     | "clockStartMs"

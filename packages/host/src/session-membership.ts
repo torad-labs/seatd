@@ -23,6 +23,16 @@ interface SessionDeps {
   readonly facts: ProcessFacts;
 }
 
+/** What a pass over the user's processes reads the host through, and the processes that are in no scope. */
+interface SweepDeps extends SessionDeps {
+  /**
+   * The processes that are no scope's whatever they carry, by pid: the daemon and its terminal holder, either of which
+   * carries a seat's id when it was started by hand inside that seat. What they started is not the seat's either: no
+   * walk goes below one, and what inherited the id from one is left out.
+   */
+  readonly spared?: ReadonlySet<number> | undefined;
+}
+
 /** One pass over the user's processes: where each one whose environment could be read says it was placed. */
 type Placements = ReadonlyMap<number, Placement>;
 
@@ -37,11 +47,66 @@ interface SweepRequest {
 /** What a read of a scope's members found: its processes and the mark of its leader, or that the leader is gone. */
 type Found = Read<Members>;
 
+/** The spared processes that carry a scope's id, by that id: each was itself started in that scope. */
+function sparedByScope(deps: SweepDeps): ReadonlyMap<string, ReadonlySet<number>> {
+  const byScope = new Map<string, Set<number>>();
+  for (const pid of deps.spared ?? []) {
+    const placement = placementOf(deps.facts, pid);
+    if (placement.kind === "known" && placement.value.scope !== undefined) {
+      const started = byScope.get(placement.value.scope) ?? new Set<number>();
+      byScope.set(placement.value.scope, started.add(pid));
+    }
+  }
+  return byScope;
+}
+
+/** A process's parent, or 0 when the process is gone or unread. */
+function parentOf(facts: ProcessFacts, pid: number): number {
+  const fact = facts.fact(pid);
+  if (fact.kind !== "known") {
+    return 0;
+  }
+  return fact.value.parent;
+}
+
 /**
- * The leader, when the containment may hold it: alive, and placed here or where its environment cannot be read (a
- * restricted binary on macOS). A leader whose environment was read and does not name this scope is not its leader.
+ * Answers whether a process is one of `tops` or was started below one, by its parents up to the first that is gone or
+ * unread. It keeps what it found of each process on the way, so one pass reads no process's parent twice.
  */
-function rootOf(facts: ProcessFacts, containment: ContainmentKey): Read<ProcessFact> {
+function startedFrom(facts: ProcessFacts, tops: ReadonlySet<number> | undefined): (pid: number) => boolean {
+  const found = new Map<number, boolean>();
+  return (pid: number): boolean => {
+    if (tops === undefined) {
+      return false;
+    }
+    const walked: number[] = [];
+    let at = pid;
+    while (at > 1 && !tops.has(at) && !found.has(at)) {
+      walked.push(at);
+      // Until the walk's end says otherwise, which also ends a walk that comes round to itself.
+      found.set(at, false);
+      at = parentOf(facts, at);
+    }
+    const isFromTops = tops.has(at) || found.get(at) === true;
+    if (isFromTops) {
+      for (const below of walked) {
+        found.set(below, true);
+      }
+    }
+    return isFromTops;
+  };
+}
+
+/**
+ * The leader, when the containment may hold it: alive, not spared, and placed here or where its environment cannot be
+ * read (a restricted binary on macOS). A leader whose environment was read and does not name this scope is not its
+ * leader.
+ */
+function rootOf(deps: SweepDeps, containment: ContainmentKey): Read<ProcessFact> {
+  const { facts, spared } = deps;
+  if (spared?.has(containment.leader) === true) {
+    return { kind: "absent" };
+  }
   const fact = facts.fact(containment.leader);
   if (fact.kind !== "known") {
     return fact;
@@ -53,9 +118,13 @@ function rootOf(facts: ProcessFacts, containment: ContainmentKey): Read<ProcessF
   return fact;
 }
 
-/** One process of the leader's tree, kept unless it carries another scope's id, which takes its tree with it. */
-function visitOf(facts: ProcessFacts, id: string): (pid: number) => Read<Visited<number>> {
+/** One process of the leader's tree, kept unless it is spared or carries another scope's id: its tree goes with it. */
+function visitOf(deps: SweepDeps, id: string): (pid: number) => Read<Visited<number>> {
+  const { facts, spared } = deps;
   return (pid: number): Read<Visited<number>> => {
+    if (spared?.has(pid) === true) {
+      return { kind: "absent" };
+    }
     const placement = placementOf(facts, pid);
     if (placement.kind === "known" && placement.value.scope !== undefined && placement.value.scope !== id) {
       return { kind: "absent" };
@@ -68,12 +137,12 @@ function visitOf(facts: ProcessFacts, id: string): (pid: number) => Read<Visited
   };
 }
 
-/** The tree under `root`, less any subtree whose top carries another scope's id: the part of it in scope `id`. */
+/** The tree under `root`, less any subtree whose top is spared or carries another scope's id: what is in scope `id`. */
 function treeOf(
-  deps: SessionDeps,
+  deps: SweepDeps,
   request: { readonly id: string; readonly root: number; readonly budget: MemberBudget },
 ): Read<readonly number[]> {
-  return walkTree(request.root, { visit: visitOf(deps.facts, request.id), budget: request.budget });
+  return walkTree(request.root, { visit: visitOf(deps, request.id), budget: request.budget });
 }
 
 /** Whether a process on the seat's terminal is not another scope's. */
@@ -87,11 +156,12 @@ function isOurs(facts: ProcessFacts, request: { readonly id: string; readonly pi
 }
 
 /**
- * The processes on the seat's own terminal that are not another scope's, none when it has none. Unreadable, before any
- * of them is read, when the tree and the terminal together hold more processes than the budget.
+ * The processes on the seat's own terminal that are not another scope's, nor spared, nor started below a spared process
+ * that was started in this scope; none when it has no terminal. Unreadable, before any of them is read, when the tree
+ * and the terminal together hold more processes than the budget.
  */
 function matesOf(
-  facts: ProcessFacts,
+  deps: SweepDeps,
   request: {
     readonly containment: ContainmentKey;
     readonly leader: ProcessFact;
@@ -99,6 +169,7 @@ function matesOf(
     readonly budget: MemberBudget;
   },
 ): Read<readonly number[]> {
+  const { facts, spared } = deps;
   const { containment, tree, budget } = request;
   const terminal = ownTerminalOf(request.leader);
   if (terminal === 0) {
@@ -114,28 +185,33 @@ function matesOf(
       reason: `${containment.id}'s tree and terminal hold more than its budget can read`,
     };
   }
+  const isFromSpared = startedFrom(facts, sparedByScope(deps).get(containment.id));
   return {
     kind: "known",
-    value: onTerminal.value.filter((pid) => isOurs(facts, { id: containment.id, pid })),
+    value: onTerminal.value.filter(
+      (pid) => spared?.has(pid) !== true && isOurs(facts, { id: containment.id, pid }) && !isFromSpared(pid),
+    ),
   };
 }
 
-/** The leader, every process on its own terminal and every descendant, less any that carries another scope's id. */
+/**
+ * The leader, every process on its own terminal and every descendant, less any that is spared or carries another scope's
+ * id.
+ */
 function membersOf(
-  deps: SessionDeps,
+  deps: SweepDeps,
   request: { readonly containment: ContainmentKey; readonly budget: MemberBudget },
 ): Found {
-  const { facts } = deps;
   const { containment, budget } = request;
-  const root = rootOf(facts, containment);
+  const root = rootOf(deps, containment);
   if (root.kind !== "known") {
     return root;
   }
-  const tree = walkTree(containment.leader, { visit: visitOf(facts, containment.id), budget });
+  const tree = walkTree(containment.leader, { visit: visitOf(deps, containment.id), budget });
   if (tree.kind !== "known") {
     return tree;
   }
-  const mates = matesOf(facts, { containment, leader: root.value, tree: tree.value, budget });
+  const mates = matesOf(deps, { containment, leader: root.value, tree: tree.value, budget });
   if (mates.kind !== "known") {
     return mates;
   }
@@ -143,8 +219,12 @@ function membersOf(
   return { kind: "known", value: { mark: `${root.value.pid}:${root.value.start}`, pids } };
 }
 
-/** Every process of the user whose environment could be read, by where it says it was placed. */
-function userPlacements(facts: ProcessFacts): Read<Placements> {
+/**
+ * Every process of the user whose environment could be read, by where it says it was placed, less each one that only
+ * inherited its scope from a spared process: the spared process itself, and what it started without a scope of its own.
+ */
+function userPlacements(deps: SweepDeps): Read<Placements> {
+  const { facts } = deps;
   const pids = facts.ofUser();
   if (pids.kind !== "known") {
     return pids;
@@ -154,6 +234,14 @@ function userPlacements(facts: ProcessFacts): Read<Placements> {
     const placement = placementOf(facts, pid);
     if (placement.kind === "known") {
       placements.set(pid, placement.value);
+    }
+  }
+  const fromSpared = new Map(
+    [...sparedByScope(deps)].map(([scope, tops]) => [scope, startedFrom(facts, tops)]),
+  );
+  for (const [pid, { scope }] of placements) {
+    if (scope !== undefined && fromSpared.get(scope)?.(pid) === true) {
+      placements.delete(pid);
     }
   }
   return { kind: "known", value: placements };
@@ -179,11 +267,11 @@ function rootsCarrying(
  * the members of the leader the daemon names while that leader is not proven elsewhere (the variable of a restricted
  * binary cannot be read on macOS, so a plain shell's leader is found only so). Unreadable when the pass was.
  */
-function sweep(deps: SessionDeps, request: SweepRequest): Read<readonly number[]> {
+function sweep(deps: SweepDeps, request: SweepRequest): Read<readonly number[]> {
   const { facts } = deps;
   let { placements } = request;
   if (placements === undefined) {
-    const pass = userPlacements(facts);
+    const pass = userPlacements(deps);
     if (pass.kind !== "known") {
       return pass;
     }
@@ -232,5 +320,5 @@ function createSessionMembership(deps: SessionDeps): ContainmentMembership {
   };
 }
 
-export type { Placements, SessionDeps, SweepRequest };
+export type { Placements, SessionDeps, SweepDeps, SweepRequest };
 export { createSessionMembership, sweep, treeOf, userPlacements };

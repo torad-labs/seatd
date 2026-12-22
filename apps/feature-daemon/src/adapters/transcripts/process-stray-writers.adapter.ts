@@ -145,7 +145,7 @@ export function createStrayWriters(
     if (!isFresh && pass !== undefined && Date.now() - pass.at < PASS_MS) {
       return pass.placements;
     }
-    const read = userPlacements(host.facts);
+    const read = userPlacements({ facts: host.facts });
     if (read.kind !== "known") {
       return undefined;
     }

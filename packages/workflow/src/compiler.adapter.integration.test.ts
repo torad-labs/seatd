@@ -128,6 +128,8 @@ export default workflow("verified",flow(
   activity("write",{run,deadline:"1m",effect:"keyed",reads:[candidate.output.commit]}),
   activity("notify",{run,deadline:"10s"}),
 ));`;
+/** Publishing the checked report is a step of ours, with no program of the author's to blame. */
+const UNTOLD = /: candidate\.check, notify, write\.$/u;
 const CHECKER = `export function verify({inputs:[report]}) {
   return {outcome:"accepted",output:{ok:report.commit==="tested"}};
 }`;
@@ -142,6 +144,19 @@ test("a checked arm publishes the original report only after two positive verdic
   expect(plan.nodes.write).toMatchObject({ effect: "keyed" });
   expect(plan.nodes.notify).toMatchObject({ effect: "reconcile" });
   const report = { commit: "tested" };
+  const untold = (value: WorkflowPlan): string[] => {
+    const verdict = verifyPlan({ ...value, resolver: { pool: ["peer"], attempts: 1, deadlineMs: 1000 } });
+    if (!verdict.ok) {
+      throw new Error("the plan does not hold");
+    }
+    return verdict.assumptions.filter((line) => line.includes("no diagnostic"));
+  };
+  expect(untold(plan)).toEqual([expect.stringMatching(UNTOLD)]);
+  const loud = CHECKED.replaceAll("{run,", '{run, diagnostic:"stderr",');
+  const told = await withTree({ "flow.ts": loud, "checker.ts": CHECKER }, (tree) =>
+    buildWorkflow(`${tree}/flow.ts`),
+  );
+  expect(untold(told)).toEqual([]);
   const receipt = invoke(pinned(plan, "candidate.check"), { id: "verify", inputs: [report] });
   expect(receipt).toEqual({ outcome: "accepted", output: { ok: true } });
   const task = pinned(plan, "candidate");

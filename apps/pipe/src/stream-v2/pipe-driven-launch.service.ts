@@ -165,6 +165,8 @@ function drivenOptions(
     episode,
     owner: asked.name ?? "host",
     isManaged,
+    isProgramRecorded: asked.isProgramRecorded === true,
+    isBridge: details.adapter === TERMINAL_ADAPTER || isBridged(details.adapter),
     processEvents: deps.openProcessEvents?.(asked.root),
     argv: commandOf(asked, deps, details.adapter),
   };

@@ -72,6 +72,8 @@ export function daemonOver(
     readonly isHeld?: boolean;
     /** A folder searched for programs ahead of the system's. */
     readonly binDir?: string;
+    /** Variables the daemon starts with beside those, laid over them. */
+    readonly settings?: Readonly<Record<string, string>>;
   },
 ): Bun.Subprocess<"ignore", "ignore", "pipe"> {
   const child = Bun.spawn([process.execPath, "--no-env-file", entry], {
@@ -83,6 +85,7 @@ export function daemonOver(
       ...heldSetting(place.isHeld === true),
       ["XDG_RUNTIME_DIR", Bun.env.XDG_RUNTIME_DIR],
       ["DBUS_SESSION_BUS_ADDRESS", Bun.env.DBUS_SESSION_BUS_ADDRESS],
+      ...Object.entries(place.settings ?? {}),
     ]),
     stdin: "ignore",
     stdout: "ignore",
@@ -94,15 +97,14 @@ export function daemonOver(
   return child;
 }
 
+/** A client of the daemon on `root`, by the token it wrote as it started: read at each try, since a restart writes another. */
 export async function connectedTo(root: string): Promise<SeatdClient> {
-  const token = await becomes("the host token", async (): Promise<string | undefined> => {
-    const file = Bun.file(`${root}/host.token`);
-    if (await file.exists()) {
-      return (await file.text()).trim();
-    }
-    return undefined;
-  });
   return await becomes("the daemon's answer", async (): Promise<SeatdClient | undefined> => {
+    const file = Bun.file(`${root}/host.token`);
+    if (!(await file.exists())) {
+      return undefined;
+    }
+    const token = (await file.text()).trim();
     const result = await createSeatdClient({ socketPath: `${root}/seatd.sock`, token });
     if (result.ok) {
       return result.value;

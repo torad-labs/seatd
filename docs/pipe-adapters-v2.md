@@ -95,7 +95,7 @@ A command `codex` leaves running after its turn is a task, and stopping it ends 
 
 ### Managed contract
 
-The daemon invokes `seatd-pipe --managed-v2 NEW_DIR --name NAME --root ROOT [--group GROUP] -- PROGRAM ...`
+The daemon invokes `seatd-pipe --managed-v2 NEW_DIR --name NAME --root ROOT [--group GROUP] [--record-program] -- PROGRAM ...`
 inside the reserved scope, which is in the group already when there is one, with `SEATD_MANAGED_ADAPTER`, `SEATD_MANAGED_SOURCE`
 and `SEATD_MANAGED_EPISODE`. No second registration, scope escape or unseated fallback
 is attempted. The child never receives caller stdin. Registration creates the two

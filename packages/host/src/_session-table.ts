@@ -5,7 +5,7 @@ import {
 } from "./process-facts.memory.ts";
 import type { ProcessFact } from "./process-facts.port.ts";
 import { parseProcessStart } from "./process-start.ts";
-import { SCOPE_VARIABLE } from "./scope-variables.ts";
+import { SCOPE_GROUP_VARIABLE, SCOPE_VARIABLE } from "./scope-variables.ts";
 
 /*
  * A scripted process table for session containment's tests (.dev/plans/macos-support, milestone 10): processes put by
@@ -25,6 +25,8 @@ interface Scripted {
   readonly isSessionLeader?: boolean;
   /** The scope its variable names; undefined for an environment that carries none. */
   readonly scope?: string;
+  /** The group its variable names, for a seat in one. */
+  readonly group?: string;
   /** Its environment cannot be read, as a restricted binary's on macOS. */
   readonly isHidden?: boolean;
   readonly use?: MemoryProcess["use"];
@@ -70,6 +72,9 @@ function createSessionTable(): SessionTable {
     const environment: Record<string, string> = {};
     if (scripted.scope !== undefined) {
       environment[SCOPE_VARIABLE] = scripted.scope;
+    }
+    if (scripted.group !== undefined) {
+      environment[SCOPE_GROUP_VARIABLE] = scripted.group;
     }
     let unreadable: MemoryProcess["unreadable"] = [];
     if (scripted.isHidden === true) {

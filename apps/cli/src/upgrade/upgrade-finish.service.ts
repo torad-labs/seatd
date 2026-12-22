@@ -82,7 +82,7 @@ async function finishChange(done: Omit<UpgradeDone, "units">, context: FinishCon
     systemdBooted: context.systemdBooted,
   });
   const result: UpgradeDone = { ...done, units: units?.map(resultOf) };
-  const checks = await runChecks({ env: context.env, rootFlag: context.rootFlag });
+  const checks = await runChecks({ env: context.env, rootFlag: context.rootFlag, isReplaced: true });
   const wire: JsonObject = { ...doneWire(result), doctor: doctorWire(checks) };
   const out = [...doneBlock(result, report.looks.out), ...doctorBlock(checks, report.looks.out)];
   const failure = await unitsFailure(result, context);

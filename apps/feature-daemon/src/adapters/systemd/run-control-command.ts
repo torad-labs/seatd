@@ -1,3 +1,5 @@
+import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
+
 /** A control command's output stops being read, and the command is killed, past this many bytes. */
 const MAX_OUTPUT_BYTES = 262_144;
 /** After a command exits, how long its output pipes get to reach their end before the capture is given up. */
@@ -84,9 +86,7 @@ async function readAll(reader: PipeReader, capture: Capture): Promise<void> {
       reader.releaseLock?.();
     } catch (releaseError) {
       if (!isAlreadyClosedCancelError(releaseError)) {
-        process.stderr.write(
-          `seatd: releasing control command pipe reader failed: ${messageOf(releaseError)}\n`,
-        );
+        sayOnStderr(`seatd: releasing control command pipe reader failed: ${messageOf(releaseError)}`);
       }
     }
   }
@@ -164,7 +164,7 @@ function killTimedOutSubprocess(subprocess: Bun.Subprocess<"ignore", "pipe", "pi
     subprocess.kill("SIGKILL");
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
-      process.stderr.write(`seatd: killing timed-out control command failed: ${messageOf(error)}\n`);
+      sayOnStderr(`seatd: killing timed-out control command failed: ${messageOf(error)}`);
     }
   }
 }
@@ -260,7 +260,7 @@ export async function runControlCommand(command: ControlCommand): Promise<Contro
     subprocess.exited.then(
       () => true,
       (error: unknown) => {
-        process.stderr.write(`seatd: control command exit wait failed: ${messageOf(error)}\n`);
+        sayOnStderr(`seatd: control command exit wait failed: ${messageOf(error)}`);
         return false;
       },
     ),

@@ -1,11 +1,13 @@
 import type { PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream-v2.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import {
+  forwardToStderr,
+  forwardToStdout,
   writeStderrWithBackpressure,
-  writeStdoutWithBackpressure,
 } from "../pipe/pipe-output-writer.adapter.ts";
 import { childOf, sinkOf } from "../pipe/pipe-process.adapter.ts";
 import { createRelay, type Relay, type RelaySink } from "../pipe/pipe-relay.service.ts";
+import { ProgramEnded } from "../pipe/pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import type { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
@@ -23,11 +25,11 @@ function forwardDescriptors(
     }
     forwardStream(capture, descriptor, readStreamWithDrain(capture.output(descriptor), { onChunk }));
   }
-  forward("stderr", writeStderrWithBackpressure);
+  forward("stderr", forwardToStderr);
   if (isRelayed) {
     return capture.output("stdout");
   }
-  forward("stdout", writeStdoutWithBackpressure);
+  forward("stdout", forwardToStdout);
   return undefined;
 }
 const STDERR_ENCODER = new TextEncoder();
@@ -97,6 +99,9 @@ function pumpCallerInput(
   const { generation } = run;
   const { relay, input, source } = call;
   void relay.pump(source).catch(async (error: unknown) => {
+    if (error instanceof ProgramEnded) {
+      return;
+    }
     run.journal.append(
       { kind: "gap", reason: "stream-incomplete", stream: "stdin", detail: messageOf(error) },
       { child: generation, at: run.timer.now() },
@@ -135,7 +140,7 @@ function startObservedV2Child(
     options.isStdoutRelayed === true && !session.isDriven,
   );
   const childGeneration = run.generation;
-  const guardedInput = createGuardedInput(run, sinkOf(proc.stdin));
+  const guardedInput = createGuardedInput(run, sinkOf(proc));
   // Registered launches bind the relay that also handles swaps. A standalone
   // launch needs the same single boundary-aware writer, without control hooks.
   let standalone: Relay | undefined;

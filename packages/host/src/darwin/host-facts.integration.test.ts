@@ -23,6 +23,10 @@ describe("macOS's host facts", () => {
     expect(String(createDarwinHostFacts().memoryBytes())).toBe(await printed(["sysctl", "-n", "hw.memsize"]));
   });
 
+  test("the memory still available is a figure macOS does not give, so none is made up", () => {
+    expect(createDarwinHostFacts().availableMemoryBytes()).toBeUndefined();
+  });
+
   test("the boot is kern.bootsessionuuid, a UUID without its NUL, the same in another process", async () => {
     const boot = createDarwinHostFacts().bootId();
     expect(boot).toMatch(UUID);

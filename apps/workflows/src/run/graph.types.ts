@@ -105,8 +105,10 @@ interface Effect {
   readonly recovery?: {
     readonly failed: string;
     readonly caseId: string;
-    /** Missing on older, already journaled actions whose exact input must still match. */
-    readonly format?: "object";
+    /** Which brief it was given. An action that is already journaled must keep matching its exact input. */
+    readonly format?: "object" | "repair";
+    /** Why the step cannot be run again, said in the brief so that nobody asks for it. */
+    readonly noRetry?: string;
   };
   readonly kind: "agent" | "decision" | "activity" | "escalation" | "observe";
   facts?: Output[];

@@ -28,11 +28,21 @@ function tell(followers: Iterable<Hear>, event: ProcessEvent): void {
 class ProcessFollowers {
   readonly #facts: ProcessFacts;
   readonly #workDirOf: (pid: number) => string | undefined;
+  readonly #ask: (pid: number) => void;
   readonly #members = new Map<number, Member>();
 
-  constructor(facts: ProcessFacts, workDirOf: (pid: number) => string | undefined) {
+  /**
+   * `ask` is for a host that tells only of processes it was asked about. It is called for each one before its command
+   * is read, so that whatever it becomes after that is told.
+   */
+  constructor(
+    facts: ProcessFacts,
+    workDirOf: (pid: number) => string | undefined,
+    ask: (pid: number) => void = (): void => undefined,
+  ) {
     this.#facts = facts;
     this.#workDirOf = workDirOf;
+    this.#ask = ask;
   }
 
   #startOf(pid: number): ProcessStart | undefined {
@@ -53,17 +63,18 @@ class ProcessFollowers {
 
   /** The followers of `pid` that are added, which it did not have. */
   #join(pid: number, followers: Iterable<Hear>): readonly Hear[] {
-    const member = this.#members.get(pid) ?? { followers: new Set(), start: this.#startOf(pid) };
-    const added = [...followers].filter((hear) => !member.followers.has(hear));
-    for (const hear of added) {
-      member.followers.add(hear);
+    let member = this.#members.get(pid);
+    if (member === undefined) {
+      this.#ask(pid);
+      member = { followers: new Set(), start: this.#startOf(pid) };
+      this.#members.set(pid, member);
     }
-    this.#members.set(pid, member);
+    const { followers: known } = member;
+    const added = [...followers].filter((hear) => !known.has(hear));
+    for (const hear of added) {
+      known.add(hear);
+    }
     return added;
-  }
-
-  isFollowed(pid: number): boolean {
-    return this.#members.has(pid);
   }
 
   get pids(): readonly number[] {

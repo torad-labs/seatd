@@ -1,11 +1,12 @@
 import type { ProcessFacts, Read } from "@seatd/host/process-facts.port";
-import { type SessionDeps, sweep, treeOf } from "@seatd/host/session-membership";
+import { type SweepDeps, sweep, treeOf } from "@seatd/host/session-membership";
 import type { SeatSignal } from "#features/seats/seat.types.ts";
 import type { PidControl, PidIdentity } from "#features/seats/seat-pipe.port.ts";
 import type { ScopeStopOutcome } from "#features/seats/seat-scopes.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { ScopeName } from "#kernel/scope-name.ts";
 import { type FrozenHold, holdFrozen, releaseGone } from "./frozen-hold.ts";
+import { type OwnProcesses, sparedOf } from "./own-processes.ts";
 
 /*
  * How session containment stops a scope (.dev/plans/macos-support, milestone 10), from its id alone or with the leader
@@ -16,6 +17,8 @@ import { type FrozenHold, holdFrozen, releaseGone } from "./frozen-hold.ts";
  * process once, and the event loop turns before every look and every signal sent to all targets, so a seat of
  * thousands of processes holds the daemon for one look at a time, never for the whole stop. What a stop freezes is held
  * (frozen-hold.ts) until it is gone, so a daemon that exits between the freeze and the kill kills it as it leaves.
+ * The daemon and its terminal holder are never a stop's targets, nor is what they started, even where they carry the
+ * scope's id (own-processes.ts).
  */
 
 /** How many freeze-and-kill rounds a stop makes before it says it failed. */
@@ -36,6 +39,8 @@ interface StopDeps {
   readonly pids: PidControl;
   readonly logger: Logger;
   readonly stopTimeoutMs: number;
+  /** The daemon and its terminal holder, which no stop signals. */
+  readonly ownProcesses: OwnProcesses;
   /** What every stop of this daemon has frozen and not seen gone, killed if the daemon exits first. */
   readonly hold: FrozenHold;
 }
@@ -105,14 +110,16 @@ function isStillFound(stop: Stop, pid: number, facts: ProcessFacts = stop.deps.f
  * lives, each kept with its start. Unreadable when the sweep was.
  */
 function targetsOf(stop: Stop): Read<readonly number[]> {
-  const session: SessionDeps = { facts: lookFacts(stop.deps.facts) };
+  const spared = sparedOf(stop.deps);
+  const session: SweepDeps = { facts: lookFacts(stop.deps.facts), spared };
   const budget = { processes: SWEEP_PROCESSES };
   const swept = sweep(session, { id: stop.scope, leader: stop.leader, budget });
   if (swept.kind !== "known") {
     return swept;
   }
   const targets = new Set(swept.value);
-  for (const pid of [...stop.found.keys()].filter((known) => isStillFound(stop, known, session.facts))) {
+  const known = [...stop.found.keys()].filter((pid) => !spared.has(pid));
+  for (const pid of known.filter((found) => isStillFound(stop, found, session.facts))) {
     const tree = treeOf(session, { id: stop.scope, root: pid, budget });
     let below: readonly number[] = [pid];
     if (tree.kind === "known") {

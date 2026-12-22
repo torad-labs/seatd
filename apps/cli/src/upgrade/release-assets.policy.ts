@@ -64,6 +64,21 @@ function releasePlatformOf(platform: string, arch: string): string | undefined {
   return RELEASE_PLATFORMS[`${platform}/${arch}`];
 }
 
+/**
+ * The archive platform of the machine a build runs on. It is the build's own, but for an Intel build on a Mac with Apple
+ * silicon: Rosetta 2 tells the program it is on an Intel Mac, and the machine's own archive is the arm64 one.
+ */
+function machinePlatformOf(build: {
+  readonly platform: string;
+  readonly arch: string;
+  readonly isTranslated: boolean;
+}): string | undefined {
+  if (build.isTranslated) {
+    return releasePlatformOf(build.platform, "arm64");
+  }
+  return releasePlatformOf(build.platform, build.arch);
+}
+
 /** The archive of `version` for `platform`, and the one folder inside it that holds the build. */
 function archiveOf(version: string, platform: string): { readonly file: string; readonly folder: string } {
   const folder = `${MULTICALL_NAME}-${version}-${platform}`;
@@ -106,6 +121,7 @@ export {
   isTrustedUrl,
   libraryNameOf,
   MULTICALL_NAME,
+  machinePlatformOf,
   RELEASE_URL_VARIABLE,
   releaseBaseOf,
   releaseFileUrl,

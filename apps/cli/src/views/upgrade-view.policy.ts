@@ -19,6 +19,13 @@ interface UpgradeCheck {
   readonly current: string;
   readonly latest: string;
   readonly isNewer: boolean;
+  readonly move?: PlatformMove | undefined;
+}
+
+/** The archives' platforms a change goes between, when this build is not of the machine's own: Intel to Apple silicon. */
+interface PlatformMove {
+  readonly from: string;
+  readonly to: string;
 }
 
 /** One of the folder's names as the change found it: absent, a file, or a link and what it named. */
@@ -56,6 +63,7 @@ interface UpgradeDone {
   readonly executableName: string;
   /** Each daemon unit's outcome, or undefined where there is no systemd to ask. */
   readonly units: readonly UnitResult[] | undefined;
+  readonly move?: PlatformMove | undefined;
   /** What the run's writes could not be made to do on this disk, said once. */
   readonly notice?: string | undefined;
 }
@@ -91,8 +99,16 @@ function recoveredBlock(recovered: RecoveredSwap | undefined, look: Look): Block
   return [markLine({ look, isDone: true, text: [recoveredText(recovered)] })];
 }
 
+/** The platforms a change goes between, said only when they are two. */
+function moveWire(move: PlatformMove | undefined): JsonObject {
+  if (move === undefined) {
+    return {};
+  }
+  return { platform: { from: move.from, to: move.to } };
+}
+
 function checkWire(check: UpgradeCheck): JsonObject {
-  return { current: check.current, latest: check.latest, newer: check.isNewer };
+  return { current: check.current, latest: check.latest, newer: check.isNewer, ...moveWire(check.move) };
 }
 
 function checkBlock(check: UpgradeCheck, look: Look): Block {
@@ -109,8 +125,20 @@ function checkBlock(check: UpgradeCheck, look: Look): Block {
       }),
     ];
   }
+  const upToDate = `seatd ${check.current} is up to date (latest ${check.latest})`;
+  if (check.move === undefined) {
+    return [markLine({ look, isDone: true, text: [upToDate] })];
+  }
+  const other = `${upToDate}, but it is the ${check.move.from} build on a ${check.move.to} machine`;
+  if (check.current !== check.latest) {
+    return [markLine({ look, isDone: true, text: [other] })];
+  }
   return [
-    markLine({ look, isDone: true, text: [`seatd ${check.current} is up to date (latest ${check.latest})`] }),
+    markLine({
+      look,
+      isDone: true,
+      text: [`${other}. `, toned("accent", "seatd upgrade"), ` installs the ${check.move.to} one`],
+    }),
   ];
 }
 
@@ -162,11 +190,16 @@ function doneBlock(done: UpgradeDone, look: Look): Block {
   if (done.kind === "rolledBack") {
     verb = "rolled back";
   }
+  let { from, to } = done;
+  if (done.move !== undefined) {
+    from = `${from} (${done.move.from})`;
+    to = `${to} (${done.move.to})`;
+  }
   const lines: Line[] = [
     markLine({
       look,
       isDone: true,
-      text: [`${verb} seatd ${done.from} ${arrow} ${done.to} in `, toned("accent", done.folder)],
+      text: [`${verb} seatd ${from} ${arrow} ${to} in `, toned("accent", done.folder)],
     }),
   ];
   const fields = [
@@ -216,6 +249,7 @@ function doneWire(done: UpgradeDone): JsonObject {
     action: done.kind,
     from: done.from,
     to: done.to,
+    ...moveWire(done.move),
     folder: done.folder,
     previous: done.previous,
     replaced: done.replaced.map((entry) => ({
@@ -229,7 +263,7 @@ function doneWire(done: UpgradeDone): JsonObject {
   };
 }
 
-export type { RecoveredSwap, ReplacedName, UnitResult, UpgradeCheck, UpgradeDone };
+export type { PlatformMove, RecoveredSwap, ReplacedName, UnitResult, UpgradeCheck, UpgradeDone };
 export {
   checkBlock,
   checkWire,

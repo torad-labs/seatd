@@ -45,16 +45,20 @@ function hasProcessExited(proc: AgyProcess): boolean {
   return proc.exitCode !== null || proc.signalCode !== null;
 }
 
+function clearExitGrace(channel: AgyChannel): void {
+  if (channel.exitGraceTimer !== undefined) {
+    clearTimeout(channel.exitGraceTimer);
+    channel.exitGraceTimer = undefined;
+  }
+}
+
 function finishChannel(channel: AgyChannel): void {
   if (channel.isEnded) {
     return;
   }
   channel.isEnded = true;
   channel.ended.resolve(false);
-  if (channel.exitGraceTimer !== undefined) {
-    clearTimeout(channel.exitGraceTimer);
-    channel.exitGraceTimer = undefined;
-  }
+  clearExitGrace(channel);
   for (const entry of channel.pending.values()) {
     if (entry.timer !== undefined) {
       clearTimeout(entry.timer);
@@ -86,12 +90,8 @@ function noteWriteFailure(channel: AgyChannel, error: unknown): void {
   if (!(channel.isEnded || isPipeClose)) {
     process.stderr.write(`seatd-pipe: ACP stdin write failed: ${describeError(error)}\n`);
   }
-  if (channel.isEnded) {
-    return;
-  }
-  if (hasProcessExited(channel.proc)) {
-    finishChannel(channel);
-  } else if (isPipeClose) {
+  // What the child said before it closed its input is still read.
+  if (isPipeClose) {
     scheduleExitGrace(channel);
   }
 }
@@ -123,7 +123,8 @@ function closeChannel(channel: AgyChannel): void {
 
 /** Synchronous senders observe immediate refusal; delivery-sensitive callers await both sink operations. */
 function sendChannelJson(channel: AgyChannel, payload: JsonRecord): boolean | Promise<boolean> {
-  if (channel.isEnded) {
+  // Once Bun has seen the child exit, it takes what is written as written.
+  if (channel.isEnded || hasProcessExited(channel.proc)) {
     return false;
   }
   try {
@@ -217,6 +218,8 @@ function startChannelDrains(channel: AgyChannel): void {
         clearTimeout(channel.killTimer);
         channel.killTimer = undefined;
       }
+      // An earlier write that was refused may have begun one already: what is left to say has all of it from here.
+      clearExitGrace(channel);
       scheduleExitGrace(channel);
     },
     (error: unknown) => {

@@ -32,8 +32,9 @@ const SHOWN_STEER_LOST: Regression = {
  * steer was given again, could not yet know it would be, so it said the pressed message was the next to run (hosted
  * seeds -1417281614 and 828408210). The last: Send now rightly `applied` on a message sent while `agy` was opened again
  * for one given back unread, lost once more with a steer over it. The checker asked for that steer to be joined behind
- * the moved message too, though Desktop was shown it as it was given, so it is not given again (seed -696674460). Each
- * holds every invariant.
+ * the moved message too, though Desktop was shown it as it was given, so it is not given again (seed -696674460). And
+ * Send now rightly `applied` in a turn whose prompts `agy` had finished, failed and turned away: the stop it sent found
+ * nothing running, and the checker took that for no stop at all (seed 1762143472). Each holds every invariant.
  */
 const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
   {
@@ -64,6 +65,20 @@ const RETURNED_SEND_NOW_REGRESSIONS: readonly Regression[] = [
     flags: { model: NEON_NAME, effort: "low", isLostCopyRead: false, agentVariant: "steer_done" },
   },
   SHOWN_STEER_LOST,
+  {
+    name: "Send now stops a turn agy runs nothing of any more, its refusal of the steer given again not read yet",
+    ops: [
+      USER,
+      USER,
+      LATER,
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "withdraw", pick: 0 },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "finish", end: "failed" },
+      { kind: "send_now", pick: 0 },
+    ],
+    flags: { model: NEON_NAME, effort: undefined, isLostCopyRead: false, agentVariant: "steer_done" },
+  },
 ];
 
 export { RETURNED_SEND_NOW_REGRESSIONS, SHOWN_STEER_LOST };

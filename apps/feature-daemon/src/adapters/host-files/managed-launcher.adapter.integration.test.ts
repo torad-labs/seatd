@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { launcherProblem } from "./managed-launcher.adapter.ts";
 
 const RUNNABLE = 0o700;
-const PLAIN = { hasGroupedTerminal: false };
-const GROUPED = { hasGroupedTerminal: true };
+const PLAIN = { hasGroupedTerminal: false, isRestored: false };
+const GROUPED = { hasGroupedTerminal: true, isRestored: false };
+const RESTORED = { hasGroupedTerminal: false, isRestored: true };
 const folder = mkdtempSync("/tmp/seatd-launcher-");
 afterAll(() => {
   rmSync(folder, { recursive: true, force: true });
@@ -31,6 +32,14 @@ test("a launcher that would start a session's terminal outside its group is not 
   expect(await launcherProblem(before, GROUPED)).toContain("terminal in a group");
   const usage = "[--managed-v2 NEW_DIR] | seatd-pipe --terminal [--root PATH] [--group GROUP] -- COMMAND";
   expect(await launcherProblem(launcher("grouped", `echo '${usage}'`), GROUPED)).toBeUndefined();
+});
+
+test("a launcher that cannot say how a session ended is not taken for one that comes back", async () => {
+  const before = launcher("unrecorded", "echo '[--managed-v2 NEW_DIR]'");
+  expect(await launcherProblem(before, PLAIN)).toBeUndefined();
+  expect(await launcherProblem(before, RESTORED)).toContain("cannot say how a session ended");
+  const usage = "[--managed-v2 NEW_DIR [--record-program]]";
+  expect(await launcherProblem(launcher("recording", `echo '${usage}'`), RESTORED)).toBeUndefined();
 });
 
 test("whatever else is at a launcher's path is stopped once it has said too much", async () => {

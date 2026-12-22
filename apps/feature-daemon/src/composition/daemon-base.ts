@@ -31,10 +31,11 @@ import type { Clock } from "#kernel/clock.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
+import { scopeRootOf } from "./containment.ts";
 import { createDaemonAccess, createRevocationPost, type RevocationPost } from "./daemon-access.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { openStorage, type Storage } from "./daemon-storage.ts";
-import { holderLaunch } from "./own-build.ts";
+import { holderLaunch, placementWithheld } from "./own-build.ts";
 import { leaseRoot } from "./root-lease.ts";
 import { droppedEnvironmentDenylistDefaultsOf } from "./runtime-settings.ts";
 import { createSeatProcessLog, type SeatProcessLog } from "./seat-process-log.ts";
@@ -65,7 +66,10 @@ function holderOf(
     rootDir: config.rootDir,
     isManaged: config.isManaged,
     holderMissing: edges.host.holderMissing,
-    launch: holderLaunch(config.rootDir, config.managerVariables),
+    launch: holderLaunch(config.rootDir, [
+      ...config.managerVariables,
+      ...placementWithheld(scopeRootOf(config)),
+    ]),
     logger: parts.logger,
     clock: parts.clock,
   });

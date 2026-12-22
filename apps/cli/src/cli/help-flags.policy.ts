@@ -2,6 +2,7 @@ import { ATTEMPT_FLAGS, ATTEMPT_VALUES } from "./attempt-leases-help.policy.ts";
 import { COMMAND_SPECS, type CommandName } from "./command-spec.policy.ts";
 import { DONE_FLAG_WORDS } from "./done-help.policy.ts";
 import { FLAG_VALUE_NAMES } from "./help-flag-values.policy.ts";
+import { MEMORY_WATCH_FLAG_WORDS } from "./subscribe-help.policy.ts";
 import { CAPACITY_FLAG_WORDS, WAIT_OPERAND } from "./wait-help.policy.ts";
 
 /*
@@ -96,6 +97,7 @@ const FLAG_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "--rollback": "put back the build the last upgrade or rollback replaced",
   ...DONE_FLAG_WORDS,
   ...CAPACITY_FLAG_WORDS,
+  ...MEMORY_WATCH_FLAG_WORDS,
 };
 /** Flags whose shared words would mislead on one command. */
 const FLAG_OVERRIDES: Partial<Record<CommandName, Readonly<Record<string, string>>>> = {

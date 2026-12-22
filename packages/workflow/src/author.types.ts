@@ -102,6 +102,8 @@ interface ReviewOptions {
 }
 
 interface CheckOptions {
+  /** Only for programs whose stderr is safe to share with workflow readers and resolvers. */
+  readonly diagnostic?: "stderr";
   readonly run: Implementation;
   readonly deadline: Duration;
   readonly attempts?: number;

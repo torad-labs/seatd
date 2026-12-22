@@ -1,4 +1,11 @@
-import { answeredIdOf, isOwnRead, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import {
+  answeredIdOf,
+  echoedOf,
+  isOwnRead,
+  resultOf,
+  type Trace,
+  type TraceEvent,
+} from "./_acp-model-trace.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -81,13 +88,15 @@ function isCreditedWithLostCopy(trace: Trace, uuid: string | undefined): boolean
 }
 
 /**
- * `agy` answered `cancelled` the prompt that gave message `uuid`, unread by that end, with no `session/cancel` the
- * translator sent that launch while the prompt ran (no Stop, no withdrawal, no Send now), and then finished a later
- * prompt on the same launch, as when a question it withdrew had held that later one back. A read of the prompt after
- * that end is `agy` reading the copy it kept, its own history, and says nothing of whether it acted on the message.
+ * The prompts that gave message `uuid` which `agy` answered `cancelled`, unread by that end, with no `session/cancel`
+ * the translator sent that launch while the prompt ran (no Stop, no withdrawal, no Send now). A read of such a prompt
+ * after that end may be `agy` reading the copy it kept, its own history, and does not say whether it acted on it.
  */
-function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
-  const facts = promptFactsOf(trace);
+function cancelledByAgyUnread(
+  trace: Trace,
+  facts: PromptFacts,
+  uuid: string | undefined,
+): readonly PromptGiven[] {
   const spanOf = (own: PromptGiven): readonly TraceEvent[] => {
     const given = trace.findIndex((event) => event.kind === "prompt" && event.prompt === own.prompt);
     const ended = trace.findIndex((event) => event.kind === "prompt_end" && event.prompt === own.prompt);
@@ -97,19 +106,77 @@ function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
     spanOf(own).some((event) => event.kind === "cancel" && event.launch === own.launch);
   const isReadBeforeEnd = (own: PromptGiven): boolean =>
     spanOf(own).some((event) => event.kind === "read" && event.prompt === own.prompt);
-  return facts.prompts.some(
+  return facts.prompts.filter(
     (own) =>
       own.message === uuid &&
       facts.endings.get(own.prompt) === "cancelled" &&
       !isReadBeforeEnd(own) &&
-      !isCancelledByTranslator(own) &&
-      facts.prompts.some(
-        (later) =>
-          later.launch === own.launch &&
-          later.prompt > own.prompt &&
-          facts.endings.get(later.prompt) === "done",
-      ),
+      !isCancelledByTranslator(own),
   );
+}
+
+/**
+ * `agy` let go of message `uuid` by cancelling its prompt on its own (`cancelledByAgyUnread`), and then finished a
+ * later prompt on the same launch, as when a question it withdrew had held that later one back.
+ */
+function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
+  const facts = promptFactsOf(trace);
+  return cancelledByAgyUnread(trace, facts, uuid).some((own) =>
+    facts.prompts.some(
+      (later) =>
+        later.launch === own.launch &&
+        later.prompt > own.prompt &&
+        facts.endings.get(later.prompt) === "done",
+    ),
+  );
+}
+
+/** Whether `event` is a result closing a turn: one naming the message that opened it. */
+function isTurnResult(event: TraceEvent): boolean {
+  return event.kind === "frame" && (resultOf(event.line)?.uuid ?? null) !== null;
+}
+
+/**
+ * The result of the turn `own` was given in, and where it is in the trace, when it names that turn's opener: the
+ * message of the first prompt since the turn before it ended.
+ */
+function turnResultOf(
+  trace: Trace,
+  own: PromptGiven,
+): { readonly at: number; readonly isError: boolean } | undefined {
+  const givenAt = trace.findIndex((event) => event.kind === "prompt" && event.prompt === own.prompt);
+  const before = trace.slice(0, givenAt).findLastIndex(isTurnResult);
+  const opener = trace.slice(before + 1).find((event) => event.kind === "prompt");
+  const at = trace.findIndex((event, index) => index > givenAt && isTurnResult(event));
+  const closing = trace[at];
+  if (closing?.kind !== "frame") {
+    return undefined;
+  }
+  const result = resultOf(closing.line);
+  if (result === undefined || result.uuid !== opener?.message) {
+    return undefined;
+  }
+  return { at, isError: result.isError };
+}
+
+/**
+ * `agy` let go of message `uuid` by cancelling its prompt on its own (`cancelledByAgyUnread`), its transcript then
+ * showed the same `agy` reading that prompt, Desktop was shown the message at that read, inside the turn it was given
+ * in, and that turn ended with an error result, so it does not claim to have done the message.
+ */
+function isReadAfterOwnCancelThenFailed(trace: Trace, uuid: string | undefined): boolean {
+  return cancelledByAgyUnread(trace, promptFactsOf(trace), uuid).some((own) => {
+    const readAt = trace.findIndex(
+      (event) => event.kind === "read" && event.prompt === own.prompt && event.launch === own.launch,
+    );
+    const turn = turnResultOf(trace, own);
+    if (readAt === -1 || turn === undefined || !turn.isError) {
+      return false;
+    }
+    return trace
+      .slice(readAt, turn.at)
+      .some((event) => event.kind === "frame" && echoedOf(event.line) === uuid);
+  });
 }
 
 /**
@@ -199,6 +266,7 @@ export {
   isCreditedWithLostCopy,
   isGivenBackSpent,
   isLetGoByOwnCancel,
+  isReadAfterOwnCancelThenFailed,
   isSentNowAhead,
   isSteerHeldPastFailure,
   promptFactsOf,

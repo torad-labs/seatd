@@ -126,6 +126,32 @@ test(
 );
 
 test(
+  "a session that comes back is in its launch's group again, under the group's cap",
+  async () => {
+    const place = await home();
+    const { host } = await boot(place);
+    unwrap(await host.groupSet(GROUP, { memoryMax: "2G" }));
+    unwrap(await managed(host, { ...launchIn(place), restore: true }));
+    const first = await ready(host);
+    const { pid } = await rowOf(host, SEAT);
+    const before = await placeOf(SEAT, pid);
+    process.kill(Number(pid), "SIGKILL");
+    await until(async () => {
+      const row = unwrap(await managed(host, { op: "inspect", launchKey }));
+      return (row.source !== first.source && row.status === "ready") || undefined;
+    }, "the session to come back");
+    const { episode, group } = await ready(host);
+    expect(group).toBe(GROUP);
+    const cgroup = await placeOf(SEAT, (await rowOf(host, SEAT)).pid);
+    expect(cgroup).toContain(`/${SLICE}/seatd-spawn-${SEAT}-`);
+    expect(cgroup).not.toBe(before);
+    expect(await cgroupFile(ancestorFolder(cgroup, SLICE), "memory.max")).toBe(String(TWO_GIBIBYTES));
+    await settle(host, episode);
+  },
+  TEST_MS,
+);
+
+test(
   "the terminal of a session runs in the session's group as well",
   async () => {
     const place = await home();

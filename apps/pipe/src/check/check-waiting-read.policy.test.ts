@@ -13,7 +13,7 @@ import type { Observation, ObservationSource, SentMessage } from "./check-timeli
  * is, and Desktop is shown it as taken in only then. This protects the person's view of that: a long thought never
  * fails the question, while an echo at the handover (Desktop told the agent has a message it has not read), a late
  * echo, an agent that went on to another step before reading the message, and a read that lags the end of the step
- * all do.
+ * all do. Word the agent is given that a background command ended is no step it went on to.
  */
 
 const CHECK: AgentCheck = readCheck(readAgentChecks({ builtIn, profiles: undefined }).checks.antigravity);
@@ -175,6 +175,48 @@ test("an agent that went on to a step it started after the handover, and read th
     verdict: "failed",
     note: "the agent started a RUN_COMMAND step 60.0 s after the message was given, before it read it",
   });
+});
+
+/** The agent's record that a background command ended, written with all else that waited for its step to end. */
+function notice(index: number): Observation {
+  return step(AT.read - 1, { index, type: "SYSTEM_MESSAGE", startedAt: AT.read });
+}
+
+test("a message written after the word that an earlier background command ended, at the same boundary, passes", () => {
+  const answer = answerOf([
+    ...handedOver(),
+    ...thoughtUntil(AT.lastThought),
+    notice(STEP.read),
+    read(AT.read, STEP.next),
+    echo(AT.echo),
+  ]);
+
+  expect(answer.verdict).toBe("passed");
+  expect(answer.measures.at(-1)?.name).toBe("read by the agent, behind its PLANNER_RESPONSE step of 63.4 s");
+});
+
+test("an agent that answered such word before it read the message went on without it, and fails", () => {
+  const answered = AT.read + MS_PER_SECOND;
+  const answer = answerOf([
+    ...handedOver(),
+    ...thoughtUntil(AT.lastThought),
+    notice(STEP.read),
+    step(answered, { index: STEP.next, type: "PLANNER_RESPONSE", startedAt: AT.read }),
+    read(answered + 1, STEP.next + 1),
+    echo(answered + 1),
+  ]);
+
+  expect(answer.verdict).toBe("failed");
+  expect(answer.measures[1]?.note).toBe(
+    "the agent started a PLANNER_RESPONSE step 59.0 s after the message was given, before it read it",
+  );
+});
+
+test("an agent that was given such word and never read the message fails", () => {
+  const answer = answerOf([...handedOver(), ...thoughtUntil(AT.lastThought), notice(STEP.read)]);
+
+  expect(answer.verdict).toBe("failed");
+  expect(verdicts(answer)[2]).toEqual(["read after the agent's last update", "failed"]);
 });
 
 test("a read that comes later than its bound after the agent's last update fails", () => {

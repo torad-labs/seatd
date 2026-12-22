@@ -10,6 +10,7 @@ import { simulate } from "../run/simulation.service.ts";
 import { credential } from "./authority.adapter.ts";
 import { verified } from "./commands.service.ts";
 import { exchange } from "./socket.adapter.ts";
+import { requireFit } from "./workflow-frames.policy.ts";
 
 const USAGE =
   "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST";
@@ -52,6 +53,19 @@ async function load(file: string | undefined): Promise<WorkflowPlan> {
   return verified(raw);
 }
 
+/** The plan as this machine runs it, if a run takes it. */
+function runnable(plan: WorkflowPlan): WorkflowPlan {
+  const sessions = Object.fromEntries(
+    Object.entries(plan.sessions).map(([name, template]) => [
+      name,
+      { ...template, cwd: Bun.fileURLToPath(Bun.pathToFileURL(template.cwd)) },
+    ]),
+  );
+  const placed = { ...plan, sessions };
+  requireFit(placed);
+  return placed;
+}
+
 async function testCase(plan: WorkflowPlan, name: string): Promise<WorkflowCase> {
   const embedded = plan.cases.find((record) => record.name === name);
   if (embedded !== undefined) {
@@ -65,6 +79,7 @@ async function local(args: string[], output: string | undefined): Promise<unknow
   const [action, file, name, edited] = args;
   if (action === "build") {
     const plan = await buildWorkflow(need(file));
+    runnable(plan);
     if (output !== undefined) {
       publish(Bun.fileURLToPath(Bun.pathToFileURL(output)), `${JSON.stringify(plan)}\n`);
       return { built: output };
@@ -73,6 +88,7 @@ async function local(args: string[], output: string | undefined): Promise<unknow
   }
   const plan = await load(file);
   if (action === "check") {
+    runnable(plan);
     const verdict = verifyPlan(plan);
     if (verdict.ok) {
       return {
@@ -100,17 +116,6 @@ async function local(args: string[], output: string | undefined): Promise<unknow
     return await compareDecisions(plan, fixture, candidate);
   }
   return simulate(plan, fixture);
-}
-
-async function runnable(file: string | undefined): Promise<WorkflowPlan> {
-  const plan = await load(file);
-  const sessions = Object.fromEntries(
-    Object.entries(plan.sessions).map(([name, template]) => [
-      name,
-      { ...template, cwd: Bun.fileURLToPath(Bun.pathToFileURL(template.cwd)) },
-    ]),
-  );
-  return { ...plan, sessions };
 }
 
 function validateCommand(
@@ -162,9 +167,9 @@ async function client(argv: readonly string[]): Promise<unknown> {
   const proof = await credential(root, role);
   let request: Record<string, unknown> = { id: first };
   if (action === "run") {
-    request = { id: id ?? crypto.randomUUID(), plan: await runnable(first) };
+    request = { id: id ?? crypto.randomUUID(), plan: runnable(await load(first)) };
   } else if (action === "migrate") {
-    request = { id: first, plan: await runnable(second), digest: need(from) };
+    request = { id: first, plan: runnable(await load(second)), digest: need(from) };
   } else if (action === "case-event") {
     request = { id: first, cursor: Number(need(second)) };
   } else if (action === "steer") {

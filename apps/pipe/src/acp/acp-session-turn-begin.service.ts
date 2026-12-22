@@ -43,14 +43,18 @@ function beginPromptTurn(
   prompt: { readonly answered: Promise<AcpAnswer>; readonly uuid: string; readonly isResent: boolean },
 ): void {
   moveTurn(state, "began");
-  state.hasTurnDrawnOutput = false;
+  // An unread opener given back without a result continues the same Desktop turn.
+  const previous = state.promptStop;
+  const isGivenBack = state.dispatching?.entry.isHeldByAgy === true && previous?.uuid === prompt.uuid;
+  // What Desktop was shown of that turn stays shown: an `agy` lost now is not silently given the message again.
+  if (!isGivenBack) {
+    state.hasTurnDrawnOutput = false;
+  }
   // A message given again to an `agy` opened in place of a lost one (`reviveAndResendPrompt`) is the same turn: its
   // Stop and the steers it already had are kept. Any other is a turn of its own.
   if (!prompt.isResent) {
-    // An unread opener given back without a result continues the same Desktop turn.
-    const previous = state.promptStop;
     let steersFrom = state.steer.steerCount;
-    if (state.dispatching?.entry.isHeldByAgy === true && previous?.uuid === prompt.uuid) {
+    if (isGivenBack) {
       ({ steersFrom } = previous);
     }
     state.promptStop = { uuid: prompt.uuid, isStopped: false, steersFrom, steersUntil: undefined };

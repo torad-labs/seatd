@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cpuTimeText, sizeText } from "./size-text.policy.ts";
+import { cpuTimeText, sizeText, sizeTextAtMost } from "./size-text.policy.ts";
 
 const BYTES = {
   zero: 0,
@@ -7,6 +7,7 @@ const BYTES = {
   mebi: 536_870_912,
   fivePointTwoGibi: 5_583_457_485,
   eightGibi: 8_589_934_592,
+  justUnderEightGibi: 8_589_934_591,
 };
 const USEC = { tenths: 4_500_000, minutes: 90_000_000, hours: 7_500_000_000 };
 
@@ -17,6 +18,12 @@ describe("sizes", () => {
     expect(sizeText(BYTES.mebi)).toBe("512M");
     expect(sizeText(BYTES.fivePointTwoGibi)).toBe("5.2G");
     expect(sizeText(BYTES.eightGibi)).toBe("8G");
+  });
+
+  test("of what is left are never said to be more than there is", () => {
+    expect(sizeText(BYTES.justUnderEightGibi)).toBe("8G");
+    expect(sizeTextAtMost(BYTES.justUnderEightGibi)).toBe("7.9G");
+    expect(sizeTextAtMost(BYTES.eightGibi)).toBe("8G");
   });
 });
 

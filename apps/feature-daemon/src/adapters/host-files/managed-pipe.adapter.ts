@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { isActionReceipt } from "@seatd/protocol/action-receipt";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
@@ -6,7 +6,8 @@ import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { PipeAdapterSpec } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
-import type { ManagedIo, Registration } from "../../extensions/fleet/managed.port.ts";
+import { isJsonRecord } from "#kernel/json-shape.ts";
+import type { ManagedIo, ProgramRecord, Registration } from "../../extensions/fleet/managed.port.ts";
 import { readPrivateText as read, readBoundedJsonRecord } from "./bounded-record.ts";
 import { adapterOf, lastWords, launcherProblem, start } from "./managed-launcher.adapter.ts";
 
@@ -57,7 +58,11 @@ function prepare(record: Registration): void {
   if (lstatSync(directory, { throwIfNoEntry: false }) !== undefined) {
     throw new Error("managed directory already exists");
   }
-  if (record.request.template.workspace === "isolated") {
+  // A session that comes back finds its workspace as it left it. One that is gone is not replaced by an empty one.
+  const isMade =
+    record.run !== undefined ||
+    (record.request.restore === true && lstatSync(cwd, { throwIfNoEntry: false }) !== undefined);
+  if (record.request.template.workspace === "isolated" && !isMade) {
     mkdirSync(cwd, { mode: OWNER_DIR });
   }
   if (!statSync(cwd).isDirectory()) {
@@ -103,6 +108,43 @@ function registration(record: Registration): ReturnType<ManagedIo["registration"
       metadata.health === "active" &&
       isPrivate(`${directory}/actions.sock`, "socket"),
   };
+}
+
+function exitOf(value: unknown): ProgramRecord["exit"] {
+  if (!isJsonRecord(value)) {
+    return;
+  }
+  const { code, signal, isStopped } = value;
+  return {
+    isStopped: isStopped === true,
+    ...(typeof code === "number" && { code }),
+    ...(typeof signal === "string" && { signal }),
+  };
+}
+function program(record: Registration): ProgramRecord | undefined {
+  const { directory } = record.receipt;
+  if (!isPrivate(directory, "directory")) {
+    return;
+  }
+  const saved = readBoundedJsonRecord(`${directory}/program.json`, SMALL_RECORD, {
+    isExpectedFsError: (error: unknown) =>
+      error instanceof Error && "code" in error && error.code === "ENOENT",
+  });
+  if (saved === undefined) {
+    return;
+  }
+  const { pid, start: life } = saved;
+  const exit = exitOf(saved.exit);
+  return {
+    isBridge: saved.isBridge === true,
+    ...(typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 && { pid }),
+    ...(typeof life === "string" && { start: life }),
+    ...(exit !== undefined && { exit }),
+  };
+}
+/** A launcher makes its journal's folder itself, before it starts anything, and refuses one that is there. */
+function fence(record: Registration): void {
+  mkdirSync(record.receipt.directory, { mode: OWNER_DIR, recursive: true });
 }
 
 function historicalReceipt(
@@ -204,6 +246,9 @@ function managedFiles(options: {
   | "lastWords"
   | "prepare"
   | "registration"
+  | "program"
+  | "fence"
+  | "hasJournal"
   | "credential"
   | "launcherPid"
   | "history"
@@ -223,6 +268,9 @@ function managedFiles(options: {
     lastWords,
     prepare,
     registration,
+    program,
+    fence,
+    hasJournal: (record: Registration): boolean => existsSync(record.receipt.directory),
     credential,
     usage,
     watchUsage,
