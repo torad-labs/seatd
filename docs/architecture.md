@@ -292,7 +292,8 @@ a message sent now may go first: one that owes its work a stop (moved by Send no
 turn, while it was taken), or, unless the taken message was itself sent now, any waiting message sent now that its
 hooks did not refuse. Then it is `too_late`: the order cannot be promised at the press, since the taken message yields
 only to one admitted by the time it reaches its yield, and hooks still deciding or a mode change may hold that one
-past it, when the taken message runs first. A message that would still follow another message, that waits on a
+past it, when the taken message runs first. During a turn `agy` began itself the runner takes no message whose hooks
+still decide, and none waiting behind one sent now goes past it until they have. A message that would still follow another message, that waits on a
 mode change still queued behind the running work and then on its hooks, or that is not waiting is
 answered `too_late`, keeps its place and stops nothing. A steer `agy` refused goes back in the
 queue in the order sent; one refused in an earlier turn joins the running turn as any message
