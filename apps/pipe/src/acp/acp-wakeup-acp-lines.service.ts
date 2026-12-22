@@ -1,12 +1,14 @@
 import type { JsonRecord } from "./acp.types.ts";
 import { stringField } from "./acp-json.policy.ts";
+import type { PostTurnEvent } from "./acp-post-turn.types.ts";
+import type { WaitingAsk } from "./acp-session-state.types.ts";
+import { askAllHeld, askHeld } from "./acp-waiting-asks.service.ts";
 import { trackAcpUpdateState } from "./acp-wakeup-acp-state.service.ts";
 import { discardLateReply, passLateReply, releaseLateReply } from "./acp-wakeup-copies.service.ts";
 import {
   armAcpIdleTimer,
   closeSelfTurn,
   openSelfTurn,
-  type PostTurnEvent,
   type WakeupState,
 } from "./acp-wakeup-state.service.ts";
 
@@ -87,13 +89,13 @@ function drawWithheldAtClose(state: WakeupState): void {
  * before this: nothing is owed any more. A message sent while the card is open begins no turn, so it could not say so,
  * and what `agy` said next would be discarded as that copy's start (#481).
  */
-function endOwedReplyAtAsk(state: WakeupState): void {
+function endOwedReplyAtAsk(state: WakeupState, ask?: WaitingAsk): void {
   const { live, isClosed, steer, isFinalizingTurn } = state.session;
   if (live === undefined || isClosed || steer.cancellingPrompt !== undefined) {
     return;
   }
   if (isFinalizingTurn) {
-    state.pendingPostTurnEvents.push({ kind: "asked" });
+    state.pendingPostTurnEvents.push({ kind: "asked", ask });
   } else {
     releaseOwedReply(state);
   }
@@ -125,6 +127,9 @@ function replayPostTurnEvent(state: WakeupState, event: PostTurnEvent): void {
   }
   if (event.kind === "asked") {
     releaseOwedReply(state);
+    if (event.ask !== undefined) {
+      askHeld(state.session, event.ask);
+    }
     return;
   }
   discardLateReply(state);
@@ -135,20 +140,18 @@ function replayPostTurnEvent(state: WakeupState, event: PostTurnEvent): void {
 
 /**
  * Replays post-turn ACP updates, held-prompt answers, interrupts, and waiting-message notices buffered while a user
- * turn finalized asynchronously, in exact arrival order; discards them if the turn stayed open (`!isAnswered`).
+ * turn finalized asynchronously, in exact arrival order; discards them if the turn stayed open (`!isAnswered`), but for
+ * what `agy` asked, which it waits on.
  */
 function drainPostTurnEvents(state: WakeupState, isAnswered: boolean): void {
   const events = state.pendingPostTurnEvents.splice(0);
-  if (!isAnswered) {
-    return;
-  }
   const { live, isClosed } = state.session;
-  if (live === undefined || isClosed) {
-    return;
+  if (isAnswered && live !== undefined && !isClosed) {
+    for (const event of events) {
+      replayPostTurnEvent(state, event);
+    }
   }
-  for (const event of events) {
-    replayPostTurnEvent(state, event);
-  }
+  askAllHeld(state.session);
 }
 
 export {
