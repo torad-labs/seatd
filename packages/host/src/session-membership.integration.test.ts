@@ -79,7 +79,8 @@ test("a leader orphaned on the terminal of what started it is swept alone, witho
       value: [leader],
     });
   } finally {
-    for (const match of written.matchAll(WRITTEN_PID)) {
+    // The leader first: the shell waits for the neighbor alone, and its exit hangs up on what is left.
+    for (const match of [...written.matchAll(WRITTEN_PID)].reverse()) {
       process.kill(Number(match.groups?.pid), "SIGKILL");
     }
     shell.kill("SIGKILL");
