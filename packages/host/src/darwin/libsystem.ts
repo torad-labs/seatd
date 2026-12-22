@@ -58,6 +58,13 @@ const LIBSYSTEM_SYMBOLS = {
   [PROC_PID_RUSAGE]: { args: [FFIType.i32, FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
   /** `int fcntl(int fd, int cmd, ...)`, called only as `fcntl(fd, F_FULLFSYNC)`: 0, or -1 with errno set. */
   fcntl: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+  /** `int kqueue(void)`: a new event queue's descriptor, or -1 with errno set. */
+  kqueue: { args: [], returns: FFIType.i32 },
+  /** `int kevent(int kq, const struct kevent *changes, int n, struct kevent *events, int m, const struct timespec *)`. */
+  kevent: {
+    args: [FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.ptr, FFIType.i32, FFIType.ptr],
+    returns: FFIType.i32,
+  },
 } as const;
 
 /** The table, opened on the first call in this process. */
@@ -217,4 +224,34 @@ export function fullFsync(descriptor: number): Result<void, number> {
     return err(errno());
   }
   return ok();
+}
+
+/** `kqueue(2)`: a new event queue, or the errno. */
+export function kqueue(): Result<number, number> {
+  const descriptor = symbols().kqueue();
+  if (descriptor < 0) {
+    return err(errno());
+  }
+  return ok(descriptor);
+}
+
+/** `kevent(2)` with one change to make and nothing to read, or the errno (ESRCH: no such process). */
+export function keventAdd(queue: number, change: Uint8Array): Result<void, number> {
+  if (symbols().kevent(queue, ptr(change), 1, null, 0, null) < 0) {
+    return err(errno());
+  }
+  return ok();
+}
+
+/** `kevent(2)` that never waits: how many events it wrote into `events`, or the errno. */
+export function keventRead(
+  queue: number,
+  events: { readonly into: Uint8Array; readonly room: number },
+): Result<number, number> {
+  const atOnce = new BigInt64Array(2);
+  const count = symbols().kevent(queue, null, 0, ptr(events.into), events.room, ptr(atOnce));
+  if (count < 0) {
+    return err(errno());
+  }
+  return ok(count);
 }

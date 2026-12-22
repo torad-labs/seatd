@@ -1,0 +1,139 @@
+import { closeSync, readlinkSync } from "node:fs";
+import type { ProcessEvent, ProcessEvents } from "../process-events.port.ts";
+import type { ProcessFacts } from "../process-facts.port.ts";
+import { ProcessFollowers } from "../process-followers.ts";
+import { codeOf, isIgnorableProcError } from "./proc-root.ts";
+import { type ConnectorEvent, connectorEvents, openConnector } from "./process-connector.ts";
+
+/*
+ * ProcessEvents on Linux, over the process connector. One listener hears the whole machine, at under a microsecond an
+ * event, so a daemon holds one for all its seats. When more happens than its buffer holds the kernel says so
+ * (ENOBUFS), and the tree is read again: nobody is left followed who is gone, though one that came and went is missed.
+ */
+
+function workDirOf(pid: number): string | undefined {
+  try {
+    return readlinkSync(`/proc/${pid}/cwd`);
+  } catch (error) {
+    if (isIgnorableProcError(error)) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** One socket and the reader on it. */
+interface Feed {
+  readonly descriptor: number;
+  readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+}
+
+/** The reader lets go of the descriptor first: a number closed under it would soon be another file's. */
+async function shut({ descriptor, reader }: Feed): Promise<void> {
+  try {
+    await reader.cancel();
+  } catch (error) {
+    // A feed that failed is over already, and says again what it failed with.
+    if (codeOf(error) === undefined) {
+      throw error;
+    }
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+class ConnectorListener implements ProcessEvents {
+  readonly coverage = "complete";
+  readonly #followers: ProcessFollowers;
+  readonly #lost: (reason: string) => void;
+  #feed: Feed | undefined;
+
+  constructor(facts: ProcessFacts, lost: (reason: string) => void) {
+    this.#followers = new ProcessFollowers(facts, workDirOf);
+    this.#lost = lost;
+  }
+
+  /** Whether the kernel lets this process listen. */
+  open(): boolean {
+    const descriptor = openConnector();
+    if (descriptor === undefined) {
+      return false;
+    }
+    const feed: Feed = { descriptor, reader: Bun.file(descriptor).stream().getReader() };
+    this.#feed = feed;
+    this.#listen(feed);
+    return true;
+  }
+
+  #listen(feed: Feed): void {
+    feed.reader.read().then(
+      (read) => {
+        if (this.#feed !== feed) {
+          return;
+        }
+        if (read.done) {
+          this.#reopen(feed, "the kernel ended the feed");
+          return;
+        }
+        this.#hear(connectorEvents(read.value));
+        this.#listen(feed);
+      },
+      (error: unknown) => this.#reopen(feed, codeOf(error) ?? "the feed could not be read"),
+    );
+  }
+
+  #reopen(feed: Feed, reason: string): void {
+    if (this.#feed !== feed) {
+      return;
+    }
+    this.#lost(reason);
+    // Heard again first, so what starts while the tree is read is in one or the other.
+    if (!this.open()) {
+      this.#feed = undefined;
+    }
+    this.#shut(feed);
+    this.#followers.rescan();
+  }
+
+  #shut(feed: Feed): void {
+    shut(feed).catch((error: unknown) => this.#lost(codeOf(error) ?? "the feed could not be closed"));
+  }
+
+  #hear(events: readonly ConnectorEvent[]): void {
+    for (const event of events) {
+      if (event.kind === "fork") {
+        this.#followers.started(event.parent, event.pid);
+      } else if (event.kind === "exec") {
+        this.#followers.replaced(event.pid);
+      } else {
+        this.#followers.exited(event.pid, { code: event.code, signal: event.signal });
+      }
+    }
+  }
+
+  follow(root: number, hear: (event: ProcessEvent) => void): () => void {
+    return this.#followers.follow(root, hear);
+  }
+
+  close(): void {
+    const feed = this.#feed;
+    this.#feed = undefined;
+    if (feed !== undefined) {
+      this.#shut(feed);
+    }
+  }
+}
+
+/** The machine's process events, or undefined where the kernel gives this process none. `lost` hears of each loss. */
+function openLinuxProcessEvents(
+  facts: ProcessFacts,
+  lost: (reason: string) => void = (): void => undefined,
+): ProcessEvents | undefined {
+  const listener = new ConnectorListener(facts, lost);
+  if (listener.open()) {
+    return listener;
+  }
+  return undefined;
+}
+
+export { openLinuxProcessEvents };
