@@ -74,6 +74,8 @@ interface WakeupCoordinator extends WakeupHooks {
   detachLive?(): void;
   onTurnAcpUpdate(update: JsonRecord): void;
   onUnsolicitedAcpUpdate(update: JsonRecord): void;
+  /** `agy` asks the person something over ACP, which sends it after all `agy` said before. */
+  onAgentAsk(): void;
   /** The session is about to close: what was withheld as the start of a reply ACP owed is drawn while it still can be. */
   drawWithheld(): void;
   close(): void;
