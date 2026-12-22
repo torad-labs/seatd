@@ -174,6 +174,13 @@ describe("macOS's reads of a process's life", () => {
     }));
 });
 
+describe("macOS's read of a translated process", () => {
+  test("says of this process what sysctl says of a child, which is translated as its parent is", () =>
+    withChild({ argv: ["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"] }, async (child) => {
+      expect(darwinFacts().isTranslated?.(process.pid)).toBe((await firstLine(child)) === "1");
+    }));
+});
+
 describe("macOS's reads of an environment", () => {
   test("the kernel's refusal to read another user's environment is unreadable, not absent", () => {
     // A platform binary owned by this user may expose its environment under the host's SIP policy.

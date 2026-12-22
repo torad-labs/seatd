@@ -13,7 +13,7 @@ const START_ORDER: readonly string[] = ["seatd-holder", "seatd-daemon"];
  * for each agent a Desktop session can run on, whether it passed on the installed build, and `pipe-builds` whether
  * running sessions run that build, `workflow-sessions` that it is too old to run a workflow's, when it is, and
  * `check-data` what is wrong with the agent check data, when anything is (doctor-agents.policy.ts); none ever fails
- * doctor.
+ * doctor. `rosetta` is there only on a Mac with Apple silicon that runs an Intel seatd (doctor-rosetta.policy.ts).
  */
 export type DoctorCheckName =
   | "socket"
@@ -24,6 +24,7 @@ export type DoctorCheckName =
   | "holder"
   | "systemd"
   | "build"
+  | "rosetta"
   | "agent-check"
   | "pipe-builds"
   | "workflow-sessions"

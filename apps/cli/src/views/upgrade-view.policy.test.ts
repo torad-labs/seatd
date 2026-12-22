@@ -71,4 +71,19 @@ describe("an upgrade, as a person reads it", () => {
       checkBlock({ current: "0.2.0", latest: "0.2.0", isNewer: false }, PLAIN_LOOK).map(plainText),
     ).toEqual(["✓ seatd 0.2.0 is up to date (latest 0.2.0)"]);
   });
+
+  test("a build of another platform than the machine's is named, with seatd upgrade only where that moves it", () => {
+    const move = { from: "darwin-x86_64", to: "darwin-arm64" };
+    const upToDate =
+      "✓ seatd 0.2.0 is up to date (latest 0.2.0), but it is the darwin-x86_64 build on a darwin-arm64 machine";
+    expect(
+      checkBlock({ current: "0.2.0", latest: "0.2.0", isNewer: false, move }, PLAIN_LOOK).map(plainText),
+    ).toEqual([`${upToDate}. seatd upgrade installs the darwin-arm64 one`]);
+    expect(
+      checkBlock({ current: "0.3.0", latest: "0.2.0", isNewer: false, move }, PLAIN_LOOK).map(plainText),
+    ).toEqual([upToDate.replace("0.2.0", "0.3.0")]);
+    expect(textOf({ ...DONE, from: "0.2.0", move, units: undefined })[0]).toBe(
+      "✓ upgraded seatd 0.2.0 (darwin-x86_64) → 0.2.0 (darwin-arm64) in /home/u/.local/lib/seatd",
+    );
+  });
 });

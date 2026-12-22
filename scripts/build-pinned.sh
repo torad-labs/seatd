@@ -16,6 +16,14 @@ set -euo pipefail
 
 say() { printf 'build-pinned: %s\n' "$*" >&2; }
 
+# In a shell that Rosetta 2 translates, a Mac with Apple silicon says it is an Intel one, and the build would be too.
+# It starts again as the Mac's own; only --arch asks for an Intel build there. sysctl may be off a seat's PATH.
+if [ "$(uname -s)/$(uname -m)" = Darwin/x86_64 ] &&
+  [ "$(PATH=$PATH:/usr/sbin; sysctl -n sysctl.proc_translated 2> /dev/null)" = 1 ]; then
+  say "Rosetta 2 translates this shell; building as the Mac's own arm64"
+  exec arch -arm64 /bin/bash "$0" "$@"
+fi
+
 archive=
 pipe_archive=
 arch=
@@ -99,7 +107,10 @@ esac
 
 bun_home=$tools/bun-$bun_version
 bun=$bun_home/bin/bun
-if [ ! -x "$bun" ] || [ "$("$bun" --version)" != "$bun_version" ]; then
+# A Bun builds for its own architecture, and an earlier run in a translated shell may have kept an Intel one here.
+bun_arch=x64
+case "$bun_asset" in *-aarch64) bun_arch=arm64 ;; esac
+if [ ! -x "$bun" ] || [ "$("$bun" -p 'Bun.version + " " + process.arch')" != "$bun_version $bun_arch" ]; then
   say "fetching bun $bun_version"
   rm -rf "$bun_home" && mkdir -p "$bun_home/bin"
   curl -fsSL -o "$bun_home/bun.zip" \
@@ -123,6 +134,16 @@ done
 if [ -n "$needs_rust" ]; then
   export RUSTUP_HOME=$tools/rustup
   export CARGO_HOME=$tools/cargo
+  # So does a Rust. build.ts goes by file times, so the library an Intel one built goes with it.
+  if [ "$host" = Darwin/arm64 ] && [ -x "$CARGO_HOME/bin/cargo" ]; then
+    case $("$CARGO_HOME/bin/rustc" -vV 2> /dev/null) in
+      *"host: aarch64-apple-darwin"*) ;;
+      *)
+        say "the kept Rust is not one for Apple silicon"
+        rm -rf "${tools:?}/rustup" "${tools:?}/cargo" "$tree/packages/screen-engine/native/target/release"
+        ;;
+    esac
+  fi
   if [ ! -x "$CARGO_HOME/bin/cargo" ]; then
     say "fetching Rust $rust_version"
     curl -fsSL https://sh.rustup.rs \
