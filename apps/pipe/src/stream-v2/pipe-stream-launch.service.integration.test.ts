@@ -1,6 +1,4 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { pipeHost } from "../composition/platform.ts";
 import { hostDeps } from "../pipe/_pipe-host.ts";
 import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
@@ -12,10 +10,12 @@ const SETTLE_MS = 300;
 const SHELL = "/bin/sh";
 let folder = "";
 
-beforeAll(() => {
-  folder = realpathSync(mkdtempSync(`${tmpdir()}/launch-order-`));
+beforeAll(async () => {
+  folder = (await Bun.$`${SHELL} -c ${'cd "$(mktemp -d)" && pwd -P'}`.text()).trim();
 });
-afterAll(() => rmSync(folder, { recursive: true }));
+afterAll(async () => {
+  await Bun.$`rm -r ${folder}`.quiet();
+});
 
 test.each([
   ["plain", undefined],
@@ -47,9 +47,9 @@ test.each([
     { recorded: start, unrecorded: start },
   );
   await Bun.sleep(SETTLE_MS);
-  expect(existsSync(mark)).toBe(false);
+  expect(await Bun.file(mark).exists()).toBe(false);
   known.resolve(undefined);
   host.close();
   await launched;
-  expect(existsSync(mark)).toBe(true);
+  expect(await Bun.file(mark).exists()).toBe(true);
 });
