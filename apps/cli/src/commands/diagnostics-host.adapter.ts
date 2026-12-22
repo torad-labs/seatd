@@ -1,7 +1,8 @@
+import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { isUnitInstalled, systemctlFolders, systemctlIn } from "../adapters/systemd/user-units.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import { type InstalledServices, SERVICE_FILES } from "../cli/doctor-remediation.policy.ts";
-import { hostPlatform, hostPlatformName } from "../composition/platform.ts";
+import { hostPlatform, hostPlatformName, processFacts } from "../composition/platform.ts";
 
 /*
  * What `version` and `doctor` read of the host they run on: its platform, Bun, the source's commit, and whether the
@@ -145,6 +146,33 @@ export async function launchAgentsIn(home: string | undefined): Promise<Installe
 
 export function hostFacts(): HostFacts {
   return { platform: hostPlatformName(), arch: process.arch, bun: Bun.version };
+}
+
+/**
+ * How many seatd programs of this user, other than this one, `processes` shows translated. macOS names a program started
+ * through a link by the link's target, so an installed daemon, holder and launcher all read `seatd`.
+ */
+export function translatedSeatdsIn(processes: ProcessFacts): number {
+  const pids = processes.ofUser();
+  if (pids.kind !== "known") {
+    return 0;
+  }
+  return pids.value.filter((pid) => {
+    if (pid === process.pid || processes.isTranslated?.(pid) !== true) {
+      return false;
+    }
+    const fact = processes.fact(pid);
+    return fact.kind === "known" && fact.value.command.startsWith("seatd");
+  }).length;
+}
+
+/** What Rosetta 2 translates of seatd on this host: this program, and how many others that run. Nothing off a Mac. */
+export function translatedHere(): { readonly isOwn: boolean; readonly running: number } {
+  const processes = processFacts();
+  if (processes?.isTranslated === undefined) {
+    return { isOwn: false, running: 0 };
+  }
+  return { isOwn: processes.isTranslated(process.pid), running: translatedSeatdsIn(processes) };
 }
 
 /** The commit this source tree is at, when the CLI runs from a git checkout with git on PATH; undefined otherwise. */

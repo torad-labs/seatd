@@ -16,9 +16,25 @@ function hostPlatform(): HostPlatform | undefined {
   return hostPlatformOf(process.platform);
 }
 
-/** The platform a release archive names for this host, such as linux-x86_64; undefined where none is built. */
-function releasePlatform(): string | undefined {
+/** The platform a release archive names for this build, such as linux-x86_64; undefined where none is built. */
+function builtPlatform(): string | undefined {
   return releasePlatformOf(process.platform, process.arch);
+}
+
+/**
+ * The platform a release archive names for this machine. It is this build's own, but for an Intel build on a Mac with
+ * Apple silicon: Rosetta 2 tells the program it is on an Intel Mac, and the machine's own archive is the arm64 one.
+ */
+function releasePlatform(): string | undefined {
+  if (process.arch === "x64" && isTranslated()) {
+    return releasePlatformOf(process.platform, "arm64");
+  }
+  return builtPlatform();
+}
+
+/** Whether this process is an Intel program Rosetta 2 runs on Apple silicon. */
+function isTranslated(): boolean {
+  return hostPlatform() === "darwin" && processFacts()?.isTranslated?.(process.pid) === true;
 }
 
 /**
@@ -58,4 +74,4 @@ function processFacts(): ProcessFacts | undefined {
   return undefined;
 }
 
-export { diskFlush, hostPlatform, hostPlatformName, processFacts, releasePlatform };
+export { builtPlatform, diskFlush, hostPlatform, hostPlatformName, processFacts, releasePlatform };

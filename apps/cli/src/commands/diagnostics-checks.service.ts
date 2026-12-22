@@ -17,11 +17,12 @@ import {
   restartDaemonCommand,
   withRemediation,
 } from "../cli/doctor-remediation.policy.ts";
+import { rosettaCheck } from "../cli/doctor-rosetta.policy.ts";
 import { failureOf, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
 import { daemonBuildsOf } from "./daemon-builds.service.ts";
-import { holderAnswers, installedServices, userBus } from "./diagnostics-host.adapter.ts";
+import { holderAnswers, installedServices, translatedHere, userBus } from "./diagnostics-host.adapter.ts";
 import { agentCheckLines } from "./doctor-agents.adapter.ts";
 import { daemonProfilesCheck, offlineProfilesCheck } from "./doctor-profiles.service.ts";
 
@@ -233,10 +234,31 @@ function installedFor(
   return installedServices(env);
 }
 
-/** Every check in order, each that failed or warned with what to do about it on this host. */
+/**
+ * What Rosetta 2 translates here, said only where it translates some of seatd. An upgrade has just replaced the build
+ * this seatd is of, so what this seatd is says nothing of the one installed.
+ */
+function rosettaLines(isReplaced: boolean, restart: string): readonly DoctorCheck[] {
+  const { isOwn, running } = translatedHere();
+  let own: "built" | "source" | undefined;
+  if (isOwn && !isReplaced) {
+    own = CLI_BUILD.kind;
+  }
+  const found = rosettaCheck({ own, running }, restart);
+  if (found === undefined) {
+    return [];
+  }
+  return [found];
+}
+
+/**
+ * Every check in order, each that failed or warned with what to do about it on this host. `isReplaced` is an upgrade's:
+ * the build this seatd is of is no longer the one installed.
+ */
 export async function runChecks(input: {
   readonly env: Environment;
   readonly rootFlag: string | undefined;
+  readonly isReplaced?: boolean | undefined;
 }): Promise<readonly DoctorCheck[]> {
   const root = rootForChecks(await placeRoot({ rootFlag: input.rootFlag, env: input.env }));
   const socket = await socketCheck(root);
@@ -258,9 +280,9 @@ export async function runChecks(input: {
   checks.push(handshake.profiles ?? (await offlineProfilesCheck(root, input.env)));
   checks.push(await holderCheck(root, handshake.isAnswered), await systemdCheck(input.env));
   const platform = hostPlatform();
-  checks.push(
-    buildCheck({ own: CLI_BUILD, builds: handshake.builds, restart: restartDaemonCommand(platform) }),
-  );
+  const restart = restartDaemonCommand(platform);
+  checks.push(buildCheck({ own: CLI_BUILD, builds: handshake.builds, restart }));
+  checks.push(...rosettaLines(input.isReplaced === true, restart));
   checks.push(...(await agentCheckLines(input.env, root)));
   const installed = await installedFor(input.env, checks);
   return checks.map((entry) => withRemediation(entry, platform, { installed }));
