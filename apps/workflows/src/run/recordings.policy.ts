@@ -5,7 +5,7 @@ import { decodeReply, turnEvidence } from "./acceptance.policy.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { brief } from "./managed.adapter.ts";
 import { project, readsFacts } from "./projection.policy.ts";
-import { translateRecording } from "./translate.service.ts";
+import { derivedAt, translateRecording } from "./translate.service.ts";
 import { digest, nodeOf } from "./values.policy.ts";
 
 interface Recording {
@@ -84,12 +84,12 @@ function observation(run: Graph, effect: Effect, node: ObserveNode, fact: Workfl
     throw new Error("wrong observation source");
   }
   const events: Output[] = [];
-  const steps = translateRecording(run.plan.translator, frames);
+  const derived = translateRecording(run.plan.translator, frames);
   let event: Output | undefined;
   for (const [index, frame] of frames.entries()) {
     if (frame.seq > start && event === undefined) {
       const raw = project(run.plan.translator, frame, node);
-      const heard = [raw ?? [], steps[index]?.events ?? []].flat();
+      const heard = [raw ?? [], derivedAt(derived, index)].flat();
       events.push(...heard);
       event = heard.find((entry) => entry.fact === node.fact);
     }
@@ -121,9 +121,9 @@ function replay(run: Graph, effect: Effect, journal: Recording): { reply: string
   const observed = replayed(effect, journal);
   const expectedInput = brief(run, observed);
   const events: Output[] = [];
-  const steps = translateRecording(run.plan.translator, frames);
+  const derived = translateRecording(run.plan.translator, frames);
   for (const [index, frame] of frames.entries()) {
-    events.push(...[project(run.plan.translator, frame) ?? [], steps[index]?.events ?? []].flat());
+    events.push(...[project(run.plan.translator, frame) ?? [], derivedAt(derived, index)].flat());
     if (frame.kind === "action" && frame.sender === observed.seat && frame.actionId === observed.id) {
       observed.child = frame.child;
     }

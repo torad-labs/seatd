@@ -51,23 +51,25 @@ const FREEZE = `function freeze(value) {
       }
       return value;
     }`;
-/** A translator is called once for each frame, and what it answered for each is kept apart, so every cursor has its state. */
-const REDUCE = `(async () => {
-      let { state } = invocation;
-      const steps = [];
-      for (const frame of invocation.frames) {
-        const { state: next, facts = [] } = (await invoke(freeze({ state, frame }))) ?? {};
-        if (next !== undefined) state = next;
-        steps.push({ state: next, facts });
-      }
-      return steps;
-    })()`;
+const ANSWER = "await Bun.write(Bun.stdout, JSON.stringify(await invoke(invocation)));";
+/**
+ * A translator is called once for each frame, and each answer is a line of its own, written before the next frame is
+ * read: every cursor has its state, and a frame that ends the program takes back nothing it said of those before it.
+ */
+const REDUCE = `let { state } = invocation;
+    const answers = Bun.stdout.writer();
+    for (const frame of invocation.frames) {
+      const { state: next, facts = [] } = (await invoke(freeze({ state, frame }))) ?? {};
+      if (next !== undefined) state = next;
+      answers.write(JSON.stringify({ state: next, facts }) + "\\n");
+      await answers.flush();
+    }`;
 
 function pin(code: string): Artifact {
   return { code, sha256: Bun.CryptoHasher.hash("sha256", code, "hex") };
 }
 
-async function compileArtifact(dir: string, run: unknown, body = "invoke(invocation)"): Promise<Artifact> {
+async function compileArtifact(dir: string, run: unknown, body = ANSWER): Promise<Artifact> {
   if (run === "publish-verified") {
     return pin(PUBLISH_VERIFIED);
   }
@@ -87,8 +89,7 @@ async function compileArtifact(dir: string, run: unknown, body = "invoke(invocat
     import { ${run.entry} as invoke } from ${JSON.stringify(run.file)};
     ${FREEZE}
     const invocation = freeze(JSON.parse(await Bun.stdin.text()));
-    const answer = await ${body};
-    await Bun.write(Bun.stdout, JSON.stringify(answer));`,
+    ${body}`,
   );
   return pin(code);
 }

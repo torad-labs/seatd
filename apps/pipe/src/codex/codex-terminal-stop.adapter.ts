@@ -68,7 +68,12 @@ function endLeft(host: Host, members: readonly ExactProcess[]): ExactProcess[] {
     if (children.kind !== "known") {
       return [];
     }
-    return livesOf(host, children.value);
+    const lives = livesOf(host, children.value);
+    // Had it ended before its children were read, its number could be another's by then, and so could they.
+    if (host.signals.presenceOf(member) === "gone") {
+      return [];
+    }
+    return lives;
   });
   const all = [...new Map([...left, ...started].map((member) => [member.pid, member])).values()];
   for (const member of all) {

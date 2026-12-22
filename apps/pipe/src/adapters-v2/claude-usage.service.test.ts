@@ -76,3 +76,34 @@ test("a result with nothing open before it is a turn of its own", async () => {
     ["usage", undefined],
   ]);
 });
+
+function owned(frame: string, owner: string | null): string {
+  return `${JSON.stringify({ ...JSON.parse(frame), ...Object.fromEntries([["user_message_uuid", owner]]) })}\n`;
+}
+
+const echoed = (uuid: string): string => `${JSON.stringify({ type: "user", uuid, isReplay: true })}\n`;
+
+test("a result of no message in the open turn neither ends it nor is measured as its own", async () => {
+  const { driver } = claudeStreamAdapter("owner");
+  await driver.initialize(1);
+  for (const id of ["first", "steer"]) {
+    await driver.act({ generation: 1, id, actor: "owner", name: "input", payload: { text: id } });
+  }
+  const { facts } = await driver.receive({
+    generation: 1,
+    chunk:
+      echoed("first") +
+      echoed("steer") +
+      owned(result(FIRST_USD), null) +
+      owned(result(NEXT_USD), "steer") +
+      owned(result(LATER_USD), "first"),
+  });
+  const [opened] = facts;
+  const ended = facts.filter((fact) => fact.name === "turnEnded");
+  expect(ended.map((fact) => fact.payload.opener)).toEqual(["first"]);
+  expect(facts.filter((fact) => fact.name === "usage").map((fact) => fact.parents)).toEqual([
+    [],
+    [`${opened?.id}`],
+    [`${ended[0]?.id}`],
+  ]);
+});

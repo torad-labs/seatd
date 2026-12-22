@@ -182,8 +182,10 @@ It is called once for each frame, in order, starting with the state `null`, and 
 most 64 KiB) and what it published are committed with that frame's cursor, so a restart goes on
 from there. A derived fact has the evidence `inferred`: it can end an `observe`, and `pipeFacts` includes it,
 but it never proves that an input entered, a turn ended or a prompt opened. It cannot take the
-name of a core, mandatory or selected fact. A program that fails is asked again twice, for up to
-30 seconds each time, and then fails the attempt.
+name of a core, mandatory or selected fact. A frame it fails at, or takes too long over, takes
+back nothing from the frames before it, live or in a recording: a step that one of those completed is
+complete. When the run still needs that frame, the program is asked again twice, for up to 30 seconds each
+time, and then fails the attempt.
 
 A managed session's journal is acknowledged as the run commits it, under the consumer
 `workflow:RUN`. A pipe the run only observes is not, since its owner decides what to keep.

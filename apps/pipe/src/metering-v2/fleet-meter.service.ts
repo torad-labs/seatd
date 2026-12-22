@@ -1,12 +1,6 @@
 import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-import {
-  baselineKeyString,
-  computeCumulativeDelta,
-  type MeterCoreFact,
-  validateMeterFact,
-} from "./fleet-meter.policy.ts";
+import { baselineKeyString, type MeterCoreFact, validateMeterFact } from "./fleet-meter.policy.ts";
 import type {
-  AttemptMeterTotals,
   BaselineKey,
   FleetMeterConsumer,
   FleetMeterOptions,
@@ -15,15 +9,8 @@ import type {
   MeterUsageRecord,
   SeatOwnerBinding,
 } from "./fleet-meter.types.ts";
-import {
-  attemptTotals,
-  MeterOwnershipTable,
-  turnKey,
-  UNASSIGNED_OWNER,
-  waitDuration,
-} from "./fleet-meter-ownership.service.ts";
-
-const MS_PER_SECOND = 1000;
+import { applyPrompt, applyUsage, deltaOf } from "./fleet-meter-attempt.service.ts";
+import { MeterOwnershipTable, turnKey, UNASSIGNED_OWNER } from "./fleet-meter-ownership.service.ts";
 
 class FleetMeterState implements FleetMeterConsumer {
   catalog: AdapterCatalog;
@@ -90,29 +77,14 @@ class FleetMeterState implements FleetMeterConsumer {
       const binding = this.ownership.resolveParent(fact.parents) ?? this.activeOwner ?? UNASSIGNED_OWNER;
       this.ownership.factBindings.set(fact.id, binding);
       this.ownership.promptBindings.set(fact.payload.prompt, { attempt: binding, kind: fact.payload.kind });
-      const attempt = this.ownership.ensureAttempt(binding);
-      const wasWaiting = attempt.openQuestions.size + attempt.openApprovals.size > 0;
-      if (fact.payload.kind === "question") {
-        attempt.openQuestions.add(fact.payload.prompt);
-      } else {
-        attempt.openApprovals.add(fact.payload.prompt);
-      }
-      if (!wasWaiting) {
-        attempt.waitingSince = at;
-      }
+      applyPrompt(this.ownership.ensureAttempt(binding), fact, at);
       return;
     }
     const tracked = this.ownership.promptBindings.get(fact.payload.prompt);
     this.ownership.promptBindings.delete(fact.payload.prompt);
     const binding = tracked?.attempt ?? this.ownership.resolveParent(fact.parents) ?? UNASSIGNED_OWNER;
     this.ownership.factBindings.set(fact.id, binding);
-    const attempt = this.ownership.ensureAttempt(binding);
-    attempt.openQuestions.delete(fact.payload.prompt);
-    attempt.openApprovals.delete(fact.payload.prompt);
-    if (attempt.openQuestions.size + attempt.openApprovals.size === 0) {
-      attempt.waitedMs = waitDuration(attempt, at);
-      attempt.waitingSince = undefined;
-    }
+    applyPrompt(this.ownership.ensureAttempt(binding), fact, at);
   }
 
   pushUsageRecord(
@@ -142,19 +114,9 @@ class FleetMeterState implements FleetMeterConsumer {
       return;
     }
     this.seenMeasurements.add(fact.id);
-    const { quantity, unit, scope, mode, measurement, provenance } = fact.payload;
     // Advance cumulative baselines in observation order, even if entry is pending.
-    let delta = quantity;
-    if (measurement === "context") {
-      delta = 0;
-    } else if (mode === "cumulative") {
-      const key = baselineKeyString({ generation: fact.generation, scope, measurement, unit, provenance });
-      const stepped = computeCumulativeDelta(this.baselines.get(key), quantity, {
-        baselineMode: this.baselineMode,
-      });
-      this.baselines.set(key, stepped.nextBaseline);
-      ({ delta } = stepped);
-    }
+    const delta = deltaOf(this.baselines, fact, this.baselineMode);
+    const { scope } = fact.payload;
     const apply = (owner: SeatOwnerBinding): void => this.accountUsage(fact, owner, delta);
     if (!this.ownership.defer(fact, apply)) {
       apply(
@@ -171,24 +133,8 @@ class FleetMeterState implements FleetMeterConsumer {
     binding: SeatOwnerBinding,
     delta: number,
   ): void {
-    const { quantity, unit, measurement, provenance } = fact.payload;
     this.ownership.factBindings.set(fact.id, binding);
-    const attempt = this.ownership.ensureAttempt(binding);
-    attempt.provenances.add(provenance);
-    if (measurement === "context") {
-      attempt.contextTokens = quantity;
-    }
-    if (measurement === "tokens") {
-      attempt.tokens += delta;
-    } else if (measurement === "spend") {
-      attempt.spendUsd += delta;
-    } else if (measurement === "time") {
-      if (unit === "s") {
-        attempt.timeMs += delta * MS_PER_SECOND;
-      } else {
-        attempt.timeMs += delta;
-      }
-    }
+    applyUsage(this.ownership.ensureAttempt(binding), fact, delta);
     this.pushUsageRecord(fact, binding, delta);
   }
 
@@ -225,14 +171,6 @@ class FleetMeterState implements FleetMeterConsumer {
       this.applyUsageFact(core);
     }
     return true;
-  }
-
-  totalsOf(attemptId: string, at?: number): AttemptMeterTotals | undefined {
-    const attempt = this.ownership.attempts.get(attemptId);
-    if (attempt === undefined) {
-      return undefined;
-    }
-    return attemptTotals(attempt, at);
   }
 
   snapshot(at?: number): MeterSnapshot {

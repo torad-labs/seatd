@@ -76,7 +76,10 @@ interface Ingress {
   readonly signal: AbortSignal;
 }
 
-async function translated(ingress: Ingress, frames: readonly PipeStreamV2Frame[]): Promise<Translated[]> {
+async function translated(
+  ingress: Ingress,
+  frames: readonly PipeStreamV2Frame[],
+): Promise<readonly Translated[]> {
   const { store, id, effect, root, signal } = ingress;
   const { translator } = store.read(id).plan;
   const state = store.translatorState(id, effect.source ?? "");
@@ -91,20 +94,21 @@ async function ingest(ingress: Ingress): Promise<void> {
     throw new Error("missing bound journal");
   }
   const cursor = store.cursor(id, source);
-  const batch = await readFrames(journal, cursor.offset);
-  if (batch.some(({ frame }) => frame.source !== source)) {
+  const read = await readFrames(journal, cursor.offset);
+  if (read.some(({ frame }) => frame.source !== source)) {
     throw new Error("inconsistent launch identity");
   }
-  let steps: Translated[];
+  let steps: readonly Translated[];
   try {
     steps = await translated(
       ingress,
-      batch.map(({ frame }) => frame),
+      read.map(({ frame }) => frame),
     );
   } catch (error) {
     failTranslation(ingress, error);
     return;
   }
+  const batch = read.slice(0, steps.length);
   for (const [index, { frame, offset }] of batch.entries()) {
     const { state, events = [] } = steps[index] ?? {};
     store.ingest(id, frame, {

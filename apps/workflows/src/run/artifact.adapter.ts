@@ -11,6 +11,9 @@ import { checkResult } from "./values.policy.ts";
 
 const MAX_DELAY_MS = 2_147_483_647;
 const DIAGNOSTIC_LIMIT = 1024;
+/** A program that answers line by line and then says nothing for this long is not waited for: its lines are taken. */
+const PAUSE_MS = 1000;
+const LF = 10;
 const SENSITIVE = /password|secret|token|authorization|bearer|credential|api[_-]?key|private key/iu;
 const SPACE = /\s+/gu;
 
@@ -30,7 +33,7 @@ function failureReason(code: number, stderr: string): string {
 async function bounded(
   stream: ReadableStream<Uint8Array>,
   signal: AbortSignal,
-  limit: number,
+  { limit, heard }: { readonly limit: number; heard?(chunk: Uint8Array): void },
 ): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -40,6 +43,7 @@ async function bounded(
       throw new Error("activity exceeded result frame limit");
     }
     chunks.push(chunk);
+    heard?.(chunk);
   }
   return new TextDecoder("utf-8", { fatal: true }).decode(Bun.concatArrayBuffers(chunks));
 }
@@ -50,6 +54,8 @@ interface Host {
   readonly signal: AbortSignal;
   readonly isDiagnosed?: boolean;
   readonly limit?: number;
+  /** What it says, as it says it. From then on it may pause, but not for long. */
+  heard?(chunk: Uint8Array): void;
 }
 
 function environment(): Record<string, string> {
@@ -59,8 +65,8 @@ function environment(): Record<string, string> {
   ]);
 }
 
-/** One pinned program, given one JSON request in a process group of its own, for one JSON answer. */
-async function host(artifact: Artifact, request: unknown, options: Host): Promise<unknown> {
+/** One pinned program, given one JSON request in a process group of its own, and all it answers. */
+async function answerOf(artifact: Artifact, request: unknown, options: Host): Promise<string> {
   const path = await materialize(options.root, artifact);
   const remaining = options.deadline - Date.now();
   if (remaining <= 0 || options.signal.aborted) {
@@ -78,15 +84,22 @@ async function host(artifact: Artifact, request: unknown, options: Host): Promis
   const reads = new AbortController();
   const abort = (): void => reads.abort(new Error("workflow host interrupted"));
   options.signal.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(abort, Math.min(remaining, MAX_DELAY_MS));
+  let timer = setTimeout(abort, Math.min(remaining, MAX_DELAY_MS));
+  const heard = (chunk: Uint8Array): void => {
+    if (options.heard !== undefined) {
+      options.heard(chunk);
+      clearTimeout(timer);
+      timer = setTimeout(abort, Math.min(options.deadline - Date.now(), PAUSE_MS));
+    }
+  };
   try {
     const stopped = Promise.withResolvers<never>();
     reads.signal.addEventListener("abort", () => stopped.reject(reads.signal.reason), { once: true });
     const [code, answer, stderr] = await Promise.race([
       Promise.all([
         child.exited,
-        bounded(child.stdout, reads.signal, options.limit ?? MAX_FRAME_BYTES),
-        bounded(child.stderr, reads.signal, MAX_FRAME_BYTES),
+        bounded(child.stdout, reads.signal, { limit: options.limit ?? MAX_FRAME_BYTES, heard }),
+        bounded(child.stderr, reads.signal, { limit: MAX_FRAME_BYTES }),
       ]),
       stopped.promise,
     ]);
@@ -97,7 +110,7 @@ async function host(artifact: Artifact, request: unknown, options: Host): Promis
       }
       throw new Error(failureReason(code, diagnostic));
     }
-    return JSON.parse(answer);
+    return answer;
   } finally {
     clearTimeout(timer);
     options.signal.removeEventListener("abort", abort);
@@ -107,12 +120,42 @@ async function host(artifact: Artifact, request: unknown, options: Host): Promis
   }
 }
 
+/** The whole lines a program wrote, and what went wrong after them, if anything did. */
+interface Lines {
+  readonly lines: readonly string[];
+  readonly failure?: Error;
+}
+
+function linesOf(bytes: Uint8Array): string[] {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, bytes.lastIndexOf(LF) + 1));
+  return text.split("\n").slice(0, -1);
+}
+
+/** For a program that answers line by line. What it said before it failed, hung or said too much still stands. */
+async function hostLines(artifact: Artifact, request: unknown, options: Host): Promise<Lines> {
+  const chunks: Uint8Array[] = [];
+  try {
+    await answerOf(artifact, request, {
+      ...options,
+      heard: (chunk: Uint8Array): void => {
+        chunks.push(chunk);
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof Error) || options.signal.aborted) {
+      throw error;
+    }
+    return { lines: linesOf(new Uint8Array(Bun.concatArrayBuffers(chunks))), failure: error };
+  }
+  return { lines: linesOf(new Uint8Array(Bun.concatArrayBuffers(chunks))) };
+}
+
 async function invoke(node: CallNode, invocation: Invocation, options: Host): Promise<CallResult> {
-  const answer = await host(node.artifact, invocation, {
+  const answer = await answerOf(node.artifact, invocation, {
     ...options,
     isDiagnosed: node.diagnostic === "stderr",
   });
-  return resultOf(node, answer);
+  return resultOf(node, JSON.parse(answer));
 }
 
 function resultOf(node: CallNode, answer: unknown): CallResult {
@@ -130,7 +173,7 @@ function resultOf(node: CallNode, answer: unknown): CallResult {
 }
 
 /** The same program for a simulation, which runs no coordinator and waits for nothing else. */
-function hostOnce(artifact: Artifact, request: unknown, timeout: number): unknown {
+function hostLinesOnce(artifact: Artifact, request: unknown, timeout: number): Lines {
   using directory = replayDirectory();
   const child = Bun.spawnSync([process.execPath, "--no-install", materializeOnce(directory.path, artifact)], {
     env: environment(),
@@ -139,10 +182,12 @@ function hostOnce(artifact: Artifact, request: unknown, timeout: number): unknow
     stderr: "pipe",
     timeout,
   });
+  const lines = linesOf(child.stdout);
   if (!child.success) {
-    throw new Error(failureReason(child.exitCode, ""));
+    return { lines, failure: new Error(failureReason(child.exitCode, "")) };
   }
-  return JSON.parse(child.stdout.toString());
+  return { lines };
 }
 
-export { host, hostOnce, invoke };
+export type { Lines };
+export { hostLines, hostLinesOnce, invoke };

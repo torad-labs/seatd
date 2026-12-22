@@ -93,6 +93,21 @@ function reply(uuid: string): void {
   write({ type: "result", subtype: "success", uuid, result: uuid, usage });
 }
 
+/** Ends work of its own in the middle of the turn it was given, and says whose each result is. */
+function stray(line: string): void {
+  const frame = JSON.parse(line);
+  write(frame);
+  for (const owner of [null, frame.uuid]) {
+    const usage = Object.fromEntries([
+      ["input_tokens", 1],
+      ["output_tokens", 1],
+    ]);
+    const owned = Object.fromEntries([["user_message_uuid", owner]]);
+    write({ type: "result", subtype: "success", uuid: `result-${owner}`, result: "done", usage, ...owned });
+  }
+  process.stdin.pause();
+}
+
 function handover(line: string): void {
   const frame = JSON.parse(line);
   if (frame.uuid === "second") {
@@ -114,6 +129,8 @@ function receive(line: string): void {
     codex(line);
   } else if (gate === "handover" || gate === "open") {
     handover(line);
+  } else if (gate === "stray") {
+    stray(line);
   } else {
     const frame = JSON.parse(line);
     write({ ...frame, uuid: "foreign" });

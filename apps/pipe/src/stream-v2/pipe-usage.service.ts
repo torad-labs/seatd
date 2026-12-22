@@ -50,7 +50,11 @@ function followUsage(driver: LiveDriver, directory: string, err: (line: string) 
           meter.setActiveOwner(binding(driver.dispatched.get(input)));
           // An absorbed input cannot reassign an already bound turn.
           meter.setActiveOwner(meter.recordTurnEntry(fact));
-        } else if (fact.name === "turnOpened" && opener === null) {
+        } else if (
+          (fact.name === "turnOpened" && opener === null) ||
+          (fact.name === "usage" && fact.parents.length === 0)
+        ) {
+          // Nobody here sent what it is about, so it is on nobody's account.
           meter.setActiveOwner(undefined);
         }
         meter.consumeFact(fact, frame.at);

@@ -99,6 +99,8 @@ class ProcessWatches {
     }
     const events = watch.after(cursor) ?? [];
     if (this.#roots.get(request.root) === followed) {
+      // Two reads can overlap, as after an answer that was lost: only the last one to end starts the count.
+      this.#keep(followed);
       followed.expiry = this.#deps.clock.setTimer(UNREAD_MS, () => this.#forget(request.root));
     }
     return { watch: watch.id, next: cursor + events.length, coverage: source.coverage, events };

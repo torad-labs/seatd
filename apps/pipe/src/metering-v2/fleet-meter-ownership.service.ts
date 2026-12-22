@@ -1,20 +1,11 @@
 import type { MeterCoreFact } from "./fleet-meter.policy.ts";
 import type { AttemptMeterTotals, SeatOwnerBinding } from "./fleet-meter.types.ts";
-
-interface MutableAttempt {
-  readonly binding: SeatOwnerBinding;
-  turnsOpened: number;
-  turnsEnded: number;
-  tokens: number;
-  spendUsd: number;
-  timeMs: number;
-  contextTokens: number | undefined;
-  readonly openQuestions: Set<string>;
-  readonly openApprovals: Set<string>;
-  waitingSince: number | undefined;
-  waitedMs: number;
-  readonly provenances: Set<string>;
-}
+import {
+  attemptTotals,
+  leaveProgram,
+  type MutableAttempt,
+  newAttempt,
+} from "./fleet-meter-attempt.service.ts";
 
 type DeferredAccounting = Map<string, (binding: SeatOwnerBinding) => void>;
 
@@ -26,31 +17,6 @@ function turnKey(generation: number, turn: string): string {
 
 function openerKey(generation: number, opener: string): string {
   return `${generation}:${opener}`;
-}
-
-function waitDuration(attempt: MutableAttempt, at: number | undefined): number {
-  if (attempt.waitingSince === undefined || at === undefined) {
-    return attempt.waitedMs;
-  }
-  return attempt.waitedMs + Math.max(0, at - attempt.waitingSince);
-}
-
-function attemptTotals(attempt: MutableAttempt, at: number | undefined): AttemptMeterTotals {
-  return {
-    attemptId: attempt.binding.attemptId,
-    owner: attempt.binding.owner,
-    ...(attempt.binding.workId !== undefined && { workId: attempt.binding.workId }),
-    turnsOpened: attempt.turnsOpened,
-    turnsEnded: attempt.turnsEnded,
-    tokens: attempt.tokens,
-    spendUsd: attempt.spendUsd,
-    timeMs: attempt.timeMs,
-    contextTokens: attempt.contextTokens,
-    openQuestions: attempt.openQuestions.size,
-    openApprovals: attempt.openApprovals.size,
-    humanWaitMs: waitDuration(attempt, at),
-    provenances: [...attempt.provenances],
-  };
 }
 
 class MeterOwnershipTable {
@@ -71,20 +37,7 @@ class MeterOwnershipTable {
     if (existing !== undefined) {
       return existing;
     }
-    const created: MutableAttempt = {
-      binding,
-      turnsOpened: 0,
-      turnsEnded: 0,
-      tokens: 0,
-      spendUsd: 0,
-      timeMs: 0,
-      contextTokens: undefined,
-      openQuestions: new Set(),
-      openApprovals: new Set(),
-      waitingSince: undefined,
-      waitedMs: 0,
-      provenances: new Set(),
-    };
+    const created = newAttempt(binding);
     this.attempts.set(binding.attemptId, created);
     return created;
   }
@@ -214,13 +167,7 @@ class MeterOwnershipTable {
   /** Closes what the program that ran asked, and forgets the size of its window. */
   leaveProgram(at: number): void {
     for (const attempt of this.attempts.values()) {
-      attempt.contextTokens = undefined;
-      if (attempt.openQuestions.size + attempt.openApprovals.size > 0) {
-        attempt.waitedMs = waitDuration(attempt, at);
-        attempt.waitingSince = undefined;
-        attempt.openQuestions.clear();
-        attempt.openApprovals.clear();
-      }
+      leaveProgram(attempt, at);
     }
     this.promptBindings.clear();
   }
@@ -234,5 +181,4 @@ class MeterOwnershipTable {
   }
 }
 
-export type { MutableAttempt };
-export { attemptTotals, MeterOwnershipTable, turnKey, UNASSIGNED_OWNER, waitDuration };
+export { MeterOwnershipTable, turnKey, UNASSIGNED_OWNER };

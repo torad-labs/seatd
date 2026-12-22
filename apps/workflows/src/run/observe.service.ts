@@ -92,7 +92,7 @@ async function observe(reader: Reader): Promise<void> {
     if (currentEffect(store.read(id), effect.id).state !== "fenced") {
       return;
     }
-    for (const [index, captured] of frames.entries()) {
+    for (const [index, captured] of frames.slice(0, steps.length).entries()) {
       const { state, events = [] } = steps[index] ?? {};
       // Expiry must not consume the next frame on behalf of a retry.
       const now = Date.now();

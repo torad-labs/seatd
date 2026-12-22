@@ -3,8 +3,7 @@ import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { readPipeReportResult } from "@seatd/protocol/verb-pipe-seat-results";
 import { UNNAMED } from "../adapters-v2/claude-usage.service.ts";
 import { isMetered as isMeterFact } from "../metering-v2/fleet-meter.policy.ts";
-import { createFleetMeterConsumer } from "../metering-v2/fleet-meter.service.ts";
-import type { FleetMeterConsumer } from "../metering-v2/fleet-meter.types.ts";
+import { SeatMeter } from "../metering-v2/seat-meter.service.ts";
 import { isNativeDesktopProgram } from "./pipe-model-launch.policy.ts";
 import type { PipeRunDeps, ProgramFacts, Registration } from "./pipe-run.types.ts";
 
@@ -12,10 +11,8 @@ import type { PipeRunDeps, ProgramFacts, Registration } from "./pipe-run.types.t
  * What a Desktop pipe seat's program has used, reported to the daemon for fleet accounting. The amounts are the fleet
  * meter's (`metering-v2`), counted from the facts the program's own lines were read into. Whether a turn is open is
  * the turn watch's to say (`pipe-open-turn.service.ts`), which knows of messages held, withdrawn and carried over.
+ * The whole seat is one account: the daemon divides it among its tasks.
  */
-
-/** The whole seat is one account: the daemon divides it among its tasks. */
-const SEAT = { attemptId: "seat", owner: "seat" } as const;
 
 /** Counters of the program itself. Behind a translator they are another model's, or a step's. */
 const NATIVE_COUNTERS: ReadonlySet<unknown> = new Set(["result.usage", "result.total_cost_usd"]);
@@ -26,7 +23,7 @@ interface FleetReport {
 }
 
 interface ReportState {
-  readonly meter: FleetMeterConsumer;
+  readonly meter: SeatMeter;
   readonly canMeterUsage: boolean;
   onError(line: string): void;
   now(): number;
@@ -48,17 +45,17 @@ async function send(registration: Registration, state: ReportState): Promise<voi
   }
   const { isMetered, isTurnOpen } = state;
   state.isUnsaid = false;
-  const used = state.meter.totalsOf(SEAT.attemptId, state.now());
-  const { tokens = 0, spendUsd = 0, contextTokens } = used ?? {};
+  const used = state.meter.totals(state.now());
+  const { tokens, spendUsd, contextTokens } = used;
   await client.call("fleetMeter", {
     args: {
       seat: plan.seat,
       token: plan.token,
       pid,
-      questions: used?.openQuestions ?? 0,
-      approvals: used?.openApprovals ?? 0,
-      humanWaitMs: used?.humanWaitMs ?? 0,
-      results: used?.turnsEnded ?? 0,
+      questions: used.openQuestions,
+      approvals: used.openApprovals,
+      humanWaitMs: used.humanWaitMs,
+      results: used.turnsEnded,
       isMetered,
       isTurnOpen,
       ...(tokens > 0 && { tokens }),
@@ -161,16 +158,11 @@ function count(state: ReportState, facts: readonly AdapterFact[]): boolean {
   return isNews && !hasEnded;
 }
 
-function isWaiting(state: ReportState): boolean {
-  const totals = state.meter.totalsOf(SEAT.attemptId);
-  return totals !== undefined && totals.openQuestions + totals.openApprovals > 0;
-}
-
 function createFleetReport(registration: Registration, facts: ProgramFacts, deps: ReportDeps): FleetReport {
   const isNative = isNativeDesktopProgram(registration);
   const canMeterUsage = registration.plan.pipeUsage === "turn";
   const state: ReportState = {
-    meter: createFleetMeterConsumer({ catalog: facts.catalog, initialOwner: SEAT }),
+    meter: new SeatMeter(facts.catalog),
     canMeterUsage,
     onError: deps.err,
     now: deps.now ?? ((): number => Math.floor(performance.now())),
@@ -188,7 +180,7 @@ function createFleetReport(registration: Registration, facts: ProgramFacts, deps
   });
   return {
     onTurn: (isOpen: boolean): void => {
-      const isOpenNow = isOpen || isWaiting(state);
+      const isOpenNow = isOpen || state.meter.isWaiting;
       if (isOpenNow !== state.isTurnOpen || state.isUnsaid) {
         state.isTurnOpen = isOpenNow;
         publish();

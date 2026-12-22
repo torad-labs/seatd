@@ -159,6 +159,18 @@ function countersOf(run: Graph, plan: WorkflowPlan, spec: Spec): Record<string, 
   return counters;
 }
 
+/** No two steps this run has been at may end up as one, renamed or not: each value must keep saying whose it is. */
+function checkNames(run: Graph, rename: Rename): void {
+  const taken = new Map<string, string>();
+  for (const { node } of [...run.accepted, ...run.activations, ...run.effects]) {
+    const name = rename(node);
+    if ((taken.get(name) ?? node) !== node) {
+      throw new Error("migration makes one step of two that this run has been at");
+    }
+    taken.set(name, node);
+  }
+}
+
 function readsOf(node: WorkflowNode): WorkflowNode["reads"] {
   if (node.kind === "human") {
     return [...node.reads, ...node.protects];
@@ -211,9 +223,10 @@ function migrate(run: Graph, plan: WorkflowPlan, options: { at: number; digest: 
     throw new Error("migration needs the current plan at a quiescent boundary");
   }
   const spec: Spec = plan.migrations?.find((entry) => entry.from === run.digest) ?? {};
+  const rename: Rename = (id: string): string => spec.nodes?.[id] ?? id;
+  checkNames(run, rename);
   const proposed = carried(run, plan, spec);
-  const expected = (id: string): WorkflowNode =>
-    inNewNames(nodeOf(run, id), spec, (name) => spec.nodes?.[name] ?? name);
+  const expected = (id: string): WorkflowNode => inNewNames(nodeOf(run, id), spec, rename);
   checkReaders(run, proposed, expected);
   checkEvidence(run, proposed, expected);
   checkQuestions(run, proposed, expected);

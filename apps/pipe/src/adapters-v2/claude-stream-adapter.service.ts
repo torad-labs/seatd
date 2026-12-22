@@ -167,8 +167,12 @@ class ClaudeStream implements Protocol {
     }
     const { active } = this;
     if (active === undefined || isOthers) {
-      // Another message's result: it ends nothing here, and what was used was used.
-      return this.usage.of(read, active);
+      // Another message's result ends nothing here. What it used is this turn's only if the message joined it.
+      let spent: ActiveTurn | undefined;
+      if (typeof owner === "string" && active?.contributors.includes(owner) === true) {
+        spent = active;
+      }
+      return this.usage.of(read, spent);
     }
     facts.push(...this.requests.clear("withdrawn"), ...this.tools.lost(), ...this.session.over(active.turn));
     const end = this.finish(active, endingOf(frame, active, this.source.catalog.adapter));

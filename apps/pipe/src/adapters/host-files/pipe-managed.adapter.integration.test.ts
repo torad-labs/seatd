@@ -55,6 +55,24 @@ test.each(["claude-stream", "acp"])(
   },
 );
 
+test("work the program did of its own during a turn is on nobody's account", async () => {
+  const root = parent();
+  const dir = `${root}/run`;
+  const child = launch(root, "claude-stream", "stray");
+  try {
+    const token = await registered(root);
+    expect(await send(dir, token, { workId: "task:1" })).toMatchObject({ outcome: "accepted" });
+    expect(await child.exited).toBe(0);
+    expect(await Bun.file(`${dir}/usage.json`).json()).toMatchObject({
+      attempts: { "task:1": { turnsEnded: 1, tokens: 2 }, unassigned: { turnsEnded: 0, tokens: 2 } },
+    });
+  } finally {
+    child.kill("SIGKILL");
+    await child.exited;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a held ACP handshake fences ordinary input; permission passes it once for the exact call", async () => {
   const root = parent();
   const dir = `${root}/run`;

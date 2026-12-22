@@ -105,6 +105,7 @@ settlement and handover independently. Partial process coverage prevents asserti
 handover. The private `usage.json` projection follows committed input, turn, prompt
 and usage facts. Spend is a session's running total, so two totals share a `scope` only while nothing between
 them breaks the comparison, and only their difference is billed. Attempts bind to work ID, or input ID when no work was supplied.
+What a program spent on work of its own, even during somebody's turn, is on nobody's account (`unassigned`).
 Metering never decides whether an input entered or a reply succeeded.
 
 ### Translators and checks

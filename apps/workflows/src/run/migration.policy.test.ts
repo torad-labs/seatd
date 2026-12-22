@@ -131,6 +131,28 @@ test("a migration that loses evidence, a decision's values or a spent budget cha
   }
 });
 
+test("a rename cannot give one step's value to another that keeps its name", () => {
+  const step = (target: string): WorkflowNode => worker(target);
+  const run = running("merged", planOf({ work: step("second"), second: step("hold"), hold: HOLD }));
+  for (const value of ["first", "second"]) {
+    const effect = run.effects.at(-1);
+    if (effect === undefined) {
+      throw new Error("missing work");
+    }
+    const result = { outcome: "accepted", output: { value } };
+    settle(run, fence(run, effect.id), { at: 1, result, evidence: value });
+    effect.cleanup = "settled";
+  }
+  const before = structuredClone(run);
+  const plan = {
+    ...planOf({ second: step("hold"), hold: HOLD }),
+    start: "second",
+    migrations: [{ from: run.digest, nodes: { work: "second" } }],
+  };
+  expect(() => migrate(run, plan, { at: 2, digest: run.digest })).toThrow("one step of two");
+  expect(run).toEqual(before);
+});
+
 test("a declared migration renames steps, reshapes outputs and carries spent budgets", () => {
   const run = approvedOnce(OLD);
   const { counters, digest: from } = structuredClone(run);
