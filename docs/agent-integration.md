@@ -530,8 +530,9 @@ the host's memory, or `null` where the host does not say. `waited` says whether 
 crossing once, ask alternately for `belowBytes` and, once that is met, for a higher `atLeastBytes`, as
 [`seatd subscribe --memory-below`](cli-reference.md#subscribe) does. seatd only reports the figure and acts on nothing.
 
-A host that gives no such figure, macOS among them, refuses with `BACKEND_DENIED`; there is no substitute figure. At a
-quiesce every held caller is refused `BACKEND_DENIED`, `server is quiesced — not accepting new frames`. See
+A host that gives no such figure, macOS among them, refuses with `BACKEND_DENIED`; there is no substitute figure. So
+does a read that failed as the answer was due, with the reason; that one is worth asking again. At a quiesce every
+held caller is refused `BACKEND_DENIED`, `server is quiesced — not accepting new frames`. See
 [Waiting for memory](architecture.md#waiting-for-memory).
 
 ### Attempt leases

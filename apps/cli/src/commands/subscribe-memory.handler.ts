@@ -13,7 +13,7 @@ import { type CliFailure, EXIT_CODE, failureOf } from "../cli/exit-codes.policy.
 import { type Printable, reportFailure, reportSuccess, viewOf } from "../cli/report.service.ts";
 import type { MemoryLevels } from "../cli/subscribe-memory.policy.ts";
 import { toned } from "../style/paint.policy.ts";
-import { sizeText } from "../views/size-text.policy.ts";
+import { sizeText, sizeTextAtMost } from "../views/size-text.policy.ts";
 import { endedBy, type PrintingEnd, printEventLine, streamEndFailure } from "./event-stream.service.ts";
 
 /*
@@ -70,7 +70,7 @@ function eventLine(
   if (isJson) {
     return JSON.stringify({ event: crossed, ...figuresOf(reading, levels) });
   }
-  const available = ` available=${sizeText(reading.availableBytes)}`;
+  const available = ` available=${sizeTextAtMost(reading.availableBytes)}`;
   if (crossed === "memory-low") {
     return [toned("warn", crossed), `${available} below=${sizeText(levels.belowBytes)}`];
   }
@@ -165,7 +165,7 @@ export async function subscribeMemory(
   }
   const low = sizeText(levels.belowBytes);
   const recovered = sizeText(levels.recoveredBytes);
-  const available = sizeText(first.value.availableBytes);
+  const available = sizeTextAtMost(first.value.availableBytes);
   reportSuccess(
     report,
     viewOf({

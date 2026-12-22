@@ -14,7 +14,6 @@ const SAMPLE_MS = 1000;
 
 const DROPPED: MemoryWaitOutcome = { kind: "dropped" };
 const QUIESCED: MemoryWaitOutcome = { kind: "quiesced" };
-const UNREADABLE: MemoryWaitOutcome = { kind: "unreadable" };
 
 /** One caller held for a level. Answering it lets go of all it holds, and a second answer does nothing. */
 interface Waiter {
@@ -26,6 +25,8 @@ interface HostMemoryState extends HostMemoryDeps {
   readonly waiters: Set<Waiter>;
   /** The next read, armed only while a caller is held. */
   sample: TimerId | undefined;
+  /** The machine's whole memory, once it has been read. */
+  totalBytes: number | undefined;
   isClosed: boolean;
 }
 
@@ -36,37 +37,53 @@ function isOnSide(level: MemoryLevel, availableBytes: number): boolean {
   return availableBytes >= level.bytes;
 }
 
-/** What the caller is told of its level now: met or not, with the figure judged, or that the host gives none. */
-function judge(
-  state: HostMemoryState,
-  judged: {
-    readonly level: MemoryLevel;
-    readonly availableBytes: number | undefined;
-    readonly hasWaited: boolean;
-  },
-): MemoryWaitOutcome {
-  const { level, availableBytes, hasWaited } = judged;
-  if (availableBytes === undefined) {
-    return UNREADABLE;
+/**
+ * One try at the figure. `failed` is a read that did not work this time, as when no file descriptor is to spare: it
+ * says nothing of the host, so a held caller waits for the next one, and nothing is thrown into the timer that read.
+ */
+type Figure =
+  | { readonly kind: "read"; readonly availableBytes: number; readonly totalBytes: number | undefined }
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "failed"; readonly reason: string };
+
+/** Reads what is available now, and the machine's whole memory the first time it is asked: that stays the same. */
+function readFigure(state: HostMemoryState): Figure {
+  try {
+    const availableBytes = state.memory.availableMemoryBytes();
+    if (availableBytes === undefined) {
+      return { kind: "unreadable" };
+    }
+    state.totalBytes ??= state.memory.memoryBytes();
+    return { kind: "read", availableBytes, totalBytes: state.totalBytes };
+  } catch (error) {
+    return { kind: "failed", reason: String(error) };
   }
-  return {
-    kind: "read",
-    isMet: isOnSide(level, availableBytes),
-    availableBytes,
-    totalBytes: state.memory.memoryBytes(),
-    hasWaited,
-  };
 }
 
+/** What the caller is told of its level by this figure: met or not, or why there is none to judge. */
+function judge(
+  figure: Figure,
+  asked: { readonly level: MemoryLevel; readonly hasWaited: boolean },
+): MemoryWaitOutcome {
+  if (figure.kind !== "read") {
+    return figure;
+  }
+  return { ...figure, isMet: isOnSide(asked.level, figure.availableBytes), hasWaited: asked.hasWaited };
+}
+
+/** Whether the outcome ends the wait: the level is met, or the host has no figure that could ever meet it. */
 function isSettled(outcome: MemoryWaitOutcome): boolean {
-  return outcome.kind !== "read" || outcome.isMet;
+  if (outcome.kind === "read") {
+    return outcome.isMet;
+  }
+  return outcome.kind !== "failed";
 }
 
-/** Reads the figure once and answers every caller it settles; one that can no longer be read settles them all. */
+/** Reads the figure once and answers every caller it settles. */
 function sampleOnce(state: HostMemoryState): void {
-  const availableBytes = state.memory.availableMemoryBytes();
+  const figure = readFigure(state);
   for (const waiter of [...state.waiters]) {
-    const outcome = judge(state, { level: waiter.level, availableBytes, hasWaited: true });
+    const outcome = judge(figure, { level: waiter.level, hasWaited: true });
     if (isSettled(outcome)) {
       waiter.answer(outcome);
     }
@@ -112,9 +129,7 @@ function hold(state: HostMemoryState, request: MemoryWaitRequest): Promise<Memor
     },
   };
   const deadline = state.clock.setTimer(timeoutMs, (): void => {
-    waiter.answer(
-      judge(state, { level, availableBytes: state.memory.availableMemoryBytes(), hasWaited: true }),
-    );
+    waiter.answer(judge(readFigure(state), { level, hasWaited: true }));
   });
   state.waiters.add(waiter);
   connectionLost.addEventListener("abort", onLost, { once: true });
@@ -129,11 +144,7 @@ function waitFor(state: HostMemoryState, request: MemoryWaitRequest): Promise<Me
   if (state.isClosed) {
     return Promise.resolve(QUIESCED);
   }
-  const now = judge(state, {
-    level: request.level,
-    availableBytes: state.memory.availableMemoryBytes(),
-    hasWaited: false,
-  });
+  const now = judge(readFigure(state), { level: request.level, hasWaited: false });
   if (isSettled(now) || request.timeoutMs === 0) {
     return Promise.resolve(now);
   }
@@ -156,8 +167,8 @@ export interface MemoryWaitRequest {
 
 /**
  * `read`: the figure as the caller was answered, and whether it met the level (not, when the deadline came first or
- * a deadline of 0 only looked). `unreadable`: the host gives no such figure. `dropped`: the caller's connection
- * closed, and no one hears it. `quiesced`: the daemon quiesced for its restart, so the caller asks the next one.
+ * a deadline of 0 only looked). `unreadable`: the host gives no such figure. `failed`: it could not be read as the
+ * deadline came, which another try may do. `dropped`: the caller's connection closed, and no one hears it. `quiesced`: the daemon quiesced for its restart, so the caller asks the next one.
  */
 export type MemoryWaitOutcome =
   | {
@@ -167,7 +178,7 @@ export type MemoryWaitOutcome =
       readonly totalBytes: number | undefined;
       readonly hasWaited: boolean;
     }
-  | { readonly kind: "unreadable" }
+  | Exclude<Figure, { readonly kind: "read" }>
   | { readonly kind: "dropped" }
   | { readonly kind: "quiesced" };
 
@@ -184,6 +195,7 @@ export function createHostMemoryService(deps: HostMemoryDeps): HostMemoryService
     clock: deps.clock,
     waiters: new Set(),
     sample: undefined,
+    totalBytes: undefined,
     isClosed: false,
   };
   return {

@@ -760,7 +760,8 @@ reads the figure to stop, refuse or rank a program.
 - **Read once a period, only while someone waits.** A caller is judged when it arrives, so one that starts while memory
   is low is answered at once. After that one timer reads the figure once a second and judges every held caller by the
   same reading. The timer is set with the first held caller and cleared with the last, so a daemon no one asks reads
-  nothing.
+  nothing. A read that fails, as one does when no file descriptor is to spare, is not thrown into the timer, where it
+  would end the daemon: held callers wait for the next, and one whose deadline comes on a failed read is told why.
 - **Nothing kept for a caller that is gone**, and **ended at the quiesce**, as for a seat slot: the deadline, the closed
   connection and `refuseVerbs`, through `endWaits`, each let the caller go.
 

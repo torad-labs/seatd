@@ -26,7 +26,7 @@ declare module "./verb-set.types.ts" {
   }
 }
 
-/** Its place in the hello, after `delivery-wait`. */
+/** Its place in the hello, after `delivery-state-wait`. */
 const MEMORY_WAIT_PLACE = 63;
 
 const BELOW = "belowBytes";

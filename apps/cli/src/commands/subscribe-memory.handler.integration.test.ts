@@ -6,8 +6,8 @@ import { MEMORY_WAIT_CAPABILITY } from "@seatd/protocol/verb-memory-wait";
 import { runSeatd } from "../cli/seatd-run.service.ts";
 
 /**
- * `seatd subscribe --memory-below` against a daemon it cannot watch memory through: one too old to offer it, one that
- * goes away, and one that does not hold it. The daemon is a stand-in on a real unix socket, which answers each
+ * `seatd subscribe --memory-below` against what a real daemon does not do on cue: hold a round to its deadline with
+ * nothing crossed, go away, answer without holding, or be too old to offer the watch. The daemon is a stand-in on a real unix socket, which answers each
  * `waitMemory` with the next reply it was given and hangs up when there is none left. The watch itself runs against a
  * real daemon in `apps/feature-daemon/e2e/memory-watch.e2e.test.ts`.
  */
@@ -17,6 +17,7 @@ const TOKEN_LENGTH = 64;
 const TOKEN = "a".repeat(TOKEN_LENGTH);
 const EXIT_REFUSED = 4;
 const NOT_LOW = { met: false, availableBytes: 21_474_836_480, totalBytes: 68_719_476_736 };
+const LOW = { met: true, availableBytes: 14_992_540_672, totalBytes: 68_719_476_736 };
 
 interface StandIn {
   readonly capabilities: readonly string[];
@@ -102,6 +103,19 @@ async function watchThrough(standIn: StandIn): Promise<{ code: number; out: read
     Bun.spawnSync(["rm", "-rf", "--", root]);
   }
 }
+
+test("a round that ends with nothing crossed prints nothing, and the watch asks again until memory is low", async () => {
+  const quietRound = { ...NOT_LOW, waited: true };
+  const run = await watchThrough({
+    capabilities: [MEMORY_WAIT_CAPABILITY],
+    answers: [{ ...NOT_LOW, waited: false }, quietRound, quietRound, { ...LOW, waited: true }],
+  });
+  expect(run.out).toMatchObject([
+    { ok: true, result: { subscribed: true, scope: "memory" } },
+    { event: "memory-low", availableBytes: LOW.availableBytes },
+    { ok: false, reason: expect.stringContaining("the events of host memory stopped") },
+  ]);
+});
 
 describe("seatd subscribe --memory-below, a daemon that cannot serve it", () => {
   test("a daemon older than the watch is said not to offer it, before anything is asked of it", async () => {

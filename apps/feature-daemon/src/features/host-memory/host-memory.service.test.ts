@@ -29,32 +29,43 @@ const LOW = 13_958_643_712;
 const PERIOD_MS = 1000;
 const WAIT_MS = 60_000;
 const CALLERS = 20;
+const READ_ERROR = "EMFILE: too many open files";
 
 interface World {
   readonly clock: ManualClock;
   readonly service: HostMemoryService;
   /** Moves the machine's available memory; undefined, the host no longer says. */
   setAvailable(bytes: number | undefined): void;
-  /** How often the machine's figure was read so far. */
+  /** From now on every read of the machine's memory fails, as when the daemon has no file descriptor to spare. */
+  failReads(): void;
+  /** How often the machine's memory was read so far, all of it or what is available. */
   reads(): number;
 }
 
 function world(availableBytes: number | undefined): World {
-  let available = availableBytes;
+  let availableNow = (): number | undefined => availableBytes;
   let reads = 0;
   const clock = createManualClock();
   const memory = createHostFactsMemory({
-    memoryBytes: TOTAL_BYTES,
+    get memoryBytes(): number {
+      reads += 1;
+      return TOTAL_BYTES;
+    },
     availableMemoryBytes: () => {
       reads += 1;
-      return available;
+      return availableNow();
     },
   });
   return {
     clock,
     service: createHostMemoryService({ memory, clock }),
     setAvailable: (bytes: number | undefined): void => {
-      available = bytes;
+      availableNow = (): number | undefined => bytes;
+    },
+    failReads: (): void => {
+      availableNow = (): never => {
+        throw new Error(READ_ERROR);
+      };
     },
     reads: () => reads,
   };
@@ -168,6 +179,32 @@ describe("a host that gives no figure", () => {
     setAvailable(undefined);
     await pass(clock, PERIOD_MS);
     expect(caller.answer()).toEqual({ kind: "unreadable" });
+  });
+});
+
+describe("a read that fails this time", () => {
+  test("ends no wait: the caller is held on and told at the next read that works", async () => {
+    const { clock, service, setAvailable, failReads } = world(PLENTY);
+    const caller = startWait(service, BELOW_14G);
+    failReads();
+    const late = startWait(service, BELOW_14G);
+    await pass(clock, PERIOD_MS);
+    expect([caller.answer(), late.answer()]).toEqual([undefined, undefined]);
+    setAvailable(LOW);
+    await pass(clock, PERIOD_MS);
+    const low = read(LOW, { isMet: true, hasWaited: true });
+    expect([caller.answer(), late.answer()]).toEqual([low, low]);
+  });
+
+  test("is said with its reason to a caller that only looks or whose deadline comes, never as a figure", async () => {
+    const { clock, service, failReads } = world(PLENTY);
+    const caller = startWait(service, BELOW_14G);
+    failReads();
+    const failed: MemoryWaitOutcome = { kind: "failed", reason: `Error: ${READ_ERROR}` };
+    expect(await startWait(service, BELOW_14G, 0).done).toEqual(failed);
+    await pass(clock, WAIT_MS);
+    expect(caller.answer()).toEqual(failed);
+    expect(clock.pendingTimers).toBe(0);
   });
 });
 

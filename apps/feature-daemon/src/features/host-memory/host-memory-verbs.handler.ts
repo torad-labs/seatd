@@ -34,6 +34,8 @@ async function runWaitMemory(
       };
     case "unreadable":
       return refused(NO_FIGURE);
+    case "failed":
+      return refused(`available memory could not be read this time: ${outcome.reason}`);
     case "quiesced":
       return refused(REFUSAL_REASON.quiesced);
     case "dropped":

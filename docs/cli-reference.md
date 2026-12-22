@@ -921,6 +921,10 @@ $ seatd --json subscribe --memory-below 14G --memory-recovered 16G
 - `SIZE` is a number with an optional `K`, `M`, `G` or `T`, in units of 1024 (`14G`, `1.5G`, `512M`), or bytes.
 - The daemon reads the figure once a second however many callers wait, and not at all while none does. A dip shorter
   than a second can pass unseen.
+- A read that fails is tried again the next second. If it still fails as the daemon answers, the watch ends with exit 4
+  and the reason, never with an old figure.
+- As on a quiet seat's stream, a closed standard output is noticed only when the next line is printed, which may be
+  long after; `--until-stdin-closes` ends the watch as soon as the caller goes.
 - A host that gives no such figure is refused `BACKEND_DENIED`, exit 4, as is every macOS host: macOS has no equal of
   `MemAvailable`, and seatd prints no figure of its own making. A recovery level above the host's whole memory is
   refused `MALFORMED`, and a daemon without the `memory-wait` capability `BACKEND_DENIED`, both exit 4.
