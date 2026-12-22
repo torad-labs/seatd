@@ -5,7 +5,7 @@ import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import type { DriverResult } from "../adapters-v2/pipe-adapter.types.ts";
 import { textReader } from "../adapters-v2/pipe-lines.policy.ts";
 import type { RelaySink } from "../pipe/pipe-relay.types.ts";
-import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
+import { describeError, ProgramEnded } from "../pipe/pipe-relay-framing.policy.ts";
 import { canJoin, driverAction, trackable } from "./pipe-driver-action.policy.ts";
 import { DriverFacts } from "./pipe-driver-facts.service.ts";
 import { Strand } from "./pipe-driver-strand.service.ts";
@@ -72,8 +72,14 @@ class LiveDriver extends DriverFacts implements ActionDriver {
     this.retire(`the adapter stopped: ${this.stopped}`);
   }
 
-  /** The program may be done with its input and still have much to say, so its output is read on. */
+  /**
+   * The program may be done with its input and still have much to say, so its output is read on. One that had ended
+   * by then ran to its own end, and what came too late for it is missing from nothing.
+   */
   unwritten(error: unknown): void {
+    if (error instanceof Error && error.cause instanceof ProgramEnded) {
+      return;
+    }
     if (this.isManaged) {
       this.stop(error);
       return;

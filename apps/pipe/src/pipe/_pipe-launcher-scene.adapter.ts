@@ -43,5 +43,24 @@ async function launcherScene(name: string): Promise<LauncherScene> {
   };
 }
 
+/** Whether a process is there: a program the launcher started goes on being, until the launcher has seen it end. */
+function isThere(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function untilSeenToEnd(pid: number): Promise<void> {
+  while (isThere(pid)) {
+    await Bun.sleep(1);
+  }
+}
+
 export type { LauncherScene };
-export { LAUNCHER_LIMIT_MS, launcherScene };
+export { LAUNCHER_LIMIT_MS, launcherScene, untilSeenToEnd };

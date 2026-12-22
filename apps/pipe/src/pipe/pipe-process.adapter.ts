@@ -12,6 +12,7 @@ import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeProcessBindings } from "./pipe-launch.port.ts";
 import { writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 import type { RelaySink } from "./pipe-relay.service.ts";
+import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeHost, PipeRunDeps, StartMark } from "./pipe-run.types.ts";
 import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
@@ -28,7 +29,7 @@ function sinkOf(child: Pick<Bun.Subprocess<"pipe">, "stdin" | "exitCode" | "sign
     write: async (bytes: Uint8Array): Promise<void> => {
       // Bun closes the input of a program it has seen end, and then takes what is written as written.
       if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error("the program has ended");
+        throw new ProgramEnded("the program has ended");
       }
       await stdin.write(bytes);
       await stdin.flush();

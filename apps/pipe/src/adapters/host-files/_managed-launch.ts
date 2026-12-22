@@ -25,20 +25,16 @@ function programOf(root: string, adapter: string, gate: string): string[] {
   return [path];
 }
 function launch(root: string, adapter: string, gate = "run"): Bun.Subprocess<"pipe", "pipe", "pipe"> {
+  return launchProgram(root, adapter, programOf(root, adapter, gate));
+}
+function launchProgram(
+  root: string,
+  adapter: string,
+  program: readonly string[],
+): Bun.Subprocess<"pipe", "pipe", "pipe"> {
   const dir = `${root}/run`;
   return Bun.spawn(
-    [
-      process.execPath,
-      ENTRY,
-      "--managed-v2",
-      dir,
-      "--name",
-      sender,
-      "--root",
-      dir,
-      "--",
-      ...programOf(root, adapter, gate),
-    ],
+    [process.execPath, ENTRY, "--managed-v2", dir, "--name", sender, "--root", dir, "--", ...program],
     {
       cwd: root,
       env: {
@@ -104,4 +100,17 @@ function framesOf(dir: string): readonly PipeStreamV2Frame[] {
   return openPipeJournalReader(dir).reader.after(0);
 }
 
-export { brief, ENTRY, env, framesOf, launch, parent, registered, send, sender, source, until };
+export {
+  brief,
+  ENTRY,
+  env,
+  framesOf,
+  launch,
+  launchProgram,
+  parent,
+  registered,
+  send,
+  sender,
+  source,
+  until,
+};

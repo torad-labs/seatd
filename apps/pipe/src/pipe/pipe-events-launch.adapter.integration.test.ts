@@ -2,7 +2,12 @@ import { afterAll, expect, test } from "bun:test";
 import { PIPE_EVENT_CHUNK_BYTES, type PipeEvent, type PipeEventStream } from "@seatd/protocol/pipe-events";
 import { endOwned } from "../acp/_acp-owned-processes.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
-import { LAUNCHER_LIMIT_MS, type LauncherScene, launcherScene } from "./_pipe-launcher-scene.adapter.ts";
+import {
+  LAUNCHER_LIMIT_MS,
+  type LauncherScene,
+  launcherScene,
+  untilSeenToEnd,
+} from "./_pipe-launcher-scene.adapter.ts";
 
 afterAll(endOwned);
 
@@ -76,19 +81,6 @@ test("a plain child retains its bytes, stderr and exit status without a daemon",
   }
 });
 
-/** Whether a process is there: a program the launcher started goes on being, until the launcher has seen it end. */
-function isThere(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ESRCH") {
-      return false;
-    }
-    throw error;
-  }
-}
-
 test(
   "what a caller sends once the program has ended leaves the observation of it complete",
   async () => {
@@ -120,9 +112,7 @@ test(
       await firstChunk(observer.stdout);
       launcher.stdin.write("go\n");
       const pid = Number(new TextDecoder().decode(await firstChunk(launcher.stdout)));
-      while (isThere(pid)) {
-        await Bun.sleep(1);
-      }
+      await untilSeenToEnd(pid);
       launcher.stdin.write("typed after the end\n");
       await launcher.stdin.flush();
       const rest = Bun.concatArrayBuffers(await Array.fromAsync(launcher.stdout));
