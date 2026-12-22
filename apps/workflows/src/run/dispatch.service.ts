@@ -16,6 +16,7 @@ import {
   templateOf,
 } from "./managed.adapter.ts";
 import { answerId, noteAnswer, pendingAnswer } from "./prompt.policy.ts";
+import { noteSteer, pendingSteer } from "./steer.policy.ts";
 import { authorize } from "./values.policy.ts";
 
 function validate(run: Graph, id: string): Effect {
@@ -225,6 +226,36 @@ class ManagedDispatch {
     }
     this.store.update(runId, (graph) => {
       noteAnswer(currentEffect(graph, id), receipt.id, receipt.outcome);
+    });
+  }
+
+  /** Sends the next authorized steer into the turn it is for. A lost reply is asked again under the same id. */
+  async steer(runId: string, id: string): Promise<void> {
+    const prior = currentEffect(this.store.read(runId), id);
+    if (pendingSteer(prior) === undefined) {
+      return;
+    }
+    this.rebind(runId, prior, await command(this.root, { op: "inspect", launchKey: id }));
+    const run = this.store.read(runId);
+    const effect = currentEffect(run, id);
+    const entry = pendingSteer(effect);
+    if (entry === undefined || effect.deadline <= Date.now()) {
+      return;
+    }
+    const input = actionOf(run, effect);
+    const { receipt } = await command(this.root, {
+      ...input,
+      action: { ...input.action, id: entry.id, payload: { text: entry.text } },
+    });
+    if (
+      receipt?.id !== entry.id ||
+      receipt.sender !== effect.seat ||
+      receipt.generation !== effect.generation
+    ) {
+      throw new Error("steer receipt identity mismatch");
+    }
+    this.store.update(runId, (graph) => {
+      noteSteer(currentEffect(graph, id), entry.id, receipt.outcome);
     });
   }
 

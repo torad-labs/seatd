@@ -1,4 +1,4 @@
-import type { ObserveNode } from "@seatd/workflow/plan";
+import type { ObserveNode, Output } from "@seatd/workflow/plan";
 import { observedFrames } from "../adapters/host-files/observation.adapter.ts";
 import type { Captured } from "../adapters/host-files/workflow-files.adapter.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
@@ -6,6 +6,7 @@ import { expire, fail, settle } from "./advance.machine.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { currentEffect } from "./ingress.service.ts";
 import { breakWords, isBreak, project, readsFacts } from "./projection.policy.ts";
+import { translate } from "./translate.service.ts";
 import { digest } from "./values.policy.ts";
 
 interface Reader {
@@ -13,9 +14,15 @@ interface Reader {
   id: string;
   effect: Effect;
   node: ObserveNode;
+  root: string;
+  signal: AbortSignal;
 }
 
-function acceptFrame(reader: Reader, run: Graph, captured: Captured): boolean {
+function acceptFrame(
+  reader: Reader,
+  run: Graph,
+  captured: Captured & { readonly events: readonly Output[] },
+): boolean {
   const { node, store } = reader;
   const { frame } = captured;
   const effect = currentEffect(run, reader.effect.id);
@@ -27,11 +34,12 @@ function acceptFrame(reader: Reader, run: Graph, captured: Captured): boolean {
     return false;
   }
   const event = project(run.plan.translator, frame, node);
-  if (event === undefined) {
-    return false;
+  if (event !== undefined) {
+    store.project(run.id, effect.id, event, frame.seq);
   }
-  store.project(run.id, effect.id, event, frame.seq);
-  if (event.fact !== node.fact) {
+  store.derive(run.id, effect.id, { events: captured.events, seq: frame.seq });
+  const match = [event, ...captured.events].find((heard) => heard?.fact === node.fact);
+  if (match === undefined) {
     return false;
   }
   if (readsFacts(run.plan, effect.node)) {
@@ -42,14 +50,14 @@ function acceptFrame(reader: Reader, run: Graph, captured: Captured): boolean {
       .flatMap((attempt) => store.events(run.id, attempt.id));
   }
   settle(run, effect, {
-    result: { outcome: "accepted", output: event },
+    result: { outcome: "accepted", output: match },
     evidence: digest([effect.binding, frame, effect.facts]),
     at,
   });
   return true;
 }
 
-function observe(reader: Reader): void {
+async function observe(reader: Reader): Promise<void> {
   const { store, id, effect, node } = reader;
   // Disjoint from wire source IDs. Parallel waits must each see the same
   // prefix, while a loop through this node must consume the next match.
@@ -71,22 +79,34 @@ function observe(reader: Reader): void {
     } else if (binding !== effect.binding) {
       throw new Error("observation registration changed");
     }
-    for (const captured of frames) {
+    if (frames.some(({ frame }) => frame.source !== node.source)) {
+      throw new Error("wrong observation source");
+    }
+    const { translator } = store.read(id).plan;
+    const steps = await translate(
+      translator,
+      { state: store.translatorState(id, key), frames: frames.map(({ frame }) => frame) },
+      { root: reader.root, signal: reader.signal, deadline: effect.deadline },
+    );
+    // The run may have been cancelled or expired while its own program read.
+    if (currentEffect(store.read(id), effect.id).state !== "fenced") {
+      return;
+    }
+    for (const [index, captured] of frames.entries()) {
+      const { state, events = [] } = steps[index] ?? {};
       // Expiry must not consume the next frame on behalf of a retry.
       const now = Date.now();
       if (now >= effect.deadline) {
         store.update(id, (run) => expire(run, now));
         return;
       }
-      if (captured.frame.source !== node.source) {
-        throw new Error("wrong observation source");
-      }
       let done = false;
       store.ingest(id, captured.frame, {
         reader: key,
         offset: captured.offset,
+        ...(state !== undefined && { state }),
         apply(run: Graph): void {
-          done = acceptFrame(reader, run, captured);
+          done = acceptFrame(reader, run, { ...captured, events });
         },
       });
       if (done) {
@@ -94,7 +114,7 @@ function observe(reader: Reader): void {
       }
     }
   } catch (error) {
-    if (!(error instanceof Error)) {
+    if (!(error instanceof Error) || reader.signal.aborted) {
       throw error;
     }
     store.update(id, (run) => {

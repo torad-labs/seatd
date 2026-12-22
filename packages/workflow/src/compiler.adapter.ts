@@ -44,11 +44,30 @@ async function bundle(dir: string, entry: string): Promise<string> {
   return code;
 }
 
+const FREEZE = `function freeze(value) {
+      if (value !== null && typeof value === "object") {
+        for (const child of Object.values(value)) freeze(child);
+        Object.freeze(value);
+      }
+      return value;
+    }`;
+/** A translator is called once for each frame, and what it answered for each is kept apart, so every cursor has its state. */
+const REDUCE = `(async () => {
+      let { state } = invocation;
+      const steps = [];
+      for (const frame of invocation.frames) {
+        const { state: next, facts = [] } = (await invoke(freeze({ state, frame }))) ?? {};
+        if (next !== undefined) state = next;
+        steps.push({ state: next, facts });
+      }
+      return steps;
+    })()`;
+
 function pin(code: string): Artifact {
   return { code, sha256: Bun.CryptoHasher.hash("sha256", code, "hex") };
 }
 
-async function compileArtifact(dir: string, run: unknown): Promise<Artifact> {
+async function compileArtifact(dir: string, run: unknown, body = "invoke(invocation)"): Promise<Artifact> {
   if (run === "publish-verified") {
     return pin(PUBLISH_VERIFIED);
   }
@@ -66,15 +85,9 @@ async function compileArtifact(dir: string, run: unknown): Promise<Artifact> {
     dir,
     `
     import { ${run.entry} as invoke } from ${JSON.stringify(run.file)};
-    function freeze(value) {
-      if (value !== null && typeof value === "object") {
-        for (const child of Object.values(value)) freeze(child);
-        Object.freeze(value);
-      }
-      return value;
-    }
+    ${FREEZE}
     const invocation = freeze(JSON.parse(await Bun.stdin.text()));
-    const answer = await invoke(invocation);
+    const answer = await ${body};
     await Bun.write(Bun.stdout, JSON.stringify(answer));`,
   );
   return pin(code);
@@ -116,6 +129,10 @@ export async function buildWorkflow(path: string): Promise<WorkflowPlan> {
       }
     }),
   );
+  if (isRecord(draft.translator) && draft.translator.run !== undefined) {
+    const { run, ...selection } = draft.translator;
+    draft.translator = { ...selection, artifact: await compileArtifact(dir, run, REDUCE) };
+  }
   const result = verifyPlan(draft);
   if (!result.ok) {
     throw new Error(

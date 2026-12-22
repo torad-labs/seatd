@@ -1,6 +1,7 @@
+import { checkMigrations } from "./migration.policy.ts";
 import type { JoinNode, WorkflowFact, WorkflowNode, WorkflowPlan, WorkflowRead } from "./plan.types.ts";
-import { matches, reject, validOutput } from "./schema.policy.ts";
-import { selects, validTranslator } from "./selection.policy.ts";
+import { checkArtifact, matches, reject, validOutput } from "./schema.policy.ts";
+import { hears, validTranslator } from "./selection.policy.ts";
 
 function at(plan: WorkflowPlan, id: string): WorkflowNode {
   const spec = plan.nodes[id];
@@ -150,7 +151,7 @@ function sessionNames(node: WorkflowNode): readonly string[] {
 }
 
 function checkNode(plan: WorkflowPlan, id: string, node: WorkflowNode): void {
-  if (node.kind === "observe" && plan.translator !== undefined && !selects(plan.translator, node.fact)) {
+  if (node.kind === "observe" && plan.translator !== undefined && !hears(plan.translator, node.fact)) {
     reject("translator", "The workflow filters out the awaited fact", [id, node.fact]);
   }
   for (const name of sessionNames(node)) {
@@ -226,6 +227,10 @@ function acyclic(plan: WorkflowPlan): void {
   }
 }
 
+function roles(value: unknown): boolean {
+  return Array.isArray(value) && value.every((role) => typeof role === "string" && role.trim().length > 0);
+}
+
 function checkRecovery(id: string, node: WorkflowNode): void {
   const isCall = node.kind === "activity" || node.kind === "decision";
   if ("diagnostic" in node && (!isCall || node.diagnostic !== "stderr")) {
@@ -234,11 +239,17 @@ function checkRecovery(id: string, node: WorkflowNode): void {
   if ("recovery" in node && ((!isCall && node.kind !== "agent") || node.recovery !== "retry-only")) {
     reject("recovery", "Expected retry-only on an agent, activity or decision", [id]);
   }
+  if ("steers" in node && (node.kind !== "agent" || !roles(node.steers))) {
+    reject("steer", "Only an agent step names the roles that may steer it", [id]);
+  }
 }
 
 function structure(plan: WorkflowPlan): void {
   if (!validTranslator(plan.translator)) {
     reject("translator", "Expected unique fact names and known versioned interfaces", ["translator"]);
+  }
+  if (plan.translator?.artifact !== undefined) {
+    checkArtifact(plan.translator.artifact, "translator");
   }
   at(plan, plan.start);
   if (plan.resolver?.pool.length === 0) {
@@ -255,6 +266,7 @@ function structure(plan: WorkflowPlan): void {
   }
   cases(plan);
   acyclic(plan);
+  checkMigrations(plan);
 }
 
 export { at, joined, sessionNames, structure };

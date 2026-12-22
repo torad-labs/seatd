@@ -47,4 +47,4 @@ function running(id: string, plan: WorkflowPlan = planOf({ work: worker("done") 
   return run;
 }
 
-export { planOf, running, STEP, WAIT, worker };
+export { END, planOf, running, STEP, WAIT, worker };

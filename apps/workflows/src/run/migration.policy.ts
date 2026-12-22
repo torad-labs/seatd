@@ -1,21 +1,200 @@
-import type { WorkflowPlan } from "@seatd/workflow/plan";
-import type { Graph } from "./graph.types.ts";
+import type {
+  CounterMove,
+  FieldSource,
+  Json,
+  Output,
+  PlanMigration,
+  WorkflowNode,
+  WorkflowPlan,
+} from "@seatd/workflow/plan";
+import type { Graph, Version } from "./graph.types.ts";
 import { readsFacts } from "./projection.policy.ts";
-import { checkResult, digest, nodeOf } from "./values.policy.ts";
+import { checkResult, digest, nodeOf, readValue } from "./values.policy.ts";
 
-function checkReaders(run: Graph, proposed: Graph): void {
+/*
+ * Carrying a run into another plan, at a boundary where nothing is running. The new plan says, as data, what its old
+ * steps are called now, where each field of an old output goes, and which bounded edge inherits a spent budget. It is
+ * worked out on a copy and checked whole: an approval still protects the very values it was given for, a budget is
+ * never handed back, and an open question still asks what it asked. Otherwise the run stays as it was.
+ */
+
+type Rename = (id: string) => string;
+type Spec = Omit<PlanMigration, "from">;
+
+function movedField(spec: Spec, node: string, field: string): string {
+  const fields = spec.outputs?.[node] ?? {};
+  const moved = Object.entries(fields).find(([, source]) => "from" in source && source.from === field);
+  return moved?.[0] ?? field;
+}
+
+/** An old step as the new plan would have written it, had it changed nothing but the names. */
+function inNewNames(node: WorkflowNode, spec: Spec, rename: Rename): WorkflowNode {
+  const read = <T extends { readonly node: string; readonly field: string }>(entry: T): T => {
+    const source = rename(entry.node);
+    return { ...entry, node: source, field: movedField(spec, source, entry.field) };
+  };
+  const edges = node.edges.map((edge) => ({
+    ...edge,
+    target: rename(edge.target),
+    ...(edge.exhausted !== undefined && { exhausted: rename(edge.exhausted) }),
+  }));
+  const step = { edges, reads: node.reads.map(read), requires: node.requires.map(rename) };
+  if (node.kind === "human") {
+    return { ...node, ...step, protects: node.protects.map(read) };
+  }
+  return { ...node, ...step };
+}
+
+function checkReaders(run: Graph, proposed: Graph, expected: (id: string) => WorkflowNode): void {
   if (digest([run.plan.translator]) !== digest([proposed.plan.translator])) {
     throw new Error("migration changes the workflow translator");
   }
   // Resuming the same reader against different evidence would reinterpret its watermark.
-  for (const { kind, node, receipt, facts } of run.effects) {
+  for (const [index, { kind, node, receipt, facts }] of proposed.effects.entries()) {
     const pipe = kind === "observe" || kind === "agent";
     const missing = pipe && receipt !== undefined && facts === undefined;
     if (missing && readsFacts(proposed.plan, node)) {
       throw new Error("migration needs a pipe projection not frozen at acceptance");
     }
-    if (kind === "observe" && digest(nodeOf(run, node)) !== digest(nodeOf(proposed, node))) {
+    const prior = run.effects[index]?.node ?? node;
+    if (kind === "observe" && digest(expected(prior)) !== digest(nodeOf(proposed, node))) {
       throw new Error("migration changes a bound observation");
+    }
+    if (kind === "observe" && prior !== node) {
+      throw new Error("migration renames a bound observation");
+    }
+  }
+}
+
+function transformed(output: Output, fields: Readonly<Record<string, FieldSource>>): Output {
+  const next: Record<string, Json> = { ...output };
+  for (const source of Object.values(fields)) {
+    if ("from" in source) {
+      delete next[source.from];
+    }
+  }
+  for (const [field, source] of Object.entries(fields)) {
+    if ("from" in source) {
+      const value = output[source.from];
+      if (value === undefined || !Object.hasOwn(output, source.from)) {
+        throw new Error(`migration reads a missing field: ${source.from}`);
+      }
+      next[field] = value;
+    } else {
+      next[field] = source.value;
+    }
+  }
+  return next;
+}
+
+/** The same run under the new names, with each accepted output in its new shape. Nothing is checked yet. */
+function carried(run: Graph, plan: WorkflowPlan, spec: Spec): Graph {
+  const rename: Rename = (id: string): string => spec.nodes?.[id] ?? id;
+  const refs = (list: readonly Version[]): Version[] =>
+    list.map((ref) => ({ node: rename(ref.node), version: ref.version }));
+  return {
+    ...run,
+    plan,
+    accepted: run.accepted.map((entry) => {
+      const node = rename(entry.node);
+      const output = transformed(entry.output, spec.outputs?.[node] ?? {});
+      return { ...entry, node, output, sources: refs(entry.sources) };
+    }),
+    activations: run.activations.map((step) => ({
+      ...step,
+      node: rename(step.node),
+      sources: refs(step.sources),
+      visible: refs(step.visible),
+      ...(step.branch !== undefined && { branch: { ...step.branch, member: rename(step.branch.member) } }),
+    })),
+    cases: run.cases.map((entry) => ({ ...entry, sources: refs(entry.sources) })),
+    effects: run.effects.map((effect) => ({
+      ...effect,
+      node: rename(effect.node),
+      sources: refs(effect.sources),
+      ...(effect.verifier !== undefined && {
+        verifier: { ...effect.verifier, node: rename(effect.verifier.node) },
+      }),
+    })),
+    counters: countersOf(run, plan, spec),
+  };
+}
+
+type EdgeName = NonNullable<CounterMove["to"]>;
+
+/** Where a spent budget goes: where the plan says, or to the same edge. A dropped edge drops its budget with it. */
+function counterTarget(
+  from: EdgeName,
+  move: CounterMove | undefined,
+  options: { readonly plan: WorkflowPlan; readonly spec: Spec },
+): EdgeName | undefined {
+  const same = { node: options.spec.nodes?.[from.node] ?? from.node, outcome: from.outcome };
+  if (move === undefined) {
+    return same;
+  }
+  const isKept = options.plan.nodes[same.node]?.edges.some((edge) => edge.outcome === same.outcome);
+  if (move.to === undefined && isKept === true) {
+    throw new Error("migration drops the budget of an edge that is still there");
+  }
+  return move.to;
+}
+
+function countersOf(run: Graph, plan: WorkflowPlan, spec: Spec): Record<string, number> {
+  const counters: Record<string, number> = {};
+  for (const [name, count] of Object.entries(run.counters)) {
+    const [node, outcome, fork]: [string, string, number?] = JSON.parse(name);
+    const move = spec.counters?.find((entry) => entry.node === node && entry.outcome === outcome);
+    const to = counterTarget({ node, outcome }, move, { plan, spec });
+    if (to !== undefined) {
+      const used = move?.used ?? count;
+      const bounded = plan.nodes[to.node]?.edges.find((edge) => edge.outcome === to.outcome);
+      const key = JSON.stringify([to.node, to.outcome, fork]);
+      const isTaken = Object.hasOwn(counters, key);
+      if (bounded?.max === undefined || bounded.max < used || used < count || isTaken) {
+        throw new Error("incompatible retry counter");
+      }
+      counters[key] = used;
+    }
+  }
+  return counters;
+}
+
+function readsOf(node: WorkflowNode): WorkflowNode["reads"] {
+  if (node.kind === "human") {
+    return [...node.reads, ...node.protects];
+  }
+  return node.reads;
+}
+
+function checkEvidence(run: Graph, proposed: Graph, expected: (id: string) => WorkflowNode): void {
+  for (const [index, receipt] of proposed.accepted.entries()) {
+    const prior = expected(run.accepted[index]?.node ?? receipt.node);
+    const next = nodeOf(proposed, receipt.node);
+    checkResult(next, receipt);
+    if (
+      next.kind !== prior.kind ||
+      digest(next.requires) !== digest(prior.requires) ||
+      (next.kind === "human" && digest(prior) !== digest(next))
+    ) {
+      throw new Error("migration changes protected evidence");
+    }
+  }
+}
+
+/** A question, open or answered, was about these values. They may have moved, never changed. */
+function checkQuestions(run: Graph, proposed: Graph, expected: (id: string) => WorkflowNode): void {
+  for (const [index, step] of proposed.activations.entries()) {
+    const before = run.activations[index];
+    const node = nodeOf(proposed, step.node);
+    const isAnswered = step.phase === "accepted" && node.kind === "human";
+    if (before !== undefined && (step.phase === "waiting" || isAnswered)) {
+      const inputs = readsOf(node).map((read) => readValue(proposed, structuredClone(step), read));
+      if (step.phase === "waiting" && digest(expected(before.node)) !== digest(node)) {
+        throw new Error("migration changes a frozen case");
+      }
+      if (digest(inputs) !== digest(before.inputs)) {
+        throw new Error("migration changes the values a decision was given");
+      }
     }
   }
 }
@@ -31,35 +210,30 @@ function migrate(run: Graph, plan: WorkflowPlan, options: { at: number; digest: 
   ) {
     throw new Error("migration needs the current plan at a quiescent boundary");
   }
-  const proposed = { ...run, plan };
-  checkReaders(run, proposed);
-  for (const receipt of run.accepted) {
-    const prior = nodeOf(run, receipt.node);
-    const next = nodeOf(proposed, receipt.node);
-    checkResult(next, receipt);
-    if (
-      next.kind !== prior.kind ||
-      digest(next.requires) !== digest(prior.requires) ||
-      (next.kind === "human" && digest(prior) !== digest(next))
-    ) {
-      throw new Error("migration changes protected evidence");
+  const spec: Spec = plan.migrations?.find((entry) => entry.from === run.digest) ?? {};
+  const proposed = carried(run, plan, spec);
+  const expected = (id: string): WorkflowNode =>
+    inNewNames(nodeOf(run, id), spec, (name) => spec.nodes?.[name] ?? name);
+  checkReaders(run, proposed, expected);
+  checkEvidence(run, proposed, expected);
+  checkQuestions(run, proposed, expected);
+  const changes = proposed.accepted.flatMap((entry, index) => {
+    const before = run.accepted[index]?.output;
+    if (digest(before) === digest(entry.output)) {
+      return [];
     }
-  }
-  for (const step of run.activations) {
-    if (step.phase === "waiting" && digest(nodeOf(run, step.node)) !== digest(nodeOf(proposed, step.node))) {
-      throw new Error("migration changes a frozen case");
-    }
-  }
-  for (const [name, count] of Object.entries(run.counters)) {
-    const [node, outcome]: [string, string] = JSON.parse(name);
-    const edge = nodeOf(proposed, node).edges.find((candidate) => candidate.outcome === outcome);
-    if (edge?.max === undefined || edge.max < count) {
-      throw new Error("incompatible retry counter");
-    }
-  }
-  run.plan = plan;
-  run.digest = digest(plan);
-  run.migrations.push({ from: options.digest, to: run.digest, at: options.at });
+    return [
+      { version: entry.version, node: entry.node, before: digest(before), after: digest(entry.output) },
+    ];
+  });
+  const to = digest(plan);
+  Object.assign(run, proposed, { digest: to });
+  run.migrations.push({
+    from: options.digest,
+    to,
+    at: options.at,
+    ...(changes.length > 0 && { changes }),
+  });
 }
 
 export { migrate };

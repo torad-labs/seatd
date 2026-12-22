@@ -4,6 +4,8 @@ import type { WorkflowTranslator } from "./plan.types.ts";
 
 const SOURCE = /^[A-Za-z0-9._:@/-]{1,128}$/u;
 const UNSAFE = /[\p{Cc}\p{Cs}]/u;
+const PUBLISHED = /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*@[1-9]\d*$/u;
+const TRANSLATOR_KEYS = new Set(["facts", "interfaces", "contracts", "derives", "artifact"]);
 const ALWAYS = new Set([
   "turnEnded",
   "promptOpened",
@@ -20,8 +22,14 @@ function selects(translator: WorkflowTranslator | undefined, name: string): bool
   return (
     ALWAYS.has(name) ||
     translator?.facts?.includes(name) === true ||
-    (isCoreName(name) && translator?.interfaces?.some((value) => value === CORE[name]) === true)
+    (isCoreName(name) && translator?.interfaces?.some((value) => value === CORE[name]) === true) ||
+    translator?.interfaces?.some((value) => translator.contracts?.[value]?.includes(name) === true) === true
   );
+}
+
+/** Whether the workflow can ever hear this fact: from the pipe, or from its own translator program. */
+function hears(translator: WorkflowTranslator | undefined, name: string): boolean {
+  return selects(translator, name) || translator?.derives?.includes(name) === true;
 }
 
 function label(value: unknown): value is string {
@@ -32,6 +40,34 @@ function unique(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(label) && new Set(value).size === value.length;
 }
 
+type Contracts = Readonly<Record<string, readonly string[]>>;
+
+/** A published interface is namespaced, so it can never be taken for one of seatd's own or a later one. */
+function contractsOf(value: unknown): Contracts | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const contracts: Record<string, readonly string[]> = {};
+  for (const [name, facts] of Object.entries(value)) {
+    if (!(PUBLISHED.test(name) && unique(facts)) || facts.length === 0 || facts.some(isOurs)) {
+      return undefined;
+    }
+    contracts[name] = facts;
+  }
+  return contracts;
+}
+
+function isOurs(name: string): boolean {
+  return isCoreName(name) || ALWAYS.has(name);
+}
+
+/** What a program derives is a name of its own: neither seatd's evidence nor a fact the pipe itself publishes. */
+function validDerived(value: unknown, translator: object): boolean {
+  return (
+    unique(value) && value.length > 0 && !value.some((name) => isOurs(name) || selects(translator, name))
+  );
+}
+
 function validTranslator(value: unknown): boolean {
   if (value === undefined) {
     return true;
@@ -39,12 +75,19 @@ function validTranslator(value: unknown): boolean {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return false;
   }
-  const interfaces = new Set<string>(Object.values(CORE));
+  let contracts: Contracts | undefined = {};
+  if ("contracts" in value) {
+    contracts = contractsOf(value.contracts);
+  }
+  const known = new Set<string>([...Object.values(CORE), ...Object.keys(contracts ?? {})]);
   return (
-    Object.keys(value).every((key) => key === "facts" || key === "interfaces") &&
+    contracts !== undefined &&
+    Object.keys(value).every((key) => TRANSLATOR_KEYS.has(key)) &&
     (!("facts" in value) || unique(value.facts)) &&
     (!("interfaces" in value) ||
-      (unique(value.interfaces) && value.interfaces.every((name) => interfaces.has(name))))
+      (unique(value.interfaces) && value.interfaces.every((name) => known.has(name)))) &&
+    "derives" in value === "artifact" in value &&
+    (!("derives" in value) || validDerived(value.derives, value))
   );
 }
 
@@ -74,4 +117,4 @@ function validObserver(node: Record<string, unknown>): boolean {
   );
 }
 
-export { selects, validObserver, validTranslator };
+export { hears, selects, validObserver, validTranslator };

@@ -8,6 +8,7 @@ import { newRun, stopRun } from "../run/graph.machine.ts";
 import type { Graph, Principal } from "../run/graph.types.ts";
 import { migrate } from "../run/migration.policy.ts";
 import { answerPrompt } from "../run/prompt.policy.ts";
+import { steer } from "../run/steer.policy.ts";
 import { digest } from "../run/values.policy.ts";
 import { authenticate } from "./authority.adapter.ts";
 
@@ -34,7 +35,7 @@ function description(run: Graph, actor: Principal, coordinator?: Coordinator): u
     cleanup: effect.cleanup,
     reason: effect.reason,
     evidence: effect.evidence,
-    ...(actor.kind === "host" && { prompts: effect.proof.prompts }),
+    ...(actor.kind === "host" && { prompts: effect.proof.prompts, steers: effect.proof.steers }),
     ...(coordinator !== undefined &&
       actor.kind === "host" &&
       (effect.kind === "observe" || (run.plan.translator !== undefined && effect.session !== undefined)) && {
@@ -83,6 +84,32 @@ function begin(coordinator: Coordinator, id: string, options: { actor: Principal
   return description(run, options.actor);
 }
 
+function answered(run: Graph, request: JsonObject, options: { actor: Principal; caseId: string }): void {
+  const { actor, caseId } = options;
+  const { answer } = request;
+  const isPrompt = run.effects.some((effect) => effect.proof.prompts.some((prompt) => prompt.id === caseId));
+  if (isPrompt && isJsonObjectValue(answer)) {
+    answerPrompt(run, caseId, { actor, answer, at: Date.now() });
+  } else {
+    resolveCase(run, caseId, { actor, result: resolution(request), at: Date.now() });
+  }
+}
+
+function change(run: Graph, request: JsonObject, actor: Principal): void {
+  const { action, caseId, effect, text } = request;
+  if (action === "steer" && typeof effect === "string" && typeof text === "string") {
+    steer(run, effect, { actor, text, at: Date.now() });
+  } else if (action === "resolve" && typeof caseId === "string") {
+    answered(run, request, { actor, caseId });
+  } else if (actor.kind === "host" && action === "cancel") {
+    stopRun(run, { status: "cancelled", reason: "cancelled by host" });
+  } else if (actor.kind === "host" && action === "migrate" && typeof request.digest === "string") {
+    migrate(run, verified(request.plan), { at: Date.now(), digest: request.digest });
+  } else {
+    throw new Error("invalid or unauthorized workflow command");
+  }
+}
+
 function execute(
   coordinator: Coordinator,
   request: JsonObject,
@@ -90,7 +117,7 @@ function execute(
   authenticated: () => AbortSignal,
 ): unknown {
   const { store } = coordinator;
-  const { action, id, caseId, answer } = request;
+  const { action, id } = request;
   if (actor.kind === "seat" && action !== "show") {
     throw new Error("a session may observe its run only");
   }
@@ -117,24 +144,7 @@ function execute(
     return description(run, actor, coordinator);
   }
   return description(
-    store.update(id, (run) => {
-      if (action === "resolve" && typeof caseId === "string") {
-        if (
-          isJsonObjectValue(answer) &&
-          run.effects.some((effect) => effect.proof.prompts.some((prompt) => prompt.id === caseId))
-        ) {
-          answerPrompt(run, caseId, { actor, answer, at: Date.now() });
-        } else {
-          resolveCase(run, caseId, { actor, result: resolution(request), at: Date.now() });
-        }
-      } else if (actor.kind === "host" && action === "cancel") {
-        stopRun(run, { status: "cancelled", reason: "cancelled by host" });
-      } else if (actor.kind === "host" && action === "migrate" && typeof request.digest === "string") {
-        migrate(run, verified(request.plan), { at: Date.now(), digest: request.digest });
-      } else {
-        throw new Error("invalid or unauthorized workflow command");
-      }
-    }),
+    store.update(id, (run) => change(run, request, actor)),
     actor,
   );
 }

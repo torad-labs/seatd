@@ -67,3 +67,38 @@ test("observers need a pinned source, canonical directory, deadline and immutabl
     expect(verifyPlan({ ...plan, nodes }).ok).toBe(false);
   }
 });
+
+test("a published interface is heard by its own contract and cannot pose as one of seatd's", () => {
+  const contracts = { "torad/experiment@1": ["step", "loss"] };
+  const plan = workflow("watch", observe("seen", { ...receipt, fact: "loss" }));
+  const published = { interfaces: ["torad/experiment@1"], contracts };
+  expect(verifyPlan({ ...plan, translator: published }).ok).toBe(true);
+  expect(selects(published, "loss")).toBe(true);
+  expect(selects({ contracts }, "loss")).toBe(false);
+  for (const invalid of [
+    { interfaces: ["torad/experiment@2"], contracts },
+    { interfaces: ["experiment@1"], contracts: { "experiment@1": ["loss"] } },
+    { interfaces: ["torad/experiment@1"], contracts: { "torad/experiment@1": ["turnEnded"] } },
+    { interfaces: ["torad/experiment@1"], contracts: { "torad/experiment@1": [] } },
+  ]) {
+    expect(verifyPlan({ ...plan, translator: { facts: ["loss"], ...invalid } }).ok).toBe(false);
+  }
+});
+
+test("a translator program declares what it derives, and none of it can be taken for evidence", () => {
+  const code = "0";
+  const artifact = { code, sha256: Bun.CryptoHasher.hash("sha256", code, "hex") };
+  const plan = workflow("watch", observe("seen", { ...receipt, fact: "stalled" }));
+  expect(verifyPlan({ ...plan, translator: { derives: ["stalled"], artifact } }).ok).toBe(true);
+  for (const invalid of [
+    { derives: ["other"], artifact },
+    { derives: ["stalled"] },
+    { facts: ["stalled"], artifact },
+    { derives: ["stalled", "turnEnded"], artifact },
+    { derives: ["stalled", "progress"], artifact },
+    { derives: ["stalled"], facts: ["stalled"], artifact },
+    { derives: ["stalled"], artifact: { ...artifact, sha256: "0" } },
+  ]) {
+    expect(verifyPlan({ ...plan, translator: invalid }).ok).toBe(false);
+  }
+});

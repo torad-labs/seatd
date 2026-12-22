@@ -269,6 +269,7 @@ function workflow(name: string, body: Fragment, options: WorkflowOptions = {}): 
     sessions: Object.fromEntries(graph.sessions),
     cases: options.cases ?? [],
     ...(options.translator !== undefined && { translator: options.translator }),
+    ...(options.migrations !== undefined && { migrations: options.migrations }),
   };
 }
 

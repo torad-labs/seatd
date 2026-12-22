@@ -25,6 +25,20 @@ interface Proof {
   opening?: string;
   entry?: string;
   prompts: Prompt[];
+  steers?: Steer[];
+}
+
+/** Words the host or a role the step names sent into its running turn. Only these may share its reply. */
+interface Steer {
+  readonly id: string;
+  readonly text: string;
+  readonly actor: Principal;
+  /** What the pipe's ledger answered; until then it may not have been sent. */
+  receipt?: string;
+  /** The journal's own record of it, and of the turn it joined. */
+  action?: number;
+  entry?: string;
+  isRefused?: boolean;
 }
 
 type Principal =
@@ -131,7 +145,25 @@ interface Graph {
   caseEvents?: { kind: "opened" | "expired"; id: string }[];
   readonly effects: Effect[];
   readonly counters: Record<string, number>;
-  readonly migrations: { from: string; to: string; at: number }[];
+  readonly migrations: {
+    from: string;
+    to: string;
+    at: number;
+    /** Accepted outputs the plan gave another shape, each by digest before and after. */
+    changes?: { version: number; node: string; before: string; after: string }[];
+  }[];
 }
 
-export type { Acceptance, Activation, Branch, Effect, Graph, Intervention, Principal, Prompt, Version };
+export type {
+  Acceptance,
+  Activation,
+  Branch,
+  Effect,
+  Graph,
+  Intervention,
+  Principal,
+  Prompt,
+  Proof,
+  Steer,
+  Version,
+};

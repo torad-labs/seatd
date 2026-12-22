@@ -12,7 +12,7 @@ import { verified } from "./commands.service.ts";
 import { exchange } from "./socket.adapter.ts";
 
 const USAGE =
-  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | cancel ID | migrate ID PLAN --from DIGEST";
+  "seatd workflow build FILE [-o PLAN] | check PLAN | test PLAN [CASE] | replay PLAN CASE [EDITED] | run PLAN [--id ID] | list | show ID | case-event ID CURSOR | resolve ID CASE ANSWER_JSON | steer ID EFFECT TEXT | cancel ID | migrate ID PLAN --from DIGEST";
 
 function flag(args: string[], key: string): string | undefined {
   const matches = (word: string): boolean => word === key || word.startsWith(`${key}=`);
@@ -126,6 +126,7 @@ function validateCommand(
     "case-event": 3,
     cancel: 2,
     resolve: 4,
+    steer: 4,
     migrate: 3,
   };
   if (
@@ -166,6 +167,8 @@ async function client(argv: readonly string[]): Promise<unknown> {
     request = { id: first, plan: await runnable(second), digest: need(from) };
   } else if (action === "case-event") {
     request = { id: first, cursor: Number(need(second)) };
+  } else if (action === "steer") {
+    request = { id: first, effect: need(second), text: need(third) };
   } else if (action === "resolve") {
     request = { id: first, caseId: need(second), answer: JSON.parse(need(third)) };
   }

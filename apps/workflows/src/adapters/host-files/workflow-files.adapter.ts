@@ -50,11 +50,22 @@ function publish(path: string, text: string): void {
   }
 }
 
-async function materialize(root: string, artifact: Artifact): Promise<string> {
+function artifactPath(root: string, artifact: Artifact): string {
   if (Bun.CryptoHasher.hash("sha256", artifact.code, "hex") !== artifact.sha256) {
     throw new Error("artifact digest mismatch");
   }
-  const path = `${root}/workflow-${artifact.sha256}.mjs`;
+  return `${root}/workflow-${artifact.sha256}.mjs`;
+}
+
+/** Into a directory of the caller's own, which has no earlier copy to trust or replace. */
+function materializeOnce(root: string, artifact: Artifact): string {
+  const path = artifactPath(root, artifact);
+  publish(path, artifact.code);
+  return path;
+}
+
+async function materialize(root: string, artifact: Artifact): Promise<string> {
+  const path = artifactPath(root, artifact);
   if (!(await Bun.file(path).exists()) || (await Bun.file(path).text()) !== artifact.code) {
     publish(path, artifact.code);
   }
@@ -126,6 +137,7 @@ export {
   isPartOfLine,
   journalPlace,
   materialize,
+  materializeOnce,
   publish,
   readFrames,
   removeSocket,

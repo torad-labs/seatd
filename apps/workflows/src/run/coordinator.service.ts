@@ -139,8 +139,9 @@ class Coordinator {
       return;
     }
     if (original.state === "actuated") {
-      await ingest(this.store, id, original);
+      await ingest({ store: this.store, id, effect: original, root: this.root, signal });
       await this.managed.answer(id, original.id);
+      await this.managed.steer(id, original.id);
       return;
     }
     const isNew = original.state === "intended";
@@ -157,7 +158,7 @@ class Coordinator {
     }
     const spec = nodeOf(run, effect.node);
     if (spec.kind === "observe") {
-      observe({ store: this.store, id, effect, node: spec });
+      await observe({ store: this.store, id, effect, node: spec, root: this.root, signal });
       return;
     }
     if (!isNew && spec.kind === "activity" && (spec.effect ?? "reconcile") === "reconcile") {

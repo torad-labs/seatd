@@ -3,9 +3,57 @@ type Json = null | boolean | number | string | readonly Json[] | { readonly [key
 type Output = Readonly<Record<string, Json>>;
 type ResultSchema = Readonly<Record<string, "boolean" | "number" | "string" | "array" | "object" | "json">>;
 
+interface Artifact {
+  /** Self-contained Bun ESM program: one JSON request on stdin, one JSON answer on stdout. */
+  readonly code: string;
+  readonly sha256: string;
+}
+
 interface WorkflowTranslator {
   readonly facts?: readonly string[];
   readonly interfaces?: readonly string[];
+  /** Published interfaces seatd does not own: each versioned name with the facts it promises. */
+  readonly contracts?: Readonly<Record<string, readonly string[]>>;
+  /** The names of the facts `artifact` may publish. Never a core fact's: a program's word is not evidence. */
+  readonly derives?: readonly string[];
+  /** A pinned reducer over the pipe's frames, run once per committed batch of them. */
+  readonly artifact?: Artifact;
+}
+
+/** What a translator program is given for each frame, in order. It must be pure: a restart runs it again. */
+interface TranslatorStep {
+  readonly state: Json;
+  readonly frame: Output;
+}
+
+interface TranslatorAnswer {
+  /** Kept with the cursor and handed to the next frame. */
+  readonly state?: Json;
+  readonly facts?: readonly { readonly fact: string; readonly payload: Output }[];
+}
+
+/** Where a field of a migrated output comes from: a field of the old output, or a value written here. */
+type FieldSource = { readonly from: string } | { readonly value: Json };
+
+interface CounterMove {
+  /** The old plan's names. */
+  readonly node: string;
+  readonly outcome: string;
+  /** Absent: the edge is gone, and its budget with it. */
+  readonly to?: { readonly node: string; readonly outcome: string };
+  /** Traversals already spent; never fewer than the run has made. */
+  readonly used?: number;
+}
+
+/** How a run pinned to another plan is carried into this one. Data only, checked before any of it is applied. */
+interface PlanMigration {
+  /** The digest of the plan the run has now. */
+  readonly from: string;
+  /** Old node ids that have another name here. */
+  readonly nodes?: Readonly<Record<string, string>>;
+  /** By this plan's node id. A field not listed keeps its old value. */
+  readonly outputs?: Readonly<Record<string, Readonly<Record<string, FieldSource>>>>;
+  readonly counters?: readonly CounterMove[];
 }
 
 interface SessionTemplate {
@@ -30,12 +78,6 @@ interface WorkflowEdge {
   /** At most max traversals, then redirect to exhausted instead. */
   readonly max?: number;
   readonly exhausted?: string;
-}
-
-interface Artifact {
-  /** Self-contained Bun ESM program: one Invocation on stdin, one CallResult on stdout. */
-  readonly code: string;
-  readonly sha256: string;
 }
 
 interface Invocation {
@@ -77,6 +119,8 @@ interface AgentNode extends Wait {
   readonly kind: "agent";
   readonly session: string;
   readonly prompt: string;
+  /** The roles that may steer this step's running turn, besides the host. Absent: nobody may. */
+  readonly steers?: readonly string[];
 }
 
 interface GateNode extends Wait {
@@ -146,6 +190,8 @@ interface WorkflowFact extends CallResult {
     readonly actionId: string;
     readonly generation: number;
     readonly ndjson: string;
+    /** The steers the coordinator sent into the turn, as it sent them. */
+    readonly steers?: readonly { readonly id: string; readonly text: string }[];
   };
   readonly node: string;
   readonly role?: string;
@@ -174,6 +220,7 @@ interface WorkflowPlan {
   readonly sessions: Readonly<Record<string, SessionTemplate>>;
   readonly cases: readonly WorkflowCase[];
   readonly translator?: WorkflowTranslator;
+  readonly migrations?: readonly PlanMigration[];
 }
 
 interface Diagnostic {
@@ -207,8 +254,10 @@ export type {
   CallNode,
   CallResult,
   CaseNode,
+  CounterMove,
   Demand,
   Diagnostic,
+  FieldSource,
   ForkNode,
   GateNode,
   Invocation,
@@ -216,9 +265,12 @@ export type {
   Json,
   ObserveNode,
   Output,
+  PlanMigration,
   ResultSchema,
   SessionTemplate,
   TerminalNode,
+  TranslatorAnswer,
+  TranslatorStep,
   Verification,
   WorkflowCase,
   WorkflowEdge,

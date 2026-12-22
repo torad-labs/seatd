@@ -1,6 +1,11 @@
 import { MAX_FRAME_BYTES } from "@seatd/protocol/limits";
-import type { CallNode, CallResult, Invocation } from "@seatd/workflow/plan";
-import { materialize } from "../adapters/host-files/workflow-files.adapter.ts";
+import type { Artifact, CallNode, CallResult, Invocation } from "@seatd/workflow/plan";
+import { validOutput } from "@seatd/workflow/verify";
+import {
+  materialize,
+  materializeOnce,
+  replayDirectory,
+} from "../adapters/host-files/workflow-files.adapter.ts";
 import { stopHost } from "../composition/platform.ts";
 import { checkResult } from "./values.policy.ts";
 
@@ -22,12 +27,16 @@ function failureReason(code: number, stderr: string): string {
   return `${reason}: ${text.slice(0, DIAGNOSTIC_LIMIT).replace(SPACE, " ")}`;
 }
 
-async function bounded(stream: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<string> {
+async function bounded(
+  stream: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  limit: number,
+): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal })) {
     size += chunk.length;
-    if (size > MAX_FRAME_BYTES) {
+    if (size > limit) {
       throw new Error("activity exceeded result frame limit");
     }
     chunks.push(chunk);
@@ -35,27 +44,32 @@ async function bounded(stream: ReadableStream<Uint8Array>, signal: AbortSignal):
   return new TextDecoder("utf-8", { fatal: true }).decode(Bun.concatArrayBuffers(chunks));
 }
 
-async function invoke(
-  node: CallNode,
-  invocation: Invocation,
-  options: {
-    root: string;
-    deadline: number;
-    signal: AbortSignal;
-  },
-): Promise<CallResult> {
-  const path = await materialize(options.root, node.artifact);
+interface Host {
+  readonly root: string;
+  readonly deadline: number;
+  readonly signal: AbortSignal;
+  readonly isDiagnosed?: boolean;
+  readonly limit?: number;
+}
+
+function environment(): Record<string, string> {
+  return Object.fromEntries([
+    ["BUN_BE_BUN", "1"],
+    ["PATH", process.env.PATH ?? ""],
+  ]);
+}
+
+/** One pinned program, given one JSON request in a process group of its own, for one JSON answer. */
+async function host(artifact: Artifact, request: unknown, options: Host): Promise<unknown> {
+  const path = await materialize(options.root, artifact);
   const remaining = options.deadline - Date.now();
   if (remaining <= 0 || options.signal.aborted) {
     throw new Error("invocation expired");
   }
   const child = Bun.spawn([process.execPath, "--no-install", path], {
-    env: Object.fromEntries([
-      ["BUN_BE_BUN", "1"],
-      ["PATH", process.env.PATH ?? ""],
-    ]),
+    env: environment(),
     detached: true,
-    stdin: new Blob([JSON.stringify(invocation)]),
+    stdin: new Blob([JSON.stringify(request)]),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -69,19 +83,21 @@ async function invoke(
     const stopped = Promise.withResolvers<never>();
     reads.signal.addEventListener("abort", () => stopped.reject(reads.signal.reason), { once: true });
     const [code, answer, stderr] = await Promise.race([
-      Promise.all([child.exited, bounded(child.stdout, reads.signal), bounded(child.stderr, reads.signal)]),
+      Promise.all([
+        child.exited,
+        bounded(child.stdout, reads.signal, options.limit ?? MAX_FRAME_BYTES),
+        bounded(child.stderr, reads.signal, MAX_FRAME_BYTES),
+      ]),
       stopped.promise,
     ]);
     if (code !== 0 || options.signal.aborted || Date.now() > options.deadline) {
       let diagnostic = "";
-      if (code !== 0 && node.diagnostic === "stderr") {
+      if (code !== 0 && options.isDiagnosed === true) {
         diagnostic = stderr;
       }
       throw new Error(failureReason(code, diagnostic));
     }
-    const result: CallResult = JSON.parse(answer);
-    checkResult(node, result);
-    return result;
+    return JSON.parse(answer);
   } finally {
     clearTimeout(timer);
     options.signal.removeEventListener("abort", abort);
@@ -91,4 +107,42 @@ async function invoke(
   }
 }
 
-export { invoke };
+async function invoke(node: CallNode, invocation: Invocation, options: Host): Promise<CallResult> {
+  const answer = await host(node.artifact, invocation, {
+    ...options,
+    isDiagnosed: node.diagnostic === "stderr",
+  });
+  return resultOf(node, answer);
+}
+
+function resultOf(node: CallNode, answer: unknown): CallResult {
+  if (
+    answer === null ||
+    typeof answer !== "object" ||
+    !("outcome" in answer && typeof answer.outcome === "string") ||
+    !("output" in answer && validOutput(node.result, answer.output))
+  ) {
+    throw new Error("missing or invalid workflow result field");
+  }
+  const result = { outcome: answer.outcome, output: answer.output };
+  checkResult(node, result);
+  return result;
+}
+
+/** The same program for a simulation, which runs no coordinator and waits for nothing else. */
+function hostOnce(artifact: Artifact, request: unknown, timeout: number): unknown {
+  using directory = replayDirectory();
+  const child = Bun.spawnSync([process.execPath, "--no-install", materializeOnce(directory.path, artifact)], {
+    env: environment(),
+    stdin: new TextEncoder().encode(JSON.stringify(request)),
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout,
+  });
+  if (!child.success) {
+    throw new Error(failureReason(child.exitCode, ""));
+  }
+  return JSON.parse(child.stdout.toString());
+}
+
+export { host, hostOnce, invoke };
