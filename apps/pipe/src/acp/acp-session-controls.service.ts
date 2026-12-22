@@ -23,6 +23,7 @@ import { appliedListOf } from "./acp-mcp-status.policy.ts";
 import { writeMcpStatus } from "./acp-mcp-status.service.ts";
 import type { LiveSession } from "./acp-open.service.ts";
 import {
+  DECLARED_FEATURE_NAMES,
   isQueued,
   isServedOn,
   isServedWhileAgyOpen,
@@ -111,6 +112,7 @@ async function handleInitializeControl(
   state.deps.writeLine(
     initializedResponse(requestId, {
       commands: slashCommandsOf(state),
+      capabilities: DECLARED_FEATURE_NAMES,
       roster: live?.roster,
       prefix: state.deps.prefix,
       hasAppliedMcp,

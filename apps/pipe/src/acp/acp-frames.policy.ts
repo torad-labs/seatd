@@ -1,7 +1,7 @@
 import type { JsonRecord, JsonValue, SessionLook, TurnEnd, TurnUsage } from "./acp.types.ts";
 import { hasNonZeroUsage } from "./acp-control.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
-import { DECLARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
+import { SHARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
 import { STOPPED_REASON, stoppedResultFieldsOf } from "./acp-stop-reason.policy.ts";
 
 /*
@@ -32,7 +32,7 @@ function systemInitFrame(context: FrameContext, look: SessionLook): JsonRecord {
     ["plugins", []],
     ["agents", []],
     ["claude_code_version", look.version],
-    ["capabilities", [...DECLARED_FEATURE_NAMES]],
+    ["capabilities", look.capabilities ?? SHARED_FEATURE_NAMES],
     ["apiKeySource", "none"],
     ["uuid", context.uuid()],
     ["session_id", context.sessionId],

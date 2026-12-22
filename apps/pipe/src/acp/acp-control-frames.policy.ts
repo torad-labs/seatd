@@ -5,7 +5,7 @@ import { wireObject } from "./acp-json.policy.ts";
 import type { CanUseToolMcpMetadata } from "./acp-mcp-cards.policy.ts";
 import { mcpStatusRecordOf } from "./acp-mcp-status.policy.ts";
 import type { AppliedMcpServer } from "./acp-mcp-status.types.ts";
-import { DECLARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
+import { SHARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
 import type { ActiveTaskSummary, TrackedTaskKind } from "./acp-task.types.ts";
 
 /*
@@ -59,6 +59,7 @@ function initializedResponse(
     readonly commands: readonly AgyCommand[];
     readonly roster: AgyRoster | undefined;
     readonly prefix: string;
+    readonly capabilities?: readonly string[];
     readonly hasAppliedMcp: boolean;
     readonly version: string;
     readonly permissionMode?: string | undefined;
@@ -76,7 +77,7 @@ function initializedResponse(
       ["models", desktopModelsOf(options.roster, options)],
       ["account", {}],
       ["claude_code_version", options.version],
-      ["capabilities", [...DECLARED_FEATURE_NAMES]],
+      ["capabilities", options.capabilities ?? SHARED_FEATURE_NAMES],
       ["current_permission_mode", options.permissionMode],
       ["session_state", "idle"],
       ["pid", options.pid],

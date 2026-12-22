@@ -208,8 +208,12 @@ type UnservedRequest = UnservedRow[0];
  * to an `agy` session. So the translator lists exactly the features it serves, each with the requests it serves for
  * it, and `acp-request-decisions.policy.test.ts` holds each to Desktop's recorded feature names.
  */
-const DECLARED_FEATURES: readonly (readonly [string, readonly ServedOn<Route>[]])[] = [
+const SHARED_FEATURES: readonly (readonly [string, readonly ServedOn<Route>[]])[] = [
   ["update_queued_message_v1", ["update_queued_message"]],
+];
+const SHARED_FEATURE_NAMES = SHARED_FEATURES.map(([feature]) => feature);
+const DECLARED_FEATURES: typeof SHARED_FEATURES = [
+  ...SHARED_FEATURES,
   ["mcp_read_resource_v1", ["mcp_read_resource"]],
   ["mcp_tool_ui_meta_v1", ["mcp_status"]],
 ];
@@ -301,5 +305,7 @@ export {
   keepsOrderWithMessages,
   NOTHING_TO_DO,
   requestNameOf,
+  SHARED_FEATURE_NAMES,
+  SHARED_FEATURES,
   unservedAnswerOf,
 };
