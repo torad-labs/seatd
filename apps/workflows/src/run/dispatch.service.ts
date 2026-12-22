@@ -5,6 +5,7 @@ import { fail } from "./advance.machine.ts";
 import { membersOf } from "./capacity.policy.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { currentEffect } from "./ingress.service.ts";
+import { launched } from "./launch.service.ts";
 import {
   actionOf,
   adopted,
@@ -13,7 +14,6 @@ import {
   DaemonRefusal,
   matchesTemplate,
   ready,
-  templateOf,
 } from "./managed.adapter.ts";
 import { answerId, noteAnswer, pendingAnswer } from "./prompt.policy.ts";
 import { noteSteer, pendingSteer } from "./steer.policy.ts";
@@ -50,7 +50,10 @@ class ManagedDispatch {
       throw new Error("workflow reservation was released");
     }
     validate(this.store.read(run.id), id);
-    const receipt = await command(this.root, templateOf(run, effect));
+    const receipt = await launched(this, run, effect);
+    if (receipt === undefined) {
+      return;
+    }
     this.store.update(run.id, (graph) => {
       const target = currentEffect(graph, id);
       target.isLaunched = true;

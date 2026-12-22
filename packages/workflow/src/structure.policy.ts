@@ -1,6 +1,6 @@
 import { checkMigrations } from "./migration.policy.ts";
 import type { JoinNode, WorkflowFact, WorkflowNode, WorkflowPlan, WorkflowRead } from "./plan.types.ts";
-import { checkArtifact, matches, reject, validOutput } from "./schema.policy.ts";
+import { checkArtifact, matches, reject, text, validOutput } from "./schema.policy.ts";
 import { hears, validTranslator } from "./selection.policy.ts";
 
 function at(plan: WorkflowPlan, id: string): WorkflowNode {
@@ -245,6 +245,9 @@ function checkRecovery(id: string, node: WorkflowNode): void {
 }
 
 function structure(plan: WorkflowPlan): void {
+  if (plan.group !== undefined && !text(plan.group)) {
+    reject("group", "Expected the name of a seat group", ["group"]);
+  }
   if (!validTranslator(plan.translator)) {
     reject("translator", "Expected unique fact names and known versioned interfaces", ["translator"]);
   }

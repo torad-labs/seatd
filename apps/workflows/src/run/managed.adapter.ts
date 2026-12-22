@@ -1,5 +1,6 @@
 import { connectToDaemon } from "@seatd/client/fleet-connection";
 import { managed } from "@seatd/client/seatd-client";
+import { ERROR_CODE } from "@seatd/protocol/error-codes";
 import {
   MANAGED_UNKNOWN_LAUNCH,
   type ManagedLaunch,
@@ -12,7 +13,15 @@ import type { Effect, Graph } from "./graph.types.ts";
 import { recoveryBrief } from "./resolver.policy.ts";
 import { nodeOf } from "./values.policy.ts";
 
-class DaemonRefusal extends Error {}
+class DaemonRefusal extends Error {
+  /** The daemon cannot read the request or does not offer what it asks for, so the same one is refused again. */
+  readonly isMalformed: boolean;
+
+  constructor(refusal: { readonly error: string; readonly reason: string }) {
+    super(refusal.reason);
+    this.isMalformed = refusal.error === ERROR_CODE.malformed;
+  }
+}
 
 async function command<R extends ManagedRequest>(root: string, request: R): Promise<ManagedReply<R["op"]>> {
   const link = await connectToDaemon({ rootFlag: root, env: {} });
@@ -25,7 +34,7 @@ async function command<R extends ManagedRequest>(root: string, request: R): Prom
       return reply.value;
     }
     if (reply.error.kind === "refused") {
-      throw new DaemonRefusal(reply.error.reason);
+      throw new DaemonRefusal(reply.error);
     }
     throw new Error("managed command outcome unknown");
   } finally {
@@ -47,6 +56,7 @@ function templateOf(run: Graph, effect: Effect): Extract<ManagedRequest, { op: "
     throw new Error("missing launch template");
   }
   const { argv, adapter } = template;
+  const { group } = run.plan;
   let { cwd, workspace } = template;
   // A retiring generation cannot take input again. Start a fresh generation
   // in the same run-private workspace only once its predecessor is settled.
@@ -67,6 +77,7 @@ function templateOf(run: Graph, effect: Effect): Extract<ManagedRequest, { op: "
     launchKey: id,
     session: `${run.id}:${session}`,
     seat: seatOf(id),
+    ...(group !== undefined && { group }),
     template: { id: session, argv, cwd, workspace, adapter },
   };
 }

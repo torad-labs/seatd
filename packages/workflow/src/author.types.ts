@@ -31,6 +31,8 @@ interface Implementation {
 }
 
 interface WorkflowOptions {
+  /** The seat group every session of the run starts in. */
+  group?: string;
   translator?: SourceTranslator;
   migrations?: WorkflowPlan["migrations"];
   cases?: readonly WorkflowCase[];

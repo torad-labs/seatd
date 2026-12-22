@@ -215,6 +215,11 @@ interface WorkflowPlan {
   };
   readonly version: 1;
   readonly name: string;
+  /**
+   * The seat group every session of the run starts in, whichever step or resolver starts it. The daemon judges the
+   * name. Absent: each session runs under its own scope's caps alone.
+   */
+  readonly group?: string;
   readonly start: string;
   readonly nodes: Readonly<Record<string, WorkflowNode>>;
   readonly sessions: Readonly<Record<string, SessionTemplate>>;

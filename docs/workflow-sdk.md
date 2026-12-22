@@ -64,6 +64,8 @@ export default workflow("publish", flow(
   [harness profile](harness-profiles.md) names with `pipeAdapter`. The adapter
   `"terminal"` runs the program in a [terminal a person can take over](managed-pipes.md#terminal-sessions).
   A turn a person spoke in is not the step's own, so its reply is not accepted and the attempt fails.
+- `workflow(name, fragment, { group: "batch" })` puts every session of the run in that
+  [seat group](#a-seat-group-for-the-run), under its caps.
 - `steers` on an agent names the roles that may add to its running turn with
   `seatd workflow steer`; `[]` lets only the host, and without it nobody may. The run
   records each steer before sending it, and only for the turn that runs: one that comes after that turn is refused,
@@ -106,6 +108,32 @@ export default workflow("publish", flow(
   `250ms`, `30s`, `5m`, `1h` or `2d`. `attempts` includes the initial attempt
   and defaults to one. A retry budget is not permission to repeat an
   activity whose outcome is uncertain.
+
+## A seat group for the run
+
+A workflow can name the [seat group](deployment.md#cgroup-limits-and-seat-groups) its sessions run in, so
+that all of them together stay under that group's caps:
+
+```ts
+export default workflow("publish", flow(draft, approve, publish), { group: "batch" });
+```
+
+The group is the run's, not a session's: every session a step, a verifier, a `decide` pool or the resolver
+starts goes in it, and none can be left out. It is the plan's optional `group`, frozen with the run by the
+plan's digest, so a launch asked for again after a restart names the same one. A plan without it runs as
+before, each session under its own scope's caps alone.
+
+- Set the caps with `seatd groupSet`. Naming a group sets none, and a group nobody has capped limits nothing.
+  [Managed pipes](managed-pipes.md#groups) says what a group holds on each platform.
+- `check` only asks that the name is not empty, since the daemon judges names. The first launch the
+  daemon cannot place ends the run as `abort`, with the reason in `seatd workflow show ID`: a daemon that does not
+  list `managed-launch-group-v1`, or a name that is no group's. No session is started outside the group.
+- The group holds sessions. Pinned activities and decisions are the coordinator's own children and run under the
+  limits of its service.
+- To move a run to another group, [migrate](#changing-the-plan-of-a-running-workflow) it to a plan that names that
+  one. Sessions launched from then on start there.
+- A coordinator from before this field ignores it, so one still running after an
+  [upgrade](deployment.md#upgrading-or-restarting-the-daemon-without-losing-seats) must be restarted first.
 
 ## Observing pipes
 
