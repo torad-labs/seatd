@@ -36,13 +36,26 @@ function checkSeal(fact: End, turn: Turn): void {
 const NEXT: Readonly<Record<CorePayloads["input"]["status"], readonly string[]>> = {
   accepted: ["dispatched", "withdrawn", "dropped"],
   dispatched: ["entered", "absorbed", "uncertain", "requeued", "withdrawn", "dropped"],
-  entered: [],
-  absorbed: [],
+  // The program was lost before it did anything with it, and another is to be given it.
+  entered: ["requeued"],
+  absorbed: ["requeued"],
   uncertain: [],
   requeued: ["dispatched", "withdrawn", "dropped"],
   withdrawn: [],
   dropped: [],
 };
+
+/** Where an input is its turn's: only that turn can say more of it. */
+const IN_TURN: ReadonlySet<CorePayloads["input"]["status"]> = new Set(["dispatched", "entered", "absorbed"]);
+
+/** Where an input can be left when all is over: nobody has it, or a turn did. */
+const SETTLED: ReadonlySet<CorePayloads["input"]["status"]> = new Set([
+  "entered",
+  "absorbed",
+  "uncertain",
+  "withdrawn",
+  "dropped",
+]);
 
 class ConversationTrace {
   readonly inputs: Map<string, Input> = new Map<string, Input>();
@@ -50,7 +63,7 @@ class ConversationTrace {
   readonly seen: Set<string> = new Set<string>();
   get isPending(): boolean {
     return (
-      this.turns.size > 0 || Array.from(this.inputs.values()).some((f) => NEXT[f.payload.status].length > 0)
+      this.turns.size > 0 || Array.from(this.inputs.values()).some((f) => !SETTLED.has(f.payload.status))
     );
   }
   carries(fact: CoreFact, parent: string): boolean {
@@ -70,7 +83,7 @@ class ConversationTrace {
     // Only explicitly deferred work crosses a generation. Turn ids stay source-wide.
     for (const [input, last] of this.inputs) {
       if (last.payload.status !== "requeued") {
-        if (NEXT[last.payload.status].length > 0) {
+        if (!SETTLED.has(last.payload.status)) {
           throw new Error("unfinished input at generation change");
         }
         this.inputs.delete(input);
@@ -88,7 +101,8 @@ class ConversationTrace {
       throw new Error("input transition or parent");
     }
     if (
-      last?.payload.status === "dispatched" &&
+      last !== undefined &&
+      IN_TURN.has(last.payload.status) &&
       last.payload.turn !== undefined &&
       last.payload.turn !== turn
     ) {
@@ -115,6 +129,9 @@ class ConversationTrace {
       return;
     }
     turn.pending.delete(input);
+    if (status === "requeued") {
+      turn.entered.delete(input);
+    }
     if (status !== "entered" && status !== "absorbed") {
       return;
     }

@@ -25,6 +25,7 @@ interface OwedMessage extends DesktopMessage {
   isStopped: boolean;
   isQueued: boolean;
   isEchoed: boolean;
+  isStarted: boolean;
 }
 
 class DesktopMessages {
@@ -42,6 +43,7 @@ class DesktopMessages {
       isStopped: false,
       isQueued: false,
       isEchoed: false,
+      isStarted: false,
     });
     return true;
   }

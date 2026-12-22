@@ -111,6 +111,7 @@ const FACTS: Readonly<Record<string, AdapterFact>> = {
   dispatched: input("dispatched"),
   requeued: input("requeued"),
   dropped: input("dropped"),
+  uncertain: input("uncertain"),
   [TAKEN_IN]: input(TAKEN_IN, "t2"),
   opened: opened("t1", UUID),
   ended: ended("t1", UUID, "succeeded"),

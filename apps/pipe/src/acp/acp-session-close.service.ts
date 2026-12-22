@@ -40,6 +40,9 @@ async function recoverFailedAction(
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   // A message a Stop reached before `agy` was given it is answered as stopped, whatever failed after the Stop.
   const isStopped = action.kind === "user" && isAnsweredAsStopped(state, action);
+  if (action.kind === "user") {
+    state.interaction.settleInput(action.uuid, { status: "dropped", reason: message });
+  }
   if (!(state.isClosed || isStopped)) {
     if (action.kind === "control") {
       state.deps.writeLine(controlError(action.requestId, message));
@@ -77,7 +80,7 @@ async function drainBeforeClose(
   // close, holds no message waiting behind it (`nextRunnableActionIndex`), nor a mode change waiting behind that
   // message, which an admission may wait for; `agy` is told no, as the close would.
   if (!state.isTurnRunning) {
-    dropPendingPermissions(state);
+    dropCards(state);
     state.kickActions();
   }
   const { admitting } = state.hookState;

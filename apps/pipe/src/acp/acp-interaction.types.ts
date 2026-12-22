@@ -25,7 +25,7 @@ type InputOrigin = "desktop" | "inbox" | "peer";
  * - `dispatched`: given to `agy` in a prompt, and not yet known to have entered a turn;
  * - `entered`: it opened its turn, on evidence;
  * - `absorbed`: it joined a turn another input or `agy` itself opened, on evidence;
- * - `requeued`: `agy` let go of it unread, and it waits to be given again;
+ * - `requeued`: `agy` let go of it unread, or was lost before it did anything with it, and it waits to be given again;
  * - `withdrawn`: its sender took it back before `agy` took it;
  * - `dropped`: refused, by `agy` at the door, by a hook, or with no `agy` to give it to;
  * - `uncertain`: given to `agy` and neither confirmed nor refused before its turn or its connection ended.
@@ -42,8 +42,9 @@ type InputStatus =
 
 /**
  * How a turn ended. Only `succeeded` carries a reply. `incomplete` is a turn `agy` ended normally whose reply the
- * evidence does not agree on; `requeued` a turn whose opening input `agy` let go of unread, given again as a later
- * turn; `lost` and `replaced` a turn whose connection was lost or replaced before it ended.
+ * evidence does not agree on; `requeued` a turn whose opening input is given again as a later turn, as `agy` let go of
+ * it unread or was lost before it did anything with it; `lost` and `replaced` a turn whose connection was lost or
+ * replaced before it ended.
  */
 type TurnOutcome = "succeeded" | "failed" | "interrupted" | "incomplete" | "requeued" | "lost" | "replaced";
 

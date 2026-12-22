@@ -1,5 +1,12 @@
 import type { FactHead, InteractionFact, TurnOutcome, TurnReply } from "./acp-interaction.types.ts";
-import { detachInput, emit, emitInput, removeFrom, settlePromptAs } from "./acp-interaction-facts.service.ts";
+import {
+  detachInput,
+  emit,
+  emitInput,
+  heardOn,
+  removeFrom,
+  settlePromptAs,
+} from "./acp-interaction-facts.service.ts";
 import type { BoundGeneration, OpenTurn, TraceState, TurnEnding } from "./acp-interaction-state.types.ts";
 import { loseSubagents, loseTools, noteWork } from "./acp-interaction-work.service.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
@@ -61,7 +68,7 @@ function settleOpener(
   }
   if (outcome === "requeued") {
     open.status = "requeued";
-    emitInput(state, turn.opener, { status: "requeued", ...at, reason: "let go unread" });
+    emitInput(state, turn.opener, { status: "requeued", ...at, reason: "to be given again" });
     return;
   }
   state.inputs.delete(turn.opener);
@@ -122,6 +129,14 @@ function endOn(state: TraceState, connection: object, ending: Omit<TurnEnding, "
   state.ended.set(connection, { generation, turn: turn.id });
 }
 
+function losePrompts(state: TraceState, { generation }: BoundGeneration): void {
+  for (const [prompt, open] of [...state.prompts.entries()]) {
+    if (open.generation === generation) {
+      settlePromptAs(state, prompt, "lost");
+    }
+  }
+}
+
 /** Lets go of a connection: its prompts close as lost, its turn ends as `outcome`, what it was given is uncertain. */
 function retireGeneration(
   state: TraceState,
@@ -132,11 +147,7 @@ function retireGeneration(
   if (held === undefined) {
     return;
   }
-  for (const [prompt, open] of [...state.prompts.entries()]) {
-    if (open.generation === held.generation) {
-      settlePromptAs(state, prompt, "lost");
-    }
-  }
+  losePrompts(state, held);
   endOn(state, connection, { outcome, stopReason: undefined });
   loseSubagents(state, held.generation);
   for (const input of held.waiting.splice(0)) {
@@ -156,16 +167,36 @@ function retireGeneration(
   );
 }
 
+/**
+ * The connection is gone, and nothing it says counts any more. How an input's turn open on it ends is the bridge's to
+ * say (`endTurn`), since it may give that input again: until then the turn stays open, and only then is it retired.
+ */
+function releaseGeneration(state: TraceState, connection: object): void {
+  const held = state.bound.get(connection);
+  if (held === undefined) {
+    return;
+  }
+  losePrompts(state, held);
+  held.isReleased = true;
+  if (typeof held.turn?.opener !== "string") {
+    retireGeneration(state, connection, "lost");
+  }
+}
+
 function bindGeneration(state: TraceState, connection: object, name: string | undefined): void {
   if (state.bound.has(connection)) {
     return;
   }
-  for (const other of [...state.bound.keys()]) {
-    retireGeneration(state, other, "replaced");
+  for (const [other, { isReleased }] of [...state.bound]) {
+    let outcome: "lost" | "replaced" = "replaced";
+    if (isReleased) {
+      outcome = "lost";
+    }
+    retireGeneration(state, other, outcome);
   }
   state.generations += 1;
   const { generations: generation } = state;
-  state.bound.set(connection, { generation, turn: undefined, waiting: [] });
+  state.bound.set(connection, { generation, turn: undefined, waiting: [], isReleased: false });
   emit(
     state,
     generation,
@@ -188,7 +219,7 @@ function takeIntoTurn(state: TraceState, held: BoundGeneration, turn: OpenTurn):
 }
 
 function openTurn(state: TraceState, connection: object, opener: string | null): void {
-  const held = state.bound.get(connection);
+  const held = heardOn(state, connection);
   // `agy`'s own output inside a turn is that turn's, and its own turn, if that is the one open, is open already.
   if (held === undefined || (held.turn !== undefined && opener === null)) {
     return;
@@ -215,8 +246,12 @@ function openTurn(state: TraceState, connection: object, opener: string | null):
 
 function endTurn(state: TraceState, connection: object, ending: TurnEnding): void {
   const held = state.bound.get(connection);
-  if (held?.turn !== undefined && held.turn.opener === ending.opener) {
-    endOn(state, connection, ending);
+  if (held?.turn === undefined || held.turn.opener !== ending.opener) {
+    return;
+  }
+  endOn(state, connection, ending);
+  if (held.isReleased) {
+    retireGeneration(state, connection, "lost");
   }
 }
 
@@ -230,7 +265,7 @@ function dropReply(turn: OpenTurn | undefined): void {
 }
 
 function turnOutput(state: TraceState, connection: object, output: TurnOutput): void {
-  const held = state.bound.get(connection);
+  const held = heardOn(state, connection);
   if (held?.turn !== undefined && output.kind === "text") {
     held.turn.reply += output.text;
   } else if (output.kind === "call") {
@@ -240,7 +275,7 @@ function turnOutput(state: TraceState, connection: object, output: TurnOutput): 
 }
 
 function restartReply(state: TraceState, connection: object, kept: string): void {
-  const turn = state.bound.get(connection)?.turn;
+  const turn = heardOn(state, connection)?.turn;
   if (turn !== undefined) {
     turn.reply = kept;
     turn.replyStep = undefined;
@@ -255,4 +290,13 @@ function noteReplyStep(state: TraceState, connection: object, content: string): 
   }
 }
 
-export { bindGeneration, endTurn, noteReplyStep, openTurn, restartReply, retireGeneration, turnOutput };
+export {
+  bindGeneration,
+  endTurn,
+  noteReplyStep,
+  openTurn,
+  releaseGeneration,
+  restartReply,
+  retireGeneration,
+  turnOutput,
+};

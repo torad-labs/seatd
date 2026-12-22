@@ -188,15 +188,19 @@ class AgySession implements Protocol {
     }
   }
 
-  say({ status: kind, turn, text }: SaidFact): void {
+  say({ status, turn, text }: SaidFact): void {
     const { active, parents } = this.turns;
     if (active === undefined || !this.turns.isOpen(turn)) {
       return;
     }
-    if (kind === "text") {
+    if (status === "end") {
+      this.turns.emit("said", { turn: active.turn, kind: "text", text, isEnd: true }, parents);
+      return;
+    }
+    if (status === "text") {
       this.said += text;
     }
-    this.turns.emit("said", { turn: active.turn, kind, text }, parents);
+    this.turns.emit("said", { turn: active.turn, kind: status, text }, parents);
   }
 
   end(fact: TurnEndedFact): void {
