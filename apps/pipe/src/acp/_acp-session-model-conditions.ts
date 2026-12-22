@@ -1,4 +1,11 @@
-import { answeredIdOf, isOwnRead, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import {
+  answeredIdOf,
+  echoedOf,
+  isOwnRead,
+  resultOf,
+  type Trace,
+  type TraceEvent,
+} from "./_acp-model-trace.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -81,13 +88,15 @@ function isCreditedWithLostCopy(trace: Trace, uuid: string | undefined): boolean
 }
 
 /**
- * `agy` answered `cancelled` the prompt that gave message `uuid`, unread by that end, with no `session/cancel` the
- * translator sent that launch while the prompt ran (no Stop, no withdrawal, no Send now), and then finished a later
- * prompt on the same launch, as when a question it withdrew had held that later one back. A read of the prompt after
- * that end is `agy` reading the copy it kept, its own history, and says nothing of whether it acted on the message.
+ * The prompts that gave message `uuid` which `agy` answered `cancelled`, unread by that end, with no `session/cancel`
+ * the translator sent that launch while the prompt ran (no Stop, no withdrawal, no Send now). A read of such a prompt
+ * after that end may be `agy` reading the copy it kept, its own history, and does not say whether it acted on it.
  */
-function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
-  const facts = promptFactsOf(trace);
+function cancelledByAgyUnread(
+  trace: Trace,
+  facts: PromptFacts,
+  uuid: string | undefined,
+): readonly PromptGiven[] {
   const spanOf = (own: PromptGiven): readonly TraceEvent[] => {
     const given = trace.findIndex((event) => event.kind === "prompt" && event.prompt === own.prompt);
     const ended = trace.findIndex((event) => event.kind === "prompt_end" && event.prompt === own.prompt);
@@ -97,19 +106,59 @@ function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
     spanOf(own).some((event) => event.kind === "cancel" && event.launch === own.launch);
   const isReadBeforeEnd = (own: PromptGiven): boolean =>
     spanOf(own).some((event) => event.kind === "read" && event.prompt === own.prompt);
-  return facts.prompts.some(
+  return facts.prompts.filter(
     (own) =>
       own.message === uuid &&
       facts.endings.get(own.prompt) === "cancelled" &&
       !isReadBeforeEnd(own) &&
-      !isCancelledByTranslator(own) &&
-      facts.prompts.some(
-        (later) =>
-          later.launch === own.launch &&
-          later.prompt > own.prompt &&
-          facts.endings.get(later.prompt) === "done",
-      ),
+      !isCancelledByTranslator(own),
   );
+}
+
+/**
+ * `agy` let go of message `uuid` by cancelling its prompt on its own (`cancelledByAgyUnread`), and then finished a
+ * later prompt on the same launch, as when a question it withdrew had held that later one back.
+ */
+function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
+  const facts = promptFactsOf(trace);
+  return cancelledByAgyUnread(trace, facts, uuid).some((own) =>
+    facts.prompts.some(
+      (later) =>
+        later.launch === own.launch &&
+        later.prompt > own.prompt &&
+        facts.endings.get(later.prompt) === "done",
+    ),
+  );
+}
+
+/**
+ * `agy` let go of message `uuid` by cancelling its prompt on its own (`cancelledByAgyUnread`), its transcript then
+ * showed the same `agy` reading that prompt, Desktop was shown the message at that read, and the turn that showed it
+ * ended with an error result: the person is told the turn holding the message failed.
+ */
+function isReadAfterOwnCancelThenFailed(trace: Trace, uuid: string | undefined): boolean {
+  return cancelledByAgyUnread(trace, promptFactsOf(trace), uuid).some((own) => {
+    const readAt = trace.findIndex(
+      (event) => event.kind === "read" && event.prompt === own.prompt && event.launch === own.launch,
+    );
+    if (readAt === -1) {
+      return false;
+    }
+    const after = trace.slice(readAt);
+    const shownAt = after.findIndex((event) => event.kind === "frame" && echoedOf(event.line) === uuid);
+    if (shownAt === -1) {
+      return false;
+    }
+    for (const event of after.slice(shownAt)) {
+      if (event.kind === "frame") {
+        const result = resultOf(event.line);
+        if (result !== undefined) {
+          return result.isError;
+        }
+      }
+    }
+    return false;
+  });
 }
 
 /**
@@ -199,6 +248,7 @@ export {
   isCreditedWithLostCopy,
   isGivenBackSpent,
   isLetGoByOwnCancel,
+  isReadAfterOwnCancelThenFailed,
   isSentNowAhead,
   isSteerHeldPastFailure,
   promptFactsOf,

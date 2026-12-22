@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_FLAGS, MODEL_WAIT_MS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
-import { answeredIdOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import { answeredIdOf, echoedOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
 import { frame, refusal, result } from "./_acp-model-trace-lines.ts";
 import { pickerRepliesOf } from "./_acp-session-config-ledger.ts";
 import { GIVEN_BACK_EXCEPTIONS } from "./_acp-session-given-back-exceptions.ts";
 import { violationsOf } from "./_acp-session-model-checks.ts";
+import { isReadAfterOwnCancelThenFailed } from "./_acp-session-model-conditions.ts";
 import { runModel, unexcused } from "./_acp-session-model-exceptions.ts";
 import type { ModelOp } from "./_acp-session-model-ops.ts";
 import { CLOSED_BEFORE_ANSWER } from "./acp-control.policy.ts";
@@ -260,5 +261,31 @@ test("a turn after the late-refused-steer turn closes normally and a missing res
     expect(unexcused({ trace: withoutResult, violations }).some((name) => name.includes(`(${last})`))).toBe(
       true,
     );
+  }
+});
+
+test("a message read after agy's own cancel is excused only when Desktop saw the read and the turn failed", async () => {
+  const exception = GIVEN_BACK_EXCEPTIONS.find(
+    (candidate) => candidate.holdsFor === isReadAfterOwnCancelThenFailed,
+  );
+  if (exception === undefined) {
+    throw new Error("the own-cancel failed-turn exception is missing");
+  }
+  const found = await runModel(exception.minimal, exception.flags);
+  expect(unexcused(found)).toEqual([]);
+  const lost =
+    "a message agy let go of unread is given to agy again: a message agy held only as the copy it kept, which it reads and does not act on (user-2)";
+  const succeeded = found.trace.map((event) => {
+    if (event.kind === "frame" && resultOf(event.line)?.uuid === "user-1") {
+      return result("user-1");
+    }
+    return event;
+  });
+  const neverRead = found.trace.filter((event) => !(event.kind === "read" && event.prompt === 2));
+  const neverShown = found.trace.filter(
+    (event) => !(event.kind === "frame" && echoedOf(event.line) === "user-2"),
+  );
+  for (const trace of [succeeded, neverRead, neverShown]) {
+    expect(unexcused({ violations: violationsOf(trace, { isEnd: true }), trace })).toContain(lost);
   }
 });
