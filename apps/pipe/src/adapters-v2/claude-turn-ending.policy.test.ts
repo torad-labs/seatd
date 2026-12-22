@@ -33,3 +33,13 @@ test("a turn that did not succeed says why, in the program's words if it had any
     reply: null,
   });
 });
+
+test("a turn somebody stopped is interrupted, however its program says so, and any other error is a failure", () => {
+  const cut = (fields: object): unknown =>
+    endingOf({ subtype: "error_during_execution", ...fields }, said(""), "agy").status;
+  const reason = Object.fromEntries([["terminal_reason", "aborted_tools"]]);
+  expect(cut({ errors: ["interrupted"], ...reason })).toBe("interrupted");
+  expect(cut({ errors: ["interrupted"] })).toBe("interrupted");
+  expect(cut(reason)).toBe("interrupted");
+  expect(cut({ errors: ["the model is down"] })).toBe("failed");
+});

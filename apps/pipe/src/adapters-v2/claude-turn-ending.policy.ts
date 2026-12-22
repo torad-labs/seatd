@@ -1,4 +1,5 @@
 import type { CorePayloads, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isInterruptedResult } from "../acp/acp-stop-reason.policy.ts";
 
 /* How a turn of Claude Code's stream ended, and what it came to. */
 
@@ -13,7 +14,7 @@ const MAX_DETAIL = 2000;
 const AGY_NOTICE = /^\n⚠ [^\n]+\n$/u;
 
 function statusOf(frame: Fields): Status {
-  if (frame.subtype === "interrupted" || frame.stop_reason === "interrupted") {
+  if (frame.subtype === "interrupted" || frame.stop_reason === "interrupted" || isInterruptedResult(frame)) {
     return "interrupted";
   }
   if (frame.subtype !== "success" || frame.is_error === true) {

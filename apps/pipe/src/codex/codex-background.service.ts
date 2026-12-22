@@ -86,6 +86,11 @@ async function stopCommand(state: CodexState, requestId: string, task: string): 
     } else {
       end = await connection.endTerminal(terminate);
     }
+  } catch (error) {
+    if (command.end !== undefined) {
+      drawer.completeExternalTask(task, command.end);
+    }
+    throw error;
   } finally {
     command.isStopping = false;
   }

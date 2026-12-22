@@ -117,14 +117,12 @@ test("a turn Desktop stops", async () => {
     await ended(route);
   });
   expect(told.translator).toEqual(told.bridge);
-  expect(fields).toEqual([`echo ${FIRST}: +parent_tool_use_id`]);
-  // The adapter reports a cancelled turn as `failed`, so the translator cannot tell that it was stopped.
-  expect(gaps).toEqual([
-    "- live Working",
-    '- text "Working"',
-    `- ended ${FIRST} error_during_execution`,
-    `+ ended ${FIRST} success`,
+  expect(fields).toEqual([
+    `echo ${FIRST}: +parent_tool_use_id`,
+    `text "Working": ${NO_USAGE}`,
+    `ended ${FIRST} error_during_execution: ${NO_TOTALS}`,
   ]);
+  expect(gaps).toEqual(["- live Working"]);
 });
 
 test("a turn agy fails", async () => {
