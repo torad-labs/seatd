@@ -109,6 +109,10 @@ test("a message given back by a lost agy and stopped while another opens is answ
     { kind: "interrupt" },
     { kind: "deliver" },
   ]);
-  expect(quiet.bridge).toEqual(["session running", "user-1 error: true, stop: cancelled", "session idle"]);
+  expect(quiet.bridge).toEqual([
+    "session running",
+    'user-1 {"error":true,"stop":"cancelled","by":"aborted_streaming"}',
+    "session idle",
+  ]);
   expect(quiet.translator).toEqual(quiet.bridge);
 });

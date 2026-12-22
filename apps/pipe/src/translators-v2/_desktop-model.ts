@@ -51,6 +51,16 @@ interface Recorded {
   readonly fact: SessionFact;
 }
 
+/**
+ * How a result says its turn ended, in the fields Desktop tells a finished turn from a stopped or failed one by. Its
+ * `subtype` is left out: the routes name a turn a lost `agy` left differently on purpose, which
+ * `desktop-translator-lost-agy.service.test.ts` pins.
+ */
+function endOf(result: JsonRecord): string {
+  const { is_error: error, stop_reason: stop = null, terminal_reason: by = null } = result;
+  return JSON.stringify({ error, stop, by });
+}
+
 function answersIn(frames: readonly JsonRecord[]): Answers {
   const told: string[] = [];
   // Desktop shows a session as idle until it is told otherwise.
@@ -61,8 +71,7 @@ function answersIn(frames: readonly JsonRecord[]): Answers {
       state = next;
       told.push(state);
     } else if (frame.type === "result" && typeof frame.user_message_uuid === "string") {
-      const stop = String(frame.stop_reason ?? "none");
-      told.push(`${frame.user_message_uuid} error: ${String(frame.is_error)}, stop: ${stop}`);
+      told.push(`${frame.user_message_uuid} ${endOf(frame)}`);
     }
   }
   return told;
