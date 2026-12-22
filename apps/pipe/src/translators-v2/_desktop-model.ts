@@ -19,8 +19,8 @@ import { openTranslator } from "./pipe-translator.service.ts";
 /*
  * One run of the generated session model (`acp/_acp-session-model.ts`) as both routes to Desktop tell it. The bridge
  * draws it, and the record it kept of the same run then goes through the `agy` adapter and the `desktop` translator,
- * in the order it was made. How each answered every message Desktop sent is set side by side, once all is quiet and
- * again once the session is over.
+ * in the order it was made. What each told Desktop of its messages' answers and of the session's state is set side by
+ * side, in order, once all is quiet and again once the session is over.
  *
  * When a message is shown is not compared: the bridge shows some as they are given to `agy`, while it can see no read
  * of theirs, and the record says only that `agy` read them. That the translator shows each it answers once is.
@@ -28,7 +28,7 @@ import { openTranslator } from "./pipe-translator.service.ts";
 
 const OWNER = "desktop";
 
-/** How each message was answered, with the state the session was last said to be in. */
+/** Each answer to a message and each state the session was said to be in, in the order Desktop was told them. */
 type Answers = readonly string[];
 
 interface Told {
@@ -51,16 +51,21 @@ interface Recorded {
   readonly fact: SessionFact;
 }
 
-function answersIn(frames: readonly JsonRecord[], messages: readonly string[]): Answers {
-  const answers = frames.filter((frame) => frame.type === "result");
-  const states = frames.filter((frame) => frame.subtype === "session_state_changed");
-  return [
-    ...messages.map((uuid) => {
-      const own = answers.filter((frame) => frame.user_message_uuid === uuid);
-      return `${uuid} errors: ${own.map((frame) => String(frame.is_error)).join(" ")}`;
-    }),
-    `session ${String(states.at(-1)?.state ?? "idle")}`,
-  ];
+function answersIn(frames: readonly JsonRecord[]): Answers {
+  const told: string[] = [];
+  // Desktop shows a session as idle until it is told otherwise.
+  let state = "session idle";
+  for (const frame of frames) {
+    const next = `session ${String(frame.state)}`;
+    if (frame.subtype === "session_state_changed" && next !== state) {
+      state = next;
+      told.push(state);
+    } else if (frame.type === "result" && typeof frame.user_message_uuid === "string") {
+      const stop = String(frame.stop_reason ?? "none");
+      told.push(`${frame.user_message_uuid} error: ${String(frame.is_error)}, stop: ${stop}`);
+    }
+  }
+  return told;
 }
 
 function misshownIn(frames: readonly JsonRecord[]): string[] {
@@ -163,11 +168,10 @@ async function openReplay(): Promise<Replay> {
 /** The run told again to the other route, and what each had told Desktop when all was quiet and when all was over. */
 async function toldAgain(trace: Trace, recorded: readonly Recorded[]): Promise<BothRoutes> {
   const replay = await openReplay();
-  const messages: string[] = [];
   const drawn: JsonRecord[] = [];
   const told = (): Told => ({
-    bridge: answersIn(drawn, messages),
-    translator: answersIn(replay.shown, messages),
+    bridge: answersIn(drawn),
+    translator: answersIn(replay.shown),
   });
   let quiet = told();
   let next = 0;
@@ -177,7 +181,6 @@ async function toldAgain(trace: Trace, recorded: readonly Recorded[]): Promise<B
       await replay.hears(due.fact);
     }
     if (event.kind === "user") {
-      messages.push(event.uuid);
       await replay.sends(event.uuid);
     } else if (event.kind === "frame") {
       drawn.push(event.line);

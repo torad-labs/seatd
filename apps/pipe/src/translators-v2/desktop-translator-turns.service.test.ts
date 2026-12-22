@@ -90,6 +90,23 @@ test("a message its turn gave back is answered by the turn that runs it, and by 
   expect(second.map(heard)).toEqual(["assistant", "u-1", "idle"]);
 });
 
+test("while a message its turn gave back waits, another answered as not run leaves Desktop running", async () => {
+  const session = await openDesktop();
+  await session.onClient(user("u-1"));
+  await session.onClient(user("u-2"));
+  await told(session, [
+    makeFact("o1", "turnOpened", { payload: RUNNING }),
+    makeFact("r", "input", { payload: { input: "u-1", status: "requeued", turn: TURN } }),
+    turnEnded({ status: "requeued" }),
+  ]);
+  const gone = (input: string): AdapterFact =>
+    makeFact(input, "input", { payload: { input, status: "withdrawn", reason: "stopped" } });
+  const heard = async (fact: AdapterFact): Promise<readonly unknown[]> =>
+    (await told(session, [fact])).map((frame) => frame.user_message_uuid ?? frame.state);
+  expect(await heard(gone("u-2"))).toEqual(["u-2"]);
+  expect(await heard(gone("u-1"))).toEqual(["u-1", "idle"]);
+});
+
 const LEFT: readonly {
   readonly status: string;
   readonly errors: readonly string[];

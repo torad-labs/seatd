@@ -7,8 +7,9 @@ import { runBothRoutes } from "./_desktop-model.ts";
 
 /*
  * Desktop hears the same of its messages from the `desktop` translator as from the bridge that ran them
- * (`_desktop-model.ts`), whatever happens and in whatever order: each is answered as often, and as run or not, and
- * the session is left in the same state. So no message is answered twice, or never, on the translator's route alone.
+ * (`_desktop-model.ts`), whatever happens and in whatever order: each is answered as often, as run or not and as
+ * stopped or not, and the session is said to be in the same states, before and after the same answers. So on the
+ * translator's route alone no message is answered twice, or never, and no turn is said to be over before its answer.
  *
  * Two operations are left out. A message Desktop withdraws is answered by a control response, and this replay sends the
  * translator Desktop's messages alone. A question under an id `agy` used before breaks the protocol the facts are held
@@ -108,6 +109,6 @@ test("a message given back by a lost agy and stopped while another opens is answ
     { kind: "interrupt" },
     { kind: "deliver" },
   ]);
-  expect(quiet.bridge).toEqual(["user-1 errors: true", "session idle"]);
+  expect(quiet.bridge).toEqual(["session running", "user-1 error: true, stop: cancelled", "session idle"]);
   expect(quiet.translator).toEqual(quiet.bridge);
 });

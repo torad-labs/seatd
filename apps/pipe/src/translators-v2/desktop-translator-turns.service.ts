@@ -55,15 +55,18 @@ function unrunMessage(host: DesktopHost, uuid: string, error: string | undefined
   if (!host.messages.settle(uuid)) {
     return [];
   }
-  // One a turn gave back left Desktop with a session that runs until the message is answered.
-  return [
+  const frames = [
     unrunMessageFrame(
       host.sessionId,
       { uuid, ...(error !== undefined && { error }) },
       { uuid: host.nextUuid() },
     ),
-    ...tellState(host),
   ];
+  // A message a turn gave back left Desktop with a session that runs until that message is answered.
+  if (!host.messages.isOwedAgain) {
+    frames.push(...tellState(host));
+  }
+  return frames;
 }
 
 /** A turn has the message. One that is over already answered for all it had. */

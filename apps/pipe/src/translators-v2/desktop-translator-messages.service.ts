@@ -85,6 +85,11 @@ class DesktopMessages {
     return message !== undefined && message.turn === undefined && this.#owed.delete(uuid);
   }
 
+  /** Whether a message a turn gave back is still to be run again, or answered as one that will not be. */
+  get isOwedAgain(): boolean {
+    return [...this.#owed.values()].some(({ isGivenBack }) => isGivenBack);
+  }
+
   /** The turn is over, and with it every message it had. Whether its result is the answer to `opener`. */
   endTurn(turn: string, opener: string | null): boolean {
     const isOwed = this.get(opener)?.turn === turn;
