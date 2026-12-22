@@ -188,6 +188,7 @@ export {
   openTurn,
   readMessageState,
   readSessionState,
+  settleRead,
   takeEcho,
   takeInput,
 };

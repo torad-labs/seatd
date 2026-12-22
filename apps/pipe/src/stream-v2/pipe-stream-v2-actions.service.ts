@@ -63,16 +63,19 @@ function actionBody(action: PipeAction, generation: number, catalogRev: number):
   };
 }
 
+/** Puts a receipt on record. Only a workflow has to stop when that fails: any other journal says itself what it lacks. */
 function record(options: OpenManagedActionsOptions, receipt: ActionReceipt, admitted?: PipeAction): void {
   const { journal } = options;
   const { catalogRev } = journal.identity();
   const { generation, id, outcome } = receipt;
   const meta = { child: generation, at: options.now() };
-  if (admitted !== undefined) {
-    const result = journal.append(actionBody(admitted, generation, catalogRev), meta);
-    if (!result.ok) {
-      throw new Error(result.reason);
+  const mustKeep = (kept: ReturnType<PipeJournal["append"]>): void => {
+    if (!kept.ok && options.isManaged === true) {
+      throw new Error(kept.reason);
     }
+  };
+  if (admitted !== undefined) {
+    mustKeep(journal.append(actionBody(admitted, generation, catalogRev), meta));
   }
   const result = journal.append(
     {
@@ -86,9 +89,7 @@ function record(options: OpenManagedActionsOptions, receipt: ActionReceipt, admi
     },
     meta,
   );
-  if (!result.ok) {
-    throw new Error(result.reason);
-  }
+  mustKeep(result);
 }
 
 // This launcher already owns the child. Register its actual start without
@@ -128,6 +129,7 @@ class StreamV2ManagedActions {
         // contain credentials and must not be written to a private receipt.
         argv: [Bun.SHA256.hash(JSON.stringify(argv), "hex")],
         owner,
+        ...(options.isManaged === true && { isDaemonKept: true }),
       },
       status: "registered",
       registration,

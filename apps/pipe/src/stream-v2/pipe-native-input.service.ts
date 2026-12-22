@@ -72,9 +72,12 @@ class NativeClient {
   readonly driver: LiveDriver;
   readonly err: (line: string) => void;
   long: OpenLine | undefined;
+  /** Whether its messages are ones the adapter knows. Any other program's client is only passed on. */
+  readonly #hasMessages: boolean;
   constructor(driver: LiveDriver, err: (line: string) => void) {
     this.driver = driver;
     this.err = err;
+    this.#hasMessages = readsClaudeStream(driver.adapter.catalog.adapter);
   }
 
   async #part({ bytes, isEnd }: Piece): Promise<void> {
@@ -91,24 +94,33 @@ class NativeClient {
 
   async #line(bytes: Uint8Array): Promise<void> {
     const { driver } = this;
-    const message = messageOf(bytes);
-    if (message !== undefined && driver.stopped === undefined) {
+    const { lane, strand, writer } = driver;
+    let line: Uint8Array | undefined = bytes;
+    let message: Message | undefined;
+    if (this.#hasMessages) {
+      message = messageOf(bytes);
+    }
+    if (message !== undefined && !driver.isRetired) {
       const reason = unrecorded(message, driver);
       if (reason === undefined) {
-        driver.lane.native.set(message.id, bytes);
-        await driver.tail;
-        await driver.writer.flushed;
-        return;
+        lane.native.set(message.id, bytes);
+        await strand.tail;
+        // By now it went in as its action, unless that waits behind somebody else's. The client's order comes first.
+        line = lane.overtake(message.id);
+      } else {
+        this.err(`seatd-pipe: a message went in without a record of it: ${reason}`);
       }
-      this.err(`seatd-pipe: a message went in without a record of it: ${reason}`);
     }
-    await driver.writer.write(bytes);
+    if (line !== undefined) {
+      await writer.pass(line);
+    }
+    await writer.flushed;
   }
 
   /** A program that has closed its input takes nothing more, which is said once. */
   async give(piece: Piece): Promise<void> {
     const { driver } = this;
-    if (driver.writer.isBroken) {
+    if (driver.writer.isClosed) {
       return;
     }
     try {
@@ -118,6 +130,9 @@ class NativeClient {
         await this.#line(piece.bytes);
       }
     } catch (error: unknown) {
+      // Nothing waits for the rest of a line that goes nowhere.
+      this.long?.end();
+      this.long = undefined;
       driver.unwritten(error);
     }
   }
@@ -128,9 +143,6 @@ async function nativeInput(
   driver: LiveDriver,
   err: (line: string) => void,
 ): Promise<void> {
-  if (!readsClaudeStream(driver.adapter.catalog.adapter)) {
-    throw new Error("protocol passthrough requires a native Claude stream or a raw launch");
-  }
   driver.lane.isNative = true;
   const lines = new ByteLines();
   const client = new NativeClient(driver, err);

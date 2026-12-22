@@ -28,19 +28,27 @@ function leasesHeldFor(live: ReadonlySet<string>): PathLease {
 }
 
 /** What a launcher puts on record of the pipe a journal is of. */
-function register(directory: string, source: string): void {
+function register(directory: string, source: string, isDaemonKept: boolean): void {
+  const request = {
+    launchKey: source,
+    session: source,
+    declaration: "d",
+    cwd: "/",
+    argv: ["-"],
+    owner: "host",
+  };
   launchJournal(directory).commit(0, {
-    request: { launchKey: source, session: source, declaration: "d", cwd: "/", argv: ["-"], owner: "host" },
+    request: { ...request, ...(isDaemonKept && { isDaemonKept }) },
     status: "registered",
     registration: { source, generation: 1, child: 1, episode: source, scope: directory },
   });
 }
 
 /** Ends a journal in a folder of its own, some time ago. */
-function endedJournal(directory: string, agoMs: number): string {
+function endedJournal(directory: string, agoMs: number, isDaemonKept = true): string {
   const source = directory.slice(directory.lastIndexOf("/") + 1);
   const opened = openPipeJournalFiles({ directory, source });
-  register(directory, source);
+  register(directory, source, isDaemonKept);
   const text = `${TEXT.repeat(REPEATS)}\n`;
   opened.journal.append({ kind: "output", descriptor: "stdout", text }, CHILD);
   opened.journal.seal(0);
@@ -95,11 +103,13 @@ test("only what this folder's keeper made can go, whatever else is in there", as
     // A copy has the name, the receipt and the age, and is somebody's all the same.
     const copy = `${root}/m-copy`;
     cpSync(gone, copy, { recursive: true, preserveTimestamps: true });
+    // Somebody asked for this one, by a name of their own.
+    const asked = endedJournal(`${root}/m-asked`, old, false);
     const recent = endedJournal(`${root}/m-recent`, SECOND_MS);
     const own = endedJournal(`${root}/m-own`, 0);
     sweep(own, "managed", FREE);
     const left = readdirSync(root).map((name) => `${root}/${name}`);
-    expect(left.toSorted()).toEqual([backup, copy, foreign, kept, own, recent].toSorted());
+    expect(left.toSorted()).toEqual([asked, backup, copy, foreign, kept, own, recent].toSorted());
   });
 });
 

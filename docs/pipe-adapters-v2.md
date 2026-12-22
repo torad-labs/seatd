@@ -45,7 +45,8 @@ did not read everything.
 
 A message waits until the program is known to have taken the one before it. Where the program never
 says so, it waits no longer than the end of the next turn, or than the client stays: once the client
-hangs up all it sent goes in, and then the end of the input. An agent spoken to over a protocol, which
+hangs up all it sent goes in, and then the end of the input. A change of a setting is always waited
+for, since what follows is meant for it. An agent spoken to over a protocol, which
 hangs up at that, finishes its turn first. Only a managed launch keeps waiting for the proof.
 
 `tool@1` reports the tool calls of a turn: `toolStarted` with the call's id, tool and input, and
@@ -100,7 +101,9 @@ another action, or was not admitted. The `filter` client also gets process event
 not the journal. `passthrough` preserves native bytes. With a Claude stream adapter
 it keeps the native user UUID and forwards the original line. All such a client writes goes in as it
 wrote it and in that order, also what cannot be recorded or adapted, and none of it waits for a word
-of the program: a client that speaks the protocol queues for itself.
+of the program: a client that speaks the protocol queues for itself. With any other adapter the
+client's bytes go in as they are. Only `acp` refuses `passthrough`, since both would speak the
+protocol; use the `acp` translator there.
 
 An executable translator uses `{"kind":"executable","argv":[...]}`. It emits its
 requirements first, then answers each numbered `open`, `stream`, `client`, `replace`

@@ -26,8 +26,14 @@ class ProgramWriter {
     this.#input = input;
   }
 
+  /** Whether nothing more is taken from an adapter. */
   get isBroken(): boolean {
     return this.#refusal !== undefined;
+  }
+
+  /** Whether the program reads no more, whoever writes. */
+  get isClosed(): boolean {
+    return this.#failure !== undefined;
   }
 
   /** Settles once all that was asked for so far is written, or cannot be. */
@@ -51,9 +57,15 @@ class ProgramWriter {
       return Promise.reject(this.#refusal);
     }
     this.#waiting += bytes.byteLength;
-    const written = this.#tail.then(() => this.#put(bytes));
-    this.#follow(written, bytes.byteLength);
-    return written;
+    return this.#queue(bytes, bytes.byteLength);
+  }
+
+  /** Writes for somebody who waits for it before the next, so that it need not be counted. */
+  pass(bytes: Uint8Array): Promise<void> {
+    if (this.#failure !== undefined) {
+      return Promise.reject(this.#failure);
+    }
+    return this.#queue(bytes, 0);
   }
 
   openLine(): OpenLine {
@@ -77,16 +89,21 @@ class ProgramWriter {
     }
   }
 
-  #follow(written: Promise<void>, byteLength: number): void {
+  #queue(bytes: Uint8Array, counted: number): Promise<void> {
+    const written = this.#tail.then(() => this.#put(bytes));
     const settle = (): void => {
-      this.#waiting -= byteLength;
+      this.#waiting -= counted;
     };
     this.#tail = written.then(settle, settle);
+    return written;
   }
 
   async #put(bytes: Uint8Array): Promise<void> {
     if (this.#failure !== undefined) {
       throw this.#failure;
+    }
+    if (bytes.byteLength === 0) {
+      return;
     }
     try {
       await this.#input.write(bytes);

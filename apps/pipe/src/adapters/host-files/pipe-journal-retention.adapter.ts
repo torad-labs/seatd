@@ -45,9 +45,10 @@ function isManagedName(directory: string): boolean {
   return MANAGED.test(directory.slice(directory.lastIndexOf("/") + 1));
 }
 
-/** The place a launch was registered for, or nothing when none is on record. */
-function registeredScopeOf(directory: string): string | undefined {
-  return launchJournal(directory).load()?.value.registration?.scope;
+/** Whether the daemon had a launch recorded at this very place. A copy says so of another. */
+function isDaemonKept(directory: string): boolean {
+  const launch = launchJournal(directory).load()?.value;
+  return launch?.request.isDaemonKept === true && launch.registration?.scope === directory;
 }
 
 /** The bytes in a folder, and when any of it last changed. */
@@ -100,7 +101,7 @@ class JournalRetention {
     if (this.#options.folder === "sources") {
       return directory === `${this.#root}/${source}`;
     }
-    return registeredScopeOf(directory) === directory;
+    return isDaemonKept(directory);
   }
 
   #budget(held: number): number {

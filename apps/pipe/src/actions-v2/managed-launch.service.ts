@@ -8,6 +8,8 @@ interface LaunchRequest {
   readonly cwd: string;
   readonly argv: readonly string[];
   readonly owner: string;
+  /** Whether the daemon chose where the launch is recorded, and may have it removed when it is old. */
+  readonly isDaemonKept?: boolean;
 }
 interface Registration extends PipeIdentity {
   readonly episode: string;

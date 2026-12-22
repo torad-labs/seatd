@@ -6,7 +6,12 @@ import { ENTRY, env, framesOf, until } from "./_managed-launch.ts";
 /* An adapter, a record or a program that gives out while messages are under way. The program always hears the end. */
 
 const EXIT = 5;
-const MORE_THAN_A_PIPE = 200_000;
+const MORE_THAN_A_PIPE = 1_000_000;
+/** As long as a message may well be. Three of them are more than a pipe holds. */
+const LONG = 200_000;
+const CONVERSATION = Object.fromEntries(
+  ["input", "queue", "turnOpened", "turnEnded"].map((name) => [name, { type: "object" }]),
+);
 const WORDS = 60_000;
 const WORD_CHARS = 100;
 const WORD = "x".repeat(WORD_CHARS);
@@ -29,14 +34,12 @@ function adapterStoppedIn(directory: string): Promise<boolean> {
   });
 }
 
-test("a message behind one that was never confirmed is refused once the adapter is gone, and the input ends", async () => {
+test("a message behind one that was never confirmed is refused once the adapter is gone, whatever it said", async () => {
   await inFolder(async (root) => {
     const catalog = {
       ...CATALOG,
       interfaces: ["conversation@1"],
-      facts: Object.fromEntries(
-        ["input", "queue", "turnOpened", "turnEnded"].map((name) => [name, { type: "object" }]),
-      ),
+      facts: CONVERSATION,
       actions: { input: { type: "object", required: ["text"] } },
     };
     const answer = (sequence: number, outcome: string, input: readonly string[]): string =>
@@ -45,7 +48,8 @@ test("a message behind one that was never confirmed is refused once the adapter 
       `echo '${JSON.stringify(catalog)}'`,
       answer(1, "accepted", []),
       answer(2, "uncertain", ["first\n"]),
-      "read -r line; exit 3",
+      // More than a record of it may hold twice.
+      "read -r line; head -c 3000000 /dev/zero | tr '\\0' x >&2; echo >&2; exit 3",
     ].join("; ");
     const adapter = JSON.stringify({ kind: "executable", argv: ["/bin/sh", "-c", helper] });
     const args = ["--stream-v2", `${root}/run`, "--adapter", adapter, "--translator", "filter"];
@@ -93,6 +97,38 @@ test("what an adapter wants written goes in though the fact that came with it is
   });
 });
 
+test("a message that did not go in is never on record as taken, whatever its adapter says", async () => {
+  await inFolder(async (root) => {
+    const base = { generation: 1, revision: "1", evidence: "protocol", parents: [], name: "input" };
+    const adapter = await answering(`${root}/answers`, [
+      {
+        ...CATALOG,
+        interfaces: ["conversation@1"],
+        facts: { ...CONVERSATION, input: { type: "object" } },
+        actions: { input: { type: "object", required: ["text"] } },
+        evidenceKinds: ["protocol"],
+      },
+      { sequence: 1, facts: [], input: [], outcome: "accepted" },
+      {
+        sequence: 2,
+        facts: [{ ...base, id: "f", payload: { input: "a", status: "entered" } }],
+        input: [`${"x".repeat(MORE_THAN_A_PIPE)}\n`],
+        outcome: "entered",
+      },
+      { sequence: 3, facts: [], input: [], outcome: "accepted" },
+    ]);
+    const args = ["--stream-v2", `${root}/run`, "--adapter", adapter, "--translator", "filter"];
+    const ran = await pipe(
+      [...args, ...shell(`sleep 0.3; exec <&-; sleep 0.3; exit ${EXIT}`)],
+      say("a", "x", "input"),
+    );
+    expect(ran.code).toBe(EXIT);
+    expect(ofKind(ran, "gap")).toMatchObject([{ reason: "dropped" }]);
+    const outcomes = framesOf(`${root}/run`).filter((frame) => frame.kind === "outcome");
+    expect(outcomes).toMatchObject([{ status: "accepted" }, { status: "uncertain" }]);
+  });
+});
+
 test("a program that closes its input is read on, and whoever writes to it is told once that nothing goes in", async () => {
   await inFolder(async (root) => {
     const args = [
@@ -103,9 +139,11 @@ test("a program that closes its input is read on, and whoever writes to it is to
       "--translator",
       "filter",
     ];
+    const long = "x".repeat(LONG);
+    const messages = [say("a", "one"), ...["b", "c", "d"].map((id) => say(id, long)), say("e", "last")];
     const ran = await pipe(
       [...args, ...shell(`read -r word; exec <&-; echo step=1; sleep 0.3; echo step=2; exit ${EXIT}`)],
-      say("a", "one") + say("b", "x".repeat(MORE_THAN_A_PIPE)) + say("c", "three"),
+      messages.join(""),
     );
     expect(ran.code).toBe(EXIT);
     expect(ofKind(ran, "fact")).toMatchObject([
@@ -113,9 +151,10 @@ test("a program that closes its input is read on, and whoever writes to it is to
       { fact: { payload: { metric: "step", value: 2 } } },
     ]);
     expect(ofKind(ran, "gap")).toMatchObject([{ reason: "dropped" }]);
-    expect(ofKind(ran, "refused")).toMatchObject([
-      { id: "c", reason: expect.stringContaining("no more input") },
-    ]);
+    expect(ofKind(ran, "refused").at(-1)).toMatchObject({
+      id: "e",
+      reason: expect.stringContaining("no more input"),
+    });
     expect(framesOf(`${root}/run`).at(-1)).toMatchObject({ kind: "closed", code: EXIT, isSealed: true });
   });
 });
@@ -150,5 +189,50 @@ test("the next message goes in after a turn that named none, while the client is
       stderr: "ignore",
     });
     expect(await proc.exited).toBe(2);
+  });
+});
+
+test("a program that closes its output still hears the end of its input, whatever it left open", async () => {
+  await inFolder(async (root) => {
+    const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "so" } };
+    const answer = (value: Readonly<Record<string, unknown>>): string =>
+      `read -r line; echo '${JSON.stringify({ jsonrpc: "2.0", ...value })}'`;
+    const agent = [
+      answer({ id: 1, result: { protocolVersion: 1 } }),
+      answer({ id: 2, result: { sessionId: "s" } }),
+      answer({ method: "session/update", params: { sessionId: "s", update } }),
+      `exec >&-; cat > /dev/null; exit ${EXIT}`,
+    ].join("; ");
+    const args = ["--stream-v2", `${root}/run`, "--adapter", "acp", "--translator", "filter"];
+    const ran = await pipe([...args, ...shell(agent)], say("a", "hello", "input"));
+    expect(ran.code).toBe(EXIT);
+    expect(ofKind(ran, "fact")).toContainEqual(
+      expect.objectContaining({ fact: expect.objectContaining({ name: "turnOpened" }) }),
+    );
+  });
+});
+
+test("passthrough gives any program its client's bytes, and is refused where the adapter speaks the protocol", async () => {
+  await inFolder(async (root) => {
+    const run = (name: string, adapter: string): Promise<Awaited<ReturnType<typeof pipe>>> =>
+      pipe(
+        [
+          "--stream-v2",
+          `${root}/${name}`,
+          "--adapter",
+          adapter,
+          "--translator",
+          "passthrough",
+          "--",
+          "/bin/cat",
+        ],
+        '{"loss":1}\n{"loss":2}',
+      );
+    expect(await run("lines", JSON.stringify(RUNNER))).toMatchObject({
+      code: 0,
+      said: [{ loss: 1 }, { loss: 2 }],
+    });
+    const refused = await run("acp", "acp");
+    expect(refused).toMatchObject({ code: 1, said: [], stderr: expect.stringContaining("acp translator") });
   });
 });

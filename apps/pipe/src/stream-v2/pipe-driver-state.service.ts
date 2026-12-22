@@ -14,6 +14,9 @@ class DriverState {
   readonly entities = new Map<string, CurrentEntity>();
   readonly dispatched = new Map<string, PipeAction>();
   readonly interrupts = new Map<string, PipeAction[]>();
+  /** Actions whose write is under way, and what was said of them since. */
+  readonly writing = new Set<string>();
+  readonly said = new Map<string, string>();
   readonly generation: number;
   readonly hasConversation: boolean;
   configuration: PipeAction | undefined;
@@ -88,7 +91,21 @@ class DriverState {
     return false;
   }
 
+  /** The write an action needs is over. What was said of the action meanwhile holds only if it went in. */
+  settleWrite(id: string, isWritten: boolean): void {
+    this.writing.delete(id);
+    const status = this.said.get(id);
+    this.said.delete(id);
+    if (isWritten && status !== undefined) {
+      this.confirm(id, status);
+    }
+  }
+
   confirm(input: string, status: string): void {
+    if (this.writing.has(input)) {
+      this.said.set(input, status);
+      return;
+    }
     const action = this.dispatched.get(input);
     if (action === undefined) {
       return;

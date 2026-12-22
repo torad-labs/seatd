@@ -175,10 +175,7 @@ class Translation {
       this.pending = begun;
       range = begun;
     }
-    range.last = seq;
-    if (this.stream.journal.health().kind !== "active") {
-      range.hold(frame);
-    }
+    range.add(frame, this.stream.journal.health().kind === "active");
   }
   start(catalog: AdapterCatalog, initial: TranslatorOutput): void {
     this.enqueue(() => this.send(initial));

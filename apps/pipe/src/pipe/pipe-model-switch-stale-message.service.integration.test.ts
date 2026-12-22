@@ -200,3 +200,32 @@ test("a message the program began and never called completed holds up no later o
     { firstLines: [BRIEF] },
   );
 });
+
+test("taking back the last message the program holds lets a switch go on", async () => {
+  await onSession(
+    launchArgsOn(FABLE),
+    async (scene) => {
+      const { first, host, running, seen } = scene;
+      const said = [resultFor("brief-1"), messageState("brief-1", "completed")];
+      await nextAfterIdle(scene, said, [MESSAGE, LATER]);
+      first?.say(messageState(LATER, "queued"));
+      first?.say(stateOf("running"));
+      first?.say(stateOf("idle"));
+      await until(() => seen().filter((line) => line === stateOf("idle")).length === 2, "it is idle again");
+      host.send(`${SET_GEMINI}\n`);
+      await answerWhatIsRead(scene);
+      await oldProgramAnswers(scene, "still-here");
+      const withdrawal = `{"type":"control_request","request_id":"w","request":{"subtype":"cancel_async_message","message_uuid":"${LATER}"}}`;
+      host.send(`${withdrawal}\n`);
+      await until(() => inputOf(first).includes(withdrawal), "the old program was asked to give it back");
+      first?.say(
+        '{"type":"control_response","response":{"subtype":"success","request_id":"w","response":{"cancelled":true}}}',
+      );
+      await until(() => inputOf(host.started[1]).includes(SET_GEMINI), "the replacement read the switch");
+      await acceptSwitch(host.started[1], "r-gemini");
+      host.started[1]?.end({ code: 0, signal: undefined });
+      expect(await running).toBe(0);
+    },
+    { firstLines: [BRIEF] },
+  );
+});

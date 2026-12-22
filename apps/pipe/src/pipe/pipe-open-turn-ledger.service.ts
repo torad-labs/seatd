@@ -10,6 +10,7 @@ import {
   type Ledger,
   readMessageState,
   readSessionState,
+  settleRead,
   takeEcho,
   takeInput,
 } from "./pipe-open-turn-inputs.service.ts";
@@ -180,6 +181,7 @@ function readResponse(
   const isWithdrawn = read.isCancelled === true && target !== undefined && ledger.pending.has(target);
   if (isWithdrawn && (read.withdrawn ?? target) === target) {
     takeInput(ledger, target);
+    settleRead(ledger);
     return "withdrawn";
   }
   if (asked?.subtype === "get_context_usage") {

@@ -156,7 +156,7 @@ test("what the disk never took still reaches a reader that held on to it, in its
       { kind: "after", cursorSeq: journal.identity().lastSeq },
       {
         onFrame: (frame: PipeStreamV2Frame): boolean => {
-          range.hold(frame);
+          range.add(frame, false);
           return true;
         },
       },

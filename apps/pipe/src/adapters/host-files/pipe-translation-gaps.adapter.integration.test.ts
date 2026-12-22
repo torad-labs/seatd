@@ -41,7 +41,11 @@ function listener(heard: TranslatorStreamEvent[]): TranslatorSession {
 /** What a translator hears of a program that printed far more than is kept before the translator got to it. */
 async function heardLate(
   root: string,
-  options: { readonly keptBytes?: number; readonly isDiskFull: boolean },
+  options: {
+    readonly descriptor: "stdout" | "stderr";
+    readonly keptBytes?: number;
+    readonly isDiskFull?: boolean;
+  },
 ): Promise<TranslatorStreamEvent[]> {
   const opened = openPipeJournalFiles({
     directory: `${root}/journal`,
@@ -49,7 +53,7 @@ async function heardLate(
     isRequired: false,
     ...(options.keptBytes !== undefined && { keptBytes: () => options.keptBytes ?? 0 }),
     failAppend: () => {
-      if (options.isDiskFull) {
+      if (options.isDiskFull === true) {
         return { reason: "ENOSPC", isPersistent: true };
       }
     },
@@ -75,7 +79,7 @@ async function heardLate(
   translation.start(RAW, NOTHING);
   journal.append(CATALOG);
   for (let index = 0; index < MANY; index += 1) {
-    journal.append({ kind: "output", descriptor: "stdout", text: `${index} ${TEXT}\n` }, CHILD);
+    journal.append({ kind: "output", descriptor: options.descriptor, text: `${index} ${TEXT}\n` }, CHILD);
   }
   journal.seal(0);
   await translation.close();
@@ -88,7 +92,7 @@ async function heardLate(
 
 test("a translator that comes too late for part of a journal is told which part, and that it is not all", async () => {
   await inFolder(async (root) => {
-    const heard = await heardLate(root, { keptBytes: SEGMENT_BYTES, isDiskFull: false });
+    const heard = await heardLate(root, { descriptor: "stderr", keptBytes: SEGMENT_BYTES });
     const [gap, next] = heard;
     expect(gap).toMatchObject({
       kind: "gap",
@@ -103,8 +107,21 @@ test("a translator that comes too late for part of a journal is told which part,
 
 test("a full disk costs a translator nothing of what the program says", async () => {
   await inFolder(async (root) => {
-    const heard = await heardLate(root, { isDiskFull: true });
+    const heard = await heardLate(root, { descriptor: "stderr", isDiskFull: true });
     expect(heard.filter((event) => event.kind === "gap")).toEqual([]);
     expect(heard.filter((event) => event.kind === "output")).toHaveLength(MANY);
+  });
+});
+
+test("what a program says on stdout reaches its translator whatever is kept of its journal", async () => {
+  await inFolder(async (root) => {
+    const heard = await heardLate(root, { descriptor: "stdout", keptBytes: SEGMENT_BYTES });
+    const said = heard.flatMap((event) => {
+      if (event.kind === "output" && event.text !== undefined) {
+        return [event.text];
+      }
+      return [];
+    });
+    expect(said).toEqual(Array.from({ length: MANY }, (_, index) => `${index} ${TEXT}\n`));
   });
 });

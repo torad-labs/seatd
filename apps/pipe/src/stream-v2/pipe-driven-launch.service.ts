@@ -171,6 +171,11 @@ async function launchDriven(asked: PipeOptions, directory: string, deps: PipeRun
         spec = "filter";
       }
       opened = await translationOf(spec, catalog, { options, signal });
+      if (opened?.session.name === "passthrough" && profile.adapter === "acp") {
+        throw new Error(
+          "passthrough and the acp adapter would both speak the protocol; use the acp translator",
+        );
+      }
       const { stream, configured } = openSomewhere(deps, { ...options, adapter, opened });
       return await drive(deps, stream, configured);
     } finally {
