@@ -744,6 +744,27 @@ owns it: `seat-capacity.service.ts` counts and releases, `seat-capacity-wait.ser
   not accepting new frames`) at once, one still asking the host is answered so when the host answers, and none is
   answered `available` after it. The CLI prints that as `QUIESCED`, exit 4.
 
+## Waiting for memory
+
+`waitMemory` (capability `memory-wait`) holds a caller until the host's available memory is below one level, or at or
+above one. `seatd subscribe --memory-below` is made of it: it asks for the low level, then for the higher recovery
+level, and so on, which makes each crossing one line and memory that hovers between the two levels none. It is a held
+verb and not a new event on the seat stream because every frame there names a seat, and an existing client refuses one
+that does not. The `host-memory` feature owns it, in `host-memory.service.ts`. It only reports: nothing in the daemon
+reads the figure to stop, refuse or rank a program.
+
+- **The kernel's figure or none.** `HostFacts.availableMemoryBytes` is `MemAvailable` from `/proc/meminfo`, which counts
+  the cache the kernel would drop, as `MemFree` does not. A kernel without that line gives nothing, and neither does
+  macOS, which reports page counts and memory pressure but no such estimate. A caller there is refused rather than told
+  a figure worked out from others.
+- **Read once a period, only while someone waits.** A caller is judged when it arrives, so one that starts while memory
+  is low is answered at once. After that one timer reads the figure once a second and judges every held caller by the
+  same reading. The timer is set with the first held caller and cleared with the last, so a daemon no one asks reads
+  nothing. A read that fails, as one does when no file descriptor is to spare, is not thrown into the timer, where it
+  would end the daemon: held callers wait for the next, and one whose deadline comes on a failed read is told why.
+- **Nothing kept for a caller that is gone**, and **ended at the quiesce**, as for a seat slot: the deadline, the closed
+  connection and `refuseVerbs`, through `endWaits`, each let the caller go.
+
 ## When a terminal falls behind
 
 Live output has a separate bounded queue per terminal, drained in round-robin turns. The holder keeps an

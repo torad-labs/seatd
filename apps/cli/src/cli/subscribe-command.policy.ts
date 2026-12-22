@@ -3,6 +3,7 @@ import type { SubscribeEventsFilter } from "@seatd/protocol/subscribe-events-fil
 import type { CommandTokens } from "./command-tokens.policy.ts";
 import { parseSilentFor } from "./silent-for.policy.ts";
 import { parseSubscribeFilter } from "./subscribe-filter.policy.ts";
+import { type MemoryLevels, parseMemoryLevels } from "./subscribe-memory.policy.ts";
 
 interface Narrowing {
   readonly silentForMs: number | undefined;
@@ -31,7 +32,9 @@ function narrowingOf(tokens: CommandTokens, seat: string | undefined): Result<Na
 export type SubscribeTarget =
   | { readonly kind: "seat"; readonly seat: string }
   | { readonly kind: "group"; readonly group: string; readonly filter?: SubscribeEventsFilter | undefined }
-  | { readonly kind: "all"; readonly filter?: SubscribeEventsFilter | undefined };
+  | { readonly kind: "all"; readonly filter?: SubscribeEventsFilter | undefined }
+  /** `--memory-below`: the host's available memory, which is no seat's. */
+  | ({ readonly kind: "memory" } & MemoryLevels);
 
 export interface SubscribeCommand {
   readonly name: "subscribe";
@@ -50,12 +53,20 @@ export function buildSubscribe(tokens: CommandTokens): Result<SubscribeCommand, 
   const isAll = tokens.switches.has("--all");
   const isUntilStdinCloses = tokens.switches.has("--until-stdin-closes");
 
-  const selected = Number(seat !== undefined) + Number(group !== undefined) + Number(isAll);
+  const memory = parseMemoryLevels(tokens);
+  if (!memory.ok) {
+    return memory;
+  }
+
+  const selected = [seat, group, memory.value].filter((named) => named !== undefined).length + Number(isAll);
   if (selected === 0) {
-    return err("subscribe requires <seat>, --group <group>, or --all");
+    return err("subscribe requires <seat>, --group <group>, --all, or --memory-below <size>");
   }
   if (selected > 1) {
-    return err("subscribe takes only one of <seat>, --group, or --all");
+    return err("subscribe takes only one of <seat>, --group, --all, or --memory-below");
+  }
+  if (memory.value !== undefined) {
+    return ok({ name: "subscribe", target: { kind: "memory", ...memory.value }, isUntilStdinCloses });
   }
   const narrowing = narrowingOf(tokens, seat);
   if (!narrowing.ok) {

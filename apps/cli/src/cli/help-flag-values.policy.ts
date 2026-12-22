@@ -37,6 +37,8 @@ export const FLAG_VALUE_NAMES: Readonly<Record<string, string>> = {
   "--since": "<hash>",
   "--lines": "<count>",
   "--until": "<states>",
+  "--memory-below": "<size>",
+  "--memory-recovered": "<size>",
   "--memory-high": "<size>",
   "--memory-max": "<size>",
   "--cpu-quota": "<n%>",

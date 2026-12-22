@@ -135,10 +135,17 @@ const SPEC_TABLE = {
   resolve: spec({ valueFlags: ["--seat", "--desktop", "--session"] }),
   readScreen: spec({ operands: ["seat"], valueFlags: ["--since"] }),
   capture: spec({ operands: ["seat"], valueFlags: ["--lines"] }),
-  // `subscribe <seat>`, `subscribe --group <group>`, or `subscribe --all`: target is checked by the command.
+  // `subscribe <seat>`, `--group <group>`, `--all` or `--memory-below <size>`: the target is checked by the command.
   subscribe: spec({
     isOperandList: true,
-    valueFlags: ["--group", "--silent-for", "--events", "--requester"],
+    valueFlags: [
+      "--group",
+      "--silent-for",
+      "--events",
+      "--requester",
+      "--memory-below",
+      "--memory-recovered",
+    ],
     switchFlags: ["--all", "--until-stdin-closes", "--assessed"],
   }),
   // `wait <seat>`, or `wait --capacity` with no seat: the seat is checked by the command, not the spec.

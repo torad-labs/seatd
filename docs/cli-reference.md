@@ -790,10 +790,11 @@ final screen), or with `--provider`, raw UTF-8 text (plain or ANSI, not JSON) on
 seatd subscribe SEAT [--silent-for DURATION] [--until-stdin-closes]
 seatd subscribe --group GROUP [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
 seatd subscribe --all [--events KINDS] [--requester PRINCIPAL] [--until-stdin-closes]
+seatd subscribe --memory-below SIZE [--memory-recovered SIZE] [--until-stdin-closes]
 ```
 
-Follows seat events so a program need not poll. Exactly one of `SEAT`, `--group GROUP` or `--all` is required;
-conflicting combinations exit 2. It prints an acknowledgement, then one line per event:
+Follows seat events, or the host's available memory, so a program need not poll. Exactly one of `SEAT`,
+`--group GROUP`, `--all` or `--memory-below SIZE` is required; conflicting combinations exit 2. It prints an acknowledgement, then one line per event:
 
 ```
 $ seatd --json subscribe worker-1
@@ -900,6 +901,45 @@ $ seatd --json subscribe --all --events activity --assessed
 - A seat not assessed since it started is `unknown`, and a reading that assesses nothing then is no news.
 - It needs the `subscribe-events-assessed` capability, and is refused the same way `--events` is without its own.
   `--assessed` with a single `SEAT` exits 2.
+
+**`--memory-below SIZE`** follows no seat: it says when the host's available memory drops below `SIZE`, and when it is
+back at `--memory-recovered SIZE`, so a program can start less, or move work elsewhere, before the machine runs out.
+seatd only reports; it stops and ranks nothing over memory.
+
+```
+$ seatd --json subscribe --memory-below 14G --memory-recovered 16G
+{"ok":true,"command":"subscribe","result":{"subscribed":true,"scope":"memory","availableBytes":21474836480,"totalBytes":68719476736,"belowBytes":15032385536,"recoveredBytes":17179869184}}
+{"event":"memory-low","availableBytes":14992540672,"totalBytes":68719476736,"belowBytes":15032385536,"recoveredBytes":17179869184}
+{"event":"memory-recovered","availableBytes":17341349888,"totalBytes":68719476736,"belowBytes":15032385536,"recoveredBytes":17179869184}
+```
+
+- The figure is the Linux kernel's own estimate, `MemAvailable` in `/proc/meminfo`: what programs can still be given
+  without swapping. It is not free memory, which leaves out the cache the kernel would drop.
+- One line per crossing. After `memory-low` nothing comes until memory is back at the recovery level, which must be
+  above `SIZE` (exit 2 otherwise) and is a tenth above it when not given, so memory that hovers around one value is
+  told of once. When memory is low already, `memory-low` comes right after the acknowledgement.
+- `SIZE` is a number with an optional `K`, `M`, `G` or `T`, in units of 1024 (`14G`, `1.5G`, `512M`), or bytes.
+- The daemon reads the figure once a second however many callers wait, and not at all while none does. A dip shorter
+  than a second can pass unseen.
+- A read that fails while the daemon waits is made again the next second. One that fails just as the daemon has to
+  answer, at the start and then once a minute, ends the watch with exit 4 and the reason, never with an old figure.
+- As on a quiet seat's stream, a closed standard output is noticed only when the next line is printed, which may be
+  long after; `--until-stdin-closes` ends the watch as soon as the caller goes.
+- A host that gives no such figure is refused `BACKEND_DENIED`, exit 4, as is every macOS host: macOS has no equal of
+  `MemAvailable`, and seatd prints no figure of its own making. A recovery level above the host's whole memory is
+  refused `MALFORMED`, and a daemon without the `memory-wait` capability `BACKEND_DENIED`, both exit 4.
+- The watch ends like the other streams: exit 4 when the daemon goes away or quiesces for a restart. Subscribe again,
+  and memory that is still low is told at once. It takes none of the flags about seat events (exit 2).
+
+To put the notice in a seat's [inbox](#inbox) as a turn, send each event line there:
+
+```bash
+seatd --json subscribe --memory-below 14G | while IFS= read -r line; do
+  case $line in
+    '{"event":'*) printf '%s\n' "$line" | seatd inbox send worker-1 --program --from memory-watch - ;;
+  esac
+done
+```
 
 ### wait
 

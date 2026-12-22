@@ -1,3 +1,4 @@
+import type { HostFacts } from "@seatd/host/host-facts.port";
 import type { DaemonBuilds } from "@seatd/protocol/verb-builds";
 import type { AccessService } from "#features/access/access.service.ts";
 import type { ActivityHistoryService } from "#features/activity-history/activity-history.service.ts";
@@ -8,6 +9,7 @@ import type { DrainedSeats, SeatFleet } from "#features/daemon/seat-fleet.port.t
 import type { GroupsService } from "#features/groups/groups.service.ts";
 import type { HarnessCatalog } from "#features/harnesses/harness-catalog.policy.ts";
 import type { HarnessProfilesCheck } from "#features/harnesses/harness-profiles-check.port.ts";
+import { createHostMemoryService } from "#features/host-memory/host-memory.service.ts";
 import type { TurnInboxRepository } from "#features/messaging/turn-inbox.repository.ts";
 import type { SeatRenaming } from "#features/names/seat-renaming.port.ts";
 import type { ScreenService } from "#features/screen/screen.service.ts";
@@ -163,8 +165,10 @@ export interface FeaturePortsParts {
   /** Each seat's record of activity, which `activityHistory` reads. */
   readonly activityHistory: ActivityHistoryService;
   readonly daemon: DaemonSlot;
-  /** The daemon's clock, which the named channels' deadlines run on. */
+  /** The daemon's clock, which the named channels' deadlines and the reads of the host's memory run on. */
   readonly clock: Clock;
+  /** The machine's facts, whose available memory `waitMemory` waits on. */
+  readonly machine: HostFacts;
   /** The extensions the daemon runs, each built here over the services the blocks are built over. */
   readonly extensionVerbs: readonly VerbExtensionFactory[];
   cancelRecovery?(seat: SeatName): void;
@@ -210,6 +214,7 @@ export function featurePortsOf(parts: FeaturePortsParts): FeaturePorts {
     sessions: fleet.sessions,
     knownSeats: createKnownSeats(seatsGraph.seats, fleet.declarations),
     channels: createChannelService({ clock: parts.clock }),
+    hostMemory: createHostMemoryService({ memory: parts.machine, clock: parts.clock }),
     groups: parts.groups,
     firstLaunchBypass: parts.firstLaunchBypass,
     harnessProfiles: parts.harnessProfiles,
