@@ -111,6 +111,24 @@ const FAST = [
   `exit ${EXPECTED_EXIT}`,
 ].join("; ");
 
+async function answerPrompt(
+  dir: string,
+  launcher: Bun.Subprocess<"pipe", "pipe", "pipe">,
+): Promise<Uint8Array> {
+  // The file can exist before its first frame. Capture precedes forwarding, so
+  // the first forwarded bytes establish that the child has started in the journal.
+  const first = await firstChunk(launcher.stdout);
+  const rest = Array.fromAsync(launcher.stdout);
+  await until(
+    `${dir}/journal.ndjson`,
+    () => summarizeCapturedFrames(openPipeJournalReader(dir).reader.after(0)).hasPasswordPrompt,
+    { exited: launcher.exited },
+  );
+  launcher.stdin.write("secret\n");
+  await launcher.stdin.end();
+  return new Uint8Array(Bun.concatArrayBuffers([first, ...(await rest)]));
+}
+
 test("seatd-pipe --stream-v2 fast-exiting command is discoverable after exit with byte-exact lossless framing", async () => {
   const dir = `${await realPathOf("/tmp")}/pipe-v2-fast-${crypto.randomUUID()}`;
   const launcher = Bun.spawn(
@@ -118,17 +136,11 @@ test("seatd-pipe --stream-v2 fast-exiting command is discoverable after exit wit
     { env: baseEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   );
   try {
-    const stdout = new Response(launcher.stdout).bytes();
-    const stderr = new Response(launcher.stderr).text();
-    // A busy runner can deliver the prompt and reply in one read despite a sleep in the child.
-    await until(
-      `${dir}/journal.ndjson`,
-      () => summarizeCapturedFrames(openPipeJournalReader(dir).reader.after(0)).hasPasswordPrompt,
-      { exited: launcher.exited },
-    );
-    launcher.stdin.write("secret\n");
-    await launcher.stdin.end();
-    const [rawStdout, rawStderrText, exitCode] = await Promise.all([stdout, stderr, launcher.exited]);
+    const [rawStdout, rawStderrText, exitCode] = await Promise.all([
+      answerPrompt(dir, launcher),
+      new Response(launcher.stderr).text(),
+      launcher.exited,
+    ]);
     expect(exitCode).toBe(EXPECTED_EXIT);
     expect(rawStderrText).toEndWith("err-tail");
 
@@ -171,12 +183,12 @@ test("seatd-pipe --stream-v2 fast-exiting command is discoverable after exit wit
 
 test("seatd-pipe --read-v2 live late subscription receives historical catch-up and live frames through sealed closed", async () => {
   const dir = `${await realPathOf("/tmp")}/pipe-v2-live-${crypto.randomUUID()}`;
-  const script = 'printf "before\\n"; sleep 0.3; printf "after\\n"';
+  const script = 'printf "before\\n"; IFS= read -r line; printf "%s\\n" "$line"';
+  const launcher = Bun.spawn(
+    [process.execPath, ENTRY, "--root", `${dir}-absent`, "--stream-v2", dir, "--", "/bin/sh", "-c", script],
+    { env: baseEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+  );
   try {
-    const launcher = Bun.spawn(
-      [process.execPath, ENTRY, "--root", `${dir}-absent`, "--stream-v2", dir, "--", "/bin/sh", "-c", script],
-      { env: baseEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-    );
     const first = await firstChunk(launcher.stdout);
     expect(new TextDecoder().decode(first)).toBe("before\n");
 
@@ -186,8 +198,12 @@ test("seatd-pipe --read-v2 live late subscription receives historical catch-up a
       stdout: "pipe",
       stderr: "pipe",
     });
-    const [readerText, readerCode, launcherRestChunks, launcherCode] = await Promise.all([
-      new Response(reader.stdout).text(),
+    // Do not let the child finish until the late subscriber has actually started catching up.
+    const history = await firstChunk(reader.stdout);
+    launcher.stdin.write("after\n");
+    await launcher.stdin.end();
+    const [tail, readerCode, launcherRestChunks, launcherCode] = await Promise.all([
+      Array.fromAsync(reader.stdout),
       reader.exited,
       Array.fromAsync(launcher.stdout),
       launcher.exited,
@@ -195,10 +211,13 @@ test("seatd-pipe --read-v2 live late subscription receives historical catch-up a
     expect(new TextDecoder().decode(Bun.concatArrayBuffers(launcherRestChunks))).toBe("after\n");
     expect(launcherCode).toBe(0);
     expect(readerCode).toBe(0);
+    const readerText = new TextDecoder().decode(Bun.concatArrayBuffers([history, ...tail]));
     const frames = parseNdjsonLines(readerText);
     expect(new TextDecoder().decode(collectOutputBytes(frames, "stdout"))).toBe("before\nafter\n");
     expect(frames.at(-1)).toMatchObject({ kind: "closed", code: 0, sealed: true });
   } finally {
+    launcher.kill();
+    await launcher.exited;
     removeTree(dir);
   }
 });
