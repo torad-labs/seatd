@@ -77,32 +77,55 @@ function startStandIn(root: string, standIn: StandIn): { stop(): void } {
   return { stop: (): void => server.stop(true) };
 }
 
-async function watchThrough(standIn: StandIn): Promise<{ code: number; out: readonly unknown[] }> {
+/** Runs `seatd subscribe` with `flags` through the stand-in, and gives the lines it printed. */
+async function linesThrough(
+  standIn: StandIn,
+  flags: readonly string[],
+): Promise<{ code: number; lines: readonly string[] }> {
   const root = makeRoot();
   const daemon = startStandIn(root, standIn);
-  const out: unknown[] = [];
+  const lines: string[] = [];
   try {
     const code = await runSeatd({
-      argv: ["subscribe", "--memory-below", "14G", "--json", "--root", root],
+      argv: ["subscribe", ...flags, "--root", root],
       environment: {
         env: Object.fromEntries([["SEATD_SEAT_TOKEN", TOKEN]]),
         cwd: "/",
         isStdinTty: false,
         output: {
           out: (line: string): void => {
-            out.push(JSON.parse(line));
+            lines.push(line);
           },
           err: (): void => undefined,
         },
         readStdin: async () => "",
       },
     });
-    return { code, out };
+    return { code, lines };
   } finally {
     daemon.stop();
     Bun.spawnSync(["rm", "-rf", "--", root]);
   }
 }
+
+async function watchThrough(standIn: StandIn): Promise<{ code: number; out: readonly unknown[] }> {
+  const { code, lines } = await linesThrough(standIn, ["--memory-below", "14G", "--json"]);
+  return { code, out: lines.map((line): unknown => JSON.parse(line)) };
+}
+
+test("a line a person reads never denies its own crossing, however its sizes round", async () => {
+  // 1.5G in bytes less one, then a hundredth of a gibibyte over the recovery level, 1.65G.
+  const justBelow = { ...LOW, availableBytes: 1_610_612_735, waited: false };
+  const justRecovered = { ...LOW, availableBytes: 1_782_411_427, waited: true };
+  const run = await linesThrough(
+    { capabilities: [MEMORY_WAIT_CAPABILITY], answers: [justBelow, justRecovered] },
+    ["--memory-below", "1.5G"],
+  );
+  expect(run.lines.slice(1)).toEqual([
+    "memory-low available=1.4G below=1.5G",
+    "memory-recovered available=1.7G recovered=1.7G",
+  ]);
+});
 
 test("a round that ends with nothing crossed prints nothing, and the watch asks again until memory is low", async () => {
   const quietRound = { ...NOT_LOW, waited: true };

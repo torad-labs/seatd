@@ -25,8 +25,6 @@ interface HostMemoryState extends HostMemoryDeps {
   readonly waiters: Set<Waiter>;
   /** The next read, armed only while a caller is held. */
   sample: TimerId | undefined;
-  /** The machine's whole memory, once it has been read. */
-  totalBytes: number | undefined;
   isClosed: boolean;
 }
 
@@ -46,15 +44,14 @@ type Figure =
   | { readonly kind: "unreadable" }
   | { readonly kind: "failed"; readonly reason: string };
 
-/** Reads what is available now, and the machine's whole memory the first time it is asked: that stays the same. */
+/** Reads what is available now and the machine's whole memory, which a virtual machine can be given more of as it runs. */
 function readFigure(state: HostMemoryState): Figure {
   try {
     const availableBytes = state.memory.availableMemoryBytes();
     if (availableBytes === undefined) {
       return { kind: "unreadable" };
     }
-    state.totalBytes ??= state.memory.memoryBytes();
-    return { kind: "read", availableBytes, totalBytes: state.totalBytes };
+    return { kind: "read", availableBytes, totalBytes: state.memory.memoryBytes() };
   } catch (error) {
     return { kind: "failed", reason: String(error) };
   }
@@ -195,7 +192,6 @@ export function createHostMemoryService(deps: HostMemoryDeps): HostMemoryService
     clock: deps.clock,
     waiters: new Set(),
     sample: undefined,
-    totalBytes: undefined,
     isClosed: false,
   };
   return {

@@ -70,11 +70,14 @@ function eventLine(
   if (isJson) {
     return JSON.stringify({ event: crossed, ...figuresOf(reading, levels) });
   }
-  const available = ` available=${sizeTextAtMost(reading.availableBytes)}`;
+  const { availableBytes } = reading;
+  // Each size is rounded to the side that never makes the line deny the crossing it tells of.
   if (crossed === "memory-low") {
-    return [toned("warn", crossed), `${available} below=${sizeText(levels.belowBytes)}`];
+    const figures = ` available=${sizeTextAtMost(availableBytes)} below=${sizeText(levels.belowBytes)}`;
+    return [toned("warn", crossed), figures];
   }
-  return [toned("good", crossed), `${available} recovered=${sizeText(levels.recoveredBytes)}`];
+  const figures = ` available=${sizeText(availableBytes)} recovered=${sizeText(levels.recoveredBytes)}`;
+  return [toned("good", crossed), figures];
 }
 
 /** A watch under way: its levels, and the crossing it waits for, which each line printed turns over. */

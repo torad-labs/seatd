@@ -158,13 +158,17 @@ describe("what waiting costs", () => {
     expect({ reads: reads(), timers: clock.pendingTimers }).toEqual({ reads: whileWaiting, timers: 0 });
   });
 
-  test("the figure is read once a period however many callers wait, and one read answers them all", async () => {
+  test("a period costs the same reads however many callers wait, and answers them all", async () => {
     const { clock, service, setAvailable, reads } = world(PLENTY);
-    const callers = Array.from({ length: CALLERS }, () => startWait(service, BELOW_14G));
-    const beforeThePeriod = reads();
+    const first = startWait(service, BELOW_14G);
+    const beforeOne = reads();
+    await pass(clock, PERIOD_MS);
+    const forOne = reads() - beforeOne;
+    const callers = [first, ...Array.from({ length: CALLERS - 1 }, () => startWait(service, BELOW_14G))];
+    const beforeAll = reads();
     setAvailable(LOW);
     await pass(clock, PERIOD_MS);
-    expect(reads() - beforeThePeriod).toBe(1);
+    expect(reads() - beforeAll).toBe(forOne);
     const low = read(LOW, { isMet: true, hasWaited: true });
     expect(callers.map((caller) => caller.answer())).toEqual(Array.from({ length: CALLERS }, () => low));
   });
