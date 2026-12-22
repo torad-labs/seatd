@@ -88,13 +88,22 @@ function onGiven(walk: ChangeWalk, setting: Unsent["setting"], value: string): v
   }
 }
 
+/** The copies of one request Desktop sent under one id that it was not answered yet. */
+interface Unanswered {
+  readonly change: string;
+  readonly copies: number;
+}
+
 interface ChangeWalk {
   readonly unsent: Unsent[];
   /** Every change Desktop asked for, in the order asked. */
   readonly asked: Asked[];
   nextSeq: number;
-  /** The changes Desktop was not answered yet, by request id: one sent again under its id is the same request. */
-  readonly unanswered: Map<string, string>;
+  /**
+   * The changes Desktop was not answered yet, by request id: one sent again under its id is the same request. Each
+   * copy is answered, so one stays unanswered until all its copies are.
+   */
+  readonly unanswered: Map<string, Unanswered>;
   /** For each message Desktop sent, the changes not given yet as it was sent. */
   readonly writtenFor: Map<string, readonly Unsent[]>;
   readonly found: Violation[];
@@ -113,15 +122,28 @@ function onControl(walk: ChangeWalk, event: Extract<TraceEvent, { readonly kind:
   const seq = walk.nextSeq;
   walk.nextSeq += 1;
   walk.asked.push({ setting: change.setting, value: change.value, seq });
-  if (walk.unanswered.get(change.id) === keyOf(change)) {
+  const key = keyOf(change);
+  const waiting = walk.unanswered.get(change.id);
+  if (waiting?.change === key) {
+    walk.unanswered.set(change.id, { change: key, copies: waiting.copies + 1 });
     return;
   }
-  walk.unanswered.set(change.id, keyOf(change));
+  walk.unanswered.set(change.id, { change: key, copies: 1 });
   walk.unsent.push({ ...change, seq });
 }
 
+/** One copy of the request under `id` was answered. */
+function onAnswered(walk: ChangeWalk, id: string): void {
+  const waiting = walk.unanswered.get(id);
+  if (waiting === undefined || waiting.copies === 1) {
+    walk.unanswered.delete(id);
+    return;
+  }
+  walk.unanswered.set(id, { change: waiting.change, copies: waiting.copies - 1 });
+}
+
 /**
- * Desktop's answer to a change: it is answered; one saying it failed told the person, so it holds nothing. An answer
+ * Desktop's answer to a change: one copy of it is answered; one saying it failed told the person, so it holds nothing. An answer
  * is to the latest request sent under its id.
  */
 function onFrame(walk: ChangeWalk, line: Extract<TraceEvent, { readonly kind: "frame" }>["line"]): void {
@@ -129,7 +151,7 @@ function onFrame(walk: ChangeWalk, line: Extract<TraceEvent, { readonly kind: "f
   if (id === undefined) {
     return;
   }
-  walk.unanswered.delete(id);
+  onAnswered(walk, id);
   const at = walk.unsent.findLastIndex((change) => change.id === id);
   if (at >= 0 && stringField(recordField(line, "response"), "subtype") === "error") {
     walk.unsent.splice(at, 1);
