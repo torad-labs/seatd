@@ -198,7 +198,8 @@ function handleActiveUpdate(state: DrawerState, update: JsonRecord, source?: "ac
 
 /**
  * A turn that ends while `agy` still runs a call (a new message or an interrupt closes its own turn) answers the call
- * first, so a transcript never holds a call without its result; the real result, if it comes, is not drawn again.
+ * first, so an ended turn never leaves a call without its result; the real result, if it comes, is not drawn again.
+ * A session closed with its turn still going leaves the call as it stands, as Claude Code does when it is ended.
  * What the turn's end leaves of the call's row is `settleUnfinishedCall`'s to say (`acp-task-unconfirmed.service.ts`).
  */
 function finishTurn(state: DrawerState, end: TurnEnd): void {
