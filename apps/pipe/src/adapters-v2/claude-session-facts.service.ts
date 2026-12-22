@@ -34,7 +34,7 @@ function stepsOf(steps: unknown): Fields[] | undefined {
 class ClaudeSessionFacts {
   readonly source: Evidence;
   /** The last value told of each setting, by who told it. */
-  readonly told = new Map<string, string>();
+  readonly told = new Map<string, string | null>();
   lastPlan = "[]";
   /** The fact that began the compaction under way. */
   compacting: string | undefined;
@@ -80,11 +80,15 @@ class ClaudeSessionFacts {
     this.lastPlan = plan;
     return [this.source.fact("plan", { steps, turn: turn ?? null })];
   }
-  /** `session` is what the session was started or told to use, and `program` what the program says it uses. */
+  /**
+   * `session` is what the session was started or told to use, and `program` what the program says it uses. A setting
+   * left out is as it was, and one that is null is held no more.
+   */
   settings(from: "session" | "program", settings: Fields): AdapterFact[] {
     const changed = SETTINGS.flatMap((key) => {
       const value = settings[key];
-      if (!isName(value) || this.told.get(`${from}:${key}`) === value) {
+      const told = this.told.get(`${from}:${key}`) ?? null;
+      if (!(value === null || isName(value)) || told === value) {
         return [];
       }
       this.told.set(`${from}:${key}`, value);

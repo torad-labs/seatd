@@ -91,7 +91,8 @@ interface PlanFact extends FactHead {
 
 interface SettingsHeld {
   readonly model?: string | undefined;
-  readonly effort?: string | undefined;
+  /** Null when the session holds none any more. */
+  readonly effort?: string | null | undefined;
   readonly mode?: string | undefined;
 }
 

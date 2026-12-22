@@ -7,6 +7,7 @@ const said = (text: string): Parameters<typeof endingOf>[1] => ({
   partial: "",
   isAmbiguous: false,
   isMixed: false,
+  isRobbed: false,
 });
 
 test("a turn that did not succeed says why, in the program's words if it had any", () => {

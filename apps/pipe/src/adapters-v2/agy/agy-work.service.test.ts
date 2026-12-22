@@ -76,3 +76,40 @@ test("a session says its settings, plan and compactions when they change, and on
   ]);
   holdTogether(agy.adapter, agy.facts);
 });
+
+test("a compaction its turn left unfinished is that turn's, and not the next one's", async () => {
+  const agy = await session();
+  await agy.hears(
+    told("turn", "opened", { turn: "t1", opener: null }),
+    told("compaction", "started"),
+    told("turn", "ended", { turn: "t1", opener: null, contributors: [], unconfirmed: [], outcome: "lost" }),
+    told("generation", "bound"),
+    told("turn", "opened", { turn: "t2", opener: null }),
+    told("compaction", "started"),
+    told("compaction", "finished", { tokensBefore: 90 }),
+  );
+  expect(agy.lines("status", "turn").filter((line) => line.startsWith("compaction"))).toEqual([
+    "compaction started 1:t1",
+    "compaction abandoned 1:t1",
+    "compaction started 1:t2",
+    "compaction finished 1:t2",
+  ]);
+});
+
+test("a setting the session holds no more is told as none, once, and can be told again", async () => {
+  const agy = await session();
+  const held = { model: "gem", effort: "high" };
+  await agy.hears(
+    told("settings", "session", { settings: { model: "gem", effort: null } }),
+    told("settings", "session", { settings: held }),
+    told("settings", "session", { settings: { model: "gem", effort: null } }),
+    told("settings", "session", { settings: { model: "gem", effort: null } }),
+    told("settings", "session", { settings: held }),
+  );
+  expect(agy.facts.map(({ payload }) => payload)).toEqual([
+    { from: "session", model: "gem" },
+    { from: "session", effort: "high" },
+    { from: "session", effort: null },
+    { from: "session", effort: "high" },
+  ]);
+});

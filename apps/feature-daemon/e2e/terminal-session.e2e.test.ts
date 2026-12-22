@@ -1,6 +1,7 @@
-import { managed, type SeatdClient } from "@seatd/client/seatd-client";
+import { createSeatdClient, managed, type SeatdClient } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { ListResult } from "@seatd/protocol/verb-results-roster";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
 import { DEADLINE, launchKey, type Ready, ready, settle } from "./_managed-pipe.ts";
@@ -119,13 +120,30 @@ class TerminalSession {
   }
 }
 
-async function launched(adapter = "terminal"): Promise<{ readonly host: SeatdClient; readonly row: Ready }> {
+/** The first answer `look` gives about the seats there are. */
+async function firstOf<Value>(
+  host: SeatdClient,
+  look: (seats: ListResult["seats"]) => Value | undefined,
+): Promise<Value | undefined> {
+  const until = Date.now() + DEADLINE;
+  let value = look(unwrap(await host.list()).seats);
+  while (value === undefined && Date.now() < until) {
+    await Bun.sleep(1);
+    value = look(unwrap(await host.list()).seats);
+  }
+  return value;
+}
+
+/** A session that has been asked for, on a daemon of its own. */
+async function asked(
+  adapter = "terminal",
+): Promise<{ readonly host: SeatdClient; readonly socketPath: string }> {
   const place = await plainPlace("private");
   cleanups.add(() => removePlace(place));
   const program = await install(place);
   const daemon = await bootPlainDaemon(place, SETTINGS);
   cleanups.add(() => daemon.close());
-  const { host } = daemon;
+  const { host, socketPath } = daemon;
   const template = {
     id: "scribe",
     workspace: "shared",
@@ -134,6 +152,11 @@ async function launched(adapter = "terminal"): Promise<{ readonly host: SeatdCli
     adapter,
   } as const;
   unwrap(await managed(host, { op: "launch", launchKey, session: "run-a:writer", seat: "writer", template }));
+  return { host, socketPath };
+}
+
+async function launched(adapter?: string): Promise<{ readonly host: SeatdClient; readonly row: Ready }> {
+  const { host } = await asked(adapter);
   return { host, row: await ready(host) };
 }
 
@@ -223,6 +246,43 @@ test(
     expect(isRunning).toBe(false);
     await settle(host, row.episode);
     expect(unwrap(await host.list()).seats.map(({ seat }) => seat)).toEqual([]);
+  },
+  TEST_MS,
+);
+
+test(
+  "a terminal still starting when its session dies ends with it, and a later one of its name is left alone",
+  async () => {
+    const { host, socketPath } = await asked();
+    const launcher = await firstOf(host, (seats) => {
+      if (seats.some(({ seat }) => seat === TERMINAL)) {
+        return seats.find(({ seat }) => seat === "writer")?.pid;
+      }
+    });
+    process.kill(launcher ?? 0, "SIGKILL");
+    const isOver = await firstOf(
+      host,
+      (seats) => seats.every(({ hasExited }) => hasExited === true) || undefined,
+    );
+    expect(isOver).toBe(true);
+
+    // The names are free again once all of it is cleared away, for a seat that has nothing to do with the session.
+    const quiet = { provider: "/bin/sleep", extraArgs: ["60"] } as const;
+    let spawned = await host.spawn({ seat: "writer", ...quiet });
+    const until = Date.now() + DEADLINE;
+    while (!spawned.ok && Date.now() < until) {
+      await Bun.sleep(POLL_MS);
+      spawned = await host.spawn({ seat: "writer", ...quiet });
+    }
+    const { token } = unwrap(spawned);
+    const writer = unwrap(await createSeatdClient({ socketPath, token }));
+    cleanups.add(() => writer.close());
+    unwrap(await writer.spawn({ seat: TERMINAL, ...quiet }));
+    const { status } = unwrap(await managed(host, { op: "inspect", launchKey }));
+    expect(["exited", "settled", "failed"]).toContain(status);
+    expect(unwrap(await host.alive(TERMINAL)).isAlive).toBe(true);
+    unwrap(await host.kill(TERMINAL));
+    unwrap(await host.kill("writer"));
   },
   TEST_MS,
 );

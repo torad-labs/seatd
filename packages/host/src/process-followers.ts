@@ -116,14 +116,16 @@ class ProcessFollowers {
     if (below.kind !== "known") {
       return below.kind !== "unreadable";
     }
+    let isWhole = true;
     // A parent comes before its children, so each has its followers by the time its children need them.
     for (const next of below.value) {
       const identity = this.#facts.identity(next);
+      isWhole &&= identity.kind !== "unreadable";
       if (next !== pid && identity.kind === "known") {
         this.started(identity.value.parent, next);
       }
     }
-    return true;
+    return isWhole;
   }
 
   /** After events were lost: who is gone is told of as gone, and who is new as started. */

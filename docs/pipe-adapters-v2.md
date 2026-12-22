@@ -79,7 +79,7 @@ spent, in the text of a turn that ends like any other; the `agy` adapter reports
 | Fact | Payload |
 |---|---|
 | `plan` | The whole plan each time it changes: `steps`, each with a `title` and a `status`, and the `turn`. |
-| `settings` | What changed of the model, effort and permission mode, and `from`: `session` for what the session was started with or told to use, `program` for what the program says it uses. |
+| `settings` | What changed of the model, effort and permission mode (null for one held no more), and `from`: `session` for what the session was started with or told to use, `program` for what the program says it uses. |
 | `compaction` | `status` (`started`, `finished`, `failed`, or `abandoned` when the turn ended first) and the `turn`. |
 | `taskStopRefused` | The `task` and `action` of a stop that did not happen, and the program's reason in `detail`. |
 

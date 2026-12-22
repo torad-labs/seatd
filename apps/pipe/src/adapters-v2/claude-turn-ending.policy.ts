@@ -25,10 +25,11 @@ function endingOf(
     readonly partial: string;
     readonly isAmbiguous: boolean;
     readonly isMixed: boolean;
+    readonly isRobbed: boolean;
   },
 ): Ending {
   let text = said.text + said.partial;
-  let isUnsure = said.isAmbiguous || said.isMixed;
+  let isUnsure = said.isAmbiguous || said.isMixed || (said.isRobbed && text.length === 0);
   if (typeof frame.result === "string" && frame.result.length > 0) {
     text = frame.result;
     isUnsure = said.isAmbiguous;

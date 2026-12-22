@@ -184,8 +184,13 @@ class AgyWork {
     this.turns.emit("usage", { unit: "tokens", ...usage }, of);
   }
 
-  lose(): void {
+  /** A compaction the turn leaves unfinished is over with it: its connection may be gone, and say nothing more. */
+  turnOver(): void {
     this.turns.facts.push(...this.#session.over(this.turns.active?.turn));
+  }
+
+  lose(): void {
+    this.turnOver();
     for (const call of [...this.#calls.keys()]) {
       this.#endCall(call, { result: "lost" });
     }

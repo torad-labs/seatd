@@ -132,7 +132,8 @@ test("a command is let go by a turn that was over before Codex named it", async 
 
 test("a command that ends by itself as it is being stopped ends as Codex says it did", async () => {
   const scene = await leftRunning("refused");
-  expect(await stopped(scene)).toMatchObject({ response: { subtype: "error" } });
+  const error = "stop_task: Codex says the command is no longer running";
+  expect(await stopped(scene)).toMatchObject({ response: { subtype: "error", error } });
   const ends = (await factsOf(scene.world)).filter(({ name }) => name === "taskEnded");
   expect(ends).toMatchObject([{ status: "succeeded" }]);
   await closed(scene);

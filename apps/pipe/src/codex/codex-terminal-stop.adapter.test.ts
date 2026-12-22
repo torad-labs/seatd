@@ -63,3 +63,19 @@ test("a command is not said to have ended when one it started may have been miss
   expect(answer).toBe("unseen");
   expect(signals.lifeOf(LATE).kind).toBe("known");
 });
+
+test("a command is not said to have ended when one it started cannot be read", async () => {
+  const { facts, signals, end } = scene();
+  const lifeOf: ProcessSignals["lifeOf"] = (pid: number) => {
+    if (pid === LATE) {
+      return { kind: "unreadable", reason: "refused" };
+    }
+    return signals.lifeOf(pid);
+  };
+  const answer = await endTerminal({ facts, signals: { ...signals, lifeOf } }, CODEX, () => {
+    end(WRAPPER);
+    return Promise.resolve(true);
+  });
+  expect(answer).toBe("unseen");
+  expect(signals.lifeOf(WORKER).kind).not.toBe("known");
+});

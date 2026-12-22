@@ -28,17 +28,26 @@ interface Host {
 /** A child of Codex, and every process below it when it was read. */
 interface Family {
   readonly child: ExactProcess;
-  readonly below: readonly ExactProcess[];
+  readonly below: Lives;
 }
 
-function livesOf({ signals }: Host, pids: readonly number[]): ExactProcess[] {
-  return pids.flatMap((pid) => {
-    const life = signals.lifeOf(pid);
-    if (life.kind !== "known") {
-      return [];
-    }
-    return [life.value];
-  });
+/** Processes that can be signalled, and whether there are others that cannot be told. */
+interface Lives {
+  readonly members: readonly ExactProcess[];
+  readonly isUnseen: boolean;
+}
+
+function livesOf({ signals }: Host, pids: readonly number[]): Lives {
+  const lives = pids.map((pid) => signals.lifeOf(pid));
+  return {
+    members: lives.flatMap((life) => {
+      if (life.kind !== "known") {
+        return [];
+      }
+      return [life.value];
+    }),
+    isUnseen: lives.some(({ kind }) => kind === "unreadable"),
+  };
 }
 
 /** Everything `root` started, by the child it is below; nothing when the host would not say. */
@@ -48,7 +57,11 @@ function familiesOf(host: Host, root: number): Family[] | undefined {
     return undefined;
   }
   const families: Family[] = [];
-  for (const child of livesOf(host, children.value)) {
+  const { members, isUnseen } = livesOf(host, children.value);
+  if (isUnseen) {
+    return undefined;
+  }
+  for (const child of members) {
     const below = descendantsOf(host.facts, { root: child.pid, budget: BUDGET });
     if (below.kind === "unreadable") {
       return undefined;
@@ -60,36 +73,32 @@ function familiesOf(host: Host, root: number): Family[] | undefined {
   return families;
 }
 
-/** What still runs of a family, and whether one of it ended so soon that what it had started cannot be known. */
-interface Left {
-  readonly members: readonly ExactProcess[];
-  readonly isUnseen: boolean;
-}
+const UNSEEN: Lives = { members: [], isUnseen: true };
 
-/** What `member` has started; undefined when it ended meanwhile, so its number, and those below, may be another's. */
-function startedBy(host: Host, member: ExactProcess): ExactProcess[] | undefined {
+/** What `member` has started; unseen when it ended meanwhile, so its number, and those below, may be another's. */
+function startedBy(host: Host, member: ExactProcess): Lives {
   const children = host.facts.children(member.pid);
   if (children.kind !== "known") {
-    return undefined;
+    return UNSEEN;
   }
   const lives = livesOf(host, children.value);
   if (host.signals.presenceOf(member) === "gone") {
-    return undefined;
+    return UNSEEN;
   }
   return lives;
 }
 
 /** Signals what still runs of `members`, with what it started since; answers all of them that are not gone yet. */
-function endLeft(host: Host, { members, isUnseen }: Left): Left {
+function endLeft(host: Host, { members, isUnseen }: Lives): Lives {
   const left = members.filter((member) => host.signals.presenceOf(member) !== "gone");
   const started = left.map((member) => startedBy(host, member));
   const all = [
-    ...new Map([...left, ...started.flatMap((lives) => lives ?? [])].map((member) => [member.pid, member])),
+    ...new Map([...left, ...started.flatMap((lives) => lives.members)].map((member) => [member.pid, member])),
   ].map(([, member]) => member);
   for (const member of all) {
     host.signals.signal(member, END_SIGNAL);
   }
-  return { members: all, isUnseen: isUnseen || started.includes(undefined) };
+  return { members: all, isUnseen: isUnseen || started.some((lives) => lives.isUnseen) };
 }
 
 /** Asks `read` until it answers something or the wait is over. */
@@ -124,7 +133,7 @@ async function endTerminal(
   if (family === undefined || another !== undefined) {
     return "unseen";
   }
-  let left: Left = { members: family.below, isUnseen: false };
+  let left = family.below;
   const isOver = await awaited(() => {
     left = endLeft(host, left);
     return left.members.length === 0 || undefined;

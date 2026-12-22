@@ -44,10 +44,14 @@ class DriverControls {
     }
   }
   taskEnded(task: string, status: string): void {
+    if (status === "lost") {
+      // It is not known how it ended, and the program may still answer the stop.
+      return;
+    }
     for (const action of this.#take(`task:${task}`)) {
       if (status === "stopped") {
         this.settle(action, { outcome: "applied" });
-      } else if (status !== "lost") {
+      } else {
         this.settle(action, { outcome: "refused", detail: `the task ended by itself: ${status}` });
       }
     }

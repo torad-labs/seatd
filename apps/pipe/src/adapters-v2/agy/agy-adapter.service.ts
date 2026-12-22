@@ -223,6 +223,7 @@ class AgySession implements Protocol {
       return;
     }
     this.ended = undefined;
+    this.work.turnOver();
     const { end, detail } = endingOf(ended, { error, said });
     this.turns.end(end, detail);
   }

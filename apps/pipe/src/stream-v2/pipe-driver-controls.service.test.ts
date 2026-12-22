@@ -88,3 +88,12 @@ test("only an adapter that can add to a running turn is given an input for one",
   expect(canJoin(steer, ACP_CATALOG)).toBe(false);
   expect(canJoin(given({ text: "next" }), ACP_CATALOG)).toBe(true);
 });
+
+test("a stop whose task was lost is still settled by the program's refusal", () => {
+  const { settled, waiting } = controls();
+  waiting.track(ending("stop_task", "a", { task: "t" }));
+  waiting.taskEnded("t", "lost");
+  expect(settled).toEqual([]);
+  waiting.stopRefused(refusal("a"));
+  expect(settled).toEqual([["a", "refused", "still running"]]);
+});

@@ -23,27 +23,27 @@ function terminalOf(seat: SeatName): SeatName {
   return name.value;
 }
 
+function hasTerminal({ adapter, request }: Registration): boolean {
+  return (adapter ?? request.template.adapter) === TERMINAL_ADAPTER;
+}
+
 /**
  * Ends the terminal of a session, and says whether it is gone. A person may be attached to it still: it is the
- * session's all the same. A seat of that name that somebody else started is not.
+ * session's all the same. A seat of that name that does not carry the session's source is somebody else's: the name
+ * is free again once a session is over.
  */
-async function endTerminal(
-  { features: { seats } }: ManagedDeps,
-  { seat, adapter, request }: Registration,
-): Promise<boolean> {
-  if ((adapter ?? request.template.adapter) !== TERMINAL_ADAPTER) {
+async function endTerminal({ features: { seats } }: ManagedDeps, record: Registration): Promise<boolean> {
+  if (!hasTerminal(record)) {
     return true;
   }
+  const { seat, source } = record;
   const terminal = terminalOf(seat);
-  if (seats.summary(terminal)?.launch?.requester !== `seat:${seat}`) {
-    return true;
-  }
   const isGone = (): boolean => {
     const left = seats.summary(terminal);
-    return left === undefined || (left.hasExited && left.scope === undefined);
+    return left?.episodeLabel !== source || (left.hasExited && left.scope === undefined);
   };
   if (!isGone()) {
-    await seats.kill(terminal);
+    await seats.kill(terminal, source);
   }
   return isGone();
 }
@@ -55,9 +55,14 @@ async function endWith(
 ): Promise<void> {
   await launcher.exited;
   // A daemon that closes lets go of a launcher that goes on running.
-  if (deps.io.facts.identity(launcher.pid).kind === "absent") {
-    await endTerminal(deps, record);
+  if (deps.io.facts.identity(launcher.pid).kind !== "absent") {
+    return;
   }
+  if (hasTerminal(record)) {
+    // It may have been asked for just before, and one that is still starting cannot be ended yet.
+    await deps.features.seats.awaitSpawns(terminalOf(record.seat));
+  }
+  await endTerminal(deps, record);
 }
 
 /** `launcher`, for a session whose terminal is to end as soon as the launcher has, however that ended. */

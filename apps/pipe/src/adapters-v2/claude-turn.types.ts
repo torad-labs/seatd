@@ -13,6 +13,8 @@ interface ActiveTurn extends Reply {
   isAmbiguous: boolean;
   /** Another answer was given while it ran, so what was heard may be of either. */
   isMixed: boolean;
+  /** Another turn took what was said before this one was known to have begun, and it may have been this one's. */
+  isRobbed: boolean;
 }
 /** Said before anything told which message it answers. */
 interface Unbound extends Reply {

@@ -106,14 +106,19 @@ class TerminalTurns {
       if (size > MAX_TRANSCRIPT_BYTES) {
         throw new Error("the transcript is past what is read for one turn");
       }
-      const from = this.#known(key, descriptor, rules) ?? {
+      const afresh = (): Followed => ({
         file: `${dev}:${ino}`,
         reading: new TurnReading({ text, ordinal }, rules),
         rules,
         offset: 0,
         mark: new Uint8Array(0),
-      };
-      const { followed, tail } = readOn(descriptor, from, size);
+      });
+      const known = this.#known(key, descriptor, rules);
+      let { followed, tail } = readOn(descriptor, known ?? afresh(), size);
+      if (known !== undefined && followed.reading.turn?.state === "ended") {
+        // What is said of it now is said for good, so it is taken from the file as it is and not as it was once read.
+        ({ followed, tail } = readOn(descriptor, afresh(), size));
+      }
       const { turn } = followed.reading;
       this.#followed.delete(key);
       const isUnfinished = turn === undefined && followed.reading.isDueOn(tail);

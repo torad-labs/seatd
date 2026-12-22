@@ -12,6 +12,7 @@ import { ClaudeTasks } from "./claude-tasks.service.ts";
 import { ClaudeTools } from "./claude-tools.service.ts";
 import type { ActiveTurn, Unbound } from "./claude-turn.types.ts";
 import { type Ending, endingOf } from "./claude-turn-ending.policy.ts";
+import { openedTurn } from "./claude-turn-opening.policy.ts";
 import { ClaudeUsage } from "./claude-usage.service.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
 import { accepted, lineAdapter, type Protocol, refused } from "./pipe-adapter.service.ts";
@@ -33,6 +34,8 @@ class ClaudeStream implements Protocol {
   readonly used = new Set<string>();
   active: ActiveTurn | undefined;
   unbound: Unbound | undefined;
+  /** The inputs whose answer may have been taken for another turn's. */
+  robbed = new Set<string>();
   sequence = 0;
   constructor(source: Evidence, owner: string, results: Set<string>) {
     this.source = source;
@@ -89,17 +92,11 @@ class ClaudeStream implements Protocol {
     const fact = this.source.fact("turnOpened", { turn, opener }, { parents });
     const reply = this.unbound;
     this.unbound = undefined;
-    this.active = {
-      turn,
-      opener,
-      id: fact.id,
-      contributors: [],
-      stops: [],
-      text: reply?.text ?? "",
-      partial: reply?.partial ?? "",
-      isAmbiguous: isAmbiguous || (reply !== undefined && opener !== null && !reply.candidates.has(opener)),
-      isMixed: false,
-    };
+    if (opener === null) {
+      this.robbed = new Set([...this.robbed, ...(reply?.candidates ?? [])]);
+    }
+    const isRobbed = opener !== null && this.robbed.delete(opener);
+    this.active = openedTurn({ turn, opener, id: fact.id }, { reply, isAmbiguous, isRobbed });
     return fact;
   }
   echo(input: unknown): AdapterFact[] {

@@ -1,13 +1,10 @@
 import { type ByteRange, joinBytes, NEWLINE_BYTE, readRange } from "./transcript-bytes.adapter.ts";
-import { isNewTurn, matchLine, type TurnQuery } from "./transcript-match.policy.ts";
+import { isNewTurn, MAX_LINE_BYTES, matchLine, type TurnQuery } from "./transcript-match.policy.ts";
 
 const KIBIBYTE = 1024;
 const MEBIBYTE: number = KIBIBYTE * KIBIBYTE;
 /** Counting reads a file this many bytes at a time, so no read holds more than one chunk and a line. */
 const SCAN_CHUNK_BYTES: number = MEBIBYTE;
-const MAX_CARRIED_LINE_MIB = 16;
-/** Maximum carried bytes for an unterminated transcript line before skipping until the next newline. */
-const MAX_CARRIED_LINE_BYTES: number = MAX_CARRIED_LINE_MIB * MEBIBYTE;
 const utf8 = new TextDecoder();
 
 /** A scan under way: the lines settled so far, and the bytes of a line the last chunk cut. */
@@ -104,7 +101,7 @@ function absorbChunk(
   }
   const lastNewline = chunk.bytes.lastIndexOf(NEWLINE_BYTE);
   if (lastNewline < 0) {
-    if (state.carriedBytes + chunk.bytes.byteLength > MAX_CARRIED_LINE_BYTES) {
+    if (state.carriedBytes + chunk.bytes.byteLength > MAX_LINE_BYTES) {
       state.carried = [];
       state.carriedBytes = 0;
       state.isDroppingOverlong = true;

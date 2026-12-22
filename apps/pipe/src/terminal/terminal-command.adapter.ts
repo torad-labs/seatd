@@ -68,6 +68,7 @@ async function runTerminal(
     argv: launch.argv,
     cwd: process.cwd(),
     env: programEnvironment(Bun.env),
+    source: Bun.env[SEATD_VARIABLE.pipeParentSource.current],
   });
   if (started.kind !== "answered") {
     return fail(`the terminal did not start: ${started.reason}`);

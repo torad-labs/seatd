@@ -12,6 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
 import { TerminalTurns } from "./terminal-turn.adapter.ts";
+import { MAX_LINE_BYTES, turnQuery } from "./transcript-match.policy.ts";
+import { scanRange } from "./transcript-scan.adapter.ts";
 
 const RULES: TerminalTurnRules = {
   ended: [{ match: { type: "system", subtype: "turn_duration" }, isInterrupted: false }],
@@ -20,6 +22,8 @@ const END = `${JSON.stringify({ type: "system", subtype: "turn_duration" })}\n`;
 const QUERY = { input: "go", ordinal: 1, rules: RULES } as const;
 /** Past what is looked at again to know the file. */
 const LONG = 1000;
+/** Just past what a line may be. */
+const OVERLONG: number = MAX_LINE_BYTES;
 let folder = "";
 
 beforeAll(() => {
@@ -128,4 +132,30 @@ test("what was read of a running turn's transcript is not read again", () => {
   appendFileSync(path, answered("more"));
   expect(turns.read(path, QUERY)).toMatchObject({ at: nth("1"), isOpener: false, reply: "more" });
   expect(new TerminalTurns().read(path, QUERY)).toMatchObject({ at: nth("1"), isOpener: true });
+});
+
+test("a turn that has ended is told from the transcript as it is by then", () => {
+  const path = `${folder}/rewritten.jsonl`;
+  const turns = new TerminalTurns();
+  const before = said("go") + answered("old");
+  const padding = answered(" ".repeat(LONG));
+  writeFileSync(path, before + padding);
+  expect(turns.read(path, QUERY)).toMatchObject({ state: "running" });
+  writeFileSync(path, said("go") + answered("new") + padding + END);
+  const fresh = new TerminalTurns().read(path, QUERY);
+  expect(fresh).toMatchObject({ state: "ended" });
+  expect(turns.read(path, QUERY)).toEqual(fresh);
+});
+
+test("a line too long to be counted when a message is confirmed is not counted when its turn is looked for", () => {
+  const path = `${folder}/overlong.jsonl`;
+  const long = `${JSON.stringify({ type: "user", padding: "x".repeat(OVERLONG), message: { role: "user", content: "go" } })}\n`;
+  const text = long + answered("old") + END + said("go") + answered("new") + END;
+  writeFileSync(path, text);
+  const descriptor = openSync(path, "r");
+  const range = { from: 0, to: new TextEncoder().encode(text).length };
+  const { settledCount } = scanRange(descriptor, range, { query: turnQuery("go"), counted: new Set() });
+  closeSync(descriptor);
+  expect(settledCount).toBe(1);
+  expect(new TerminalTurns().read(path, QUERY)).toMatchObject({ state: "ended", at: nth("3"), reply: "new" });
 });
