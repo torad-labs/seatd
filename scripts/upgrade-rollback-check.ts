@@ -194,11 +194,11 @@ async function check(run: Run): Promise<readonly Step[]> {
     let host = await runDaemon(run, running, { tree: run.from, log: "daemon-release.log" });
     const fleet: Fleet = { pids: await launch(run, host), written: new Map() };
     await step(steps, "release daemon", () => seatsHold(run, host, { fleet, marker: "release" }));
-    await loadBeforeHandover(host, fleet, "release");
+    await loadBeforeHandover(host, { fleet, marker: "release" });
     await endDaemon(running);
     host = await runDaemon(run, running, { tree: HERE, log: "daemon-upgraded.log" });
     await step(steps, "upgrade to this tree", () => seatsHold(run, host, { fleet, marker: "upgraded" }));
-    await loadBeforeHandover(host, fleet, "upgraded");
+    await loadBeforeHandover(host, { fleet, marker: "upgraded" });
     await endDaemon(running);
     await rollback(run, steps);
     host = await runDaemon(run, running, { tree: HERE, log: "daemon-again.log" });

@@ -110,7 +110,11 @@ export interface Fleet {
 }
 
 /** A burst handed to every PTY just before disconnect. Check these writes only on the next daemon. */
-export async function loadBeforeHandover(host: SeatdClient, fleet: Fleet, marker: string): Promise<void> {
+export async function loadBeforeHandover(
+  host: SeatdClient,
+  options: { fleet: Fleet; marker: string },
+): Promise<void> {
+  const { fleet, marker } = options;
   const linesPerSeat = 32;
   await Promise.all(
     [...fleet.pids.keys()].map(async (seat) => {
