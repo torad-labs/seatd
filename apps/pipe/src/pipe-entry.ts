@@ -1,3 +1,4 @@
+import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { buildAdapterCommand } from "./adapters/host-files/adapter-build.adapter.ts";
@@ -30,15 +31,18 @@ const SYNC_AGY_FLAG = "--sync-agy";
 const CHECK_FLAG = "--check";
 const READ_V2_FLAG = "--read-v2";
 
-/** Says, on standard error, when the seatd program that started this translator is another build. */
-async function sayStarterMismatch(args: readonly string[]): Promise<void> {
+/**
+ * Says, on standard error, when the seatd program that started this translator is another build. Whoever read that
+ * stderr may be gone, and the translator starts all the same.
+ */
+function sayStarterMismatch(args: readonly string[]): void {
   const line = starterMismatchLine({
     args,
     own: ownBuildIdentity(Bun.version),
     given: Bun.env[SEATD_VARIABLE.starterBuild.current],
   });
   if (line !== undefined) {
-    await Bun.stderr.write(line);
+    sayOnStderr(line);
   }
 }
 
@@ -90,7 +94,7 @@ function sourceCommand(args: readonly string[]): 0 | 1 | 2 {
 
 /** `seatd-pipe`: the launcher, or one of the translators it starts itself as, by the first argument. */
 async function runPipeCommand(args: readonly string[]): Promise<number> {
-  await sayStarterMismatch(args);
+  sayStarterMismatch(args);
   if (args[0] === "--subscribe") {
     if (args.length !== SUBSCRIBE_ARGUMENTS || !args[1]?.startsWith("/")) {
       process.stderr.write("usage: seatd-pipe --subscribe /absolute/events/directory\n");
