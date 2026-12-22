@@ -34,6 +34,7 @@ const PIPE_SHAPE: JsonShape = {
   },
   phase: { oneOf: ["waiting", "sending", "inSession", "cancelling", "done"] },
   isNow: { type: "boolean" },
+  isProgram: { type: "boolean", isOptional: true },
   mark: {
     shape: { path: { type: "string", isOptional: true }, offset: { type: "number" } },
     isOptional: true,

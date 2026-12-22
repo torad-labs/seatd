@@ -60,6 +60,24 @@ async function settledWithin<T>(pending: Promise<T>): Promise<T | "hung"> {
   return await Promise.race([pending, Bun.sleep(HANG_GUARD_MS).then((): "hung" => "hung")]);
 }
 
+test("a send says a program wrote the message only when its caller does", async () => {
+  const marks: (boolean | undefined)[] = [];
+  const daemon = await standInDaemon((request, send) => {
+    if (request.kind === "message") {
+      marks.push(request.isProgram);
+      send({ id: request.id, receipt: "accepted", ahead: 0 });
+    }
+  });
+  try {
+    const { socketPath } = daemon;
+    await settledWithin(sendInboxTurn({ socketPath, id: "m1", text: "built", from: "ci", isProgram: true }));
+    await settledWithin(sendInboxTurn({ socketPath, id: "m2", text: "hello" }));
+    expect(marks).toEqual([true, undefined]);
+  } finally {
+    daemon.stop();
+  }
+});
+
 test("a refused send fails at once with the daemon's reason", async () => {
   const daemon = await standInDaemon((request, send) => {
     if (request.kind === "message") {

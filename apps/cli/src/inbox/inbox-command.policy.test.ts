@@ -42,6 +42,19 @@ test("an action still takes exactly its operands, whether they come before or af
   });
 });
 
+test("a message is a person's unless --program says a program wrote it", () => {
+  expect(parseInboxCommand(["inbox", "send", "--from", "ci", "--program", "builder", "built"])).toMatchObject(
+    {
+      ok: true,
+      value: { seat: "builder", fromLabel: "ci", isProgram: true, textWords: ["built"] },
+    },
+  );
+  expect(parseInboxCommand(["inbox", "send", "builder", "built"])).toMatchObject({
+    ok: true,
+    value: { isProgram: false },
+  });
+});
+
 test("--id and --from each need a value: left without one, or given an empty one, they are refused naming the option", () => {
   for (const option of ["--id", "--from"]) {
     for (const words of [

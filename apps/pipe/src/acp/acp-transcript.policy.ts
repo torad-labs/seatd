@@ -1,6 +1,6 @@
 import type { JsonRecord, JsonValue, TurnUsage } from "./acp.types.ts";
 import type { AgyTranscriptHead } from "./acp-context.types.ts";
-import { isJsonRecord, numberField, stringField } from "./acp-json.policy.ts";
+import { isJsonRecord, numberField, recordField, stringField } from "./acp-json.policy.ts";
 
 /*
  * Claude-format JSONL transcript helpers for `seatd-pipe --acp`: formats user, assistant, tool_result, and
@@ -110,6 +110,18 @@ function messageTextOf(message: JsonRecord | undefined): string | undefined {
   return texts.join("\n");
 }
 
+/**
+ * The origin a message's transcript line carries: its own, and for one its line says no person wrote (`isSynthetic`)
+ * the kind Claude Code records such a message under, so a reader of the transcript can tell it from the person's.
+ */
+function recordedOriginOf(line: JsonRecord): JsonRecord | undefined {
+  const origin = recordField(line, "origin");
+  if (line.isSynthetic === true) {
+    return { kind: "unclassified", ...origin };
+  }
+  return origin;
+}
+
 function queueOperationLineOf(input: QueueOperationInput): string {
   const record: Record<string, JsonValue> = {
     type: "queue-operation",
@@ -191,5 +203,6 @@ export {
   parseAgyTranscriptHead,
   parseAgyTranscriptUsage,
   queueOperationLineOf,
+  recordedOriginOf,
   transcriptLineOf,
 };

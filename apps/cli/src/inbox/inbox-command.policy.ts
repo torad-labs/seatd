@@ -28,6 +28,7 @@ interface InboxCommand extends InboxDrawing {
   readonly seat: string;
   readonly messageId: string | undefined;
   readonly fromLabel: string | undefined;
+  readonly isProgram: boolean;
   readonly isNow: boolean;
   readonly isWaiting: boolean;
   readonly textWords: readonly string[];
@@ -50,6 +51,7 @@ interface ScannedSend {
   readonly seat: string;
   readonly messageId: string | undefined;
   readonly fromLabel: string | undefined;
+  readonly isProgram: boolean;
   readonly isNow: boolean;
   readonly isWaiting: boolean;
   readonly textWords: readonly string[];
@@ -72,12 +74,17 @@ function parseSendFlag(
   state: {
     id: string | undefined;
     from: string | undefined;
+    isProgram: boolean;
     isNow: boolean;
     isWaiting: boolean;
   },
 ): { readonly consumed: number } | { readonly error: string } {
   if (word === "--now") {
     state.isNow = true;
+    return { consumed: 0 };
+  }
+  if (word === "--program") {
+    state.isProgram = true;
     return { consumed: 0 };
   }
   if (word === "--wait") {
@@ -119,9 +126,10 @@ function scanSendWords(words: readonly string[], tail: readonly string[]): Resul
   const state: {
     id: string | undefined;
     from: string | undefined;
+    isProgram: boolean;
     isNow: boolean;
     isWaiting: boolean;
-  } = { id: undefined, from: undefined, isNow: false, isWaiting: false };
+  } = { id: undefined, from: undefined, isProgram: false, isNow: false, isWaiting: false };
 
   for (let index = 0; index < words.length; index += 1) {
     const word = words[index] ?? "";
@@ -148,6 +156,7 @@ function scanSendWords(words: readonly string[], tail: readonly string[]): Resul
     seat,
     messageId: state.id,
     fromLabel: state.from,
+    isProgram: state.isProgram,
     isNow: state.isNow,
     isWaiting: state.isWaiting,
     textWords,
@@ -183,6 +192,7 @@ function buildActionCommand(
     seat: operands[0] ?? "",
     messageId: operands[1],
     fromLabel: undefined,
+    isProgram: false,
     isNow: false,
     isWaiting: false,
     textWords: [],

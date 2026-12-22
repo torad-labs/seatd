@@ -73,6 +73,24 @@ test("a handed mark the store refuses offers no line; the next look writes it on
   expect(caller.receiptsOf("m1")).toEqual(["accepted", "entering", "entered", "settled"]);
 });
 
+test("a program's message is still a program's to the daemon that starts while it waits, and a person's never is", async () => {
+  const before = pipeQueueWorld();
+  before.setReady(false);
+  const caller = before.listener();
+  await before.send({ kind: "message", id: "m1", text: "Built", from: "ci", isProgram: true }, caller);
+  await before.send(message("m2", "Ship it"), caller);
+  const waiting = ["m1", "m2"].flatMap((id) => before.inbox.find(before.seat, id) ?? []);
+  expect(before.session.written()).toEqual([]);
+
+  const after = pipeQueueWorld({ inbox: before.inbox, waiting });
+  await after.tick();
+
+  expect(after.session.written()).toMatchObject([
+    { text: "Built", isProgram: true },
+    { text: "Ship it", isProgram: undefined },
+  ]);
+});
+
 test("a finished id replays from the store after the seat's process ended", async () => {
   const world = pipeQueueWorld();
   const caller = world.listener();

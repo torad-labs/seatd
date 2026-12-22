@@ -13,6 +13,7 @@ import {
 } from "./_turn-queue-world.ts";
 import { createPipeQueue } from "./pipe-queue.service.ts";
 import { createPipeSessionMemory, type PipeSessionMemory } from "./pipe-session.memory.ts";
+import type { StoredTurnMessage } from "./turn-inbox.types.ts";
 import type { TurnQueue } from "./turn-queue-state.service.ts";
 
 /* A pipe seat's queue as a test drives it: the memory Claude Code session at the seam, a manual clock, and listeners. */
@@ -35,9 +36,13 @@ interface PipeQueueWorld {
   setReady(isReady: boolean): void;
 }
 
-/** A store to share between two queues of the same seat, as a seat's later process does. */
+/**
+ * A store to share between two queues of the same seat, as a seat's later process does, and the rows a restarted
+ * daemon opens the queue with.
+ */
 interface PipeQueueWorldOptions {
   readonly inbox?: BreakableInbox | undefined;
+  readonly waiting?: readonly StoredTurnMessage[] | undefined;
 }
 
 function pipeQueueWorld(options: PipeQueueWorldOptions = {}): PipeQueueWorld {
@@ -56,6 +61,7 @@ function pipeQueueWorld(options: PipeQueueWorldOptions = {}): PipeQueueWorld {
     clock,
     logger: createMemoryLogger(),
     inbox,
+    waiting: options.waiting,
     run: clock.now(),
     sha256: digestOf,
     isReady: (): boolean => isReady,

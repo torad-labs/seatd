@@ -77,6 +77,23 @@ describe("a request line", () => {
   });
 });
 
+test("a message is a person's unless it says a program wrote it, and one that says neither is malformed", () => {
+  expect(readInboxLine(line({ id: "a", text: "hi", from: "builder", program: true }))).toEqual({
+    kind: "message",
+    id: "a",
+    text: "hi",
+    from: "builder",
+    isProgram: true,
+  });
+  const person = readInboxLine(line({ id: "a", text: "hi", program: false }));
+  expect(person).toEqual({ kind: "message", id: "a", text: "hi", from: "inbox" });
+  // Read as a person's, a mark written wrong would pass a program's words for theirs.
+  for (const program of ["yes", 1, null]) {
+    const read = readInboxLine(line({ id: "a", text: "hi", program }));
+    expect(read).toMatchObject({ kind: "refused", id: "a", reason: "malformed" });
+  }
+});
+
 describe("a request line's size", () => {
   test("a line over the limit is too large whatever it says, and one at it is read", () => {
     const frame = line({ id: "a", text: "" });
@@ -194,6 +211,6 @@ test("hello asks for the durable revision without changing the request version",
     kind: "refused",
     reason: "malformed",
   });
-  const hello = { hello: true, receipt: "done", rev: 2, durable: true, keepsMs: 604_800_000 } as const;
+  const hello = { hello: true, receipt: "done", rev: 3, durable: true, keepsMs: 604_800_000 } as const;
   expect(JSON.parse(inboxAnswerLine(hello))).toEqual(hello);
 });

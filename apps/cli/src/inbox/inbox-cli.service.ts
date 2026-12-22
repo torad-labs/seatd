@@ -134,6 +134,7 @@ async function executeSend(input: {
     id,
     text,
     from: command.fromLabel,
+    isProgram: command.isProgram,
     isNow: command.isNow,
     isWaiting: command.isWaiting,
   });

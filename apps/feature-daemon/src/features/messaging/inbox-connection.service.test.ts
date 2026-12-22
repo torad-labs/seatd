@@ -54,7 +54,7 @@ describe("one connection to a seat's inbox", () => {
     await world.settle();
 
     expect(transport.lines().slice(0, HELLO_AND_FIRST_ANSWERS)).toEqual([
-      { hello: true, receipt: "done", rev: 2, durable: true, keepsMs: 604_800_000 },
+      { hello: true, receipt: "done", rev: 3, durable: true, keepsMs: 604_800_000 },
       { id: "missing", receipt: "refused", reason: "unknown-id", durable: true },
       { id: "m1", receipt: "accepted", ahead: 0, from: "inbox", durable: true },
     ]);

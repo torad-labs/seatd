@@ -273,6 +273,7 @@ once as a whole string value, and the other placeholders must not occur:
 | --- | --- |
 | `message` | `{text}` and `{uuid}`: deliver a message. |
 | `sendNow` | `{text}` and `{uuid}`: deliver immediately. |
+| `program` | Optional; no placeholder: the fields `message` and `sendNow` also hold when a program wrote the message, so the seat's program does not take it for a person's. It never replaces a field of theirs. Absent, the program is not told. |
 | `cancel` | `{uuid}` and `{request}`: cancel an identified message. |
 | `interrupt` | Optional; `{request}`: interrupt the current turn. |
 | `detach` | Optional; `{toolUse}` and `{request}`: detach a running tool use. |

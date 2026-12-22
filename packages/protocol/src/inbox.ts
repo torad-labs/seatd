@@ -70,8 +70,12 @@ function readMessage(request: JsonObject): InboxRequest {
   if (FORBIDDEN_CONTROL.test(written)) {
     return refused(id, "malformed", "text may hold no control character other than tab and line feed");
   }
+  const { program } = request;
+  if (program !== undefined && typeof program !== "boolean") {
+    return refused(id, "malformed", "program must be true or false");
+  }
   const from = usableFrom(request.from);
-  return { kind: "message", id, text: written, from };
+  return { kind: "message", id, text: written, from, ...(program === true && { isProgram: true }) };
 }
 
 function usableFrom(value: JsonValue | undefined): string {
@@ -136,8 +140,8 @@ function readRequest(request: JsonObject): InboxRequest {
 /** The protocol's version: every request carries `"v": 1`. */
 const INBOX_PROTOCOL_VERSION = 1;
 
-/** The inbox contract revision; the request version stays 1. */
-const INBOX_REVISION = 2;
+/** The inbox contract revision; the request version stays 1. From 3 on, a message may say a program wrote it. */
+const INBOX_REVISION = 3;
 
 /** A request line is at most this many UTF-8 bytes, its newline aside. Past it the daemon refuses the line, naming no id, and ends the connection, so no program holds an unbounded line in it. */
 const INBOX_MAX_LINE_BYTES = 65_536;
@@ -182,7 +186,14 @@ const INBOX_ACTION_REFUSAL = {
 
 /** One request line, read. A line seatd cannot take is a `refused`, carrying the id when a message's could be read. */
 type InboxRequest =
-  | { readonly kind: "message"; readonly id: string; readonly text: string; readonly from: string }
+  | {
+      readonly kind: "message";
+      readonly id: string;
+      readonly text: string;
+      readonly from: string;
+      /** A program wrote it (`"program": true`): no person's words, and the seat's program is told so. */
+      readonly isProgram?: boolean | undefined;
+    }
   | { readonly kind: "status" | "cancel" | "now"; readonly id: string }
   | { readonly kind: "stop" | "pending" }
   | { readonly kind: "hello" }
@@ -190,9 +201,10 @@ type InboxRequest =
 
 /**
  * Reads one request line, given without its trailing LF. A message's text comes back with CRLF and lone CR made LF
- * and otherwise as written; `from` defaults to `inbox`; unknown keys are ignored. A line over the limit, or one that is
- * not one JSON object naming exactly one request, is a refusal, and a message line seatd could never enter (a blank
- * text, a control character other than tab and LF) is `malformed` carrying its id.
+ * and otherwise as written; `from` defaults to `inbox`; a message is a person's unless it says `"program": true`;
+ * unknown keys are ignored. A line over the limit, or one that is not one JSON object naming exactly one request, is a
+ * refusal, and a message line seatd could never enter (a blank text, a control character other than tab and LF) is
+ * `malformed` carrying its id.
  */
 function readInboxLine(line: string): InboxRequest {
   if (LINE_ENCODER.encode(line).byteLength > INBOX_MAX_LINE_BYTES) {

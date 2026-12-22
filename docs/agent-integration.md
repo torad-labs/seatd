@@ -726,12 +726,20 @@ including metadata, must fit in 65,536 UTF-8 bytes excluding the LF:
 
 ```json
 {"v":1,"id":"task-1","text":"Please summarize the test output","from":"reviewer"}
+{"v":1,"id":"build-7","text":"[ci] build 7 passed","from":"ci","program":true}
 {"v":1,"status":"task-1"}
 {"v":1,"cancel":"task-1"}
 {"v":1,"now":"task-1"}
 {"v":1,"stop":true}
 {"v":1,"pending":true}
 ```
+
+A message is taken for the person's own words unless it says `"program":true` (`seatd inbox send --program`,
+`isProgram` in TypeScript). Say so for everything a program or an agent writes: a notice, a result, a request of its
+own. A pipe seat's program is then told that no person wrote it: Claude Code gives its agent the words as text from a
+source that is not the user, and records them so in its transcript, where they would otherwise read as something the
+person said and could be taken for their approval. Claude Code keeps no sender, so begin the text with who wrote it, as
+`[ci]` does. A PTY seat is typed the same words either way. `from` stays a label for seatd's own answers and log.
 
 Item receipts include `accepted` (with `ahead`), `held` (with a reason), `entering`, `entered`, `returned`, and finals
 `settled`, `unconfirmed`, `uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every

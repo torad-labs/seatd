@@ -180,6 +180,7 @@ async function sendOne(state: PipeState, message: PipeMessage): Promise<boolean>
     text: message.text,
     uuid: message.uuid,
     isNow: message.isNow,
+    isProgram: message.isProgram,
     ...(target !== undefined && { target }),
   };
   let written: PipeWrite;
