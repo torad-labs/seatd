@@ -32,6 +32,8 @@ const ACP_CATALOG: AdapterCatalog = {
   },
   actions: {
     ...spoken(CATALOG.actions),
+    // ACP runs one prompt at a time and queues the next, so nothing can be added to a running turn.
+    input: schema("text"),
     ...Object.fromEntries(["mode", "model", "effort"].map((key) => [`set_${key}`, setting(key)])),
     drain: schema("barrier"),
     open: {

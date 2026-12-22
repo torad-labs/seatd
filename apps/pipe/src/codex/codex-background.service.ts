@@ -50,12 +50,13 @@ function endCommand(live: LiveCodex, id: string, end: { isError: boolean; text: 
   if (command?.task === undefined) {
     return false;
   }
+  let status: "completed" | "failed" = "completed";
+  if (end.isError) {
+    status = "failed";
+  }
+  command.end = { status, summary: end.text };
   if (!command.isStopping) {
-    let status: "completed" | "failed" = "completed";
-    if (end.isError) {
-      status = "failed";
-    }
-    live.drawer.completeExternalTask(command.task, { status, summary: end.text });
+    live.drawer.completeExternalTask(command.task, command.end);
   }
   return true;
 }
@@ -79,18 +80,24 @@ async function stopCommand(state: CodexState, requestId: string, task: string): 
     return answer.kind === "result" && answer.result.terminated === true;
   };
   let end: TerminalEnd = "unseen";
-  if (connection.endTerminal === undefined) {
-    await terminate();
-  } else {
-    end = await connection.endTerminal(terminate);
+  try {
+    if (connection.endTerminal === undefined) {
+      await terminate();
+    } else {
+      end = await connection.endTerminal(terminate);
+    }
+  } finally {
+    command.isStopping = false;
   }
-  command.isStopping = false;
   if (end === "ended") {
     drawer.endStoppedTask(task);
     state.deps.writeLine(controlOk(requestId));
     return true;
   }
-  if (![...live.commands.values()].includes(command)) {
+  if (end === "refused" && command.end !== undefined) {
+    // It ended by itself as it was being stopped, and Codex has said how.
+    drawer.completeExternalTask(task, command.end);
+  } else if (![...live.commands.values()].includes(command)) {
     // Codex has let the command go and will say nothing more of it, so how it ended is nobody's to say.
     drawer.completeExternalTask(task, { status: "unreported", summary: NOT_STOPPED[end] });
   }

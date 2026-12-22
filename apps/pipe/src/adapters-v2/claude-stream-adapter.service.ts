@@ -6,7 +6,7 @@ import { endsTurn, readResultFrame } from "../pipe/pipe-result.policy.ts";
 import { ClaudeCaller } from "./claude-caller.service.ts";
 import { CATALOG } from "./claude-catalog.policy.ts";
 import { assistantText, streamText } from "./claude-observations.policy.ts";
-import { ClaudeRequests } from "./claude-requests.service.ts";
+import { ClaudeRequests, messageLine } from "./claude-requests.service.ts";
 import { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
 import { ClaudeTasks } from "./claude-tasks.service.ts";
 import { ClaudeTools } from "./claude-tools.service.ts";
@@ -53,12 +53,9 @@ class ClaudeStream implements Protocol {
     }
     this.used.add(key);
     if (name === "input") {
-      const line = framed({
-        type: "user",
-        uuid: id,
-        message: { role: "user", content: payload.text },
-        ...Object.fromEntries([["parent_tool_use_id", null]]),
-      });
+      if (payload.turn !== undefined && payload.turn !== this.active?.turn) {
+        return refused("turn not open");
+      }
       const admitted = this.source.fact("input", { input: id, status: "accepted" });
       const dispatched = this.source.fact(
         "input",
@@ -66,7 +63,7 @@ class ClaudeStream implements Protocol {
         { parents: [admitted.id] },
       );
       this.pending.set(id, dispatched.id);
-      return accepted([line], [admitted, dispatched]);
+      return accepted([messageLine(id, payload.text)], [admitted, dispatched]);
     }
     if (name === "interrupt") {
       if (this.active === undefined || payload.turn !== this.active.turn) {

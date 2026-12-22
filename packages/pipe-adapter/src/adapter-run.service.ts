@@ -51,6 +51,19 @@ class Run implements ProgramRun {
     this.input.push(`${line}\n`);
   }
 
+  /** Runs one step. One that throws has said and written nothing. */
+  whole(step: () => void): void {
+    const facts = this.facts.length;
+    const input = this.input.length;
+    try {
+      step();
+    } catch (error) {
+      this.facts.length = facts;
+      this.input.length = input;
+      throw error;
+    }
+  }
+
   /** The program ends once, whether its output ended first or another took its place. */
   retire(): void {
     if (!this.#isRetired) {

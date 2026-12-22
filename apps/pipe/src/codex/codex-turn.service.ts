@@ -2,6 +2,7 @@ import type { JsonRecord, JsonValue } from "../acp/acp.types.ts";
 import { describeError } from "../acp/acp-error.policy.ts";
 import { isJsonRecord, recordField, stringField } from "../acp/acp-json.policy.ts";
 import type { CodexState, LiveCodex } from "./codex.types.ts";
+import { releaseCommands } from "./codex-background.service.ts";
 import { detachDeadCodexSession, dropApprovals } from "./codex-events.service.ts";
 import { sendOwedStop } from "./codex-interrupt.service.ts";
 import { STOPPED_MARK } from "./codex-owed.policy.ts";
@@ -127,6 +128,10 @@ async function runTurnOnCodex(
     live.sandbox = sandbox;
     if (state.activeTurnDone === done) {
       nameStartedTurn(state, stringField(recordField(started.result, "turn"), "id"));
+      if (state.activeTurnDone === undefined) {
+        // It had ended before it was named, so what it left running is let go here and not where its end was read.
+        releaseCommands(live);
+      }
       // A stop owed to the turn goes now if Codex already said it started; else on its `turn/started`.
       sendOwedStop(state, live);
     }

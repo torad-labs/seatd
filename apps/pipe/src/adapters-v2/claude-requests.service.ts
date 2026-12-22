@@ -48,6 +48,15 @@ function promptDetailsOf(request: Fields): {
     callFingerprint,
   };
 }
+/** A person's message, as the program reads one. */
+function messageLine(id: string, content: unknown): string {
+  return framed({
+    type: "user",
+    uuid: id,
+    message: { role: "user", content },
+    ...Object.fromEntries([["parent_tool_use_id", null]]),
+  });
+}
 function answerOf(card: Card, payload: Fields): Fields | undefined {
   const tool = Object.fromEntries([["toolUseID", card.identity.call]]);
   if (card.identity.kind === "question") {
@@ -190,4 +199,4 @@ class ClaudeRequests {
   }
 }
 
-export { ClaudeRequests };
+export { ClaudeRequests, messageLine };

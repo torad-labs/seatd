@@ -120,6 +120,8 @@ interface CodexCommand {
   task: string | undefined;
   /** A stop is under way: what Codex says of the command meanwhile is the stop's doing. */
   isStopping: boolean;
+  /** How Codex said it ended while it was being stopped: its word counts if the stop turns out not to have ended it. */
+  end?: { readonly status: "completed" | "failed"; readonly summary: string };
 }
 
 interface LiveCodex {

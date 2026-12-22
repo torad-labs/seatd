@@ -37,7 +37,11 @@ const CATALOG: AdapterCatalog = {
     usage: objectWith("quantity", "unit", "scope", "measurement", "mode", "provenance"),
   },
   actions: {
-    input: { type: "object", required: ["text"], properties: { text: { type: "string" } } },
+    input: {
+      type: "object",
+      required: ["text"],
+      properties: { text: { type: "string" }, turn: { type: "string" } },
+    },
     question: {
       ...ANSWER,
       required: [...ANSWER.required, "answers"],

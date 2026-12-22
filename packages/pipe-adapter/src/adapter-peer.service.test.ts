@@ -22,6 +22,11 @@ const TESTS: AdapterDefinition = {
     return {
       line(line: string): void {
         passed = Number(line.split(" ")[0]);
+        if (line.endsWith("retry")) {
+          run.write({ retry: passed });
+          run.fact("progress", { metric: "retry", value: passed });
+          throw new Error("no more of this line can be read");
+        }
         run.fact("progress", { metric: "pass", value: passed }, { evidence: "process" });
       },
       act(action: AdapterAction): ActionOutcome | undefined {
@@ -69,6 +74,22 @@ test("lines are whole whatever the chunks, and a line it cannot read costs only 
     { metric: "pass", value: 5 },
     { metric: "step", value: 5 },
   ]);
+});
+
+test("a line that is given up on neither says nor writes what it had begun to", async () => {
+  const notes: string[] = [];
+  const peer = peerOf(notes);
+  await peer.answer({ sequence: 1, generation: 1, kind: "initialize" });
+  const read = await peer.answer({
+    sequence: 2,
+    generation: 1,
+    kind: "output",
+    chunk: "1 pass\n2 retry\n3 pass\n",
+    isFinal: false,
+  });
+  expect(read).toMatchObject({ input: [], facts: [{ payload: { value: 1 } }, { payload: { value: 3 } }] });
+  expect(read.facts).toHaveLength(2);
+  expect(notes).toHaveLength(1);
 });
 
 test("a replaced program's last facts come first, once, and it is asked nothing more", async () => {

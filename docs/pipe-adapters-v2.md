@@ -88,7 +88,10 @@ does not enter queued input. The daemon retains the durable seat-to-source bindi
 
 Use the [action socket](../apps/pipe/src/actions-v2/README.md) or the daemon's managed
 action operation, not both with different IDs for the same request. An ordinary
-`input` has payload `{"text":"exact text"}`. Its action ID identifies the input; the
+`input` has payload `{"text":"exact text"}`. One meant only for the turn that runs names it as `turn` in the payload and
+as its live target, and is refused once that turn is over; an adapter takes it if its catalog gives `input` a `turn`
+property, as `claude-stream` does. ACP and terminal sessions cannot promise that a running turn takes it, so they
+refuse it. An input's action ID identifies it; the
 turn's opener, contributors and unconfirmed inputs distinguish entry from dispatch,
 a steer from a new turn, and a self-started turn from a reply. Only adapter evidence
 refines an uncertain write to `entered`. A matched terminal fact carries the reply

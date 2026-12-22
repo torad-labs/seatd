@@ -28,9 +28,19 @@ interface Scene {
 
 const COMMAND = { id: "cmd-1", type: "commandExecution", command: "sleep 60", processId: "4242" };
 
+/** Codex names a turn only after it has said all of it, as it may for one that is over at once. */
+function sayWholeTurn(server: ReturnType<typeof createFakeCodex>): void {
+  notifyFrom(server, "turn/started", { turn: { id: "turn-1" } });
+  notifyFrom(server, "item/started", { item: { ...COMMAND, status: "inProgress" } });
+  notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
+}
+
 /** A session whose turn is over while its command runs on. `end` is what is seen of a command asked to stop. */
-async function leftRunning(end: TerminalEnd = "ended"): Promise<Scene> {
-  const server = createFakeCodex((method) => {
+async function leftRunning(end: TerminalEnd = "ended", isNamedLast = false): Promise<Scene> {
+  const server: ReturnType<typeof createFakeCodex> = createFakeCodex((method) => {
+    if (method === "turn/start" && isNamedLast) {
+      sayWholeTurn(server);
+    }
     if (method === "thread/start") {
       return { kind: "result", result: { thread: { id: "thread-1" } } };
     }
@@ -42,16 +52,22 @@ async function leftRunning(end: TerminalEnd = "ended"): Promise<Scene> {
   Object.assign(server.connection, {
     endTerminal: async (terminate: () => Promise<boolean>): Promise<TerminalEnd> => {
       await terminate();
-      notifyFrom(server, "item/completed", { item: { ...COMMAND, status: "failed", exitCode: -1 } });
+      if (end === "refused") {
+        notifyFrom(server, "item/completed", { item: { ...COMMAND, status: "completed", exitCode: 0 } });
+      } else {
+        notifyFrom(server, "item/completed", { item: { ...COMMAND, status: "failed", exitCode: -1 } });
+      }
       await Bun.sleep(1);
       return end;
     },
   });
   const world = await openCodexWorld([server]);
   world.stdin.push(userLine("u-1", "Start the server"));
-  await waitUntil(() => server.hasStarted("turn-1"), "turn started");
-  notifyFrom(server, "item/started", { item: { ...COMMAND, status: "inProgress" } });
-  notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
+  if (!isNamedLast) {
+    await waitUntil(() => server.hasStarted("turn-1"), "turn started");
+    notifyFrom(server, "item/started", { item: { ...COMMAND, status: "inProgress" } });
+    notifyFrom(server, "turn/completed", { turn: { id: "turn-1", status: "completed" } });
+  }
   await waitUntil(() => resultsOf(world).length === 1, "turn over");
   const started = world.emitted.filter((line) => line.subtype === "task_started");
   return {
@@ -98,6 +114,22 @@ test("a command its turn leaves running is a task, which ends as Codex says it d
   expect(await factsOf(scene.world)).toContainEqual(
     expect.objectContaining({ name: "taskEnded", status: "succeeded" }),
   );
+  await closed(scene);
+});
+
+test("a command is let go by a turn that was over before Codex named it", async () => {
+  const scene = await leftRunning("ended", true);
+  expect((await factsOf(scene.world)).filter(({ name }) => name === "taskStarted")).toMatchObject([
+    { kind: "background", title: "sleep 60" },
+  ]);
+  await closed(scene);
+});
+
+test("a command that ends by itself as it is being stopped ends as Codex says it did", async () => {
+  const scene = await leftRunning("refused");
+  expect(await stopped(scene)).toMatchObject({ response: { subtype: "error" } });
+  const ends = (await factsOf(scene.world)).filter(({ name }) => name === "taskEnded");
+  expect(ends).toMatchObject([{ status: "succeeded" }]);
   await closed(scene);
 });
 

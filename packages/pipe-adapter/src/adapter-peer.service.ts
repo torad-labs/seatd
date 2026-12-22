@@ -78,7 +78,7 @@ class AdapterPeer {
   #read(run: Run, output: { readonly chunk: string; readonly isFinal: boolean }): void {
     for (const line of run.linesOf(output.chunk, output.isFinal)) {
       try {
-        run.reader.line?.(line);
+        run.whole(() => run.reader.line?.(line));
       } catch (error) {
         let words = "it threw something that is not an error";
         if (error instanceof Error) {

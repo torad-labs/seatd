@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
-import { driverAction } from "./pipe-driver-action.policy.ts";
+import { ACP_CATALOG } from "../adapters-v2/acp/rpc-catalog.policy.ts";
+import { claudeStreamAdapter } from "../adapters-v2/claude-stream-adapter.service.ts";
+import type { DriverAction } from "../adapters-v2/pipe-adapter.types.ts";
+import { canJoin, driverAction } from "./pipe-driver-action.policy.ts";
 import { DriverControls } from "./pipe-driver-controls.service.ts";
 
 /* A request to end a turn or a task is settled by the end of what it names, never by the program saying yes. */
@@ -67,4 +70,18 @@ test("a stop reaches the adapter only when its target is the task it names", () 
     undefined,
     undefined,
   ]);
+});
+
+test("only an adapter that can add to a running turn is given an input for one", () => {
+  const given = (payload: { readonly text: string; readonly turn?: string }): DriverAction => ({
+    generation: 1,
+    id: "a",
+    actor: "owner",
+    name: "input",
+    payload,
+  });
+  const steer = given({ text: "more", turn: "t" });
+  expect(canJoin(steer, claudeStreamAdapter("owner").catalog)).toBe(true);
+  expect(canJoin(steer, ACP_CATALOG)).toBe(false);
+  expect(canJoin(given({ text: "next" }), ACP_CATALOG)).toBe(true);
 });
