@@ -12,6 +12,7 @@ import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeProcessBindings } from "./pipe-launch.port.ts";
 import { writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 import type { RelaySink } from "./pipe-relay.service.ts";
+import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeHost, PipeRunDeps, StartMark } from "./pipe-run.types.ts";
 import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
@@ -21,10 +22,15 @@ import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
 import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
 /** The write end of a relayed program's input, flushed at every write so nothing waits in the launcher. */
-function sinkOf(stdin: Bun.FileSink): RelaySink {
+function sinkOf(child: Pick<Bun.Subprocess<"pipe">, "stdin" | "exitCode" | "signalCode">): RelaySink {
+  const { stdin } = child;
   return {
     // Either can reject once the program closed its input (EPIPE): both are awaited, so the relay hears it.
     write: async (bytes: Uint8Array): Promise<void> => {
+      // Bun closes the input of a program it has seen end, and then takes what is written as written.
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new ProgramEnded("the program has ended");
+      }
       await stdin.write(bytes);
       await stdin.flush();
     },
@@ -72,7 +78,7 @@ function startChild(
       stderr: "inherit",
     });
     return childOf(child, {
-      input: sinkOf(child.stdin),
+      input: sinkOf(child),
       output: bytesOfReadable(child.stdout),
       signals: options.signals,
     });
@@ -86,7 +92,7 @@ function startChild(
       stdout: "inherit",
       stderr: "inherit",
     });
-    return childOf(child, { input: sinkOf(child.stdin), output: undefined, signals: options.signals });
+    return childOf(child, { input: sinkOf(child), output: undefined, signals: options.signals });
   }
   const child = Bun.spawn({
     cmd: [...argv],

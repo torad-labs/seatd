@@ -16,11 +16,16 @@ interface PipeObservation {
   close(code: number | undefined): Promise<void>;
 }
 
-/** Pump only the streams the launcher normally inherits. The owner of the descriptor closes it. */
-async function copyInput(input: RelaySink): Promise<void> {
+/**
+ * Pump only the streams the launcher normally inherits. The owner of the descriptor closes it. What the caller sends
+ * once the program has ended is nothing the program was given, so what was captured of its input is still whole.
+ */
+async function copyInput(input: RelaySink, hasEnded: () => boolean): Promise<void> {
   await readStreamWithDrain(process.stdin, {
     onChunk: async (chunk: Uint8Array): Promise<void> => {
-      await input.write(chunk);
+      if (!hasEnded()) {
+        await input.write(chunk);
+      }
     },
   });
   await input.end();
@@ -52,9 +57,13 @@ function observeChild(
     stderr: "pipe",
   });
   const capture = new ChildCapture(run, proc, options.isStdoutRelayed === true);
-  const input = capture.input(sinkOf(proc.stdin));
+  const input = capture.input(sinkOf(proc));
   if (options.isRelayed !== true) {
-    forward(capture, "stdin", copyInput(input));
+    forward(
+      capture,
+      "stdin",
+      copyInput(input, () => proc.exitCode !== null || proc.signalCode !== null),
+    );
   }
   forward(
     capture,

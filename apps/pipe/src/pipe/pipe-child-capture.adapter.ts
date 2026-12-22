@@ -148,8 +148,8 @@ class ChildCapture {
   }
 
   /** Observe actual writes, including injections and replay. Bun closes a child's stdin when the
-   * child exits, and a write then resolves without reaching anyone, not even a descendant that kept
-   * the pipe. A write after the exit is passed on as it would be unobserved and never reported; one
+   * child exits, and a write then reaches no one, not even a descendant that kept the pipe. A write
+   * after the exit is passed on as it would be unobserved, to fail there, and never reported; one
    * that was still going at the exit is reported as incomplete, never as data. */
   input(sink: RelaySink): RelaySink {
     return {

@@ -115,8 +115,11 @@ proof. A `gap` says what is missing in its `reason` and `detail`:
 | `stream-incomplete` | A descriptor closed or broke before all of it was read. |
 | `unreadable` | An adapter could not read some lines. They are on record as the program wrote them, and the lines after them are read. |
 | `adapter-stopped` | The adapter cannot go on. The program and the recording do; no more facts follow. |
-| `dropped` | Part of the journal was gone before a translator got to it, or the program did not take what was written to it. |
+| `dropped` | Part of the journal was gone before a translator got to it, or the program, while it ran, did not take what was written to it. |
 | `torn-tail` | Recovery cut an unfinished last frame. |
+
+What is written to a program that has already ended leaves no gap and does not change its exit code. A
+message among it that its adapter had taken gets the outcome `uncertain`.
 
 ## Files and disk
 

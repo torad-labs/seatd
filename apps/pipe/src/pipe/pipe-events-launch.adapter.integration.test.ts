@@ -2,7 +2,12 @@ import { afterAll, expect, test } from "bun:test";
 import { PIPE_EVENT_CHUNK_BYTES, type PipeEvent, type PipeEventStream } from "@seatd/protocol/pipe-events";
 import { endOwned } from "../acp/_acp-owned-processes.ts";
 import { realPathOf } from "../adapters/host-files/real-path.adapter.ts";
-import { LAUNCHER_LIMIT_MS, type LauncherScene, launcherScene } from "./_pipe-launcher-scene.adapter.ts";
+import {
+  LAUNCHER_LIMIT_MS,
+  type LauncherScene,
+  launcherScene,
+  untilSeenToEnd,
+} from "./_pipe-launcher-scene.adapter.ts";
 
 afterAll(endOwned);
 
@@ -75,6 +80,52 @@ test("a plain child retains its bytes, stderr and exit status without a daemon",
     launcher.kill();
   }
 });
+
+test(
+  "what a caller sends once the program has ended leaves the observation of it complete",
+  async () => {
+    const scene = await launcherScene("late-input");
+    const env: Record<string, string> = {};
+    env.PATH = "/usr/bin:/bin";
+    // A descendant holds the output open, so the launcher is still there when the caller goes on typing.
+    const program = "echo ready; read -r go; echo $$; (sleep 1; echo last) & exit 0";
+    const argv = [process.execPath, ENTRY, "--root", `${scene.folder}/absent`, "--events", scene.events];
+    const launcher = scene.led(
+      Bun.spawn([...argv, "--", "/bin/sh", "-c", program], {
+        env,
+        detached: true,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "ignore",
+      }),
+    );
+    try {
+      await firstChunk(launcher.stdout);
+      const observer = scene.led(
+        Bun.spawn([process.execPath, ENTRY, "--subscribe", scene.events], {
+          detached: true,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "inherit",
+        }),
+      );
+      await firstChunk(observer.stdout);
+      launcher.stdin.write("go\n");
+      const pid = Number(new TextDecoder().decode(await firstChunk(launcher.stdout)));
+      await untilSeenToEnd(pid);
+      launcher.stdin.write("typed after the end\n");
+      await launcher.stdin.flush();
+      const rest = Bun.concatArrayBuffers(await Array.fromAsync(launcher.stdout));
+      expect(new TextDecoder().decode(rest)).toBe("last\n");
+      expect(await launcher.exited).toBe(0);
+      // An observation that is not complete ends 2.
+      expect(await observer.exited).toBe(0);
+    } finally {
+      scene.end();
+    }
+  },
+  LAUNCHER_LIMIT_MS,
+);
 
 const TICKS = 100;
 const LONGEST_EXIT_MS = 15_000;
