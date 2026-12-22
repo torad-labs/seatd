@@ -16,6 +16,23 @@ import {
  * record once the turn ends, as they do with no steer (`acp-session-model-quiet.service.test.ts`).
  */
 
+test("an own reply after the steer's read closes the open call even when its words repeat", async () => {
+  const found = await runQuietModel([
+    { kind: "user" },
+    { kind: "say", word: 0 },
+    { kind: "user" },
+    { kind: "finish", end: "end_turn" },
+    { kind: "update", update: "tool_call" },
+    { kind: "read" },
+    { kind: "say", word: 0 },
+    { kind: "reply" },
+    { kind: "quiet" },
+  ]);
+  const at = found.trace.findIndex((event) => event.kind === "ops_end");
+  expect(found.broken).toEqual([]);
+  expect(desktopViewOf(found.trace.slice(0, at)).told).toBe("idle");
+});
+
 test.each([
   [
     "the words of an ended turn a message was steered into",
