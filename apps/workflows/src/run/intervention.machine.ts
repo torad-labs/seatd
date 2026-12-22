@@ -111,6 +111,7 @@ function recover(run: Graph, step: Activation, effect: Effect, at: number): void
   intend(run, step, policy.pool[used % policy.pool.length], {
     caseId: entry.id,
     failed: effect.recovery?.failed ?? effect.id,
+    format: "object",
   });
 }
 

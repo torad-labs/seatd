@@ -5,6 +5,22 @@ import { stopHost } from "../composition/platform.ts";
 import { checkResult } from "./values.policy.ts";
 
 const MAX_DELAY_MS = 2_147_483_647;
+const DIAGNOSTIC_LIMIT = 1024;
+const SENSITIVE = /password|secret|token|authorization|bearer|credential|api[_-]?key|private key/iu;
+const SPACE = /\s+/gu;
+
+/** Failure reasons are durable case data. Never copy an arbitrary program's stderr by default. */
+function failureReason(code: number, stderr: string): string {
+  const reason = `invocation failed: ${code}`;
+  const text = stderr.trim();
+  if (text.length === 0) {
+    return reason;
+  }
+  if (SENSITIVE.test(text)) {
+    return `${reason} (sensitive diagnostic withheld)`;
+  }
+  return `${reason}: ${text.slice(0, DIAGNOSTIC_LIMIT).replace(SPACE, " ")}`;
+}
 
 async function bounded(stream: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<string> {
   const chunks: Uint8Array[] = [];
@@ -52,12 +68,16 @@ async function invoke(
   try {
     const stopped = Promise.withResolvers<never>();
     reads.signal.addEventListener("abort", () => stopped.reject(reads.signal.reason), { once: true });
-    const [code, answer] = await Promise.race([
+    const [code, answer, stderr] = await Promise.race([
       Promise.all([child.exited, bounded(child.stdout, reads.signal), bounded(child.stderr, reads.signal)]),
       stopped.promise,
     ]);
     if (code !== 0 || options.signal.aborted || Date.now() > options.deadline) {
-      throw new Error(`invocation failed: ${code}`);
+      let diagnostic = "";
+      if (code !== 0 && node.diagnostic === "stderr") {
+        diagnostic = stderr;
+      }
+      throw new Error(failureReason(code, diagnostic));
     }
     const result: CallResult = JSON.parse(answer);
     checkResult(node, result);

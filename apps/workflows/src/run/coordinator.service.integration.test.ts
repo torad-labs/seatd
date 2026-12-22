@@ -7,6 +7,7 @@ import { advance, fail, fence } from "./advance.machine.ts";
 import { Coordinator } from "./coordinator.service.ts";
 import { newRun, stopRun } from "./graph.machine.ts";
 import type { Graph } from "./graph.types.ts";
+import { nodeOf } from "./values.policy.ts";
 
 const LIMIT_MS = 30_000;
 const RESULT = [
@@ -81,6 +82,31 @@ test.each(["read", "keyed", "reconcile"] as const)(
     expect(resumed).toMatchObject(outcomes[policy]);
   },
 );
+
+test("activity stderr stays private by default and credential markers are withheld even on opt-in", async () => {
+  using dir = replayDirectory();
+  using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+  const code = 'console.error("missing credential configuration"); process.exitCode = 1;';
+  const opted = activity("opted", "reconcile", code);
+  const step = nodeOf(opted, "work");
+  if (step.kind !== "activity") {
+    throw new Error("missing activity");
+  }
+  const plan = planOf({ work: { ...step, diagnostic: "stderr" } });
+  const at = Date.now();
+  const run = newRun(plan, { id: "withheld", at });
+  advance(run, at);
+  store.create(run);
+  store.create(activity("private", "reconcile", code));
+  const coordinator = new Coordinator(store, dir.path);
+  coordinator.tick();
+  await Promise.all(coordinator.tasks);
+  await coordinator.stop();
+  expect(store.read("private").effects[0]?.reason).toBe("invocation failed: 1");
+  expect(store.read("withheld").effects[0]?.reason).toBe(
+    "invocation failed: 1 (sensitive diagnostic withheld)",
+  );
+});
 
 test("a cancelled call cannot publish during shutdown or be recovered into a later run", async () => {
   using dir = replayDirectory();

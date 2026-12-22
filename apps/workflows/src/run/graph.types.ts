@@ -88,7 +88,12 @@ interface Effect {
   readonly inputs: Json[];
   readonly sources: Version[];
   readonly deadline: number;
-  readonly recovery?: { readonly failed: string; readonly caseId: string };
+  readonly recovery?: {
+    readonly failed: string;
+    readonly caseId: string;
+    /** Missing on older, already journaled actions whose exact input must still match. */
+    readonly format?: "object";
+  };
   readonly kind: "agent" | "decision" | "activity" | "escalation";
   readonly session?: string;
   state: EffectState;

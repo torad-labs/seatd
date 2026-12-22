@@ -59,6 +59,7 @@ interface Wait extends Step {
 }
 
 interface AgentNode extends Wait {
+  readonly recovery?: "retry-only";
   readonly kind: "agent";
   readonly session: string;
   readonly prompt: string;
@@ -74,6 +75,8 @@ interface GateNode extends Wait {
 type ActivityEffect = "read" | "keyed" | "reconcile";
 
 interface CallNode extends Wait {
+  readonly recovery?: "retry-only";
+  readonly diagnostic?: "stderr";
   readonly kind: "activity" | "decision";
   readonly effect?: ActivityEffect;
   readonly outcomes: readonly string[];

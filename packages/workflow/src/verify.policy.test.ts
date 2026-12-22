@@ -62,6 +62,13 @@ function checked(value: unknown): WorkflowPlan {
   return result.plan;
 }
 
+test("a plain review can require a retry instead of a substitute verdict", () => {
+  const review = agent("review", { ...OPTIONS, recovery: "retry-only", attempts: 2 });
+  const plan = checked(workflow("review", flow(review, end())));
+  expect(plan.nodes.review).toMatchObject({ recovery: "retry-only", attempts: 2 });
+  expect(diagnosis(patch(plan, "review", { recovery: "anything" })).code).toBe("recovery");
+});
+
 function patch(plan: unknown, id: string, changes: Record<string, unknown>): unknown {
   const source = checked(plan);
   return { ...source, nodes: { ...source.nodes, [id]: { ...source.nodes[id], ...changes } } };

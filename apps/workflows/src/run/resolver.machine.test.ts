@@ -47,6 +47,73 @@ test("a lost worker leaves an assigned case, fenced until its old owner retires"
   expect(run.accepted).toHaveLength(1);
 });
 
+function resolving(plan = PLAN): { run: Graph; resolver: Effect } {
+  const run = running("reply", plan);
+  const first = sent(run);
+  died(run, first);
+  first.cleanup = "settled";
+  return { run, resolver: sent(run) };
+}
+
+const OUTPUT = { value: 'done: { "quoted": "}" }' };
+const ANSWER = { action: "substitute", outcome: "accepted", output: OUTPUT } as const;
+test.each([
+  JSON.stringify({ ...ANSWER, output: JSON.stringify(OUTPUT) }),
+  `Inspection complete.\n\`\`\`json\n${JSON.stringify(ANSWER)}\n\`\`\`\nFinished.`,
+])("a finished resolver's reply survives presentation differences: %s", (text) => {
+  const { run, resolver } = resolving();
+  const reply = decodeRecovery(run, resolver, text);
+  settle(run, resolver, { ...reply, at: 2, evidence: "proof" });
+  expect(run.accepted).toMatchObject([{ output: OUTPUT }]);
+  expect(run.status).toBe("end");
+  expect(() => settle(run, resolver, { ...reply, at: 3, evidence: "late" })).toThrow("stale");
+});
+
+test("the brief asks for a result object and ambiguous or invalid actions are not accepted", () => {
+  const { run, resolver } = resolving();
+  const { prompt } = JSON.parse(brief(run, resolver));
+  expect(prompt).toContain('"output":{');
+  expect(prompt).toContain("every field");
+  const valid = JSON.stringify(ANSWER);
+  for (const reply of [
+    `Discard ${valid} and use {"action":"abort"}`,
+    `Explanation {"example":${valid}}`,
+    JSON.stringify([ANSWER]),
+    JSON.stringify({ ...ANSWER, output: "not JSON" }),
+    JSON.stringify({ ...ANSWER, output: JSON.stringify({ value: false }) }),
+    JSON.stringify({ ...ANSWER, output: JSON.stringify(JSON.stringify(OUTPUT)) }),
+  ]) {
+    expect(() => decodeRecovery(run, resolver, reply)).toThrow();
+  }
+});
+
+test("retry-only cannot substitute a lost review, even at the final settlement boundary", () => {
+  const review = worker("done");
+  if (review.kind !== "agent") {
+    throw new Error("missing review");
+  }
+  const plan = planOf({ work: { ...review, recovery: "retry-only" } });
+  const { run, resolver } = resolving({ ...plan, resolver: RESOLVER });
+  expect(JSON.parse(brief(run, resolver)).prompt).not.toContain('"action":"substitute"');
+  expect(() => decodeRecovery(run, resolver, JSON.stringify(ANSWER))).toThrow("retry-only");
+  expect(() => settle(run, resolver, { result: ANSWER, at: 2, evidence: "invalid" })).toThrow("retry-only");
+  expect(run.accepted).toEqual([]);
+  const retry = decodeRecovery(run, resolver, 'Inspected. {"action":"retry"}');
+  settle(run, resolver, { ...retry, at: 3, evidence: "retry" });
+  resolver.cleanup = "settled";
+  expect(sent(run).session).toBe("worker");
+});
+
+test("an older resolver action retains the exact brief its journal proves", () => {
+  const { run, resolver } = resolving();
+  const { recovery } = resolver;
+  if (recovery === undefined) {
+    throw new Error("missing recovery");
+  }
+  const old = { ...resolver, recovery: { failed: recovery.failed, caseId: recovery.caseId } };
+  expect(JSON.parse(brief(run, old)).prompt).toEndWith("Use JSON strings.");
+});
+
 test("a decision with a bad answer moves through its own pool before exhausting", () => {
   const run = running("pool", {
     ...planOf({

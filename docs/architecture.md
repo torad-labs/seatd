@@ -609,7 +609,7 @@ Result evidence remains available in the graph when the corresponding Fleet task
 | Executing | Uncertain non-repeatable effect or exhausted budget | Frozen case, or the declared failure edge for a known failed member |
 | Failed, resolver declared | Unrouted failure or uncertain worker | Freeze evidence, retire the predecessor, assign a bounded resolver |
 | Resolving | Failed resolver or expired deadline | Rotate within budget, otherwise take the fork failure route or abort |
-| Resolving | Validated substitute or permitted retry | Accept the substitute or fence a fresh bounded attempt |
+| Resolving | Validated substitute or permitted retry | Accept the substitute unless the step is retry-only, or fence a fresh bounded attempt |
 | Waiting | Permitted answer and valid result | Commit the resolver, verdict and protected versions; expired cases require the host |
 | Forked | All winners, or the first winner of an any join | Publish only the accepted members together; revoke losers |
 | Forked | Failure, deadline, replacement or substitute | Route through failed, cancelled, replaced or resolved respectively |
