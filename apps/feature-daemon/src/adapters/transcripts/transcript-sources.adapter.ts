@@ -173,9 +173,9 @@ function locateExplicitSession(
 function locateSource(
   state: RolloutState,
   seat: SeatName,
-  nativeSessionId?: string,
+  options: { seatLookup: SeatLookup | undefined; nativeSessionId?: string | undefined },
 ): TranscriptSource | undefined {
-  const seatLookup = lookupOf(state.deps, seat);
+  const { seatLookup, nativeSessionId } = options;
   if (seatLookup?.layout === undefined) {
     return undefined;
   }
@@ -216,8 +216,9 @@ function locateSource(
 function runningSessionOf(
   state: RolloutState,
   seat: SeatName,
+  options: { seatLookup: SeatLookup | undefined },
 ): { readonly sessionId: string; readonly process: SeatProcess | undefined } | undefined {
-  const seatLookup = lookupOf(state.deps, seat);
+  const { seatLookup } = options;
   if (seatLookup?.layout !== undefined) {
     const binding = boundTranscript(state, seat, {
       query: {
@@ -264,4 +265,4 @@ function sessionQueryOf(deps: TranscriptAdapterDeps, seat: SeatName): SessionQue
   return { layout: query.layout, lookup: query.lookup, isCurrent: query.isCurrent };
 }
 
-export { locateSource, lookupOf, runningSessionOf, sessionQueryOf };
+export { locateSource, lookupOf, runningSessionOf, type SeatLookup, sessionQueryOf };

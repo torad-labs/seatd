@@ -3,6 +3,7 @@ import { afterAll, expect, test } from "@seatd/host/_linux-tests";
 import { markOwnTable } from "@seatd/host/linux/_own-proc";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
+import { seatNamed } from "./_transcript-locator-fixtures.ts";
 import { createProcessObserver } from "./process-observation.adapter.ts";
 import type {
   ObservedProcess,
@@ -11,6 +12,7 @@ import type {
   ProcessObserver,
   ProcessOwner,
 } from "./process-observation.types.ts";
+import { createSeatReadingWork } from "./seat-reading.adapter.ts";
 
 /*
  * What reading a scoped seat costs the host: its processes are read one by one, never thread by thread. A seat's
@@ -200,6 +202,41 @@ test("resolving a scoped harness's environment reads as much for 48 threads a pr
   const threaded = measured(() => environmentOf(many));
   expect(configDirOf(threaded.answer)).toBe(CONFIG_DIR);
   expect(threaded.reads).toBeLessThan(lean.reads + READ_SLACK);
+});
+
+test("an idle seat with no record costs one ownership lookup for its program and transcript together", async () => {
+  const observer = await writtenSeat([{ pid: LEADER, parent: 1, threads: FEW_THREADS, group: SCOPE }]);
+  expect(configDirOf(environmentOf(observer))).toBe(CONFIG_DIR);
+  const seat = seatNamed("idle-reader");
+  const reader = createSeatReadingWork({
+    homeDir: "/home/someone",
+    observer,
+    recordRunningSession: (): void => undefined,
+  });
+  reader.takeTable({
+    seats: {
+      [seat]: {
+        declaration: { provider: "claude", workDir: "/work" },
+        launchEnv: undefined,
+        process: { ...owner, startedAtMs: START },
+        binding: undefined,
+      },
+    },
+    seatProcesses: [],
+    layouts: {
+      claude: {
+        format: "processRecords",
+        recordsDir: "${CLAUDE_CONFIG_DIR:-~/.claude}/sessions",
+        projectsDir: "${CLAUDE_CONFIG_DIR:-~/.claude}/projects",
+      },
+    },
+  });
+  const alone = measured(() => reader.transcript(seat, { hasAssistant: true }));
+  const together = measured(() =>
+    reader.transcript(seat, { hasAssistant: true, record: { timestamp: "at", rules: [] } }),
+  );
+  expect(together.answer).toEqual(alone.answer);
+  expect(together.reads).toBeLessThanOrEqual(alone.reads + READ_SLACK);
 });
 
 test("a harness child that ended while its scope was read is not named, so the other child is chosen", async () => {

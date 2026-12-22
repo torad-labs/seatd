@@ -5,6 +5,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import { hostObserver } from "./_process-scope-fixtures.ts";
 import {
   claudeTranscriptPath,
+  claudeTurns,
   jsonLines,
   layoutOf,
   seatNamed,
@@ -126,6 +127,30 @@ describe("a seat's reader asked for its transcript", () => {
         program: undefined,
         assistant: undefined,
       });
+    });
+  });
+
+  test("a combined reading follows a changed process record and its new transcript on the next order", () => {
+    withHome((homeDir) => {
+      const { reading } = rigged(homeDir);
+      const record: ActivityRecordRules = {
+        timestamp: "startedAt",
+        rules: [{ state: "working", match: { sessionId: SESSION } }],
+      };
+      const ask = { record, hasAssistant: true };
+      expect(reading.transcript(SEAT, ask)).toMatchObject({
+        program: { state: "working", at: PROCESS.startedAtMs + SECOND_MS },
+        assistant: "done",
+      });
+      writeClaudeRecord(homeDir, {
+        pid: PROCESS.pid,
+        sessionId: RESUMED,
+        cwd: WORK_DIR,
+        startedAt: PROCESS.startedAtMs + SECOND_MS,
+        writtenAtMs: PROCESS.startedAtMs + SECOND_MS,
+      });
+      writeFile(claudeTranscriptPath(homeDir, WORK_DIR, RESUMED), claudeTurns("next", "new answer"));
+      expect(reading.transcript(SEAT, ask)).toMatchObject({ program: undefined, assistant: "new answer" });
     });
   });
 
