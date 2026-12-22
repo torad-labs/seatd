@@ -46,6 +46,9 @@ const HOLDS: ReadonlyMap<string, Readonly<Record<string, Check>>> = new Map(
     "tool ended": { call: isName, outcome: isName },
     "task started": { task: isName, work: isName, turn: isMaybeTurn },
     "task ended": { task: isName, outcome: isName },
+    plan: { steps: Array.isArray },
+    settings: { settings: isObject },
+    compaction: {},
     used: {
       turn: isName,
       model: isText,

@@ -4,6 +4,7 @@ import {
   barrier,
   callTool,
   closeScene,
+  control,
   END_TURN,
   facts,
   type InteractionScene,
@@ -12,6 +13,7 @@ import {
   say,
   send,
   think,
+  update,
 } from "./_acp-interaction-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import { createInteractionTrace, type InteractionTrace } from "./acp-interaction.service.ts";
@@ -114,6 +116,7 @@ test("a turn's thoughts, words, call and result are told as they come, and what 
     await closeScene(scene);
   }
   expect(work(scene).map(lineOf)).toEqual([
+    "settings session",
     'thinking "Which folder?" turn-1',
     'text "Let me look." turn-1',
     "call call-1 Read turn-1",
@@ -133,6 +136,28 @@ test("a turn's thoughts, words, call and result are told as they come, and what 
   const ended = scene.seen.findIndex((seen) => seen.kind === "fact" && lineOf(seen.fact) === "turn ended");
   const result = scene.seen.findIndex((seen) => seen.kind === "frame" && seen.line.type === "result");
   expect([ended < last, last < result]).toEqual([true, true]);
+});
+
+test("a plan, a setting and a mode are told when agy says them, and a mode when the session takes it", async () => {
+  const scene = await interactionScene();
+  const [agy] = scene.agys;
+  try {
+    await firstTurn(scene);
+    update(agy, { sessionUpdate: "plan", entries: [{ content: "Look", status: "pending" }] });
+    update(agy, { sessionUpdate: "current_mode_update", currentModeId: "plan" });
+    update(agy, { sessionUpdate: "session_info_update", title: "Looking" });
+    await barrier(agy);
+    await control(scene, "mode-1", { subtype: "set_permission_mode", mode: "dontAsk" });
+    await answered(scene);
+  } finally {
+    await closeScene(scene);
+  }
+  const notes = work(scene).filter((fact) => fact.kind === "plan" || fact.kind === "settings");
+  expect(notes.slice(1)).toMatchObject([
+    { kind: "plan", steps: [{ title: "Look", status: "pending" }] },
+    { kind: "settings", status: "program", settings: { mode: "plan" } },
+    { kind: "settings", status: "session", settings: { mode: "dontAsk" } },
+  ]);
 });
 
 test("a permission is told with the call it is about and everything the person is shown of it", async () => {

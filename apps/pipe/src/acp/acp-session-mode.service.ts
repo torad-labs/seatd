@@ -6,6 +6,7 @@ import { agyModeOf } from "./acp-permission-mode.policy.ts";
 import { admitToQueue } from "./acp-scheduler.service.ts";
 import { detachDeadAcpSession, dropPendingPermissions } from "./acp-session-detach.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { tellSettings } from "./acp-session-settings-told.service.ts";
 
 /**
  * Sets the mode, and the `agy` mode that goes with it (`agyModeOf`); a mode `agy` refuses is not set. An `agy` that
@@ -35,6 +36,7 @@ async function handleSetPermissionMode(
     }
   }
   state.permissionMode = mode;
+  tellSettings(state);
   state.approvedSessionPlaces.drop();
   if (mode === "dontAsk" && state.pendingPermissions.size > 0) {
     dropPendingPermissions(state, true);

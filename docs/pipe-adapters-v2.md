@@ -104,7 +104,7 @@ Use the [action socket](../apps/pipe/src/actions-v2/README.md) or the daemon's m
 action operation, not both with different IDs for the same request. An ordinary
 `input` has payload `{"text":"exact text"}`. One meant only for the turn that runs names it as `turn` in the payload and
 as its live target, and is refused once that turn is over; an adapter takes it if its catalog gives `input` a `turn`
-property, as `claude-stream` and `agy` do. `codex`, `acp` and `terminal` cannot promise that a running turn takes it, so
+property, as `claude-stream` does. `agy`, `codex`, `acp` and `terminal` cannot promise that a running turn takes it, so
 they refuse it. An input's action ID identifies it; the
 turn's opener, contributors and unconfirmed inputs distinguish entry from dispatch,
 a steer from a new turn, and a self-started turn from a reply. Only adapter evidence

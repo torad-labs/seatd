@@ -26,6 +26,8 @@ const AGY_CATALOG: AdapterCatalog = {
   },
   actions: {
     ...CATALOG.actions,
+    // The bridge keeps a message the turn did not read for the next one, so none can be promised to a turn.
+    input: { type: "object", required: ["text"], properties: { text: TEXT } },
     ...Object.fromEntries(["model", "effort", "mode"].map(setting)),
   },
 };

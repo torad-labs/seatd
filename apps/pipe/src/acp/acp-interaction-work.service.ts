@@ -2,7 +2,7 @@ import type { FactHead } from "./acp-interaction.types.ts";
 import { toldCallOf } from "./acp-interaction-calls.policy.ts";
 import { emit } from "./acp-interaction-facts.service.ts";
 import type { BoundGeneration, TraceState } from "./acp-interaction-state.types.ts";
-import type { RunningTask, TaskEnding, TurnOutput, WorkFact } from "./acp-interaction-work.types.ts";
+import type { Noted, RunningTask, TaskEnding, TurnOutput, WorkFact } from "./acp-interaction-work.types.ts";
 
 /*
  * The interaction trace's work: what a turn said, the tools it called, the tasks running beside it and what it used.
@@ -164,14 +164,27 @@ function noteToolResult(state: TraceState, held: BoundGeneration, result: Told<"
   endTool(state, toldCallOf(held.generation, result.call), { outcome, output: result.text });
 }
 
+function isNoted(output: TurnOutput): output is Noted {
+  return output.kind === "plan" || output.kind === "settings" || output.kind === "compaction";
+}
+
 /** What the drawer of a connection drew. A connection let go of says nothing more, but what its last turn used. */
 function noteWork(state: TraceState, connection: object, output: TurnOutput): void {
-  const held = state.bound.get(connection);
   if (output.kind === "used") {
     noteUsed(state, connection, output);
-  } else if (output.kind === "task-end") {
+    return;
+  }
+  if (output.kind === "task-end") {
     endTask(state, output);
-  } else if (held !== undefined) {
+    return;
+  }
+  const held = state.bound.get(connection);
+  if (held === undefined) {
+    return;
+  }
+  if (isNoted(output)) {
+    emit(state, held.generation, (head: FactHead): WorkFact => ({ ...head, ...structuredClone(output) }));
+  } else {
     noteOn(state, held, output);
   }
 }
@@ -179,7 +192,7 @@ function noteWork(state: TraceState, connection: object, output: TurnOutput): vo
 function noteOn(
   state: TraceState,
   held: BoundGeneration,
-  output: Exclude<TurnOutput, Told<"used" | "task-end">>,
+  output: Exclude<TurnOutput, Told<"used" | "task-end"> | Noted>,
 ): void {
   switch (output.kind) {
     case "text":

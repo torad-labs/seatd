@@ -1,5 +1,6 @@
 import { parsedSeatLine } from "../pipe/pipe-open-turn.policy.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import type { Noted } from "./acp-interaction-work.types.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
 /** Session updates that mirror settings state rather than agent work on the prompt. */
@@ -123,6 +124,23 @@ function configOf(update: JsonRecord): JsonRecord | undefined {
   return settingsField(settings);
 }
 
+/** What an update says of the session itself, for the trace: its plan, or the settings `agy` runs with. */
+function notedIn(update: JsonRecord): Noted | undefined {
+  if (update.sessionUpdate === "plan" && Array.isArray(update.entries)) {
+    return { kind: "plan", status: "set", steps: planStepsOf(update) };
+  }
+  let settings: JsonRecord = {};
+  if (update.sessionUpdate === "current_mode_update") {
+    settings = wireObject([["mode", stringField(update, "currentModeId")]]);
+  } else if (update.sessionUpdate === "config_option_update") {
+    settings = configSettingsOf(update);
+  }
+  if (Object.keys(settings).length === 0) {
+    return undefined;
+  }
+  return { kind: "settings", status: "program", settings };
+}
+
 /** Only display fields cross protocols. A notification cannot grant privileges or introduce a control frame. */
 function sessionNoticeOf(update: JsonRecord): JsonRecord | undefined {
   switch (update.sessionUpdate) {
@@ -164,6 +182,7 @@ function notificationFrame(sessionId: string, uuid: string, event: JsonRecord): 
 export {
   isToldLine,
   isWorkNoticeUpdate,
+  notedIn,
   notificationFrame,
   planField,
   processNoticeOf,

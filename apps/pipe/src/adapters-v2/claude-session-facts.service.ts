@@ -35,7 +35,7 @@ class ClaudeSessionFacts {
   readonly source: Evidence;
   /** The last value told of each setting, by who told it. */
   readonly told = new Map<string, string>();
-  plan = "[]";
+  lastPlan = "[]";
   /** The fact that began the compaction under way. */
   compacting: string | undefined;
   constructor(source: Evidence) {
@@ -51,30 +51,30 @@ class ClaudeSessionFacts {
       if (block.type !== "tool_use" || field === undefined || !isObject(block.input)) {
         return [];
       }
-      return this.#plan(block.input[field], turn);
+      return this.plan(block.input[field], turn);
     });
   }
   system(frame: Fields, turn: string | undefined): AdapterFact[] {
-    const facts = this.#plan(frame.seatd_plan, turn);
+    const facts = this.plan(frame.seatd_plan, turn);
     if (isObject(frame.seatd_settings)) {
-      facts.push(...this.#settings("program", frame.seatd_settings));
+      facts.push(...this.settings("program", frame.seatd_settings));
     }
     if (frame.subtype === "init" || frame.subtype === "status") {
-      facts.push(...this.#settings("session", { model: frame.model, mode: frame.permissionMode }));
+      facts.push(...this.settings("session", { model: frame.model, mode: frame.permissionMode }));
     }
     return [...facts, ...this.#compaction(frame, turn)];
   }
-  #plan(given: unknown, turn: string | undefined): AdapterFact[] {
+  plan(given: unknown, turn: string | undefined): AdapterFact[] {
     const steps = stepsOf(given);
     const plan = JSON.stringify(steps);
-    if (steps === undefined || plan === this.plan) {
+    if (steps === undefined || plan === this.lastPlan) {
       return [];
     }
-    this.plan = plan;
+    this.lastPlan = plan;
     return [this.source.fact("plan", { steps, turn: turn ?? null })];
   }
   /** `session` is what the session was started or told to use, and `program` what the program says it uses. */
-  #settings(from: "session" | "program", settings: Fields): AdapterFact[] {
+  settings(from: "session" | "program", settings: Fields): AdapterFact[] {
     const changed = SETTINGS.flatMap((key) => {
       const value = settings[key];
       if (!isName(value) || this.told.get(`${from}:${key}`) === value) {
@@ -98,30 +98,36 @@ class ClaudeSessionFacts {
           ...(typeof said.pre_tokens === "number" && { tokensBefore: said.pre_tokens }),
         };
       }
-      return [this.#compacted("finished", turn, details)];
+      return [this.compacted("finished", turn, details)];
     }
     if (frame.subtype !== "status") {
       return [];
     }
-    if (frame.status === "compacting" && this.compacting === undefined) {
-      const fact = this.source.fact("compaction", { status: "started", turn: turn ?? null });
-      this.compacting = fact.id;
-      return [fact];
+    if (frame.status === "compacting") {
+      return this.compacts(turn);
     }
     if (frame.compact_result === "failed") {
       const { compact_error: detail } = frame;
-      return [this.#compacted("failed", turn, { ...(isName(detail) && { detail }) })];
+      return [this.compacted("failed", turn, { ...(isName(detail) && { detail }) })];
     }
     return [];
+  }
+  compacts(turn: string | undefined): AdapterFact[] {
+    if (this.compacting !== undefined) {
+      return [];
+    }
+    const fact = this.source.fact("compaction", { status: "started", turn: turn ?? null });
+    this.compacting = fact.id;
+    return [fact];
   }
   /** The turn is over, so a compaction that has not finished will not. */
   over(turn: string | undefined): AdapterFact[] {
     if (this.compacting === undefined) {
       return [];
     }
-    return [this.#compacted("abandoned", turn, {})];
+    return [this.compacted("abandoned", turn, {})];
   }
-  #compacted(status: string, turn: string | undefined, details: Fields): AdapterFact {
+  compacted(status: string, turn: string | undefined, details: Fields): AdapterFact {
     const parents = [this.compacting].filter((id) => id !== undefined);
     this.compacting = undefined;
     return this.source.fact("compaction", { status, turn: turn ?? null, ...details }, { parents });

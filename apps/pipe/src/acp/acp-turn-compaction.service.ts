@@ -58,6 +58,7 @@ function forgetWrittenToolUses(state: DrawerState): void {
  */
 function showCompacting(state: DrawerState): void {
   state.isCompactingShown = true;
+  state.deps.onTurnOutput?.({ kind: "compaction", status: "started", tokensBefore: undefined });
   state.deps.writeLine(compactingStatusFrame(state.frameContext, "compacting"));
 }
 
@@ -67,12 +68,16 @@ function endCompactingShown(state: DrawerState, outcome: "compacted" | "over"): 
     return;
   }
   state.isCompactingShown = false;
+  if (outcome === "over") {
+    state.deps.onTurnOutput?.({ kind: "compaction", status: "over", tokensBefore: undefined });
+  }
   state.deps.writeLine(compactingStatusFrame(state.frameContext, outcome));
 }
 
 /** `agy` compacted: the transcript ends there too, with `agy`'s summary as the start of what follows. */
 function compactTranscript(state: DrawerState, compaction: Compaction): void {
   endCompactingShown(state, "compacted");
+  state.deps.onTurnOutput?.({ kind: "compaction", status: "finished", tokensBefore: compaction.preTokens });
   closeMessageDrawnBefore(state, cutoffOf(state, compaction));
   forgetWrittenToolUses(state);
   const boundaryUuid = state.deps.uuid();

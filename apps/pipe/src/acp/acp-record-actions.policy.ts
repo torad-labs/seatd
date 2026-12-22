@@ -111,6 +111,11 @@ function askedLineOf(action: RecordAction): AskedLine | undefined {
       return messageOf(id, payload);
     case "interrupt":
       return requestOf(id, [["subtype", "interrupt"]]);
+    case "stop_task":
+      return requestOf(id, [
+        ["subtype", "stop_task"],
+        ["task_id", stringField(payload, "task")],
+      ]);
     case "permission":
       return permissionOf(payload);
     case "question":
