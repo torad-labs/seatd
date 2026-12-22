@@ -194,3 +194,55 @@ test("refuses a changed session before connecting", async () => {
     }),
   ).toMatchObject({ kind: "refused" });
 });
+
+/* A socket whose end fails is one no real peer gives, so a child makes the connect give it one. */
+test("a socket that fails to end once the terminal under stderr has closed leaves no rejection unhandled", async () => {
+  const root = mkdtempSync(join(tmpdir(), "seatd-peer-end-"));
+  mkdirSync(join(root, "inbox"), { mode: 0o700 });
+  const path = join(root, "inbox", "receiver.sock");
+  const server = Bun.listen({ unix: path, socket: { data: (): void => undefined } });
+  chmodSync(path, OWNER_ONLY_FILE);
+  const report = join(root, "report.json");
+  const script = `
+    const { createClaudePeerSender } = await import(${JSON.stringify(`${import.meta.dir}/claude-peer.adapter.ts`)});
+    const unhandled = [];
+    process.on("unhandledRejection", (error) => unhandled.push(String(error)));
+    Bun.connect = async ({ socket }) => {
+      socket.open({
+        write: (bytes) => bytes.byteLength,
+        end: () => {
+          throw new Error("the socket would not end");
+        },
+      });
+    };
+    process.on("SIGHUP", async () => {
+      const outcome = await createClaudePeerSender({ timeoutMs: 1000 }).send({
+        socketPath: ${JSON.stringify(path)},
+        messageId: "message-1",
+        sessionId: "session-1",
+        text: "host: hello",
+        token: undefined,
+        isCurrent: () => true,
+      });
+      await Bun.sleep(100);
+      await Bun.write(${JSON.stringify(report)}, JSON.stringify({ outcome, unhandled }));
+      process.exit(0);
+    });
+    console.log("ready");
+    setInterval(() => undefined, 60_000);
+  `;
+  const ready = Promise.withResolvers<void>();
+  const child = Bun.spawn([process.execPath, "--eval", script], {
+    terminal: { cols: 200, rows: 24, data: (): void => ready.resolve() },
+  });
+  try {
+    await ready.promise;
+    child.terminal?.close();
+    await child.exited;
+    expect(await Bun.file(report).json()).toEqual({ outcome: { kind: "sent" }, unhandled: [] });
+  } finally {
+    child.kill("SIGKILL");
+    server.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

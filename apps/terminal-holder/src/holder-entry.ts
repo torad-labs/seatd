@@ -19,9 +19,10 @@ async function usageExitOf(words: readonly string[]): Promise<typeof HELP_EXIT |
     await Bun.stdout.write(USAGE);
     return HELP_EXIT;
   }
-  await Bun.stderr.write(
-    `seatd-holder: takes no arguments, and was given ${JSON.stringify(words)}\n${USAGE}`,
-  );
+  // A terminal that has closed takes no words, and the exit code still says what they would have.
+  await Bun.stderr
+    .write(`seatd-holder: takes no arguments, and was given ${JSON.stringify(words)}\n${USAGE}`)
+    .catch((error: unknown): unknown => error);
   return USAGE_EXIT;
 }
 
