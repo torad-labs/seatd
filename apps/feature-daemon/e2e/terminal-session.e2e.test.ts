@@ -6,6 +6,7 @@ import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
 import { DEADLINE, launchKey, type Ready, ready, settle } from "./_managed-pipe.ts";
 import { bootPlainDaemon, type PlainPlace, plainPlace, removePlace } from "./_plain-daemon.ts";
+import { spawnOnceFree } from "./_spawn-once-free.ts";
 
 // A managed session whose program runs in a terminal: a real daemon, launcher and bridge, and a program that draws an
 // input box and keeps a transcript as a coding program does.
@@ -274,18 +275,11 @@ test(
     );
     expect(isOver).toBe(true);
 
-    // The names are free again once all of it is cleared away, for a seat that has nothing to do with the session.
-    const quiet = { provider: "/bin/sleep", extraArgs: ["60"] } as const;
-    let spawned = await host.spawn({ seat: "writer", ...quiet });
-    const until = Date.now() + DEADLINE;
-    while (!spawned.ok && Date.now() < until) {
-      await Bun.sleep(POLL_MS);
-      spawned = await host.spawn({ seat: "writer", ...quiet });
-    }
-    const { token } = unwrap(spawned);
+    // Each name is free again once what held it is cleared away, for a seat that has nothing to do with the session.
+    const { token } = unwrap(await spawnOnceFree(host, "writer"));
     const writer = unwrap(await createSeatdClient({ socketPath, token }));
     cleanups.add(() => writer.close());
-    unwrap(await writer.spawn({ seat: TERMINAL, ...quiet }));
+    unwrap(await spawnOnceFree(writer, TERMINAL));
     const { status } = unwrap(await managed(host, { op: "inspect", launchKey }));
     expect(["exited", "settled", "failed"]).toContain(status);
     expect(unwrap(await host.alive(TERMINAL)).isAlive).toBe(true);
