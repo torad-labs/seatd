@@ -1,25 +1,11 @@
 import { expect, test } from "bun:test";
-import type { WorkflowPlan } from "@seatd/workflow/plan";
 import { verifyPlan } from "@seatd/workflow/verify";
 import { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { planOf, running, WAIT, worker } from "./_fixtures.ts";
-import { expire, fail, fence, settle } from "./advance.machine.ts";
-import type { Effect, Graph } from "./graph.types.ts";
+import { died, PLAN, RESOLVER, resolving, sent } from "./_resolver-scene.ts";
+import { expire, settle } from "./advance.machine.ts";
 import { brief } from "./managed.adapter.ts";
 import { decodeRecovery } from "./resolver.policy.ts";
-
-const RESOLVER = { pool: ["peer", "worker"], attempts: 3, deadlineMs: 40 };
-const PLAN: WorkflowPlan = { ...planOf({ work: worker("done") }), resolver: RESOLVER };
-
-function sent(run: Graph): Effect {
-  const effect = fence(run, run.effects.at(-1)?.id ?? "");
-  effect.state = "actuated";
-  return effect;
-}
-
-function died(run: Graph, effect: Effect): void {
-  fail(run, effect, { at: 1, reason: "capture ended", isUncertain: true });
-}
 
 test("a lost worker leaves an assigned case, fenced until its old owner retires", () => {
   const run = running("died", PLAN);
@@ -46,14 +32,6 @@ test("a lost worker leaves an assigned case, fenced until its old owner retires"
   expect(run.status).toBe("end");
   expect(run.accepted).toHaveLength(1);
 });
-
-function resolving(plan = PLAN): { run: Graph; resolver: Effect } {
-  const run = running("reply", plan);
-  const first = sent(run);
-  died(run, first);
-  first.cleanup = "settled";
-  return { run, resolver: sent(run) };
-}
 
 const OUTPUT = { value: 'done: { "quoted": "}" }' };
 const ANSWER = { action: "substitute", outcome: "accepted", output: OUTPUT } as const;

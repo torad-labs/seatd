@@ -4,6 +4,7 @@ import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { respond } from "../src/control/commands.service.ts";
 import { exchange, serve } from "../src/control/socket.adapter.ts";
+import { MAX_PLAN_BYTES } from "../src/control/workflow-frames.policy.ts";
 import { planOf, WAIT } from "../src/run/_fixtures.ts";
 import { Coordinator } from "../src/run/coordinator.service.ts";
 
@@ -37,6 +38,8 @@ test(
   LIMIT_MS,
 );
 const LARGE = 150_000;
+/** More than one frame of the wire holds, as a plan with several programs does. */
+const PROGRAM_PADDING = 600_000;
 const CLIENT = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 async function asClient(root: string, ...args: string[]): Promise<number> {
@@ -159,7 +162,7 @@ test(
 );
 
 test(
-  "large protected results survive show and a committed cancellation without oversize frames",
+  "a plan and protected results larger than a frame survive run, show and a committed cancellation without oversize frames",
   async () => {
     const place = await plainPlace("private");
     const daemon = await bootPlainDaemon(place);
@@ -170,7 +173,8 @@ test(
       const executor = new Coordinator(store, root);
       using _server = serve(path, (payload, authenticated) => respond(executor, payload, authenticated));
       const proof = { id: "large", token: daemon.token };
-      const code = `await Bun.write(Bun.stdout, JSON.stringify({outcome:"accepted", output:{ok:"x".repeat(${LARGE})}}));`;
+      const code = `await Bun.write(Bun.stdout, JSON.stringify({outcome:"accepted", output:{ok:"x".repeat(${LARGE})}}));
+//${"-".repeat(PROGRAM_PADDING)}`;
       const gate = Object.values(gatedPlan().nodes).find(
         (node) => node.kind === "human" && node.protects.length > 0,
       );
@@ -189,6 +193,13 @@ test(
         },
         approval: { ...gate, protects: [{ node: "work", field: "ok" }] },
         declined: { kind: "abort", result: {}, reads: [], edges: [], requires: [] },
+      });
+      // The client refuses this one itself; whoever writes to the socket is told the same.
+      const spare = MAX_PLAN_BYTES - JSON.stringify(plan).length;
+      const over = { ...plan, name: `${plan.name}${"n".repeat(spare + 1)}` };
+      expect(await exchange(path, { action: "run", ...proof, plan: over })).toMatchObject({
+        ok: false,
+        message: expect.stringContaining(`a run takes at most ${MAX_PLAN_BYTES}`),
       });
       expect(await exchange(path, { action: "run", ...proof, plan })).toMatchObject({ ok: true });
       executor.tick();

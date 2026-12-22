@@ -10,7 +10,7 @@ import {
 } from "./graph.machine.ts";
 import type { Activation, Effect, Graph, Principal } from "./graph.types.ts";
 import { exhaust, expireCase, intend, intervene, recover, routeFailure } from "./intervention.machine.ts";
-import { canRetry, retiringOwner } from "./resolver.policy.ts";
+import { givenUp, retiringOwner, type Settlement } from "./resolver.policy.ts";
 import { answerOf, authorize, digest, nodeOf, repeatable } from "./values.policy.ts";
 
 function advanceOne(run: Graph, step: Activation, at: number): void {
@@ -116,31 +116,30 @@ function active(run: Graph, effect: Effect): Activation {
   return step;
 }
 
-function settle(
-  run: Graph,
-  effect: Effect,
-  options: { result: CallResult; at: number; evidence: string; recoveryAction?: "retry" | "abort" },
-): void {
+/** Runs the step again as its resolver asks, or ends the attempt and says why. */
+function conclude(run: Graph, step: Activation, effect: Effect, answer: Settlement): void {
+  effect.state = "settled";
+  effect.cleanup = "required";
+  effect.evidence = answer.evidence;
+  const spec = nodeOf(run, step.node);
+  const why = givenUp(run, step, effect.recovery?.failed ?? "", answer);
+  if (why === undefined && "deadlineMs" in spec) {
+    const entry = run.cases.find((candidate) => candidate.id === effect.recovery?.caseId);
+    if (entry) {
+      entry.isWithdrawn = true;
+    }
+    step.phase = "ready";
+    step.deadline = answer.at + spec.deadlineMs;
+  } else {
+    effect.reason = why ?? "failed attempt";
+    exhaust(run, step, answer.at, effect.reason);
+  }
+}
+
+function settle(run: Graph, effect: Effect, options: Settlement): void {
   const step = active(run, effect);
   if (effect.recovery && options.recoveryAction !== undefined) {
-    effect.state = "settled";
-    effect.cleanup = "required";
-    effect.evidence = options.evidence;
-    const spec = nodeOf(run, step.node);
-    if (
-      options.recoveryAction === "retry" &&
-      "deadlineMs" in spec &&
-      canRetry(run, step, effect.recovery.failed)
-    ) {
-      const entry = run.cases.find((candidate) => candidate.id === effect.recovery?.caseId);
-      if (entry) {
-        entry.isWithdrawn = true;
-      }
-      step.phase = "ready";
-      step.deadline = options.at + spec.deadlineMs;
-    } else {
-      exhaust(run, step, options.at, "resolver declined or retry unsafe");
-    }
+    conclude(run, step, effect, options);
     advance(run, options.at);
     return;
   }

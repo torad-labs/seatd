@@ -19,7 +19,7 @@ const TEMPLATE = {
   actions: ["input"],
 } as const;
 
-function worker(target: string, session = "worker"): WorkflowNode {
+function worker(target: string, session = "worker"): Extract<WorkflowNode, { kind: "agent" }> {
   return {
     ...WAIT,
     kind: "agent",

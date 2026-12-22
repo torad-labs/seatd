@@ -1,6 +1,7 @@
 import { reservedSlot } from "./capacity.policy.ts";
 import { leaveFork, stopRun } from "./graph.machine.ts";
 import type { Activation, Effect, Graph, Intervention } from "./graph.types.ts";
+import { retryRefusal } from "./resolver.policy.ts";
 import { digest, effectKind, nodeOf } from "./values.policy.ts";
 
 const ID_LENGTH = 40;
@@ -104,10 +105,13 @@ function recover(run: Graph, step: Activation, effect: Effect, at: number): void
   }
   step.deadline = at + policy.deadlineMs;
   const entry = intervene(run, step, reason);
+  const failed = effect.recovery?.failed ?? effect.id;
+  const noRetry = retryRefusal(run, step, failed);
   intend(run, step, policy.pool[used % policy.pool.length], {
     caseId: entry.id,
-    failed: effect.recovery?.failed ?? effect.id,
-    format: "object",
+    failed,
+    format: "repair",
+    ...(noRetry !== undefined && { noRetry }),
   });
 }
 

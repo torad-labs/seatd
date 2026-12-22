@@ -613,6 +613,7 @@ Result evidence remains available in the graph when the corresponding Fleet task
 | Fenced | Read-only observation: pinned registration and matching selected fact | Advance this node's cursor, accept the fact and activate successors without a Fleet claim |
 | Fenced | Observation cancelled or timed out | Revoke the read or use its retry budget; never retire the observed session |
 | Fenced | Registered worker with matching capabilities and assignment | Persist the input receipt; ingest from the original source |
+| Actuated | Quiet journal, and the daemon says the session is over | Read the journal once more; without a reply there, fail the step as uncertain |
 | Actuated | Prompt, answer or settlement | Keep the request open until its exact native call settles |
 | Executing | Verified result on the current attempt | Accept once, create successors and schedule cleanup |
 | Executing | Recoverable failure with budget | New attempt; repeat a keyed operation only under the same invocation ID |

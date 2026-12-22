@@ -86,8 +86,11 @@ async function translated(
   return await translate(translator, { state, frames }, { root, signal, deadline: effect.deadline });
 }
 
-/** Commits what the session's journal has gained, frame by frame, and tells the pipe how far this run has read. */
-async function ingest(ingress: Ingress): Promise<void> {
+/**
+ * Commits what the session's journal has gained, frame by frame, and tells the pipe how far this run has read. Says
+ * whether it had gained anything.
+ */
+async function ingest(ingress: Ingress): Promise<boolean> {
   const { store, id, effect } = ingress;
   const { source, journal } = effect;
   if (source === undefined || journal === undefined) {
@@ -106,7 +109,7 @@ async function ingest(ingress: Ingress): Promise<void> {
     );
   } catch (error) {
     failTranslation(ingress, error);
-    return;
+    return true;
   }
   const batch = read.slice(0, steps.length);
   for (const [index, { frame, offset }] of batch.entries()) {
@@ -126,6 +129,7 @@ async function ingest(ingress: Ingress): Promise<void> {
   if (last !== undefined) {
     await acknowledge(journal, { consumer: `workflow:${id}`, seq: last.frame.seq });
   }
+  return read.length > 0;
 }
 
 /** The session did nothing wrong, so its reply may still be good: a person or the resolver decides. */
@@ -142,4 +146,5 @@ function failTranslation({ store, id, effect, signal }: Ingress, error: unknown)
   });
 }
 
+export type { Ingress };
 export { currentEffect, ingest };
