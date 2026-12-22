@@ -4,13 +4,9 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 import { cardOutcomeOf, permissionInputKey } from "../acp/acp-card-decision.policy.ts";
 import { isJsonRecord } from "../acp/acp-json.policy.ts";
-import {
-  cancelCardFrame,
-  canUseToolFrame,
-  noticeFrame,
-  sessionStateFrame,
-} from "./desktop-translator.policy.ts";
+import { cancelCardFrame, canUseToolFrame, noticeFrame } from "./desktop-translator.policy.ts";
 import type { DesktopHost, OpenPromptCard } from "./desktop-translator.types.ts";
+import { tellState } from "./desktop-translator-state.service.ts";
 import { emptyTranslatorOutput, wireObject } from "./translator-wire.policy.ts";
 
 /* The cards the program asks the person, and what an answer to one lets it do. */
@@ -70,14 +66,9 @@ function openCard(host: DesktopHost, requestId: string, payload: OpenedPrompt): 
       ["title", title],
     ]);
   }
-  const frames: string[] = [];
-  if (!host.isAwaitingPerson) {
-    host.isAwaitingPerson = true;
-    frames.push(sessionStateFrame(host.sessionId, "requires_action", { uuid: host.nextUuid() }));
-  }
   host.openCards.set(requestId, { prompt, native, call, kind, input, callFingerprint });
-  frames.push(canUseToolFrame({ requestId, toolUseId: call, kind, tool, title, input }));
-  return { frames, actions: [] };
+  const card = canUseToolFrame({ requestId, toolUseId: call, kind, tool, title, input });
+  return { frames: [...tellState(host), card], actions: [] };
 }
 
 function handlePromptFact(host: DesktopHost, fact: PromptFact): TranslatorOutput {
@@ -91,14 +82,7 @@ function handlePromptFact(host: DesktopHost, fact: PromptFact): TranslatorOutput
   if (wasOpen && (outcome === "withdrawn" || outcome === "lost")) {
     frames.push(cancelCardFrame(requestId));
   }
-  if (host.isAwaitingPerson && host.openCards.size === 0) {
-    host.isAwaitingPerson = false;
-    let nextState: "running" | "idle" = "idle";
-    if (host.activeTurn !== undefined) {
-      nextState = "running";
-    }
-    frames.push(sessionStateFrame(host.sessionId, nextState, { uuid: host.nextUuid() }));
-  }
+  frames.push(...tellState(host));
   return { frames, actions: [] };
 }
 

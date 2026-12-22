@@ -27,6 +27,8 @@ interface BoundGeneration {
   turn: OpenTurn | undefined;
   /** Inputs given to this connection before the turn they open or join began. */
   readonly waiting: string[];
+  /** The connection was let go of while an input's turn was open on it, and the bridge has not said how that ended. */
+  isReleased: boolean;
 }
 
 interface OpenInput {

@@ -70,29 +70,6 @@ function userEchoFrame(sessionId: string, line: string, options: { readonly uuid
   });
 }
 
-/** The answer to a message no turn ever ran. */
-function unrunMessageFrame(
-  sessionId: string,
-  message: { readonly uuid: string; readonly error: string },
-  options: { readonly uuid: string },
-): string {
-  return framedWire(
-    wireObject([
-      ["type", "result"],
-      ["subtype", "error_during_execution"],
-      ["user_message_uuid", message.uuid],
-      ["is_error", true],
-      ["duration_ms", 0],
-      ["duration_api_ms", 0],
-      ["num_turns", 0],
-      ["result", message.error],
-      ["errors", [message.error]],
-      ["uuid", options.uuid],
-      ["session_id", sessionId],
-    ]),
-  );
-}
-
 interface TurnEndingFields {
   readonly subtype: string;
   readonly result: string;
@@ -125,6 +102,36 @@ function turnEndingOf(options: {
     subtype = "success";
   }
   return { subtype, result: error, stopReason: null, errors: [error] };
+}
+
+/** The answer to a message no turn ever ran: what went wrong, or without an error, that it was stopped. */
+function unrunMessageFrame(
+  sessionId: string,
+  message: { readonly uuid: string; readonly error?: string },
+  options: { readonly uuid: string },
+): string {
+  const { uuid, error } = message;
+  let ending = turnEndingOf({ status: "interrupted", reply: null });
+  if (error !== undefined) {
+    ending = turnEndingOf({ status: "lost", reply: null, detail: error });
+  }
+  return framedWire(
+    wireObject([
+      ["type", "result"],
+      ["subtype", ending.subtype],
+      ["user_message_uuid", uuid],
+      ["is_error", true],
+      ["duration_ms", 0],
+      ["duration_api_ms", 0],
+      ["num_turns", 0],
+      ["result", ending.result],
+      ["stop_reason", ending.stopReason],
+      ["terminal_reason", ending.terminalReason],
+      ["errors", ending.errors],
+      ["uuid", options.uuid],
+      ["session_id", sessionId],
+    ]),
+  );
 }
 
 function turnResultFrame(options: {

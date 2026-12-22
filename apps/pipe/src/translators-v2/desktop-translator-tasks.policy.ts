@@ -1,3 +1,4 @@
+import { GONE_SUMMARY } from "../acp/acp-carried-launches.policy.ts";
 import { type DesktopClearRequest, systemInitFrame } from "./desktop-translator.policy.ts";
 import { userEchoFrame } from "./desktop-translator-turn.policy.ts";
 import { framedWire, wireObject } from "./translator-wire.policy.ts";
@@ -57,6 +58,31 @@ function taskNotificationFrame(
       ["status", options.status],
       ["is_backgrounded", true],
       ["summary", `${task.description}: ${options.status}`],
+      ["uuid", options.uuid],
+      ["session_id", sessionId],
+    ]),
+  );
+}
+
+/**
+ * A task that is gone with nobody left to say how it ended. A status would claim that, and Desktop has none for it: the
+ * task is told to run no more, and is left out of the list of those that do.
+ */
+function taskLostFrame(
+  sessionId: string,
+  task: DesktopTaskRecord,
+  options: { readonly uuid: string },
+): string {
+  return framedWire(
+    wireObject([
+      ["type", "system"],
+      ["subtype", "task_progress"],
+      ["task_id", task.taskId],
+      ["tool_use_id", task.toolUseId],
+      ["task_type", task.taskType],
+      ["description", task.description],
+      ["is_backgrounded", true],
+      ["summary", GONE_SUMMARY],
       ["uuid", options.uuid],
       ["session_id", sessionId],
     ]),
@@ -141,6 +167,7 @@ export type { DesktopTaskRecord };
 export {
   backgroundTasksChangedFrame,
   clearHandshakeFrames,
+  taskLostFrame,
   taskNotificationFrame,
   taskStartedFrame,
   taskTypeFor,

@@ -1,6 +1,6 @@
 import { closeScene } from "../acp/_acp-interaction-scene.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
-import { bridgeRoute, type DesktopRoute, translatorRoute } from "./_desktop-routes.ts";
+import { bridgeRoute, type DesktopRoute, type RouteOptions, translatorRoute } from "./_desktop-routes.ts";
 import { fieldGaps, type Shown, shownFrom } from "./_desktop-shown.ts";
 
 /*
@@ -85,9 +85,12 @@ interface Comparison extends Difference {
 }
 
 /** The same scenario on both routes. */
-async function compared(scenario: (route: DesktopRoute) => Promise<void>): Promise<Comparison> {
-  const bridge = await bridgeRoute();
-  const translator = await translatorRoute();
+async function compared(
+  scenario: (route: DesktopRoute) => Promise<void>,
+  options?: RouteOptions,
+): Promise<Comparison> {
+  const bridge = await bridgeRoute(options);
+  const translator = await translatorRoute(options);
   try {
     await scenario(bridge);
     await scenario(translator);

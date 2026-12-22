@@ -38,6 +38,20 @@ export interface PipeChild {
   signal(signal: string): void;
 }
 
+/**
+ * What a mark says: `left` and `absent` are proofs that the wrapper did and did not get as far as running what it was
+ * given; `unknown` is neither.
+ */
+export type StartMarkReading = "left" | "absent" | "unknown";
+
+/** A mark the launched side leaves inside its containment, just before the program runs (`pipe-start-mark.policy.ts`). */
+export interface StartMark {
+  /** The command that leaves the mark and then becomes the command after it, in the same process. */
+  readonly argv: readonly string[];
+  read(): StartMarkReading;
+  clear(): void;
+}
+
 export interface ModelSwitchController {
   readonly relayOptions: RelayOptions | undefined;
   readonly exited: Promise<ChildExit>;
@@ -119,6 +133,8 @@ export interface PipeRunDeps {
   now?(): number;
   /** The clock the launcher counts its waits on after a child it observes has died (`pipe-child-capture.adapter.ts`). */
   readonly timer: PipeTimer;
+  /** A new start mark for a program started through a wrapper; none where the host cannot make one. */
+  startMark?(): StartMark | undefined;
   /** The launcher's own standard input, its caller's bytes as they come, read only for a relayed program. */
   callerInput(): AsyncIterable<Uint8Array>;
   /** The command's absolute path, from the folder for a path and the PATH for a bare name; undefined when none. */

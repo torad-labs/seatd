@@ -159,7 +159,7 @@ test("a waiting message Desktop withdraws is withdrawn once, never given to agy"
 });
 
 test("a message no agy can be started for is dropped once, opening no turn, and Desktop is told of the failure", async () => {
-  const scene = await interactionScene({ isUnavailable: true });
+  const scene = await interactionScene({ workingStarts: 0 });
   try {
     send(scene, A);
     await waitUntil(() => results(scene).length === 1, "A's result");

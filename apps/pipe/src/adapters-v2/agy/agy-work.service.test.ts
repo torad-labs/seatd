@@ -96,6 +96,20 @@ test("a compaction its turn left unfinished is that turn's, and not the next one
   ]);
 });
 
+test("tokens counted by kind with no total are told, and as no total", async () => {
+  const agy = await session();
+  const tokens = { input: 5000, output: 0, cacheRead: 0, cacheWritten: 0 };
+  const use = { turn: "t1", model: "gem", window: 1000, durationMs: 40 };
+  await agy.hears(
+    told("turn", "opened", { turn: "t1", opener: null }),
+    told("turn", "ended", { turn: "t1", opener: null, outcome: "succeeded", reply: { text: "Hi" } }),
+    told("used", "turn", { ...use, tokens }),
+  );
+  const uses = agy.facts.filter(({ name }) => name === "usage").map(({ payload }) => payload);
+  expect(uses.map(({ measurement, parts }) => [measurement, parts])).toEqual([["time", tokens]]);
+  holdTogether(agy.adapter, agy.facts);
+});
+
 test("a setting the session holds no more is told as none, once, and can be told again", async () => {
   const agy = await session();
   const held = { model: "gem", effort: "high" };

@@ -18,6 +18,7 @@ const INVARIANTS = [
   "every control request sent to Desktop has an id of its own",
   "the session settles after its input closes, without rejecting",
   "nothing is written after the session settles",
+  "Desktop was last told the session is idle once it has ended",
   "every prompt agy is given carries a message Desktop sent",
   "every Desktop message reaches agy, unless Desktop withdrew it",
   "a withdrawn message never reaches agy",

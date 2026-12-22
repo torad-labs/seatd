@@ -2,10 +2,10 @@ import type { CoreFact, CorePayloads } from "@seatd/protocol/pipe-interfaces.typ
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
 import { commandLifecycleFrame } from "../acp/acp-command-lifecycle.policy.ts";
-import { sessionStateFrame } from "./desktop-translator.policy.ts";
 import type { DesktopHost, OpenTurn } from "./desktop-translator.types.ts";
 import { closeLive } from "./desktop-translator-live.service.ts";
 import type { OwedMessage } from "./desktop-translator-messages.service.ts";
+import { tellState } from "./desktop-translator-state.service.ts";
 import {
   assistantTextFrame,
   turnEndingOf,
@@ -36,8 +36,14 @@ function lifecycleOf(host: DesktopHost, message: OwedMessage, state: "queued" | 
   return [framedWire(commandLifecycleFrame(host.sessionId, { uuid: message.uuid, state }))];
 }
 
-function unrunWords(status: string, reason: unknown): string {
-  const words = `The message was ${status} before a turn ran it`;
+const LOST_MESSAGE = "The program was lost before it said whether it took this message.";
+
+/** What went wrong with a message no turn ran. One its sender took back was stopped, and nothing went wrong. */
+function errorOf(status: "withdrawn" | "dropped", reason: unknown): string | undefined {
+  if (status === "withdrawn") {
+    return undefined;
+  }
+  const words = "The message was dropped before a turn ran it";
   if (isName(reason)) {
     return `${words}: ${reason}`;
   }
@@ -45,11 +51,22 @@ function unrunWords(status: string, reason: unknown): string {
 }
 
 /** Answers a message that went no further as one no turn ran, unless it was answered or a turn has it. */
-function unrunMessage(host: DesktopHost, uuid: string, error: string): string[] {
+function unrunMessage(host: DesktopHost, uuid: string, error: string | undefined): string[] {
   if (!host.messages.settle(uuid)) {
     return [];
   }
-  return [unrunMessageFrame(host.sessionId, { uuid, error }, { uuid: host.nextUuid() })];
+  const frames = [
+    unrunMessageFrame(
+      host.sessionId,
+      { uuid, ...(error !== undefined && { error }) },
+      { uuid: host.nextUuid() },
+    ),
+  ];
+  // A message a turn gave back left Desktop with a session that runs until that message is answered.
+  if (!host.messages.isOwedAgain) {
+    frames.push(...tellState(host));
+  }
+  return frames;
 }
 
 /** A turn has the message. One that is over already answered for all it had. */
@@ -92,6 +109,12 @@ function handleInputFact(host: DesktopHost, { input, status, turn, reason }: Pay
     case "entered":
     case "absorbed":
       return takenIn(host, message, turn);
+    case "uncertain":
+      // Given into a turn that nobody saw it read in, it ends with that turn, as any other the turn had.
+      if (turn === undefined) {
+        return unrunMessage(host, input, LOST_MESSAGE);
+      }
+      return takenIn(host, message, turn);
     case "requeued":
       host.messages.giveBack(input);
       return [];
@@ -104,7 +127,7 @@ function handleInputFact(host: DesktopHost, { input, status, turn, reason }: Pay
         }
         return [];
       }
-      return unrunMessage(host, input, unrunWords(status, reason));
+      return unrunMessage(host, input, errorOf(status, reason));
     default:
       return [];
   }
@@ -172,7 +195,7 @@ function endOpenTurn(
   if (isOwed) {
     userMessageUuid = opener ?? undefined;
   }
-  // A message that was given back is answered by the turn that runs it.
+  // A message that was given back is answered by the turn that runs it, and Desktop is told of no end until then.
   if (!isGivenBack) {
     frames.push(
       turnResultFrame({
@@ -180,14 +203,15 @@ function endOpenTurn(
         uuid: host.nextUuid(),
         userMessageUuid,
         ending,
-        used: usedFieldsOf(use),
+        used: usedFieldsOf(use, host.contextTokens),
         spendUsd: host.spendUsd,
         contextTokens: host.contextTokens,
       }),
     );
   }
-  frames.push(sessionStateFrame(host.sessionId, "idle", { uuid: host.nextUuid() }));
-  host.isAwaitingPerson = false;
+  if (end.status !== "requeued") {
+    frames.push(...tellState(host));
+  }
   return frames;
 }
 
@@ -215,13 +239,17 @@ function handleTurnOpenedFact(
     isToolCut: false,
     refusal: undefined,
   };
-  const running = sessionStateFrame(host.sessionId, "running", { uuid: host.nextUuid() });
   const message = host.messages.get(opener);
   if (message === undefined) {
-    return [...frames, running];
+    return [...frames, ...tellState(host)];
   }
   host.messages.enter(message.uuid, turn);
-  return [...frames, ...echoOf(host, message), running, ...lifecycleOf(host, message, "started")];
+  frames.push(...echoOf(host, message), ...tellState(host));
+  if (!message.isStarted) {
+    message.isStarted = true;
+    frames.push(...lifecycleOf(host, message, "started"));
+  }
+  return frames;
 }
 
 /** Only the open turn can end: another's ending is one that was told already. */
@@ -261,10 +289,7 @@ function endAbandoned(
   for (const uuid of host.messages.abandon(end.hasSuccessor)) {
     frames.push(unrunMessageFrame(host.sessionId, { uuid, error: end.error }, { uuid: host.nextUuid() }));
   }
-  if (host.isAwaitingPerson) {
-    host.isAwaitingPerson = false;
-    frames.push(sessionStateFrame(host.sessionId, "idle", { uuid: host.nextUuid() }));
-  }
+  frames.push(...tellState(host));
   return frames;
 }
 

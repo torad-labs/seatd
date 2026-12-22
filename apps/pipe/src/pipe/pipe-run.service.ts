@@ -11,23 +11,18 @@ import type { PipeControlRunner } from "./pipe-control.service.ts";
 import { report, reportExit } from "./pipe-exit-report.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import { runLocal, runUnseated } from "./pipe-local-run.service.ts";
-import { initialLaunchArgvOf } from "./pipe-model-launch.policy.ts";
+import { initialLaunchArgvOf, wrapperOf } from "./pipe-model-launch.policy.ts";
 import { openPipeObservation } from "./pipe-observation.adapter.ts";
 import { PIPE_USAGE, type PipeOptions, pipeOptionsOf } from "./pipe-options.policy.ts";
 import { keepRegistered, reportStart, type StartReport } from "./pipe-registration.service.ts";
 import type { Relay } from "./pipe-relay.service.ts";
 import { describeError } from "./pipe-relay-framing.policy.ts";
 import { attachRelayedProgram, exitCodeOf, type RelayedProgram } from "./pipe-relayed-run.service.ts";
-import type {
-  ChildExit,
-  ModelSwitchController,
-  PipeChild,
-  PipeRunDeps,
-  Registration,
-} from "./pipe-run.types.ts";
+import type { ModelSwitchController, PipeChild, PipeRunDeps, Registration } from "./pipe-run.types.ts";
 import { arrivalIn } from "./pipe-scope.service.ts";
 import { seatEnvOf } from "./pipe-seat-env.policy.ts";
 import { startArgsOf } from "./pipe-start-launch.service.ts";
+import { endedBeforeScope, type MarkedLaunch, withStartMark } from "./pipe-start-mark.service.ts";
 import { withTranslatorArgs } from "./pipe-translator-args.policy.ts";
 import { carryTurns, startRelay } from "./pipe-turns.service.ts";
 
@@ -38,8 +33,6 @@ import { carryTurns, startRelay } from "./pipe-turns.service.ts";
 
 const NOT_FOUND_EXIT = 127;
 const USAGE_EXIT = 2;
-/** Wrapper failure exit (`systemd-run` on Linux when containment could not be made). */
-const WRAPPER_FAILURE_EXIT = 1;
 /** One-shot bypass flag appended to argv when the plan carries `firstLaunchBypass` (32-pipe-seats.md s3). */
 const FIRST_LAUNCH_BYPASS_ARGV = ["--permission-mode", "bypassPermissions"] as const;
 
@@ -145,42 +138,17 @@ async function runStarted(client: SeatdClient, started: RelayedProgram): Promise
   return exitCodeOf(deps, exit);
 }
 
-/**
- * The end, before it was seen in its containment, of a program started through a wrapper. A wrapper that could not
- * make the containment exits 1 without running the program, as `systemd-run` does, so the program runs without a
- * seat, on input nothing has read. Any other end is the program's own, reached and ended between two looks, and is
- * its exit: it never runs twice for another reason. A launch with no wrapper never comes here: its exit is the
- * program's.
- */
-async function endedBeforeScope(
-  deps: PipeRunDeps,
-  admitted: Admitted & { readonly argv: readonly string[] },
-  exit: ChildExit,
-): Promise<number> {
-  const { client, plan, argv } = admitted;
-  if (exit.code === WRAPPER_FAILURE_EXIT && exit.signal === undefined) {
-    const reason = `${plan.argv[0] ?? "the containment's wrapper"} exited ${WRAPPER_FAILURE_EXIT} before the program reached its scope`;
-    await report(client, plan, { kind: "failed", reason });
-    client.close();
-    deps.err(`seatd-pipe: ${reason}; the program runs without a seat`);
-    return await runUnseated(deps, argv);
-  }
-  await report(client, plan, { kind: "failed", reason: "the program ended before it was seen in its scope" });
-  client.close();
-  return exitCodeOf(deps, exit);
-}
-
 function startSeatedChild(
   deps: PipeRunDeps,
   options: {
-    readonly planned: readonly string[];
+    readonly launched: readonly string[];
     readonly plan: PipeSpawnResult;
     readonly isStdoutRelayed: boolean;
   },
 ): { readonly child: PipeChild } | { readonly error: string } {
   try {
     return {
-      child: deps.start(options.planned, {
+      child: deps.start(options.launched, {
         cwd: deps.cwd,
         env: seatEnvOf(deps.env, options.plan),
         isRelayed: true,
@@ -200,13 +168,8 @@ function extraSuffixOf(plan: PipeSpawnResult): readonly string[] {
 }
 
 async function runSeated(deps: PipeRunDeps, input: AdmitInput & Admitted): Promise<number> {
-  const { options, executable, client, plan } = input;
-  const argv = [executable, ...options.args];
+  const { options, executable, plan } = input;
   const extraSuffix = extraSuffixOf(plan);
-  const hostSession = hostSessionOf(deps.env);
-  const isStdoutRelayed =
-    (hostSession !== undefined && deps.desktop !== undefined) ||
-    (options.record !== undefined && deps.appendRecordLine !== undefined && deps.writeStdout !== undefined);
   const planned = initialLaunchArgvOf(plan, {
     executable,
     args: options.args,
@@ -214,9 +177,27 @@ async function runSeated(deps: PipeRunDeps, input: AdmitInput & Admitted): Promi
     self: deps.self(),
     launcher: deps.launcher,
   });
+  const wrapper = wrapperOf(plan, executable, options.args);
+  return await withStartMark(deps, { planned, wrapper }, (marked) =>
+    runMarked(deps, input, { ...marked, planned, extraSuffix }),
+  );
+}
+
+async function runMarked(
+  deps: PipeRunDeps,
+  input: AdmitInput & Admitted,
+  marked: MarkedLaunch & { readonly planned: readonly string[]; readonly extraSuffix: readonly string[] },
+): Promise<number> {
+  const { options, executable, client, plan } = input;
+  const { planned, extraSuffix, launched, mark } = marked;
+  const argv = [executable, ...options.args];
+  const hostSession = hostSessionOf(deps.env);
+  const isStdoutRelayed =
+    (hostSession !== undefined && deps.desktop !== undefined) ||
+    (options.record !== undefined && deps.appendRecordLine !== undefined && deps.writeStdout !== undefined);
   deps.namePipeSource?.(plan.seat);
   const started = startSeatedChild(deps, {
-    planned,
+    launched,
     plan,
     isStdoutRelayed,
   });
@@ -229,14 +210,14 @@ async function runSeated(deps: PipeRunDeps, input: AdmitInput & Admitted): Promi
   const { child } = started;
   let signalTarget = (signal: string): void => child.signal(signal);
   deps.onSignal((signal) => signalTarget(signal));
+  const relayed = { ...input, child, planned, extraSuffix, isStdoutRelayed };
   if (plan.scope !== undefined && plan.argv[0] !== executable) {
     const arrival = await arrivalIn(deps, { child, scope: plan.scope });
     if (arrival.kind === "endedFirst") {
-      child.abandonOutput?.();
-      return await endedBeforeScope(deps, { client, plan, argv }, arrival.exit);
+      return await endedBeforeScope(deps, { ...relayed, mark }, arrival.exit);
     }
   }
-  const attached = attachRelayedProgram(deps, { ...input, child, planned, extraSuffix, isStdoutRelayed });
+  const attached = attachRelayedProgram(deps, relayed);
   signalTarget = (signal: string): void => attached.program.signal(signal);
   return await runStarted(client, attached);
 }

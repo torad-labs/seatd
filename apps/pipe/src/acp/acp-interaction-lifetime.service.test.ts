@@ -102,7 +102,7 @@ test("agy lost mid-turn and opened again: the first connection retires, and only
     `input ${A} admitted - g-`,
     `input ${A} dispatched - g1`,
     `turn turn-1 opened by ${A} g1`,
-    `input ${A} uncertain turn-1 g1`,
+    `input ${A} requeued turn-1 g1`,
     `turn turn-1 ended by ${A} g1`,
     "generation retired g1",
     "generation bound g2",
@@ -113,10 +113,73 @@ test("agy lost mid-turn and opened again: the first connection retires, and only
     "generation retired g2",
   ]);
   const [lost, revived] = endedTurns(scene);
-  expect(lost?.outcome).toBe("lost");
+  expect(lost?.outcome).toBe("requeued");
   expect(lost?.reply).toBeUndefined();
   expect(revived).toMatchObject({ outcome: "succeeded", reply: { text: "Revived reply." } });
   expect(JSON.stringify(frames(scene))).not.toContain("stale");
+});
+
+/** The lost `agy` ends as a process does: its output, then the prompt it held. */
+async function loseFirst(scene: InteractionScene): Promise<void> {
+  send(scene, A);
+  await waitUntil(() => scene.prompts.length === 1, "the first prompt");
+  scene.agys[0]?.closeIncoming();
+  await waitUntil(
+    () => frames(scene).some(({ subtype }) => subtype === "informational"),
+    "the loss was seen",
+  );
+  scene.prompts[0]?.resolve({ kind: "ended" });
+}
+
+const GIVEN_BACK = [
+  "generation bound g1",
+  `input ${A} admitted - g-`,
+  `input ${A} dispatched - g1`,
+  `turn turn-1 opened by ${A} g1`,
+  `input ${A} requeued turn-1 g1`,
+  `turn turn-1 ended by ${A} g1`,
+  "generation retired g1",
+];
+
+test("a message given back by a lost agy, with no other to give it to, is dropped, and Desktop is told once", async () => {
+  const scene = await interactionScene({ workingStarts: 1 });
+  try {
+    await loseFirst(scene);
+    await waitUntil(() => results(scene).length === 1, "the turn's result");
+  } finally {
+    await closeScene(scene);
+  }
+  expect(factLines(scene)).toEqual([...GIVEN_BACK, `input ${A} dropped turn-1 g1`]);
+  expect(results(scene)).toHaveLength(1);
+});
+
+test("a turn whose agy was lost after it began to answer ends as lost, however its end was seen", async () => {
+  for (const isPromptFirst of [true, false]) {
+    const scene = await interactionScene({ agyCount: 2 });
+    const [first] = scene.agys;
+    try {
+      send(scene, A);
+      await waitUntil(() => scene.prompts.length === 1, "the first prompt");
+      say(first, "Half a");
+      await barrier(first);
+      if (isPromptFirst) {
+        scene.prompts[0]?.resolve({ kind: "ended" });
+      }
+      first?.closeIncoming();
+      await waitUntil(() => frames(scene).some(({ subtype }) => subtype === "informational"), "the loss");
+      scene.prompts[0]?.resolve({ kind: "ended" });
+      await waitUntil(() => results(scene).length === 1, "the turn's result");
+    } finally {
+      await closeScene(scene);
+    }
+    expect(endedTurns(scene).map(({ outcome }) => outcome)).toEqual(["lost"]);
+    const lines = factLines(scene);
+    expect(lines.slice(lines.indexOf(`turn turn-1 opened by ${A} g1`) + 1)).toEqual([
+      `input ${A} uncertain turn-1 g1`,
+      `turn turn-1 ended by ${A} g1`,
+      "generation retired g1",
+    ]);
+  }
 });
 
 test("without an observer Desktop is shown exactly what it is shown with one", async () => {

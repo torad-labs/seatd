@@ -95,7 +95,10 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
     ((p.status === "succeeded" && typeof p.reply === "string") ||
       (p.status !== "succeeded" && p.reply === null && optional(p.detail))),
   said: (p: Fields): boolean =>
-    isName(p.turn) && one(p.kind, "text", "thinking") && typeof p.text === "string",
+    isName(p.turn) &&
+    one(p.kind, "text", "thinking") &&
+    typeof p.text === "string" &&
+    (p.isEnd === undefined || typeof p.isEnd === "boolean"),
   interruptAcknowledged: (p: Fields): boolean => isName(p.turn),
   promptOpened: (p: Fields): boolean =>
     prompt(p) &&

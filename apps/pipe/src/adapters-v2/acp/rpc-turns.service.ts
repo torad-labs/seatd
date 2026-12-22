@@ -108,6 +108,8 @@ class Conversation {
     }
     if (status === "absorbed") {
       this.absorbed.add(input);
+    } else if (status === "requeued") {
+      this.absorbed.delete(input);
     } else if (status === "uncertain" && turn !== undefined) {
       this.uncertain.add(input);
     }

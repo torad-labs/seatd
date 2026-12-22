@@ -82,8 +82,11 @@ interface CorePayloads {
     /** What the program said of a turn that did not succeed. */
     detail?: string;
   };
-  /** A piece of what the model writes in its turn, as it comes. The turn's end says what its reply was. */
-  said: { turn: string; kind: "text" | "thinking"; text: string };
+  /**
+   * A piece of what the model writes in its turn, as it comes. The turn's end says what its reply was. With `isEnd` the
+   * message it is of is whole, and what the model writes next is another.
+   */
+  said: { turn: string; kind: "text" | "thinking"; text: string; isEnd?: boolean };
   interruptAcknowledged: { turn: string };
   promptOpened: PromptIdentity & {
     owner: string;

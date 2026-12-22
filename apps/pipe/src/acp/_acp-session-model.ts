@@ -18,7 +18,7 @@ import {
   startModelSession,
 } from "./_acp-model-world.ts";
 import type { ModelOp, PromptEnd } from "./_acp-session-model-ops.ts";
-import type { AcpAnswer, AcpSessionDeps, JsonRecord } from "./acp.types.ts";
+import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -48,9 +48,9 @@ interface ModelRun {
   serial: number;
 }
 
-function startModelRun(flags?: LaunchFlags, sendNowRows?: AcpSessionDeps["sendNowRows"]): ModelRun {
+function startModelRun(flags?: LaunchFlags, extras?: Parameters<typeof startModelSession>[1]): ModelRun {
   return {
-    world: startModelSession(flags, { sendNowRows }),
+    world: startModelSession(flags, extras),
     messages: [],
     controls: [],
     lastAgentId: undefined,

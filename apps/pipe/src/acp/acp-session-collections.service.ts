@@ -6,6 +6,7 @@ import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 function createSessionCollections(): Pick<
   AcpSessionState,
   | "pendingPermissions"
+  | "waitingAsks"
   | "approvedSessionPlaces"
   | "pendingMcpCalls"
   | "sdkManifests"
@@ -14,6 +15,7 @@ function createSessionCollections(): Pick<
 > {
   return {
     pendingPermissions: createOpenCards(),
+    waitingAsks: new Set(),
     approvedSessionPlaces: createPlaceGrants(),
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),

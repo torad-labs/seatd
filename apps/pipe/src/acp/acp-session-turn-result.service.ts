@@ -75,14 +75,21 @@ function turnOutcomeOf(answer: AcpAnswer): Pick<TurnEnding, "outcome" | "stopRea
 
 /**
  * `agy` finished the turn on its own `end_turn`, having read every prompt it held: that answer is its word that each
- * entered the turn (`watchFinish`). A turn ended at the reply, or by a stop, says nothing of what `agy` read.
+ * entered the turn (`watchFinish`). A turn ended at the reply, or by a stop, says nothing of what `agy` read, and one
+ * whose prompt `agy` failed waits to be given again: it is the turn's that runs it.
  */
 function confirmReadAtFinish(state: AcpSessionState, live: LiveSession): void {
   if (!state.steer.isFinishedByAgy) {
     return;
   }
+  const isGivenAgain = (uuid: string): boolean =>
+    state.queuedActions.some(
+      (action) => action.kind === "user" && action.uuid === uuid && action.isHeldByAgy !== true,
+    );
   for (const uuid of state.steer.readAtFinish) {
-    state.interaction.confirm(live.connection, { input: uuid, evidence: "protocol" });
+    if (!isGivenAgain(uuid)) {
+      state.interaction.confirm(live.connection, { input: uuid, evidence: "protocol" });
+    }
   }
 }
 
@@ -154,6 +161,8 @@ async function endPromptTurn(
       model: state.currentModel,
       window,
     });
+    // Stopped after it was given back by an `agy` that was lost, it is in no turn that ends with this.
+    state.interaction.settleInput(options.uuid, { status: "withdrawn", reason: "stopped" });
     noteAnswered(state, options.uuid);
     return true;
   }
@@ -161,10 +170,13 @@ async function endPromptTurn(
   if (detail.length === 0) {
     detail = state.unusableReason ?? "";
   }
+  const error = unusableReasonOf(answer, detail);
+  // Given back by an `agy` that was lost, with none opened in its place, it is in no turn that ends with this.
+  state.interaction.settleInput(options.uuid, { status: "dropped", reason: error });
   live.drawer.endTurn({
     userMessageUuid: options.uuid,
     stopReason: undefined,
-    error: unusableReasonOf(answer, detail),
+    error,
     durationMs,
     usage: EMPTY_USAGE,
     model: state.currentModel,

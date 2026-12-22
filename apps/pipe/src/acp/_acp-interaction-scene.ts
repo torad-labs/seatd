@@ -66,8 +66,10 @@ interface SceneOptions {
   /** How many `agy`s the bridge may start, one after another; one unless given. */
   readonly agyCount?: number;
   readonly canSteerTurns?: boolean;
-  /** Whether no `agy` can be started at all. */
-  readonly isUnavailable?: boolean;
+  /** How many times `agy` can be started before no start of it works any more; always unless given. */
+  readonly workingStarts?: number;
+  /** A start that does not work throws, rather than saying why. */
+  readonly isFailureThrown?: boolean;
   /** Where each fact goes as well, as a real observer edge would keep it. */
   readonly alsoObserve?: InteractionObserver;
   /** Who reads each line the bridge writes: Desktop, or an adapter when the session is run for one. */
@@ -122,7 +124,10 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
         write(line);
       },
       startAgy: () => {
-        if (options.isUnavailable === true) {
+        if (started.count >= (options.workingStarts ?? Number.POSITIVE_INFINITY)) {
+          if (options.isFailureThrown === true) {
+            return Promise.reject(new Error("agy binary unavailable"));
+          }
           return Promise.resolve({ connection: undefined, reason: "agy binary unavailable" });
         }
         const agy = agys[Math.min(started.count, agys.length - 1)] ?? first;
