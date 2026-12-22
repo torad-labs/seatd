@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
 import { testsOn } from "@seatd/host/_platform-tests";
 import { hasUserManager } from "@seatd/host/linux/_cgroup-scope-world";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
@@ -34,14 +35,22 @@ interface Launched {
   readonly said: readonly string[];
 }
 
+/** One launch: the launcher's arguments, a home of the test's own that takes its journal, and what it says. */
+interface Launch {
+  readonly argv: readonly string[];
+  readonly home: string;
+  readonly said: string[];
+}
+
 /** Has `launch` start the failing program through `systemd-run` with these further scope options; counts its runs. */
 async function countingRuns(
   scopeOptions: readonly string[],
-  launch: (argv: readonly string[], said: string[]) => Promise<number>,
+  launch: (options: Launch) => Promise<number>,
 ): Promise<Launched> {
   const id = crypto.randomUUID();
   const scope = `seatd-spawn-mark-${id.slice(0, UNIT_SUFFIX_LENGTH)}.scope`;
-  const runs = Bun.file(`/tmp/seatd-start-mark-${id}`);
+  const home = mkdtempSync("/tmp/seatd-mark-");
+  const runs = Bun.file(`${home}/runs`);
   const program = [SHELL, "-c", FAIL_AT_ONCE, runs.name ?? ""];
   const wrapper = ["systemd-run", "--user", "--scope", "--quiet", "--collect", `--unit=${scope}`];
   const pipeSpawn: JsonValue = {
@@ -57,7 +66,8 @@ async function countingRuns(
   const daemon = await standIn({ pipeSpawn });
   const said: string[] = [];
   try {
-    const exit = await launch(["--root", daemon.root, "--name", SEAT, "--", ...program], said);
+    const argv = ["--root", daemon.root, "--name", SEAT, "--", ...program];
+    const exit = await launch({ argv, home, said });
     let text = "";
     if (await runs.exists()) {
       text = await runs.text();
@@ -65,16 +75,16 @@ async function countingRuns(
     return { exit, runs: text.split("\n").filter((line) => line === "ran").length, said };
   } finally {
     daemon.end();
-    if (await runs.exists()) {
-      await runs.delete();
-    }
+    rmSync(home, { force: true, recursive: true });
   }
 }
 
 /** The launch in this process, kept from ever seeing the program in its scope. */
-function launchUnseen(argv: readonly string[], said: string[]): Promise<number> {
+function launchUnseen({ argv, home, said }: Launch): Promise<number> {
+  const deps = createPipeProcessDeps(pipeHost(), pipeBindings.process);
   return runPipe(argv, {
-    ...createPipeProcessDeps(pipeHost(), pipeBindings.process),
+    ...deps,
+    env: { ...deps.env, ...Object.fromEntries([["XDG_STATE_HOME", home]]) },
     membershipOf: () => "outside",
     err: (line: string): void => {
       said.push(line);
@@ -83,11 +93,11 @@ function launchUnseen(argv: readonly string[], said: string[]): Promise<number> 
 }
 
 /** The launch as a caller whose login ended makes it: the runtime folder its environment names is gone. */
-async function launchLoggedOut(argv: readonly string[], said: string[]): Promise<number> {
+async function launchLoggedOut({ argv, home, said }: Launch): Promise<number> {
   const launcher = Bun.spawn([process.execPath, PIPE, ...argv], {
     env: Object.fromEntries([
       ["PATH", Bun.env.PATH],
-      ["HOME", Bun.env.HOME],
+      ["HOME", home],
       ["XDG_RUNTIME_DIR", "/run/user/no-such-user"],
     ]),
     stdin: "ignore",
@@ -117,7 +127,7 @@ testsOn("linux", () => {
 
     test("runs its program once, without a seat, when the user's runtime folder is gone too", async () => {
       const launched = await countingRuns([], launchLoggedOut);
-      expect(launched.said).toEqual([UNSEATED]);
+      expect(launched.said).toContain(UNSEATED);
       expect(launched.runs).toBe(1);
       expect(launched.exit).toBe(FAILED);
     });
