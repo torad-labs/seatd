@@ -20,6 +20,7 @@ import { migrate } from "./migration.policy.ts";
 
 const LIMIT_MS = 30_000;
 const PASSES = 4;
+const SEAT_LENGTH = 16;
 const TOKEN_LENGTH = 64;
 const RUN = "placed";
 const GROUP = "batch";
@@ -40,9 +41,15 @@ function send(socket: Bun.Socket<FrameDecoder>, payload: JsonValue): void {
 function standIn(
   root: string,
   capabilities: readonly string[],
-  onLaunch: OnLaunch,
+  respond: OnLaunch | Readonly<Record<string, OnLaunch>>,
 ): Disposable & { readonly asked: JsonObject[] } {
   const asked: JsonObject[] = [];
+  let overrides: Readonly<Record<string, OnLaunch>> = {};
+  if (typeof respond === "function") {
+    overrides = { launch: respond };
+  } else {
+    overrides = respond;
+  }
   const answers: Readonly<Record<string, OnLaunch>> = {
     reserve: ({ bundle = "", ids = [] }: JsonObject) => ({
       ok: true,
@@ -53,7 +60,7 @@ function standIn(
       result: { bundle, ids: ["any"], released: true },
     }),
     inspect: () => ({ ok: false, error: "BACKEND_DENIED", reason: MANAGED_UNKNOWN_LAUNCH }),
-    launch: onLaunch,
+    ...overrides,
   };
   publish(`${root}/host.token`, "a".repeat(TOKEN_LENGTH));
   const listener = Bun.listen<FrameDecoder>({
@@ -219,4 +226,65 @@ test("a run moved to a plan with another group starts its next session in that o
   using daemon = standIn(dir.path, CURRENT, () => undefined);
   await pass(dir.path);
   expect(daemon.asked.find(({ op }) => op === "launch")?.group).toBe("other");
+});
+
+test("a launch malformed in its session template is not blamed on the group and does not end the run", async () => {
+  using dir = replayDirectory();
+  const base = { adapter: "acp", argv: ["agent"], cwd: ".", workspace: "isolated" } as const;
+  const worker = { ...base, interfaces: ["conversation@1"], actions: ["input"] };
+  const at = Date.now();
+  const run = newRun({ ...planOf({ work: BUILD }), group: GROUP, sessions: { worker } }, { id: RUN, at });
+  advance(run, at);
+  {
+    using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+    store.create(run);
+  }
+  const reason = "invalid managed pipe request";
+  using _daemon = standIn(dir.path, CURRENT, () => ({ ok: false, error: "MALFORMED", reason }));
+  expect(await pass(dir.path)).toMatchObject({ run: { status: "running" }, fault: reason });
+});
+
+test("a session already launched outside the run's group is retired without assignment and replaced inside it", async () => {
+  using dir = replayDirectory();
+  stored(dir.path, GROUP);
+  const actions = { input: { type: "object" } };
+  const base = { adapter: "acp", revision: "v1", interfaces: ["conversation@1"], facts: {} };
+  await Bun.write(
+    `${dir.path}/catalog.json`,
+    JSON.stringify({ ...base, actions, evidenceKinds: ["protocol"] }),
+  );
+  let firstKey = "";
+  {
+    using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+    store.update(RUN, (run) => {
+      const [first] = run.effects;
+      if (first !== undefined) {
+        firstKey = first.id;
+        first.isLaunched = true;
+      }
+    });
+  }
+  const ready = { status: "ready", episode: "seat_1", origin: "seat_1", source: "acp" };
+  const place = { declaration: "worker", cwd: dir.path, directory: dir.path, generation: 1, child: 1 };
+  const ungrouped = {
+    launchKey: firstKey,
+    session: `${RUN}:worker`,
+    seat: firstKey.slice(0, SEAT_LENGTH),
+    ...place,
+    ...ready,
+  };
+  using daemon = standIn(dir.path, CURRENT, {
+    inspect: ({ launchKey }: JsonObject) => {
+      if (launchKey === firstKey) {
+        return { ok: true, result: ungrouped };
+      }
+      return { ok: false, error: "BACKEND_DENIED", reason: MANAGED_UNKNOWN_LAUNCH };
+    },
+    retire: () => ({ ok: true, result: { ...ungrouped, status: "settled" } }),
+    launch: () => undefined,
+  });
+  await passes(dir.path);
+  expect(ops(daemon.asked)).not.toContain("assign");
+  expect(ops(daemon.asked)).toContain("retire");
+  expect(daemon.asked.find(({ op }) => op === "launch")?.group).toBe(GROUP);
 });

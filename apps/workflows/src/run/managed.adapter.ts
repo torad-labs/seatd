@@ -136,6 +136,7 @@ async function matchesTemplate(run: Graph, effect: Effect, receipt: ManagedLaunc
   return (
     template !== undefined &&
     receipt.declaration === effect.session &&
+    receipt.group === run.plan.group &&
     isAdapterCatalog(catalog) &&
     // A profile's own adapter, like one given whole, is known by its catalog alone.
     (template.adapter === PROFILE_ADAPTER ||

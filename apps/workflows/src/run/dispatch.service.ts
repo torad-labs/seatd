@@ -5,7 +5,7 @@ import { fail } from "./advance.machine.ts";
 import { membersOf } from "./capacity.policy.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { currentEffect } from "./ingress.service.ts";
-import { launched } from "./launch.service.ts";
+import { launched, mismatchReason } from "./launch.service.ts";
 import {
   actionOf,
   adopted,
@@ -106,7 +106,7 @@ class ManagedDispatch {
         this.store.update(run.id, (graph) =>
           fail(graph, validate(graph, id), {
             at: Date.now(),
-            reason: "session does not provide the required interfaces or actions",
+            reason: mismatchReason(run, receipt),
             isUncertain: false,
           }),
         );
