@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { markedArgvOf, startMarkDirPrefixOf } from "./pipe-start-mark.policy.ts";
+import { markedArgvOf, startMarkDirPrefixesOf } from "./pipe-start-mark.policy.ts";
 
 const MARK = ["flock", "--no-fork", "/run/user/1000/mark"];
 
@@ -27,16 +27,16 @@ describe("a launch with a start mark", () => {
   });
 });
 
-describe("the folder a start mark is made in", () => {
+describe("the folders a start mark may be made in", () => {
   test.each([
-    { runtime: "/run/user/1000/", tmpdir: "/var/tmp", base: "/run/user/1000" },
-    { runtime: "", tmpdir: "/var/tmp", base: "/var/tmp" },
-    { runtime: undefined, tmpdir: undefined, base: "/tmp" },
-  ])("is in $base", ({ runtime, tmpdir, base }) => {
+    { runtime: "/run/user/1000/", tmpdir: "/var/tmp", bases: ["/run/user/1000", "/var/tmp", "/tmp"] },
+    { runtime: "", tmpdir: "/tmp/", bases: ["/tmp"] },
+    { runtime: "relative", tmpdir: undefined, bases: ["/tmp"] },
+  ])("are $bases, best first", ({ runtime, tmpdir, bases }) => {
     const env = Object.fromEntries([
       ["XDG_RUNTIME_DIR", runtime],
       ["TMPDIR", tmpdir],
     ]);
-    expect(startMarkDirPrefixOf(env)).toBe(`${base}/seatd-pipe-start-`);
+    expect(startMarkDirPrefixesOf(env)).toEqual(bases.map((base) => `${base}/seatd-pipe-start-`));
   });
 });

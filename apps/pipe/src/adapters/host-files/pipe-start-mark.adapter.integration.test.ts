@@ -20,7 +20,7 @@ function inFolder(body: (folder: string) => void): void {
 }
 
 function markIn(folder: string): NonNullable<ReturnType<typeof createStartMark>> {
-  const mark = createStartMark({ flock: "flock", dirPrefix: `${folder}/start-` });
+  const mark = createStartMark({ flock: "flock", dirPrefixes: [`${folder}/start-`] });
   if (mark === undefined) {
     throw new Error("no start mark could be made");
   }
@@ -59,8 +59,17 @@ testsOn("linux", () => {
       });
     });
 
-    test("is not made where its folder cannot be", () => {
-      expect(createStartMark({ flock: "flock", dirPrefix: "/nonexistent/start-" })).toBeUndefined();
-    });
+    test.each([{ refused: "/nonexistent/start-" }, { refused: "/tmp/no\0such/start-" }])(
+      "goes in the next folder where one cannot be made, for whatever reason",
+      ({ refused }) => {
+        inFolder((folder) => {
+          const mark = createStartMark({ flock: "flock", dirPrefixes: [refused, `${folder}/start-`] });
+          expect(mark?.read()).toBe("absent");
+          expect(readdirSync(folder)).toHaveLength(1);
+          mark?.clear();
+          expect(createStartMark({ flock: "flock", dirPrefixes: [refused] })).toBeUndefined();
+        });
+      },
+    );
   });
 });

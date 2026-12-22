@@ -31,12 +31,27 @@ function readingOf(dir: string): StartMarkReading {
   return "unknown";
 }
 
-/** A mark of its own in a fresh folder on `dirPrefix`, or none where the folder cannot be made. */
+/** A fresh folder on the first prefix that takes one. No reason it cannot be made keeps the program from running. */
+function freshFolderOn(prefixes: readonly string[]): string | undefined {
+  for (const prefix of prefixes) {
+    try {
+      const dir = createHandoffDirSync(prefix);
+      if (dir !== undefined) {
+        return dir;
+      }
+    } catch (error: unknown) {
+      process.stderr.write(`seatd-pipe: a start mark could not be made: ${String(error)}\n`);
+    }
+  }
+  return undefined;
+}
+
+/** A mark of its own in a fresh folder on the first of `dirPrefixes` that takes one, or none where none does. */
 function createStartMark(options: {
   readonly flock: string;
-  readonly dirPrefix: string;
+  readonly dirPrefixes: readonly string[];
 }): StartMark | undefined {
-  const dir = createHandoffDirSync(options.dirPrefix);
+  const dir = freshFolderOn(options.dirPrefixes);
   if (dir === undefined) {
     return undefined;
   }

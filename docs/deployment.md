@@ -47,8 +47,9 @@ On Linux, seatd also uses:
   manager, seats are refused: fix the user session, since this setting doesn't bypass it.
 - `choom`, optionally, to set each seat's OOM score. Without it, seats are still capped, with no OOM score change.
 - `flock` from util-linux, for `seatd-pipe`. It leaves a mark in the scope just before the program runs, so a program
-  that exits at once is told from a scope that could not be made. Without it, `seatd-pipe` takes such an exit as the
-  program's own, and never runs the program without a seat for it.
+  that exits at once is told from a scope that could not be made. The mark goes in `$XDG_RUNTIME_DIR`, `$TMPDIR` or
+  `/tmp`, the first that takes it. Without `flock`, or with none of those folders, `seatd-pipe` takes such an exit as
+  the program's own, and never runs the program without a seat for it.
 
 ## The two processes
 

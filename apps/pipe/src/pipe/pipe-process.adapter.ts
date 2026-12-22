@@ -18,7 +18,7 @@ import type { RelaySink } from "./pipe-relay.service.ts";
 import type { ChildExit, PipeChild, PipeHost, PipeRunDeps, StartMark } from "./pipe-run.types.ts";
 import { FORWARDED_SIGNALS, signalNumberOf } from "./pipe-signals.policy.ts";
 import { startRecordsDirOf } from "./pipe-start-intent.policy.ts";
-import { startMarkDirPrefixOf } from "./pipe-start-mark.policy.ts";
+import { startMarkDirPrefixesOf } from "./pipe-start-mark.policy.ts";
 import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
 import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
@@ -154,13 +154,16 @@ async function nameFor(input: {
   return await seatNameAt({ cwd: input.cwd, session: programNameOf(input.program), taken });
 }
 
+/** The folders seatd takes the scope's own programs from, never the caller's PATH, where another `flock` may be. */
+const SYSTEM_PROGRAM_PATH = "/usr/bin:/bin:/usr/local/bin";
+
 /** A start mark made with the host's `flock`, or none on a host without it. */
 function startMarkOn(env: Environment): StartMark | undefined {
-  const flock = Bun.which("flock");
+  const flock = Bun.which("flock", Object.fromEntries([["PATH", SYSTEM_PROGRAM_PATH]]));
   if (flock === null) {
     return undefined;
   }
-  return createStartMark({ flock, dirPrefix: startMarkDirPrefixOf(env) });
+  return createStartMark({ flock, dirPrefixes: startMarkDirPrefixesOf(env) });
 }
 
 function processEventsOf(

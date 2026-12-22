@@ -21,14 +21,24 @@ const SHELL = "/bin/sh";
 /** Notes one run in the file it is given, then fails at once. */
 const FAIL_AT_ONCE = 'echo ran >> "$0"; exit 1';
 
+/** The launcher as its caller starts it. */
+const PIPE = Bun.fileURLToPath(new URL("../main.ts", import.meta.url));
+
+/** What the launcher says when it runs the program without a seat. */
+const UNSEATED =
+  "seatd-pipe: systemd-run exited 1 before the program reached its scope; the program runs without a seat";
+
 interface Launched {
   readonly exit: number;
   readonly runs: number;
   readonly said: readonly string[];
 }
 
-/** Launches the failing program through `systemd-run` with these further scope options, and counts its runs. */
-async function launchOnce(scopeOptions: readonly string[]): Promise<Launched> {
+/** Has `launch` start the failing program through `systemd-run` with these further scope options; counts its runs. */
+async function countingRuns(
+  scopeOptions: readonly string[],
+  launch: (argv: readonly string[], said: string[]) => Promise<number>,
+): Promise<Launched> {
   const id = crypto.randomUUID();
   const scope = `seatd-spawn-mark-${id.slice(0, UNIT_SUFFIX_LENGTH)}.scope`;
   const runs = Bun.file(`/tmp/seatd-start-mark-${id}`);
@@ -47,13 +57,7 @@ async function launchOnce(scopeOptions: readonly string[]): Promise<Launched> {
   const daemon = await standIn({ pipeSpawn });
   const said: string[] = [];
   try {
-    const exit = await runPipe(["--root", daemon.root, "--name", SEAT, "--", ...program], {
-      ...createPipeProcessDeps(pipeHost(), pipeBindings.process),
-      membershipOf: () => "outside",
-      err: (line: string): void => {
-        said.push(line);
-      },
-    });
+    const exit = await launch(["--root", daemon.root, "--name", SEAT, "--", ...program], said);
     let text = "";
     if (await runs.exists()) {
       text = await runs.text();
@@ -67,20 +71,53 @@ async function launchOnce(scopeOptions: readonly string[]): Promise<Launched> {
   }
 }
 
+/** The launch in this process, kept from ever seeing the program in its scope. */
+function launchUnseen(argv: readonly string[], said: string[]): Promise<number> {
+  return runPipe(argv, {
+    ...createPipeProcessDeps(pipeHost(), pipeBindings.process),
+    membershipOf: () => "outside",
+    err: (line: string): void => {
+      said.push(line);
+    },
+  });
+}
+
+/** The launch as a caller whose login ended makes it: the runtime folder its environment names is gone. */
+async function launchLoggedOut(argv: readonly string[], said: string[]): Promise<number> {
+  const launcher = Bun.spawn([process.execPath, PIPE, ...argv], {
+    env: Object.fromEntries([
+      ["PATH", Bun.env.PATH],
+      ["HOME", Bun.env.HOME],
+      ["XDG_RUNTIME_DIR", "/run/user/no-such-user"],
+    ]),
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "pipe",
+  });
+  const text = await new Response(launcher.stderr).text();
+  said.push(...text.split("\n").filter((line) => line.startsWith("seatd-pipe: ")));
+  return await launcher.exited;
+}
+
 testsOn("linux", () => {
   describe.skipIf(!hasUserManager())("a launch through systemd-run that exits 1 at once", () => {
     test("has run its program once, in its scope, when the program is what failed", async () => {
-      const launched = await launchOnce([]);
+      const launched = await countingRuns([], launchUnseen);
       expect(launched.said).toEqual([]);
       expect(launched.runs).toBe(1);
       expect(launched.exit).toBe(FAILED);
     });
 
     test("runs its program once, without a seat, when the scope could not be made", async () => {
-      const launched = await launchOnce(["-p", "Bogus=1"]);
-      expect(launched.said).toEqual([
-        "seatd-pipe: systemd-run exited 1 before the program reached its scope; the program runs without a seat",
-      ]);
+      const launched = await countingRuns(["-p", "Bogus=1"], launchUnseen);
+      expect(launched.said).toEqual([UNSEATED]);
+      expect(launched.runs).toBe(1);
+      expect(launched.exit).toBe(FAILED);
+    });
+
+    test("runs its program once, without a seat, when the user's runtime folder is gone too", async () => {
+      const launched = await countingRuns([], launchLoggedOut);
+      expect(launched.said).toEqual([UNSEATED]);
       expect(launched.runs).toBe(1);
       expect(launched.exit).toBe(FAILED);
     });

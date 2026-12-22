@@ -12,8 +12,8 @@ const OPTIONS_END = "--";
 
 /**
  * `argv` with the marking command first inside the containment, before whatever else the wrapper runs on the way to
- * the program, so that one that cannot run the program still exits as it always has. Undefined where the wrapper does
- * not say where its own options end.
+ * the program, so that `choom`, where the host has it, still answers for a program that cannot be run. Undefined
+ * where the wrapper does not say where its own options end.
  */
 function markedArgvOf(
   argv: readonly string[],
@@ -26,10 +26,15 @@ function markedArgvOf(
   return [...argv.slice(0, at + 1), ...options.mark, ...argv.slice(at + 1)];
 }
 
-/** Where a mark's folder is made: the user's runtime folder, or else a temp folder. */
-function startMarkDirPrefixOf(env: EscapeEnv): string {
-  const bases = [env.XDG_RUNTIME_DIR, env.TMPDIR].map((base) => trimmedBaseOf(base ?? ""));
-  return `${bases.find((base) => base.length > 0) ?? "/tmp"}/seatd-pipe-start-`;
+/**
+ * Where a mark's folder may be made, best first: the user's runtime folder, then the temp folders. A runtime folder
+ * that is gone also keeps `systemd-run` from making a scope, so it must not take the proof of that with it.
+ */
+function startMarkDirPrefixesOf(env: EscapeEnv): readonly string[] {
+  const bases = [env.XDG_RUNTIME_DIR, env.TMPDIR, "/tmp"]
+    .filter((base): base is string => base?.startsWith("/") === true)
+    .map((base) => `${trimmedBaseOf(base)}/seatd-pipe-start-`);
+  return [...new Set(bases)];
 }
 
-export { markedArgvOf, startMarkDirPrefixOf };
+export { markedArgvOf, startMarkDirPrefixesOf };
