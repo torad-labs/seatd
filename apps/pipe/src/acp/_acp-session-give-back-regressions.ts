@@ -232,6 +232,58 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
     ],
     flags: { ...DEFAULT_FLAGS, agentVariant: "steer_cancelled" },
   },
+  {
+    // Desktop was asked to allow a tool in the turn the message was first given in; it is the same turn when given again.
+    name:
+      "a message given again in a turn Desktop was shown work of is not resent when agy exits, though it drew " +
+      "nothing since (seed -593645539, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "queue" },
+  },
+  {
+    // The same with the ask read before agy cancels, so its whole card is drawn before the message is given again.
+    name:
+      "a message given again in a turn Desktop was shown a whole card of is not resent when agy exits, though it " +
+      "drew nothing since",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "queue" },
+  },
+  {
+    name:
+      "a message given back when agy exits with an ask the session has not read yet is not resent when the next agy, " +
+      "having read it, exits too: the ask, drawn after that first exit, is its turn's work",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "queue" },
+  },
 ];
 
 const GIVE_BACK_REGRESSIONS = bothWays(GIVE_BACK_SEQUENCES);
