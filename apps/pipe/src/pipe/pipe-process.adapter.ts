@@ -32,6 +32,7 @@ function hasEnded(child: InputEnd): boolean {
 /** The write end of a relayed program's input, flushed at every write so nothing waits in the launcher. */
 function sinkOf(child: InputEnd): RelaySink {
   const { stdin } = child;
+  let isWaitedFor = false;
   return {
     // Either can reject once the program closed its input (EPIPE): both are awaited, so the relay hears it.
     write: async (bytes: Uint8Array): Promise<void> => {
@@ -49,7 +50,8 @@ function sinkOf(child: InputEnd): RelaySink {
         await flushed;
       } catch (error: unknown) {
         // What had begun to go in is the program's to miss. What was refused at once is not, if it was ending.
-        if (!isGoingIn) {
+        if (!(isGoingIn || isWaitedFor)) {
+          isWaitedFor = true;
           await Promise.race([child.exited, Bun.sleep(ENDING_MS)]);
         }
         if (!isGoingIn && hasEnded(child)) {

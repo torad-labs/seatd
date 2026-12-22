@@ -42,7 +42,7 @@ test.each([LINE, LONG])(
   async (bytes) => {
     const child = program("exit 5");
     // Without a turn of the event loop, in which Bun would see it.
-    while (hostProcesses()?.fact(child.pid).kind !== "absent") {
+    while (hostProcesses()?.isExitedUnreaped?.(child.pid) !== true) {
       Bun.sleepSync(1);
     }
     expect(child.exitCode).toBeNull();

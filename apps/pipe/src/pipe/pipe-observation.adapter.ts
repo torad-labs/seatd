@@ -6,6 +6,7 @@ import { ChildCapture, type ObservationRun } from "./pipe-child-capture.adapter.
 import { writeStderrWithBackpressure, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 import { childOf, sinkOf } from "./pipe-process.adapter.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
+import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "./pipe-run.types.ts";
 import { readStreamWithDrain } from "./pipe-stream-drain.service.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
@@ -20,11 +21,15 @@ interface PipeObservation {
  * Pump only the streams the launcher normally inherits. The owner of the descriptor closes it. What the caller sends
  * once the program has ended is nothing the program was given, so what was captured of its input is still whole.
  */
-async function copyInput(input: RelaySink, hasEnded: () => boolean): Promise<void> {
+async function copyInput(input: RelaySink): Promise<void> {
   await readStreamWithDrain(process.stdin, {
     onChunk: async (chunk: Uint8Array): Promise<void> => {
-      if (!hasEnded()) {
+      try {
         await input.write(chunk);
+      } catch (error: unknown) {
+        if (!(error instanceof ProgramEnded)) {
+          throw error;
+        }
       }
     },
   });
@@ -59,11 +64,7 @@ function observeChild(
   const capture = new ChildCapture(run, proc, options.isStdoutRelayed === true);
   const input = capture.input(sinkOf(proc));
   if (options.isRelayed !== true) {
-    forward(
-      capture,
-      "stdin",
-      copyInput(input, () => proc.exitCode !== null || proc.signalCode !== null),
-    );
+    forward(capture, "stdin", copyInput(input));
   }
   forward(
     capture,

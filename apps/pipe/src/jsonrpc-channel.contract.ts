@@ -25,6 +25,9 @@ const NO_TIMEOUT_MS = 60_000;
 const SHORT_TIMEOUT_MS = 30;
 /** How long a slow reader is left unread, and how long after its exit is reported the child's last reply comes. */
 const PAUSE_MS = 20;
+/** Together longer than a channel reads on after a refused write or an exit, and each well short of it. */
+const LATE_EXIT_MS = 170;
+const LATE_REPLY_MS = 100;
 const CONCURRENT = 5;
 /** The frames written while the reader is slow: two requests and a notification between them. */
 const SLOW_FRAMES = 3;
@@ -153,6 +156,22 @@ function exitTests(open: OpenChannel): void {
     connection.close();
   });
 
+  test("a child that exits a while after it refused a write has as long for its last reply as any other", async () => {
+    const { connection, child } = opened(open);
+    const answer = connection.request("final/ask", {});
+    await childHasRead(child, 1);
+    child.closeStdin();
+    connection.notify("late/tell", {});
+    await Bun.sleep(LATE_EXIT_MS);
+    child.exit({ isStdoutHeldOpen: true });
+    await Bun.sleep(LATE_REPLY_MS);
+    child.answer("final/ask", { last: true });
+    expect(await settled(answer, "final/ask")).toEqual({ kind: "result", result: { last: true } });
+    connection.close();
+  });
+}
+
+function closeTests(open: OpenChannel): void {
   test("closing ends a pending request and the incoming stream at once, stops the child, and refuses what follows", async () => {
     const { connection, child } = opened(open);
     const pending = connection.request("pending/ask", {});
@@ -271,6 +290,7 @@ export function jsonRpcChannelContract(name: string, open: OpenChannel): void {
     writeTests(open);
     heldWriteAndExitTests(open);
     exitTests(open);
+    closeTests(open);
     replyTests(open);
     floodTests(open);
   });

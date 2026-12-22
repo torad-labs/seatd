@@ -45,16 +45,20 @@ function hasProcessExited(proc: AgyProcess): boolean {
   return proc.exitCode !== null || proc.signalCode !== null;
 }
 
+function clearExitGrace(channel: AgyChannel): void {
+  if (channel.exitGraceTimer !== undefined) {
+    clearTimeout(channel.exitGraceTimer);
+    channel.exitGraceTimer = undefined;
+  }
+}
+
 function finishChannel(channel: AgyChannel): void {
   if (channel.isEnded) {
     return;
   }
   channel.isEnded = true;
   channel.ended.resolve(false);
-  if (channel.exitGraceTimer !== undefined) {
-    clearTimeout(channel.exitGraceTimer);
-    channel.exitGraceTimer = undefined;
-  }
+  clearExitGrace(channel);
   for (const entry of channel.pending.values()) {
     if (entry.timer !== undefined) {
       clearTimeout(entry.timer);
@@ -214,6 +218,8 @@ function startChannelDrains(channel: AgyChannel): void {
         clearTimeout(channel.killTimer);
         channel.killTimer = undefined;
       }
+      // An earlier write that was refused may have begun one already: what is left to say has all of it from here.
+      clearExitGrace(channel);
       scheduleExitGrace(channel);
     },
     (error: unknown) => {

@@ -140,7 +140,8 @@ if [ -n "$needs_rust" ]; then
       *"host: aarch64-apple-darwin"*) ;;
       *)
         say "the kept Rust is not one for Apple silicon"
-        rm -rf "${tools:?}/rustup" "${tools:?}/cargo" "$tree/packages/screen-engine/native/target/release"
+        # The library first: with the Rust gone, a run cut off here would find nothing wrong with it.
+        rm -rf "$tree/packages/screen-engine/native/target/release" "${tools:?}/rustup" "${tools:?}/cargo"
         ;;
     esac
   fi

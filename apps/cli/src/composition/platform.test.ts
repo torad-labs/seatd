@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { createProcessFactsMemory } from "@seatd/host/process-facts.memory";
 import { translationFacts } from "./platform.ts";
 
-/* What doctor and upgrade read to tell an Intel seatd on Apple silicon, and go on without where it cannot be read. */
+/* What tells an Intel seatd on Apple silicon, and what is said where it cannot be read. */
 
-test("a Mac whose processes cannot be read says nothing of Rosetta, and stops neither doctor nor upgrade", () => {
+test("a Mac whose processes cannot be read says nothing of Rosetta, and does not stop doctor", () => {
   const facts = createProcessFactsMemory();
   expect(translationFacts("darwin", () => facts)).toBe(facts);
   const refused = (): never => {

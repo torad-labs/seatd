@@ -6,6 +6,7 @@ import {
 } from "../pipe/pipe-output-writer.adapter.ts";
 import { childOf, sinkOf } from "../pipe/pipe-process.adapter.ts";
 import { createRelay, type Relay, type RelaySink } from "../pipe/pipe-relay.service.ts";
+import { ProgramEnded } from "../pipe/pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import type { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
@@ -97,6 +98,9 @@ function pumpCallerInput(
   const { generation } = run;
   const { relay, input, source } = call;
   void relay.pump(source).catch(async (error: unknown) => {
+    if (error instanceof ProgramEnded) {
+      return;
+    }
     run.journal.append(
       { kind: "gap", reason: "stream-incomplete", stream: "stdin", detail: messageOf(error) },
       { child: generation, at: run.timer.now() },

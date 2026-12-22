@@ -77,15 +77,19 @@ interface CodexChannel {
   stderrTail: string;
 }
 
+function clearExitGrace(channel: CodexChannel): void {
+  if (channel.exitGraceTimer !== undefined) {
+    clearTimeout(channel.exitGraceTimer);
+    channel.exitGraceTimer = undefined;
+  }
+}
+
 function finishChannel(channel: CodexChannel): void {
   if (channel.isEnded) {
     return;
   }
   channel.isEnded = true;
-  if (channel.exitGraceTimer !== undefined) {
-    clearTimeout(channel.exitGraceTimer);
-    channel.exitGraceTimer = undefined;
-  }
+  clearExitGrace(channel);
   for (const entry of channel.pending.values()) {
     if (entry.timer !== undefined) {
       clearTimeout(entry.timer);
@@ -206,7 +210,11 @@ function handleCodexLine(channel: CodexChannel, line: string): void {
 
 function watchExit(channel: CodexChannel): void {
   void channel.edges.exited.then(
-    () => scheduleExitGrace(channel),
+    () => {
+      // An earlier write that was refused may have begun one already: what is left to say has all of it from here.
+      clearExitGrace(channel);
+      scheduleExitGrace(channel);
+    },
     (error: unknown) => {
       reportChannelMessage(channel, `seatd-pipe --codex: child exit watch failed: ${describeError(error)}`);
       finishChannel(channel);

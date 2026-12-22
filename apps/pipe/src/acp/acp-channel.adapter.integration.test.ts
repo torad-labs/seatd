@@ -164,7 +164,7 @@ test("a write once the agent's exit is seen is refused, and what the agent left 
   // What it leaves behind speaks once the agent's stdin is closed, which is when its exit is seen.
   const last = `printf '{"jsonrpc":"2.0","method":"last"}\\n'`;
   const proc = Bun.spawn({
-    cmd: ["/bin/sh", "-c", `exec 3<&0; { cat <&3 > /dev/null; ${last}; } & exit 0`],
+    cmd: ["/bin/sh", "-c", `exec 3<&0; { read -r _ <&3; ${last}; } & exit 0`],
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
