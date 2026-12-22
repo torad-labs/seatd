@@ -30,7 +30,7 @@ interface SubscriberEntry {
 interface ReplaySourceOptions {
   readonly isClosed: boolean;
   range(fromSeq: number, toSeq: number): readonly PipeStreamV2Frame[];
-  after(cursorSeq: number): readonly PipeStreamV2Frame[];
+  after(cursorSeq: number): Iterable<PipeStreamV2Frame>;
   snapshotAt(seq?: number): PipeStreamSnapshot;
 }
 
@@ -80,7 +80,9 @@ function deliverToEntry(entry: SubscriberEntry, frame: PipeStreamV2Frame, byteLe
   entry.backlog.push({ frame, byteLength });
   entry.pendingFrames += 1;
   entry.pendingBytes += byteLength;
-  if (entry.pendingFrames > entry.maxPendingFrames || entry.pendingBytes > entry.maxPendingBytes) {
+  // One frame may be larger than the bound by itself. Only what has built up behind it says the reader is slow.
+  const isOverBytes = entry.pendingFrames > 1 && entry.pendingBytes > entry.maxPendingBytes;
+  if (entry.pendingFrames > entry.maxPendingFrames || isOverBytes) {
     entry.backlog.length = 0;
     entry.isActive = false;
     entry.listener.onCutOff?.("reader fell behind pending bound", entry.lastDeliveredSeq);
@@ -116,7 +118,7 @@ function replayFor(
   listener: PipeJournalListener,
   entry: SubscriberEntry,
   source: ReplaySourceOptions,
-): readonly PipeStreamV2Frame[] {
+): Iterable<PipeStreamV2Frame> {
   if (request.kind === "range") {
     return source.range(request.fromSeq, request.toSeq);
   }

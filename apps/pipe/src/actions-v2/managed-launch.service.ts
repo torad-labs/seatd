@@ -8,6 +8,8 @@ interface LaunchRequest {
   readonly cwd: string;
   readonly argv: readonly string[];
   readonly owner: string;
+  /** Whether the daemon chose where the launch is recorded, and may have it removed when it is old. */
+  readonly isDaemonKept?: boolean;
 }
 interface Registration extends PipeIdentity {
   readonly episode: string;
@@ -134,5 +136,14 @@ async function managedLaunch(
   return reportLaunch(journal, event);
 }
 
+/** The pipe a launch is registered as. */
+function currentPipe(launch: LaunchReceipt): PipeIdentity {
+  const { registration, status } = launch;
+  if (registration === undefined || (status !== "registered" && status !== "ready")) {
+    throw new Error("managed seat is not registered");
+  }
+  return { source: registration.source, child: registration.child, generation: registration.generation };
+}
+
 export type { LaunchReceipt, LaunchRequest, Registration, Supervisor };
-export { managedLaunch, reportLaunch, sameRegistration };
+export { currentPipe, managedLaunch, reportLaunch, sameRegistration };

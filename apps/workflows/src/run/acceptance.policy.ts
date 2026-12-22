@@ -1,10 +1,11 @@
 import type { CoreFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isCoreFact } from "@seatd/protocol/pipe-interfaces-core";
-import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import type { CallResult, Output, WorkflowNode } from "@seatd/workflow/plan";
 import { singleOutcome } from "./graph.machine.ts";
 import type { Effect } from "./graph.types.ts";
+import { breakWords, isBreak } from "./projection.policy.ts";
 import { closed, noteAnswer, opened } from "./prompt.policy.ts";
 import { checkResult } from "./values.policy.ts";
 
@@ -51,8 +52,8 @@ function turnEvidence(effect: Effect, frame: PipeStreamV2Frame, input?: string):
     throw new Error("wrong journal source");
   }
   const { proof } = effect;
-  if (frame.kind === "gap" || frame.kind === "closed") {
-    throw new Error("capture ended or incomplete before a proven reply");
+  if (isBreak(frame)) {
+    throw new Error(`capture ended or incomplete before a proven reply (${breakWords(frame)})`);
   }
   if (
     frame.kind === "action" &&
@@ -117,6 +118,9 @@ function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fac
   if (fact.name !== "turnEnded" || fact.payload.opener !== effect.id) {
     return undefined;
   }
+  if (frame.payload.isClipped === true) {
+    throw new Error("the reply is too long to be recorded whole, so it cannot be accepted");
+  }
   if (
     fact.payload.status === "replaced" &&
     fact.evidence === "protocol" &&
@@ -131,7 +135,10 @@ function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fac
 
 function confirmedReply(effect: Effect, fact: Extract<CoreFact, { name: "turnEnded" }>): string {
   const { proof } = effect;
-  const { turn, contributors, unconfirmed, status, reply } = fact.payload;
+  const { turn, contributors, unconfirmed, status, reply, detail } = fact.payload;
+  if (status !== "succeeded" && detail !== undefined) {
+    throw new Error(`the turn ended as ${status}: ${detail}`);
+  }
   if (
     proof.entry === undefined ||
     proof.turn !== turn ||

@@ -14,12 +14,6 @@ function update(fields: Fields): string {
 function chunk(text: string): string {
   return update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 }
-function read(text: string): Fields {
-  return { type: "USER_INPUT", content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` };
-}
-function step(content: string): Fields {
-  return { type: "PLANNER_RESPONSE", content };
-}
 const ASK = line({
   id: 1,
   method: "session/request_permission",
@@ -34,10 +28,21 @@ const QUESTION = line({
   method: "elicitation/create",
   params: { sessionId: SESSION, toolCallId: "question" },
 });
-const TASK = update({ sessionUpdate: "tool_call", toolCallId: "job", name: "invoke_subagent" });
-const DONE = update({ sessionUpdate: "tool_call_update", toolCallId: "job", status: "completed" });
+const TOOL = update({
+  sessionUpdate: "tool_call",
+  toolCallId: "job",
+  title: "List the files",
+  kind: "execute",
+  rawInput: { command: "ls" },
+});
+const DONE = update({
+  sessionUpdate: "tool_call_update",
+  toolCallId: "job",
+  status: "completed",
+  content: [{ type: "content", content: { type: "text", text: "a b" } }],
+});
 const CONTEXT = 12;
-const USAGE = update(Object.fromEntries([["seatd_context_tokens", CONTEXT]]));
+const USAGE = update({ sessionUpdate: "usage_update", used: CONTEXT, size: 100 });
 async function opened(): Promise<Scene> {
   const scene = new Scene(createAcpAdapter(OPTIONS));
   if (methodOf(await scene.start()) !== "initialize") {
@@ -49,16 +54,19 @@ async function opened(): Promise<Scene> {
   await scene.read(result(2, { sessionId: SESSION }));
   return scene;
 }
-test("ACP matches mixed transcript reads and keeps only the final reply behind a live card", async () => {
+test("an ACP turn reports its tools, its questions and the reply after the last tool", async () => {
   const scene = await opened();
   expect(methodOf(await scene.act("input", { text: "brief" }, "opener"))).toBe("session/prompt");
-  await scene.read(TASK, chunk("inter"));
-  scene.transcript(read("brief"), step("intermediate"));
-  await scene.act("steer", { turn: scene.turn, text: "later" }, "joined");
-  scene.transcript(read("late"), read("later"));
-  await scene.read(chunk("mediate  final"), USAGE, ASK);
-  scene.transcript(step("final"));
-  expect((await scene.act("input", { text: "queued" })).input).toEqual([]);
+  await scene.read(chunk("first I look"), TOOL, DONE, chunk("the "), chunk("reply"), USAGE, ASK);
+  expect(last(scene.facts, "toolStarted")).toEqual({
+    call: "job",
+    tool: "execute",
+    title: "List the files",
+    turn: scene.turn,
+    input: { command: "ls" },
+  });
+  expect(last(scene.facts, "toolEnded")).toEqual({ call: "job", result: "ok", output: "a b" });
+  expect((await scene.act("input", { text: "queued" }, "next")).input).toEqual([]);
   expect((await scene.act("drain", { barrier: "transport" })).outcome).toBe("refused");
   expect((await scene.answer()).input).toEqual([
     line({ id: 1, result: { outcome: { outcome: "selected", optionId: "yes" } } }),
@@ -67,60 +75,46 @@ test("ACP matches mixed transcript reads and keeps only the final reply behind a
   expect((await scene.act("question", { ...scene.prompt, answers: { key: "ok" } })).input).toEqual([
     line({ id: 2, result: { action: "accept", content: { key: "ok" } } }),
   ]);
-  const next = await scene.read(result(START, { stopReason: "cancelled" }), result(STEER, END));
+  const next = await scene.read(result(START, END));
   expect(methodOf(next)).toBe("session/prompt");
   expect(last(scene.facts, "turnEnded")).toMatchObject({
+    opener: "opener",
     status: "succeeded",
-    reply: "  final",
-    contributors: ["joined"],
+    reply: "the reply",
+    unconfirmed: [],
   });
-  expect(scene.facts.filter((f) => f.evidence === "read").map((f) => f.payload.input)).toEqual([
-    "opener",
-    "joined",
-  ]);
   expect(last(scene.facts, "usage")).toMatchObject({
     measurement: "context",
     unit: "tokens",
     mode: "snapshot",
-    provenance: "seatd_context_tokens",
+    provenance: "usage_update",
   });
-  await scene.read(chunk("different"));
-  scene.transcript(step("disagrees"));
-  await scene.read(result(SECOND, END));
-  expect(last(scene.facts, "turnEnded")).toMatchObject({ status: "incomplete", reply: null });
+  await scene.read(chunk("ok"), result(STEER, END));
   expect((await scene.act("drain", { barrier: "settlement" })).outcome).toBe("accepted");
-  scene.exit();
   expect((await scene.act("drain", { barrier: "handover" })).outcome).toBe("refused");
-  await scene.read(DONE);
+  scene.exit();
   expect((await scene.act("drain", { barrier: "handover" })).outcome).toBe("accepted");
   expect(await scene.verify()).toEqual({ ok: true, unchecked: [] });
 });
-test("ACP replacement retires the old card and task and returns only the unread steer", async () => {
+test("a replaced ACP launcher loses its tool and its question, and gives back what it never sent", async () => {
   const scene = await opened();
   await scene.act("input", { text: "brief" }, "first");
-  scene.transcript(read("brief"));
-  await scene.act("steer", { turn: scene.turn, text: "unread" }, "again");
-  await scene.read(USAGE, TASK, ASK);
+  await scene.act("input", { text: "unread" }, "again");
+  await scene.read(TOOL, ASK);
   const stale = scene.prompt;
-  scene.transcript({ ...step(""), status: "CANCELLED" });
-  await scene.read(result(STEER, END));
   const retired = await scene.replace();
   expect(last(retired.facts, "promptSettled").outcome).toBe("lost");
-  expect(last(retired.facts, "taskEnded").status).toBe("lost");
-  expect(retired.facts.filter((f) => f.payload.status === "requeued").map((f) => f.payload.input)).toEqual([
-    "again",
-  ]);
+  expect(last(retired.facts, "toolEnded").result).toBe("lost");
   expect((await scene.adapter.driver.receive({ generation: 1, chunk: ASK + DONE })).facts).toEqual([]);
   const sent = await scene.read(result(1, {}), result(2, { sessionId: SESSION }));
   expect(sent.input.at(-1)).toContain("unread");
-  await scene.read(ASK);
+  await scene.read(ASK, USAGE);
   expect((await scene.act("permission", { ...stale, decision: "allow" })).outcome).toBe("refused");
   await scene.answer();
   await scene.read(chunk("ok"), result(START, END));
   expect(last(scene.facts, "turnEnded").opener).toBe("again");
   scene.exit();
-  expect((await scene.act("drain", { barrier: "settlement" })).outcome).toBe("accepted");
-  expect((await scene.act("drain", { barrier: "handover" })).outcome).toBe("refused");
+  expect((await scene.act("drain", { barrier: "handover" })).outcome).toBe("accepted");
   expect(await scene.verify()).toEqual({ ok: true, unchecked: [] });
 });
 test("ACP refused mode rolls back the whole candidate without attributing refusal to effort", async () => {
@@ -163,7 +157,7 @@ test("ACP refused mode rolls back the whole candidate without attributing refusa
   expect(last(retry.facts, "session")).toMatchObject(active);
   expect(retry.input.join("")).toContain("thought_level");
   await scene.act("input", { text: "new turn" });
-  await scene.read(TASK, DONE, USAGE, ASK);
+  await scene.read(TOOL, DONE, USAGE, ASK);
   await scene.answer();
   await scene.read(result(nextId(), END));
   scene.exit();
@@ -178,27 +172,23 @@ rpcContract("ACP", {
     method: "session/prompt",
     params: { sessionId: SESSION, prompt: [{ type: "text", text: "hello" }] },
   }),
-  output: [TASK, DONE, ASK, USAGE, chunk("hello"), result(START, END)].join(""),
-  names: ["taskStarted", "taskEnded", "promptOpened", "usage", "input", "promptSettled", "turnEnded"],
+  output: [TOOL, DONE, ASK, USAGE, chunk("hello"), result(START, END)].join(""),
+  names: ["input", "toolStarted", "toolEnded", "promptOpened", "usage", "promptSettled", "turnEnded"],
 });
 
-test("ACP holds a settled transcript reply for an open permission and isolates late prompt answers", async () => {
+test("a stopped ACP turn is acknowledged, and an answer to an earlier prompt changes nothing", async () => {
   const scene = await opened();
   await scene.act("input", { text: "first" });
-  const turn = String(scene.turn);
-  await scene.read(TASK, USAGE, chunk("reply"), ASK);
-  scene.transcript(read("first"), step("reply"));
+  await scene.read(chunk("reply"), result(START, END));
   await scene.act("input", { text: "next" });
-  expect(scene.adapter.settled(1, turn).facts).toEqual([]);
-  await scene.answer();
-  const sent = scene.keep(scene.adapter.settled(1, turn));
-  expect(last(sent.facts, "turnEnded").reply).toBe("reply");
-  expect(methodOf(sent)).toBe("session/prompt");
-  expect(scene.adapter.settled(1, turn).outcome).toBe("refused");
   expect((await scene.read(result(START, END))).facts).toEqual([]);
+  await scene.read(TOOL, ASK);
+  await scene.answer();
   const stop = await scene.act("interrupt", { turn: scene.turn });
   expect(methodOf(stop)).toBe("session/cancel");
-  await scene.read(DONE, result(STEER, { stopReason: "cancelled" }));
+  await scene.read(USAGE, result(STEER, { stopReason: "cancelled" }));
+  expect(last(scene.facts, "interruptAcknowledged").turn).toBe(scene.turn);
+  expect(last(scene.facts, "toolEnded").result).toBe("lost");
   expect(last(scene.facts, "turnEnded").status).toBe("interrupted");
   scene.exit();
   await scene.act("drain", { barrier: "handover" });

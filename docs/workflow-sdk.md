@@ -30,8 +30,8 @@ who approved a plan.
 import { abort, agent, branch, end, flow, human, session, workflow } from "@seatd/workflow";
 
 const worker = session("author", {
-  adapter: "acp",
-  argv: ["agy", "acp"],
+  adapter: "agy",
+  argv: ["agy"],
   cwd: ".",
   workspace: "isolated",
   interfaces: ["conversation@1", "prompt@1"],

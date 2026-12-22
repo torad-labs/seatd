@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { verifyInterfaceConformance } from "@seatd/protocol/pipe-conformance";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
-import { adapterContract, failureOf, observe } from "./pipe-adapter.contract.ts";
+import { adapterContract, observe } from "./pipe-adapter.contract.ts";
 
 const action = { generation: 1, id: "x", actor: "owner", name: "input", payload: { text: "hi" } };
 const echo = '{"type":"user","uuid":"x","isReplay":true}\n';
@@ -11,6 +11,24 @@ const result =
   '{"type":"result","subtype":"success","uuid":"00000000-0000-0000-0000-000000000001","result":"","usage":{"input_tokens":5,"output_tokens":3}}\n';
 const assistant =
   '{"type":"assistant","message":{"content":[{"type":"text","text":"working"},{"type":"tool_use"},{"type":"thinking","text":"private"},{"type":"text","text":"final"}]}}\n';
+const call =
+  '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c","name":"Read","input":{"path":"a"}}]}}\n';
+const answered = `${JSON.stringify({
+  type: "user",
+  message: {
+    role: "user",
+    content: [
+      {
+        type: "tool_result",
+        content: [{ type: "text", text: "file" }],
+        ...Object.fromEntries([["tool_use_id", "c"]]),
+      },
+    ],
+  },
+})}\n`;
+function taskFrame(subtype: string, fields: Readonly<Record<string, unknown>>): string {
+  return `${JSON.stringify({ type: "system", subtype, ...Object.fromEntries([["task_id", "t"]]), ...fields })}\n`;
+}
 adapterContract("claude-stream", {
   open: () => claudeStreamAdapter("owner"),
   action,
@@ -20,6 +38,8 @@ adapterContract("claude-stream", {
     ask +
     '{"type":"control_cancel_request","request_id":"q"}\n' +
     '{"type":"system","subtype":"task_started","task_id":"t"}\n' +
+    call +
+    answered +
     assistant +
     result +
     JSON.stringify(
@@ -39,10 +59,48 @@ adapterContract("claude-stream", {
     "promptOpened",
     "promptSettled",
     "taskStarted",
+    "toolStarted",
+    "toolEnded",
     "turnEnded",
     "usage",
     "taskEnded",
   ],
+});
+test("a tool call is told from its start to its result, and one the turn left behind is lost", async () => {
+  const adapter = claudeStreamAdapter("owner");
+  await adapter.driver.initialize(1);
+  await adapter.driver.act(action);
+  await observe(adapter, echo);
+  const [started, ended] = await observe(adapter, call + answered);
+  expect(started?.payload).toEqual({ call: "c", tool: "Read", turn: "1:turn:1", input: { path: "a" } });
+  expect(ended?.payload).toEqual({ call: "c", result: "ok", output: "file" });
+  const refused = await observe(
+    adapter,
+    call + answered.replace('"tool_use_id":"c"', '"tool_use_id":"c","is_error":true'),
+  );
+  expect(refused.at(-1)?.payload).toMatchObject({ call: "c", result: "error" });
+  const over = await observe(adapter, call + result);
+  expect(over.find((fact) => fact.name === "toolEnded")?.payload).toEqual({ call: "c", result: "lost" });
+});
+test("a command the turn waits for is a task only once it goes on without it", async () => {
+  const adapter = claudeStreamAdapter("owner");
+  await adapter.driver.initialize(1);
+  const waited = Object.fromEntries([["is_backgrounded", false]]);
+  const letGo = Object.fromEntries([["is_backgrounded", true]]);
+  const title = { description: "Run the tests" };
+  const done = taskFrame("task_notification", { status: "completed", ...waited });
+  expect(await observe(adapter, taskFrame("task_started", { ...title, ...waited }) + done)).toEqual([]);
+  const facts = await observe(
+    adapter,
+    taskFrame("task_started", { ...title, ...waited }) +
+      taskFrame("task_updated", letGo) +
+      taskFrame("task_notification", { status: "failed", ...letGo }),
+  );
+  expect(facts.map((fact) => fact.name)).toEqual(["taskStarted", "taskEnded"]);
+  expect(facts.map((fact) => fact.payload)).toMatchObject([
+    { kind: "background", title: "Run the tests" },
+    { status: "failed" },
+  ]);
 });
 test("only a matching echo confirms entry, nested output and replayed results own no reply", async () => {
   const adapter = claudeStreamAdapter("owner");
@@ -204,17 +262,23 @@ test("a settled native id cannot be reused for a new call vulnerable to delayed 
   const facts = await observe(adapter, ask + cancel);
   expect(verifyInterfaceConformance(facts, ["prompt@1"]).ok).toBe(true);
   const duplicate = ask.replace('"tool"', '"another"');
-  expect(await failureOf(observe(adapter, duplicate))).toContain("reused request");
+  const again = await adapter.driver.receive({ generation: 1, chunk: duplicate });
+  expect(again).toMatchObject({ outcome: "accepted", facts: [] });
+  expect(again.unread).toContain("reused request");
   expect(await observe(adapter, cancel)).toEqual([]);
 });
 
-test("a failed batch cannot publish later facts with unpublished causal parents", async () => {
+test("a line that cannot be read costs that line alone", async () => {
   const adapter = claudeStreamAdapter("owner");
   const { driver } = adapter;
   await driver.initialize(1);
-  const batch = driver.receive({ generation: 1, chunk: ask + ask });
-  expect(await failureOf(batch)).toContain("reused request");
-  expect(await observe(adapter, cancel)).toEqual([]);
-  expect((await driver.act(action)).outcome).toBe("refused");
-  expect((await driver.replace(2)).outcome).toBe("refused");
+  const batch = await driver.receive({ generation: 1, chunk: ask + ask + cancel });
+  expect(batch.unread).toContain("could not be read: 1");
+  expect(batch.facts.map((fact) => fact.name)).toEqual(["promptOpened", "promptSettled"]);
+  const sent = await driver.act(action);
+  expect(sent.outcome).toBe("accepted");
+  const turn = await observe(adapter, echo + identified);
+  expect(
+    verifyInterfaceConformance([...batch.facts, ...sent.facts, ...turn], ["conversation@1", "prompt@1"]).ok,
+  ).toBe(true);
 });

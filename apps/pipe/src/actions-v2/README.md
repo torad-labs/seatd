@@ -11,8 +11,8 @@ accepts protocol-framed requests on `actions.sock`. Read the token from `owner.t
 `identity.json`. The sender is the requested seat name or `host` when no name was supplied. Keep the
 directory private. An owner can send an ordinary `input` with payload `{"text":"hello"}` or an
 `interrupt` control. Keep caller stdin open; you need not send a first line. Socket input waits for a
-line boundary and adds a newline only if missing. An action that cannot fit a 65,536-byte journal
-line including its envelope returns `invalid` before admission, without reserving the action ID.
+line boundary and adds a newline only if missing. An action over 256 KiB as JSON
+returns `invalid` before admission, without reserving the action ID.
 The raw driver reports `applied` for a successful pipe write. It cannot attest to a model turn,
 settlement or safe handover.
 The existing daemon's relay lines and control requests share the same ledger.
@@ -61,7 +61,7 @@ are significant. The journal stores grant constraints and exact payloads, never 
 | --- | --- |
 | New sender and id | Commit admission or refusal before replying. The admission sequence is also the configuration ticket. |
 | Same sender and id | Return the saved receipt. A different fingerprint returns `id_conflict` without changing the original. |
-| Accepted ordinary action | Wait for readiness and any earlier unresolved write. `send_now` can pass messages within its own configuration interval. |
+| Accepted ordinary action | Wait for readiness and for any earlier unresolved write the driver still holds the lane for (`holdsLane`). `send_now` can pass messages within its own configuration interval. |
 | Accepted control | Pass ordinary work. Drain samples all three barriers. Cancellation fences the work and abandons its queued rows atomically. |
 | Eligible action | Recheck the live target and grant. Commit `uncertain` before calling the driver. A crash on either side of the call requires evidence. |
 | Matching driver evidence | Record entry, application or refusal. A setting needs application or refusal. More specific failure evidence can refine the same ticket. |

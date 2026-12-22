@@ -19,6 +19,8 @@ interface DriverResult {
   readonly input: readonly string[];
   readonly outcome: "accepted" | "entered" | "applied" | "uncertain" | "refused";
   readonly reason?: string;
+  /** What the adapter could not make sense of, when it is worth saying. The program is no worse for it. */
+  readonly unread?: string;
 }
 
 export type { DriverAction, DriverResult, ProgramOutput };

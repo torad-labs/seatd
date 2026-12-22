@@ -143,8 +143,11 @@ test("desired and applied config advance separately and readiness belongs to the
   server.evidence({ ...message, outcome: "applied", generation: 1 });
   expect(server.configuration("mode").applied?.desired).toBe("plan");
   expect(writes.at(-1)?.id).toBe("held");
-  server.retire();
-  expect(server.socket({ token, action: { ...message, id: "new" } })).toMatchObject({ reason: "retired" });
+  server.retire("the program is gone");
+  expect(server.socket({ token, action: { ...message, id: "new" } })).toMatchObject({
+    reason: "retired",
+    detail: "the program is gone",
+  });
 });
 
 test("late config evidence refines a failure without moving the next ticket", () => {

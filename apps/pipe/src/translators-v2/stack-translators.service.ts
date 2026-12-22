@@ -6,11 +6,12 @@ import type {
 } from "@seatd/protocol/pipe-translators.types";
 import type {
   AcceptedNegotiation,
+  ClientRefusal,
   PipeTranslator,
   ReplacementNotice,
   TranslatorSessionContext,
 } from "./pipe-translator.port.ts";
-import { mergeTranslatorOutputs } from "./translator-wire.policy.ts";
+import { emptyTranslatorOutput, mergeTranslatorOutputs } from "./translator-wire.policy.ts";
 
 function negotiateLayer(
   layer: PipeTranslator,
@@ -42,6 +43,10 @@ class StackedTranslator implements PipeTranslator {
     this.layers = layers;
   }
 
+  get hasEnded(): boolean {
+    return this.layers.some((layer) => layer.hasEnded === true);
+  }
+
   async open(context: TranslatorSessionContext): Promise<TranslatorOutput> {
     const outputs = await Promise.all(
       this.layers.map((layer) =>
@@ -62,6 +67,12 @@ class StackedTranslator implements PipeTranslator {
   async onClient(line: string): Promise<TranslatorOutput> {
     const outputs = await Promise.all(this.layers.map((layer) => layer.onClient(line)));
     return mergeTranslatorOutputs(outputs);
+  }
+
+  /** The first layer that can tell the client does. Two answers to one message would be one too many. */
+  onRefused(refusal: ClientRefusal): TranslatorOutput {
+    const layer = this.layers.find((entry) => entry.onRefused !== undefined);
+    return layer?.onRefused?.(refusal) ?? emptyTranslatorOutput();
   }
 
   async onReplacement(notice: ReplacementNotice): Promise<TranslatorOutput> {

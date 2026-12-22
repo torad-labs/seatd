@@ -55,6 +55,7 @@ type SeatLine =
     }
   | { readonly kind: "cancel"; readonly requestId: string }
   | { readonly kind: "sessionState"; readonly state: "running" | "idle" }
+  | { readonly kind: "message"; readonly uuid: string; readonly state: "waiting" | "begun" | "over" }
   | { readonly kind: "other" };
 
 const OTHER: SeatLine = { kind: "other" };
@@ -174,6 +175,22 @@ function sessionStateOf(record: Readonly<Record<string, unknown>>): SeatLine {
   return OTHER;
 }
 
+/** Where the program says a message it was given stands (`command_lifecycle`): in its queue or running, or over. */
+function messageStateOf(record: Readonly<Record<string, unknown>>): SeatLine {
+  const uuid = stringOf(record, "command_uuid");
+  const state = stringOf(record, "state");
+  if (uuid === undefined || state === undefined) {
+    return OTHER;
+  }
+  if (state === "completed" || state === "cancelled") {
+    return { kind: "message", uuid, state: "over" };
+  }
+  if (state === "started") {
+    return { kind: "message", uuid, state: "begun" };
+  }
+  return { kind: "message", uuid, state: "waiting" };
+}
+
 /** Classifies one already-decoded top-level frame using the single own-frame rule across all child stdout readers. */
 function seatLineOfFrame(frame: SeatFrame): SeatLine {
   const type = stringOf(frame, "type");
@@ -191,6 +208,9 @@ function seatLineOfFrame(frame: SeatFrame): SeatLine {
   }
   if (type === "system" && stringOf(frame, "subtype") === "session_state_changed") {
     return sessionStateOf(frame);
+  }
+  if (type === "command_lifecycle") {
+    return messageStateOf(frame);
   }
   return controlLineOf(frame);
 }

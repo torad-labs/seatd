@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, rmdirSync } from "node:fs";
 import { replacePrivateFile } from "@seatd/host/files/private-file";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
@@ -85,8 +85,14 @@ function verifyExistingPrivateJournalDir(directory: string): JournalPaths {
 function createPrivateJournalDir(directory: string): JournalPaths {
   verifyTrustedAncestors(directory);
   mkdirSync(directory, { mode: PRIVATE_DIR_MODE });
-  chmodSync(directory, PRIVATE_DIR_MODE);
-  return verifyExistingPrivateJournalDir(directory);
+  try {
+    chmodSync(directory, PRIVATE_DIR_MODE);
+    return verifyExistingPrivateJournalDir(directory);
+  } catch (error) {
+    // It was made just now, and is still empty.
+    rmdirSync(directory);
+    throw error;
+  }
 }
 
 function writePrivateJsonAtomic(filePath: string, value: object | number): void {

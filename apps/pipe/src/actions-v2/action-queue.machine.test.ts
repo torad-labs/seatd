@@ -33,3 +33,10 @@ test("control bypasses even a blocked ordinary writer", () => {
     expect(selectAction(next, false)?.action.kind).toBe(kind);
   }
 });
+test("what queues for itself never waits for the one before it, and still not for readiness", () => {
+  const second = { ...message, id: "second" };
+  const queue = enqueue(fence(waiting, rowAt(waiting)), second);
+  expect(selectAction(queue, true)).toBeUndefined();
+  expect(selectAction(queue, true, () => false)?.action).toEqual(second);
+  expect(selectAction(queue, false, () => false)).toBeUndefined();
+});

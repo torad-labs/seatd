@@ -1,6 +1,6 @@
 import { isCoreFact, isCoreName } from "@seatd/protocol/pipe-interfaces-core";
-import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import type { ObserveNode, Output, WorkflowPlan, WorkflowTranslator } from "@seatd/workflow/plan";
 import { selects } from "@seatd/workflow/selection";
 
@@ -71,10 +71,28 @@ function project(
     const payload = { actionId, generation, status, reason: reason ?? null };
     return { ...envelope, fact: "actionFailed", evidence: "protocol", payload };
   }
-  if (frame.kind === "gap" || (frame.kind === "closed" && !frame.isSealed)) {
+  if (isBreak(frame) && !(frame.kind === "closed" && frame.isSealed)) {
     return { ...envelope, fact: "failure", evidence: "read", payload: { ...frame } };
   }
   return undefined;
+}
+
+/**
+ * Whether nothing after this frame can be counted on: the session ended, or some of it was not recorded. A line of
+ * the program's that its adapter could not read is on record as the program wrote it, and the ones after it are read.
+ */
+function isBreak(
+  frame: PipeStreamV2Frame,
+): frame is Extract<PipeStreamV2Frame, { kind: "gap" }> | Extract<PipeStreamV2Frame, { kind: "closed" }> {
+  return frame.kind === "closed" || (frame.kind === "gap" && frame.reason !== "unreadable");
+}
+
+/** What broke off, in the words of the case it opens. */
+function breakWords(frame: Extract<PipeStreamV2Frame, { kind: "gap" | "closed" }>): string {
+  if (frame.kind === "gap") {
+    return `${frame.reason}: ${frame.detail ?? "no more is known"}`;
+  }
+  return `it ended with exit code ${frame.code}`;
 }
 
 function readsFacts(plan: WorkflowPlan, id: string): boolean {
@@ -87,4 +105,4 @@ function readsFacts(plan: WorkflowPlan, id: string): boolean {
   });
 }
 
-export { project, readsFacts };
+export { breakWords, isBreak, project, readsFacts };

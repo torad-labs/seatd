@@ -3,9 +3,8 @@ import { ownBuildIdentity, versionText } from "@seatd/protocol/build-identity";
 import { PIPE_PEER_SOCKET_CAPABILITY } from "@seatd/protocol/verb-pipe-seat";
 import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import manifest from "../../package.json" with { type: "json" };
-import { sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { launchDriven } from "../stream-v2/pipe-driven-launch.service.ts";
-import { launchWithStream } from "../stream-v2/pipe-stream-launch.service.ts";
+import { launchRecorded } from "../stream-v2/pipe-stream-launch.service.ts";
 import { type AdmitInput, type Admitted, admitWithin } from "./pipe-admit.service.ts";
 import type { ChildSeatNews } from "./pipe-child-seats.types.ts";
 import type { PipeControlRunner } from "./pipe-control.service.ts";
@@ -260,19 +259,11 @@ async function runPipe(argv: readonly string[], deps: PipeRunDeps): Promise<numb
   if (asked.managedV2 !== undefined) {
     return await launchDriven(asked, asked.managedV2, deps);
   }
-  if (asked.streamV2 !== undefined || deps.pathLease !== undefined) {
-    try {
-      const source = crypto.randomUUID();
-      const directory = asked.streamV2 ?? `${sourceRoot(deps.env)}/${source}`;
-      if (asked.adapter !== undefined || asked.pipeProfile !== undefined || asked.translator !== undefined) {
-        return await launchDriven({ ...asked, source }, directory, deps);
-      }
-      return await launchWithStream({ ...asked, source }, directory, deps, launch);
-    } catch (error) {
-      deps.err(`seatd-pipe: journal failed: ${describeError(error)}`);
-      return 1;
-    }
-  }
+  return await launchRecorded(asked, deps, { recorded: launch, unrecorded: launchObserved });
+}
+
+/** Starts the program with no journal, and with its `--events` directory where one was asked for. */
+async function launchObserved(asked: PipeOptions, deps: PipeRunDeps): Promise<number> {
   const eventsDir = asked.events;
   if (eventsDir === undefined) {
     return await launch(asked, deps);

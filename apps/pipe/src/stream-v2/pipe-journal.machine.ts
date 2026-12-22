@@ -100,6 +100,16 @@ function transitionDegraded(
         effects: [],
       };
     case "appendFailed":
+      if (!event.isPersistent) {
+        return {
+          state: {
+            ...state,
+            consecutiveAppendFailures: state.consecutiveAppendFailures + 1,
+            lastFailure: event.reason,
+          },
+          effects: [],
+        };
+      }
       return {
         state: {
           kind: "unhealthy",

@@ -24,6 +24,8 @@ interface Admission {
   readonly grant?: Grant;
   readonly refusal?: ActionReason | undefined;
   readonly activity?: DrainState;
+  /** Why nothing is taken any more, for a ledger that is retired. */
+  readonly retirement?: string | undefined;
 }
 interface Evidence extends ActionKey {
   readonly generation: number;
@@ -95,7 +97,7 @@ function disposition(state: Ledger, request: Admission): { ledger: Ledger; patch
     };
   }
   if (state.isRetired) {
-    return { ledger: state, patch: { outcome: "refused", reason: "retired" } };
+    return { ledger: state, patch: retired(request.retirement) };
   }
   if (action.workId !== undefined && state.cancelled.includes(action.workId)) {
     return { ledger: state, patch: { outcome: "refused", reason: "cancelled" } };
@@ -184,11 +186,14 @@ function reconcile(state: Ledger, evidence: Evidence): Ledger {
     ...(evidence.detail !== undefined && { detail: evidence.detail }),
   });
 }
-function retire(state: Ledger): Ledger {
+function retired(detail: string | undefined): Partial<ActionReceipt> {
+  return { outcome: "refused", reason: "retired", ...(detail !== undefined && { detail }) };
+}
+function retire(state: Ledger, detail?: string): Ledger {
   let next = state;
   for (const row of state.rows) {
     if (row.receipt.outcome === "accepted") {
-      next = changed(next, row, { outcome: "refused", reason: "retired" });
+      next = changed(next, row, retired(detail));
     }
   }
   return { ...next, isRetired: true };

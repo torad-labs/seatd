@@ -30,6 +30,7 @@ async function checkLivePipe(args: readonly string[], deps: PipeRunDeps): Promis
     state.driverGeneration === 0 ||
     state.driverGeneration !== state.child ||
     recovery.truncatedBytes > 0 ||
+    frames[0]?.seq !== 1 ||
     frames.some((frame) => frame.kind === "gap")
   ) {
     deps.err("seatd-pipe: incomplete capture or missing adapter readiness");

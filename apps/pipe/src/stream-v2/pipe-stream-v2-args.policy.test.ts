@@ -29,6 +29,16 @@ describe("--read-v2 CLI argument parsing", () => {
     });
   });
 
+  test("a translator comes last, and reads frames but no snapshot", () => {
+    expect(parseReadV2Args(["/tmp/s", "--after", "12", "--translator", "filter"])).toEqual({
+      directory: "/tmp/s",
+      request: { mode: "after", cursorSeq: 12 },
+      translator: "filter",
+    });
+    expect(parseReadV2Args(["/tmp/s", "--snapshot", "--translator", "filter"])).toBe("usage");
+    expect(parseReadV2Args(["/tmp/s", "--translator"])).toBe("usage");
+  });
+
   test.each([
     ["no arguments", []],
     ["relative directory", ["relative/dir"]],

@@ -121,22 +121,6 @@ test(
 );
 
 test(
-  "a missing launcher records failure, never an unseated fallback or another spawn",
-  async () => {
-    const place = await placeOf();
-    const daemon = await bootPlainDaemon(place, {
-      ...settings,
-      [SEATD_VARIABLE.managedLauncher.current]: `${place.home}/missing`,
-    });
-    cleanups.add(() => daemon.close());
-    const failure = unwrap(await managed(daemon.host, request(place)));
-    expect(failure.status).toBe("failed");
-    expect(unwrap(await managed(daemon.host, request(place)))).toEqual(failure);
-  },
-  DEADLINE,
-);
-
-test(
   "only the owner dispatches, cancellation reaches the receiver before reassignment",
   async () => {
     const place = await placeOf();

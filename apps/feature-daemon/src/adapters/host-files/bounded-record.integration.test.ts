@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { readBoundedJsonRecord } from "./bounded-record.ts";
+import { readBoundedJsonRecord, readPrivateTail } from "./bounded-record.ts";
 
 const RECORD_CAP = 64;
 const RECORD_TEXT = '{"pid":4242,"sessionId":"s-1"}';
@@ -89,4 +89,15 @@ describe("a bounded JSON record read", () => {
 
     expect(readBoundedJsonRecord(path, RECORD_CAP, EXPECTS_NONE)).toBeUndefined();
   });
+});
+
+test("the end of an owner-only file is read however long the file is, and of nobody else's", () => {
+  const path = recordPathInNewFolder("words");
+  writeFileSync(path, `${"x".repeat(RECORD_CAP)}\nlast`, { mode: 0o600 });
+  expect(readPrivateTail(path, RECORD_CAP)).toEndWith("x\nlast");
+  expect(readPrivateTail(path, RECORD_CAP)).toHaveLength(RECORD_CAP);
+  expect(readPrivateTail(path, RECORD_CAP * RECORD_CAP)).toHaveLength(RECORD_CAP + "\nlast".length);
+  const open = recordPathInNewFolder("open");
+  writeFileSync(open, "words", { mode: 0o644 });
+  expect(() => readPrivateTail(open, RECORD_CAP)).toThrow("unsafe");
 });

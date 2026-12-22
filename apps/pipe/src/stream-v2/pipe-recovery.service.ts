@@ -1,5 +1,5 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
-import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-files.adapter.ts";
+import { openPipeJournalFiles } from "../adapters/host-files/pipe-journal-store.adapter.ts";
 import { boundIdentity } from "../adapters/host-files/pipe-sources.adapter.ts";
 
 // Recovery only repairs storage under the exclusive writer lease. No command

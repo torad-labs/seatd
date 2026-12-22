@@ -83,6 +83,10 @@ class StreamActionDriver implements ActionDriver {
     return undefined;
   }
 
+  holdsLane(action: PipeAction): boolean {
+    return this.protocol?.holdsLane?.(action) !== false;
+  }
+
   activity(): DrainState {
     if (this.protocol !== undefined) {
       return this.protocol.activity();

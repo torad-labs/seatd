@@ -2,7 +2,12 @@ import type { Result } from "@seatd/protocol/protocol-result";
 import { ownInstall } from "../adapters/host-files/install-folder.adapter.ts";
 import type { Environment } from "../cli/cli-environment.types.ts";
 import type { DoctorCheck } from "../cli/doctor.policy.ts";
-import { agentLinesOf, isStatusOffered, predatesChecks } from "../cli/doctor-agents.policy.ts";
+import {
+  agentLinesOf,
+  isStatusOffered,
+  managedSessionLines,
+  predatesChecks,
+} from "../cli/doctor-agents.policy.ts";
 
 /*
  * Asks the `seatd-pipe` installed beside this `seatd` what its agent checks found (`seatd-pipe --check --status
@@ -50,14 +55,16 @@ async function agentCheckLines(
     return [];
   }
   const usage = await answerOf([pipe, "--help"], env);
-  if (!isStatusOffered(`${usage.text}${usage.errors}`)) {
-    return predatesChecks(pipe);
+  const offered = `${usage.text}${usage.errors}`;
+  const sessions = managedSessionLines(pipe, offered);
+  if (!isStatusOffered(offered)) {
+    return [...predatesChecks(pipe), ...sessions];
   }
   const argv = [pipe, "--check", "--status", "--json"];
   if (root.ok) {
     argv.push("--root", root.value);
   }
-  return agentLinesOf(pipe, await answerOf(argv, env));
+  return [...agentLinesOf(pipe, await answerOf(argv, env)), ...sessions];
 }
 
 export { agentCheckLines };

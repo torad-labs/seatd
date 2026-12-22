@@ -6,7 +6,7 @@ import { type ClientPrincipal, formatPrincipal } from "#kernel/principal.ts";
 import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
 import type { ManagedDelivery, Registration } from "./managed.port.ts";
 import { cancelInput } from "./managed-cancellation.service.ts";
-import { liveEpisode } from "./managed-launch.service.ts";
+import { liveEpisode } from "./managed-observation.service.ts";
 import { createTaskManager, type Mutation } from "./task.service.ts";
 import { BUDGET_EXHAUSTED } from "./task-accounting.policy.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";

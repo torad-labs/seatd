@@ -73,16 +73,27 @@ function findSource(env: Environment, source: string): string {
   return directory;
 }
 
+/** One that cannot be read, as one being removed or made cannot, is said and hides none of the others. */
+function listSource(directory: string, name: string): void {
+  try {
+    const identity = boundIdentity(directory);
+    if (identity.source !== name) {
+      throw new Error("it is another source's");
+    }
+    process.stdout.write(`${JSON.stringify({ ...identity, directory })}\n`);
+  } catch (error: unknown) {
+    if (!(error instanceof Error)) {
+      throw error;
+    }
+    process.stderr.write(`seatd-pipe: ${directory} was passed over: ${error.message}\n`);
+  }
+}
+
 function listSources(env: Environment): void {
   const root = sourceRoot(env);
   for (const name of readdirSync(root)) {
     if (SOURCE.test(name) && lstatSync(`${root}/${name}/launch-1`, { throwIfNoEntry: false }) !== undefined) {
-      const directory = `${root}/${name}`;
-      const identity = boundIdentity(directory);
-      if (identity.source !== name) {
-        throw new Error("source directory mismatch");
-      }
-      process.stdout.write(`${JSON.stringify({ ...identity, directory })}\n`);
+      listSource(`${root}/${name}`, name);
     }
   }
 }

@@ -2,6 +2,7 @@ import { chmodSync, linkSync, lstatSync, unlinkSync } from "node:fs";
 import { SEATED_PLATFORMS, socketPathBytesOf } from "@seatd/host/host-platform";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import type { PipeJournalSubscription } from "../../stream-v2/pipe-journal.port.ts";
 import { verifyExistingPrivateJournalDir } from "./pipe-journal-dir.adapter.ts";
 
@@ -25,6 +26,7 @@ interface SocketClientState {
   isReplaying: boolean;
   replayMode: "none" | "range" | "live";
   nextReplaySeq: number;
+  replay: Iterator<PipeStreamV2Frame> | undefined;
   stopSeq: number;
   isClosing: boolean;
   readonly chunks: Uint8Array[];
@@ -40,6 +42,7 @@ function newSocketClientState(): SocketClientState {
     isReplaying: false,
     replayMode: "none",
     nextReplaySeq: 0,
+    replay: undefined,
     stopSeq: 0,
     isClosing: false,
     chunks: [],

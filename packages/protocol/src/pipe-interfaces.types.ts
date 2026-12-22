@@ -4,6 +4,7 @@ type CoreInterface =
   | "conversation@1"
   | "prompt@1"
   | "task@1"
+  | "tool@1"
   | "usage@1"
   | "drain@1"
   | "progress@1";
@@ -71,6 +72,8 @@ interface CorePayloads {
     unconfirmed: readonly string[];
     status: TurnStatus;
     reply: string | null;
+    /** What the program said of a turn that did not succeed. */
+    detail?: string;
   };
   interruptAcknowledged: { turn: string };
   promptOpened: PromptIdentity & {
@@ -92,9 +95,12 @@ interface CorePayloads {
     kind: "background" | "subagent" | "workflow";
     parent: string;
     owner: string;
+    title?: string;
     stop?: string;
   };
   taskEnded: { task: string; status: "succeeded" | "failed" | "stopped" | "lost" };
+  toolStarted: { call: string; tool: string; turn: string | null; input?: Fields };
+  toolEnded: { call: string; result: "ok" | "error" | "lost"; output?: string };
   usage: {
     quantity: number;
     unit: string;
@@ -105,7 +111,7 @@ interface CorePayloads {
   };
   queue: { action: string; status: "queued" | "removed" };
   drain: { barrier: "transport" | "settlement" | "handover" };
-  progress: { metric: "pass" | "fail" | "step" | "loss"; value: number };
+  progress: { metric: string; value: number };
 }
 type CoreFact = {
   [K in keyof CorePayloads]: AdapterFact & { readonly name: K; readonly payload: Readonly<CorePayloads[K]> };

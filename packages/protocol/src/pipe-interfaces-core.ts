@@ -17,6 +17,8 @@ const CORE: Readonly<Record<keyof CorePayloads, CoreInterface>> = {
   promptSettled: "prompt@1",
   taskStarted: "task@1",
   taskEnded: "task@1",
+  toolStarted: "tool@1",
+  toolEnded: "tool@1",
   usage: "usage@1",
   queue: "drain@1",
   drain: "drain@1",
@@ -79,7 +81,7 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
     names(p.unconfirmed) &&
     one(p.status, "succeeded", "failed", "interrupted", "incomplete", "requeued", "lost", "replaced") &&
     ((p.status === "succeeded" && typeof p.reply === "string") ||
-      (p.status !== "succeeded" && p.reply === null)),
+      (p.status !== "succeeded" && p.reply === null && optional(p.detail))),
   interruptAcknowledged: (p: Fields): boolean => isName(p.turn),
   promptOpened: (p: Fields): boolean =>
     prompt(p) &&
@@ -97,17 +99,28 @@ const SHAPES: Readonly<Record<keyof CorePayloads, (p: Fields) => boolean>> = {
     isName(p.owner) &&
     isName(p.parent) &&
     one(p.kind, "background", "subagent", "workflow") &&
+    optional(p.title) &&
     optional(p.stop),
   taskEnded: (p: Fields): boolean =>
     isName(p.task) && one(p.status, "stopped", "failed", "succeeded", "lost"),
+  toolStarted: (p: Fields): boolean =>
+    isName(p.call) &&
+    isName(p.tool) &&
+    (p.turn === null || isName(p.turn)) &&
+    (p.input === undefined || (typeof p.input === "object" && p.input !== null && !Array.isArray(p.input))),
+  toolEnded: (p: Fields): boolean =>
+    isName(p.call) &&
+    one(p.result, "ok", "error", "lost") &&
+    (p.output === undefined || typeof p.output === "string"),
   usage: measured,
   queue: (p: Fields): boolean => isName(p.action) && one(p.status, "queued", "removed"),
   drain: (p: Fields): boolean => one(p.barrier, "transport", "settlement", "handover"),
+  // Any measurement has a name. Counts are whole numbers.
   progress: (p: Fields): boolean =>
-    one(p.metric, "loss", "step", "pass", "fail") &&
+    isName(p.metric) &&
     typeof p.value === "number" &&
     Number.isFinite(p.value) &&
-    (p.metric === "loss" || (Number.isSafeInteger(p.value) && p.value >= 0)),
+    (!one(p.metric, "step", "pass", "fail") || (Number.isSafeInteger(p.value) && p.value >= 0)),
 };
 function isCoreName(name: string): name is keyof CorePayloads {
   return Object.hasOwn(CORE, name);

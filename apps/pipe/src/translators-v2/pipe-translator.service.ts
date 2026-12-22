@@ -5,7 +5,12 @@ import type {
   TranslatorOutput,
   TranslatorStreamEvent,
 } from "@seatd/protocol/pipe-translators.types";
-import type { AcceptedNegotiation, PipeTranslator, TranslatorSession } from "./pipe-translator.port.ts";
+import type {
+  AcceptedNegotiation,
+  ClientRefusal,
+  PipeTranslator,
+  TranslatorSession,
+} from "./pipe-translator.port.ts";
 import { emptyTranslatorOutput } from "./translator-wire.policy.ts";
 
 interface OpenTranslatorOptions {
@@ -43,6 +48,10 @@ class ManagedTranslatorSession implements TranslatorSession {
     return this.translator.name;
   }
 
+  get hasEnded(): boolean {
+    return this.translator.hasEnded === true;
+  }
+
   get isClosed(): boolean {
     return this.lifetime.signal.aborted;
   }
@@ -65,6 +74,13 @@ class ManagedTranslatorSession implements TranslatorSession {
       return emptyTranslatorOutput();
     }
     return await this.translator.onClient(line);
+  }
+
+  onRefused(refusal: ClientRefusal): TranslatorOutput | undefined {
+    if (this.lifetime.signal.aborted) {
+      return undefined;
+    }
+    return this.translator.onRefused?.(refusal);
   }
 
   async replace(generation: number, catalog: AdapterCatalog): Promise<TranslatorOutput> {

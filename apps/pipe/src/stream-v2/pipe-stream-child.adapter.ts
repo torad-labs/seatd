@@ -75,17 +75,34 @@ function createGuardedInput(run: StreamV2CaptureRun, rawInput: RelaySink): Relay
   };
 }
 
-function pumpCallerInput(run: StreamV2CaptureRun, relay: Relay, source: AsyncIterable<Uint8Array>): void {
+function messageOf(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+async function endQuietly(input: RelaySink): Promise<void> {
+  try {
+    await input.end();
+  } catch (error: unknown) {
+    process.stderr.write(`seatd-pipe: the program's input was not closed: ${messageOf(error)}\n`);
+  }
+}
+
+function pumpCallerInput(
+  run: StreamV2CaptureRun,
+  call: { readonly relay: Relay; readonly input: RelaySink; readonly source: AsyncIterable<Uint8Array> },
+): void {
   const { generation } = run;
-  void relay.pump(source).catch((error: unknown) => {
-    let detail = String(error);
-    if (error instanceof Error) {
-      detail = error.message;
-    }
+  const { relay, input, source } = call;
+  void relay.pump(source).catch(async (error: unknown) => {
     run.journal.append(
-      { kind: "gap", reason: "stream-incomplete", stream: "stdin", detail },
+      { kind: "gap", reason: "stream-incomplete", stream: "stdin", detail: messageOf(error) },
       { child: generation, at: run.timer.now() },
     );
+    // Nothing more reaches the program, so it is told so rather than left to wait.
+    await endQuietly(input);
   });
 }
 
@@ -126,7 +143,7 @@ function startObservedV2Child(
     standalone = createRelay(guardedInput);
     actions.bindRelayInsert(standalone.insertManaged);
     if (callerInput !== undefined) {
-      pumpCallerInput(run, standalone, callerInput());
+      pumpCallerInput(run, { relay: standalone, input: guardedInput, source: callerInput() });
     }
   }
   const output = forwardDescriptors(capture, session.isManaged, options.isStdoutRelayed === true);
@@ -146,9 +163,12 @@ function startObservedV2Child(
       options.isCandidate,
     );
   } catch (error) {
-    proc.kill("SIGKILL");
-    capture.incomplete("stdout");
-    throw error;
+    if (session.isManaged) {
+      proc.kill("SIGKILL");
+      capture.incomplete("stdout");
+      throw error;
+    }
+    process.stderr.write(`seatd-pipe: no actions reach ${argv[0]} from outside: ${messageOf(error)}\n`);
   }
   return {
     ...wrapped,

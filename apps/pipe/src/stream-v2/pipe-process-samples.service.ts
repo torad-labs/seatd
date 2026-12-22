@@ -12,23 +12,52 @@ interface Samples {
 
 const INTERVAL_MS = 250;
 const SAMPLE_BUDGET = 512;
-interface Snapshot {
-  tracked: Map<number, ProcessFact>;
+/** Reading what a process uses costs far more than seeing that it is there, so only one sample in this many does. */
+const SAMPLES_PER_USE = 4;
+interface Tracked {
+  readonly fact: ProcessFact;
   use: ProcessUse | undefined;
-  root: number;
-  run: Samples;
 }
-function observeOne(processes: ProcessFacts, id: number, snapshot: Snapshot): void {
+interface Watched {
+  readonly tracked: Map<number, Tracked>;
+  readonly root: number;
+  readonly run: Samples;
+  use: ProcessUse | undefined;
+  samples: number;
+}
+function measured(processes: ProcessFacts, id: number): ProcessUse | undefined {
+  const read = processes.use(id);
+  if (read.kind === "known") {
+    return read.value;
+  }
+  return undefined;
+}
+/** A process is recorded when it is first seen and when it is gone. What it used in between goes on its end. */
+function observeOne(processes: ProcessFacts, id: number, watched: Watched): void {
   const {
     root: pid,
     tracked,
     run: { journal, generation: child, timer },
-  } = snapshot;
+  } = watched;
+  const known = tracked.get(id);
+  const isMeasured = watched.samples % SAMPLES_PER_USE === 0;
+  if (known !== undefined) {
+    if (isMeasured) {
+      known.use = measured(processes, id) ?? known.use;
+    }
+    return;
+  }
+  if (id === pid) {
+    if (isMeasured) {
+      watched.use = measured(processes, id) ?? watched.use;
+    }
+    return;
+  }
   const current = processes.fact(id);
   if (current.kind !== "known") {
     return;
   }
-  const measured = processes.use(id);
+  const use = measured(processes, id);
   const check = processes.identity(id);
   if (
     check.kind !== "known" ||
@@ -37,34 +66,16 @@ function observeOne(processes: ProcessFacts, id: number, snapshot: Snapshot): vo
   ) {
     return;
   }
-  if (id === pid) {
-    if (measured.kind === "known") {
-      snapshot.use = measured.value;
-    }
-    return;
-  }
   const { command, parent } = current.value;
-  let event: "snapshot" | "started" = "started";
-  if (tracked.has(id)) {
-    event = "snapshot";
-  }
-  tracked.set(id, current.value);
+  tracked.set(id, { fact: current.value, use });
   journal.append(
-    {
-      kind: "process",
-      event,
-      pid: id,
-      parentPid: parent,
-      command,
-      coverage: "sampled",
-      ...(measured.kind === "known" && { use: measured.value }),
-    },
+    { kind: "process", event: "started", pid: id, parentPid: parent, command, coverage: "sampled" },
     { child, at: timer.now() },
   );
 }
-function retireGone(facts: ProcessFacts, tracked: Map<number, ProcessFact>, run: Samples): void {
+function retireGone(facts: ProcessFacts, tracked: Map<number, Tracked>, run: Samples): void {
   const { journal, generation: child, timer } = run;
-  for (const [id, prior] of tracked) {
+  for (const [id, { fact: prior, use }] of tracked) {
     const now = facts.identity(id);
     if (now.kind === "absent" || (now.kind === "known" && now.value.start !== prior.start)) {
       tracked.delete(id);
@@ -76,6 +87,7 @@ function retireGone(facts: ProcessFacts, tracked: Map<number, ProcessFact>, run:
           parentPid: prior.parent,
           command: prior.command,
           coverage: "sampled",
+          ...(use !== undefined && { use }),
           code: null,
           signal: null,
         },
@@ -92,9 +104,9 @@ function observeProcesses(run: Samples, pid: number): () => ProcessUse | undefin
   if (processes === undefined || start?.kind !== "known") {
     return () => undefined;
   }
-  const tracked = new Map<number, ProcessFact>();
   let cancel: (() => void) | undefined;
-  const snapshot: Snapshot = { root: pid, run, tracked, use: undefined };
+  const watched: Watched = { root: pid, run, tracked: new Map(), use: undefined, samples: 0 };
+  const { tracked } = watched;
   const sample = (): void => {
     retireGone(processes, tracked, run);
     const read = descendantsOf(processes, { root: pid, budget: { processes: SAMPLE_BUDGET } });
@@ -104,8 +116,9 @@ function observeProcesses(run: Samples, pid: number): () => ProcessUse | undefin
     }
     if (read.kind === "known") {
       for (const id of read.value) {
-        observeOne(processes, id, snapshot);
+        observeOne(processes, id, watched);
       }
+      watched.samples += 1;
     }
     cancel = timer.after(INTERVAL_MS, sample);
   };
@@ -113,7 +126,7 @@ function observeProcesses(run: Samples, pid: number): () => ProcessUse | undefin
   return () => {
     cancel?.();
     retireGone(processes, tracked, run);
-    return snapshot.use;
+    return watched.use;
   };
 }
 

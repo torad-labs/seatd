@@ -75,7 +75,7 @@ async function waitForMeter(row: Ready): Promise<void> {
   const deadline = Date.now() + DEADLINE;
   while (Date.now() < deadline) {
     const meter = Bun.file(`${row.directory}/usage.json`);
-    if ((await meter.exists()) && (await meter.text()).includes("seatd_context_tokens")) {
+    if ((await meter.exists()) && (await meter.text()).includes("session/prompt")) {
       return;
     }
     await Bun.sleep(INTERVAL);
@@ -96,7 +96,7 @@ test(
     expect(report.task).toMatchObject({
       tokens: 37,
       contextTokens: 9000,
-      provenances: ["session/prompt", "seatd_context_tokens"],
+      provenances: ["usage_update", "session/prompt"],
     });
     expect(report.task.costUsd).toBeUndefined();
     unwrap(await managed(host, { ...work, op: "archive" }));

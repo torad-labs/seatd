@@ -18,7 +18,7 @@ function folder(): string {
   return mkdtempSync(`${realpathSync("/tmp")}/pv2-r-`);
 }
 
-test("an executable translator rejecting only the closed event fails an otherwise successful launch", async () => {
+test("a translator that fails at the end is said, and a caller that read only part does not see success", async () => {
   const root = folder();
   try {
     const path = `${root}/profile.json`;
@@ -45,7 +45,7 @@ test("an executable translator rejecting only the closed event fails an otherwis
     expect(stdout).toContain('"reply":"order"');
     expect(openPipeJournalReader(dir).reader.after(0).at(-1)).toMatchObject({ kind: "closed", code: 0 });
     expect(code).toBe(1);
-    expect(stderr).toContain("invalid executable translator reply");
+    expect(stderr).toContain("the program goes on without it");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

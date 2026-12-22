@@ -1,7 +1,9 @@
+import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { Entry, Ledger } from "./action-ledger.machine.ts";
 import { configKey } from "./config-tickets.machine.ts";
 
-// The ledger is the queue. An unanswered write holds its lane across restart.
+// The ledger is the queue. An unanswered write holds its lane across restart, unless whoever wrote it
+// queues for itself and only has its writes recorded.
 // send_now can pass messages only as far as the nearest configuration barrier.
 function promoted(rows: readonly Entry[]): Entry | undefined {
   for (const row of rows) {
@@ -14,7 +16,11 @@ function promoted(rows: readonly Entry[]): Entry | undefined {
   }
   return rows[0];
 }
-function selectAction(state: Ledger, isReady: boolean): Entry | undefined {
+function selectAction(
+  state: Ledger,
+  isReady: boolean,
+  holdsLane: (action: PipeAction) => boolean = (): boolean => true,
+): Entry | undefined {
   if (state.isRetired) {
     return undefined;
   }
@@ -26,7 +32,10 @@ function selectAction(state: Ledger, isReady: boolean): Entry | undefined {
   }
   if (
     !isReady ||
-    active.some((row) => row.action.class === "ordinary" && row.receipt.outcome === "uncertain")
+    active.some(
+      (row) =>
+        row.action.class === "ordinary" && row.receipt.outcome === "uncertain" && holdsLane(row.action),
+    )
   ) {
     return undefined;
   }

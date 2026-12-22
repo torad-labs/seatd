@@ -76,7 +76,7 @@ function planAt(cwd: string): WorkflowPlan {
     translator: { facts: ["turnOpened"] },
     sessions: {
       worker: {
-        adapter: "agy",
+        adapter: "acp",
         workspace: "isolated",
         cwd,
         argv: [process.execPath, PEER, JSON.stringify({ prompt: "proof" }), "permission"],

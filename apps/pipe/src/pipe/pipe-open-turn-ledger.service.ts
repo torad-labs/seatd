@@ -1,5 +1,4 @@
 import {
-  type DesktopRequest,
   type InputKey,
   type RequestAnswer,
   resultOwnerOfFrame,
@@ -7,6 +6,14 @@ import {
   type SeatLine,
   seatLineOf,
 } from "./pipe-open-turn.policy.ts";
+import {
+  type Ledger,
+  readMessageState,
+  readSessionState,
+  settleRead,
+  takeEcho,
+  takeInput,
+} from "./pipe-open-turn-inputs.service.ts";
 import {
   anonymousEchoOfFrame,
   ownUserUuidOf,
@@ -21,24 +28,6 @@ import {
  * what a stopped program left open.
  */
 
-/** What one program under the seat has open with Desktop. */
-interface Ledger {
-  isTurnStarted: boolean;
-  /** Whether `system/session_state_changed` last reported the program running (`running`/`requires_action`). */
-  isRunningSaid: boolean;
-  /** Whether the open turn has only echoes the launch had seen before to show for itself: maybe history. */
-  isOnlyReplayed: boolean;
-  readonly pending: Set<InputKey>;
-  /** Repeated echoes of the same generated UUID cannot pay for two identical anonymous inputs. */
-  readonly taken: Set<string>;
-  readonly pendingReceipts: Set<() => void>;
-  /** The current turn's admission, retained after its echo so an interrupted turn can still be identified. */
-  first: InputKey | undefined;
-  readonly desktopAsked: Map<string, DesktopRequest>;
-  readonly programAsked: Set<string>;
-  readonly owed: string[];
-}
-
 /** First-line controls pass through without interception; register their receipts here too. */
 function rememberOnSuccess(ledger: Ledger, line: string, answer: RequestAnswer): void {
   const read = seatLineOf(line);
@@ -49,74 +38,6 @@ function rememberOnSuccess(ledger: Ledger, line: string, answer: RequestAnswer):
       onRefused: (): void => answer.refuse?.(),
     });
   }
-}
-
-function newLedger(): Ledger {
-  return {
-    isTurnStarted: false,
-    isRunningSaid: false,
-    isOnlyReplayed: false,
-    pending: new Set(),
-    taken: new Set(),
-    pendingReceipts: new Set(),
-    first: undefined,
-    desktopAsked: new Map(),
-    programAsked: new Set(),
-    owed: [],
-  };
-}
-
-/** Whether the program runs a turn, or holds a message it has not taken. */
-function isLedgerOpen(ledger: Ledger): boolean {
-  return ledger.isTurnStarted || ledger.pending.size > 0;
-}
-
-/** Whether a turn has begun (by a turn line or `session_state_changed: running`/`requires_action`). */
-function isLedgerStarted(ledger: Ledger): boolean {
-  return ledger.isTurnStarted || ledger.isRunningSaid;
-}
-
-/** Would stopping this turn discard an admission behind it, including one still waiting after the previous result? */
-function hasQueuedInput(ledger: Ledger): boolean {
-  if (ledger.first !== undefined && ledger.pending.has(ledger.first)) {
-    return ledger.pending.size > 1;
-  }
-  return ledger.pending.size > 0;
-}
-
-/** Forgets every turn and message, as when the program is gone. */
-function endTurn(ledger: Ledger): void {
-  ledger.isTurnStarted = false;
-  ledger.isRunningSaid = false;
-  ledger.isOnlyReplayed = false;
-  ledger.pending.clear();
-  for (const remove of ledger.pendingReceipts) {
-    remove();
-  }
-  ledger.pendingReceipts.clear();
-  ledger.taken.clear();
-  ledger.first = undefined;
-}
-
-function openTurn(ledger: Ledger, key: InputKey): void {
-  if (!isLedgerOpen(ledger)) {
-    ledger.first = key;
-  }
-  ledger.pending.add(key);
-}
-
-function takeInput(ledger: Ledger, key: InputKey): void {
-  ledger.pending.delete(key);
-  if (ledger.first === key) {
-    ledger.first = undefined;
-  }
-}
-
-function takeEcho(ledger: Ledger, key: InputKey, uuid: string | undefined): void {
-  if (ledger.first === undefined || ledger.pending.has(ledger.first)) {
-    ledger.first = uuid ?? key;
-  }
-  ledger.pending.delete(key);
 }
 
 /**
@@ -203,7 +124,7 @@ function readResult(ledger: Ledger, frame: SeatFrame): void {
   const owner = resultOwnerOfFrame(frame);
   if (owner === undefined) {
     let key = ledger.first;
-    if (!ledger.isTurnStarted) {
+    if (!(ledger.isTurnStarted || ledger.isIdleSaid)) {
       key = ledger.pending.values().next().value;
     }
     if (key !== undefined) {
@@ -212,6 +133,7 @@ function readResult(ledger: Ledger, frame: SeatFrame): void {
   } else {
     if (owner !== null) {
       ledger.pending.delete(owner);
+      ledger.held.delete(owner);
     }
     if (ledger.first !== undefined && ledger.first !== owner && !ledger.pending.has(ledger.first)) {
       return;
@@ -259,6 +181,7 @@ function readResponse(
   const isWithdrawn = read.isCancelled === true && target !== undefined && ledger.pending.has(target);
   if (isWithdrawn && (read.withdrawn ?? target) === target) {
     takeInput(ledger, target);
+    settleRead(ledger);
     return "withdrawn";
   }
   if (asked?.subtype === "get_context_usage") {
@@ -275,9 +198,11 @@ function readOutput(
   echoes: Set<string>,
 ): TurnUsage["kind"] | undefined {
   if (read.kind === "sessionState") {
-    ledger.isRunningSaid = read.state === "running";
-    // A program that says it runs is at work: its turn is no history.
-    ledger.isOnlyReplayed = ledger.isOnlyReplayed && !ledger.isRunningSaid;
+    readSessionState(ledger, read.state);
+    return undefined;
+  }
+  if (read.kind === "message") {
+    readMessageState(ledger, read);
     return undefined;
   }
   if (read.kind === "turn") {
@@ -299,15 +224,5 @@ function readOutput(
   return undefined;
 }
 
-export type { Ledger, TurnUsage };
-export {
-  endTurn,
-  forgetReplayedTurn,
-  hasQueuedInput,
-  isLedgerOpen,
-  isLedgerStarted,
-  newLedger,
-  openTurn,
-  readOutput,
-  rememberOnSuccess,
-};
+export type { TurnUsage };
+export { forgetReplayedTurn, readOutput, rememberOnSuccess };

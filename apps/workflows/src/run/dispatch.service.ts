@@ -90,7 +90,7 @@ class ManagedDispatch {
         this.store.update(run.id, (graph) =>
           fail(graph, validate(graph, id), {
             at: Date.now(),
-            reason: "session ended before dispatch",
+            reason: `session ended before dispatch: ${receipt.reason ?? "it did not say why"}`,
             isUncertain: effect.fleetAttempt !== undefined,
           }),
         );

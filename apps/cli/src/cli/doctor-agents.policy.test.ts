@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { agentLinesOf, isStatusOffered, predatesChecks } from "./doctor-agents.policy.ts";
+import {
+  agentLinesOf,
+  isStatusOffered,
+  managedSessionLines,
+  predatesChecks,
+} from "./doctor-agents.policy.ts";
 
 /*
  * `seatd doctor` shows what the installed seatd-pipe says of its agent checks. This protects that its lines are
@@ -88,6 +93,13 @@ test("a seatd-pipe whose usage does not offer the checks' status is never asked 
       remediation: "install seatd-pipe from the same release as seatd, so the two read the same records",
     },
   ]);
+});
+
+test("a seatd-pipe that cannot run a workflow's sessions is said, and one that can is not", () => {
+  const before = "usage: seatd-pipe [--name NAME] [--] COMMAND [ARGUMENT ...]";
+
+  expect(managedSessionLines(PIPE, before)).toMatchObject([{ name: "workflow-sessions", status: "warn" }]);
+  expect(managedSessionLines(PIPE, `${before} [--managed-v2 NEW_DIR]`)).toEqual([]);
 });
 
 test("what is wrong with the agent check data is shown, with what to fix", () => {

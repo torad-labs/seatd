@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { decodeOutputFrameBytes, MAX_PIPE_V2_LINE_BYTES } from "@seatd/protocol/pipe-stream-v2";
+import { decodeOutputFrameBytes } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Descriptor, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { until } from "../adapters/host-files/_wait-for-file.ts";
 import { openPipeJournalReader } from "../adapters/host-files/pipe-journal-reader.adapter.ts";
@@ -270,7 +270,7 @@ test.each([false, true])("socket input without caller bytes, registered: %p", as
     });
     expect(new TextDecoder().decode(await firstChunk(launcher.stdout))).toBe("ready\n");
 
-    expect(await submitInput(dir, "x".repeat(MAX_PIPE_V2_LINE_BYTES))).toEqual({ error: "invalid" });
+    expect(await submitInput(dir, "wrong lane", "control")).toEqual({ error: "invalid" });
     // The rejected payload must not reserve its sender/id or kill the receiver.
     const receipt = await submitInput(dir, "via-action-socket");
     expect(receipt).toMatchObject({ id: "act-sock-1", outcome: "accepted" });

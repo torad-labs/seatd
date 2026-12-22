@@ -1,14 +1,14 @@
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isCatalogFact } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { RecordedProtocolLine } from "@seatd/protocol/pipe-recording";
-import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2";
 import type { PipeStreamV2Frame as Frame } from "@seatd/protocol/pipe-stream-v2.types";
+import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import type { TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { DEFAULT_VOLATILE_KEYS } from "../pipe/pipe-protocol-corpus.policy.ts";
 import type { TranslatorSession } from "../translators-v2/pipe-translator.port.ts";
+import { eventOf } from "./pipe-frame-event.policy.ts";
 import { eachRow, equal } from "./pipe-replay.service.ts";
-import { eventOf } from "./pipe-translate.service.ts";
 
 type Source = Pick<PipeAdapter, "catalog"> & Partial<Pick<PipeAdapter, "driver">>;
 class ReplayTranslation {

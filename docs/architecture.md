@@ -66,6 +66,10 @@ flowchart LR
   (`pipeModelSwitches`), without spawning or adopting a seat. A standalone launcher rereads its
   map. Older daemons supply only launch-time routes. A route change does not move a running
   conversation until a model is selected.
+  A switch waits until the running program has finished the messages it was given. The program says so
+  itself for each message, and a launcher still waiting for one while the program is idle asks it
+  something harmless: the answer comes after everything written before it, so a message not heard of
+  by then is over. When the wait does run out, Desktop is told that messages were still waiting to run.
   A model switch stands once the program started for it accepts the switch. Until it answers, messages
   and other switches wait while Desktop's other requests and answers go on to it. With no turn running,
   Stop cancels the person's messages held behind a switch or a typed `/clear`. Each gets one stopped

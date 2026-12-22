@@ -1,8 +1,8 @@
-import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
 import type { ProcessSpec, SeatLauncher } from "#features/seats/seat-launcher.port.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import { formatSeatId, parseSeatId } from "#kernel/seat-id.ts";
+import { formatSeatId } from "#kernel/seat-id.ts";
 import type { Registration } from "./managed.port.ts";
+import { liveEpisode, observe, save, status } from "./managed-observation.service.ts";
 import { spawnRequest } from "./managed-reservation.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
@@ -11,21 +11,6 @@ function failureName(error: unknown): string {
     return error.name;
   }
   return "unknown";
-}
-function save(store: TaskStore, value: Registration): Registration {
-  store.saveLaunch(value);
-  return value;
-}
-function status(
-  store: TaskStore,
-  record: Registration,
-  state: ManagedLaunch["status"],
-  reason?: string,
-): Registration {
-  return save(store, {
-    ...record,
-    receipt: { ...record.receipt, status: state, ...(reason !== undefined && { reason }) },
-  });
 }
 function bind(store: TaskStore, record: Registration, episode: EpisodeId, deps: ManagedDeps): Registration {
   const row = deps.episodes.get(episode);
@@ -101,6 +86,10 @@ function controlledLaunch(deps: ManagedDeps, store: TaskStore, record: Registrat
   };
 }
 async function start(deps: ManagedDeps, store: TaskStore, record: Registration): Promise<Registration> {
+  const problem = await deps.io.launcherProblem();
+  if (problem !== undefined) {
+    return status(store, record, "failed", problem);
+  }
   try {
     deps.io.prepare(record);
   } catch (error) {
@@ -120,62 +109,6 @@ async function start(deps: ManagedDeps, store: TaskStore, record: Registration):
     return status(store, saved, "failed", "missing episode");
   }
   return bind(store, saved, launched.value.episode, deps);
-}
-
-function liveEpisode(deps: ManagedDeps, record: Registration): boolean {
-  const run = deps.features.seats.liveRun(record.seat);
-  return run !== undefined && formatSeatId(run) === record.receipt.episode;
-}
-function offline(deps: ManagedDeps, store: TaskStore, record: Registration): Registration {
-  const { receipt } = record;
-  // A prior daemon's truncated episode is not evidence the process has exited.
-  const id = parseSeatId(receipt.episode ?? "");
-  if (id === undefined) {
-    return record;
-  }
-  const episode = deps.episodes.get(id);
-  if (
-    episode?.terminal !== undefined &&
-    (episode.terminal.reason !== "faultTruncated" || episode.terminal.exit !== undefined)
-  ) {
-    return status(store, record, "exited");
-  }
-  if (receipt.status === "ready") {
-    return status(store, record, "registered");
-  }
-  return record;
-}
-function observe(deps: ManagedDeps, store: TaskStore, record: Registration): Registration {
-  const { receipt } = record;
-  if (receipt.status === "settled" || receipt.status === "failed" || receipt.status === "retiring") {
-    return record;
-  }
-  const seen = deps.io.registration(record);
-  if (!liveEpisode(deps, record)) {
-    return offline(deps, store, record);
-  }
-  if (seen === undefined) {
-    if (receipt.status === "reserved") {
-      return record;
-    }
-    return status(store, record, "reserved");
-  }
-  if (seen.child < (receipt.child ?? 0) || seen.generation < (receipt.generation ?? 0)) {
-    throw new Error("managed generation regressed");
-  }
-  let state: ManagedLaunch["status"] = "registered";
-  if (seen.hasEnded) {
-    state = "exited";
-  } else if (seen.isReady) {
-    state = "ready";
-  }
-  if (receipt.status === state && receipt.child === seen.child && receipt.generation === seen.generation) {
-    return record;
-  }
-  return save(store, {
-    ...record,
-    receipt: { ...receipt, child: seen.child, generation: seen.generation, status: state },
-  });
 }
 
 function continues(deps: ManagedDeps, record: Registration, pid: number): boolean {
@@ -211,7 +144,7 @@ async function adopt(deps: ManagedDeps, store: TaskStore, record: Registration):
     if (receipt.episode === undefined) {
       return await retire(deps, store, record);
     }
-    return status(store, record, "exited");
+    return status(store, record, "exited", deps.io.lastWords(record));
   }
   if (
     life.kind !== "known" ||
@@ -263,7 +196,8 @@ async function retire(deps: ManagedDeps, store: TaskStore, record: Registration)
   // A crash after saving the PID but before episode binding leaves no episode the
   // coordinator could retire. Only a completed scope stop releases that reservation.
   if (latest.receipt.episode === undefined) {
-    return status(store, latest, "failed", "launcher exited before episode registration");
+    const said = deps.io.lastWords(latest) ?? "it said nothing";
+    return status(store, latest, "failed", `launcher exited before episode registration: ${said}`);
   }
   return status(store, latest, "settled");
 }
@@ -285,4 +219,4 @@ function current(deps: ManagedDeps, store: TaskStore, record: Registration): Pro
   return adopt(deps, store, record).then((value: Registration) => observe(deps, store, value));
 }
 
-export { current, liveEpisode, observe, retire, start };
+export { current, retire, start };

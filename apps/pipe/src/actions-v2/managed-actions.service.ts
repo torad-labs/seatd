@@ -4,8 +4,9 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import { actionJournal, launchJournal } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
 import { openActionSocket } from "../adapters/host-files/pipe-action-socket.adapter.ts";
-import type { ActionReply, DaemonBridge } from "./action-server.port.ts";
-import { type ActionPorts, ActionServer } from "./action-server.service.ts";
+import type { ActionLedger } from "./action-ledger.port.ts";
+import type { ActionPorts, ActionReply, DaemonBridge } from "./action-server.port.ts";
+import { ActionServer } from "./action-server.service.ts";
 import { type Registration, reportLaunch, sameRegistration } from "./managed-launch.service.ts";
 
 interface ManagedActions extends Disposable {
@@ -80,9 +81,13 @@ function socketReply(
 // the bridge. A socket peer presents its own grant, never the launcher token.
 function connectManagedActions(
   directory: string,
-  ports: Omit<ActionPorts, "journal"> & { readonly lease: PathLease },
+  ports: Omit<ActionPorts, "journal"> & {
+    readonly lease: PathLease;
+    readonly launches?: ReturnType<typeof launchJournal>;
+    readonly ledger?: ActionLedger;
+  },
 ): ManagedActions {
-  const launches = launchJournal(directory);
+  const launches = ports.launches ?? launchJournal(directory);
   let receiver: ActionServer | undefined;
   const socket = openActionSocket(directory, {
     lease: ports.lease,
@@ -96,7 +101,7 @@ function connectManagedActions(
     }
     const server = new ActionServer(launch, {
       driver: ports.driver,
-      journal: actionJournal(directory),
+      journal: ports.ledger ?? actionJournal(directory),
       ...(ports.canPublish !== undefined && { canPublish: ports.canPublish.bind(ports) }),
       publish: ports.publish.bind(ports),
       fault: ports.fault.bind(ports),

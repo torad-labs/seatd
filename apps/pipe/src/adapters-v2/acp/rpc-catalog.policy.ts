@@ -1,46 +1,44 @@
 import type { AdapterCatalog, PayloadSchema } from "@seatd/protocol/pipe-interfaces.types";
 import { CATALOG } from "../claude-catalog.policy.ts";
 
+/** ACP has no word for a background task or a subagent. */
+const WITHOUT = new Set(["taskStarted", "taskEnded"]);
+const CONVERSATION: AdapterCatalog["facts"] = Object.fromEntries(
+  Object.entries(CATALOG.facts).filter(([name]) => !WITHOUT.has(name)),
+);
 const TEXT = { type: "string" } as const;
 function schema(...required: string[]): PayloadSchema {
   return { type: "object", required, properties: Object.fromEntries(required.map((key) => [key, TEXT])) };
 }
-function catalogOf(adapter: "acp" | "codex"): AdapterCatalog {
-  const settings: Record<string, PayloadSchema> = {};
-  if (adapter === "acp") {
-    settings.set_mode = { type: "object", properties: { value: TEXT, mode: TEXT } };
-    settings.set_model = { type: "object", properties: { value: TEXT, model: TEXT } };
-    settings.set_effort = { type: "object", properties: { value: TEXT, effort: TEXT } };
-  } else {
-    settings.stop_queued = schema("input");
-  }
-  return {
-    adapter,
-    revision: "1",
-    interfaces: ["process@1", "conversation@1", "prompt@1", "task@1", "usage@1", "drain@1"],
-    evidenceKinds: ["protocol", "process", "read", "transcript", "inferred"],
-    facts: {
-      ...CATALOG.facts,
-      processStarted: { type: "object", required: ["process", "parent"] },
-      processExited: { type: "object", required: ["process", "code"] },
-      outputClosed: { type: "object", required: ["process", "isComplete"] },
-      launcherClosed: { type: "object", required: ["isComplete"] },
-      queue: schema("action", "status"),
-      drain: schema("barrier"),
-      session: schema("status"),
-      configuration: { type: "object", required: ["number", "key", "desired", "status"] },
-    },
-    actions: {
-      ...CATALOG.actions,
-      ...settings,
-      steer: schema("text", "turn"),
-      drain: schema("barrier"),
-      open: {
-        type: "object",
-        properties: { model: TEXT, mode: TEXT, effort: TEXT, resume: TEXT, setup: TEXT },
-      },
-    },
-  };
+function setting(key: string): PayloadSchema {
+  return { type: "object", properties: { value: TEXT, [key]: TEXT } };
 }
 
-export { catalogOf };
+const ACP_CATALOG: AdapterCatalog = {
+  adapter: "acp",
+  revision: "2",
+  interfaces: ["process@1", "conversation@1", "prompt@1", "tool@1", "usage@1", "drain@1"],
+  evidenceKinds: ["protocol", "process", "inferred"],
+  facts: {
+    ...CONVERSATION,
+    processStarted: { type: "object", required: ["process", "parent"] },
+    processExited: { type: "object", required: ["process", "code"] },
+    outputClosed: { type: "object", required: ["process", "isComplete"] },
+    launcherClosed: { type: "object", required: ["isComplete"] },
+    queue: schema("action", "status"),
+    drain: schema("barrier"),
+    session: schema("status"),
+    configuration: { type: "object", required: ["number", "key", "desired", "status"] },
+  },
+  actions: {
+    ...CATALOG.actions,
+    ...Object.fromEntries(["mode", "model", "effort"].map((key) => [`set_${key}`, setting(key)])),
+    drain: schema("barrier"),
+    open: {
+      type: "object",
+      properties: { model: TEXT, mode: TEXT, effort: TEXT, resume: TEXT, setup: TEXT },
+    },
+  },
+};
+
+export { ACP_CATALOG };

@@ -79,6 +79,10 @@ class Trace {
       case "taskEnded":
         this.entities.task(fact);
         return;
+      case "toolStarted":
+      case "toolEnded":
+        this.entities.tool(fact);
+        return;
       case "promptOpened":
       case "promptSettled":
         this.entities.prompt(fact);

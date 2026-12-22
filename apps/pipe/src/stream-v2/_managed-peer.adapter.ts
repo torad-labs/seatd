@@ -6,6 +6,7 @@ const threadId = "thread";
 const turnId = "turn";
 const request = 7;
 const CONTEXT = 12;
+const WINDOW = 100;
 const lines = new Lines();
 const decoder = new TextDecoder();
 
@@ -20,6 +21,14 @@ function update(text: string): void {
   });
 }
 let pending: unknown;
+const TURN_MS = 200;
+/** Takes a while over each turn, and is gone at the end of its input as `agy` is, whatever it was doing. */
+function lingeringTurn(id: unknown): void {
+  setTimeout(() => write({ id, result: { stopReason: "end_turn" } }), TURN_MS);
+}
+if (gate === "turns") {
+  process.stdin.on("end", () => process.exit(0));
+}
 function acp(line: string): void {
   const { method, id, params, result } = JSON.parse(line);
   if (method === "initialize") {
@@ -44,6 +53,8 @@ function acp(line: string): void {
           options: [{ kind: "allow_once", optionId: "yes" }],
         },
       });
+    } else if (gate === "turns") {
+      lingeringTurn(id);
     } else {
       write({ id, result: { stopReason: "end_turn" } });
       process.exitCode = 0;
@@ -51,10 +62,9 @@ function acp(line: string): void {
     }
   } else if (id === request && result.outcome.optionId === "yes") {
     update(" approved");
-    write({
-      id: pending,
-      result: { stopReason: "end_turn", ...Object.fromEntries([["seatd_context_tokens", CONTEXT]]) },
-    });
+    const used = { sessionUpdate: "usage_update", used: CONTEXT, size: WINDOW };
+    write({ method: "session/update", params: { sessionId, update: used } });
+    write({ id: pending, result: { stopReason: "end_turn" } });
     process.stdin.pause();
   }
 }

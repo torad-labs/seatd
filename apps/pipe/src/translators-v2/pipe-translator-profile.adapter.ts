@@ -1,6 +1,8 @@
 import type { Fields, InterfaceName } from "@seatd/protocol/pipe-interfaces.types";
 import { isInterface, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { readsClaudeStream } from "../adapters-v2/bridged-program.policy.ts";
+import { timeoutOf } from "../adapters-v2/helper-timeout.policy.ts";
 import { acpTranslator } from "./acp-translator.service.ts";
 import { declarativeTranslator } from "./declarative-translator.service.ts";
 import { desktopTranslator } from "./desktop-translator.service.ts";
@@ -49,7 +51,11 @@ async function layer(value: unknown, signal?: AbortSignal): Promise<PipeTranslat
         shouldForwardOutcomes: spec.shouldForwardOutcomes === true,
       });
     case "executable":
-      return await executableTranslator(names(spec.argv), signal);
+      return await executableTranslator({
+        argv: names(spec.argv),
+        signal,
+        timeoutMs: timeoutOf(spec.timeoutMs),
+      });
     case "declarative":
       return declarativeTranslator(spec);
     default:
@@ -65,7 +71,7 @@ async function selectTranslator(
   // A native Desktop stream already carries the complete client protocol,
   // including control traffic no set of core facts can reconstruct. Synthesise
   // that protocol only for a different wire format (e.g. ACP).
-  if (adapter === "claude-stream" && (value === "desktop" || (isObject(value) && value.kind === "desktop"))) {
+  if (readsClaudeStream(adapter) && (value === "desktop" || (isObject(value) && value.kind === "desktop"))) {
     return passthroughTranslator();
   }
   if (!Array.isArray(value)) {

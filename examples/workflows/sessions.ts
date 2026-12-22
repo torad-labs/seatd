@@ -2,8 +2,8 @@ import { session } from "@seatd/workflow";
 
 function researcherSession(name: string) {
   return session(name, {
-    adapter: "acp",
-    argv: ["agy", "acp"],
+    adapter: "agy",
+    argv: ["agy"],
     cwd: ".",
     workspace: "isolated",
     interfaces: ["conversation@1", "prompt@1", "task@1"],

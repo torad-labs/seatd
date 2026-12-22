@@ -11,23 +11,50 @@ the supported frames from negotiated facts; it cannot invent native-only extensi
 ## Running a driver
 
 ```sh
-seatd-pipe --adapter acp --translator acp -- agy acp
-seatd-pipe --adapter codex --translator filter -- codex app-server
+seatd-pipe --adapter agy -- agy --model claude-antigravity--gem-4-carbon
+seatd-pipe --adapter codex -- codex
+seatd-pipe --adapter acp --translator acp -- some-agent --acp
 seatd-pipe --pipe-profile /path/to/profile.json -- /path/to/program
 ```
 
-These explicit driver commands run standalone and negotiate before starting the program.
-The command after `--` is the actual protocol program, not the Desktop wrapper. Use
+These explicit driver commands run standalone and negotiate before starting the program. `agy` and
+`codex` run the program behind the same bridge a Desktop session gets, so an agent behaves the same
+wherever it runs; name the program itself, and give it the options Claude Code would get, such as
+`--model`. What decides about the bridge goes before the program: `--agy-reads` and
+`--extra-settings`. Their output is Claude Code's stream, read as `claude-stream` reads it. `acp` is for any
+other agent that speaks the Agent Client Protocol: the command after `--` is the protocol program.
+Use
 `--stream-v2 NEW_DIR` to choose the journal. Omit the translator to get `filter`
 for a selected adapter. Without any selection, the ordinary launcher still registers
 with the daemon when available and relays the original program bytes.
 
-Select `acp` (also `agy`), `codex`, `claude-stream`, `raw`, or a JSON adapter object.
+Select `claude-stream`, `agy`, `codex`, `acp`, `raw`, or a JSON adapter object.
 Supply JSONL field selection, a declarative definition or an executable in a resolved
-profile's `pipeAdapter`. The profile file is read at launch and validated again on
-SIGHUP. The running driver remains pinned to its original definition; a new launch
-opens a new instance. For native Claude stream JSON, use replayed user messages:
+profile's `pipeAdapter`. The profile is read at launch and stays as it was read; SIGHUP goes to the
+program like any other signal. For native Claude stream JSON, use replayed user messages:
 without a matching UUID or identified result the driver cannot certify entry.
+
+What an adapter cannot read costs that line and nothing more. It is recorded as the program wrote it,
+an `unreadable` gap says how many there were and why the last one was not read, and reading goes on.
+An adapter that stops, or will not start, leaves an `adapter-stopped` gap, and the program runs to its
+own end without it; only a managed program is ended, since nothing could act on it any more. A
+program that reads no more input leaves a `dropped` gap and is read on. In both cases what a client
+sends from then on is refused, with the reason. A translator that stops is said on stderr, the
+program gets the end of its input, and a launch whose program succeeded exits 1, because its caller
+did not read everything.
+
+A message waits until the program is known to have taken the one before it. Where the program never
+says so, it waits no longer than the end of the next turn, or than the client stays: once the client
+hangs up all it sent goes in, and then the end of the input. A change of a setting is always waited
+for, since what follows is meant for it. An agent spoken to over a protocol, which
+hangs up at that, finishes its turn first. Only a managed launch keeps waiting for the proof.
+
+`tool@1` reports the tool calls of a turn: `toolStarted` with the call's id, tool and input, and
+`toolEnded` with `ok`, `error` or `lost` and what the tool said. `task@1` is for what outlives the
+call that started it. A command in the foreground is a tool call and never a task, and a task has a
+`title` when the program gives it one. A `turnEnded` that did not succeed has no `reply`, and a
+`detail` with what the program said of it. `agy` says that it could not go on, as when its quota is
+spent, in the text of a turn that ends like any other; the `agy` adapter reports that turn as failed.
 
 ### Managed contract
 
@@ -37,8 +64,8 @@ and `SEATD_MANAGED_EPISODE`. No second registration, scope escape or unseated fa
 is attempted. The child never receives caller stdin. Registration creates the two
 private sockets, `owner.token` and the launch receipt. The child number advances
 on spawn. The committed driver generation advances on acceptance: for ACP after
-`initialize` and a successful session open, for Codex after the app-server handshake
-and thread open, for line adapters after driver initialization. A startup refusal
+`initialize` and a successful session open, for every other adapter after driver
+initialization. A startup refusal
 does not enter queued input. The daemon retains the durable seat-to-source binding.
 
 Use the [action socket](../apps/pipe/src/actions-v2/README.md) or the daemon's managed
@@ -67,23 +94,32 @@ Set `pipeTranslator` to a name, object, or a stack (array, base first). Required
 interfaces and actions are negotiated together; failure names the missing capability.
 The `acp` translator serves an editor; `desktop` synthesizes Desktop protocol frames.
 The `filter` translator accepts one JSON client line like
-`{"id":"u1","name":"input","payload":{"text":"hello"}}`. Its object form accepts
+`{"id":"u1","name":"input","payload":{"text":"hello"}}`. A message that does nothing is answered
+with `{"kind":"refused","id":"u1","name":"input","reason":"…"}`: one that is not such a line, names
+an action the program does not take, has a target without a kind and an id, uses an id again for
+another action, or was not admitted. The `filter` client also gets process events. Its object form accepts
 `facts`, `interfaces`, `actions`, `requiredInterfaces`, `requiredActions`,
 `shouldForwardOutput` and `shouldForwardOutcomes`. Filtering changes the projection,
 not the journal. `passthrough` preserves native bytes. With a Claude stream adapter
-it keeps the native user UUID and forwards the original line.
+it keeps the native user UUID and forwards the original line. All such a client writes goes in as it
+wrote it and in that order, also what cannot be recorded or adapted, and none of it waits for a word
+of the program: a client that speaks the protocol queues for itself. With any other adapter the
+client's bytes go in as they are. Only `acp` refuses `passthrough`, since both would speak the
+protocol; use the `acp` translator there.
 
 An executable translator uses `{"kind":"executable","argv":[...]}`. It emits its
 requirements first, then answers each numbered `open`, `stream`, `client`, `replace`
 or `close` request with one JSON line containing the same `sequence`, an array of
-`frames` and an array of `actions`. A declarative translator has `kind:"declarative"`,
+`frames` and an array of `actions`. An executable adapter or translator has 30 seconds for each
+answer, or the `timeoutMs` of its definition. One that takes longer is ended, and the last line of
+its stderr goes into the reason. A declarative translator has `kind:"declarative"`,
 `requirements`, `onFact` frame templates and `onClient` action templates; see
 [the composition examples](../apps/pipe/src/translators-v2/translators-composition.service.test.ts).
 
 ```sh
-seatd-pipe --check --v2 NEW_DIR --adapter codex --translator filter -- codex app-server
-seatd-pipe adapter test codex NEW_DIR/journal.ndjson
-seatd-pipe translator test filter NEW_DIR/journal.ndjson
+seatd-pipe --check --v2 NEW_DIR --adapter codex --translator filter -- codex
+seatd-pipe adapter test codex NEW_DIR
+seatd-pipe translator test filter NEW_DIR
 seatd-pipe translator test passthrough fixtures/desktop-cli-protocol/desktop-session.corpus.jsonl
 ```
 
@@ -93,7 +129,7 @@ conversations additionally need confirmed entry and an isolated successful reply
 every input. The ordinary Desktop `--check` scenarios remain separate.
 
 Adapter replay takes a built-in name or profile file and a complete single-generation
-journal. It replays dispatched actions and program output, compares the causal facts
+journal: its directory, or its file when it has only one. It replays dispatched actions and program output, compares the causal facts
 and checks the exercised interfaces. `--conformance` additionally requires evidence
 for every declared core interface. Translator replay takes a name or profile and
 renders a complete journal, or compares both directions of native Desktop and passthrough
@@ -114,8 +150,8 @@ of a stopped turn. Send decoded program text chunks to `driver.receive` for a dr
 `observer.observe` for read-only collection. They share a parser, so give a chunk to only one of them.
 Mark a last unterminated line with `isFinal`. Keep the retirement facts returned by `replace` before
 recording facts from the new generation. Close the driver on every exit, including errors.
-If a line handler throws, the driver closes permanently. Discard the failed batch and open a new
-adapter before processing more input.
+If a line handler throws, that line is passed over, the facts made from it by then stand, and the
+result's `unread` says so when it is worth saying.
 
 Each fact has an id unique within the source, causal parent fact ids, generation, catalog revision,
 name, evidence and object payload. Journal ordering and source identity belong to the enclosing stream.
@@ -128,11 +164,10 @@ such as `torad/experiment@1` appear in `unchecked` for their publisher's own beh
 
 ## Selecting a profile
 
-`watchAdapterProfile` takes a synchronous reader of one resolved JSON profile and a rejection callback.
-It reads at subscription and again on SIGHUP. Close the subscription to remove its listener. A changed
-definition needs a new catalog revision. Existing instances keep their parser and revision. A missing or
-null `pipeAdapter` opens nothing. Use `"claude-stream"` for native stream JSON with user echoes enabled,
-`"acp"` for ACP JSON-RPC agents, or `"codex"` for Codex app-server agents.
+`openAdapter` opens the adapter that a definition names, for one owner. A changed definition needs a new
+catalog revision. A missing or null `pipeAdapter`, or `"raw"`, opens nothing. Use `"claude-stream"` for
+native stream JSON with user echoes enabled, `"agy"` or `"codex"` for those agents behind their bridge,
+and `"acp"` for any other ACP JSON-RPC agent.
 An input UUID echo or an identified result binds entry. Without either, a write alone remains unconfirmed.
 The adapter retains early reply text until ownership is known. An ambiguous success ends as
 `incomplete`. Native prompt IDs must be unique within a generation because cancellation names only the ID.
@@ -163,16 +198,20 @@ For a line-oriented test runner, this is a complete profile value.
 ```
 
 With `"framing":"jsonl"`, replace a regex with a field match such as `"match":{"job.state":"done"}`.
-A whole string such as `"{job.step}"` selects a value, preserving its JSON type. Line captures use
-numeric keys. A `number:` prefix converts a numeric string. Substitution never evaluates code. Action
-templates produce one JSON value per line. Profiles and their regular expressions are operator-controlled.
+A whole string such as `"{job.step}"` selects a value, preserving its JSON type. In a longer string
+each placeholder is put in as text. Line captures use their number or their name, as in
+`(?<loss>\\S+)` and `"{loss}"`. A `number:` prefix converts a numeric string. A field the line does not
+have, such as an optional group that did not match, is left out of the payload. Any metric name may be
+used in `progress`; `step`, `pass` and `fail` are whole counts. Substitution never evaluates code. An
+action template that is a string is written as plain text with `"framing":"line"`, and as one JSON
+value per line otherwise. Profiles and their regular expressions are operator-controlled.
 Descriptors support JSON Schema object type, required names and property types, with optional descriptions.
 Unsupported validation keywords are rejected.
 
 ## Executable protocol
 
 Use `{"pipeAdapter":{"kind":"executable","argv":["/path/to/adapter","--option"]}}`. The external
-process gets PATH and its argument vector. Choose a trusted program. It runs as the caller, with no
+process gets PATH, HOME, TMPDIR, LANG and its argument vector. Choose a trusted program. It runs as the caller, with no
 sandbox. Pass the launch abort signal to `open` to cancel an outstanding handshake.
 
 The executable writes its catalog first, one UTF-8 JSON object per line. Every following request names
@@ -186,4 +225,5 @@ a monotonically increasing `sequence`, a `generation` and one `kind`.
 Return exactly one object per request with the same `sequence`, a `facts` array, an `input` array of
 newline-terminated program lines, and `outcome` of `accepted`, `entered`, `applied`, `uncertain` or
 `refused`. Refusal requires a reason and empty input. Read-only observation accepts facts alone.
-The host rejects malformed replies and reaps the process. See [the test executable](../apps/pipe/src/adapters-v2/_stdio-peer.adapter.ts).
+The host rejects malformed replies and reaps the process. A fact the catalog does not declare is
+dropped with an `unreadable` gap. See [the test executable](../apps/pipe/src/adapters-v2/_stdio-peer.adapter.ts).

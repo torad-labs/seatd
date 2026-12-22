@@ -125,9 +125,7 @@ async function matchesTemplate(run: Graph, effect: Effect, receipt: ManagedLaunc
     template !== undefined &&
     receipt.declaration === effect.session &&
     isAdapterCatalog(catalog) &&
-    (template.adapter.trimStart().startsWith("{") ||
-      catalog.adapter === template.adapter ||
-      (template.adapter === "agy" && catalog.adapter === "acp")) &&
+    (template.adapter.trimStart().startsWith("{") || catalog.adapter === template.adapter) &&
     template.interfaces.every((name) => catalog.interfaces.some((required) => required === name)) &&
     template.actions.every((name) => Object.hasOwn(catalog.actions, name))
   );

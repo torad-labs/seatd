@@ -183,6 +183,7 @@ function snapshotOfMemory(store: MemoryStore, seq?: number): PipeStreamSnapshot 
   return projectPipeSnapshot({
     frames: store.frames,
     atSeq: target,
+    isAtTip: target === store.frames.length,
     identity: store.identity,
     health: store.state.kind,
     watermarks: Object.fromEntries(store.watermarks),
@@ -259,6 +260,7 @@ function createMemoryPipeJournal(options: MemoryJournalOptions): PipeJournal {
     range: (fromSeq: number, toSeq: number) => rangeOfMemory(store, fromSeq, toSeq),
     after: (cursorSeq: number, readOptions?: { readonly limit?: number }) =>
       afterOfMemory(store, cursorSeq, readOptions),
+    from: (seq: number) => afterOfMemory(store, seq - 1),
     snapshotAt: (seq?: number) => snapshotOfMemory(store, seq),
     acknowledge: (consumer: string, seq: number, ackOptions?: { readonly at?: number }) =>
       acknowledgeMemoryWatermark(store, consumer, seq, ackOptions),

@@ -40,7 +40,7 @@ function recoveryPlan(cwd: string): WorkflowPlan {
     resolver: { pool: ["peer"], attempts: 1, deadlineMs: DEADLINE },
     sessions: {
       peer: {
-        adapter: "agy",
+        adapter: "acp",
         workspace: "isolated",
         cwd,
         argv: [

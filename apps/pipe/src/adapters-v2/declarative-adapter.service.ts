@@ -3,14 +3,13 @@ import { compileProfile } from "./declarative-adapter.policy.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
 import { accepted, lineAdapter, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
-import { framed } from "./pipe-lines.policy.ts";
 
 function declarativeAdapter(spec: unknown): PipeAdapter {
   const profile = compileProfile(spec);
   return lineAdapter(profile.catalog, (source) => ({
     act(action: DriverAction): DriverResult {
       try {
-        return accepted([framed(profile.render(action.name, action.payload))]);
+        return accepted([profile.render(action.name, action.payload)]);
       } catch (error) {
         return refused(String(error));
       }

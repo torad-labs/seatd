@@ -14,6 +14,7 @@ const INTERFACES: readonly CoreInterface[] = [
   "conversation@1",
   "prompt@1",
   "task@1",
+  "tool@1",
   "usage@1",
   "drain@1",
   "progress@1",

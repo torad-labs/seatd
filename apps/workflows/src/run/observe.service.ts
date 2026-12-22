@@ -5,7 +5,7 @@ import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { expire, fail, settle } from "./advance.machine.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { currentEffect } from "./ingress.service.ts";
-import { project, readsFacts } from "./projection.policy.ts";
+import { breakWords, isBreak, project, readsFacts } from "./projection.policy.ts";
 import { digest } from "./values.policy.ts";
 
 interface Reader {
@@ -20,8 +20,8 @@ function acceptFrame(reader: Reader, run: Graph, captured: Captured): boolean {
   const { frame } = captured;
   const effect = currentEffect(run, reader.effect.id);
   const at = Date.now();
-  if (frame.kind === "gap" || frame.kind === "closed") {
-    throw new Error("observation incomplete or closed before the requested fact");
+  if (isBreak(frame)) {
+    throw new Error(`observation incomplete or closed before the requested fact (${breakWords(frame)})`);
   }
   if (frame.seq <= node.after) {
     return false;

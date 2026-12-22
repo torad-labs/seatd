@@ -13,6 +13,8 @@ const STATUS_HINT = "run `seatd-pipe --check --status` for what each agent check
 const UNREAD_HINT = "install seatd-pipe from the same release as seatd, so the two read the same records";
 /** What a `seatd-pipe` that has agent checks lists in its usage. */
 const STATUS_USAGE = "seatd-pipe --check --status";
+/** What one that can run a workflow's sessions lists. */
+const MANAGED_USAGE = "--managed-v2";
 
 type AgentCheckName = "agent-check" | "pipe-builds" | "check-data";
 type AgentCheckStatus = "ok" | "warn";
@@ -71,6 +73,21 @@ function predatesChecks(pipe: string): readonly DoctorCheck[] {
   ];
 }
 
+/** One line when the usage of a `seatd-pipe` does not offer the sessions a workflow starts, and none when it does. */
+function managedSessionLines(pipe: string, usage: string): readonly DoctorCheck[] {
+  if (usage.includes(MANAGED_USAGE)) {
+    return [];
+  }
+  return [
+    {
+      name: "workflow-sessions",
+      status: "warn",
+      detail: `${pipe} is from before workflow sessions, so no workflow can start an agent`,
+      remediation: UNREAD_HINT,
+    },
+  ];
+}
+
 /** The lines in `seatd-pipe --check --status --json`'s output, or one warning saying why there are none. */
 function agentLinesOf(
   pipe: string,
@@ -100,4 +117,4 @@ function agentLinesOf(
 }
 
 export type { AgentCheckName };
-export { agentLinesOf, isStatusOffered, predatesChecks };
+export { agentLinesOf, isStatusOffered, managedSessionLines, predatesChecks };

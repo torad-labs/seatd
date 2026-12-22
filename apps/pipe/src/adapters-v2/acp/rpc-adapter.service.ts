@@ -12,9 +12,6 @@ import type { Lifetime, Session } from "./rpc-session.service.ts";
 interface RpcAdapter extends PipeAdapter {
   // Host observations are separate from the untrusted protocol stream.
   process(generation: number, event: ProcessEvent): readonly AdapterFact[];
-  transcript(output: ProgramOutput & { session: string }): readonly AdapterFact[];
-  // The host settled both ACP and transcript readers for this specific turn.
-  settled(generation: number, turn: string): DriverResult;
 }
 type Factory = (source: Evidence, life: Lifetime) => Session;
 class Driver implements PipeDriver {
@@ -27,7 +24,7 @@ class Driver implements PipeDriver {
     if (!(isName(options.owner) && isName(options.cwd) && isAdapterCatalog(catalog))) {
       throw new Error("invalid adapter options");
     }
-    this.life = { options, processes: new Processes(), returned: [], hasLost: false };
+    this.life = { options, processes: new Processes(), returned: [] };
     this.catalog = catalog;
     this.factory = factory;
   }
@@ -98,17 +95,6 @@ class Driver implements PipeDriver {
     }
     return facts;
   }
-  transcript(output: ProgramOutput & { session: string }): readonly AdapterFact[] {
-    const session = this.live(output.generation);
-    if (session === undefined) {
-      return [];
-    }
-    if (session.session !== output.session) {
-      return [];
-    }
-    session.transcript?.(output);
-    return session.events.facts.splice(0);
-  }
   close(): Promise<void> {
     this.lifetime.abort();
     this.current = undefined;
@@ -121,16 +107,6 @@ function rpcAdapter(options: ConnectionOptions, catalog: AdapterCatalog, factory
     catalog,
     driver,
     process: (generation: number, event: ProcessEvent) => driver.process(generation, event),
-    transcript: (output: ProgramOutput & { session: string }) => driver.transcript(output),
-    settled(generation: number, turn: string): DriverResult {
-      const session = driver.live(generation);
-      if (session?.settled === undefined || session.events.active?.turn !== turn) {
-        return refused("stale turn");
-      }
-      session.settled(turn);
-      session.pump();
-      return session.take();
-    },
     observers: [
       {
         observe: (output: ProgramOutput) => driver.receive(output, false).then((reply) => reply.facts),

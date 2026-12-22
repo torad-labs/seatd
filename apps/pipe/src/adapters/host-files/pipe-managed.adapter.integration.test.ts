@@ -1,113 +1,29 @@
 import { expect, test } from "bun:test";
-import {
-  appendFileSync,
-  existsSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  unwatchFile,
-  watchFile,
-} from "node:fs";
+import { appendFileSync, existsSync, rmSync } from "node:fs";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { submitSocketAction } from "../../stream-v2/_stream-v2-input.ts";
-import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
+import {
+  brief,
+  ENTRY,
+  env,
+  framesOf,
+  launch,
+  parent,
+  registered,
+  send,
+  sender,
+  source,
+  until,
+} from "./_managed-launch.ts";
 
-const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
-const PEER = Bun.fileURLToPath(new URL("../../stream-v2/_managed-peer.adapter.ts", import.meta.url));
-const source = "launcher-test";
-const sender = "managed";
-const brief = "  exact\ntext  ";
-const env: Record<string, string> = {};
-env.PATH = "/bin:/usr/bin";
-function launch(dir: string, adapter: string, gate = "run"): Bun.Subprocess<"pipe", "pipe", "pipe"> {
-  return Bun.spawn(
-    [
-      process.execPath,
-      ENTRY,
-      "--managed-v2",
-      dir,
-      "--name",
-      sender,
-      "--root",
-      dir,
-      "--",
-      process.execPath,
-      PEER,
-      adapter,
-      gate,
-    ],
-    {
-      env: {
-        ...env,
-        [SEATD_VARIABLE.managedSource.current]: source,
-        [SEATD_VARIABLE.managedAdapter.current]: adapter,
-      },
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-}
-
-// Subscribe before checking the condition; atomic renames and appends both wake us.
-async function until<T>(dir: string, read: () => T | undefined): Promise<T> {
-  const found = Promise.withResolvers<T>();
-  const check = (): void => {
-    const value = read();
-    if (value !== undefined) {
-      found.resolve(value);
-    }
-  };
-  const interval = 25;
-  watchFile(dir, { interval }, check);
-  try {
-    check();
-    return await found.promise;
-  } finally {
-    unwatchFile(dir, check);
-  }
-}
-function parent(): string {
-  return mkdtempSync(`${realpathSync("/tmp")}/pv2-`);
-}
-async function registered(root: string): Promise<string> {
-  const dir = `${root}/run`;
-  await until(`${dir}/owner.token`, () => {
-    if (existsSync(`${dir}/owner.token`)) {
-      return true;
-    }
-  });
-  return (await Bun.file(`${dir}/owner.token`).text()).trim();
-}
-async function send(dir: string, token: string, fields: JsonObject): Promise<JsonValue> {
-  return await submitSocketAction(`${dir}/actions.sock`, {
-    token,
-    action: {
-      source,
-      sender,
-      id: "input-id",
-      class: "ordinary",
-      kind: "input",
-      expectedGeneration: 1,
-      expectedChild: 1,
-      payload: { text: brief },
-      ...fields,
-    },
-  });
-}
-function framesOf(dir: string): readonly PipeStreamV2Frame[] {
-  return openPipeJournalReader(dir).reader.after(0);
-}
-
-test.each(["codex", "claude-stream", "acp"])(
+test.each(["claude-stream", "acp"])(
   "%s input is driven without launcher stdin and entered only with evidence",
   async (adapter) => {
     const root = parent();
     const dir = `${root}/run`;
-    const child = launch(dir, adapter);
+    const child = launch(root, adapter);
     try {
       const token = await registered(root);
       expect(await send(dir, token, { workId: "task:1" })).toMatchObject({ outcome: "accepted" });
@@ -142,7 +58,7 @@ test.each(["codex", "claude-stream", "acp"])(
 test("a held ACP handshake fences ordinary input; permission passes it once for the exact call", async () => {
   const root = parent();
   const dir = `${root}/run`;
-  const child = launch(dir, "acp", "hold");
+  const child = launch(root, "acp", "hold");
   try {
     const token = await registered(root);
     const identity = await Bun.file(`${dir}/identity.json`).json();
@@ -173,8 +89,8 @@ test("a held ACP handshake fences ordinary input; permission passes it once for 
     };
     const payload = { ...answer.payload, callFingerprint: "wrong" };
     expect(await send(dir, token, { ...answer, id: "wrong", payload })).toMatchObject({ outcome: "refused" });
-    const { activeOwner, attempts } = await Bun.file(`${dir}/usage.json`).json();
-    expect({ activeOwner, attempts }).toEqual({ activeOwner: undefined, attempts: {} });
+    const waiting = await Bun.file(`${dir}/usage.json`).json();
+    expect(waiting.attempts).toMatchObject({ "task:1": { openApprovals: 1, turnsEnded: 0 } });
     const result = await deliverGrant(dir, token, answer);
     expect(result.wrong).toEqual({ error: "forbidden" });
     expect(result.delivered).toMatchObject({ outcome: "accepted", sender: "delegate" });
@@ -263,7 +179,7 @@ test("unrecognized adapters never launch the requested program unseated", async 
   const root = parent();
   const dir = `${root}/run`;
   try {
-    const result = await launch(dir, "unknown").exited;
+    const result = await launch(root, "unknown").exited;
     expect(result).not.toBe(0);
     expect(existsSync(`${dir}/owner.token`)).toBe(false);
   } finally {

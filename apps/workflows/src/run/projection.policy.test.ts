@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import { project } from "./projection.policy.ts";
+import { breakWords, isBreak, project } from "./projection.policy.ts";
 
 const BASE = { v: 2, source: "src", child: 1, at: 0, seq: 1 } as const;
 const FACT = { ...BASE, kind: "fact", catalogRev: 1, generation: 1, evidence: "protocol" } as const;
@@ -58,4 +58,15 @@ test("failure, prompt and completion evidence survives an empty selector without
     "actionFailed",
     "processExited",
   ]);
+});
+
+test("a line no adapter could read breaks nothing off, and an adapter that stopped does", () => {
+  const unread = { ...BASE, kind: "gap", reason: "unreadable", detail: "not JSON" } as const;
+  expect(isBreak(unread)).toBe(false);
+  expect(project({}, unread)).toBeUndefined();
+  const stopped = { ...BASE, kind: "gap", reason: "adapter-stopped", detail: "no answer" } as const;
+  expect(isBreak(stopped)).toBe(true);
+  expect(project({}, stopped)?.fact).toBe("failure");
+  expect(breakWords(stopped)).toBe("adapter-stopped: no answer");
+  expect(breakWords({ ...BASE, kind: "closed", code: 3, isSealed: true })).toContain("exit code 3");
 });

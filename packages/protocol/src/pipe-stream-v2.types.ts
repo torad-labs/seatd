@@ -6,6 +6,7 @@ type PipeStreamV2Descriptor = "stdout" | "stderr";
 
 type PipeStreamV2Kind = "output" | "process" | "fact" | "action" | "outcome" | "catalog" | "gap" | "closed";
 
+/** `snapshot` is only read: launchers before revision 2 of the recorder wrote what a process used several times a second. */
 type PipeProcessEventKind = "started" | "exited" | "snapshot";
 
 type PipeProcessCoverage = "complete" | "sampled" | "partial";
@@ -29,7 +30,9 @@ type PipeGapReason =
   | "drain-timeout"
   | "post-exit-limit"
   | "append-failed"
-  | "dropped";
+  | "dropped"
+  | "unreadable"
+  | "adapter-stopped";
 
 type PipeGapStream = PipeStreamV2Descriptor | "stdin" | "journal" | "process";
 
@@ -70,9 +73,11 @@ interface PipeCatalogFrameBody {
   readonly kind: "catalog";
   readonly catalogRev: number;
   readonly adapter: string;
+  readonly revision?: string;
   readonly facts: Readonly<Record<string, JsonObject>>;
   readonly actions: Readonly<Record<string, JsonObject>>;
   readonly interfaces: readonly string[];
+  readonly evidenceKinds?: readonly PipeFactEvidence[];
 }
 
 interface PipeFactFrameBody {

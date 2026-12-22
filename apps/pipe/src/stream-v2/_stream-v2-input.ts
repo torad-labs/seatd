@@ -41,7 +41,11 @@ async function submitSocketAction(socketPath: string, payload: JsonValue): Promi
   return await reply.promise;
 }
 
-async function submitInput(dir: string, text: string): Promise<JsonValue> {
+async function submitInput(
+  dir: string,
+  text: string,
+  lane: "ordinary" | "control" = "ordinary",
+): Promise<JsonValue> {
   const token = (await Bun.file(`${dir}/owner.token`).text()).trim();
   const identity: { readonly source: string } = await Bun.file(`${dir}/identity.json`).json();
   return submitSocketAction(`${dir}/actions.sock`, {
@@ -51,7 +55,7 @@ async function submitInput(dir: string, text: string): Promise<JsonValue> {
       id: "act-sock-1",
       source: identity.source,
       expectedGeneration: 1,
-      class: "ordinary",
+      class: lane,
       kind: "input",
       payload: { text },
     },

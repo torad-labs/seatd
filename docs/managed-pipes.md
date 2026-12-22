@@ -28,7 +28,11 @@ policy, seat environment and containment apply. With `SEATD_EXEC_POLICY=profiles
 the daemon also resolves an executable adapter's first argument under that
 policy and pins the approved absolute path before starting the launcher.
 Install `seatd-pipe` beside the daemon or set the daemon's
-`SEATD_MANAGED_LAUNCHER` to its absolute path.
+`SEATD_MANAGED_LAUNCHER` to its absolute path. The two are separate files, so
+before the first launch the daemon reads the usage of the one it finds. If it
+does not offer managed sessions the launch fails with that as its `reason`, and
+`seatd doctor` warns of it. A session that ends early has the launcher's own
+last words in `reason`; they are kept beside its directory in `DIRECTORY.stderr`.
 
 * Retry **the same request** or send `{op:"inspect", launchKey}`. Keys cannot
   be reused with new arguments. The daemon commits the reservation before

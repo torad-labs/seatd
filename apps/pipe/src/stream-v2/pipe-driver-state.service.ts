@@ -14,18 +14,30 @@ class DriverState {
   readonly entities = new Map<string, CurrentEntity>();
   readonly dispatched = new Map<string, PipeAction>();
   readonly interrupts = new Map<string, PipeAction[]>();
+  /** Actions whose write is under way, and what was said of them since. */
+  readonly writing = new Set<string>();
+  readonly said = new Map<string, string>();
   readonly generation: number;
   readonly hasConversation: boolean;
+  readonly hasSession: boolean;
   configuration: PipeAction | undefined;
   readonly readiness = new AbortController();
   get isReady(): boolean {
     return this.readiness.signal.aborted;
   }
 
-  constructor(actions: StreamV2ManagedActions, hasConversation: boolean) {
+  get hasOpenTurn(): boolean {
+    return [...this.entities.values()].some((entity) => entity.kind === "turn");
+  }
+
+  constructor(
+    actions: StreamV2ManagedActions,
+    { hasConversation, hasSession }: { readonly hasConversation: boolean; readonly hasSession: boolean },
+  ) {
     this.actions = actions;
     this.generation = actions.driver.generation;
     this.hasConversation = hasConversation;
+    this.hasSession = hasSession;
   }
 
   ready(): void {
@@ -77,14 +89,37 @@ class DriverState {
       this.interrupts.set(turn, [...(this.interrupts.get(turn) ?? []), action]);
       return true;
     }
-    if (configKey(action.kind) !== undefined || action.kind === "open") {
+    // Only the session's own word settles a setting, so an adapter that never gives it is not waited for.
+    if (this.hasSession && (configKey(action.kind) !== undefined || action.kind === "open")) {
       this.configuration = action;
       return true;
     }
     return false;
   }
 
+  /** What is said of these inputs is not final before the write they need is over. */
+  beginWrite(inputs: readonly string[]): void {
+    for (const input of inputs) {
+      this.writing.add(input);
+    }
+  }
+
+  /** That write is over. What was said of its inputs meanwhile holds only if they went in. */
+  endWrite(inputs: readonly string[], isWritten: boolean): void {
+    for (const input of inputs) {
+      const status = this.said.get(input);
+      this.said.delete(input);
+      if (this.writing.delete(input) && isWritten && status !== undefined) {
+        this.confirm(input, status);
+      }
+    }
+  }
+
   confirm(input: string, status: string): void {
+    if (this.writing.has(input)) {
+      this.said.set(input, status);
+      return;
+    }
     const action = this.dispatched.get(input);
     if (action === undefined) {
       return;
@@ -168,7 +203,6 @@ class DriverState {
       case "turnEnded":
         this.entities.delete(`turn:${fact.payload.turn}`);
         this.settleInterrupts(fact.payload.turn, fact.payload.status);
-
         break;
       case "taskStarted":
         this.entities.set(`task:${fact.payload.task}`, {

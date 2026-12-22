@@ -9,13 +9,10 @@ import {
   unwatchFile,
   watchFile,
 } from "node:fs";
+import { dirname } from "node:path";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { PEER_PATH } from "../../adapters-v2/_stdio-peer.adapter.ts";
-import {
-  openPipeJournalReader,
-  readExistingJournalBytes,
-  scanJournalBytes,
-} from "./pipe-journal-reader.adapter.ts";
+import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 const ENTRY = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
 
@@ -56,8 +53,9 @@ async function untilSampled(path: string, exited: Promise<number>): Promise<void
   const interval = 25;
   const deadline = 10_000;
   const check = (): void => {
-    if (existsSync(path)) {
-      const { frames } = scanJournalBytes(readExistingJournalBytes(path));
+    // The receipt is written after the file is there.
+    if (existsSync(`${dirname(path)}/identity.json`)) {
+      const frames = openPipeJournalReader(dirname(path)).reader.after(0);
       if (frames.some((frame) => frame.kind === "process" && frame.coverage === "sampled")) {
         seen.resolve();
       }
