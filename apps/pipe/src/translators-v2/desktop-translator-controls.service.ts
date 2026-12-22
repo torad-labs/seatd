@@ -67,14 +67,18 @@ function handleInterrupt(host: DesktopControlHost, requestId: string): Translato
   };
 }
 
-/** The interrupt a Stop is still owed, once a turn opens for a message it reached first. */
-function heldInterruptOf(host: DesktopControlHost): TranslatorAction[] {
+/** The interrupt a Stop is still owed, once a turn has message `uuid`: it opened the turn or was taken into it. */
+function heldInterruptOf(host: DesktopControlHost, uuid: string): TranslatorAction[] {
   const { activeTurn } = host;
-  const opener = host.pendingInputs.get(activeTurn?.opener ?? "");
-  if (activeTurn === undefined || opener?.isStopped !== true) {
+  const pending = host.pendingInputs.get(uuid);
+  if (activeTurn === undefined || pending?.isStopped !== true || !pending.isInTurn) {
     return [];
   }
-  opener.isStopped = false;
+  pending.isStopped = false;
+  if (activeTurn.isInterrupted) {
+    return [];
+  }
+  activeTurn.isInterrupted = true;
   return [interruptAction(host, host.nextActionId("interrupt"), activeTurn.turn)];
 }
 

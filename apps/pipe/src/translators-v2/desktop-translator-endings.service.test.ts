@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 import {
   DESKTOP_FULL_CATALOG,
@@ -63,7 +64,8 @@ test("a stopped turn keeps what was said and ends as Claude Code ends one, namin
     makeFact("lost", "toolEnded", { payload: { call: "c1", result: "lost" } }),
     turnEnded({ status: "interrupted", detail: "Working on" }),
   ]);
-  expect(frames.map((frame) => frame.message).filter((message) => message !== undefined)).toEqual([
+  const messages = frames.map((frame) => frame.message).filter(isObject);
+  expect(messages.map(({ role, content }) => ({ role, content }))).toEqual([
     { role: "assistant", content: [{ type: "tool_use", id: "c1", name: "Bash", input: { command: "ls" } }] },
     {
       role: "user",
@@ -125,16 +127,32 @@ test("a Stop before the turn opens interrupts the turn of the message it reached
   expect(later.actions).toEqual([]);
 });
 
-test("a Stop still holds for its message when the program is replaced before the turn opens", async () => {
+test("a Stop still holds for a message given to the program that replaces the one it was sent to", async () => {
   const session = await openDesktop();
   await session.onClient(user("u-1"));
   await session.onClient(asked("stop-1", { subtype: "interrupt" }));
-  await session.replace(2, DESKTOP_FULL_CATALOG);
+  await told(session, [makeFact("r", "input", { payload: { input: "u-1", status: "requeued" } })]);
+  expect((await session.replace(2, DESKTOP_FULL_CATALOG)).frames).toEqual([]);
   const payload = { turn: "2:t1", opener: "u-1" };
   const opened = await session.onStream(
     factEvent(makeFact("o1", "turnOpened", { generation: 2, payload }), 1),
   );
   expect(requireAction(opened.actions)).toMatchObject({ name: "interrupt", payload: { turn: "2:t1" } });
+});
+
+test("a Stop before the turn opens interrupts a turn of the program's own that takes the message in", async () => {
+  const session = await openDesktop();
+  await session.onClient(user("u-1"));
+  await session.onClient(user("u-2"));
+  await session.onClient(asked("stop-1", { subtype: "interrupt" }));
+  const own = makeFact("o1", "turnOpened", { payload: { turn: TURN, opener: null } });
+  expect((await session.onStream(factEvent(own, 1))).actions).toEqual([]);
+  const taken = (input: string): AdapterFact =>
+    makeFact(input, "input", { payload: { input, status: "absorbed", turn: TURN } });
+  const first = await session.onStream(factEvent(taken("u-1"), 2));
+  expect(requireAction(first.actions)).toMatchObject({ name: "interrupt", payload: { turn: TURN } });
+  // The turn is being stopped already, so the second message it takes stops nothing more.
+  expect((await session.onStream(factEvent(taken("u-2"), 2))).actions).toEqual([]);
 });
 
 const LEAVES: readonly {
@@ -164,6 +182,71 @@ for (const { how, leave } of LEAVES) {
     expect(frames[1]?.is_error).toBe(true);
   });
 }
+
+for (const { how, leave } of LEAVES) {
+  test(`an open turn and a message no turn took each end once when the program is ${how}`, async () => {
+    const session = await openDesktop();
+    await session.onClient(user("u-1"));
+    await told(session, [
+      makeFact("o", "turnOpened", { payload: RUNNING }),
+      makeFact("i", "input", { payload: { input: "u-1", status: "entered", turn: TURN } }),
+    ]);
+    await session.onClient(user("u-2"));
+    const frames = parseFrames((await leave(session)).frames);
+    expect(frames.map((frame) => frame.user_message_uuid ?? frame.state)).toEqual(["u-1", "idle", "u-2"]);
+    expect(frames.filter((frame) => frame.type === "result").every((frame) => frame.is_error)).toBe(true);
+    // What the old program says late, or all over again, answers nothing a second time.
+    const late = [
+      turnEnded({ status: "succeeded", reply: "late" }),
+      makeFact("d", "input", {
+        payload: { input: "u-2", status: "dropped" },
+      }),
+    ];
+    expect(await told(session, late)).toEqual([]);
+    expect((await session.close()).frames).toEqual([]);
+  });
+}
+
+test("a message answered as not run is not answered again by a turn that runs it after all", async () => {
+  const session = await openDesktop();
+  await session.onClient(user("u-1"));
+  await session.replace(2, DESKTOP_FULL_CATALOG);
+  const turn = { turn: "2:t1", opener: "u-1" };
+  const frames = await told(session, [
+    makeFact("o", "turnOpened", { generation: 2, payload: turn }),
+    makeFact("e", "turnEnded", {
+      generation: 2,
+      payload: { ...turn, contributors: [], unconfirmed: [], status: "succeeded", reply: "done" },
+    }),
+  ]);
+  const result = frames.find((frame) => frame.type === "result");
+  expect(result?.result).toBe("done");
+  expect(result).not.toHaveProperty("user_message_uuid");
+});
+
+test("a card for a call that came without its arguments says so, and is approved as that", async () => {
+  const session = await openDesktop();
+  const opened = await session.onStream(
+    factEvent(
+      makeFact("p", "promptOpened", {
+        payload: {
+          prompt: "1:p1",
+          native: "n-1",
+          call: "c-1",
+          kind: "permission",
+          owner: "desktop",
+          tool: "Deploy",
+          title: "Deploy the site",
+        },
+      }),
+      1,
+    ),
+  );
+  const [, card] = parseFrames(opened.frames);
+  expect(card?.request).toMatchObject({
+    input: { title: "Deploy the site", note: "The program did not say what this call's arguments are." },
+  });
+});
 
 test("what did not go through is answered under its own id, or said in the transcript when it has none", async () => {
   const session = await openDesktop();

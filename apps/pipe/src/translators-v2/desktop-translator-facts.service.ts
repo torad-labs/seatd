@@ -6,14 +6,8 @@ import {
   cardInputOf,
   sessionStateFrame,
 } from "./desktop-translator.policy.ts";
-import type { OpenPromptCard, PendingInput } from "./desktop-translator.types.ts";
-import {
-  backgroundTasksChangedFrame,
-  type DesktopTaskRecord,
-  taskNotificationFrame,
-  taskStartedFrame,
-  taskTypeFor,
-} from "./desktop-translator-tasks.policy.ts";
+import type { DesktopFactHost, PendingInput } from "./desktop-translator.types.ts";
+import { handleTaskFact } from "./desktop-translator-task-facts.service.ts";
 import {
   assistantTextFrame,
   toolResultFrame,
@@ -26,22 +20,6 @@ import { framedWire } from "./translator-wire.policy.ts";
 
 /** What a call's result says when its turn ended first, so that nobody takes the silence for an empty result. */
 const CUT_CALL_TEXT = "The turn ended while this call was still running.";
-
-interface DesktopFactHost {
-  readonly sessionId: string;
-  readonly pendingInputs: Map<string, PendingInput>;
-  /** The tool calls Desktop was shown that have no result yet. */
-  readonly openCalls: Set<string>;
-  /** Whether a tool call of the open turn was cut off by its end. */
-  isToolCut: boolean;
-  readonly openCards: Map<string, OpenPromptCard>;
-  readonly tasks: Map<string, DesktopTaskRecord>;
-  activeTurn: { readonly turn: string; readonly opener: string | null } | undefined;
-  tokens: number;
-  spendUsd: number;
-  contextTokens: number | undefined;
-  nextUuid(): string;
-}
 
 /** Desktop's own message, shown back to it once: the program has it. */
 function echoOf(host: DesktopFactHost, pending: PendingInput): string[] {
@@ -75,9 +53,14 @@ function handleInputFact(
     case "absorbed":
       pending.isInTurn = true;
       return echoOf(host, pending);
+    case "requeued":
+      pending.isInTurn = false;
+      pending.isRequeued = true;
+      return [];
     case "withdrawn":
     case "dropped":
       host.pendingInputs.delete(input);
+      host.answeredInputs.add(input);
       return [
         unrunMessageFrame(
           host.sessionId,
@@ -95,7 +78,7 @@ function handleTurnOpenedFact(
   fact: Extract<CoreFact, { readonly name: "turnOpened" }>,
 ): string[] {
   const { turn, opener } = fact.payload;
-  host.activeTurn = { turn, opener };
+  host.activeTurn = { turn, opener, isInterrupted: false };
   host.isToolCut = false;
   const running = sessionStateFrame(host.sessionId, "running", { uuid: host.nextUuid() });
   const pending = host.pendingInputs.get(opener ?? "");
@@ -114,7 +97,13 @@ function handleToolFact(
   if (fact.name === "toolStarted") {
     host.openCalls.add(call);
     const { tool: name, input } = fact.payload;
-    return [toolUseFrame(host.sessionId, { id: call, name, input: input ?? {} }, { uuid: host.nextUuid() })];
+    return [
+      toolUseFrame(
+        host.sessionId,
+        { id: call, name, input: input ?? {} },
+        { uuid: host.nextUuid(), model: host.model },
+      ),
+    ];
   }
   // A result for a call Desktop was never shown has nothing to belong to.
   if (!host.openCalls.delete(call)) {
@@ -146,14 +135,18 @@ function handleTurnEndedFact(
 ): string[] {
   const frames: string[] = [];
   const said = saidIn(fact.payload);
+  let userMessageUuid = fact.payload.opener ?? undefined;
+  if (userMessageUuid !== undefined && host.answeredInputs.has(userMessageUuid)) {
+    userMessageUuid = undefined;
+  }
   if (said.length > 0) {
-    frames.push(assistantTextFrame(host.sessionId, said, { uuid: host.nextUuid() }));
+    frames.push(assistantTextFrame(host.sessionId, said, { uuid: host.nextUuid(), model: host.model }));
   }
   frames.push(
     turnResultFrame({
       sessionId: host.sessionId,
       uuid: host.nextUuid(),
-      userMessageUuid: fact.payload.opener ?? undefined,
+      userMessageUuid,
       status: fact.payload.status,
       reply: fact.payload.reply,
       detail: fact.payload.detail,
@@ -220,43 +213,6 @@ function handlePromptFact(
   return frames;
 }
 
-function handleTaskFact(
-  host: DesktopFactHost,
-  fact: Extract<CoreFact, { readonly name: "taskStarted" | "taskEnded" }>,
-): string[] {
-  if (fact.name === "taskStarted") {
-    const record: DesktopTaskRecord = {
-      taskId: fact.payload.task,
-      toolUseId: fact.id,
-      taskType: taskTypeFor(fact.payload.kind),
-      description: `${fact.payload.kind} (${fact.payload.owner})`,
-      owner: fact.payload.owner,
-      parent: fact.payload.parent,
-      stop: fact.payload.stop,
-    };
-    host.tasks.set(record.taskId, record);
-    return [
-      taskStartedFrame(host.sessionId, record, { uuid: host.nextUuid() }),
-      backgroundTasksChangedFrame(host.sessionId, [...host.tasks.values()], { uuid: host.nextUuid() }),
-    ];
-  }
-  const existing = host.tasks.get(fact.payload.task);
-  if (existing === undefined) {
-    return [];
-  }
-  host.tasks.delete(fact.payload.task);
-  let status: "completed" | "failed" | "stopped" = "stopped";
-  if (fact.payload.status === "succeeded") {
-    status = "completed";
-  } else if (fact.payload.status === "failed") {
-    status = "failed";
-  }
-  return [
-    taskNotificationFrame(host.sessionId, existing, { status, uuid: host.nextUuid() }),
-    backgroundTasksChangedFrame(host.sessionId, [...host.tasks.values()], { uuid: host.nextUuid() }),
-  ];
-}
-
 function handleDesktopCoreFact(host: DesktopFactHost, fact: CoreFact): string[] {
   switch (fact.name) {
     case "input":
@@ -288,5 +244,4 @@ function handleDesktopCoreFact(host: DesktopFactHost, fact: CoreFact): string[] 
   }
 }
 
-export type { DesktopFactHost };
 export { handleDesktopCoreFact };

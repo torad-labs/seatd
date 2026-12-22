@@ -100,7 +100,10 @@ function noticeFrame(sessionId: string, content: string, options: { readonly uui
   );
 }
 
-/** What a card shows as its call's input: the call's own, or what is known of a call that came without one. */
+/** Said on a card whose program told no more than that it wants to run something, so nobody takes it for the call. */
+const UNKNOWN_INPUT = "The program did not say what this call's arguments are.";
+
+/** What a card shows as its call's input: the call's own, or what is known of it and that its arguments are not. */
 function cardInputOf(prompt: {
   readonly prompt: string;
   readonly title?: string | undefined;
@@ -111,6 +114,7 @@ function cardInputOf(prompt: {
     wireObject([
       ["prompt", prompt.prompt],
       ["title", prompt.title],
+      ["note", UNKNOWN_INPUT],
     ])
   );
 }

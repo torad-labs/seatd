@@ -1,13 +1,15 @@
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
+import { sessionStateFrame } from "./desktop-translator.policy.ts";
 import type { DesktopControlHost } from "./desktop-translator.types.ts";
 import { controlErrorFrame, controlOkFrame } from "./desktop-translator-replies.policy.ts";
-import { unrunMessageFrame } from "./desktop-translator-turn.policy.ts";
+import { turnResultFrame, unrunMessageFrame } from "./desktop-translator-turn.policy.ts";
 
 /* What became of what Desktop asked or sent, told to it once: whatever got no further is said to have not. */
 
 /** A message that went no further ends as one no turn ran, so that Desktop does not wait on it. */
 function unrunMessage(host: DesktopControlHost, uuid: string, error: string): string {
   host.pendingInputs.delete(uuid);
+  host.answeredInputs.add(uuid);
   return unrunMessageFrame(host.sessionId, { uuid, error }, { uuid: host.nextUuid() });
 }
 
@@ -19,6 +21,43 @@ function refusedClear(host: DesktopControlHost, error: string): string[] {
   }
   host.pendingClear = undefined;
   return [unrunMessage(host, pendingClear.uuid, error)];
+}
+
+/**
+ * The program is gone, so what it had of Desktop's will get no other answer: the open turn ends here, and so does
+ * every message no turn took. One it gave back to be run later is still to be answered, unless it has no successor.
+ */
+function endAbandoned(
+  host: DesktopControlHost,
+  end: { readonly error: string; readonly hasSuccessor: boolean },
+): string[] {
+  const frames: string[] = [];
+  const { activeTurn } = host;
+  if (activeTurn !== undefined) {
+    frames.push(
+      turnResultFrame({
+        sessionId: host.sessionId,
+        uuid: host.nextUuid(),
+        userMessageUuid: activeTurn.opener ?? undefined,
+        status: "lost",
+        reply: null,
+        detail: end.error,
+        tokens: host.tokens,
+        spendUsd: host.spendUsd,
+        contextTokens: host.contextTokens,
+      }),
+      sessionStateFrame(host.sessionId, "idle", { uuid: host.nextUuid() }),
+    );
+    host.activeTurn = undefined;
+  }
+  for (const { uuid, isInTurn, isRequeued } of [...host.pendingInputs.values()]) {
+    if (isInTurn) {
+      host.pendingInputs.delete(uuid);
+    } else if (!(isRequeued && end.hasSuccessor)) {
+      frames.push(unrunMessage(host, uuid, end.error));
+    }
+  }
+  return frames;
 }
 
 /** Everything Desktop asked that has no answer yet is answered, as nobody will answer it later. */
@@ -67,4 +106,4 @@ function handleDesktopControlOutcome(
   return [controlOkFrame(pending.requestId)];
 }
 
-export { handleDesktopControlOutcome, refusePendingControls };
+export { endAbandoned, handleDesktopControlOutcome, refusePendingControls };

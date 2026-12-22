@@ -22,16 +22,28 @@ function messageFrame(
   );
 }
 
-function assistantTextFrame(sessionId: string, text: string, options: { readonly uuid: string }): string {
-  return messageFrame(sessionId, { role: "assistant", content: [{ type: "text", text }] }, options);
+/** Who wrote a message of the turn, and under which id. */
+interface AssistantOptions {
+  readonly uuid: string;
+  readonly model: string;
+}
+
+function assistantFrame(sessionId: string, block: Fields, options: AssistantOptions): string {
+  const { uuid, model } = options;
+  const message = { id: `msg_${uuid}`, type: "message", role: "assistant", model, content: [block] } as const;
+  return messageFrame(sessionId, message, { uuid });
+}
+
+function assistantTextFrame(sessionId: string, text: string, options: AssistantOptions): string {
+  return assistantFrame(sessionId, { type: "text", text }, options);
 }
 
 function toolUseFrame(
   sessionId: string,
   call: { readonly id: string; readonly name: string; readonly input: Fields },
-  options: { readonly uuid: string },
+  options: AssistantOptions,
 ): string {
-  return messageFrame(sessionId, { role: "assistant", content: [{ type: "tool_use", ...call }] }, options);
+  return assistantFrame(sessionId, { type: "tool_use", ...call }, options);
 }
 
 function toolResultFrame(

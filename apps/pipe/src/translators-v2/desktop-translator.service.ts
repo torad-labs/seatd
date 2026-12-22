@@ -17,7 +17,9 @@ import {
 } from "./desktop-translator.policy.ts";
 import type {
   DesktopControlHost,
+  DesktopFactHost,
   OpenPromptCard,
+  OpenTurn,
   PendingControl,
   PendingInput,
 } from "./desktop-translator.types.ts";
@@ -26,8 +28,12 @@ import {
   handleDesktopControlResponse,
   heldInterruptOf,
 } from "./desktop-translator-controls.service.ts";
-import { type DesktopFactHost, handleDesktopCoreFact } from "./desktop-translator-facts.service.ts";
-import { handleDesktopControlOutcome, refusePendingControls } from "./desktop-translator-outcomes.service.ts";
+import { handleDesktopCoreFact } from "./desktop-translator-facts.service.ts";
+import {
+  endAbandoned,
+  handleDesktopControlOutcome,
+  refusePendingControls,
+} from "./desktop-translator-outcomes.service.ts";
 import { clearHandshakeFrames, type DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
 import type {
   ClientRefusal,
@@ -61,12 +67,13 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
   sessionId = "";
   generation = 0;
   model: string;
-  effort: string;
+  effort: string | undefined;
   permissionMode: string;
   hasEmittedInit = false;
   frameSequence = 0;
   actionSequence = 0;
-  activeTurn: { readonly turn: string; readonly opener: string | null } | undefined;
+  readonly answeredInputs = new Set<string>();
+  activeTurn: OpenTurn | undefined;
   pendingClear: DesktopClearRequest | undefined;
   readonly pendingInputs = new Map<string, PendingInput>();
   readonly openCalls = new Set<string>();
@@ -81,7 +88,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
   constructor(options: DesktopTranslatorOptions = {}) {
     this.options = options;
     this.model = options.model ?? "default";
-    this.effort = options.effort ?? "medium";
+    this.effort = options.effort;
     this.permissionMode = options.permissionMode ?? "default";
   }
 
@@ -160,6 +167,7 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
       isDesktops,
       isEchoed: false,
       isInTurn: false,
+      isRequeued: false,
       isStopped: false,
     });
     return {
@@ -197,7 +205,10 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
     }
     const frames = handleDesktopCoreFact(this, event.fact);
     if (event.fact.name === "turnOpened") {
-      return { frames, actions: heldInterruptOf(this) };
+      return { frames, actions: heldInterruptOf(this, event.fact.payload.opener ?? "") };
+    }
+    if (event.fact.name === "input") {
+      return { frames, actions: heldInterruptOf(this, event.fact.payload.input) };
     }
     return { frames, actions: [] };
   }
@@ -215,7 +226,12 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
     const frames = Array.from(this.openCards.keys(), cancelCardFrame);
     this.openCards.clear();
     this.openCalls.clear();
-    this.activeTurn = undefined;
+    frames.push(
+      ...endAbandoned(this, {
+        error: "the program was replaced before it finished this",
+        hasSuccessor: true,
+      }),
+    );
     this.generation = notice.generation;
     if (this.context !== undefined) {
       this.context = {
@@ -232,7 +248,6 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
       );
       if (!isPending && notice.generation === clear.fromGeneration + 1) {
         this.pendingClear = undefined;
-        this.pendingInputs.clear();
         this.tasks.clear();
         this.sessionId = `${clear.oldSessionId}:g${notice.generation}`;
         frames.push(
@@ -254,8 +269,8 @@ class DesktopTranslatorState implements PipeTranslator, DesktopControlHost, Desk
   close(): TranslatorOutput {
     const frames = Array.from(this.openCards.keys(), cancelCardFrame);
     this.openCards.clear();
-    this.activeTurn = undefined;
-    frames.push(...refusePendingControls(this, "the session closed before it was answered"));
+    const error = "the session closed before this was finished";
+    frames.push(...endAbandoned(this, { error, hasSuccessor: false }), ...refusePendingControls(this, error));
     return { frames, actions: [] };
   }
 }

@@ -17,6 +17,14 @@ interface OpenPromptCard {
   readonly callFingerprint?: string;
 }
 
+/** The turn the program has open. */
+interface OpenTurn {
+  readonly turn: string;
+  readonly opener: string | null;
+  /** A Stop that came before the turn has already interrupted it. */
+  isInterrupted: boolean;
+}
+
 /** A message Desktop sent, until the turn it is part of ends. */
 interface PendingInput {
   readonly uuid: string;
@@ -25,6 +33,8 @@ interface PendingInput {
   readonly isDesktops: boolean;
   isEchoed: boolean;
   isInTurn: boolean;
+  /** The program gave it back to be run later, by itself or by what replaces it. */
+  isRequeued: boolean;
   /** A Stop reached it before any turn was open, so the turn it opens is interrupted at once. */
   isStopped: boolean;
 }
@@ -35,6 +45,24 @@ interface PendingControl {
   readonly requestedValue?: string;
 }
 
+interface DesktopFactHost {
+  readonly sessionId: string;
+  readonly model: string;
+  readonly pendingInputs: Map<string, PendingInput>;
+  /** The tool calls Desktop was shown that have no result yet. */
+  readonly openCalls: Set<string>;
+  /** Whether a tool call of the open turn was cut off by its end. */
+  isToolCut: boolean;
+  readonly openCards: Map<string, OpenPromptCard>;
+  readonly tasks: Map<string, DesktopTaskRecord>;
+  readonly answeredInputs: Set<string>;
+  activeTurn: OpenTurn | undefined;
+  tokens: number;
+  spendUsd: number;
+  contextTokens: number | undefined;
+  nextUuid(): string;
+}
+
 interface DesktopControlHost {
   readonly context: TranslatorSessionContext | undefined;
   readonly sessionId: string;
@@ -43,12 +71,15 @@ interface DesktopControlHost {
   readonly tasks: Map<string, DesktopTaskRecord>;
   readonly pendingControls: Map<string, PendingControl>;
   readonly pendingInputs: Map<string, PendingInput>;
-  readonly activeTurn: { readonly turn: string; readonly opener: string | null } | undefined;
+  /** Messages that were answered as never run, which no later turn may answer again. */
+  readonly answeredInputs: Set<string>;
+  activeTurn: OpenTurn | undefined;
   readonly tokens: number;
   readonly spendUsd: number;
   readonly contextTokens: number | undefined;
   model: string;
-  effort: string;
+  /** The effort in force, once it is known. */
+  effort: string | undefined;
   permissionMode: string;
   hasEmittedInit: boolean;
   pendingClear: DesktopClearRequest | undefined;
@@ -62,4 +93,4 @@ interface DesktopControlHost {
   ): TranslatorAction;
 }
 
-export type { DesktopControlHost, OpenPromptCard, PendingControl, PendingInput };
+export type { DesktopControlHost, DesktopFactHost, OpenPromptCard, OpenTurn, PendingControl, PendingInput };
