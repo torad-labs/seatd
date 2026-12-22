@@ -66,6 +66,8 @@ function lastWords(record: Registration): string | undefined {
 const LAUNCHER_FLAG = "--managed-v2";
 /** What a launcher that starts a session's terminal in the session's group lists. */
 const GROUPED_TERMINAL = "--terminal [--root PATH] [--group GROUP]";
+/** Has a launcher record which process its program is and how that ended, which a session that comes back needs. */
+const RECORD_PROGRAM = "--record-program";
 const USAGE_MS = 10_000;
 const MS_PER_SECOND = 1000;
 const MAX_USAGE = 1_048_576;
@@ -104,7 +106,7 @@ const ABLE = new Map<string, string>();
  */
 async function launcherProblem(
   launcher: string,
-  { hasGroupedTerminal }: Parameters<ManagedIo["launcherProblem"]>[0],
+  { hasGroupedTerminal, isRestored }: Parameters<ManagedIo["launcherProblem"]>[0],
 ): Promise<string | undefined> {
   const file = statSync(launcher, { throwIfNoEntry: false });
   if (file === undefined || !launcher.startsWith("/")) {
@@ -127,6 +129,9 @@ async function launcherProblem(
   // An older one takes the group and starts the terminal outside it, saying nothing.
   if (hasGroupedTerminal && !offered.includes(GROUPED_TERMINAL)) {
     return `${launcher} cannot start a session's terminal in a group: install seatd-pipe from the same release as this daemon`;
+  }
+  if (isRestored && !offered.includes(RECORD_PROGRAM)) {
+    return `${launcher} cannot say how a session ended, so it cannot come back: install seatd-pipe from the same release as this daemon`;
   }
 }
 function persist(path: string, text: string): void {
@@ -159,10 +164,13 @@ function start(
   // A file, since the launcher may outlive this daemon and a pipe would not. It says little: what the program itself
   // writes goes into its journal.
   persist(wordsOf(directory), "");
-  const placement: string[] = [];
+  const flags: string[] = [];
   if (group !== undefined) {
     // The scope is in the group already. This is for the terminal the launcher may start beside itself.
-    placement.push("--group", group);
+    flags.push("--group", group);
+  }
+  if (record.request.restore === true) {
+    flags.push(RECORD_PROGRAM);
   }
   const child = Bun.spawn(
     [
@@ -174,7 +182,7 @@ function start(
       owner.seat,
       "--root",
       options.root,
-      ...placement,
+      ...flags,
       "--",
       spec.executable,
       ...spec.args,

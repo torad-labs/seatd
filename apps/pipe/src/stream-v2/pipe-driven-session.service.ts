@@ -55,6 +55,8 @@ interface DrivenOptions {
   readonly episode: string;
   readonly argv: readonly string[];
   readonly isManaged: boolean;
+  /** Whether `program.json` says which process the program is, and how it ended once it has. */
+  readonly isProgramRecorded: boolean;
   readonly processEvents: PipeStreamV2Options["processEvents"];
 }
 const FAILED = 1;
@@ -157,6 +159,34 @@ function saveCatalog({ adapter, directory, isManaged }: Configured, err: (line: 
   }
 }
 
+/**
+ * Which process the program is, so that a daemon the launcher did not outlive can tell whether it still runs, and how it
+ * ended: its own exit, not the launcher's, which may fail for reasons of its own.
+ */
+function recordProgram(
+  deps: PipeRunDeps,
+  { directory, isProgramRecorded }: DrivenOptions,
+  child: PipeChild,
+): Promise<void> | undefined {
+  if (!isProgramRecorded) {
+    return undefined;
+  }
+  const life = deps.processes?.identity(child.pid);
+  const program = { pid: child.pid, ...(life?.kind === "known" && { start: life.value.start }) };
+  const path = `${directory}/program.json`;
+  writePrivateJsonAtomic(path, program);
+  return child.exited.then(({ code, signal }) => {
+    try {
+      writePrivateJsonAtomic(path, {
+        ...program,
+        exit: { ...(code !== undefined && { code }), ...(signal !== undefined && { signal }) },
+      });
+    } catch (error) {
+      deps.err(`seatd-pipe: how the program ended was not recorded: ${describeError(error)}`);
+    }
+  });
+}
+
 async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Configured): Promise<number> {
   const { opened, adapter, argv } = options;
   let child: PipeChild | undefined;
@@ -171,6 +201,7 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
   void options.unrecorded.then((reason) => fail(new Error(`it is no longer recorded: ${reason}`)), fail);
   let translation: Translation | undefined;
   let code: number | undefined;
+  let recorded: Promise<void> | undefined;
   try {
     saveCatalog(options, deps.err);
     child = stream.start(argv, {
@@ -179,6 +210,7 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
       isRelayed: handlesInput(options),
       isStdoutRelayed: adapter !== undefined || opened !== undefined,
     });
+    recorded = recordProgram(deps, options, child);
     if (opened !== undefined) {
       translation = new Translation(opened.session, stream, {
         err: deps.err,
@@ -209,6 +241,7 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
     code = FAILED;
     throw error;
   } finally {
+    await recorded;
     try {
       await stream.close(code);
     } finally {

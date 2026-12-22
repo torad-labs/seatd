@@ -30,6 +30,15 @@ test.each(["session", "off"])("take --agy-reads %s without consuming the command
   });
 });
 
+test("only a managed launch records its program", () => {
+  const managed = ["--managed-v2", "/tmp/run", "--name", "writer", "--root", "/tmp"];
+  expect(pipeOptionsOf([...managed, "--record-program", "--", "cat"])).toMatchObject({
+    isProgramRecorded: true,
+    command: "cat",
+  });
+  expect(pipeOptionsOf(["--record-program", "--", "cat"])).toBe("usage");
+});
+
 describe("seatd-pipe's launcher options and program arguments", () => {
   test("take the launcher's words, then hand every word from the program on to it", () => {
     expect(pipeOptionsOf(["--program", "desktop", "--group", "desktop", CLAUDE, ...CLAUDE_ARGS])).toEqual({

@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "@seatd/host/_seated-tests";
 import { readFleetReply } from "@seatd/protocol/fleet";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
-import { MANAGED_CAPABILITY, MANAGED_LAUNCH_GROUP_CAPABILITY } from "@seatd/protocol/managed-pipes";
+import {
+  MANAGED_CAPABILITY,
+  MANAGED_LAUNCH_GROUP_CAPABILITY,
+  MANAGED_LAUNCH_RESTORE_CAPABILITY,
+} from "@seatd/protocol/managed-pipes";
 import type { WireFailure } from "@seatd/protocol/protocol-result";
 import { VERB_ADDED_CAPABILITIES } from "@seatd/protocol/verbs";
 import type { DaemonExtensions } from "#composition/daemon-root.ts";
@@ -186,9 +190,12 @@ describe("claims left seatd (17-evaluation-layer.md section 6.1)", () => {
   // hello alone differs, by `kill-episode-label` and each capability added since appended at the end of
   // its list, decided changes (19-contracts.md sections 3.1 and 3.2): the hello's list may grow only at its
   // end.
+  const ManagedHello = [...new Set(Object.values(MANAGED_CAPABILITY))].filter(
+    (capability) => capability !== MANAGED_LAUNCH_RESTORE_CAPABILITY,
+  );
   const claimsOffHello =
     '{"ok":true,"result":{"authenticated":true,"protocolVersion":1,' +
-    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...new Set(Object.values(MANAGED_CAPABILITY)), "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY])},` +
+    `"capabilities":${JSON.stringify([...CORE_HELLO, "task-signals-v1", "fleet-v1", "attempt-leases-v1", ...ManagedHello, "process-events-v1", MANAGED_LAUNCH_GROUP_CAPABILITY, MANAGED_LAUNCH_RESTORE_CAPABILITY])},` +
     '"writeEnc":["latin1","base64"]}}';
 
   test("the default hello offers task signals after the core, but no claim-window-close", async () => {

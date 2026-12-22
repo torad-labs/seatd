@@ -7,7 +7,11 @@ import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 function save(store: TaskStore, value: Registration): Registration {
   store.saveLaunch(value);
-  return value;
+  if (value.receipt.restore === undefined) {
+    return value;
+  }
+  // The store keeps an end of the restoring that came meanwhile.
+  return store.launch(value.request.launchKey) ?? value;
 }
 function status(
   store: TaskStore,

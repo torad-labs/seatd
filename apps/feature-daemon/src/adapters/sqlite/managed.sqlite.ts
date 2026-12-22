@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS managed (
  origin TEXT UNIQUE, open INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS managed_seat ON managed(seat) WHERE open=1;
 CREATE UNIQUE INDEX IF NOT EXISTS managed_session ON managed(session) WHERE open=1;
+CREATE TABLE IF NOT EXISTS managed_earlier (
+ source TEXT PRIMARY KEY, launch TEXT NOT NULL, origin TEXT UNIQUE, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS earlier_launch ON managed_earlier(launch);
 CREATE TABLE IF NOT EXISTS managed_deliveries (message TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS managed_work (
  source TEXT NOT NULL,generation INTEGER NOT NULL,work TEXT NOT NULL,
@@ -124,36 +127,85 @@ function deliveries(database: () => Database): Pick<ManagedStore, "delivery" | "
   };
 }
 
+/** Whether a launch keeps its seat and session: it runs, is not known to have ended, or is to come back. */
+function isOpen({ cancelling, receipt: { status, restore } }: Registration): boolean {
+  return (
+    cancelling !== undefined ||
+    (status !== "failed" && status !== "settled") ||
+    (restore !== undefined && restore.state !== "ended")
+  );
+}
+
+/** What a launch that came back was before: each lost episode as it ended, which nothing changes any more. */
+function restoring(
+  database: () => Database,
+  launchOf: (key: string) => Registration | undefined,
+): Pick<ManagedStore, "saveLaunch" | "succeed" | "earlier"> {
+  function write(value: Registration): void {
+    const { launchKey, session, seat, origin } = value.receipt;
+    database()
+      .query<never, [string, string, string, string | null, number, string]>(
+        `INSERT INTO managed(launch,session,seat,origin,open,body) VALUES (?,?,?,?,?,?)
+ ON CONFLICT(launch) DO UPDATE SET origin=excluded.origin,open=excluded.open,body=excluded.body`,
+      )
+      .run(launchKey, session, seat, origin ?? null, Number(isOpen(value)), JSON.stringify(value));
+  }
+  return {
+    saveLaunch(value: Registration): void {
+      if (value.receipt.restore === undefined) {
+        write(value);
+        return;
+      }
+      const prior = launchOf(value.receipt.launchKey);
+      if (prior !== undefined && prior.source !== value.source) {
+        throw new Error("a later episode of the managed launch has begun");
+      }
+      const ended = prior?.receipt.restore;
+      if (ended?.state !== "ended") {
+        write(value);
+        return;
+      }
+      // An end is final. A step that began before it still holds the launch as it was then.
+      write({ ...value, receipt: { ...value.receipt, restore: ended } });
+    },
+    succeed(prior: Registration, next: Registration): void {
+      const { launchKey, origin } = prior.receipt;
+      const body: Registration = { ...prior, receipt: { ...prior.receipt, status: "settled" } };
+      database()
+        .query<never, [string, string, string | null, string]>("INSERT INTO managed_earlier VALUES (?,?,?,?)")
+        .run(prior.source, launchKey, origin ?? null, JSON.stringify(body));
+      write(next);
+    },
+    earlier: (key: string) =>
+      database()
+        .query<Row, [string]>("SELECT body FROM managed_earlier WHERE launch=? ORDER BY rowid DESC")
+        .all(key)
+        .map((row: Row): Registration => JSON.parse(row.body)),
+  };
+}
+
 function managedStore(database: () => Database): ManagedStore {
+  const launch = (id: string): Registration | undefined =>
+    record(database().query<Row, [string]>("SELECT body FROM managed WHERE launch=?").get(id));
   return {
     ...earlyReleases(database),
+    ...restoring(database, launch),
     ...metering(database),
     ...deliveries(database),
-    launch: (id: string) =>
-      record(database().query<Row, [string]>("SELECT body FROM managed WHERE launch=?").get(id)),
+    launch,
     origin: (id: string) =>
-      record(database().query<Row, [string]>("SELECT body FROM managed WHERE origin=?").get(id)),
+      record(
+        database()
+          .query<Row, [string]>(
+            "SELECT body FROM managed WHERE origin=?1 UNION ALL SELECT body FROM managed_earlier WHERE origin=?1",
+          )
+          .get(id),
+      ),
     openLaunches: () =>
       database()
         .query<Row, []>("SELECT body FROM managed WHERE open=1")
         .all()
         .map((row: Row): Registration => JSON.parse(row.body)),
-    saveLaunch(value: Registration): void {
-      const { launchKey, session, seat, status, origin } = value.receipt;
-      database()
-        .query<never, [string, string, string, string | null, number, string]>(
-          `INSERT INTO managed(launch,session,seat,origin,open,body) VALUES (?,?,?,?,?,?)
- ON CONFLICT(launch) DO UPDATE SET origin=excluded.origin,open=excluded.open,body=excluded.body`,
-        )
-        .run(
-          launchKey,
-          session,
-          seat,
-          origin ?? null,
-          Number(value.cancelling !== undefined || (status !== "failed" && status !== "settled")),
-          JSON.stringify(value),
-        );
-    },
     canHandover: (value: Registration, id: string) => canHandover(database(), value, id),
     bundle(id: string): Reservation | undefined {
       const row = database().query<Row, [string]>("SELECT body FROM bundles WHERE bundle=?").get(id);

@@ -6,7 +6,8 @@ import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { PipeAdapterSpec } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
-import type { ManagedIo, Registration } from "../../extensions/fleet/managed.port.ts";
+import { isJsonRecord } from "#kernel/json-shape.ts";
+import type { ManagedIo, ProgramRecord, Registration } from "../../extensions/fleet/managed.port.ts";
 import { readPrivateText as read, readBoundedJsonRecord } from "./bounded-record.ts";
 import { adapterOf, lastWords, launcherProblem, start } from "./managed-launcher.adapter.ts";
 
@@ -57,7 +58,11 @@ function prepare(record: Registration): void {
   if (lstatSync(directory, { throwIfNoEntry: false }) !== undefined) {
     throw new Error("managed directory already exists");
   }
-  if (record.request.template.workspace === "isolated") {
+  // A session that comes back finds its workspace as it left it. One that is gone is not replaced by an empty one.
+  const isMade =
+    record.run !== undefined ||
+    (record.request.restore === true && lstatSync(cwd, { throwIfNoEntry: false }) !== undefined);
+  if (record.request.template.workspace === "isolated" && !isMade) {
     mkdirSync(cwd, { mode: OWNER_DIR });
   }
   if (!statSync(cwd).isDirectory()) {
@@ -102,6 +107,37 @@ function registration(record: Registration): ReturnType<ManagedIo["registration"
       generation === child &&
       metadata.health === "active" &&
       isPrivate(`${directory}/actions.sock`, "socket"),
+  };
+}
+
+function exitOf(value: unknown): ProgramRecord["exit"] {
+  if (!isJsonRecord(value)) {
+    return;
+  }
+  const { code, signal } = value;
+  return {
+    ...(typeof code === "number" && { code }),
+    ...(typeof signal === "string" && { signal }),
+  };
+}
+function program(record: Registration): ProgramRecord | undefined {
+  const { directory } = record.receipt;
+  if (!isPrivate(directory, "directory")) {
+    return;
+  }
+  const saved = readBoundedJsonRecord(`${directory}/program.json`, SMALL_RECORD, {
+    isExpectedFsError: (error: unknown) =>
+      error instanceof Error && "code" in error && error.code === "ENOENT",
+  });
+  const pid = saved?.pid;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1) {
+    return;
+  }
+  const exit = exitOf(saved?.exit);
+  return {
+    pid,
+    ...(typeof saved?.start === "string" && { start: saved.start }),
+    ...(exit !== undefined && { exit }),
   };
 }
 
@@ -204,6 +240,7 @@ function managedFiles(options: {
   | "lastWords"
   | "prepare"
   | "registration"
+  | "program"
   | "credential"
   | "launcherPid"
   | "history"
@@ -223,6 +260,7 @@ function managedFiles(options: {
     lastWords,
     prepare,
     registration,
+    program,
     credential,
     usage,
     watchUsage,

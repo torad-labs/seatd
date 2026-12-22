@@ -29,6 +29,23 @@ interface Registration {
   readonly lastWork?: string;
   readonly lastAdmission?: string;
   readonly canReuse?: boolean;
+  /** Of a launch that comes back, once an episode of it was started. */
+  readonly run?: LaunchRun;
+}
+/** The current episode of a launch that comes back, as it was started: what a later daemon proves its end by. */
+interface LaunchRun {
+  /** The host's boot it was started in, where the host tells. */
+  readonly bootId?: string;
+  readonly containment?: SeatScopes["containment"];
+  /** Wall time in ms. */
+  readonly at: number;
+}
+/** The program under a launcher, by the launcher's own record of it. */
+interface ProgramRecord {
+  readonly pid: number;
+  readonly start?: string;
+  /** How it ended, once the launcher saw it end. */
+  readonly exit?: { readonly code?: number; readonly signal?: string };
 }
 interface Reservation {
   readonly owner: string;
@@ -59,9 +76,15 @@ interface ManagedStore {
   measured(source: string, reading: Measured): MeterAttempt | undefined;
   workLaunch(task: MeterAttempt): Registration | undefined;
   launch(key: string): Registration | undefined;
+  /** The launch whose current episode, or an earlier one, began as this seat episode. */
   origin(id: string): Registration | undefined;
   openLaunches(): readonly Registration[];
+  /** An end of a launch's restoring is final here: what is saved over it keeps it. */
   saveLaunch(record: Registration): void;
+  /** Puts `next`, a new episode, in the place of `prior`, which stays readable as an earlier one. */
+  succeed(prior: Registration, next: Registration): void;
+  /** The launch's lost episodes, the newest first. */
+  earlier(launchKey: string): readonly Registration[];
   canHandover(record: Registration, drainId: string): boolean;
   bundle(id: string): Reservation | undefined;
   reserve(record: Reservation): void;
@@ -70,6 +93,10 @@ interface ManagedStore {
   isFenced(owner: string, bundle: string): boolean;
   slot(id: string): string | undefined;
   reserved(): number;
+}
+interface ManagedRetry {
+  run(): Promise<void>;
+  stop(): void;
 }
 interface ManagedIo {
   readonly root: string;
@@ -84,9 +111,20 @@ interface ManagedIo {
   watchUsage(record: Registration, changed: (error?: unknown) => void): () => void;
   /**
    * Why the session cannot start with the launcher installed here, if it cannot. `hasGroupedTerminal`: the launcher
-   * has to start the session's terminal in the session's group.
+   * has to start the session's terminal in the session's group. `isRestored`: it has to record its program.
    */
-  launcherProblem(session: { readonly hasGroupedTerminal: boolean }): Promise<string | undefined>;
+  launcherProblem(session: {
+    readonly hasGroupedTerminal: boolean;
+    readonly isRestored: boolean;
+  }): Promise<string | undefined>;
+  /** What the launcher of a launch that comes back recorded of its program. */
+  program(record: Registration): ProgramRecord | undefined;
+  /** The host's current boot, where the host tells. */
+  bootId(): string | undefined;
+  /** Whether the user's service manager is stopping as a whole, and would end anything started now. */
+  isHostStopping(): Promise<boolean>;
+  /** Runs `attempt` while the daemon serves, and again after growing waits while it says that something is left. */
+  retrying(attempt: () => Promise<boolean>): ManagedRetry;
   /** The adapter the session asks for: its own, or the one its program's profile names, if any. */
   adapterOf(record: Registration): string | undefined;
   /** How the transcript of the program at `executable` ends a turn, when its harness profile says. */
@@ -117,11 +155,14 @@ interface ManagedIo {
 
 export type {
   Launch,
+  LaunchRun,
   ManagedDelivery,
   ManagedIo,
+  ManagedRetry,
   ManagedStore,
   Measured,
   MeterAttempt,
+  ProgramRecord,
   Registration,
   Reservation,
 };

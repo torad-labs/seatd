@@ -17,6 +17,8 @@ interface TerminalDeps {
     readonly seats: Pick<ManagedDeps["features"]["seats"], "awaitSpawns" | "kill" | "summary">;
   };
   readonly io: Pick<ManagedDeps["io"], "facts" | "logger">;
+  /** Told once a session's launcher has ended, and its terminal with it. */
+  onEnded?(): void;
 }
 type Session = Pick<Registration, "seat" | "source" | "adapter" | "request">;
 
@@ -72,6 +74,7 @@ async function endWith(
     await deps.features.seats.awaitSpawns(terminalOf(record.seat));
   }
   await endTerminal(deps, record);
+  deps.onEnded?.();
 }
 
 /** `launcher`, for a session whose terminal is to end as soon as the launcher has, however that ended. */

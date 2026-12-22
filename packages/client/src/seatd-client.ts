@@ -4,6 +4,7 @@ import { AUTHENTICATED_IDLE_TIMEOUT_MS } from "@seatd/protocol/limits";
 import {
   MANAGED_CAPABILITY,
   MANAGED_LAUNCH_GROUP_CAPABILITY,
+  MANAGED_LAUNCH_RESTORE_CAPABILITY,
   type ManagedReply,
   type ManagedRequest,
   readManagedReply,
@@ -78,6 +79,9 @@ export function managed<R extends ManagedRequest>(
   const needs = [MANAGED_CAPABILITY[request.op]];
   if (request.op === "launch" && request.group !== undefined) {
     needs.push(MANAGED_LAUNCH_GROUP_CAPABILITY);
+  }
+  if (request.op === "launch" && request.restore !== undefined) {
+    needs.push(MANAGED_LAUNCH_RESTORE_CAPABILITY);
   }
   const missing = needs.find((capability) => !client.hasCapability(capability));
   if (missing !== undefined) {
