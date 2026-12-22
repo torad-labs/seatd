@@ -101,23 +101,25 @@ test("a tool call still running when agy compacts is one agy no longer holds: th
   expect(records.filter((line) => line.subtype === "compact_boundary")).toHaveLength(1);
 });
 
-test("what agy drew after it compacted stays after the boundary when the compaction is seen late", async () => {
+test("what agy goes on to draw stays after the boundary when the compaction is seen late", async () => {
   const world = await startTurn();
   await say(world, "Linux next.");
-  await runCommand(world, "cmd-2");
+  // By `agy`'s clock it compacted before it said that, which is not finished yet when the compaction is seen.
   compact(world, 0);
+  await runCommand(world, "cmd-2");
   await finishCommand(world, "cmd-2");
   await endTurn(world);
 
   const records = transcriptRecords(world);
   const boundaryAt = indexWhere(records, (line) => line.subtype === "compact_boundary");
+  const saidAt = indexWhere(records, (line) => JSON.stringify(line.message ?? {}).includes("Linux next."));
   const callAt = indexWhere(records, (line) => JSON.stringify(line.message ?? {}).includes('"id":"cmd-2"'));
   const resultAt = indexWhere(records, (line) => isResultOf(line, "cmd-2"));
   expect(boundaryAt).toBeGreaterThanOrEqual(0);
-  expect(callAt).toBeGreaterThan(boundaryAt);
-  expect(resultAt).toBeGreaterThan(callAt);
-  expect(JSON.stringify(records[callAt]?.message)).toContain("Linux next.");
-  expect(records[callAt]).toMatchObject({ parentUuid: records[boundaryAt + 1]?.uuid });
+  expect(saidAt).toBe(boundaryAt + 2);
+  expect(callAt).toBe(saidAt + 1);
+  expect(resultAt).toBe(callAt + 1);
+  expect(records[saidAt]).toMatchObject({ parentUuid: records[boundaryAt + 1]?.uuid });
 });
 
 test("agy's CHECKPOINT line reads as a compaction with what it held before and whether its summary was cut", () => {

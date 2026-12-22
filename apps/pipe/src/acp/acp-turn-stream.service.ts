@@ -20,6 +20,10 @@ import { recordTranscript } from "./acp-turn-transcript.service.ts";
  * Streaming message and content-block emission for `acp-turn.service.ts`: opens/closes Claude `message_start`,
  * `content_block_*`, `assistant`, `task_started`, `background_tasks_changed`, `thinking_tokens`, and live
  * subagent progress frames.
+ *
+ * Desktop is sent a message's `assistant` frame once, whole, as the message closes. The transcript gets each block as
+ * it is finished, on a line of its own under the message's id, as Claude Code writes one: whoever follows a session by
+ * its transcript then sees a call while it runs, and what was said before it, not both with the call's result.
  */
 
 const THINKING_HEARTBEAT_MS = 1000;
@@ -50,31 +54,44 @@ function emitStream(state: DrawerState, event: JsonRecord): void {
   state.deps.writeLine(streamEventFrame(state.frameContext, event));
 }
 
-function ensureMessage(state: DrawerState): void {
+function ensureMessage(state: DrawerState): string {
   if (state.messageId !== undefined) {
-    return;
+    return state.messageId;
   }
-  state.messageId = `msg_${state.deps.uuid()}`;
+  const id = `msg_${state.deps.uuid()}`;
+  state.messageId = id;
   state.messageOpenedAt = state.deps.now();
   state.blockIndex = 0;
   state.messageBlocks = [];
-  emitStream(state, messageStartEvent(state.messageId, state.currentModel));
+  emitStream(state, messageStartEvent(id, state.currentModel));
+  return id;
 }
 
-function closeOpenBlock(state: DrawerState): void {
-  if (state.openBlock === undefined) {
+/** A block of the open message is finished: kept for its frame, and written to the transcript now. */
+function finishBlock(state: DrawerState, id: string, block: JsonRecord, stopReason: string | null): void {
+  state.messageBlocks.push(block);
+  const uuid = state.deps.uuid();
+  state.lastBlockUuid = uuid;
+  const message = assistantMessageOf({ id, model: state.currentModel, content: [block], stopReason });
+  recordTranscript(state, { kind: "assistant", uuid, message }, "assistant");
+}
+
+/** `stopReason` is what the message ends with, as far as what closes the block tells; null while it may go on. */
+function closeOpenBlock(state: DrawerState, stopReason: string | null): void {
+  const { openBlock, messageId } = state;
+  if (openBlock === undefined || messageId === undefined) {
     return;
   }
-  emitStream(state, blockStopEvent(state.openBlock.index));
-  state.messageBlocks.push(writtenBlockOf(state.openBlock.kind, state.openBlock.text));
   state.openBlock = undefined;
+  emitStream(state, blockStopEvent(openBlock.index));
+  finishBlock(state, messageId, writtenBlockOf(openBlock.kind, openBlock.text), stopReason);
 }
 
 function closeMessage(state: DrawerState, stopReason: string): void {
   if (state.messageId === undefined) {
     return;
   }
-  closeOpenBlock(state);
+  closeOpenBlock(state, stopReason);
   const id = state.messageId;
   const blocks = state.messageBlocks;
   state.messageId = undefined;
@@ -82,10 +99,11 @@ function closeMessage(state: DrawerState, stopReason: string): void {
   for (const event of messageEndEvents(stopReason)) {
     emitStream(state, event);
   }
-  const uuid = state.deps.uuid();
+  // The frame has the id of the message's last line, whose chain of parents holds the rest of the message.
+  const uuid = state.lastBlockUuid ?? state.deps.uuid();
+  state.lastBlockUuid = undefined;
   const message = assistantMessageOf({ id, model: state.currentModel, content: blocks, stopReason });
   state.deps.writeLine(assistantFrame(state.deps.owner.sessionId, message, { uuid }));
-  recordTranscript(state, { kind: "assistant", uuid, message }, "assistant");
 }
 
 function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: string): void {
@@ -94,7 +112,7 @@ function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: strin
   }
   ensureMessage(state);
   if (state.openBlock !== undefined && state.openBlock.kind !== kind) {
-    closeOpenBlock(state);
+    closeOpenBlock(state, null);
   }
   if (state.openBlock === undefined) {
     const index = state.blockIndex;
@@ -119,14 +137,14 @@ function emitToolUse(state: DrawerState, toolCallId: string, card: ToolCard): bo
   state.unansweredToolUses.add(toolCallId);
   const { name: tool, title, input } = card;
   state.deps.onTurnOutput?.({ kind: "tool", call: toolCallId, tool, title, input });
-  ensureMessage(state);
-  closeOpenBlock(state);
+  const messageId = ensureMessage(state);
+  closeOpenBlock(state, "tool_use");
   const index = state.blockIndex;
   state.blockIndex += 1;
   for (const event of toolUseEvents(index, { id: toolCallId, name: tool, input })) {
     emitStream(state, event);
   }
-  state.messageBlocks.push({ type: "tool_use", id: toolCallId, name: tool, input });
+  finishBlock(state, messageId, { type: "tool_use", id: toolCallId, name: tool, input }, "tool_use");
   return true;
 }
 
@@ -165,6 +183,7 @@ function createDrawerState(
     blockIndex: 0,
     openBlock: undefined,
     messageBlocks: [],
+    lastBlockUuid: undefined,
     lastThinkingBeatAt: 0,
   };
 }
