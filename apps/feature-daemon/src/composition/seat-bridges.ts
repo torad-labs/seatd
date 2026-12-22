@@ -198,7 +198,13 @@ export function createSeatSubmit(deps: SeatSubmitDeps): SubmitService {
     }),
     clock: deps.clock,
     limits: deps.limits,
-    echoPatternOf: (seat: SeatName): RegExp | undefined => deps.harnessOf(seat)?.inputBox?.echoPattern,
+    echoPatternOf: (seat: SeatName): RegExp | undefined => {
+      const profile = deps.harnessOf(seat);
+      if (profile?.inputBox === undefined) {
+        return profile?.screenState?.echoPattern;
+      }
+      return profile.inputBox.echoPattern;
+    },
     seatInput: deps.seatInput,
   });
 }

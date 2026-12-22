@@ -218,3 +218,14 @@ test("ACP retains each native refusal and never dispatches under rejected settin
   });
   await scene.adapter.driver.close();
 });
+
+test("a plan that is now empty and a mode told without other settings are facts too", async () => {
+  const scene = await opened();
+  await scene.read(update({ sessionUpdate: "plan", entries: [{ content: "Look", status: "pending" }] }));
+  expect(last(scene.facts, "plan")).toMatchObject({ steps: [{ title: "Look", status: "pending" }] });
+  await scene.read(update({ sessionUpdate: "plan", entries: [] }));
+  expect(last(scene.facts, "plan")).toMatchObject({ steps: [] });
+  const configOptions = [{ id: "mode", currentValue: "plan" }];
+  await scene.read(update({ sessionUpdate: "config_option_update", configOptions }));
+  expect(last(scene.facts, "settings")).toEqual({ from: "program", mode: "plan" });
+});

@@ -15,6 +15,8 @@ export type InputLine = string;
  */
 export interface InputCell {
   readonly chars: string;
+  /** The columns it takes: 1 or 2, and 0 for the second column of a wide glyph. Absent says no more than `chars`. */
+  readonly width?: number;
   readonly style: { readonly isDim: boolean; readonly isInverse: boolean };
 }
 

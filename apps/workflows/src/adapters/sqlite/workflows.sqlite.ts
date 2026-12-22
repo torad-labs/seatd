@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
-import type { Output } from "@seatd/workflow/plan";
+import type { Json, Output } from "@seatd/workflow/plan";
 import type { Graph } from "../../run/graph.types.ts";
 
 interface Summary {
@@ -26,6 +26,12 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS pipe_events(
     run TEXT NOT NULL REFERENCES runs(id), effect TEXT NOT NULL,
     seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY(run, effect, seq));
+  CREATE TABLE IF NOT EXISTS derived_events(
+    run TEXT NOT NULL REFERENCES runs(id), effect TEXT NOT NULL, seq INTEGER NOT NULL,
+    place INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY(run, effect, seq, place));
+  CREATE TABLE IF NOT EXISTS translator_states(
+    run TEXT NOT NULL REFERENCES runs(id), source TEXT NOT NULL,
+    state TEXT NOT NULL, PRIMARY KEY(run, source));
   CREATE TABLE IF NOT EXISTS cursors(
     run TEXT NOT NULL REFERENCES runs(id), source TEXT NOT NULL,
     seq INTEGER NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY(run, source));
@@ -168,19 +174,46 @@ class WorkflowStore implements Disposable {
     this.db.run("INSERT INTO pipe_events VALUES(?,?,?,?)", [run, effect, seq, JSON.stringify(event)]);
   }
 
+  /** What the workflow's own program made of one frame, after what the pipe itself said in it. */
+  derive(run: string, effect: string, derived: { events: readonly Output[]; seq: number }): void {
+    for (const [place, event] of derived.events.entries()) {
+      this.db.run("INSERT INTO derived_events VALUES(?,?,?,?,?)", [
+        run,
+        effect,
+        derived.seq,
+        place,
+        JSON.stringify(event),
+      ]);
+    }
+  }
+
   events(run: string, effect: string): Output[] {
     return this.db
-      .query<{ event: string }, [string, string]>(
-        "SELECT event FROM pipe_events WHERE run=? AND effect=? ORDER BY seq",
+      .query<{ event: string }, [string, string, string, string]>(
+        `SELECT event, seq, -1 AS place FROM pipe_events WHERE run=? AND effect=?
+         UNION ALL SELECT event, seq, place FROM derived_events WHERE run=? AND effect=?
+         ORDER BY seq, place`,
       )
-      .all(run, effect)
+      .all(run, effect, run, effect)
       .map(({ event }) => JSON.parse(event));
+  }
+
+  translatorState(run: string, source: string): Json {
+    const row = this.db
+      .query<{ state: string }, [string, string]>(
+        "SELECT state FROM translator_states WHERE run=? AND source=?",
+      )
+      .get(run, source);
+    if (row === null) {
+      return null;
+    }
+    return JSON.parse(row.state);
   }
 
   ingest(
     id: string,
     frame: PipeStreamV2Frame,
-    options: { offset: number; apply: Apply; reader?: string },
+    options: { offset: number; apply: Apply; reader?: string; state?: Json },
   ): boolean {
     const { seq } = frame;
     const source = options.reader ?? frame.source;
@@ -210,6 +243,10 @@ class WorkflowStore implements Disposable {
         this.db.run("INSERT INTO pipe_facts VALUES(?,?,?,?)", [id, source, seq, wire]);
         this.update(id, options.apply);
         this.db.run("INSERT OR REPLACE INTO cursors VALUES (?,?,?,?)", [id, source, seq, options.offset]);
+        if (options.state !== undefined) {
+          const state = JSON.stringify(options.state);
+          this.db.run("INSERT OR REPLACE INTO translator_states VALUES (?,?,?)", [id, source, state]);
+        }
         return true;
       })
       .immediate();

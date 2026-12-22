@@ -109,7 +109,9 @@ A result ends a turn once. A result marked a replay, a copy of one already seen 
 any case, from the running program or the one it replaced), a subagent's or sidechain's result and a line that is
 no JSON end no turn and dismiss no question. The launcher decides this on the decoded line, however the line is
 spelled, for every launch, with `fleet-v1` or without (`pipe-result.policy.ts`); the turn ledger hears first, then
-the open questions, and the fleet meter is told last what was decided and bills from it. It decides nothing. A
+the open questions. What the session has used is counted from the facts the same lines were read into, by the same
+rule and the same meter as a managed pipe's (`metering-v2`), and reported with the ledger's word on whether a turn
+is open (`pipe-fleet-report.service.ts`). A
 finished turn a program shows again, an echo the launch has seen before and then its earlier result, is history:
 it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
 of work after it, is a turn that runs, and an earlier result coming by again leaves it open.
@@ -402,6 +404,7 @@ single approval.
 | `packages/client/` | Bun/TypeScript client for wire protocol 1. |
 | `packages/holder-protocol/` | Frames and messages for the private daemon-to-holder socket. |
 | `packages/host/` | Host contracts and Linux/macOS adapters for host and process facts, containment membership, socket leases, and service readiness and watchdogs; also signal-number tables, and `files/private-file.ts`, the one whole-file private write and replace every app's host-files adapters use. |
+| `packages/pipe-adapter/` | What a TypeScript pipe adapter is written with: its types, the runner of the executable protocol and its build into one file. The daemon never loads an adapter. |
 | `packages/pipe-plan/` | Pure model-switch plan shared by the daemon and `seatd-pipe`. |
 | `packages/protocol/` | Client wire framing, verbs, error codes, capabilities and seatd root resolution. |
 | `packages/screen-engine/` | TypeScript bindings and the Rust rio-vt library for parsing and rendering terminal screens. |
@@ -626,7 +629,11 @@ Each external reader has a run, node and source cursor. It verifies the private 
 registration before reading, retains a digest rather than the raw external frame for replay
 conflicts, and commits selected events, cursor and graph together. Each managed attempt
 continues to validate unfiltered evidence. The [workflow translator](workflow-sdk.md#observing-pipes)
-projects facts separately, so a filter cannot turn an unrelated turn into a reply.
+projects facts separately, so a filter cannot turn an unrelated turn into a reply. A translator's own
+program runs outside the coordinator; its state and derived facts are committed with the frame they follow
+from, always as `inferred` evidence. A steer is authorized and recorded in the graph before it is sent, and only
+the journal can say it joined the turn. After each commit the coordinator acknowledges the frames of the
+sessions it launched, so their pipes may let go of them; it acknowledges no pipe it only observes.
 
 The scheduler rotates over active runs, independently of successful writes. A checked producer and
 its session verifier reserve both Fleet slots together. The verification slot moves to the exact
@@ -777,6 +784,15 @@ commit. A conditional read compares and subscribes in the same turn; it returns 
 if the row moved, otherwise on the next committed change or deadline. Disconnect disarms
 the watch. Managed receipts outside the outbox return `canWait: false`. Without the
 capability the CLI keeps the original 500 ms delivery and 2.5 s live-state clocks.
+
+## Process events
+
+`process-events-v1` enables `processEvents {root, watch?, after?, timeoutMs}`: every process started below `root`, and
+how each ended, as the kernel tells the daemon (`packages/host/src/process-events.port.ts`: the process connector on
+Linux, kqueue on macOS). The first request opens a watch and returns its name; each later one names it and the last
+event seen, and waits for more. One listener serves every watch, and it is open only while there is one. A launcher
+records them in its [pipe stream](pipe-stream-v2.md). A host that cannot tell refuses the verb's work with a reason,
+and the launcher samples instead.
 
 ## Wire protocol 1 at a glance
 

@@ -3,47 +3,50 @@ import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { isOwnFrame, resultOwnerOfFrame } from "../pipe/pipe-open-turn.policy.ts";
 import { endsTurn, readResultFrame } from "../pipe/pipe-result.policy.ts";
-import { CATALOG } from "./claude-catalog.policy.ts";
-import { assistantText, streamText, taskOf, usageOf } from "./claude-observations.policy.ts";
-import { ClaudeRequests } from "./claude-requests.service.ts";
+import { ClaudeCaller } from "./claude-caller.service.ts";
+import { CATALOG, catalogOf } from "./claude-catalog.policy.ts";
+import { assistantText, streamText } from "./claude-observations.policy.ts";
+import { ClaudeRequests, messageLine } from "./claude-requests.service.ts";
+import { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
+import { ClaudeTasks } from "./claude-tasks.service.ts";
 import { ClaudeTools } from "./claude-tools.service.ts";
+import type { ActiveTurn, Unbound } from "./claude-turn.types.ts";
 import { type Ending, endingOf } from "./claude-turn-ending.policy.ts";
+import { openedTurn } from "./claude-turn-opening.policy.ts";
+import { ClaudeUsage } from "./claude-usage.service.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
 import { accepted, lineAdapter, type Protocol, refused } from "./pipe-adapter.service.ts";
 import type { DriverAction, DriverResult } from "./pipe-adapter.types.ts";
 import type { Evidence } from "./pipe-evidence.service.ts";
 import { framed, recordOf } from "./pipe-lines.policy.ts";
 
-interface Reply {
-  text: string;
-  partial: string;
-}
-interface Active extends Reply {
-  id: string;
-  turn: string;
-  opener: string | null;
-  contributors: string[];
-  stops: string[];
-  isAmbiguous: boolean;
-}
 class ClaudeStream implements Protocol {
   readonly source: Evidence;
   readonly requests: ClaudeRequests;
   readonly tools: ClaudeTools;
-  readonly foreground = new Map<string, Fields>();
-  readonly tasks = new Map<string, AdapterFact>();
+  readonly tasks: ClaudeTasks;
+  readonly session: ClaudeSessionFacts;
+  readonly usage: ClaudeUsage;
+  readonly caller: ClaudeCaller;
   readonly pending = new Map<string, string>();
   readonly interrupts = new Set<string>();
   readonly results: Set<string>;
   readonly used = new Set<string>();
-  active: Active | undefined;
-  unbound: (Reply & { candidates: Set<string> }) | undefined;
+  active: ActiveTurn | undefined;
+  unbound: Unbound | undefined;
+  /** The inputs whose answer may have been taken for another turn's. */
+  robbed = new Set<string>();
   sequence = 0;
   constructor(source: Evidence, owner: string, results: Set<string>) {
     this.source = source;
     this.requests = new ClaudeRequests(source, owner);
     this.tools = new ClaudeTools(source);
+    this.tasks = new ClaudeTasks(source, owner);
+    this.session = new ClaudeSessionFacts(source);
     this.results = results;
+    this.usage = new ClaudeUsage(source);
+    const { requests, usage, pending, interrupts } = this;
+    this.caller = new ClaudeCaller({ source, requests, usage, pending, interrupts });
   }
   act(action: DriverAction): DriverResult {
     const { id, name, actor, payload } = action;
@@ -53,12 +56,9 @@ class ClaudeStream implements Protocol {
     }
     this.used.add(key);
     if (name === "input") {
-      const line = framed({
-        type: "user",
-        uuid: id,
-        message: { role: "user", content: payload.text },
-        ...Object.fromEntries([["parent_tool_use_id", null]]),
-      });
+      if (payload.turn !== undefined && payload.turn !== this.active?.turn) {
+        return refused("turn not open");
+      }
       const admitted = this.source.fact("input", { input: id, status: "accepted" });
       const dispatched = this.source.fact(
         "input",
@@ -66,7 +66,7 @@ class ClaudeStream implements Protocol {
         { parents: [admitted.id] },
       );
       this.pending.set(id, dispatched.id);
-      return accepted([line], [admitted, dispatched]);
+      return accepted([messageLine(id, payload.text)], [admitted, dispatched]);
     }
     if (name === "interrupt") {
       if (this.active === undefined || payload.turn !== this.active.turn) {
@@ -81,6 +81,9 @@ class ClaudeStream implements Protocol {
         }),
       ]);
     }
+    if (name === "stop_task") {
+      return this.tasks.stop(action);
+    }
     return this.requests.answer(action);
   }
   begin(opener: string | null, parents: string[], isAmbiguous = false): AdapterFact {
@@ -89,16 +92,11 @@ class ClaudeStream implements Protocol {
     const fact = this.source.fact("turnOpened", { turn, opener }, { parents });
     const reply = this.unbound;
     this.unbound = undefined;
-    this.active = {
-      turn,
-      opener,
-      id: fact.id,
-      contributors: [],
-      stops: [],
-      text: reply?.text ?? "",
-      partial: reply?.partial ?? "",
-      isAmbiguous: isAmbiguous || (reply !== undefined && opener !== null && !reply.candidates.has(opener)),
-    };
+    if (reply !== undefined && (opener === null || !reply.candidates.has(opener))) {
+      this.robbed = new Set([...this.robbed, ...reply.candidates]);
+    }
+    const isRobbed = opener !== null && this.robbed.delete(opener);
+    this.active = openedTurn({ turn, opener, id: fact.id }, { reply, isAmbiguous, isRobbed });
     return fact;
   }
   echo(input: unknown): AdapterFact[] {
@@ -127,7 +125,7 @@ class ClaudeStream implements Protocol {
     );
     return facts;
   }
-  finish(active: Active, { status, reply, detail }: Ending): AdapterFact {
+  finish(active: ActiveTurn, { status, reply, detail }: Ending): AdapterFact {
     this.active = undefined;
     this.interrupts.clear();
     const { turn, opener, contributors, stops, id } = active;
@@ -137,35 +135,45 @@ class ClaudeStream implements Protocol {
       { parents: [id, ...stops] },
     );
   }
+  /** A result with no turn open is one of its own, unless it is another message's and some still wait for theirs. */
   bindResult(owner: string | null | undefined): AdapterFact[] {
-    if (this.active !== undefined) {
-      return [];
-    }
-    if (typeof owner === "string") {
+    const isWaited = this.unbound !== undefined || this.pending.size > 0;
+    if (typeof owner === "string" && isWaited) {
       return this.echo(owner);
     }
-    if (this.unbound !== undefined || this.pending.size > 0) {
-      return [this.begin(null, [], owner !== null)];
-    }
-    return [];
+    return [this.begin(null, [], owner !== null && isWaited)];
   }
   result(frame: Fields): AdapterFact[] {
     const read = readResultFrame(this.results, frame);
     if (!endsTurn(read.disposition)) {
+      if (read.disposition === "duplicate") {
+        this.usage.again(frame);
+      }
       return [];
     }
     if (read.key !== undefined) {
       this.results.add(read.key);
     }
     const owner = resultOwnerOfFrame(frame);
-    const facts = this.bindResult(owner);
-    const { active } = this;
-    if (active === undefined || (owner !== undefined && owner !== active.opener)) {
-      return [];
+    const facts: AdapterFact[] = [];
+    const isOthers = this.active !== undefined && owner !== undefined && owner !== this.active.opener;
+    if (this.active === undefined) {
+      facts.push(...this.bindResult(owner));
     }
-    facts.push(...this.requests.clear("withdrawn"), ...this.tools.lost());
+    const { active } = this;
+    if (active === undefined || isOthers) {
+      // Another message's result ends nothing here. What it used is this turn's only if the message joined it.
+      let spent: ActiveTurn | undefined;
+      if (typeof owner === "string" && active?.contributors.includes(owner) === true) {
+        spent = active;
+      } else if (active !== undefined) {
+        active.isMixed = true;
+      }
+      return this.usage.of(read, spent);
+    }
+    facts.push(...this.requests.clear("withdrawn"), ...this.tools.lost(), ...this.session.over(active.turn));
     const end = this.finish(active, endingOf(frame, active));
-    return [...facts, end, ...usageOf(this.source, frame, end)];
+    return [...facts, end, ...this.usage.of(read, { turn: active.turn, id: end.id })];
   }
   acknowledge(response: unknown): AdapterFact[] {
     const { active } = this;
@@ -198,7 +206,10 @@ class ClaudeStream implements Protocol {
       reply.partial = "";
       reply.text = assistantText(reply.text, frame.message);
     }
-    facts.push(...this.tools.started(frame.message, this.active));
+    facts.push(
+      ...this.tools.started(frame.message, this.active),
+      ...this.session.planned(frame.message, this.active?.turn),
+    );
     return facts;
   }
   line(line: string): AdapterFact[] {
@@ -224,16 +235,15 @@ class ClaudeStream implements Protocol {
       case "control_cancel_request":
         return this.requests.cancel(frame.request_id);
       case "control_response":
-        return this.acknowledge(frame.response);
+        return [
+          ...this.tasks.answered(frame.response),
+          ...this.acknowledge(frame.response),
+          ...this.caller.replied(frame.response, active),
+        ];
       case "result":
         return this.result(frame);
       case "system":
-        return taskOf(this.source, frame, {
-          tasks: this.tasks,
-          foreground: this.foreground,
-          owner: this.requests.owner,
-          parent: active?.turn ?? this.requests.owner,
-        });
+        return [...this.tasks.observe(frame, active?.turn), ...this.session.system(frame, active?.turn)];
       case "stream_event":
       case "assistant":
         return this.output(frame);
@@ -242,20 +252,36 @@ class ClaudeStream implements Protocol {
     }
   }
   retire(): AdapterFact[] {
-    const facts = [...this.requests.clear("lost"), ...this.tools.lost()];
+    const facts = [
+      ...this.requests.clear("lost"),
+      ...this.tools.lost(),
+      ...this.session.over(this.active?.turn),
+    ];
     for (const [input, id] of this.pending) {
       facts.push(this.source.fact("input", { input, status: "uncertain" }, { parents: [id] }));
     }
     if (this.active !== undefined) {
       facts.push(this.finish(this.active, { status: "replaced", reply: null }));
     }
-    for (const start of this.tasks.values()) {
-      facts.push(
-        this.source.fact("taskEnded", { task: start.payload.task, status: "lost" }, { parents: [start.id] }),
-      );
-    }
+    facts.push(...this.tasks.lost());
     return facts;
   }
+}
+/** The adapter of a program that someone else drives, whose lines to it are read as they go by. */
+function claudeWire(
+  owner: string,
+  results: Set<string>,
+): { readonly adapter: PipeAdapter; said(frame: Fields): readonly AdapterFact[] } {
+  let wire: ClaudeStream | undefined;
+  const adapter = lineAdapter(CATALOG, (source) => {
+    wire = new ClaudeStream(source, owner, results);
+    return wire;
+  });
+  return {
+    adapter,
+    said: (frame: Fields): readonly AdapterFact[] =>
+      wire?.caller.said(frame, wire.active !== undefined) ?? [],
+  };
 }
 /** `name` is the program behind a bridge that speaks this wire, and is what its catalog says it is. */
 function claudeStreamAdapter(owner: string, name = CATALOG.adapter): PipeAdapter {
@@ -263,7 +289,7 @@ function claudeStreamAdapter(owner: string, name = CATALOG.adapter): PipeAdapter
     throw new Error("missing owner");
   }
   const results = new Set<string>();
-  return lineAdapter({ ...CATALOG, adapter: name }, (source) => new ClaudeStream(source, owner, results));
+  return lineAdapter(catalogOf(name), (source) => new ClaudeStream(source, owner, results));
 }
 
-export { claudeStreamAdapter };
+export { claudeStreamAdapter, claudeWire };

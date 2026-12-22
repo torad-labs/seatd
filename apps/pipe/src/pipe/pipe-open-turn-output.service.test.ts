@@ -124,8 +124,8 @@ test("a finished turn shown again and taken back is said not open to whoever kee
   first.say(EARLIER);
   first.say(INIT_LINE);
   await seat.linesThrough(INIT_LINE);
-  // The echo, its result, the echo again, and the turn the earlier result took back.
-  expect(seat.openSaid()).toEqual([true, false, true, false]);
+  // The message going in, its echo, its result, the echo again, and the turn the earlier result took back.
+  expect(seat.openSaid()).toEqual([true, true, false, true, false]);
   expect(seat.isTurnOpen()).toBe(false);
   first.stop();
 });

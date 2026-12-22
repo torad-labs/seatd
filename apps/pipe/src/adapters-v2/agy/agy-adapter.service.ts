@@ -64,15 +64,17 @@ class AgySession implements Protocol {
     this.used.add(key);
     const setting = SETTINGS.get(name);
     if (setting !== undefined) {
-      const value = payload.value ?? payload[setting];
-      if (!isName(value)) {
-        return refused(`missing ${setting}`);
-      }
-      this.settings.add(id);
-      return accepted([framed({ action: id, name, payload: { value } })]);
+      return this.set(action, payload.value ?? payload[setting]);
     }
     if (name === "interrupt" && (this.ended !== undefined || payload.turn !== this.turns.active?.turn)) {
       return refused("turn not open");
+    }
+    if (name === "stop_task") {
+      const task = this.work.stop(id, payload.task);
+      if (task === undefined) {
+        return refused("task not running");
+      }
+      return accepted([framed({ action: id, name, payload: { task } })]);
     }
     if (name === "permission" || name === "question") {
       const answer = this.cards.answer(action);
@@ -82,6 +84,14 @@ class AgySession implements Protocol {
       return accepted([framed({ action: id, name, payload: answer })]);
     }
     return accepted([framed({ action: id, name, payload: { text: payload.text } })]);
+  }
+
+  set({ id, name }: DriverAction, value: unknown): DriverResult {
+    if (!isName(value)) {
+      return refused(`missing ${SETTINGS.get(name)}`);
+    }
+    this.settings.add(id);
+    return accepted([framed({ action: id, name, payload: { value } })]);
   }
 
   line(line: string): readonly AdapterFact[] {
@@ -106,6 +116,7 @@ class AgySession implements Protocol {
   }
 
   answered({ action, refusal }: RecordAnswer): void {
+    this.work.stopAnswered(action, refusal);
     if (!this.settings.delete(action)) {
       return;
     }
@@ -153,6 +164,11 @@ class AgySession implements Protocol {
         break;
       case "task":
         this.work.task(fact);
+        break;
+      case "plan":
+      case "settings":
+      case "compaction":
+        this.work.note(fact);
         break;
       default:
         this.usage(fact);
@@ -207,6 +223,7 @@ class AgySession implements Protocol {
       return;
     }
     this.ended = undefined;
+    this.work.turnOver();
     const { end, detail } = endingOf(ended, { error, said });
     this.turns.end(end, detail);
   }

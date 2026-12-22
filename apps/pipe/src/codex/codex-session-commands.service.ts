@@ -1,10 +1,12 @@
 import { controlError, controlOk } from "../acp/acp-control-frames.policy.ts";
 import { unsupportedReplyOf } from "../acp/acp-desktop-commands.policy.ts";
+import { describeError } from "../acp/acp-error.policy.ts";
 import { flagWriteOf } from "../acp/acp-flag-settings.policy.ts";
 import { recordField, stringField, wireObject } from "../acp/acp-json.policy.ts";
 import { settingsRefusalOf, unappliedPermissionsRefusalOf } from "../acp/acp-refusal-names.policy.ts";
 import { appendUserSessionTitle } from "../acp/acp-session-title.service.ts";
 import type { CodexAsked, CodexState } from "./codex.types.ts";
+import { stopCommand } from "./codex-background.service.ts";
 import { dropApprovals } from "./codex-events.service.ts";
 import { unpromptedDecisionOf } from "./codex-permission.policy.ts";
 import { withdrawSentNow } from "./codex-stop.service.ts";
@@ -17,12 +19,13 @@ import { withdrawSentNow } from "./codex-stop.service.ts";
  */
 
 /**
- * Why a Codex task cannot be stopped alone: Codex's app-server stops a turn's work only as a whole (`turn/interrupt`),
- * and `command/exec/terminate` reaches only a command the client started itself with `command/exec` (codex-cli
- * 0.170.0's generated protocol, November 24, 2026).
+ * Why a task of the running turn cannot be stopped alone: Codex's app-server stops a turn's work only as a whole
+ * (`turn/interrupt`), and `command/exec/terminate` reaches only a command the client started itself with
+ * `command/exec` (codex-cli 0.170.0's generated protocol, November 24, 2026). A command that outlived its turn can be
+ * (`codex-background.service.ts`).
  */
 const CODEX_STOP_REFUSAL =
-  "stop_task is not offered on Codex: its app-server stops a turn's work only as a whole; interrupt the turn instead";
+  "stop_task: Codex stops a running turn's work only as a whole; interrupt the turn instead";
 
 /** The translator's name in a refusal that says what Codex does not apply. */
 const CODEX_NAME = "Codex";
@@ -68,7 +71,15 @@ function stopCodexTask(state: CodexState, { requestId, request }: CodexAsked): v
     state.deps.writeLine(controlError(requestId, `stop_task: no running task ${taskId}`));
     return;
   }
-  state.deps.writeLine(unsupportedReplyOf(requestId, CODEX_STOP_REFUSAL));
+  stopCommand(state, requestId, target.taskId)
+    .then((isTaken) => {
+      if (!isTaken) {
+        state.deps.writeLine(unsupportedReplyOf(requestId, CODEX_STOP_REFUSAL));
+      }
+    })
+    .catch((error: unknown) => {
+      state.deps.writeLine(controlError(requestId, `stop_task: ${describeError(error)}`));
+    });
 }
 
 function answerCodexBackgroundTasks(state: CodexState, { requestId, request }: CodexAsked): void {

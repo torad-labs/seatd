@@ -48,7 +48,8 @@ import type { StopTarget } from "./acp-turn-stop.service.ts";
  * parent's transcript confirms nothing. A second Stop of it within that wait joins the wait: one cancel is sent, not
  * two.
  *
- * A schedule seatd-pipe keeps is cancelled outright and succeeds. One `agy` keeps has no cancel to send.
+ * A schedule seatd-pipe keeps is cancelled outright and succeeds. One `agy` keeps has no cancel to send, and neither
+ * has a workflow run: ACP cancels only a whole prompt.
  *
  * A stop updates only the drawer of the session it was asked of, never that session's replacement.
  *
@@ -301,8 +302,8 @@ async function handleStopTaskControl(
     return;
   }
   const stop: RowStop = { requestId, rowId, live, taskId: target.taskId };
-  if (target.kind === "native_schedule") {
-    answer(state, stop, { owner: "native_schedule", outcome: "uncancellable" });
+  if (target.kind === "native_schedule" || target.kind === "workflow") {
+    answer(state, stop, { owner: target.kind, outcome: "uncancellable" });
     return;
   }
   if (target.kind === "command") {

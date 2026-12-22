@@ -2,12 +2,11 @@ import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import { writePrivateJsonAtomic } from "../adapters/host-files/pipe-journal-dir.adapter.ts";
+import { isMetered } from "../metering-v2/fleet-meter.policy.ts";
 import { createFleetMeterConsumer } from "../metering-v2/fleet-meter.service.ts";
 import type { SeatOwnerBinding } from "../metering-v2/fleet-meter.types.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { LiveDriver } from "./pipe-live-driver.service.ts";
-
-const METERED = new Set(["turnOpened", "input", "turnEnded", "usage", "promptOpened", "promptSettled"]);
 
 function binding(action: PipeAction | undefined): SeatOwnerBinding | undefined {
   if (action === undefined) {
@@ -38,7 +37,7 @@ function followUsage(driver: LiveDriver, directory: string, err: (line: string) 
     { kind: "after", cursorSeq: 0 },
     {
       onFrame(frame: PipeStreamV2Frame): true {
-        if (frame.kind !== "fact" || frame.generation !== driver.generation || !METERED.has(frame.fact)) {
+        if (frame.kind !== "fact" || frame.generation !== driver.generation || !isMetered(frame.fact)) {
           return true;
         }
         const fact = adapterFactFromFrame(frame);
@@ -51,7 +50,11 @@ function followUsage(driver: LiveDriver, directory: string, err: (line: string) 
           meter.setActiveOwner(binding(driver.dispatched.get(input)));
           // An absorbed input cannot reassign an already bound turn.
           meter.setActiveOwner(meter.recordTurnEntry(fact));
-        } else if (fact.name === "turnOpened" && opener === null) {
+        } else if (
+          (fact.name === "turnOpened" && opener === null) ||
+          (fact.name === "usage" && fact.parents.length === 0)
+        ) {
+          // Nobody here sent what it is about, so it is on nobody's account.
           meter.setActiveOwner(undefined);
         }
         meter.consumeFact(fact, frame.at);

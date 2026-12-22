@@ -20,6 +20,7 @@ import { busy, intercept, message } from "./managed-dispatch.service.ts";
 import { current, retire, start } from "./managed-launch.service.ts";
 import { observe } from "./managed-observation.service.ts";
 import { managedRecord, reserveLaunch, sameLaunch } from "./managed-reservation.service.ts";
+import { terminalTurn } from "./managed-terminal.service.ts";
 import { createManagedUsage, type ManagedUsage } from "./managed-usage.service.ts";
 import { type Context, DENIED, finish, type Reply, refuse, send, workId } from "./managed-work.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
@@ -216,6 +217,9 @@ function createManaged(deps: ManagedDeps): ManagedService {
     try {
       if (request.op === "identifyEpisode") {
         return identify(deps, request.token);
+      }
+      if (request.op === "terminalTurn") {
+        return ok(terminalTurn(deps, request.messageId));
       }
       if (!isManager(caller)) {
         return DENIED;

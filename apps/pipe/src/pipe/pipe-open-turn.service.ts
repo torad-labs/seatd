@@ -189,7 +189,6 @@ interface WatchOptions extends OutputObservers {
   readonly frames: DesktopTurnFrames;
   uuid?(): string;
   readonly drainGraceMs?: number;
-  readonly onTurn?: ((isOpen: boolean) => void) | undefined;
 }
 
 function newWatchState(stdout: StdoutRelay, options: WatchOptions): WatchState {

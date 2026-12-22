@@ -7,6 +7,7 @@ import { openPipeObservation } from "../pipe/pipe-observation.adapter.ts";
 import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import { releaseEvents } from "../processes/observe-processes.service.ts";
 import { observeDesktop } from "./pipe-desktop-observer.service.ts";
 import { launchDriven } from "./pipe-driven-launch.service.ts";
 import { catalogBody } from "./pipe-launch-profile.adapter.ts";
@@ -27,6 +28,20 @@ async function closed(deps: PipeRunDeps, close: () => Promise<void> | undefined)
   }
 }
 
+function isDesktopLaunch(deps: PipeRunDeps): boolean {
+  return hostSessionOf(deps.env) !== undefined && deps.desktop !== undefined;
+}
+
+/** What a Desktop session has used is counted whether or not it is recorded. */
+function withoutJournal(launch: Launch): Launch {
+  return (asked: PipeOptions, deps: PipeRunDeps): Promise<number> => {
+    if (!isDesktopLaunch(deps)) {
+      return launch(asked, deps);
+    }
+    return launch(asked, { ...deps, ...observeDesktop(deps.start) });
+  };
+}
+
 interface Launches {
   readonly recorded: Launch;
   readonly unrecorded: Launch;
@@ -38,7 +53,8 @@ async function launchWithStream(
   deps: PipeRunDeps,
   launch: Launches,
 ): Promise<number> {
-  const isDesktop = hostSessionOf(deps.env) !== undefined && deps.desktop !== undefined;
+  const isDesktop = isDesktopLaunch(deps);
+  const processEvents = deps.openProcessEvents?.(asked.root);
   let stream: ReturnType<typeof openPipeStreamV2>;
   try {
     if (deps.pathLease === undefined) {
@@ -53,6 +69,7 @@ async function launchWithStream(
       ...(isDesktop && { catalog: catalogBody(CATALOG) }),
       signals: deps.signals,
       processes: deps.processes,
+      processEvents,
       timer: deps.timer,
       cwd: deps.cwd,
       argv: [asked.command, ...asked.args],
@@ -64,6 +81,9 @@ async function launchWithStream(
       err: deps.err,
     });
   } catch (error) {
+    releaseEvents(processEvents).catch((failure: unknown) => {
+      deps.err(`seatd-pipe: the process events did not close: ${describeError(failure)}`);
+    });
     if (asked.streamV2 === undefined) {
       deps.err(`seatd-pipe: ${asked.command} runs without a journal: ${describeError(error)}`);
       return await launch.unrecorded(asked, deps);
@@ -73,18 +93,21 @@ async function launchWithStream(
   }
   let code: number | undefined;
   let events: ReturnType<typeof openPipeObservation> | undefined;
+  const mirror = mirrorLegacy(stream);
   try {
     if (asked.events !== undefined) {
-      events = openPipeObservation(asked.events, deps.signals, deps.timer, mirrorLegacy(stream));
+      events = openPipeObservation(asked.events, deps.signals, deps.timer, mirror);
     }
-    let start = events?.start ?? stream.start;
+    let observed: PipeRunDeps = { ...deps, start: events?.start ?? stream.start };
     if (isDesktop) {
-      start = observeDesktop(stream, start);
+      observed = { ...observed, ...observeDesktop(observed.start, stream) };
     }
-    code = await launch.recorded(asked, withManagedActions({ ...deps, start }, stream.actions));
+    await processEvents;
+    code = await launch.recorded(asked, withManagedActions(observed, stream.actions));
     return code;
   } finally {
     await closed(deps, () => events?.close(code));
+    await closed(deps, () => mirror.settled());
     await closed(deps, () => stream.close(code));
   }
 }
@@ -123,7 +146,12 @@ function isDriven(asked: PipeOptions): boolean {
 }
 
 /** Runs the program with a journal. Only an adapter or translator cannot do without one: it is what they write to. */
-async function launchRecorded(asked: PipeOptions, deps: PipeRunDeps, launch: Launches): Promise<number> {
+async function launchRecorded(
+  asked: PipeOptions,
+  deps: PipeRunDeps,
+  { recorded, unrecorded }: Launches,
+): Promise<number> {
+  const launch: Launches = { recorded, unrecorded: withoutJournal(unrecorded) };
   const source = crypto.randomUUID();
   const directory = journalDirectoryOf(asked, deps, source);
   if (directory === undefined) {

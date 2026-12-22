@@ -12,6 +12,8 @@ export const PROFILE_KEYS: readonly string[] = [
   "wakeText",
   "messageChannel",
   "messagePacing",
+  "pipeAdapter",
+  "terminalTurn",
   "pipeUsage",
   "pipeTurn",
   "pipeInbox",
@@ -30,6 +32,8 @@ export const PROFILE_KEYS: readonly string[] = [
   "status",
   "screenState",
 ];
+export const TERMINAL_TURN_KEYS: readonly string[] = ["ended", "opened"];
+export const TURN_END_KEYS: readonly string[] = ["match", "interrupted"];
 export const PIPE_INBOX_KEYS: readonly string[] = [
   "message",
   "sendNow",
@@ -147,6 +151,7 @@ export const SCREEN_STATE_KEYS: readonly string[] = [
   "placeholder",
   "defaultContext",
   "typedComposer",
+  "echoPattern",
   "rules",
 ];
 export const SCREEN_RULE_KEYS: readonly string[] = [

@@ -42,6 +42,11 @@ const COMPACTED: JsonRecord = wireObject([
 ]);
 const NO_LONGER: JsonRecord = { status: null };
 
+/** The same as the trace was told it. */
+function compactionsOf(world: CompactionWorld): readonly string[] {
+  return world.told.filter((fact) => fact.kind === "compaction").map(({ status }) => status);
+}
+
 function isStatus(line: JsonRecord): boolean {
   return line.type === "system" && line.subtype === "status";
 }
@@ -68,6 +73,7 @@ test("a turn begun with agy's context at its compaction point tells Desktop agy 
   const closedAt = emitted.findIndex((line) => isStatus(line) && line.status === null);
   expect(whileWaiting).toEqual([COMPACTING]);
   expect(compactingStatusesOf(world)).toEqual([COMPACTING, COMPACTED]);
+  expect(compactionsOf(world)).toEqual(["started", "finished"]);
   // Claude Code says its compaction is over before it draws the boundary, and so does the bridge.
   expect(closedAt).toBeGreaterThanOrEqual(0);
   expect(emitted.findIndex((line) => line.subtype === "compact_boundary")).toBeGreaterThan(closedAt);
@@ -112,6 +118,7 @@ test("an interrupt while agy compacts ends the status before the turn's result, 
   expect(afterInterrupt).toEqual([COMPACTING, NO_LONGER]);
   expect(resultAt).toBeGreaterThan(endedAt);
   expect(compactingStatusesOf(world)).toEqual([COMPACTING, NO_LONGER, COMPACTING, NO_LONGER]);
+  expect(compactionsOf(world)).toEqual(["started", "over", "started", "over"]);
 });
 
 test("a turn interrupted once agy has compacted leaves the next turn nothing to say of compacting", async () => {

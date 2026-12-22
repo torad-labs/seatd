@@ -44,11 +44,32 @@ async function bundle(dir: string, entry: string): Promise<string> {
   return code;
 }
 
+const FREEZE = `function freeze(value) {
+      if (value !== null && typeof value === "object") {
+        for (const child of Object.values(value)) freeze(child);
+        Object.freeze(value);
+      }
+      return value;
+    }`;
+const ANSWER = "await Bun.write(Bun.stdout, JSON.stringify(await invoke(invocation)));";
+/**
+ * A translator is called once for each frame, and each answer is a line of its own, written before the next frame is
+ * read: every cursor has its state, and a frame that ends the program takes back nothing it said of those before it.
+ */
+const REDUCE = `let { state } = invocation;
+    const answers = Bun.stdout.writer();
+    for (const frame of invocation.frames) {
+      const { state: next, facts = [] } = (await invoke(freeze({ state, frame }))) ?? {};
+      if (next !== undefined) state = next;
+      answers.write(JSON.stringify({ state: next, facts }) + "\\n");
+      await answers.flush();
+    }`;
+
 function pin(code: string): Artifact {
   return { code, sha256: Bun.CryptoHasher.hash("sha256", code, "hex") };
 }
 
-async function compileArtifact(dir: string, run: unknown): Promise<Artifact> {
+async function compileArtifact(dir: string, run: unknown, body = ANSWER): Promise<Artifact> {
   if (run === "publish-verified") {
     return pin(PUBLISH_VERIFIED);
   }
@@ -66,16 +87,9 @@ async function compileArtifact(dir: string, run: unknown): Promise<Artifact> {
     dir,
     `
     import { ${run.entry} as invoke } from ${JSON.stringify(run.file)};
-    function freeze(value) {
-      if (value !== null && typeof value === "object") {
-        for (const child of Object.values(value)) freeze(child);
-        Object.freeze(value);
-      }
-      return value;
-    }
+    ${FREEZE}
     const invocation = freeze(JSON.parse(await Bun.stdin.text()));
-    const answer = await invoke(invocation);
-    await Bun.write(Bun.stdout, JSON.stringify(answer));`,
+    ${body}`,
   );
   return pin(code);
 }
@@ -116,6 +130,10 @@ export async function buildWorkflow(path: string): Promise<WorkflowPlan> {
       }
     }),
   );
+  if (isRecord(draft.translator) && draft.translator.run !== undefined) {
+    const { run, ...selection } = draft.translator;
+    draft.translator = { ...selection, artifact: await compileArtifact(dir, run, REDUCE) };
+  }
   const result = verifyPlan(draft);
   if (!result.ok) {
     throw new Error(

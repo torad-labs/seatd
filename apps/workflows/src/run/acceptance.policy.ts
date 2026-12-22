@@ -7,7 +7,10 @@ import { singleOutcome } from "./graph.machine.ts";
 import type { Effect } from "./graph.types.ts";
 import { breakWords, isBreak } from "./projection.policy.ts";
 import { closed, noteAnswer, opened } from "./prompt.policy.ts";
+import { areAuthorized, hasUnresolvedSteer, noteSteer, steerAction, steerInput } from "./steer.policy.ts";
 import { checkResult } from "./values.policy.ts";
+
+type ActionFrame = Extract<PipeStreamV2Frame, { kind: "action" }>;
 
 class ReplacedTurn extends Error {}
 
@@ -33,11 +36,7 @@ function decodeReply(node: WorkflowNode, text: string): CallResult {
   return result;
 }
 
-function requireOriginal(
-  effect: Effect,
-  frame: Extract<PipeStreamV2Frame, { kind: "action" }>,
-  input?: string,
-): void {
+function requireOriginal(effect: Effect, frame: ActionFrame, input?: string): void {
   if (
     (input !== undefined && frame.args.text !== input) ||
     (effect.child !== undefined && frame.child !== effect.child) ||
@@ -47,45 +46,77 @@ function requireOriginal(
   }
 }
 
-function turnEvidence(effect: Effect, frame: PipeStreamV2Frame, input?: string): string | undefined {
-  if (effect.source !== frame.source) {
-    throw new Error("wrong journal source");
-  }
-  const { proof } = effect;
-  if (isBreak(frame)) {
-    throw new Error(`capture ended or incomplete before a proven reply (${breakWords(frame)})`);
-  }
-  if (
+/** The step's own input, as the pipe wrote it down. */
+function isOwnInput(effect: Effect, frame: PipeStreamV2Frame): frame is ActionFrame {
+  return (
     frame.kind === "action" &&
     frame.sender === effect.seat &&
     frame.actionId === effect.id &&
     frame.action === "input" &&
     frame.generation === effect.generation
-  ) {
+  );
+}
+
+function fromOutcome(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "outcome" }>): void {
+  if (frame.payload?.sender !== effect.seat) {
+    return;
+  }
+  if (frame.actionId === effect.id && frame.status === "refused") {
+    throw new Error("input refused");
+  }
+  noteAnswer(effect, frame.actionId, frame.status);
+  noteSteer(effect, frame.actionId, frame.status);
+}
+
+function turnEvidence(effect: Effect, frame: PipeStreamV2Frame, input?: string): string | undefined {
+  if (effect.source !== frame.source) {
+    throw new Error("wrong journal source");
+  }
+  if (isBreak(frame)) {
+    throw new Error(`capture ended or incomplete before a proven reply (${breakWords(frame)})`);
+  }
+  if (isOwnInput(effect, frame)) {
     requireOriginal(effect, frame, input);
-    proof.action = frame.seq;
+    effect.proof.action = frame.seq;
     return undefined;
   }
-  if (proof.action === undefined) {
+  if (effect.proof.action === undefined || (effect.child !== undefined && frame.child !== effect.child)) {
     return undefined;
   }
-  if (effect.child !== undefined && frame.child !== effect.child) {
+  return fromRunning(effect, frame);
+}
+
+/** What a frame says once the step's input is in: a steer, an answer to one of its actions, or its reply. */
+function fromRunning(effect: Effect, frame: PipeStreamV2Frame): string | undefined {
+  if (!("generation" in frame) || frame.generation !== effect.generation) {
     return undefined;
   }
-  if (
-    frame.kind === "outcome" &&
-    frame.generation === effect.generation &&
-    frame.payload?.sender === effect.seat
-  ) {
-    if (frame.actionId === effect.id && frame.status === "refused") {
-      throw new Error("input refused");
-    }
-    noteAnswer(effect, frame.actionId, frame.status);
+  if (frame.kind === "fact") {
+    return fromFact(effect, frame);
   }
-  if (frame.kind !== "fact" || frame.generation !== effect.generation) {
-    return undefined;
+  if (frame.kind === "action" && frame.sender === effect.seat) {
+    steerAction(effect.proof, frame);
+  } else if (frame.kind === "outcome") {
+    fromOutcome(effect, frame);
   }
-  return fromFact(effect, frame);
+  return undefined;
+}
+
+/** A brief that never began a turn has no reply to wait for, so the attempt ends now and not at its deadline. */
+function requireTaken(effect: Effect, fact: Extract<CoreFact, { name: "input" }>): void {
+  const { input, status } = fact.payload;
+  if (input !== effect.id) {
+    return;
+  }
+  if (status === "dropped" || status === "withdrawn") {
+    throw new Error("the program never took the brief");
+  }
+  if (status === "uncertain") {
+    throw new Error("nobody can say whether the program took the brief");
+  }
+  if (status === "absorbed") {
+    throw new Error("the brief joined a turn somebody else began");
+  }
 }
 
 function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fact" }>): string | undefined {
@@ -114,6 +145,10 @@ function fromFact(effect: Effect, frame: Extract<PipeStreamV2Frame, { kind: "fac
       proof.input = fact.payload.turn;
     }
     proof.entry = fact.id;
+  }
+  if (fact.name === "input") {
+    requireTaken(effect, fact);
+    steerInput(proof, fact);
   }
   if (fact.name !== "turnEnded" || fact.payload.opener !== effect.id) {
     return undefined;
@@ -146,13 +181,14 @@ function confirmedReply(effect: Effect, fact: Extract<CoreFact, { name: "turnEnd
     proof.opening === undefined ||
     !fact.parents.includes(proof.opening) ||
     fact.evidence === "inferred" ||
-    contributors.some((input) => input !== effect.id) ||
+    !areAuthorized(effect, contributors) ||
+    hasUnresolvedSteer(proof) ||
     unconfirmed.length > 0 ||
     proof.prompts.some((entry) => entry.outcome === undefined) ||
     status !== "succeeded" ||
     reply === null
   ) {
-    throw new Error("reply missing entry, causal opening, or exclusive confirmed contributions");
+    throw new Error("reply missing entry, causal opening, or contributions this run authorized");
   }
   return reply;
 }

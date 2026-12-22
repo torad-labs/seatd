@@ -1,6 +1,7 @@
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import type {
+  NoteFact,
   TaskEndedFact,
   TaskStartedFact,
   ToolEndedFact,
@@ -8,6 +9,7 @@ import type {
   TurnUsedFact,
 } from "../../acp/acp-interaction-work.types.ts";
 import type { Conversation } from "../acp/rpc-turns.service.ts";
+import { ClaudeSessionFacts } from "../claude-session-facts.service.ts";
 
 /** What a task is, by the bridge's name for its kind. Any other runs a command. */
 const TASKS: ReadonlyMap<string, string> = new Map([
@@ -27,9 +29,13 @@ class AgyWork {
   /** The fact that started each call and each task still running, by its id. */
   readonly #calls = new Map<string, string>();
   readonly #tasks = new Map<string, string>();
+  /** The task each stop still unanswered was asked of, by the stop's id. */
+  readonly #stops = new Map<string, { readonly task: string; readonly start: string }>();
+  readonly #session: ClaudeSessionFacts;
   constructor(turns: Conversation, owner: string) {
     this.turns = turns;
     this.owner = owner;
+    this.#session = new ClaudeSessionFacts(turns.source);
   }
 
   tool(fact: ToolStartedFact | ToolEndedFact): void {
@@ -39,6 +45,7 @@ class AgyWork {
       const { tool, input } = fact;
       const turn = turns.active?.turn ?? null;
       this.#calls.set(call, turns.emit("toolStarted", { call, tool, turn, input }, turns.parents));
+      turns.facts.push(...this.#session.called(tool, input, turns.active?.turn));
       return;
     }
     const { outcome: result, output } = fact;
@@ -53,9 +60,13 @@ class AgyWork {
     }
   }
 
+  get #prefix(): string {
+    return `${this.turns.source.generation}:task:`;
+  }
+
   task(fact: TaskStartedFact | TaskEndedFact): void {
     const { turns, owner } = this;
-    const task = `${turns.source.generation}:task:${fact.task}`;
+    const task = `${this.#prefix}${fact.task}`;
     if (fact.status === "ended") {
       this.#endTask(task, ENDS.get(fact.outcome) ?? "lost");
       return;
@@ -80,6 +91,48 @@ class AgyWork {
     if (start !== undefined) {
       this.#tasks.delete(task);
       this.turns.emit("taskEnded", { task, status }, [start]);
+    }
+  }
+
+  /** The bridge's own name for the task a stop is asked of; none when it does not run. */
+  stop(action: string, task: unknown): string | undefined {
+    if (typeof task !== "string") {
+      return undefined;
+    }
+    const start = this.#tasks.get(task);
+    if (start === undefined) {
+      return undefined;
+    }
+    this.#stops.set(action, { task, start });
+    return task.slice(this.#prefix.length);
+  }
+
+  /** The bridge's answer to a stop. A yes proves nothing: the task's own end does. */
+  stopAnswered(action: string, detail: string | undefined): void {
+    const stop = this.#stops.get(action);
+    this.#stops.delete(action);
+    if (stop !== undefined && detail !== undefined) {
+      this.turns.emit("taskStopRefused", { task: stop.task, action, detail }, [stop.start]);
+    }
+  }
+
+  /** What the session says of itself: its plan, its settings and its compactions. */
+  note(fact: NoteFact): void {
+    const { facts, active } = this.turns;
+    const session = this.#session;
+    const turn = active?.turn;
+    if (fact.kind === "plan") {
+      facts.push(...session.plan(fact.steps, turn));
+    } else if (fact.kind === "settings") {
+      facts.push(...session.settings(fact.status, { ...fact.settings }));
+    } else if (fact.status === "started") {
+      facts.push(...session.compacts(turn));
+    } else if (fact.status === "over") {
+      facts.push(...session.over(turn));
+    } else {
+      const { tokensBefore } = fact;
+      const details = { ...(tokensBefore !== undefined && { tokensBefore }) };
+      facts.push(session.compacted("finished", turn, details));
     }
   }
 
@@ -131,7 +184,13 @@ class AgyWork {
     this.turns.emit("usage", { unit: "tokens", ...usage }, of);
   }
 
+  /** A compaction the turn leaves unfinished is over with it: its connection may be gone, and say nothing more. */
+  turnOver(): void {
+    this.turns.facts.push(...this.#session.over(this.turns.active?.turn));
+  }
+
   lose(): void {
+    this.turnOver();
     for (const call of [...this.#calls.keys()]) {
       this.#endCall(call, { result: "lost" });
     }

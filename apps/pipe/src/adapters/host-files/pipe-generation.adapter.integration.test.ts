@@ -46,9 +46,14 @@ test("uncertain external initialization never enables the owner socket", async (
   }
 });
 
+/** Found by looking, or told of by a host that says what starts and ends. */
+function isDescendant({ coverage }: { readonly coverage?: string }): boolean {
+  return coverage === "sampled" || coverage === "events";
+}
+
 // The runner may be descheduled for longer than a sample interval. Keep a
 // real child alive until its start is in the journal, then let its parent reap it.
-async function untilSampled(path: string, exited: Promise<number>): Promise<void> {
+async function untilDescended(path: string, exited: Promise<number>): Promise<void> {
   const seen = Promise.withResolvers<void>();
   const interval = 25;
   const deadline = 10_000;
@@ -56,12 +61,12 @@ async function untilSampled(path: string, exited: Promise<number>): Promise<void
     // The receipt is written after the file is there.
     if (existsSync(`${dirname(path)}/identity.json`)) {
       const frames = openPipeJournalReader(dirname(path)).reader.after(0);
-      if (frames.some((frame) => frame.kind === "process" && frame.coverage === "sampled")) {
+      if (frames.some((frame) => frame.kind === "process" && isDescendant(frame))) {
         seen.resolve();
       }
     }
   };
-  const limit = setTimeout(() => seen.reject(new Error("no descendant sample")), deadline);
+  const limit = setTimeout(() => seen.reject(new Error("no descendant")), deadline);
   watchFile(path, { interval }, check);
   try {
     check();
@@ -72,7 +77,7 @@ async function untilSampled(path: string, exited: Promise<number>): Promise<void
   }
 }
 
-test("a visible descendant has its own sampled lifetime, not a complete scope claim", async () => {
+test("a descendant has its own lifetime, whether told of or found, and is no complete scope claim", async () => {
   const root = folder();
   try {
     const dir = `${root}/s`;
@@ -99,7 +104,7 @@ test("a visible descendant has its own sampled lifetime, not a complete scope cl
       { env: {}, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
     );
     try {
-      await untilSampled(`${dir}/journal.ndjson`, child.exited);
+      await untilDescended(`${dir}/journal.ndjson`, child.exited);
     } finally {
       closeSync(writer);
     }
@@ -108,10 +113,10 @@ test("a visible descendant has its own sampled lifetime, not a complete scope cl
       .reader.after(0)
       .filter((frame) => frame.kind === "process");
     const direct = rows.find((frame) => frame.coverage === "partial" && frame.event === "started");
-    const sampled = rows.find((frame) => frame.coverage === "sampled" && frame.event === "started");
-    expect(sampled?.parentPid).toBe(direct?.pid);
-    expect(sampled?.command).toContain("cat");
-    expect(rows.some((frame) => frame.pid === sampled?.pid && frame.event === "exited")).toBe(true);
+    const below = rows.findLast((frame) => isDescendant(frame) && frame.event === "started");
+    expect(below?.parentPid).toBe(direct?.pid);
+    expect(below?.command).toContain("cat");
+    expect(rows.some((frame) => frame.pid === below?.pid && frame.event === "exited")).toBe(true);
     expect(rows.some((frame) => frame.coverage === "complete")).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });

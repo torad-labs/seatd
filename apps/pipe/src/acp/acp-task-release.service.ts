@@ -92,14 +92,14 @@ function unfinishedText(how: TurnEnding): typeof INTERRUPTED_TEXT | typeof TURN_
 }
 
 /**
- * A command whose turn ended while its call was open: at an interrupt, which is a request to `agy`, or by `agy`'s own
+ * A command, or a workflow run, whose turn ended while its call was open: at an interrupt, which is a request to `agy`, or by `agy`'s own
  * word that the turn is over. No exit of the command has been seen either way, so its row is told no end: it holds no
  * turn now, and is listed as running until `agy` reports its outcome or a stop of it is seen to take effect. Desktop
  * takes its list of running rows whole from here, so a command left off it would be shown as gone while it may run.
  */
 function keepUnfinishedCommand(state: DrawerState, toolCallId: string, how: TurnEnding): void {
   const tracked = state.trackedTasks.get(toolCallId);
-  if (tracked?.taskType !== "local_bash" || !noteTurnEnded(state, toolCallId, how)) {
+  if (tracked === undefined || tracked.taskType === "local_agent" || !noteTurnEnded(state, toolCallId, how)) {
     return;
   }
   state.trackedTasks.set(toolCallId, { ...tracked, isBackgrounded: true });

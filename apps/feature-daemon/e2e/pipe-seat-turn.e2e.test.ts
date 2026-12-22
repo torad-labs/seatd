@@ -32,7 +32,12 @@ const EXECUTABLE = "755";
  * hold it until the whole turn ends (November 21, 2026: app messages sat until the turn ended).
  */
 const HIS_TURN = `{"type":"user","message":{"role":"user","content":${JSON.stringify(HIS_WORDS)}},"parent_tool_use_id":null,"priority":"next"}`;
-const NEVER_ASKED = "pipe seat: the seat's launcher has never asked for input, so it carries none";
+/** Why a turn fails, with nothing written, while the seat is still coming up. */
+const NOT_UP: ReadonlySet<unknown> = new Set([
+  "pipe seat: the seat's launcher has never asked for input, so it carries none",
+  "pipe seat: the seat runs no process",
+  "pipe seat: the turn was sent to another session of the seat, or while none ran, so it is not this session's",
+]);
 /** Claude Desktop's id for the Code session it starts the launcher for, set in the launcher's environment. */
 const DESKTOP_SESSION = "local_2c9c7404-6835-4311-8fff-b11ab2550f7c";
 
@@ -95,7 +100,7 @@ async function desktopSession(
 
 /** His words as a verbatim turn to the seat `address` names, sent again until the seat is up and its launcher asks. */
 function turnTo(daemon: FleetDaemon, address: string): Promise<CliRun> {
-  // Until the seat is up it is unknown, and until its launcher asks a turn fails with nothing written.
+  // Until the seat is up it is unknown, and until its program runs and its launcher asks a turn fails, unwritten.
   return awaitValue(
     daemon,
     async () => {
@@ -104,7 +109,7 @@ function turnTo(daemon: FleetDaemon, address: string): Promise<CliRun> {
         seatd(daemon, ["--json", "sendMessage", address, "--verbatim", "--wait"], { stdin: HIS_WORDS }),
       );
       const { result } = jsonOf(run);
-      if (result === undefined || result.failureReason === NEVER_ASKED) {
+      if (result === undefined || NOT_UP.has(result.failureReason)) {
         return;
       }
       return run;

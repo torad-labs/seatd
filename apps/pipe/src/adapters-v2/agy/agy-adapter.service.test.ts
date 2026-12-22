@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { adapterContract, holdTogether } from "../pipe-adapter.contract.ts";
-import type { PipeAdapter } from "../pipe-adapter.port.ts";
-import type { DriverResult } from "../pipe-adapter.types.ts";
 import { framed } from "../pipe-lines.policy.ts";
+import { session, told } from "./_agy-session.ts";
 import { agyAdapter } from "./agy-adapter.service.ts";
 
 /* What the adapter makes of the bridge's record, and what of an action it lets through to the bridge. */
@@ -13,9 +12,6 @@ const BILLED = 40;
 const TOOL_INPUT: Fields = { command: "ls" };
 const PROMPT: Fields = { prompt: "card-1", native: "7", turn: "t1" };
 
-function told(kind: string, status: string, more: Fields = {}): string {
-  return framed({ source: "session", seq: 1, generation: 1, kind, status, ...more });
-}
 function opened(turn: string, opener: string | null): string {
   return told("turn", "opened", { turn, opener });
 }
@@ -48,8 +44,12 @@ adapterContract("agy", {
   output: [
     input("admitted", "u1"),
     input("dispatched", "u1"),
+    told("settings", "session", { settings: { model: "gem", mode: "default" } }),
     opened("t1", "u1"),
     input("entered", "u1", "t1"),
+    told("plan", "set", { steps: [{ title: "Look", status: "in_progress" }] }),
+    told("compaction", "started"),
+    told("compaction", "finished", { tokensBefore: 90 }),
     told("said", "thinking", { turn: "t1", text: "hm" }),
     CALLED,
     ASKED,
@@ -64,8 +64,12 @@ adapterContract("agy", {
   names: [
     "input",
     "input",
+    "settings",
     "turnOpened",
     "input",
+    "plan",
+    "compaction",
+    "compaction",
     "said",
     "toolStarted",
     "promptOpened",
@@ -80,38 +84,6 @@ adapterContract("agy", {
     "turnEnded",
   ],
 });
-
-/** An adapter with a bridge that says what the test has it say. */
-class Session {
-  readonly adapter: PipeAdapter = agyAdapter("owner");
-  readonly facts: AdapterFact[] = [];
-  count = 0;
-
-  async hears(...lines: string[]): Promise<DriverResult> {
-    const result = await this.adapter.driver.receive({ generation: 1, chunk: lines.join("") });
-    this.facts.push(...result.facts);
-    return result;
-  }
-  act(name: string, payload: Fields, id?: string, actor = "owner"): Promise<DriverResult> {
-    this.count += 1;
-    return this.adapter.driver.act({ generation: 1, id: id ?? `a${this.count}`, actor, name, payload });
-  }
-  /** Each fact by its name and the words of it a test compares. */
-  lines(...words: string[]): readonly string[] {
-    return this.facts.map(({ name, payload }) =>
-      [name, ...words.flatMap((word) => payload[word] ?? [])].map(String).join(" "),
-    );
-  }
-  get card(): Fields {
-    return this.facts.findLast(({ name }) => name === "promptOpened")?.payload ?? {};
-  }
-}
-
-async function session(): Promise<Session> {
-  const made = new Session();
-  await made.adapter.driver.initialize(1);
-  return made;
-}
 
 test("only the first answer that names the open card reaches agy, with the input the card showed", async () => {
   const agy = await session();

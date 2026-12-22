@@ -31,7 +31,9 @@ packages/
   screen-engine/     rio-vt behind a C ABI, loaded through bun:ffi
   host/              host platform contracts (Linux and macOS)
   holder-protocol/   the daemon-to-holder protocol
+  pipe-adapter/      the types, runner and build of a TypeScript pipe adapter
   pipe-plan/         the pure pipe model-switch plan
+  workflow/          the workflow SDK, its compiler and the plan verifier
 scripts/             the check, the builds, the parity corpus, the hooks
 fixtures/            the frozen tmux parity screens and screen recordings
 ```

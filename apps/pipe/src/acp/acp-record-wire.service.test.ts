@@ -67,6 +67,7 @@ test("each action asks the session as Desktop would", async () => {
       { action: "n1", name: "permission", payload: { ...card, call: "c1_g2", decision: "deny" } },
       { action: "q1", name: "question", payload: { ...card, answers: { colour: "red" } } },
       { action: "m1", name: "set_mode", payload: { value: "plan" } },
+      { action: "k1", name: "stop_task", payload: { task: "acp-task-1" } },
     ),
   ).toMatchObject([
     { type: "user", uuid: "u1", message: { role: "user", content: "hi" } },
@@ -76,6 +77,10 @@ test("each action asks the session as Desktop would", async () => {
     reply("card-1", { subtype: "success", response: { ...ofCall, behavior: "deny" } }),
     reply("card-1", { response: { updatedInput: { ...input, answers: { colour: "red" } } } }),
     withId("m1", { type: "control_request", request: { subtype: "set_permission_mode", mode: "plan" } }),
+    withId("k1", {
+      type: "control_request",
+      request: { subtype: "stop_task", ...Object.fromEntries([["task_id", "acp-task-1"]]) },
+    }),
   ]);
   expect(written).toEqual([]);
 });

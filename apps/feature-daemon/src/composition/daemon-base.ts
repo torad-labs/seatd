@@ -3,6 +3,7 @@ import type { HostFacts } from "@seatd/host/host-facts.port";
 import type { HostPlatform } from "@seatd/host/host-platform";
 import type { HostService } from "@seatd/host/host-service.port";
 import { createProcessSignals } from "@seatd/host/posix/process-signals.adapter";
+import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { LeaseRefused, SocketLease } from "@seatd/host/socket-lease.port";
 import { createBunTerminalAdapter } from "#adapters/bun-terminal/seat-launcher.adapter.ts";
@@ -139,6 +140,8 @@ export interface RootHost {
   /** Which platform this is, which the seats' containment is chosen for. */
   readonly platform: HostPlatform;
   readonly facts: ProcessFacts;
+  /** The machine's processes as they start and end; none where the host tells nothing, or in a scripted world. */
+  processEvents?(lost: (reason: string) => void): ProcessEvents | undefined;
   readonly membership: ContainmentMembership;
   readonly machine: HostFacts;
   readonly lease: SocketLease;

@@ -2,6 +2,7 @@ import type { ContainmentMembership } from "@seatd/host/containment-membership.p
 import { createFlockLease } from "@seatd/host/darwin/flock-lease.adapter";
 import { createDarwinHostFacts } from "@seatd/host/darwin/host-facts.adapter";
 import { createLaunchdService, launchdManagerOf } from "@seatd/host/darwin/launchd-service.adapter";
+import { openDarwinProcessEvents } from "@seatd/host/darwin/process-events.adapter";
 import { createDarwinProcessFacts } from "@seatd/host/darwin/process-facts.adapter";
 import type { HostFacts } from "@seatd/host/host-facts.port";
 import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
@@ -9,8 +10,10 @@ import type { HostService, ServiceManager } from "@seatd/host/host-service.port"
 import { createAbstractSocketLease } from "@seatd/host/linux/abstract-socket-lease.adapter";
 import { createCgroupMembership } from "@seatd/host/linux/cgroup-membership.adapter";
 import { createLinuxHostFacts } from "@seatd/host/linux/host-facts.adapter";
+import { openLinuxProcessEvents } from "@seatd/host/linux/process-events.adapter";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import { createSdNotifyService, systemdManagerOf } from "@seatd/host/linux/sd-notify.adapter";
+import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import { createSessionMembership } from "@seatd/host/session-membership";
 import type { SocketLease } from "@seatd/host/socket-lease.port";
@@ -41,6 +44,8 @@ export interface PlatformHost {
   readonly platform: HostPlatform;
   readonly facts: ProcessFacts;
   readonly membership: ContainmentMembership;
+  /** The machine's processes as they start and end, or undefined where it tells this user nothing. */
+  processEvents(lost: (reason: string) => void): ProcessEvents | undefined;
   readonly machine: HostFacts;
   readonly lease: SocketLease;
   /** What a daemon the service manager runs says first when it finds no holder: the holder's job, and its state. */
@@ -89,9 +94,11 @@ export function seatReaderHost(containment?: "cgroup" | "session"): {
 export function platformHost(): PlatformHost {
   const platform = hostPlatformOf(process.platform);
   if (platform === "linux") {
+    const facts = createLinuxProcessFacts();
     return {
       platform,
-      facts: createLinuxProcessFacts(),
+      facts,
+      processEvents: (lost: (reason: string) => void) => openLinuxProcessEvents(facts, lost),
       membership: createCgroupMembership(),
       machine: createLinuxHostFacts(),
       lease: createAbstractSocketLease({ prefixes: DAEMON_LEASE_PREFIXES }),
@@ -106,6 +113,7 @@ export function platformHost(): PlatformHost {
       platform,
       facts,
       membership: createSessionMembership({ facts }),
+      processEvents: () => openDarwinProcessEvents(facts),
       machine: createDarwinHostFacts(),
       lease: createFlockLease(),
       holderMissing: holderMissingOf(platform, process.getuid?.() ?? 0),

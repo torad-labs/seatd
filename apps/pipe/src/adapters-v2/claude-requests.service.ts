@@ -48,6 +48,15 @@ function promptDetailsOf(request: Fields): {
     callFingerprint,
   };
 }
+/** A person's message, as the program reads one. */
+function messageLine(id: string, content: unknown): string {
+  return framed({
+    type: "user",
+    uuid: id,
+    message: { role: "user", content },
+    ...Object.fromEntries([["parent_tool_use_id", null]]),
+  });
+}
 function answerOf(card: Card, payload: Fields): Fields | undefined {
   const tool = Object.fromEntries([["toolUseID", card.identity.call]]);
   if (card.identity.kind === "question") {
@@ -63,6 +72,16 @@ function answerOf(card: Card, payload: Fields): Fields | undefined {
     return { ...tool, behavior: "allow", updatedInput: card.input };
   }
   return undefined;
+}
+/** What an answer on the program's wire comes to. */
+function outcomeOf({ identity }: Card, reply: Fields): "allowed" | "answered" | "denied" {
+  if (reply.behavior !== "allow") {
+    return "denied";
+  }
+  if (identity.kind === "question") {
+    return "answered";
+  }
+  return "allowed";
 }
 class ClaudeRequests {
   readonly cards = new Map<string, Card>();
@@ -80,7 +99,7 @@ class ClaudeRequests {
     if (
       !(isName(native) && isObject(request)) ||
       request.subtype !== "can_use_tool" ||
-      !isName(request.tool_use_id) ||
+      !isName(request.tool_name) ||
       !isObject(request.input)
     ) {
       return [];
@@ -94,10 +113,14 @@ class ClaudeRequests {
     if (request.tool_name === "AskUserQuestion") {
       kind = "question";
     }
+    let call = native;
+    if (isName(request.tool_use_id)) {
+      call = request.tool_use_id;
+    }
     const identity = {
       native,
       kind,
-      call: request.tool_use_id,
+      call,
       prompt: `${this.source.generation}:prompt:${this.sequence}`,
     };
     const details = promptDetailsOf(request);
@@ -132,6 +155,21 @@ class ClaudeRequests {
   clear(outcome: "withdrawn" | "lost"): AdapterFact[] {
     return Array.from(this.cards.values(), (card) => this.settle(card, { outcome }));
   }
+  /** An answer the program was given by whoever else drives it. */
+  answered(response: unknown): AdapterFact[] {
+    if (!isObject(response)) {
+      return [];
+    }
+    const card = this.cards.get(String(response.request_id));
+    if (card === undefined) {
+      return [];
+    }
+    let outcome = "withdrawn";
+    if (response.subtype === "success" && isObject(response.response)) {
+      outcome = outcomeOf(card, response.response);
+    }
+    return [this.settle(card, { outcome })];
+  }
   answer(action: DriverAction): DriverResult {
     const { payload, actor, name } = action;
     const card = this.cards.get(String(payload.native));
@@ -157,15 +195,8 @@ class ClaudeRequests {
         response: reply,
       },
     });
-    let outcome = "answered";
-    if (name === "permission") {
-      outcome = "denied";
-      if (reply.behavior === "allow") {
-        outcome = "allowed";
-      }
-    }
-    return accepted([wire], [this.settle(card, { outcome, actor })]);
+    return accepted([wire], [this.settle(card, { outcome: outcomeOf(card, reply), actor })]);
   }
 }
 
-export { ClaudeRequests };
+export { ClaudeRequests, messageLine };

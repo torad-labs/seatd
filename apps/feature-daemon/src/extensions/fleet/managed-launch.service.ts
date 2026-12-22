@@ -4,6 +4,7 @@ import { formatSeatId } from "#kernel/seat-id.ts";
 import type { Registration } from "./managed.port.ts";
 import { liveEpisode, observe, save, status } from "./managed-observation.service.ts";
 import { spawnRequest } from "./managed-reservation.service.ts";
+import { endingTerminal, endTerminal } from "./managed-terminal.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 function failureName(error: unknown): string {
@@ -85,18 +86,24 @@ function controlledLaunch(deps: ManagedDeps, store: TaskStore, record: Registrat
     },
   };
 }
-async function start(deps: ManagedDeps, store: TaskStore, record: Registration): Promise<Registration> {
+async function start(deps: ManagedDeps, store: TaskStore, asked: Registration): Promise<Registration> {
   const problem = await deps.io.launcherProblem();
   if (problem !== undefined) {
-    return status(store, record, "failed", problem);
+    return status(store, asked, "failed", problem);
   }
+  const adapter = deps.io.adapterOf(asked);
+  if (adapter === undefined) {
+    const [program] = asked.request.template.argv;
+    return status(store, asked, "failed", `no harness profile names a pipeAdapter for ${program}`);
+  }
+  const record = { ...asked, adapter };
   try {
     deps.io.prepare(record);
   } catch (error) {
     return status(store, record, "failed", `workspace unavailable: ${failureName(error)}`);
   }
   const launched = await deps.features.seats.spawn(spawnRequest(record, deps), {
-    launcher: controlledLaunch(deps, store, record),
+    launcher: endingTerminal(deps, record, controlledLaunch(deps, store, record)),
   });
   const saved = store.launch(record.request.launchKey) ?? record;
   if (!launched.ok || launched.value.episode === undefined) {
@@ -163,7 +170,11 @@ async function adopt(deps: ManagedDeps, store: TaskStore, record: Registration):
   if (!adopted.ok) {
     return record;
   }
-  const result = await seats.spawn(spawnRequest(record, deps), adopted.value.external);
+  const { external } = adopted.value;
+  const result = await seats.spawn(spawnRequest(record, deps), {
+    ...external,
+    launcher: endingTerminal(deps, record, external.launcher),
+  });
   if (!result.ok || result.value.episode === undefined) {
     return record;
   }
@@ -175,6 +186,7 @@ async function retire(deps: ManagedDeps, store: TaskStore, record: Registration)
   }
   const pending = status(store, record, "retiring");
   const { seats } = deps.features;
+  const hasEnded = await endTerminal(deps, record);
   // Check and dispatch in the same turn. killEpisode deliberately refuses session scopes; the
   // ordinary seat machine handles those and retains its captured runtime throughout scope cleanup.
   if (liveEpisode(deps, pending)) {
@@ -189,6 +201,9 @@ async function retire(deps: ManagedDeps, store: TaskStore, record: Registration)
   ) {
     return pending;
   }
+  if (!hasEnded) {
+    return pending;
+  }
   if (record.scope !== undefined && (await deps.io.scopes.stop(record.scope)) === "failed") {
     return pending;
   }
@@ -201,22 +216,21 @@ async function retire(deps: ManagedDeps, store: TaskStore, record: Registration)
   }
   return status(store, latest, "settled");
 }
-function current(deps: ManagedDeps, store: TaskStore, record: Registration): Promise<Registration> {
-  if (
-    record.receipt.status === "retiring" ||
-    (record.receipt.status === "exited" && record.receipt.episode === undefined)
-  ) {
-    return retire(deps, store, record);
+async function current(deps: ManagedDeps, store: TaskStore, record: Registration): Promise<Registration> {
+  const { status: known, episode } = record.receipt;
+  if (known === "retiring" || (known === "exited" && episode === undefined)) {
+    return await retire(deps, store, record);
   }
-  if (
-    record.receipt.status === "failed" ||
-    record.receipt.status === "settled" ||
-    record.receipt.status === "exited" ||
-    liveEpisode(deps, record)
-  ) {
-    return Promise.resolve(observe(deps, store, record));
+  let held = record;
+  if (known !== "failed" && known !== "settled" && known !== "exited" && !liveEpisode(deps, record)) {
+    held = await adopt(deps, store, record);
   }
-  return adopt(deps, store, record).then((value: Registration) => observe(deps, store, value));
+  const seen = observe(deps, store, held);
+  if (seen.receipt.status === "exited") {
+    // It may have ended while no daemon ran to see it.
+    await endTerminal(deps, seen);
+  }
+  return seen;
 }
 
 export { current, retire, start };

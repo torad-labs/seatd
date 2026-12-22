@@ -1,3 +1,4 @@
+import { isActionReceipt } from "./action-receipt.ts";
 import { isJsonObjectValue } from "./field-readers.ts";
 import { type FleetTask, readFleetReply } from "./fleet.ts";
 import { count, key, label, only, seatReference } from "./fleet-fields.ts";
@@ -5,6 +6,10 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { readPipeAction } from "./pipe-actions.ts";
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { isTerminalTurn, type TerminalTurnReading } from "./terminal-turn.ts";
+
+/** The adapter a template asks for to get the one its program's harness profile names (`pipeAdapter`). */
+const PROFILE_ADAPTER = "profile";
 
 interface ManagedTemplate extends JsonObject {
   readonly id: string;
@@ -29,6 +34,7 @@ type ManagedRequest =
   | (Fence & { readonly op: "retire" })
   | { readonly op: "identifyEpisode"; readonly token: string }
   | { readonly op: "lineage"; readonly episode: string }
+  | { readonly op: "terminalTurn"; readonly messageId: string }
   | (Fence & { readonly op: "action"; readonly action: PipeAction; readonly task?: Attempt })
   | (Key & { readonly op: "lookup"; readonly id: string })
   | { readonly op: "reserve"; readonly bundle: string; readonly ids: readonly string[] }
@@ -71,7 +77,9 @@ type ManagedReply<K extends Op = Op> = K extends "launch" | "inspect" | "retire"
         ? { readonly receipt: ActionReceipt | null }
         : K extends "reserve" | "release"
           ? Bundle
-          : { readonly task: FleetTask };
+          : K extends "terminalTurn"
+            ? TerminalTurnReading
+            : { readonly task: FleetTask };
 
 const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
   launch: "managed-launch-v1",
@@ -82,6 +90,7 @@ const MANAGED_CAPABILITY: Readonly<Record<Op, string>> = {
   cancel: "managed-cancel-v1",
   identifyEpisode: "identify-episode-v1",
   lineage: "pipe-lineage-v1",
+  terminalTurn: "terminal-turn-v1",
   report: "fleet-historical-report-v1",
   reserve: "fleet-bundle-v1",
   release: "fleet-bundle-v1",
@@ -164,6 +173,8 @@ function isRequest(row: JsonObject): row is JsonObject & ManagedRequest {
       return only(row, ["op", "episode"]) && episode(row.episode);
     case "identifyEpisode":
       return only(row, ["op", "token"]) && word(row.token);
+    case "terminalTurn":
+      return only(row, ["op", "messageId"]) && word(row.messageId);
     case "lookup":
       return only(row, ["op", "launchKey", "id"]) && named && word(row.id);
     case "action":
@@ -199,40 +210,6 @@ function parseManagedRequest(value: JsonObject | undefined): ParseResult<Managed
   return malformed("invalid managed pipe request");
 }
 
-const OUTCOMES = ["accepted", "entered", "applied", "refused", "uncertain"];
-function barriers(value: JsonValue | undefined): boolean {
-  return (
-    value === undefined ||
-    (isJsonObjectValue(value) &&
-      typeof value.transport === "boolean" &&
-      typeof value.settlement === "boolean" &&
-      typeof value.handover === "boolean")
-  );
-}
-function cancellation(value: JsonValue | undefined): boolean {
-  return (
-    value === undefined ||
-    (isJsonObjectValue(value) &&
-      word(value.workId) &&
-      count(value.abandoned) &&
-      (value.disposition === "abandoned" || value.disposition === "retire"))
-  );
-}
-function isActionReceipt(value: JsonValue | undefined): value is JsonObject & ActionReceipt {
-  return (
-    isJsonObjectValue(value) &&
-    word(value.sender) &&
-    word(value.id) &&
-    count(value.generation) &&
-    count(value.seq) &&
-    word(value.outcome) &&
-    OUTCOMES.includes(value.outcome) &&
-    barriers(value.drain) &&
-    cancellation(value.cancellation) &&
-    (value.reason === undefined || word(value.reason)) &&
-    (value.detail === undefined || typeof value.detail === "string")
-  );
-}
 function binding(row: JsonObject): boolean {
   return (
     episode(row.episode) &&
@@ -274,6 +251,8 @@ function isReply<K extends Op>(op: K, row: JsonObject): row is JsonObject & Mana
     case "reserve":
     case "release":
       return word(row.bundle) && ids(row.ids) && typeof row.released === "boolean";
+    case "terminalTurn":
+      return isTerminalTurn(row);
     default:
       return row.task !== undefined && readFleetReply(row).ok;
   }
@@ -287,10 +266,10 @@ function readManagedReply<K extends Op>(op: K, value: JsonValue): ParseResult<Ma
 
 export type { ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate };
 export {
-  isActionReceipt,
   MANAGED_CAPABILITY,
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
+  PROFILE_ADAPTER,
   parseManagedRequest,
   readManagedReply,
 };

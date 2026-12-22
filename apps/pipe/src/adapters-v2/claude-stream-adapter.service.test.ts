@@ -282,3 +282,18 @@ test("a line that cannot be read costs that line alone", async () => {
     verifyInterfaceConformance([...batch.facts, ...sent.facts, ...turn], ["conversation@1", "prompt@1"]).ok,
   ).toBe(true);
 });
+
+test("an input meant for one turn goes into that turn or nowhere", async () => {
+  const { driver } = claudeStreamAdapter("owner");
+  await driver.initialize(1);
+  const steer = (id: string, turn: string): ReturnType<typeof driver.act> =>
+    driver.act({ ...action, id, payload: { text: "more", turn } });
+  expect((await steer("early", "1:turn:1")).outcome).toBe("refused");
+  await driver.act(action);
+  await driver.receive({ generation: 1, chunk: echo });
+  expect((await steer("other", "1:turn:2")).outcome).toBe("refused");
+  expect((await steer("open", "1:turn:1")).input).toHaveLength(1);
+  await driver.receive({ generation: 1, chunk: result });
+  const late = await steer("late", "1:turn:1");
+  expect(late).toMatchObject({ outcome: "refused", input: [], facts: [] });
+});

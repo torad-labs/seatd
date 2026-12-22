@@ -5,6 +5,7 @@ import { observeToolUpdate, observeTurnText } from "./acp-hook-tools.service.ts"
 import { recordField, stringField } from "./acp-json.policy.ts";
 import {
   isWorkNoticeUpdate,
+  notedIn,
   notificationFrame,
   processNoticeOf,
   sessionNoticeOf,
@@ -63,6 +64,10 @@ function handleSessionUpdate(state: AcpSessionState, wakeup: WakeupCoordinator, 
     return;
   }
   if (!isTurnUpdate(kind)) {
+    const noted = notedIn(update);
+    if (noted !== undefined) {
+      state.interaction.turnOutput(state.live.connection, noted);
+    }
     report(state, sessionNoticeOf(update), isWorkNoticeUpdate(kind));
     return;
   }

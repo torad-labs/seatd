@@ -1,9 +1,11 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { PathLease } from "@seatd/host/path-lease.port";
+import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
+import type { AdapterCatalog, AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { Result } from "@seatd/protocol/protocol-result";
 import type { SeatKind } from "@seatd/protocol/seat-classification";
 import type { Environment } from "@seatd/protocol/variable-names";
@@ -62,6 +64,15 @@ export type ModelSwitchDeps = Pick<
   | "realPlaceOf"
 >;
 
+/** What the lines between a program and the caller that drives it were read as, for every program of a launch. */
+export interface ProgramFacts {
+  readonly catalog: AdapterCatalog;
+  /** The program started last: the first is 1, and each that replaces it one more. */
+  readonly generation: number;
+  /** Told of the facts of a line before the line goes on. */
+  onFacts(listener: (facts: readonly AdapterFact[]) => void): void;
+}
+
 /** What `seatd-pipe` runs over: its process's environment and folder, the daemon, and the program. */
 export interface PipeRunDeps {
   readonly env: Environment;
@@ -93,6 +104,7 @@ export interface PipeRunDeps {
   ): PipeChild;
   /** Desktop stream-json output and the bridge's frame/session policy. */
   readonly desktop?: DesktopOutput;
+  readonly programFacts?: ProgramFacts | undefined;
   /**
    * What launchers leave each other about `start_session` calls (`pipe-start-intent.policy.ts`); none for a launcher
    * Desktop did not start, or one with no folder to keep them in.
@@ -124,6 +136,11 @@ export interface PipeRunDeps {
   /** Single-writer path lease for managed action sockets on `--stream-v2` directories. */
   readonly pathLease?: PathLease | undefined;
   readonly processes?: ProcessFacts | undefined;
+  /**
+   * The processes below this launcher as the host tells of them, through the daemon at `root` or, where none runs, by
+   * itself; undefined where neither can.
+   */
+  openProcessEvents?(root: string | undefined): Promise<ProcessEvents | undefined>;
   /** Binds the active relayed stdin inserter into the Stream v2 managed action driver. */
   namePipeSource?(seat: string): void;
   bindManagedRelay?(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
@@ -153,6 +170,8 @@ export interface PipeRunDeps {
 export interface PipeHost
   extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals" | "pathLease" | "processes"> {
   readonly linuxLauncherPid?: number;
+  /** The host's own events, for a launcher that no daemon tells. */
+  openProcessEvents?(): ProcessEvents | undefined;
 }
 
 /** One seat's registration while its program runs: the plan seatd answered, and the connection it is held on. */

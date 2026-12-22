@@ -4,6 +4,8 @@ import type { JsonRecord } from "../../acp/acp.types.ts";
 import { contextSizeOf } from "../../acp/acp-context-usage.policy.ts";
 import { toolResultTextOf, usageOfSessionUpdate } from "../../acp/acp-control.policy.ts";
 import { recordField, stringField } from "../../acp/acp-json.policy.ts";
+import { sessionNoticeOf } from "../../acp/acp-notifications.policy.ts";
+import { ClaudeSessionFacts } from "../claude-session-facts.service.ts";
 import type { Session } from "./rpc-session.service.ts";
 
 /** How a finished call went, by the status ACP gives it. A call with any other status is still running. */
@@ -17,8 +19,10 @@ class AcpObservations {
   readonly host: Session;
   /** The fact that started each call still running, by the call's id. */
   readonly running = new Map<string, string>();
+  readonly session: ClaudeSessionFacts;
   constructor(host: Session) {
     this.host = host;
+    this.session = new ClaudeSessionFacts(host.events.source);
   }
   update(update: JsonRecord): void {
     const { events } = this.host;
@@ -28,6 +32,9 @@ class AcpObservations {
       if (usage !== undefined) {
         this.host.usage(contextSizeOf(usage), "snapshot", "usage_update");
       }
+    }
+    if (kind === "plan" || kind === "current_mode_update" || kind === "config_option_update") {
+      events.facts.push(...this.session.system(sessionNoticeOf(update) ?? {}, events.active?.turn));
     }
     if (kind === "tool_call" || kind === "tool_call_update") {
       this.tool(update);

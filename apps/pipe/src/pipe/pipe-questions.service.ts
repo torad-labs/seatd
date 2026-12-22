@@ -39,7 +39,6 @@ interface TrackerState {
   readonly openTurn: Pick<OpenTurnWatch, "clearProgramRequest">;
   readonly pending: Map<string, PendingQuestion>;
   readonly approvals: Map<string, string>;
-  readonly onCount: QuestionTrackerOptions["onCount"];
   /** Prompts of the running program answered here, whose racing Desktop reply is dropped. */
   readonly answered: Map<string, string>;
   insertToChild: ((line: string, isCurrent: () => boolean) => Promise<Insertion>) | undefined;
@@ -50,20 +49,14 @@ interface TrackerState {
   isStopped: boolean;
 }
 
-function notifyCounts(state: TrackerState): void {
-  state.onCount?.(state.pending.size, state.approvals.size);
-}
-
 function closePrompt(state: TrackerState, requestId: string): void {
-  if (state.pending.delete(requestId) || state.approvals.delete(requestId)) {
-    notifyCounts(state);
-  }
+  state.pending.delete(requestId);
+  state.approvals.delete(requestId);
 }
 
 function clearPrompts(state: TrackerState): void {
   state.pending.clear();
   state.approvals.clear();
-  notifyCounts(state);
 }
 
 function observePermission(state: TrackerState, frame: SeatFrame, requestId: string): void {
@@ -90,7 +83,6 @@ function observePermission(state: TrackerState, frame: SeatFrame, requestId: str
     state.pending.delete(requestId);
     state.approvals.set(requestId, bridge.stringField(request, "tool_use_id") ?? "");
   }
-  notifyCounts(state);
 }
 
 function observeChildLine(state: TrackerState, line: string, decoded?: DecodedChildLine): void {
@@ -255,7 +247,6 @@ async function answerPending(
 }
 
 interface QuestionTrackerOptions {
-  readonly onCount?: ((questions: number, approvals: number) => void) | undefined;
   readonly bridge: Pick<DesktopStartSession, "isJsonRecord" | "recordField" | "stringField" | "wireObject">;
   readonly frames: Pick<DesktopTurnFrames, "controlCancelRequest">;
   readonly stdout: Pick<StdoutRelay, "insertLine">;
@@ -272,7 +263,6 @@ function createQuestionTracker(options: QuestionTrackerOptions): QuestionTracker
     openTurn: options.openTurn,
     pending: new Map(),
     approvals: new Map(),
-    onCount: options.onCount,
     answered: new Map(),
     insertToChild: undefined,
     generation: 0,

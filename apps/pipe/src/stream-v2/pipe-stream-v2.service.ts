@@ -1,4 +1,5 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
+import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { DEFAULT_QUIET_FLUSH_MS } from "@seatd/protocol/pipe-line-framer";
 import type { PipeCatalogFrameBody, PipeStreamV2Body } from "@seatd/protocol/pipe-stream-v2.types";
@@ -27,6 +28,8 @@ interface PipeStreamV2Options {
   readonly folder: "sources" | "managed" | "asked";
   readonly signals: PipeRunDeps["signals"];
   readonly processes?: PipeRunDeps["processes"];
+  /** The host's events, being opened. The session closes them. */
+  readonly processEvents?: Promise<ProcessEvents | undefined> | undefined;
   readonly timer: PipeTimer;
   readonly cwd: string;
   readonly argv: readonly string[];
@@ -199,6 +202,7 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
     journal: opened.journal,
     signals: options.signals,
     processes: options.processes,
+    processEvents: options.processEvents,
     pending: new Set(),
     timer: options.timer,
     quietFlushMs: options.quietFlushMs ?? DEFAULT_QUIET_FLUSH_MS,
@@ -236,6 +240,7 @@ function openPipeStreamV2(options: PipeStreamV2Options): PipeStreamV2Session {
       stopSweep();
       try {
         await drain();
+        (await options.processEvents)?.close();
       } finally {
         await closeResources(resources, options, exitCode).finally(() => sweepNow(retention, options));
       }

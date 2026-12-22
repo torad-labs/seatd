@@ -5,7 +5,7 @@ import { adapterFactFromFrame } from "@seatd/protocol/pipe-stream-v2-facts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { diffFrameStreams } from "../pipe/pipe-protocol-corpus.policy.ts";
 import { runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
-import { driverAction } from "./pipe-driver-action.policy.ts";
+import { canJoin, driverAction, targetOf } from "./pipe-driver-action.policy.ts";
 
 function equal(
   expected: readonly unknown[],
@@ -52,13 +52,6 @@ class Replay {
     }
     const { action: kind, args: payload, actionId: id, sender, entity, source } = admitted;
     this.actions.delete(JSON.stringify([sender, id]));
-    let targetEntity: { kind: "prompt" | "turn"; id: string } | undefined;
-    if (entity !== undefined) {
-      targetEntity = { kind: "prompt", id: entity };
-      if (kind === "interrupt" || kind === "steer") {
-        targetEntity.kind = "turn";
-      }
-    }
     const request = driverAction(
       {
         kind,
@@ -67,17 +60,18 @@ class Replay {
         sender,
         source,
         class: "ordinary",
-        ...(targetEntity !== undefined && { targetEntity }),
+        ...(entity !== undefined && { targetEntity: targetOf(kind, entity) }),
       },
       1,
       this.owner,
     );
-    if (request !== undefined) {
+    // One the live driver refused before its adapter was asked was never dispatched.
+    if (request !== undefined && canJoin(request, this.adapter.catalog)) {
       this.facts.push(...(await this.adapter.driver.act(request)).facts);
     }
   }
   async process(frame: Extract<Frame, { kind: "process" }>): Promise<void> {
-    if (frame.coverage === "sampled") {
+    if (frame.coverage === "sampled" || frame.coverage === "events") {
       return;
     }
     const { adapter } = this;

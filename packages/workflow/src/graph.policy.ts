@@ -214,6 +214,7 @@ function worker<R extends ResultSchema>(id: string, options: AgentOptions<R>): P
       ...(options.recovery !== undefined && { recovery: options.recovery }),
       session: bind(graph, options.session),
       prompt: options.prompt ?? id,
+      ...(options.steers !== undefined && { steers: options.steers }),
       result: options.result ?? {},
       edges: edges(["accepted"], next),
     }),

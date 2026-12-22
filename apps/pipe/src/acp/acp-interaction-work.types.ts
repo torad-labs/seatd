@@ -82,6 +82,39 @@ interface TurnUsedFact extends FactHead {
   readonly error: string | undefined;
 }
 
+/** The steps `agy` says it works by, whole each time they change. */
+interface PlanFact extends FactHead {
+  readonly kind: "plan";
+  readonly status: "set";
+  readonly steps: readonly JsonRecord[];
+}
+
+interface SettingsHeld {
+  readonly model?: string | undefined;
+  /** Null when the session holds none any more. */
+  readonly effort?: string | null | undefined;
+  readonly mode?: string | undefined;
+}
+
+/** What the session was started with or told to use (`session`), or what `agy` says it uses (`program`). */
+interface SettingsFact extends FactHead {
+  readonly kind: "settings";
+  readonly status: "session" | "program";
+  readonly settings: SettingsHeld;
+}
+
+/** `over` when the wait for a compaction ended and none was seen. */
+interface CompactionFact extends FactHead {
+  readonly kind: "compaction";
+  readonly status: "started" | "finished" | "over";
+  readonly tokensBefore: number | undefined;
+}
+
+/** What a session says of itself rather than of its answer. */
+type NoteFact = PlanFact | SettingsFact | CompactionFact;
+type Noted = Told<PlanFact> | Told<SettingsFact> | Told<CompactionFact>;
+type Told<Fact> = Omit<Fact, keyof FactHead>;
+
 interface TokenCounts {
   readonly input: number;
   readonly output: number;
@@ -89,7 +122,14 @@ interface TokenCounts {
   readonly cacheWritten: number;
 }
 
-type WorkFact = SaidFact | ToolStartedFact | ToolEndedFact | TaskStartedFact | TaskEndedFact | TurnUsedFact;
+type WorkFact =
+  | SaidFact
+  | ToolStartedFact
+  | ToolEndedFact
+  | TaskStartedFact
+  | TaskEndedFact
+  | TurnUsedFact
+  | NoteFact;
 
 type SessionFact = InteractionFact | WorkFact;
 
@@ -129,10 +169,13 @@ type TurnOutput =
   /** Every task running now. */
   | { readonly kind: "tasks"; readonly running: readonly RunningTask[] }
   | ({ readonly kind: "task-end" } & TaskEnding)
+  | Noted
   | ({ readonly kind: "used" } & Omit<TurnUsedFact, keyof FactHead | "kind" | "status" | "turn">);
 
 export type {
   InteractionObserver,
+  Noted,
+  NoteFact,
   RunningTask,
   SaidFact,
   SessionFact,

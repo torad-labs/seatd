@@ -9,6 +9,7 @@
   "dependencies": {
     "@seatd/client": "workspace:*",
     "@seatd/host": "workspace:*",
+    "@seatd/pipe-adapter": "workspace:*",
     "@seatd/pipe-plan": "workspace:*",
     "@seatd/protocol": "workspace:*"
   },

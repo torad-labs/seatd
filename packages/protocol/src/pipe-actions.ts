@@ -6,6 +6,7 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 const CONTROLS: ReadonlySet<string> = new Set([
   "interrupt",
+  "stop_task",
   "answer_prompt",
   "answer_question",
   "cancel_work",
@@ -25,6 +26,11 @@ const FIELDS: ReadonlySet<string> = new Set([
   "payload",
 ]);
 const NAME_LIMIT = 512;
+
+/** Whether an action of this kind goes past ordinary work that waits, since that work may be waiting for it. */
+function isControlKind(kind: string): boolean {
+  return CONTROLS.has(kind);
+}
 
 function isName(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= NAME_LIMIT;
@@ -47,7 +53,7 @@ function isEnvelope(value: JsonValue): value is JsonValue & PipeAction {
     return false;
   }
   let lane = "ordinary";
-  if (CONTROLS.has(value.kind)) {
+  if (isControlKind(value.kind)) {
     lane = "control";
   }
   return (
@@ -106,4 +112,4 @@ function readActionRequest(value: JsonValue): ParseResult<ActionRequest> {
   return ok({ token, action: parsed.value });
 }
 
-export { readActionRequest, readPipeAction };
+export { isControlKind, readActionRequest, readPipeAction };

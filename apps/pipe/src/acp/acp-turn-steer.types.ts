@@ -80,6 +80,8 @@ interface OpenTool {
   readonly title: string;
   readonly kind: string;
   readonly scheduleKey?: string | undefined;
+  /** For a workflow run, the words `agy` describes its task by. */
+  readonly workflowKey?: string | undefined;
 }
 
 type BackgroundedStep = Extract<WakeupTranscriptStep, { readonly kind: "tool_result" }>;

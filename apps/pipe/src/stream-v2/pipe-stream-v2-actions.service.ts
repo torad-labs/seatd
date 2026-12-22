@@ -1,4 +1,5 @@
 import type { PathLease } from "@seatd/host/path-lease.port";
+import type { ProcessEvents } from "@seatd/host/process-events.port";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonObject } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
@@ -29,6 +30,8 @@ interface OpenManagedActionsOptions {
   readonly timer: PipeRunDeps["timer"];
   readonly parentPid?: number | null;
   readonly processes?: PipeRunDeps["processes"];
+  readonly signals?: PipeRunDeps["signals"];
+  readonly processEvents?: Promise<ProcessEvents | undefined> | undefined;
   readonly journal: PipeJournal;
   readonly seat?: string;
   readonly episode?: string;

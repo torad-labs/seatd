@@ -8,6 +8,7 @@ import type {
   WorkflowNode,
   WorkflowPlan,
   WorkflowRead,
+  WorkflowTranslator,
 } from "./plan.types.ts";
 
 type Duration = number | `${number}${"ms" | "s" | "m" | "h" | "d"}`;
@@ -15,7 +16,14 @@ type Link = Omit<WorkflowEdge, "outcome">;
 type Next = () => Link;
 type SourceCall = Omit<CallNode, "artifact"> & { readonly run: Implementation | "publish-verified" };
 type SourceNode = Exclude<WorkflowNode, CallNode> | SourceCall;
-type SourcePlan = Omit<WorkflowPlan, "nodes"> & { readonly nodes: Readonly<Record<string, SourceNode>> };
+type SourceTranslator = Omit<WorkflowTranslator, "artifact"> & {
+  /** `(step: TranslatorStep) => TranslatorAnswer`, bundled and pinned like a decision. */
+  readonly run?: Implementation;
+};
+type SourcePlan = Omit<WorkflowPlan, "nodes" | "translator"> & {
+  readonly nodes: Readonly<Record<string, SourceNode>>;
+  readonly translator?: SourceTranslator;
+};
 
 interface Implementation {
   readonly file: string;
@@ -23,7 +31,8 @@ interface Implementation {
 }
 
 interface WorkflowOptions {
-  translator?: WorkflowPlan["translator"];
+  translator?: SourceTranslator;
+  migrations?: WorkflowPlan["migrations"];
   cases?: readonly WorkflowCase[];
   resolver?: { pool: readonly Session[]; attempts: number; deadlineMs: number };
 }
@@ -101,6 +110,8 @@ interface AgentOptions<R> extends WaitOptions<R> {
   readonly recovery?: "retry-only";
   readonly session: Session;
   readonly prompt?: string;
+  /** The roles that may steer the running turn; `[]` lets only the host. Absent: nobody may. */
+  readonly steers?: readonly string[];
   readonly verifier?: ReviewOptions;
   readonly check?: CheckOptions;
 }

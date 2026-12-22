@@ -204,12 +204,11 @@ function enqueueScheduleWake(state: AcpSessionState, task: OwnedSchedule, iterat
   state.kickActions();
 }
 
-function closeOwnedScheduleOnDrawer(
-  state: AcpSessionState,
-  id: string,
-  status: "completed" | "stopped",
-): void {
-  state.live?.drawer.completeExternalTask(id, { status, summary: `Schedule ${status}` });
+/** A schedule is the session's own, so it may end while no connection is there to draw it. */
+function endOwnedSchedule(state: AcpSessionState, id: string, status: "completed" | "stopped"): void {
+  const summary = `Schedule ${status}`;
+  state.live?.drawer.completeExternalTask(id, { status, summary });
+  state.interaction.endTask({ task: id, outcome: status, summary });
 }
 
 function stopOwnedSchedule(state: AcpSessionState, id: string): boolean {
@@ -223,7 +222,7 @@ function stopOwnedSchedule(state: AcpSessionState, id: string): boolean {
       action.origin?.kind === SCHEDULE_ORIGIN &&
       stringField(recordField(action.line, "origin"), "taskId") === id,
   );
-  closeOwnedScheduleOnDrawer(state, id, "stopped");
+  endOwnedSchedule(state, id, "stopped");
   return true;
 }
 
@@ -234,7 +233,7 @@ function ownedSchedulesOf(state: AcpSessionState): OwnedSchedules | undefined {
   }
   return createOwnedSchedules(clock, {
     onFire: (task: OwnedSchedule, iteration: number): void => enqueueScheduleWake(state, task, iteration),
-    onExpire: (task: OwnedSchedule): void => closeOwnedScheduleOnDrawer(state, task.id, "completed"),
+    onExpire: (task: OwnedSchedule): void => endOwnedSchedule(state, task.id, "completed"),
   });
 }
 

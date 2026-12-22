@@ -12,6 +12,7 @@ import {
 import { createFakeWakeupWatch, type FakeContextOptions } from "./_acp-fake-stores.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { AcpAnswer, JsonRecord } from "./acp.types.ts";
+import type { SessionFact } from "./acp-interaction-work.types.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 
 /*
@@ -32,6 +33,8 @@ interface CompactionWorld {
   readonly stdin: ReturnType<typeof createLineStream>;
   readonly running: Promise<void>;
   readonly prompt: PromiseWithResolvers<AcpAnswer>;
+  /** What the trace was told. */
+  readonly told: SessionFact[];
 }
 
 function promptsOf(agy: FakeAgy): number {
@@ -84,7 +87,11 @@ async function startTurn(
     ...compactionPointOf(compacts),
   });
   const stdin = createLineStream();
-  const running = runAcpSession(harness.deps, stdin.iterable);
+  const told: SessionFact[] = [];
+  const observeInteraction = (fact: SessionFact): void => {
+    told.push(fact);
+  };
+  const running = runAcpSession({ ...harness.deps, observeInteraction }, stdin.iterable);
   stdin.push(controlLine("init-1", { subtype: "initialize" }));
   await waitUntil(() => findControlReply(harness.emitted, "init-1") !== undefined);
   if (earlierTurns > 0) {
@@ -93,7 +100,7 @@ async function startTurn(
   }
   stdin.push({ type: "user", uuid: "u-1", message: { role: "user", content: "Run the suites" } });
   await waitUntil(() => promptsOf(agy) === earlierTurns + 1);
-  return { agy, harness, wakeup, stdin, running, prompt };
+  return { agy, harness, wakeup, stdin, running, prompt, told };
 }
 
 function transcriptRecords(world: CompactionWorld): readonly JsonRecord[] {

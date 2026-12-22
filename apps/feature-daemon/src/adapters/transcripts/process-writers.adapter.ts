@@ -9,7 +9,7 @@ import type {
 import { knownValue, ProcessReadUnavailableError } from "./process-reads.policy.ts";
 import { isExpectedFsError } from "./transcript-files.ts";
 
-/** The work budget of the whole leader and descendant scan: every descriptor of every thread's table counts. */
+/** The work budget of the whole leader and descendant scan: every descriptor of every table counts, once for the threads that share it. */
 const MAX_DESCRIPTORS = 4096;
 const DESCRIPTOR_CACHE_MS = 200;
 const MAX_CACHED_OWNERS = 256;

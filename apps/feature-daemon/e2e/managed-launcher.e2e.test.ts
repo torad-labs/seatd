@@ -92,3 +92,35 @@ test(
   },
   DEADLINE,
 );
+
+test(
+  "a session may ask for its program's own adapter, which its harness profile names",
+  async () => {
+    const place = await placeOf();
+    const profile = { provider: "cat", executable: "cat", sessions: {}, pipeAdapter: "unknown" };
+    const daemon = await bootPlainDaemon(place, {
+      ...settings,
+      [SEATD_VARIABLE.harnessProfiles.current]: JSON.stringify([profile]),
+    });
+    cleanups.add(() => daemon.close());
+    const asked = request(place);
+    const template = { ...asked.template, adapter: "profile" };
+    const nameless = unwrap(
+      await managed(daemon.host, { ...asked, template: { ...template, argv: ["/bin/echo"] } }),
+    );
+    expect(nameless).toMatchObject({
+      status: "failed",
+      reason: "no harness profile names a pipeAdapter for /bin/echo",
+    });
+    const named = "launch-profile";
+    unwrap(await managed(daemon.host, { ...asked, launchKey: named, seat: "reader", template }));
+    const until = Date.now() + DEADLINE;
+    let seen = unwrap(await managed(daemon.host, { op: "inspect", launchKey: named }));
+    while (seen.status !== "failed" && seen.status !== "exited" && Date.now() < until) {
+      await Bun.sleep(POLL_MS);
+      seen = unwrap(await managed(daemon.host, { op: "inspect", launchKey: named }));
+    }
+    expect(seen.reason).toContain("no adapter is named unknown");
+  },
+  DEADLINE,
+);

@@ -161,15 +161,8 @@ function forgetReplayedTurn(ledger: Ledger): boolean {
   return true;
 }
 
-interface TurnUsage {
-  readonly kind: "result" | "context" | "turn" | "withdrawn";
-  readonly isOpen: boolean;
-}
-
-function readResponse(
-  ledger: Ledger,
-  read: Extract<SeatLine, { readonly kind: "response" }>,
-): TurnUsage["kind"] | undefined {
+/** The program's answer to Desktop. True when it gave back a message, which then keeps no turn open. */
+function readResponse(ledger: Ledger, read: Extract<SeatLine, { readonly kind: "response" }>): boolean {
   const asked = ledger.desktopAsked.get(read.requestId);
   ledger.desktopAsked.delete(read.requestId);
   if (read.isSuccess === true) {
@@ -182,36 +175,28 @@ function readResponse(
   if (isWithdrawn && (read.withdrawn ?? target) === target) {
     takeInput(ledger, target);
     settleRead(ledger);
-    return "withdrawn";
+    return true;
   }
-  if (asked?.subtype === "get_context_usage") {
-    return "context";
-  }
-  return undefined;
+  return false;
 }
 
-/** Reads one decoded frame of the program's output. `echoes` are the launch's: every echo seen, whichever program showed it. */
-function readOutput(
-  ledger: Ledger,
-  frame: SeatFrame,
-  read: SeatLine,
-  echoes: Set<string>,
-): TurnUsage["kind"] | undefined {
+/** Reads one decoded frame of the program's output, and says whether it bears on an open turn. `echoes` are the launch's: every echo seen, whichever program showed it. */
+function readOutput(ledger: Ledger, frame: SeatFrame, read: SeatLine, echoes: Set<string>): boolean {
   if (read.kind === "sessionState") {
     readSessionState(ledger, read.state);
-    return undefined;
+    return false;
   }
   if (read.kind === "message") {
     readMessageState(ledger, read);
-    return undefined;
+    return false;
   }
   if (read.kind === "turn") {
     readTurnLine(ledger, frame, { isUser: read.isUser === true, echoes });
-    return "turn";
+    return true;
   }
   if (read.kind === "result") {
     readResult(ledger, frame);
-    return "result";
+    return true;
   }
   if (read.kind === "request") {
     ledger.programAsked.add(read.requestId);
@@ -221,8 +206,7 @@ function readOutput(
   } else if (read.kind === "cancel") {
     ledger.programAsked.delete(read.requestId);
   }
-  return undefined;
+  return false;
 }
 
-export type { TurnUsage };
 export { forgetReplayedTurn, readOutput, rememberOnSuccess };

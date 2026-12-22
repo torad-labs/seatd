@@ -5,7 +5,11 @@ a [managed pipe](managed-pipes.md) under daemon supervision. Desktop's default l
 observes the actual wire at each child of the relay, including replacements. The
 existing bridges keep their control, cancellation and session-switch responsibilities.
 A native stream already speaks Desktop's protocol: preserve its envelopes, UUIDs, optional
-blocks and control exchanges. For other protocols the `desktop` translator synthesizes
+blocks and control exchanges. Desktop's own lines are read too, on the program's side of the relay: its
+answer settles a prompt, a message the program gives back is `withdrawn`, and the reply to a request for the
+window's size is a `usage` fact. What the session has used is counted from these facts and from nothing else, also
+when the launch has no journal, and reported to the daemon for fleet accounting. Desktop never sees a frame a bridge
+writes for seatd alone (`seatd_told`). For other protocols the `desktop` translator synthesizes
 the supported frames from negotiated facts; it cannot invent native-only extensions.
 
 ## Running a driver
@@ -29,8 +33,8 @@ bridge's own record of the session, the [interaction trace](pipe-interaction-ide
 started with `--acp-wire=record`, writes each fact of the trace as a JSON line, and reads each action as one
 (`{"action":"id","name":"set_model","payload":{"value":"…"}}`), answering a setting or a stop with
 `{"kind":"answer","action":"id","status":"done"}` or `"refused"` and a `detail`. Nothing it would draw for
-Desktop is written, so no fact is guessed from a drawing. The adapter does not report subagents' progress,
-compaction or the bridge's notices, cannot stop one task, and drops pictures from an `input`.
+Desktop is written, so no fact is guessed from a drawing. The adapter does not report subagents' progress
+or the bridge's notices, and drops pictures from an `input`.
 
 Use
 `--stream-v2 NEW_DIR` to choose the journal. Omit the translator to get `filter`
@@ -70,6 +74,20 @@ call that started it. A command in the foreground is a tool call and never a tas
 `detail` with what the program said of it. `agy` says that it could not go on, as when its quota is
 spent, in the text of a turn that ends like any other; the `agy` adapter reports that turn as failed.
 
+`claude-stream`, `agy` and `codex` also report these facts, which belong to no core interface:
+
+| Fact | Payload |
+|---|---|
+| `plan` | The whole plan each time it changes: `steps`, each with a `title` and a `status`, and the `turn`. |
+| `settings` | What changed of the model, effort and permission mode (null for one held no more), and `from`: `session` for what the session was started with or told to use, `program` for what the program says it uses. |
+| `compaction` | `status` (`started`, `finished`, `failed`, or `abandoned` when the turn ended first) and the `turn`. |
+| `taskStopRefused` | The `task` and `action` of a stop that did not happen, and the program's reason in `detail`. |
+
+The action `stop_task` with `{"task":"…"}` stops one open task and leaves the turn alone. It is `applied` only
+when the program says that task was stopped, and `refused` when it says it cannot, or the task ends by itself first.
+A command `codex` leaves running after its turn is a task, and stopping it ends the processes it started. A workflow
+`agy` runs is a task of kind `workflow`; `agy` has no way to stop one alone, so that is refused.
+
 ### Managed contract
 
 The daemon invokes `seatd-pipe --managed-v2 NEW_DIR --name NAME --root ROOT -- PROGRAM ...`
@@ -84,7 +102,10 @@ does not enter queued input. The daemon retains the durable seat-to-source bindi
 
 Use the [action socket](../apps/pipe/src/actions-v2/README.md) or the daemon's managed
 action operation, not both with different IDs for the same request. An ordinary
-`input` has payload `{"text":"exact text"}`. Its action ID identifies the input; the
+`input` has payload `{"text":"exact text"}`. One meant only for the turn that runs names it as `turn` in the payload and
+as its live target, and is refused once that turn is over; an adapter takes it if its catalog gives `input` a `turn`
+property, as `claude-stream` does. `agy`, `codex`, `acp` and `terminal` cannot promise that a running turn takes it, so
+they refuse it. An input's action ID identifies it; the
 turn's opener, contributors and unconfirmed inputs distinguish entry from dispatch,
 a steer from a new turn, and a self-started turn from a reply. Only adapter evidence
 refines an uncertain write to `entered`. A matched terminal fact carries the reply
@@ -99,7 +120,9 @@ exact decision; the delegate cannot choose a different call or decision. Use
 `interrupt` with the live turn target and `{"turn":"…"}`. A `drain` returns transport,
 settlement and handover independently. Partial process coverage prevents asserting
 handover. The private `usage.json` projection follows committed input, turn, prompt
-and usage facts. Attempts bind to work ID, or input ID when no work was supplied.
+and usage facts. Spend is a session's running total, so two totals share a `scope` only while nothing between
+them breaks the comparison, and only their difference is billed. Attempts bind to work ID, or input ID when no work was supplied.
+What a program spent on work of its own, even during somebody's turn, is on nobody's account (`unassigned`).
 Metering never decides whether an input entered or a reply succeeded.
 
 ### Translators and checks
@@ -227,6 +250,40 @@ action template that is a string is written as plain text with `"framing":"line"
 value per line otherwise. Profiles and their regular expressions are operator-controlled.
 Descriptors support JSON Schema object type, required names and property types, with optional descriptions.
 Unsupported validation keywords are rejected.
+
+## Writing an adapter in TypeScript
+
+`@seatd/pipe-adapter` has the types and a runner for an executable adapter. The runner gives you whole
+lines, fills in each fact's id, generation and revision, checks it against your catalog, and puts the last
+facts of a replaced program before the next one's.
+
+```ts
+import { runAdapter } from "@seatd/pipe-adapter";
+
+await runAdapter({
+  catalog: {
+    adapter: "trainer", revision: "1", interfaces: ["progress@1"], evidenceKinds: ["process"],
+    facts: { progress: { type: "object" } }, actions: { pause: { type: "object" } },
+  },
+  open: (run) => ({
+    line(line) {
+      const loss = /^loss (\S+)/u.exec(line)?.[1];
+      if (loss !== undefined) run.fact("progress", { metric: "loss", value: Number(loss) }, { evidence: "process" });
+    },
+    act(action) { run.write({ command: action.name }); },
+  }),
+});
+```
+
+```sh
+seatd-pipe adapter build trainer.ts trainer.js
+```
+
+The build makes one file that needs nothing installed but `bun`; name it in the profile's
+`argv`: `["bun", "/path/to/trainer.js"]`. `act` may return an outcome, such as
+`{ outcome: "refused", reason: "…" }`; without one the action is `accepted`. `retire` is called when the
+program ends or is replaced. An error in `line` costs that line alone and is said on standard error.
+Standard output belongs to the protocol.
 
 ## Executable protocol
 

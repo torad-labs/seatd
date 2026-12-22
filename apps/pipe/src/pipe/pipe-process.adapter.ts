@@ -9,6 +9,7 @@ import { namesHeldBy, readListResult } from "@seatd/protocol/verb-results-roster
 import { ownSelfCommand } from "../adapters/host-files/pipe-self.adapter.ts";
 import { createStartRecordStore } from "../adapters/host-files/pipe-start-records.adapter.ts";
 import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
+import { openProcessEvents } from "../processes/open-process-events.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeProcessBindings } from "./pipe-launch.port.ts";
 import { writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
@@ -151,6 +152,18 @@ async function nameFor(input: {
   return await seatNameAt({ cwd: input.cwd, session: programNameOf(input.program), taken });
 }
 
+function processEventsOf(
+  host: PipeHost,
+  through: Pick<Parameters<typeof openProcessEvents>[0], "connect" | "err">,
+): ReturnType<typeof openProcessEvents> {
+  return openProcessEvents({
+    ...through,
+    own: () => host.openProcessEvents?.(),
+    timer: SYSTEM_TIMER,
+    launcher: process.pid,
+  });
+}
+
 /**
  * `seatd-pipe`'s deps over its own process: its environment and folder, Bun's spawn, the daemon's socket, and the
  * host's membership and signals, which its composition chose for the platform (`composition/platform.ts`).
@@ -199,6 +212,8 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     membershipOf: (scope: string, pid: number) => host.membershipOf(scope, pid),
     signals: host.signals,
     processes: host.processes,
+    openProcessEvents: (root: string | undefined) =>
+      processEventsOf(host, { connect: () => bindings.connectToDaemon({ env, rootFlag: root }), err }),
     ...(host.pathLease !== undefined && { pathLease: host.pathLease }),
     sessionIdOfPid: (pid: number) => bindings.sessionIdOfPid(env, pid),
     realPlaceOf,

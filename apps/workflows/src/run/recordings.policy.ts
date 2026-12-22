@@ -5,6 +5,7 @@ import { decodeReply, turnEvidence } from "./acceptance.policy.ts";
 import type { Effect, Graph } from "./graph.types.ts";
 import { brief } from "./managed.adapter.ts";
 import { project, readsFacts } from "./projection.policy.ts";
+import { derivedAt, translateRecording } from "./translate.service.ts";
 import { digest, nodeOf } from "./values.policy.ts";
 
 interface Recording {
@@ -13,6 +14,27 @@ interface Recording {
   actionId: string;
   generation: number;
   ndjson: string;
+  steers: readonly { readonly id: string; readonly text: string }[];
+}
+
+function steersOf(value: object): Recording["steers"] {
+  if (!("steers" in value)) {
+    return [];
+  }
+  if (!Array.isArray(value.steers)) {
+    throw new Error("expected the steers of a recording");
+  }
+  return value.steers.map((entry: unknown) => {
+    if (
+      entry === null ||
+      typeof entry !== "object" ||
+      !("id" in entry && typeof entry.id === "string") ||
+      !("text" in entry && typeof entry.text === "string")
+    ) {
+      throw new Error("a recorded steer needs its id and its text");
+    }
+    return { id: entry.id, text: entry.text };
+  });
 }
 
 function recordingOf(value: unknown): Recording {
@@ -33,6 +55,7 @@ function recordingOf(value: unknown): Recording {
     actionId: value.actionId,
     generation: value.generation,
     ndjson: value.ndjson,
+    steers: steersOf(value),
   };
 }
 
@@ -61,21 +84,55 @@ function observation(run: Graph, effect: Effect, node: ObserveNode, fact: Workfl
     throw new Error("wrong observation source");
   }
   const events: Output[] = [];
-  for (const frame of frames.filter((entry) => entry.seq > start)) {
-    const event = project(run.plan.translator, frame, node);
-    if (event !== undefined) {
-      events.push(event);
-      if (event.fact === node.fact) {
-        break;
-      }
+  const derived = translateRecording(run.plan.translator, frames);
+  let event: Output | undefined;
+  for (const [index, frame] of frames.entries()) {
+    if (frame.seq > start && event === undefined) {
+      const raw = project(run.plan.translator, frame, node);
+      const heard = [raw ?? [], derivedAt(derived, index)].flat();
+      events.push(...heard);
+      event = heard.find((entry) => entry.fact === node.fact);
     }
   }
-  const event = events.at(-1);
-  if (event?.fact !== node.fact || digest(event) !== digest(fact.output) || fact.outcome !== "accepted") {
+  if (event === undefined || digest(event) !== digest(fact.output) || fact.outcome !== "accepted") {
     throw new Error("observation differs from recorded fact");
   }
   effect.facts = events;
   return { outcome: "accepted", output: event };
+}
+
+/** The step as it stood while the recorded session ran it: the same brief and steers, nothing yet proven. */
+function replayed(effect: Effect, journal: Recording): Effect {
+  return {
+    ...effect,
+    id: journal.actionId,
+    seat: journal.sender,
+    source: journal.source,
+    generation: journal.generation,
+    proof: {
+      prompts: [],
+      steers: journal.steers.map((entry) => ({ ...entry, actor: { kind: "host" } })),
+    },
+  };
+}
+
+function replay(run: Graph, effect: Effect, journal: Recording): { reply: string; events: Output[] } {
+  const frames = complete(journal.ndjson);
+  const observed = replayed(effect, journal);
+  const expectedInput = brief(run, observed);
+  const events: Output[] = [];
+  const derived = translateRecording(run.plan.translator, frames);
+  for (const [index, frame] of frames.entries()) {
+    events.push(...[project(run.plan.translator, frame) ?? [], derivedAt(derived, index)].flat());
+    if (frame.kind === "action" && frame.sender === observed.seat && frame.actionId === observed.id) {
+      observed.child = frame.child;
+    }
+    const reply = turnEvidence(observed, frame, expectedInput);
+    if (reply !== undefined) {
+      return { reply, events };
+    }
+  }
+  throw new Error("missing session reply");
 }
 
 function recorded(run: Graph, effect: Effect, fact: WorkflowFact): CallResult {
@@ -90,37 +147,13 @@ function recorded(run: Graph, effect: Effect, fact: WorkflowFact): CallResult {
     }
     return expected;
   }
-  const journal = recordingOf(fact.journal);
-  const frames = complete(journal.ndjson);
-  const observed: Effect = {
-    ...effect,
-    id: journal.actionId,
-    seat: journal.sender,
-    source: journal.source,
-    generation: journal.generation,
-    proof: { prompts: [] },
-  };
-  const expectedInput = brief(run, observed);
-  const events: Output[] = [];
-  for (const frame of frames) {
-    const event = project(run.plan.translator, frame);
-    if (event !== undefined) {
-      events.push(event);
-    }
-    if (frame.kind === "action" && frame.sender === observed.seat && frame.actionId === observed.id) {
-      observed.child = frame.child;
-    }
-    const reply = turnEvidence(observed, frame, expectedInput);
-    if (reply !== undefined) {
-      const result = decodeReply(nodeOf(run, fact.node), reply);
-      if (digest(result) !== digest(expected)) {
-        throw new Error("journal reply disagrees with expected result");
-      }
-      effect.facts = events;
-      return result;
-    }
+  const { reply, events } = replay(run, effect, recordingOf(fact.journal));
+  const result = decodeReply(nodeOf(run, fact.node), reply);
+  if (digest(result) !== digest(expected)) {
+    throw new Error("journal reply disagrees with expected result");
   }
-  throw new Error("missing session reply");
+  effect.facts = events;
+  return result;
 }
 
 export { recorded };

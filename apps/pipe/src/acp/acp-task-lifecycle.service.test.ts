@@ -20,6 +20,7 @@ import {
   tellTask,
 } from "./_acp-task-lifecycle-scene.ts";
 import { announce } from "./_acp-task-lifecycle-witness.ts";
+import { wireObject } from "./acp-json.policy.ts";
 
 /*
  * Which task a row is: one invocation is one record, whichever of its two rows or two names is used, and what
@@ -94,6 +95,27 @@ test("a call said again while it is still open is the same call", () => {
   beginCommand(scene, { id: "call-a", step: STEP_A, command: SLEEP });
   expect(cardsOf(scene)).toEqual(["call-a"]);
   expect(rowsOf(scene, "call-a")).toHaveLength(1);
+});
+
+test("a workflow run agy leaves running is one task of its kind, until agy answers its call", () => {
+  const scene = sceneOf();
+  const call = {
+    toolCallId: "run-1",
+    name: "run_workflow",
+    rawInput: wireObject([["Description", "Audit"]]),
+  };
+  scene.drawer.onUpdate({ sessionUpdate: "tool_call", ...call }, "acp");
+  drawTranscriptResult(scene, { id: "run-1", step: STEP_A });
+  const [row] = rowsOf(scene, taskName(STEP_A));
+  expect(listedRows(scene)).toEqual([row ?? ""]);
+  expect(scene.drawer.taskToStop(row ?? "")).toMatchObject({ kind: "workflow" });
+  scene.drawer.onAcpUpdateOutsideTurn({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "run-1",
+    status: "completed",
+  });
+  expect(endsOf(scene, row ?? "")).toEqual(["completed"]);
+  expect(listedRows(scene)).toEqual([]);
 });
 
 test("a tool that is no command and prints agy's backgrounding words shows no task", () => {

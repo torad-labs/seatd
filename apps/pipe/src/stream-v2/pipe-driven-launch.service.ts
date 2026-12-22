@@ -9,6 +9,9 @@ import type { PipeOptions } from "../pipe/pipe-options.policy.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import type { PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { bridgeFlagsOf } from "../pipe/pipe-translator-args.policy.ts";
+import { releaseEvents } from "../processes/observe-processes.service.ts";
+import { TERMINAL_ADAPTER } from "../terminal/terminal-adapter.service.ts";
+import { terminalCommand } from "../terminal/terminal-command.policy.ts";
 import { openTranslator } from "../translators-v2/pipe-translator.service.ts";
 import { selectTranslator } from "../translators-v2/pipe-translator-profile.adapter.ts";
 import {
@@ -80,6 +83,7 @@ function openStream(
     journalBytes: deps.env[SEATD_VARIABLE.pipeJournalBytes.current],
     err: deps.err,
     processes: deps.processes,
+    processEvents: options.processEvents,
     isDriven: options.adapter !== undefined,
     hasTranslator: options.opened !== undefined,
     isManaged,
@@ -120,6 +124,9 @@ function commandOf(asked: PipeOptions, deps: PipeRunDeps, adapter: unknown): str
   if (path === undefined) {
     throw new Error(`${asked.command}: program not found`);
   }
+  if (adapter === TERMINAL_ADAPTER) {
+    return terminalCommand(deps.self(), { root: asked.root, argv: [path, ...asked.args] });
+  }
   if (isBridged(adapter)) {
     return bridgedCommand(adapter, deps.self(), { path, args: asked.args, flags: bridgeFlagsOf(asked) });
   }
@@ -154,6 +161,7 @@ function drivenOptions(
     episode,
     owner: asked.name ?? "host",
     isManaged,
+    processEvents: deps.openProcessEvents?.(asked.root),
     argv: commandOf(asked, deps, details.adapter),
   };
 }
@@ -166,6 +174,7 @@ async function launchDriven(asked: PipeOptions, directory: string, deps: PipeRun
     const options = drivenOptions(asked, deps, { directory, adapter: profile.adapter });
     let adapter: PipeAdapter | undefined;
     let opened: Opened | undefined;
+    let isStreaming = false;
     try {
       adapter = await openAdapter(profile.adapter, { owner: options.owner, signal });
       const catalog = adapter?.catalog ?? RAW;
@@ -180,8 +189,13 @@ async function launchDriven(asked: PipeOptions, directory: string, deps: PipeRun
         );
       }
       const { stream, configured } = openSomewhere(deps, { ...options, adapter, opened });
+      isStreaming = true;
+      await options.processEvents;
       return await drive(deps, stream, configured);
     } finally {
+      if (!isStreaming) {
+        await releaseEvents(options.processEvents);
+      }
       await opened?.session.close();
       await adapter?.driver.close();
     }

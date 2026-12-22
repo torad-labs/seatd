@@ -3,6 +3,8 @@ import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
 import type { ManagedLaunch, ManagedReply, ManagedRequest } from "@seatd/protocol/managed-pipes";
 import type { ActionKey, ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
+import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
+import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
@@ -18,6 +20,8 @@ interface Registration {
   readonly seat: SeatName;
   readonly source: string;
   readonly receipt: ManagedLaunch;
+  /** The adapter the launcher was given, once it was: what a profile named then, whatever the profile says since. */
+  readonly adapter?: string;
   readonly scope?: ScopeName;
   readonly pid?: number;
   readonly start?: string;
@@ -80,6 +84,14 @@ interface ManagedIo {
   watchUsage(record: Registration, changed: (error?: unknown) => void): () => void;
   /** Why no managed session can start here, if none can. */
   launcherProblem(): Promise<string | undefined>;
+  /** The adapter the session asks for: its own, or the one its program's profile names, if any. */
+  adapterOf(record: Registration): string | undefined;
+  /** How the transcript of the program at `executable` ends a turn, when its harness profile says. */
+  terminalRules(executable: string): TerminalTurnRules | undefined;
+  terminalTurn(
+    path: string,
+    query: { readonly input: string; readonly ordinal: number; readonly rules: TerminalTurnRules },
+  ): Omit<TerminalTurnReading, "reason" | "isUnsent"> | undefined;
   /** What the launcher said last on its own account. */
   lastWords(record: Registration): string | undefined;
   prepare(record: Registration): void;

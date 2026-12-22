@@ -165,8 +165,12 @@ async function control(scene: InteractionScene, id: string, request: JsonRecord)
   await waitUntil(() => findControlReply(scene.harness.emitted, id) !== undefined, `the answer to ${id}`);
 }
 
+function update(agy: FakeAgy | undefined, said: JsonRecord): void {
+  agy?.emit(updateEnvelope(said));
+}
+
 function say(agy: FakeAgy | undefined, text: string): void {
-  agy?.emit(updateEnvelope({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+  update(agy, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 }
 
 function think(agy: FakeAgy | undefined, text: string): void {
@@ -291,4 +295,5 @@ export {
   say,
   send,
   think,
+  update,
 };

@@ -31,6 +31,21 @@ test("a command step never closes the one open call that is not a command", () =
   expect(backgroundedToolOf(open, "bun test")).toBeUndefined();
 });
 
+test("a workflow run is told from other open calls by its own description, or not at all", () => {
+  const run = (description: string): OpenTool =>
+    openToolOf({ name: "run_workflow", title: "Run", rawInput: wireObject([["Description", description]]) });
+  const open: Map<string, OpenTool> = new Map([
+    ["search", SEARCH],
+    ["first", run("Audit")],
+  ]);
+  expect(backgroundedToolOf(open, "Audit")).toBe("first");
+  open.set("command", COMMAND).set("second", run("Fix"));
+  expect(backgroundedToolOf(open, "Fix\nmore")).toBe("second");
+  expect(backgroundedToolOf(open, "bun test")).toBeUndefined();
+  open.set("third", run("Fix"));
+  expect(backgroundedToolOf(open, "Fix")).toBeUndefined();
+});
+
 function cronTool(cron: string, prompt: string): OpenTool {
   return openToolOf({
     ...TIMER,

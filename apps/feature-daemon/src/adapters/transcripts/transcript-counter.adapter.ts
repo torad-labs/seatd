@@ -1,6 +1,7 @@
 import { fstatSync } from "node:fs";
 import { readRange, sameBytes, withDescriptor } from "./transcript-bytes.adapter.ts";
-import { scanRange, type TurnQuery, turnQuery } from "./transcript-scan.adapter.ts";
+import { type TurnQuery, turnQuery } from "./transcript-match.policy.ts";
+import { scanRange } from "./transcript-scan.adapter.ts";
 
 /** The bytes before a remembered offset that prove the file still continues from where it was read. */
 const PROBE_BYTES = 64;

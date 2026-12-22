@@ -6,7 +6,7 @@ import type { DriverResult } from "../adapters-v2/pipe-adapter.types.ts";
 import { textReader } from "../adapters-v2/pipe-lines.policy.ts";
 import type { RelaySink } from "../pipe/pipe-relay.types.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
-import { driverAction, trackable } from "./pipe-driver-action.policy.ts";
+import { canJoin, driverAction, trackable } from "./pipe-driver-action.policy.ts";
 import { DriverFacts } from "./pipe-driver-facts.service.ts";
 import { Strand } from "./pipe-driver-strand.service.ts";
 import { ProgramWriter } from "./pipe-program-writer.service.ts";
@@ -201,6 +201,9 @@ class LiveDriver extends DriverFacts implements ActionDriver {
     const unready = this.unready();
     if (request === undefined || unready !== undefined) {
       return refuse(unready ?? "the action's payload or target does not fit it");
+    }
+    if (!canJoin(request, this.adapter.catalog)) {
+      return refuse("this program's adapter cannot add to a running turn");
     }
     let result: DriverResult;
     try {

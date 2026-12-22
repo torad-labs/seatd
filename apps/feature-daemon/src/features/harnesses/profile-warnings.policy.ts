@@ -30,6 +30,7 @@ import {
   SIMPLE_DIRECTORY_KEYS,
   SINCE_RULE_KEYS,
   STATUS_KEYS,
+  TERMINAL_TURN_KEYS,
   TOOL_RECORD_KEYS,
   TRANSCRIPT_STATUS_KEYS,
   VISIBLE_ROWS_KEYS,
@@ -183,6 +184,7 @@ function visitScreenState(raw: Readonly<Record<string, unknown>>, warnings: stri
       at: "screenState.typedComposer",
       keys: PATTERN_KEYS,
     });
+    visit(raw.screenState.echoPattern, warnings, { at: "screenState.echoPattern", keys: PATTERN_KEYS });
     if (Array.isArray(raw.screenState.rules)) {
       for (const rule of raw.screenState.rules) {
         visit(rule, warnings, {
@@ -274,6 +276,7 @@ export function profileWarnings(raw: unknown): readonly string[] {
     }
   }
   visitScreenState(raw, warnings);
+  visit(raw.terminalTurn, warnings, { at: "terminalTurn", keys: TERMINAL_TURN_KEYS });
   visitPipeInbox(raw.pipeInbox, warnings);
   visit(raw.pipeModelSwitch, warnings, { at: "pipeModelSwitch", keys: PIPE_MODEL_SWITCH_KEYS });
   if (Array.isArray(raw.pipeModelSwitches)) {
