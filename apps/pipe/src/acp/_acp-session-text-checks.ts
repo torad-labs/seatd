@@ -39,15 +39,29 @@ function textViolations(trace: Trace): readonly Violation[] {
   return [];
 }
 
-/** The utterance a `message_start` stream event opens; `false` marks the `assistant` completion that ends it. */
-function utteranceOf(line: JsonRecord): boolean | undefined {
-  if (line.type === "assistant") {
-    return false;
+/** The stream events that end a block or an utterance: what they end was drawn before them. */
+const ENDING_EVENTS: ReadonlySet<string> = new Set(["content_block_stop", "message_delta", "message_stop"]);
+
+/** The id of the utterance a `message_start` stream event opens. */
+function openedUtteranceOf(line: JsonRecord): string | undefined {
+  const event = recordField(line, "event");
+  if (line.type !== "stream_event" || stringField(event, "type") !== "message_start") {
+    return undefined;
   }
-  if (line.type === "stream_event" && stringField(recordField(line, "event"), "type") === "message_start") {
-    return true;
-  }
-  return undefined;
+  return stringField(recordField(event, "message"), "id");
 }
 
-export { textViolations, utteranceOf };
+/**
+ * Whether this frame only completes what Desktop was already drawn: a stream event ending a block or an utterance, or
+ * the `assistant` message holding the whole of the utterance `open`, the id of the one still streaming.
+ */
+function isCompletionFrame(line: JsonRecord, open: string | undefined): boolean {
+  if (line.type === "assistant") {
+    return open !== undefined && stringField(recordField(line, "message"), "id") === open;
+  }
+  return (
+    line.type === "stream_event" && ENDING_EVENTS.has(stringField(recordField(line, "event"), "type") ?? "")
+  );
+}
+
+export { isCompletionFrame, openedUtteranceOf, textViolations };

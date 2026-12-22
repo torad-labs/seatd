@@ -14,6 +14,14 @@ const USER_2: TraceEvent = { kind: "user", uuid: "user-2" };
 const PROMPT_1: TraceEvent = { kind: "prompt", launch: 0, prompt: 1, message: "user-1" };
 const STEERED: TraceEvent = { kind: "prompt", launch: 0, prompt: 2, message: "user-2" };
 const SETTLED: TraceEvent = { kind: "settled", failure: undefined };
+const UTTERANCE_BEGUN = frame({
+  type: "stream_event",
+  event: { type: "message_start", message: { id: "msg-1" } },
+});
+const UTTERANCE_COMPLETED = frame({
+  type: "assistant",
+  message: { id: "msg-1", role: "assistant", content: [] },
+});
 
 /** The invariants a hand-built trace breaks, for the session model's checker counterexamples. */
 function brokenBy(trace: Trace): readonly string[] {
@@ -60,7 +68,7 @@ test("work a turn shows while an earlier utterance streams is its own, so its re
   const attributed: Trace = [
     USER_1,
     PROMPT_1,
-    frame({ type: "stream_event", event: { type: "message_start" } }),
+    UTTERANCE_BEGUN,
     { kind: "prompt_end", prompt: 1, ending: "done" },
     result("user-1"),
     USER_2,
@@ -71,7 +79,7 @@ test("work a turn shows while an earlier utterance streams is its own, so its re
       level: "notice",
       content: "[in_progress] Check tests",
     }),
-    frame({ type: "assistant", message: { role: "assistant", content: [] } }),
+    UTTERANCE_COMPLETED,
     { kind: "exited", launch: 0 },
     { kind: "prompt_end", prompt: 2, ending: "ended" },
     { kind: "prompt", launch: 1, prompt: 3, message: "user-2" },

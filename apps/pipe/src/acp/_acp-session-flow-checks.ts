@@ -22,7 +22,7 @@ import type { Violation } from "./_acp-session-invariants.ts";
 import { isLateSteerFinishOf } from "./_acp-session-model-late-conditions.ts";
 import { outcomeViolations, type Turn } from "./_acp-session-outcome-checks.ts";
 import { createStopLedger } from "./_acp-session-stop-checks.ts";
-import { textViolations, utteranceOf } from "./_acp-session-text-checks.ts";
+import { isCompletionFrame, openedUtteranceOf, textViolations } from "./_acp-session-text-checks.ts";
 import type { JsonRecord } from "./acp.types.ts";
 
 /*
@@ -182,20 +182,16 @@ function onResult(
 }
 
 function onFrame(state: FlowState, line: JsonRecord, trace: Trace, at: number): void {
-  const utterance = utteranceOf(line);
-  if (utterance === true) {
-    state.utteranceTurn = state.open;
+  // Work is the turn's it is drawn in. A turn given back unread ends as `agy` answers it, before the translator closes
+  // the card or text drawn for it, so the frames completing an utterance can come in the next turn and are not its work.
+  const isCompletion = isCompletionFrame(line, state.openUtterance);
+  if (state.open !== undefined && !isCompletion && isAgentWorkFrame(line, state.lastUpdateKind)) {
+    state.open.hasShownWork = true;
   }
-  if (isAgentWorkFrame(line, state.lastUpdateKind)) {
-    if ((line.type === "assistant" || line.type === "stream_event") && state.utteranceTurn !== undefined) {
-      state.utteranceTurn.hasShownWork = true;
-    } else if (state.open !== undefined) {
-      state.open.hasShownWork = true;
-    }
+  if (isCompletion && line.type === "assistant") {
+    state.openUtterance = undefined;
   }
-  if (line.type === "assistant") {
-    state.utteranceTurn = undefined;
-  }
+  state.openUtterance = openedUtteranceOf(line) ?? state.openUtterance;
   state.lastUpdateKind = undefined;
   const echoed = echoedOf(line);
   if (echoed !== undefined) {
@@ -315,7 +311,7 @@ function flowViolations(trace: Trace, options: { readonly isEnd: boolean }): rea
     stoppedUpTo: new Map(),
     lastUpdateKind: undefined,
     open: undefined,
-    utteranceTurn: undefined,
+    openUtterance: undefined,
     stops: createStopLedger(),
     found: [],
   };

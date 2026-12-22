@@ -56,8 +56,8 @@ interface FlowState {
   readonly stoppedUpTo: Map<number, number>;
   lastUpdateKind: string | undefined;
   open: Turn | undefined;
-  /** The turn the open utterance began in, whose completion belongs to it, not to the turn open at it. */
-  utteranceTurn: Turn | undefined;
+  /** The id of the utterance still streaming to Desktop, whose completion draws nothing new (`isCompletionFrame`). */
+  openUtterance: string | undefined;
   readonly stops: StopLedger;
   readonly found: Violation[];
 }

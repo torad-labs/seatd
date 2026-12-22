@@ -1,4 +1,4 @@
-import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
+import { DEFAULT_FLAGS, OFFERED_MODELS, UNOFFERED_MODEL } from "./_acp-model-config.ts";
 import type { Regression } from "./_acp-session-model-regressions.ts";
 import { bothWays } from "./_acp-session-read-regressions.ts";
 
@@ -231,6 +231,24 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
       { kind: "finish", end: "cancelled" },
     ],
     flags: { ...DEFAULT_FLAGS, agentVariant: "steer_cancelled" },
+  },
+  {
+    name:
+      "a message given back when agy cancels it unread, right after an ask the session has not read yet, is given again " +
+      "when agy exits having done nothing for it since: the ask's card, closed in the later turn, is the earlier " +
+      "turn's work (seed -593645539, shrunk)",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { model: OFFERED_MODELS[0]?.desktop ?? UNOFFERED_MODEL, effort: undefined, agentVariant: "queue" },
   },
 ];
 
