@@ -8,7 +8,7 @@ import { createProcessSignals } from "./process-signals.adapter.ts";
  * supports, forks children it never reaps, so a zombie and a group whose leader is one are the kernel's own.
  */
 
-/** How often a wait reads again, how long a zombie is waited for, and how long the zombie-to-be runs first. */
+/** How often a wait reads again, how long a zombie or a sudo is waited for, and how long the zombie-to-be runs first. */
 const POLL_MS = 20;
 const SETTLE_MS = 5000;
 const ZOMBIE_AFTER_S = 1;
@@ -22,6 +22,7 @@ const ZOMBIE_LED = `$|=1; my $l = fork; if (!$l) { setpgrp(0, 0); my $m = fork; 
 const REAPED_LED = "sleep 600 >/dev/null 2>&1 & echo $!";
 /** What the command sudo runs writes once it runs. */
 const STARTED = "started";
+const PID_LINE = /^\d+$/u;
 /**
  * The same, its member sudo running a command as root, without a password, which says when it runs. Until then sudo
  * takes root's real user id and gives it back several times, and macOS refuses this user's signal each time it holds
@@ -30,7 +31,7 @@ const STARTED = "started";
  */
 const RUN_AS_ANOTHER_LED = `sudo -n sh -c 'echo ${STARTED}; exec sleep 30 >/dev/null' 2>/dev/null & echo $!`;
 
-/** Whether this user may run a command as root here without a password, asked once. */
+/** Whether this user may run a shell as root here without a password, as RUN_AS_ANOTHER_LED does, asked once. */
 const sudoHere: { isAllowed?: boolean } = {};
 
 function canSudoHere(): boolean {
@@ -38,29 +39,33 @@ function canSudoHere(): boolean {
     const sudo = Bun.which("sudo");
     sudoHere.isAllowed =
       sudo !== null &&
-      Bun.spawnSync([sudo, "-n", "true"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).success;
+      Bun.spawnSync([sudo, "-n", "sh", "-c", "true"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" })
+        .success;
   }
   return sudoHere.isAllowed;
 }
 
 type Piped = Bun.Subprocess<"ignore", "pipe", "ignore">;
 
-/** The first `count` whole lines `child` writes, or fewer when its output ends first. */
-async function firstLines(child: Piped, count: number): Promise<readonly string[]> {
+/** The whole lines `child` has written once they are enough, or when its output ends. */
+async function linesUntil(
+  child: Piped,
+  isEnough: (lines: readonly string[]) => boolean,
+): Promise<readonly string[]> {
   let lines: readonly string[] = [];
   let written = "";
   for await (const chunk of child.stdout) {
     written += new TextDecoder().decode(chunk);
     lines = written.split("\n").slice(0, -1);
-    if (lines.length >= count) {
+    if (isEnough(lines)) {
       break;
     }
   }
-  return lines.slice(0, count);
+  return lines;
 }
 
 async function firstLine(child: Piped): Promise<string> {
-  const [line = ""] = await firstLines(child, 1);
+  const [line = ""] = await linesUntil(child, (lines) => lines.length > 0);
   return line;
 }
 
@@ -162,16 +167,29 @@ async function reapedLedIn(lab: Lab): Promise<LeftGroup> {
   return { pgid: shell.pid, member: watching };
 }
 
-/** The shell writes sudo's pid and sudo's command that it runs, in either order. */
+/** The pid the shell wrote, once sudo's command has written that it runs; either may come first, among sudo's own. */
+function startedPid(lines: readonly string[]): number | undefined {
+  const pid = lines.find((line) => PID_LINE.test(line));
+  if (pid === undefined || !lines.includes(STARTED)) {
+    return undefined;
+  }
+  return Number(pid);
+}
+
+/** A sudo that does not run its command in time is ended, and is an error. */
 async function runAsAnotherLedIn(lab: Lab): Promise<LeftGroup> {
   const shell = spawnIn(lab, { argv: ["sh", "-c", RUN_AS_ANOTHER_LED], isDetached: true });
-  const lines = await firstLines(shell, 2);
-  if (!lines.includes(STARTED)) {
+  const written = await Promise.race([
+    linesUntil(shell, (lines) => startedPid(lines) !== undefined),
+    Bun.sleep(SETTLE_MS).then((): readonly string[] => []),
+  ]);
+  await shell.exited;
+  const pid = startedPid(written);
+  if (pid === undefined) {
+    lab.signals.signalGroup({ pgid: shell.pid, leader: { kind: "child", isReaped: true } }, "SIGKILL");
     throw new Error("sudo never ran its command");
   }
-  const watching = memberIn(lab, Number(lines.find((line) => line !== STARTED)));
-  await shell.exited;
-  return { pgid: shell.pid, member: watching };
+  return { pgid: shell.pid, member: memberIn(lab, pid) };
 }
 
 /** Ends every member by its life, then every child; a member already ended is sent nothing. */
