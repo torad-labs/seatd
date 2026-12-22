@@ -1,3 +1,4 @@
+import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
 import type { ShutdownSignal, ShutdownSignals } from "#features/daemon/shutdown-signals.port.ts";
 
 /** Disposing it removes every listener it added, which gives the signals their default action back. */
@@ -27,7 +28,7 @@ export function createProcessSignalsAdapter(): ProcessSignalsAdapter {
     onReload(handler: () => Promise<void>): void {
       const listener = (): void => {
         void handler().catch((error: unknown) => {
-          process.stderr.write(`seatd: SIGHUP reload handler rejected: ${String(error)}\n`);
+          sayOnStderr(`seatd: SIGHUP reload handler rejected: ${String(error)}`);
         });
       };
       process.on("SIGHUP", listener);

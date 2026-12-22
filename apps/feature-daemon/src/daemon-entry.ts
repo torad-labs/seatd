@@ -103,7 +103,9 @@ async function runDaemonEntry(words: readonly string[], parts: EntryParts = {}):
       given: Bun.env[SEATD_VARIABLE.starterBuild.current],
     });
     if (mismatch !== undefined) {
-      await Bun.stderr.write(`seatd: ${mismatch}\n`);
+      // Not `Bun.stderr.write`, which rejects once the daemon's terminal has closed and would keep the reader from
+      // starting.
+      console.error(`seatd: ${mismatch}`);
     }
     runSeatReader((containment) => createProcessObserver(seatReaderHost(containment)));
     return;

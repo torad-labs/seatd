@@ -226,3 +226,60 @@ describe("runControlCommand timeouts and spawn failures", () => {
     expect(outcome.kind).toBe("notStarted");
   });
 });
+
+/*
+ * The adapter says three things on stderr, each for a runtime that misbehaves in a way no real command can be made to:
+ * a reader that will not release, an exit that cannot be waited for, and a kill that fails. A child gives it such a
+ * runtime, on a terminal that has closed.
+ */
+test("what cannot be said once the terminal under stderr has closed leaves no rejection unhandled", async () => {
+  const report = `/tmp/seatd-control-command-${crypto.randomUUID()}.json`;
+  const script = `
+    const { runControlCommand } = await import(${JSON.stringify(`${import.meta.dir}/run-control-command.ts`)});
+    const unhandled = [];
+    process.on("unhandledRejection", (error) => unhandled.push(String(error)));
+    const pipe = () => ({
+      getReader: () => ({
+        read: async () => ({ done: true }),
+        cancel: async () => undefined,
+        releaseLock: () => {
+          throw new Error("the reader would not release");
+        },
+      }),
+    });
+    Bun.spawn = () => ({
+      stdout: pipe(),
+      stderr: pipe(),
+      exited: Promise.reject(new Error("the exit could not be waited for")),
+      kill: () => {
+        throw new Error("the kill failed");
+      },
+    });
+    process.on("SIGHUP", async () => {
+      const outcome = await runControlCommand({ argv: ["true"], timeoutMs: 1000 });
+      await Bun.sleep(100);
+      await Bun.write(${JSON.stringify(report)}, JSON.stringify({ outcome, unhandled }));
+      process.exit(0);
+    });
+    console.log("ready");
+    setInterval(() => undefined, 60_000);
+  `;
+  const ready = Promise.withResolvers<void>();
+  const child = Bun.spawn([process.execPath, "--eval", script], {
+    terminal: { cols: 200, rows: 24, data: (): void => ready.resolve() },
+  });
+  try {
+    await ready.promise;
+    child.terminal?.close();
+    await child.exited;
+    expect(await Bun.file(report).json()).toEqual({
+      outcome: { kind: "killed", signal: "SIGKILL" },
+      unhandled: [],
+    });
+  } finally {
+    child.kill("SIGKILL");
+    await Bun.file(report)
+      .delete()
+      .catch((error: unknown): unknown => error);
+  }
+});

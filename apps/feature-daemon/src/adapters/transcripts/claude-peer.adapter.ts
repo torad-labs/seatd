@@ -1,4 +1,5 @@
 import { lstatSync, realpathSync } from "node:fs";
+import { sayOnStderr } from "@seatd/host/stderr/say-on-stderr";
 import { hasPasteEndMarker } from "@seatd/protocol/paste-end-marker.policy";
 import type { MessageChannelOutcome } from "#features/messaging/message-channel.port.ts";
 import { incompletePeerWrite } from "./peer-write.policy.ts";
@@ -122,7 +123,7 @@ function closeSocket(socket: Bun.Socket | undefined): void {
   try {
     socket.end();
   } catch (error) {
-    process.stderr.write(`seatd: claude peer socket end failed: ${errorDetail(error)}\n`);
+    sayOnStderr(`seatd: claude peer socket end failed: ${errorDetail(error)}`);
   }
 }
 
