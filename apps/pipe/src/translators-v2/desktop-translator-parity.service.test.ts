@@ -14,7 +14,7 @@ import {
 import { waitUntil } from "../acp/_acp-wait.ts";
 import type { JsonRecord } from "../acp/acp.types.ts";
 import { recordField, stringField } from "../acp/acp-json.policy.ts";
-import { compared, linesOf } from "./_desktop-comparison.ts";
+import { compared, framesApart, linesOf } from "./_desktop-comparison.ts";
 import type { DesktopRoute } from "./_desktop-routes.ts";
 
 /*
@@ -228,4 +228,46 @@ test("what Desktop asks the session", async () => {
   ]);
   // No fact carries the MCP servers the program runs with.
   expect(gaps).toEqual(["- success for mcp_status", "+ error for mcp_status"]);
+});
+
+test("a live message that is not whole, or names another block, is a difference, and how it was cut is none", async () => {
+  const shown: (readonly JsonRecord[])[] = [];
+  await compared(async (route) => {
+    const [agy] = route.scene.agys;
+    await started(route, "Go");
+    think(agy, "Hm");
+    say(agy, "Two ");
+    say(agy, "files.");
+    await barrier(agy);
+    route.scene.prompts[0]?.resolve(END_TURN);
+    await ended(route);
+    shown.push([...route.shown]);
+  });
+  const [whole = []] = shown;
+  const kindOf = (frame: JsonRecord): unknown => recordField(frame, "event")?.type;
+  const without = (kind: string): readonly JsonRecord[] => whole.filter((frame) => kindOf(frame) !== kind);
+  expect(framesApart(whole, without("message_stop"))).toEqual({ gaps: ["- live message_stop"], fields: [] });
+  expect(framesApart(whole, without("content_block_stop")).gaps).toEqual([
+    "- live content_block_stop 0",
+    "- live content_block_stop 1",
+  ]);
+  const misnumbered = whole.map((frame) => ({
+    ...frame,
+    event: { ...recordField(frame, "event"), index: 0 },
+  }));
+  expect(framesApart(whole, misnumbered).gaps).not.toEqual([]);
+  // The same text in one piece.
+  const pieces = whole.filter((frame) => JSON.stringify(frame).includes("text_delta"));
+  const joined = whole.flatMap((frame) => {
+    if (frame === pieces[1]) {
+      return [];
+    }
+    if (frame === pieces[0]) {
+      const event = { ...recordField(frame, "event"), delta: { type: "text_delta", text: "Two files." } };
+      return [{ ...frame, event }];
+    }
+    return [frame];
+  });
+  expect(pieces).toHaveLength(2);
+  expect(framesApart(whole, joined)).toEqual({ gaps: [], fields: [] });
 });

@@ -93,7 +93,7 @@ function handleSaidFact(
   events.push(blockDeltaEvent(live.blocks.length, kind, text));
   const frames = streamed(host, events);
   if (kind === "text") {
-    activeTurn.hasSpoken = true;
+    activeTurn.spoken += text;
   } else if (host.thinkingBeatAt === undefined || host.now - host.thinkingBeatAt >= THINKING_BEAT_MS) {
     host.thinkingBeatAt = host.now;
     frames.push(framedWire(thinkingTokensFrame(framesOf(host))));

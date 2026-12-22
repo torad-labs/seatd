@@ -26,7 +26,7 @@ function handleToolFact(
     const { tool: name, input = {} } = fact.payload;
     const shown = { id: call, name, input };
     if (host.activeTurn !== undefined) {
-      host.activeTurn.hasSpoken = false;
+      host.activeTurn.spoken = "";
     }
     if (isLiveProgram(host)) {
       return liveCall(host, shown);

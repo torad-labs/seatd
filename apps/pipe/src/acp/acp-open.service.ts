@@ -3,7 +3,6 @@ import { DEFAULT_CONTEXT_WINDOW, rosterOfSession } from "./acp-args.policy.ts";
 import { bridgeClientInfoOf } from "./acp-client-info.policy.ts";
 import { unopenedReasonOf, unusableReasonOf } from "./acp-control.policy.ts";
 import { supportsNativeSystemPromptAppend } from "./acp-guidance.policy.ts";
-import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { recordField } from "./acp-json.policy.ts";
 import type { Handshaken, OpenedAcpResult, OpenSessionOptions } from "./acp-open.types.ts";
 import { pendingHandoffOf, unresumedNoteOf } from "./acp-open-handoff.policy.ts";
@@ -70,15 +69,7 @@ async function buildLiveSession(deps: AcpSessionDeps, options: Handshaken): Prom
   const { transcript, text: existingTranscript } =
     options.existing ?? (await readTranscriptOf(deps, sessionId));
   const lastUuid = lastUuidOfTranscript(existingTranscript);
-  const drawer = drawerOf(deps, {
-    sessionId,
-    transcript,
-    parentSessionId: options.acpSessionId,
-    // A conversation asked for again, by a replacement or a resume, may hold children that finished unseen.
-    isResumedConversation: options.resumeId !== undefined,
-    connection: options.connection,
-    onTurnOutput: (output: TurnOutput): void => sessionOptions.onTurnOutput?.(options.connection, output),
-  });
+  const drawer = drawerOf(deps, { sessionId, transcript, opened: options });
   drawer.setParentUuid(lastUuid);
   await identifyOpenedSession(deps, options, { sessionId, existingTranscript });
   const watched = watchesAtOpen(deps, options);

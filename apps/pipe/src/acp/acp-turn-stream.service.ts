@@ -147,7 +147,7 @@ function createDrawerState(
     pendingSubagentKills: new Map(),
     settledToolUses: new Set(),
     completedTools: new Set(),
-    seenTools: new Set(),
+    seenTools: deps.shownCalls ?? new Set(),
     unansweredToolUses: new Set(),
     compactedToolUses: new Set(),
     answeredAtTurnEnd: new Set(),

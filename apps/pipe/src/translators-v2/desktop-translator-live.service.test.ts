@@ -1,7 +1,16 @@
 import { expect, test } from "bun:test";
 import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
-import { asked, LIVE_CATALOG, openDesktop, RUNNING, TURN, told, turnEnded } from "./_desktop-session.ts";
+import {
+  asked,
+  LIVE_CATALOG,
+  openDesktop,
+  RUNNING,
+  TURN,
+  told,
+  turnEnded,
+  user,
+} from "./_desktop-session.ts";
 import {
   factEvent,
   fieldOfFirst,
@@ -83,6 +92,26 @@ test("a reply after a call counts as unsaid though the turn spoke before the cal
   ]);
   const whole = ['"Looking."', '"tool_use"'];
   expect(shown(frames)).toEqual(["Looking.", "{}", "tool_use", ...whole, '"Done."', "result Done."]);
+});
+
+test("a reply to a message read mid-turn is shown unless it was shown as it was written", async () => {
+  const read = makeFact("in", "input", { payload: { input: "u-2", status: "absorbed", turn: TURN } });
+  const answered = turnEnded({ status: "succeeded", reply: "New answer", contributors: ["u-2"] });
+  const unshown = await live();
+  await unshown.onClient(user("u-1"));
+  await unshown.onClient(user("u-2"));
+  const late = await told(unshown, [OPENED, said("Old answer"), read, answered]);
+  expect(shown(late).slice(shown(late).indexOf('"Old answer"'))).toEqual([
+    '"Old answer"',
+    '"New answer"',
+    "result New answer",
+  ]);
+  // Confirmed only as the turn ends, the message changes nothing of what was shown before it.
+  const already = await live();
+  await already.onClient(user("u-1"));
+  await already.onClient(user("u-2"));
+  const once = await told(already, [OPENED, said("New answer"), read, answered]);
+  expect(shown(once).slice(-2)).toEqual(['"New answer"', "result New answer"]);
 });
 
 test("a piece of a turn that is over, or of another turn, is shown to nobody", async () => {

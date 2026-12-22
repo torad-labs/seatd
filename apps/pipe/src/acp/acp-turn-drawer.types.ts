@@ -29,6 +29,11 @@ interface TurnDrawerDeps {
   uuid(): string;
   /** ACP can reuse a call id after reconnect. Desktop acts on the row minted for this invocation instead. */
   newTaskRowId?(): string;
+  /**
+   * The ids calls were shown under, by this drawer and those of the session's earlier connections. `agy` can use a
+   * call id again after a reconnect, and what was shown under it stays that first call's.
+   */
+  readonly shownCalls?: Set<string> | undefined;
   /** Which `agy` connection the drawer draws (`AcpConnection.generation`), for its log lines. */
   readonly generation?: string | undefined;
   /** The rows Desktop is still shown for commands of earlier connections, listed with this connection's own. */

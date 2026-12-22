@@ -19,7 +19,10 @@ interface SaidFact extends FactHead {
 interface ToolStartedFact extends FactHead {
   readonly kind: "tool";
   readonly status: "started";
-  /** The invocation's own id: `agy` may use its id for a call again, and this one is never used twice. */
+  /**
+   * The invocation's own id, on every connection of the session: `agy` may use its id for a call again, and this one
+   * is never used twice.
+   */
   readonly call: string;
   readonly turn: string;
   readonly tool: string;
@@ -59,7 +62,11 @@ interface TaskEndedFact extends FactHead {
 
 type TaskOutcomeTold = "completed" | "failed" | "stopped" | "unreported";
 
-/** What a turn that has ended used, and what went wrong in it. It follows the turn's end, as it is read after it. */
+/**
+ * What a turn that has ended used, and what went wrong in it. It follows the turn's end, as it is read after it, and
+ * comes before the next message is given to `agy` on that connection and before its next turn. A turn whose message
+ * is given again, and one its connection was let go of in, may have none.
+ */
 interface TurnUsedFact extends FactHead {
   readonly kind: "used";
   readonly status: "turn";

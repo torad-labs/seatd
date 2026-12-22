@@ -34,8 +34,8 @@ interface OpenTurn {
   /** The fact that opened it. */
   readonly fact: string;
   readonly use: TurnUse;
-  /** Desktop was shown what the model said since its last call, as it said it. */
-  hasSpoken: boolean;
+  /** What the model said since its last call, as Desktop was shown it while it was said. */
+  spoken: string;
   readonly opener: string | null;
   /** A Stop reached it. */
   isInterrupted: boolean;

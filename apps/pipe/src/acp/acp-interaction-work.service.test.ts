@@ -25,6 +25,9 @@ import type { SessionFact, TurnOutput, WorkFact } from "./acp-interaction-work.t
 const A = "5eed0000-0000-4000-8000-0000000000a1";
 const ASK = 7;
 const WINDOW = 1000;
+/** The first message given, its turn's end and use, and the next message given. */
+const UP_TO_NEXT = 4;
+const TURN_TO_TURN = /ended|used|dispatched/u;
 
 /** Each fact as a line a reader can compare. */
 function lineOf(fact: SessionFact): string {
@@ -228,4 +231,40 @@ test("what a turn used is told once, also when its connection is gone, and never
   trace.turnOutput(agy, used("agy exited"));
   trace.turnOutput(agy, used("again"));
   expect(lines().filter((line) => line.startsWith("used"))).toEqual(["used turn-2 agy exited"]);
+});
+
+test("what a turn used is told before the next message is given, however long it takes to read", async () => {
+  const B = "5eed0000-0000-4000-8000-0000000000b2";
+  const read = Promise.withResolvers<undefined>();
+  const reading = Promise.withResolvers<undefined>();
+  const scene = await interactionScene({
+    readAgyUsage: (): Promise<undefined> => {
+      reading.resolve(undefined);
+      return read.promise;
+    },
+  });
+  try {
+    await firstTurn(scene);
+    scene.prompts[0]?.resolve(END_TURN);
+    await reading.promise;
+    send(scene, B);
+    await barrier(scene.agys[0]);
+    expect(scene.prompts).toHaveLength(1);
+    read.resolve(undefined);
+    await waitUntil(() => scene.prompts.length === 2, "B given to agy");
+  } finally {
+    await closeScene(scene);
+  }
+  const lines = scene.seen.flatMap((seen) => {
+    if (seen.kind === "frame") {
+      return [];
+    }
+    return [lineOf(seen.fact)];
+  });
+  expect(lines.filter((line) => TURN_TO_TURN.test(line)).slice(0, UP_TO_NEXT)).toEqual([
+    "input dispatched",
+    "turn ended",
+    "used turn-1 -",
+    "input dispatched",
+  ]);
 });

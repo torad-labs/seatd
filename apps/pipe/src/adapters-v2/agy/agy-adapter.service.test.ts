@@ -217,3 +217,42 @@ test("a line that is no fact costs that line alone, and is said", async () => {
   expect(unread).toContain("could not be read");
   expect(agy.lines()).toEqual(["turnOpened", "toolStarted"]);
 });
+
+test("a message dropped while what the turn used is still read costs that turn nothing", async () => {
+  const agy = await session();
+  await agy.hears(
+    input("admitted", "u2"),
+    opened("t1", null),
+    ended("t1", null, { outcome: "failed", reply: undefined }),
+    input("dropped", "u2"),
+    used("t1", { error: "the model is down" }),
+  );
+  expect(agy.lines("input", "status", "detail").at(-1)).toBe("turnEnded failed the model is down");
+  expect(agy.lines("input", "status")).toContain("input u2 dropped");
+  holdTogether(agy.adapter, agy.facts);
+});
+
+test("a turn whose end could not be read ends as lost when the next one opens, and takes none of its words", async () => {
+  const agy = await session();
+  const { unread } = await agy.hears(
+    opened("t1", null),
+    told("said", "text", { turn: "t1", text: "one" }),
+    '{"kind":"turn","status":"ended"\n',
+    told("said", "text", { turn: "t2", text: "two" }),
+    ended("t2", null),
+    opened("t3", null),
+    told("said", "text", { turn: "t3", text: "three" }),
+    ended("t3", null),
+    used("t3"),
+  );
+  expect(unread).toContain("no record");
+  expect(agy.lines("turn", "text", "status").filter((line) => !line.startsWith("usage"))).toEqual([
+    "turnOpened 1:t1",
+    "said 1:t1 one",
+    "turnEnded 1:t1 lost",
+    "turnOpened 1:t3",
+    "said 1:t3 three",
+    "turnEnded 1:t3 succeeded",
+  ]);
+  holdTogether(agy.adapter, agy.facts);
+});

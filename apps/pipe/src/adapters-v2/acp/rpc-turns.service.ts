@@ -35,6 +35,13 @@ class Conversation {
     }
     return [this.active.id];
   }
+  #idOf(turn: string): string {
+    return `${this.source.generation}:${turn}`;
+  }
+  /** Whether the open turn is the one the program calls `turn`. */
+  isOpen(turn: string): boolean {
+    return this.active?.turn === this.#idOf(turn);
+  }
   observe(event: SessionFact): void {
     if (event.kind === "input") {
       this.input(event);
@@ -46,10 +53,15 @@ class Conversation {
       this.end(event);
       return;
     }
+    // The program has one turn at a time, so whatever told the end of the last one was missed.
+    this.end(
+      { outcome: "lost", reply: undefined },
+      "the program opened another turn before it ended this one",
+    );
     this.absorbed.clear();
     this.uncertain.clear();
     const { opener } = event;
-    const turn = `${this.source.generation}:${event.turn}`;
+    const turn = this.#idOf(event.turn);
     const parent = this.inputs.get(opener ?? "");
     const id = this.emit(
       "turnOpened",

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ELICITATION_PARAMS } from "./_acp-agent-surface-rows.ts";
 import {
   askPermission,
   closeScene,
@@ -12,7 +13,7 @@ import {
   send,
 } from "./_acp-interaction-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { JsonRecord } from "./acp.types.ts";
+import type { JsonRecord, JsonValue } from "./acp.types.ts";
 import type { PromptOpenedFact } from "./acp-interaction.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -25,6 +26,7 @@ import { recordField, stringField } from "./acp-json.policy.ts";
 const A = "5eed0000-0000-4000-8000-0000000000a1";
 /** The id `agy` asks by, which it may use again for a later ask. */
 const ASK = 7;
+const ANSWERS: JsonRecord = Object.fromEntries([["Which way?", "Left"]]);
 
 /** The ids Desktop was asked permissions by, in order. */
 function questionIds(scene: InteractionScene): readonly string[] {
@@ -44,10 +46,27 @@ function answer(scene: InteractionScene, requestId: string, response: JsonRecord
   });
 }
 
+/** Desktop's allow for the call its card is about. */
+function allowed(call: JsonValue): JsonRecord {
+  return Object.fromEntries([
+    ["behavior", "allow"],
+    ["toolUseID", call],
+  ]);
+}
+
 function openedPrompts(scene: InteractionScene): readonly PromptOpenedFact[] {
   return facts(scene).filter(
     (fact): fact is PromptOpenedFact => fact.kind === "prompt" && fact.status === "opened",
   );
+}
+
+function startedCalls(scene: InteractionScene): string[] {
+  return scene.seen.flatMap((seen) => {
+    if (seen.kind === "work" && seen.fact.kind === "tool" && seen.fact.status === "started") {
+      return [seen.fact.call];
+    }
+    return [];
+  });
 }
 
 async function asked(scene: InteractionScene, count: number): Promise<string> {
@@ -133,7 +152,8 @@ test("a permission open when its connection is lost closes with its turn, and an
     send(scene, B);
     await waitUntil(() => scene.prompts.length === 2, "B given to a new agy");
     askPermission(second, ASK, "call-1");
-    answer(scene, await asked(scene, 2), { behavior: "allow" });
+    const question = await asked(scene, 2);
+    answer(scene, question, allowed(openedPrompts(scene)[1]?.call ?? ""));
     await waitUntil(() => second?.replies.some((reply) => reply.id === ASK) === true, "the new agy answered");
     scene.prompts[1]?.resolve(END_TURN);
     await waitUntil(() => results(scene).length === 2, "B's result");
@@ -149,6 +169,10 @@ test("a permission open when its connection is lost closes with its turn, and an
     "prompt allowed turn-2 g2",
     `turn turn-2 ended by ${B} g2`,
   ]);
+  // Each `agy` named its call `call-1`: they are two calls, and each card is about its own.
+  const cards = openedPrompts(scene).map(({ call }) => call);
+  expect(startedCalls(scene)).toEqual(cards);
+  expect(new Set(cards).size).toBe(2);
   // The allow given on the second connection reaches only the `agy` that asked it there.
   expect(first?.replies.filter((reply) => reply.id === ASK)).toEqual([
     { id: ASK, result: { outcome: { outcome: "cancelled" } } },
@@ -170,4 +194,34 @@ test("a permission agy asks between turns belongs to no turn", async () => {
     "prompt opened - g1",
     "prompt allowed - g1",
   ]);
+});
+
+test("a question about a call id an earlier connection used is asked, and answered, about its own call", async () => {
+  const B = "5eed0000-0000-4000-8000-0000000000b2";
+  const scene = await interactionScene({ agyCount: 2 });
+  const [first, second] = scene.agys;
+  const params = { ...ELICITATION_PARAMS, toolCallId: "call-1" };
+  const question = { jsonrpc: "2.0", id: ASK, method: "elicitation/create", params };
+  try {
+    send(scene, A);
+    await waitUntil(() => scene.prompts.length === 1, "A given to agy");
+    first?.emit(question);
+    await asked(scene, 1);
+    scene.prompts[0]?.resolve({ kind: "ended" });
+    await waitUntil(() => results(scene).length === 1, "A's result");
+    send(scene, B);
+    await waitUntil(() => scene.prompts.length === 2, "B given to a new agy");
+    second?.emit(question);
+    const request = await asked(scene, 2);
+    const card = frames(scene).find((line) => line.request_id === request);
+    const { tool_use_id: call, input } = recordField(card, "request") ?? {};
+    const updatedInput = { ...recordField({ input: input ?? null }, "input"), answers: ANSWERS };
+    answer(scene, request, { ...allowed(call ?? ""), updatedInput });
+    await waitUntil(() => second?.replies.some((reply) => reply.id === ASK) === true, "the new agy answered");
+  } finally {
+    await closeScene(scene);
+  }
+  expect(startedCalls(scene)).toEqual(openedPrompts(scene).map(({ call }) => call));
+  expect(new Set(startedCalls(scene)).size).toBe(2);
+  expect(second?.replies.find((reply) => reply.id === ASK)).toMatchObject({ result: { action: "accept" } });
 });

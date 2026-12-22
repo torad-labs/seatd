@@ -83,6 +83,7 @@ async function spawnLiveAcp(
         return slashCommandsOf(state);
       },
       skills: () => state.discovered?.skillNames ?? [],
+      shownCalls: state.shownCalls,
       onTurnOutput: (connection: AcpConnection, output: TurnOutput): void =>
         state.interaction.turnOutput(connection, output),
       onConnection: (connection: AcpConnection): void => {

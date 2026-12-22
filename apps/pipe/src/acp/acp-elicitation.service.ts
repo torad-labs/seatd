@@ -67,7 +67,7 @@ function emitElicitationBatch(
     return;
   }
   const batchToolUseId = batchToolUseIdOf(next.plan, next.batchIndex);
-  live.drawer.presentToolCard(batchToolUseId, card);
+  const toolUseId = live.drawer.presentToolCard(batchToolUseId, card);
   const questionId = state.deps.uuid();
   const pending: PendingElicitation = {
     kind: "elicitation",
@@ -75,6 +75,7 @@ function emitElicitationBatch(
     plan: next.plan,
     batchIndex: next.batchIndex,
     batchToolUseId,
+    toolUseId,
     content: next.content,
     summaries: next.summaries,
   };
@@ -85,11 +86,11 @@ function emitElicitationBatch(
       prompt: questionId,
       native: JSON.stringify(next.agyRequestId),
       ask: "question",
-      call: batchToolUseId,
+      call: toolUseId,
     }),
   );
   tellSessionState(state, live);
-  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId: batchToolUseId, card }));
+  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card }));
 }
 
 /** Handles an incoming `elicitation/create` JSON-RPC request from `agy acp`. */
@@ -168,11 +169,11 @@ function settleElicitationResponse(
   }
   const body = recordField(response, "response");
   // An answer naming another question's card is not this one's.
-  const toolUseId = stringField(body, "toolUseID");
+  const answeredFor = stringField(body, "toolUseID");
   const isAllowed =
     stringField(response, "subtype") === "success" &&
     stringField(body, "behavior") === "allow" &&
-    (toolUseId === undefined || toolUseId === pending.batchToolUseId);
+    (answeredFor === undefined || answeredFor === pending.toolUseId);
   if (!isAllowed) {
     state.interaction.settlePrompt(questionId, "denied");
     declinePendingElicitation(live, pending);

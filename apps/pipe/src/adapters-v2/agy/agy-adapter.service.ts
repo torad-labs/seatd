@@ -89,6 +89,9 @@ class AgySession implements Protocol {
     // What a line made before it could not be read was told with that line.
     this.turns.facts.length = 0;
     if (record === undefined) {
+      if (line.trim().length > 0) {
+        throw new Error("the bridge wrote a line that is no record");
+      }
       return [];
     }
     const answer = answerIn(record);
@@ -157,7 +160,8 @@ class AgySession implements Protocol {
   }
 
   input(fact: InputFact): void {
-    if (fact.status === "dispatched" || fact.status === "dropped") {
+    // The bridge gives the next message only once it told what the last turn used. What it never told is not coming.
+    if (fact.status === "dispatched") {
       this.finish(undefined);
     }
     this.turns.observe(fact);
@@ -168,9 +172,9 @@ class AgySession implements Protocol {
     }
   }
 
-  say({ status: kind, text }: SaidFact): void {
+  say({ status: kind, turn, text }: SaidFact): void {
     const { active, parents } = this.turns;
-    if (active === undefined) {
+    if (active === undefined || !this.turns.isOpen(turn)) {
       return;
     }
     if (kind === "text") {
@@ -180,6 +184,9 @@ class AgySession implements Protocol {
   }
 
   end(fact: TurnEndedFact): void {
+    if (!this.turns.isOpen(fact.turn)) {
+      return;
+    }
     this.ended = fact;
     if (!isUsageDue(fact)) {
       this.finish(undefined);

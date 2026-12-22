@@ -121,6 +121,20 @@ function saidIn({
   return "";
 }
 
+/**
+ * Whether Desktop was shown `said` while the model wrote it. A reply is the last the model wrote, so text it wrote
+ * before (ahead of a message it read, for one) is not taken for it. A stopped turn's words are all it wrote.
+ */
+function isShown(
+  said: string,
+  { status, spoken }: { readonly status: Payload<"turnEnded">["status"]; readonly spoken: string },
+): boolean {
+  if (status === "interrupted") {
+    return spoken.length > 0;
+  }
+  return spoken.trimEnd().endsWith(said.trim());
+}
+
 /** Ends the open turn, answering the message that opened it if that is still owed an answer. */
 function endOpenTurn(
   host: DesktopHost,
@@ -130,7 +144,7 @@ function endOpenTurn(
   if (activeTurn === undefined) {
     return [];
   }
-  const { turn, opener, isToolCut, refusal, hasSpoken, use } = activeTurn;
+  const { turn, opener, isToolCut, refusal, spoken, use } = activeTurn;
   const isGivenBack = end.status === "requeued" || host.messages.get(opener)?.isGivenBack === true;
   if (end.status === "requeued") {
     host.messages.giveBack(opener);
@@ -142,7 +156,7 @@ function endOpenTurn(
   const ending = turnEndingOf({ ...end, detail: end.detail ?? refusal, isToolCut });
   const frames = closeLive(host, ending.stopReason ?? "end_turn");
   const said = saidIn(end);
-  if (said.length > 0 && !hasSpoken) {
+  if (said.length > 0 && !isShown(said, { status: end.status, spoken })) {
     frames.push(assistantTextFrame(host.sessionId, said, { uuid: host.nextUuid(), model: host.model }));
   }
   let userMessageUuid: string | undefined;
@@ -186,7 +200,7 @@ function handleTurnOpenedFact(
     opener,
     fact,
     use: { model: undefined, counts: undefined, window: undefined, tokens: undefined, durationMs: undefined },
-    hasSpoken: false,
+    spoken: "",
     isInterrupted: false,
     isToolCut: false,
     refusal: undefined,

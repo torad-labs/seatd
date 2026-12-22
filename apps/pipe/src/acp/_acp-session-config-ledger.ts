@@ -48,7 +48,10 @@ interface PickerRequest {
   readonly startFailures: number[];
   /** An `agy` exited before answering its open between the request and its reply, giving no reason. */
   hasDiedOpening: boolean;
-  /** Desktop closed its input and the session closed `agy`'s connection before it answered the change. */
+  /**
+   * Desktop closed its input, and the session closed `agy`'s connection before it answered the change, or answered
+   * the change itself while the next `agy` was still being started.
+   */
   hasClosedBeforeAnswer: boolean;
 }
 
@@ -203,6 +206,7 @@ function onFrame(walk: Walk, line: JsonRecord, at: number): void {
   walk.replies.push({
     ...request,
     isLaunchFlag: request.isLaunchFlag && !(walk.hasInitialized || walk.hasLaunched),
+    hasClosedBeforeAnswer: request.hasClosedBeforeAnswer || (walk.isInputClosed && walk.opening.size > 0),
     at,
     isSuccess: stringField(response, "subtype") === "success",
     error: stringField(response, "error") ?? "",

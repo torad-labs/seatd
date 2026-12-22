@@ -78,6 +78,17 @@ test("a change waiting behind another, whose refusal answered that one, is answe
   expect(hiddenOf(trace)).toEqual([]);
 });
 
+test("a change the session's close answers while the next agy is still starting was cut off, unless it hides a reason", () => {
+  const isClosing: readonly TraceEvent[] = [
+    { kind: "closed", launch: 0 },
+    { kind: "open_held", launch: 1 },
+    { kind: "input_closed" },
+    refusal("d-2", CLOSED_UNANSWERED),
+  ];
+  expect(hiddenOf(closedAfter([effortLow("d-2"), ...isClosing]))).toEqual([]);
+  expect(hiddenOf(closedAfter([effortLow("d-2"), REFUSAL, ...isClosing]))).toEqual([[HIDDEN, "d-2"]]);
+});
+
 test("a later refusal another change carries does not account for an earlier one the close's answer leaves out", () => {
   const trace = closedAfter([
     effortLow("d-2"),

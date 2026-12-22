@@ -14,7 +14,7 @@ import {
 import type { createFakeWakeupWatch } from "./_acp-fake-stores.ts";
 import { countedWakeup, sceneWires } from "./_acp-interaction-edges.ts";
 import { waitUntil } from "./_acp-wait.ts";
-import type { AcpAnswer, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
+import type { AcpAnswer, AcpSessionDeps, JsonRecord, WakeupTranscriptStep } from "./acp.types.ts";
 import type { InteractionFact, TurnEndedFact } from "./acp-interaction.types.ts";
 import { isInteractionFact } from "./acp-interaction-kinds.policy.ts";
 import type { InteractionObserver, SessionFact, WorkFact } from "./acp-interaction-work.types.ts";
@@ -72,6 +72,8 @@ interface SceneOptions {
   readonly alsoObserve?: InteractionObserver;
   /** Who reads each line the bridge writes: Desktop, or an adapter when the session is run for one. */
   alsoWrite?(line: JsonRecord): void;
+  /** Reads what a turn used, in place of an `agy` that never says. */
+  readonly readAgyUsage?: AcpSessionDeps["readAgyUsage"];
   /** An adapter runs the session, so what is written to it are actions and what it writes is its record. */
   readonly isRecorded?: boolean;
 }
@@ -113,6 +115,7 @@ async function interactionScene(options: SceneOptions = {}): Promise<Interaction
       unsolicitedIdleMs: IDLE_MS,
       replySettleMs: IDLE_MS,
       canSteerTurns: options.canSteerTurns ?? true,
+      ...(options.readAgyUsage !== undefined && { readAgyUsage: options.readAgyUsage }),
       writeLine: (line: JsonRecord): void => {
         seen.push({ kind: "frame", line });
         harness.deps.writeLine(line);

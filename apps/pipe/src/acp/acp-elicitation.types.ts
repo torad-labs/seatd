@@ -57,6 +57,8 @@ interface PendingElicitation {
   readonly plan: ElicitationPlan;
   readonly batchIndex: number;
   readonly batchToolUseId: string;
+  /** The id its card was drawn with, which Desktop is asked by. */
+  readonly toolUseId: string;
   readonly content: Record<string, JsonValue>;
   readonly summaries: readonly AnsweredQuestionSummary[];
 }
