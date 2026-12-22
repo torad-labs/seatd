@@ -11,7 +11,9 @@ import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
   isLostGiveBackReopening,
   isNothingTaken,
+  isStoppedIdle,
   onApplied,
+  onCancel,
   onTooLate,
   onWithdrawalAnswered,
   type Pressed,
@@ -26,7 +28,8 @@ import { recordField, stringField } from "./acp-json.policy.ts";
  * Send now table promises it (`acp-send-now.policy.ts`):
  * - the Desktop turn open as Desktop was answered, unless a Stop already reached it, is stopped: a `session/cancel`
  *   reaches `agy` while it is open, or its result says it was stopped, or `agy` took no prompt in it at all (it
- *   refused each at the door), so no work ran to stop. Followed by the turn, not by the `agy` holding it, so a turn
+ *   refused each at the door), so no work ran to stop, or the cancel reached an `agy` running nothing, each prompt of
+ *   the turn over by then or refused at the door. Followed by the turn, not by the `agy` holding it, so a turn
  *   whose `agy` was lost and is being opened again to be given its prompt owes the stop too. One exception, the
  *   table's `next-stop-when-admitted`: while the moved message's UserPromptSubmit hooks are still deciding, the turn
  *   may end on its own first (`hooks` events; the generated model runs no hooks, so it records none);
@@ -80,7 +83,8 @@ function onResult(walk: SendNowWalk, result: NonNullable<ReturnType<typeof resul
     return;
   }
   walk.pressed.owedStop = undefined;
-  if (!(isStopped || isNothingTaken(owed) || walk.deciding.has(walk.pressed.uuid))) {
+  const isNothingRun = isNothingTaken(owed) || isStoppedIdle(walk, owed);
+  if (!(isStopped || isNothingRun || walk.deciding.has(walk.pressed.uuid))) {
     report(walk, "the work it was pressed in was not stopped", walk.pressed.uuid);
   }
 }
@@ -129,6 +133,7 @@ function onPrompt(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind:
     refusedOpener: undefined,
     prompts: new Set(),
     refused: new Set(),
+    endedAtIdleStop: undefined,
   };
   walk.open.prompts.add(event.prompt);
   if (message === walk.open.opener) {
@@ -232,8 +237,8 @@ function onHooks(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
 }
 
 function onAgyEvent(walk: SendNowWalk, event: TraceEvent): void {
-  if (event.kind === "cancel" && walk.open !== undefined) {
-    walk.open.isStopped = true;
+  if (event.kind === "cancel" || event.kind === "cancel_idle") {
+    onCancel(walk, event.kind === "cancel_idle");
   } else if (event.kind === "prompt_end") {
     walk.endings.set(event.prompt, event.ending);
     if (event.isAtDoor === true) {

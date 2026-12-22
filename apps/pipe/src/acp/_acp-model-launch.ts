@@ -182,12 +182,20 @@ function respondTo(
   return takePrompt(world, self, request.params);
 }
 
-/** A `session/cancel` reaching `launch` while it runs a prompt: it is stopping, until the prompt ends. */
+/**
+ * A `session/cancel` reaching `launch`. While it runs a prompt, it is stopping until the prompt ends; while it runs
+ * none, nothing is stopped.
+ */
 function cancelled(world: LaunchWorld, launch: Launch, method: string): void {
-  if (method === "session/cancel" && launch.running.length > 0) {
-    launch.isStopping = true;
-    world.trace.push({ kind: "cancel", launch: launch.index });
+  if (method !== "session/cancel" || launch.isClosed || launch.hasExited) {
+    return;
   }
+  if (launch.running.length === 0) {
+    world.trace.push({ kind: "cancel_idle", launch: launch.index });
+    return;
+  }
+  launch.isStopping = true;
+  world.trace.push({ kind: "cancel", launch: launch.index });
 }
 
 function closeLaunch(world: LaunchWorld, launch: Launch): void {

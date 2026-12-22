@@ -91,6 +91,8 @@ type TraceEvent =
   | { readonly kind: "hooks"; readonly uuid: string; readonly isDeciding: boolean }
   /** The translator sent launch `launch` of `agy` a `session/cancel` while it ran a prompt. */
   | { readonly kind: "cancel"; readonly launch: number }
+  /** The translator sent it one while it ran no prompt, its last answer perhaps not read yet: it stops nothing. */
+  | { readonly kind: "cancel_idle"; readonly launch: number }
   /** The session tried to start `agy`, and it could not start. */
   | { readonly kind: "start_failed" }
   /** The session's promise settled; `failure` when it rejected. */
