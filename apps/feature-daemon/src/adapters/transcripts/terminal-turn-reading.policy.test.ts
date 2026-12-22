@@ -1,22 +1,17 @@
 import { expect, test } from "bun:test";
-import { builtInProfileOf } from "#features/harnesses/configured-profile.policy.ts";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
 import type { TerminalTurn } from "./terminal-turn.policy.ts";
 import { TurnReading } from "./terminal-turn-reading.policy.ts";
 
 const THIRD = 3;
 const STOPPED = "[Request interrupted by user]";
-/** As the shipped profiles say it. */
-function rulesOf(program: "claude" | "codex"): TerminalTurnRules {
-  const rules = builtInProfileOf(program).terminalTurn;
-  if (rules === undefined) {
-    throw new Error(`the profile of ${program} does not say how a turn ends`);
-  }
-  return rules;
-}
-const CLAUDE = rulesOf("claude");
-const CODEX = rulesOf("codex");
-
+/** As the shipped profiles say it: composition/terminal-turn-profiles.test.ts holds them to it. */
+const CLAUDE: TerminalTurnRules = {
+  ended: [
+    { match: { type: "system", subtype: "turn_duration" }, isInterrupted: false },
+    { match: { type: "user", "message.content.0.text": STOPPED }, isInterrupted: true },
+  ],
+};
 function said(text: string, extra: object = {}): string {
   return JSON.stringify({ type: "user", message: { role: "user", content: text }, ...extra });
 }
@@ -144,30 +139,5 @@ test("an input typed while a person's turn ran did not open it", () => {
   expect(turnOf([said("mine first"), said("go"), answered("ok"), END], "go")).toMatchObject({
     state: "ended",
     isOpener: false,
-  });
-});
-
-test("a Codex rollout ends its turn by its own record, and its instructions are no input", () => {
-  const message = (role: string, text: string): string =>
-    JSON.stringify({
-      type: "response_item",
-      payload: { type: "message", role, content: [{ type: "input_text", text }] },
-    });
-  const event = (type: string): string => JSON.stringify({ type: "event_msg", payload: { type } });
-  const lines = [
-    message("user", "# AGENTS.md instructions"),
-    JSON.stringify({ type: "turn_context", payload: {} }),
-    message("user", "go"),
-    message("assistant", "gone"),
-  ];
-  const turn = { state: "ended", isOpener: true, reply: "gone", others: [] };
-  const input = { text: "go", ordinal: 1 };
-  expect(read([...lines, event("task_complete")], input, CODEX)).toMatchObject({
-    ...turn,
-    isInterrupted: false,
-  });
-  expect(read([...lines, event("turn_aborted")], input, CODEX)).toMatchObject({
-    ...turn,
-    isInterrupted: true,
   });
 });
