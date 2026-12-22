@@ -1,11 +1,11 @@
 import type { ScheduleKind } from "./acp-task-lifecycle.types.ts";
 
 /*
- * The work Claude Desktop tracks beside a conversation for `seatd-pipe --acp`: a subagent (`local_agent`) or a
- * command (`local_bash`), and what Desktop shows of it.
+ * The work Claude Desktop tracks beside a conversation for `seatd-pipe --acp`: a subagent (`local_agent`), a command
+ * (`local_bash`) or a workflow run (`local_workflow`), and what Desktop shows of it.
  */
 
-type TrackedTaskKind = "local_agent" | "local_bash";
+type TrackedTaskKind = "local_agent" | "local_bash" | "local_workflow";
 
 /** One row Desktop is told is running (`background_tasks_changed`). */
 interface ActiveTaskSummary {

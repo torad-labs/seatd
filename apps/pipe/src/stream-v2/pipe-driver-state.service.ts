@@ -1,10 +1,10 @@
-import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import { isCoreFact } from "@seatd/protocol/pipe-interfaces-core";
 import { configKey } from "../actions-v2/config-tickets.machine.ts";
 import type { DrainState } from "../actions-v2/drain-barriers.machine.ts";
 import type { CurrentEntity } from "../actions-v2/pipe-capability.policy.ts";
+import { DriverControls } from "./pipe-driver-controls.service.ts";
 import type { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
 
 // One active generation. An unresolved ordinary action fences its lane, but never the
@@ -13,7 +13,7 @@ class DriverState {
   readonly actions: StreamV2ManagedActions;
   readonly entities = new Map<string, CurrentEntity>();
   readonly dispatched = new Map<string, PipeAction>();
-  readonly interrupts = new Map<string, PipeAction[]>();
+  readonly controls: DriverControls;
   /** Actions whose write is under way, and what was said of them since. */
   readonly writing = new Set<string>();
   readonly said = new Map<string, string>();
@@ -36,6 +36,9 @@ class DriverState {
   ) {
     this.actions = actions;
     this.generation = actions.driver.generation;
+    this.controls = new DriverControls(({ sender, id }, settled) => {
+      actions.receiver?.server.evidence({ sender, id, generation: this.generation, ...settled });
+    });
     this.hasConversation = hasConversation;
     this.hasSession = hasSession;
   }
@@ -80,13 +83,7 @@ class DriverState {
       this.dispatched.set(action.id, action);
       return true;
     }
-    if (
-      action.kind === "interrupt" &&
-      isJsonObjectValue(action.payload) &&
-      typeof action.payload.turn === "string"
-    ) {
-      const { turn } = action.payload;
-      this.interrupts.set(turn, [...(this.interrupts.get(turn) ?? []), action]);
+    if (this.controls.track(action)) {
       return true;
     }
     // Only the session's own word settles a setting, so an adapter that never gives it is not waited for.
@@ -164,27 +161,15 @@ class DriverState {
     this.ready();
   }
 
-  settleInterrupts(turn: string, status: string): void {
-    const pending = this.interrupts.get(turn) ?? [];
-    this.interrupts.delete(turn);
-    if (status === "interrupted") {
-      for (const { id, sender } of pending) {
-        this.actions.receiver?.server.evidence({
-          sender,
-          id,
-          generation: this.generation,
-          outcome: "applied",
-        });
-      }
-    }
-  }
-
   record(fact: AdapterFact): void {
     if (fact.generation !== this.generation) {
       return;
     }
     if (fact.name === "session") {
       this.session(fact.payload.status);
+    }
+    if (fact.name === "taskStopRefused") {
+      this.controls.stopRefused(fact);
     }
     if (!isCoreFact(fact)) {
       return;
@@ -202,7 +187,7 @@ class DriverState {
         break;
       case "turnEnded":
         this.entities.delete(`turn:${fact.payload.turn}`);
-        this.settleInterrupts(fact.payload.turn, fact.payload.status);
+        this.controls.turnEnded(fact.payload.turn, fact.payload.status);
         break;
       case "taskStarted":
         this.entities.set(`task:${fact.payload.task}`, {
@@ -213,6 +198,7 @@ class DriverState {
         break;
       case "taskEnded":
         this.entities.delete(`task:${fact.payload.task}`);
+        this.controls.taskEnded(fact.payload.task, fact.payload.status);
         break;
       case "promptOpened": {
         const { prompt, kind, callFingerprint } = fact.payload;

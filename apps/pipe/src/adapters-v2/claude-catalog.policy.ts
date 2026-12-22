@@ -13,9 +13,10 @@ const ANSWER = {
     callFingerprint: { type: "string" },
   },
 } as const;
+const STOP_TASK = "stop_task";
 const CATALOG: AdapterCatalog = {
   adapter: "claude-stream",
-  revision: "1",
+  revision: "2",
   interfaces: ["conversation@1", "prompt@1", "task@1", "tool@1", "usage@1"],
   evidenceKinds: ["protocol"],
   facts: {
@@ -29,6 +30,10 @@ const CATALOG: AdapterCatalog = {
     taskEnded: objectWith("task", "status"),
     toolStarted: objectWith("call", "tool", "turn"),
     toolEnded: objectWith("call", "result"),
+    plan: { type: "object", required: ["steps", "turn"], properties: { steps: { type: "array" } } },
+    settings: objectWith("from"),
+    compaction: objectWith("status", "turn"),
+    taskStopRefused: objectWith("task", "action", "detail"),
     usage: objectWith("quantity", "unit", "scope", "measurement", "mode", "provenance"),
   },
   actions: {
@@ -44,6 +49,7 @@ const CATALOG: AdapterCatalog = {
       properties: { ...ANSWER.properties, decision: { type: "string" } },
     },
     interrupt: { type: "object", required: ["turn"] },
+    [STOP_TASK]: { type: "object", required: ["task"], properties: { task: { type: "string" } } },
   },
 };
 

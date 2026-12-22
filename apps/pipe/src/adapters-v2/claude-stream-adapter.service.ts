@@ -4,8 +4,10 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { isOwnFrame, resultOwnerOfFrame } from "../pipe/pipe-open-turn.policy.ts";
 import { endsTurn, readResultFrame } from "../pipe/pipe-result.policy.ts";
 import { CATALOG } from "./claude-catalog.policy.ts";
-import { assistantText, streamText, taskOf, usageOf } from "./claude-observations.policy.ts";
+import { assistantText, streamText, usageOf } from "./claude-observations.policy.ts";
 import { ClaudeRequests } from "./claude-requests.service.ts";
+import { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
+import { ClaudeTasks } from "./claude-tasks.service.ts";
 import { ClaudeTools } from "./claude-tools.service.ts";
 import { type Ending, endingOf } from "./claude-turn-ending.policy.ts";
 import type { PipeAdapter } from "./pipe-adapter.port.ts";
@@ -30,8 +32,8 @@ class ClaudeStream implements Protocol {
   readonly source: Evidence;
   readonly requests: ClaudeRequests;
   readonly tools: ClaudeTools;
-  readonly foreground = new Map<string, Fields>();
-  readonly tasks = new Map<string, AdapterFact>();
+  readonly tasks: ClaudeTasks;
+  readonly session: ClaudeSessionFacts;
   readonly pending = new Map<string, string>();
   readonly interrupts = new Set<string>();
   readonly results: Set<string>;
@@ -43,6 +45,8 @@ class ClaudeStream implements Protocol {
     this.source = source;
     this.requests = new ClaudeRequests(source, owner);
     this.tools = new ClaudeTools(source);
+    this.tasks = new ClaudeTasks(source, owner);
+    this.session = new ClaudeSessionFacts(source);
     this.results = results;
   }
   act(action: DriverAction): DriverResult {
@@ -80,6 +84,9 @@ class ClaudeStream implements Protocol {
           request: { subtype: "interrupt" },
         }),
       ]);
+    }
+    if (name === "stop_task") {
+      return this.tasks.stop(action);
     }
     return this.requests.answer(action);
   }
@@ -163,7 +170,7 @@ class ClaudeStream implements Protocol {
     if (active === undefined || (owner !== undefined && owner !== active.opener)) {
       return [];
     }
-    facts.push(...this.requests.clear("withdrawn"), ...this.tools.lost());
+    facts.push(...this.requests.clear("withdrawn"), ...this.tools.lost(), ...this.session.over(active.turn));
     const end = this.finish(active, endingOf(frame, active, this.source.catalog.adapter));
     return [...facts, end, ...usageOf(this.source, frame, end)];
   }
@@ -198,7 +205,10 @@ class ClaudeStream implements Protocol {
       reply.partial = "";
       reply.text = assistantText(reply.text, frame.message);
     }
-    facts.push(...this.tools.started(frame.message, this.active));
+    facts.push(
+      ...this.tools.started(frame.message, this.active),
+      ...this.session.planned(frame.message, this.active?.turn),
+    );
     return facts;
   }
   line(line: string): AdapterFact[] {
@@ -224,16 +234,11 @@ class ClaudeStream implements Protocol {
       case "control_cancel_request":
         return this.requests.cancel(frame.request_id);
       case "control_response":
-        return this.acknowledge(frame.response);
+        return [...this.tasks.answered(frame.response), ...this.acknowledge(frame.response)];
       case "result":
         return this.result(frame);
       case "system":
-        return taskOf(this.source, frame, {
-          tasks: this.tasks,
-          foreground: this.foreground,
-          owner: this.requests.owner,
-          parent: active?.turn ?? this.requests.owner,
-        });
+        return [...this.tasks.observe(frame, active?.turn), ...this.session.system(frame, active?.turn)];
       case "stream_event":
       case "assistant":
         return this.output(frame);
@@ -242,18 +247,18 @@ class ClaudeStream implements Protocol {
     }
   }
   retire(): AdapterFact[] {
-    const facts = [...this.requests.clear("lost"), ...this.tools.lost()];
+    const facts = [
+      ...this.requests.clear("lost"),
+      ...this.tools.lost(),
+      ...this.session.over(this.active?.turn),
+    ];
     for (const [input, id] of this.pending) {
       facts.push(this.source.fact("input", { input, status: "uncertain" }, { parents: [id] }));
     }
     if (this.active !== undefined) {
       facts.push(this.finish(this.active, { status: "replaced", reply: null }));
     }
-    for (const start of this.tasks.values()) {
-      facts.push(
-        this.source.fact("taskEnded", { task: start.payload.task, status: "lost" }, { parents: [start.id] }),
-      );
-    }
+    facts.push(...this.tasks.lost());
     return facts;
   }
 }

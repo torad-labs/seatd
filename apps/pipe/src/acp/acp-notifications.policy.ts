@@ -9,6 +9,28 @@ function isWorkNoticeUpdate(kind: string | undefined): boolean {
   return kind !== undefined && !SETTINGS_NOTICE_UPDATES.has(kind);
 }
 
+/** Program settings a config option holds, by the option's id. */
+const SETTING_OPTIONS: ReadonlyMap<string, string> = new Map([
+  ["model", "model"],
+  ["thought_level", "effort"],
+  ["mode", "mode"],
+]);
+
+/** A plan as a program keeps it, for whoever reads this stream as facts. Desktop does not read the field. */
+function planField(steps: readonly JsonRecord[]): JsonRecord {
+  return wireObject([["seatd_plan", steps]]);
+}
+
+/** The settings a program says it runs with, for whoever reads this stream as facts. Desktop does not read the field. */
+function settingsField(settings: JsonRecord): JsonRecord {
+  return wireObject([["seatd_settings", settings]]);
+}
+
+/** A frame that holds such fields alone, for what Desktop has never been shown. It draws nothing for it. */
+function toldFrame(sessionId: string, uuid: string, field: JsonRecord): JsonRecord {
+  return notificationFrame(sessionId, uuid, { subtype: "seatd_told", ...field });
+}
+
 /** Session notices are not model output. They never start a turn or complete somebody else's task. */
 function notice(content: string | undefined): JsonRecord | undefined {
   if (content === undefined || content.trim().length === 0) {
@@ -47,6 +69,29 @@ function configText(update: JsonRecord): string {
   return lines.join("\n");
 }
 
+function planStepsOf(update: JsonRecord): JsonRecord[] {
+  return arrayField(update, "entries")
+    .filter(isJsonRecord)
+    .map((entry) => ({ title: stringField(entry, "content"), status: stringField(entry, "status") }));
+}
+
+function configSettingsOf(update: JsonRecord): JsonRecord {
+  const options = arrayField(update, "configOptions").filter(isJsonRecord);
+  return wireObject(
+    options.flatMap((option): [string, string | undefined][] => {
+      const setting = SETTING_OPTIONS.get(stringField(option, "id") ?? "");
+      if (setting === undefined) {
+        return [];
+      }
+      return [[setting, stringField(option, "currentValue")]];
+    }),
+  );
+}
+
+function withField(event: JsonRecord | undefined, field: JsonRecord): JsonRecord | undefined {
+  return event && { ...event, ...field };
+}
+
 /** Only display fields cross protocols. A notification cannot grant privileges or introduce a control frame. */
 function sessionNoticeOf(update: JsonRecord): JsonRecord | undefined {
   switch (update.sessionUpdate) {
@@ -58,17 +103,17 @@ function sessionNoticeOf(update: JsonRecord): JsonRecord | undefined {
       return undefined;
     }
     case "plan":
-      return notice(planText(update));
+      return withField(notice(planText(update)), planField(planStepsOf(update)));
     case "current_mode_update": {
       const mode = stringField(update, "currentModeId");
       // Multiple Desktop restrictions use the same upstream mode. A notice cannot change them.
       if (mode !== undefined) {
-        return notice(`Agent mode: ${mode}`);
+        return withField(notice(`Agent mode: ${mode}`), settingsField({ mode }));
       }
       return undefined;
     }
     case "config_option_update":
-      return notice(configText(update));
+      return withField(notice(configText(update)), settingsField(configSettingsOf(update)));
     default:
       return notice(stringField(update, "message") ?? stringField(update, "text"));
   }
@@ -85,4 +130,12 @@ function notificationFrame(sessionId: string, uuid: string, event: JsonRecord): 
   return { type: "system", ...event, uuid, ...wireObject([["session_id", sessionId]]) };
 }
 
-export { isWorkNoticeUpdate, notificationFrame, processNoticeOf, sessionNoticeOf };
+export {
+  isWorkNoticeUpdate,
+  notificationFrame,
+  planField,
+  processNoticeOf,
+  sessionNoticeOf,
+  settingsField,
+  toldFrame,
+};

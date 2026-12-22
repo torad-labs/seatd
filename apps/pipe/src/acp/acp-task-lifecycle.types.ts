@@ -5,8 +5,8 @@
  * never bound to its work by a title, an age or an order, and an outcome never reaches another invocation's row.
  */
 
-/** What an invocation is: a command, a subagent, a schedule, or a tool that leaves nothing running. */
-type LifecycleKind = "command" | "subagent" | "schedule" | "tool";
+/** What an invocation is: a command, a subagent, a workflow run, a schedule, or a tool that leaves nothing running. */
+type LifecycleKind = "command" | "subagent" | "workflow" | "schedule" | "tool";
 
 /** A schedule that fires once, or one that recurs, as the `schedule` call's own arguments say. */
 type ScheduleKind = "timer" | "cron";

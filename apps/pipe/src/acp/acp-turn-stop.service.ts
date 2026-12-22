@@ -43,6 +43,7 @@ import {
 type StopTarget =
   | { readonly kind: "not_found" }
   | { readonly kind: "native_schedule"; readonly taskId: string }
+  | { readonly kind: "workflow"; readonly taskId: string }
   | { readonly kind: "subagent"; readonly taskId: string; readonly conversationId: string | undefined }
   | {
       readonly kind: "command";
@@ -69,6 +70,9 @@ function stopTargetOf(state: DrawerState, rowId: string): StopTarget {
       }
     }
     return { kind: "subagent", taskId: resolvedId, conversationId };
+  }
+  if (tracked.taskType === "local_workflow") {
+    return { kind: "workflow", taskId: resolvedId };
   }
   if (tracked.isNativeSchedule === true) {
     return { kind: "native_schedule", taskId: resolvedId };

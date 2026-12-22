@@ -90,8 +90,16 @@ type CodexClientMethod =
   | "config/read"
   | "model/list"
   | "turn/start"
-  | "turn/interrupt";
+  | "turn/interrupt"
+  | "thread/backgroundTerminals/terminate";
 type CodexClientNotice = "initialized";
+
+/**
+ * What became of a background command Codex was asked to end: `ended`, every process of it seen gone; `refused`, Codex
+ * says it runs no such command; `running`, some of it outlived being ended by force; `unseen`, Codex says it ended it
+ * and nothing could be seen of its processes.
+ */
+type TerminalEnd = "ended" | "refused" | "running" | "unseen";
 
 /** The JSON-RPC connection to `codex app-server`, which sends only what Codex takes (`CodexClientMethod`). */
 interface CodexConnection extends Omit<AcpConnection, "request" | "post" | "notify" | "notifyFlushed"> {
@@ -99,6 +107,19 @@ interface CodexConnection extends Omit<AcpConnection, "request" | "post" | "noti
   post(method: CodexClientMethod, params: JsonRecord): number | undefined;
   notify(method: CodexClientNotice, params: JsonRecord): boolean;
   notifyFlushed?(method: CodexClientNotice, params: JsonRecord): Promise<boolean>;
+  /** Ends one background command by `terminate`, Codex's own request, and sees its processes gone. */
+  endTerminal?(terminate: () => Promise<boolean>): Promise<TerminalEnd>;
+}
+
+/** A command Codex started and has not said is over. */
+interface CodexCommand {
+  /** Codex's own number for the terminal it runs in, which is no process id. */
+  readonly terminal: string;
+  readonly command: string;
+  /** The name its task is known by, once its turn has ended without it. */
+  task: string | undefined;
+  /** A stop is under way: what Codex says of the command meanwhile is the stop's doing. */
+  isStopping: boolean;
 }
 
 interface LiveCodex {
@@ -113,6 +134,8 @@ interface LiveCodex {
   sandbox: CodexSandboxMode;
   /** The methods of notices this Codex sent that the session does not know, each already written to the log. */
   readonly unknownNoticesLogged: Set<string>;
+  /** Commands Codex started and has not said are over, by the id of their step (`codex-background.service.ts`). */
+  readonly commands: Map<string, CodexCommand>;
 }
 
 /** A Desktop control request as it was read: its id and its body. */
@@ -238,4 +261,5 @@ export type {
   PendingMcp,
   QueuedCodexAction,
   StoppedUnrecorded,
+  TerminalEnd,
 };

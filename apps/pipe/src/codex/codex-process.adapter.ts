@@ -1,5 +1,5 @@
 import { signalNumbersOf } from "@seatd/host/signal-numbers";
-import type { AcpConnection, JsonRecord, SessionRecordStore } from "../acp/acp.types.ts";
+import type { JsonRecord, SessionRecordStore } from "../acp/acp.types.ts";
 import { createTranslatorAgyState } from "../acp/acp-agy-state.adapter.ts";
 import { parseClaudeArgs } from "../acp/acp-args.policy.ts";
 import { parseCodexBridgeConfig } from "../acp/acp-bridge-config.policy.ts";
@@ -14,7 +14,8 @@ import { startSdkMcpBridge } from "../acp/acp-mcp-bridge.adapter.ts";
 import { createSessionRecordStore } from "../acp/acp-session-record.adapter.ts";
 import { resolveFallbackClaudeVersion } from "../acp/acp-version.adapter.ts";
 import { stripChildCredentials } from "../child-credentials.policy.ts";
-import type { CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
+import { hostProcesses, signalsOver } from "../composition/platform.ts";
+import type { CodexConnection, CodexSessionDeps, CodexStartOptions } from "./codex.types.ts";
 import { createCodexChannel } from "./codex-channel.adapter.ts";
 import { codexMcpLaunchOf } from "./codex-mcp.policy.ts";
 import {
@@ -27,6 +28,7 @@ import {
 import { readCodexRolloutTail } from "./codex-rollout.adapter.ts";
 import { runCodexSession } from "./codex-session.service.ts";
 import { createCodexShutdown } from "./codex-shutdown.policy.ts";
+import { endTerminal } from "./codex-terminal-stop.adapter.ts";
 
 /*
  * Bun-native process adapter for `seatd-pipe --codex`: spawns `codex app-server` over stdio JSON-RPC with
@@ -48,7 +50,7 @@ function startCodexProcess(
     readonly closeKillGraceMs?: number | undefined;
     readonly requestTimeoutMs?: number | undefined;
   },
-): { readonly connection: AcpConnection | undefined; readonly reason: string } {
+): { readonly connection: CodexConnection | undefined; readonly reason: string } {
   const codexBinary = Bun.which(options.binary) ?? options.binary;
   const mcpLaunch = codexMcpLaunchOf(start.mcpServers, options.env);
   const cmd: string[] = [codexBinary, "app-server", ...mcpLaunch.args];
@@ -73,7 +75,7 @@ function startCodexProcess(
       writeCodexStderr(`seatd-pipe --codex: child exit watch failed: ${describeError(error)}`);
     },
   );
-  const connection = createCodexChannel({
+  const channel = createCodexChannel({
     stdin: proc.stdin,
     stdout: proc.stdout,
     stderr: proc.stderr,
@@ -82,6 +84,15 @@ function startCodexProcess(
     close: (): void => closeCodexProcess(proc, { killGraceMs: options.closeKillGraceMs }),
     onError: writeCodexStderr,
   });
+  const facts = hostProcesses();
+  if (facts === undefined) {
+    return { connection: channel, reason: "" };
+  }
+  const host = { facts, signals: signalsOver(facts) };
+  const connection: CodexConnection = {
+    ...channel,
+    endTerminal: (terminate: () => Promise<boolean>) => endTerminal(host, proc.pid, terminate),
+  };
   return { connection, reason: "" };
 }
 

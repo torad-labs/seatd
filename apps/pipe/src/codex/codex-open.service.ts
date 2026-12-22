@@ -141,6 +141,7 @@ async function finalizeLiveCodex(
     roster: options.roster,
     sandbox: options.sandbox,
     unknownNoticesLogged: new Set(),
+    commands: new Map(),
   };
   state.live = live;
   announceLiveCodex(state, live);
@@ -237,6 +238,8 @@ async function ensureLiveCodex(
   drainCodexIncoming(state, connection);
   const hello = await connection.request("initialize", {
     clientInfo: bridgeClientInfoOf({ hasTitle: true }),
+    // Codex takes its background-terminal requests only from a client that says this; it changes nothing else.
+    capabilities: { experimentalApi: true },
   });
   if (hello.kind !== "result") {
     return failOpen(state, connection, `codex initialize failed: ${connection.lastWords()}`);

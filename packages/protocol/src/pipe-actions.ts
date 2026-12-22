@@ -6,6 +6,7 @@ import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
 const CONTROLS: ReadonlySet<string> = new Set([
   "interrupt",
+  "stop_task",
   "answer_prompt",
   "answer_question",
   "cancel_work",

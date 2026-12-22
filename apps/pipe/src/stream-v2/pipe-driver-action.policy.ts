@@ -4,11 +4,19 @@ import type { DriverAction, DriverResult } from "../adapters-v2/pipe-adapter.typ
 
 /* An action as its adapter is given it, and whether what the adapter says of it can be waited for. */
 
+/** What each action that is about one thing names in its payload, which its target must be. */
+const NAMES: ReadonlyMap<string, "turn" | "task"> = new Map([
+  ["interrupt", "turn"],
+  ["steer", "turn"],
+  ["stop_task", "task"],
+]);
+
 function driverAction(action: PipeAction, generation: number, owner: string): DriverAction | undefined {
   const { sender, id, payload, kind, targetEntity } = action;
   if (!isJsonObjectValue(payload)) {
     return undefined;
   }
+  const names = NAMES.get(kind);
   let name = kind;
   let actor = sender;
   if (kind === "answer_prompt" || kind === "answer_question") {
@@ -28,9 +36,9 @@ function driverAction(action: PipeAction, generation: number, owner: string): Dr
   } else if (
     kind === "permission" ||
     kind === "question" ||
-    ((kind === "interrupt" || kind === "steer") &&
+    (names !== undefined &&
       targetEntity !== undefined &&
-      (targetEntity.kind !== "turn" || targetEntity.id !== payload.turn))
+      (targetEntity.kind !== names || targetEntity.id !== payload[names]))
   ) {
     return undefined;
   }

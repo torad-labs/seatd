@@ -104,10 +104,15 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
     description = `${NATIVE_SCHEDULE_LABEL}: ${description}`;
     finalCommand = undefined;
   }
+  // Both a command and a workflow run are named in the same words, and the call says which the task is.
+  let { taskType } = task;
+  if (record.kind === "workflow") {
+    taskType = "local_workflow";
+  }
   const rowId = task.rowId ?? state.deps.newTaskRowId?.() ?? name;
   state.trackedTasks.set(name, {
     rowId,
-    taskType: task.taskType,
+    taskType,
     description,
     subagentType: undefined,
     isBackgrounded: task.isBackgrounded,
@@ -120,13 +125,13 @@ function registerTrackedTask(state: DrawerState, task: ExternalTaskRegistration)
     taskStartedFrame(state.frameContext, {
       taskId: rowId,
       toolUseId: name,
-      taskType: task.taskType,
+      taskType,
       description,
       subagentType: undefined,
       isBackgrounded: task.isBackgrounded,
     }),
   );
-  if (task.taskType === "local_agent" || task.isBackgrounded) {
+  if (taskType === "local_agent" || task.isBackgrounded) {
     emitBackgroundTasksSnapshot(state);
   }
   if (name !== task.taskId) {
