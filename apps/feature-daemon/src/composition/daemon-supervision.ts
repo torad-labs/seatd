@@ -21,6 +21,7 @@ import { createFleetObserver } from "../extensions/fleet/fleet-observer.service.
 import type { ManagedIo, Registration } from "../extensions/fleet/managed.port.ts";
 import { createManaged, type ManagedService } from "../extensions/fleet/managed.service.ts";
 import type { TaskStore } from "../extensions/fleet/task-store.port.ts";
+import { createProcessEvents } from "../extensions/process-events/process-events.service.ts";
 import { createTaskSignals } from "../extensions/task-signals/task-signals.service.ts";
 import type { Containment } from "./containment.ts";
 import type { RootBase } from "./daemon-base.ts";
@@ -68,8 +69,17 @@ function compiledExtensions(
         },
       }),
     );
+  const processes = (): VerbExtension =>
+    createProcessEvents({
+      clock: base.clock,
+      ids: base.ids,
+      open: () =>
+        base.host.processEvents?.((reason) =>
+          base.logger.warn("process events were lost, and what runs was read again", { reason }),
+        ),
+    });
   return {
-    verbs: [signals, management, attempts, managed],
+    verbs: [signals, management, attempts, managed, processes],
     episodes: NO_EPISODE_EXTENSIONS,
   };
 }

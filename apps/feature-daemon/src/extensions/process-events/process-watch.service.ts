@@ -1,0 +1,48 @@
+import type { ToldProcess } from "@seatd/protocol/process-events";
+
+/** What a caller that is slow to come back may still read. One further behind begins again. */
+const KEPT = 4096;
+/** The most one answer carries, well inside a frame. */
+const ANSWERED = 512;
+
+/** What happened below one process, numbered from the watch's beginning. */
+class ProcessWatch {
+  readonly id: string;
+  readonly #kept: ToldProcess[] = [];
+  /** The number of the first event kept. */
+  #first = 0;
+  #changed = Promise.withResolvers<void>();
+
+  constructor(id: string) {
+    this.id = id;
+  }
+
+  get next(): number {
+    return this.#first + this.#kept.length;
+  }
+
+  /** Resolves at the next event. */
+  get changed(): Promise<void> {
+    return this.#changed.promise;
+  }
+
+  add(event: ToldProcess): void {
+    this.#kept.push(event);
+    if (this.#kept.length > KEPT) {
+      this.#kept.shift();
+      this.#first += 1;
+    }
+    this.#changed.resolve();
+    this.#changed = Promise.withResolvers<void>();
+  }
+
+  /** What came after, or undefined when some of it is no longer kept. */
+  after(cursor: number): readonly ToldProcess[] | undefined {
+    if (cursor < this.#first || cursor > this.next) {
+      return undefined;
+    }
+    return this.#kept.slice(cursor - this.#first, cursor - this.#first + ANSWERED);
+  }
+}
+
+export { ProcessWatch };
