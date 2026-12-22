@@ -17,6 +17,8 @@ interface OpenTurn {
   /** The prompts `agy` was given in the turn, and those it refused at the door. */
   readonly prompts: Set<number>;
   readonly refused: Set<number>;
+  /** The turn's prompts that had ended as a stop reached an `agy` running none; undefined while no such stop came. */
+  endedAtIdleStop: ReadonlySet<number> | undefined;
 }
 
 interface Pressed {
@@ -91,6 +93,28 @@ function onApplied(walk: SendNowWalk, uuid: string): void {
 
 function isNothingTaken(turn: OpenTurn): boolean {
   return turn.prompts.size > 0 && [...turn.prompts].every((prompt) => turn.refused.has(prompt));
+}
+
+/** A stop reached `agy`. One that found it running nothing holds for the prompts that had ended, and for none later. */
+function onCancel(walk: SendNowWalk, isIdle: boolean): void {
+  const { open } = walk;
+  if (open === undefined) {
+    return;
+  }
+  if (isIdle) {
+    open.endedAtIdleStop = new Set([...open.prompts].filter((prompt) => walk.endings.has(prompt)));
+  } else {
+    open.isStopped = true;
+  }
+}
+
+/** Whether the stop came with nothing left of `turn` to stop: each prompt had ended, or `agy` never took it. */
+function isStoppedIdle(walk: SendNowWalk, turn: OpenTurn): boolean {
+  const { endedAtIdleStop } = turn;
+  return (
+    endedAtIdleStop !== undefined &&
+    [...turn.prompts].every((prompt) => endedAtIdleStop.has(prompt) || walk.atDoor.has(prompt))
+  );
 }
 
 /** Whether `message` will not run as sent, or may not, its withdrawal still to be answered. */
@@ -241,8 +265,10 @@ export {
   INVARIANT,
   isLostGiveBackReopening,
   isNothingTaken,
+  isStoppedIdle,
   type OpenTurn,
   onApplied,
+  onCancel,
   onTooLate,
   onWithdrawalAnswered,
   type Pressed,
