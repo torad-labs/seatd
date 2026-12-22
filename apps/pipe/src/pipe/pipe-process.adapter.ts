@@ -11,7 +11,7 @@ import { realPlaceOf } from "../adapters/host-files/real-place.adapter.ts";
 import { openProcessEvents } from "../processes/open-process-events.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeProcessBindings } from "./pipe-launch.port.ts";
-import { writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
+import { forwardToStdout, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
 import type { RelaySink } from "./pipe-relay.service.ts";
 import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeChild, PipeHost, PipeRunDeps, StartMark } from "./pipe-run.types.ts";
@@ -259,7 +259,7 @@ function createPipeProcessDeps(host: PipeHost, bindings: PipeProcessBindings): P
     groupCpusCommand: (group: string) =>
       groupCpusCommand({ env, group, taskset: systemProgram("taskset"), err }),
     desktop: { ...bindings.desktop, write: writeStdoutWithBackpressure },
-    writeStdout: writeStdoutWithBackpressure,
+    writeStdout: forwardToStdout,
     appendRecordLine: bindings.appendRecordLine,
     now: (): number => Date.now(),
     timer: SYSTEM_TIMER,

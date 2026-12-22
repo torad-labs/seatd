@@ -79,6 +79,11 @@ change buffering or terminal detection. A caller that stops reading can backpres
 forwarding. A broken caller or a descendant keeping a descriptor open past the exit drain
 allowance can cause an explicit gap. Managed capture drains independently of caller stdio.
 
+A program goes on when the terminal its launcher writes to closes, if it outlives the hang-up, and all it says
+is still recorded. It is not told that its writes reach nobody, so one that would stop at the first failed write
+runs on until it is stopped. When nobody reads the pipe the launcher writes to any more, as after `| head`, the
+launcher stops reading that output, and the program's next write there fails, which ends most programs.
+
 The direct child's start and exit come from the actual spawn and wait, and carry the coverage
 **partial**. Every process below it is reported when it starts and when it ends, with its command,
 working directory, parent, how it ended and what it had used when that could be read. A process that

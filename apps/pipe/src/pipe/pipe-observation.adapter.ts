@@ -3,7 +3,7 @@ import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import { openPipeEventServer } from "../adapters/host-files/pipe-events.adapter.ts";
 import type { mirrorLegacy } from "../stream-v2/pipe-legacy-events.service.ts";
 import { ChildCapture, type ObservationRun } from "./pipe-child-capture.adapter.ts";
-import { writeStderrWithBackpressure, writeStdoutWithBackpressure } from "./pipe-output-writer.adapter.ts";
+import { forwardToStderr, forwardToStdout } from "./pipe-output-writer.adapter.ts";
 import { childOf, sinkOf } from "./pipe-process.adapter.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
 import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
@@ -66,14 +66,10 @@ function observeChild(
   if (options.isRelayed !== true) {
     forward(capture, "stdin", copyInput(input));
   }
-  forward(
-    capture,
-    "stderr",
-    readStreamWithDrain(capture.output("stderr"), { onChunk: writeStderrWithBackpressure }),
-  );
+  forward(capture, "stderr", readStreamWithDrain(capture.output("stderr"), { onChunk: forwardToStderr }));
   let output: AsyncIterable<Uint8Array> | undefined = capture.output("stdout");
   if (options.isStdoutRelayed !== true) {
-    forward(capture, "stdout", readStreamWithDrain(output, { onChunk: writeStdoutWithBackpressure }));
+    forward(capture, "stdout", readStreamWithDrain(output, { onChunk: forwardToStdout }));
     output = undefined;
   }
   const wrapped = childOf(proc, { input, output, signals: run.signals });

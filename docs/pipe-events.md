@@ -67,7 +67,8 @@ reaches its stdin: a descendant that kept that pipe reads end-of-file, and a wri
 going at the exit is marked `incomplete`.
 
 A caller that is slow to read one of the launcher's output streams holds back that stream only:
-the other stream, signals and the event stream keep moving.
+the other stream, signals and the event stream keep moving. A caller's terminal that closes ends
+neither stream; a caller's pipe that nobody reads any more ends that one, marked `incomplete`.
 
 Start a subscriber while the program is still running. One that connects in the instant the
 launcher finishes can fail to connect and exit 1.
