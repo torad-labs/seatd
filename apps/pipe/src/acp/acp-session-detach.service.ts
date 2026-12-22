@@ -6,6 +6,7 @@ import { describeError } from "./acp-error.policy.ts";
 import { notificationFrame } from "./acp-notifications.policy.ts";
 import { resetAcpMcp } from "./acp-session-bridge.service.ts";
 import { type AcpSessionState, trackImmediate } from "./acp-session-mcp.service.ts";
+import { refuseHeld } from "./acp-waiting-asks.service.ts";
 
 /*
  * Stopping and detaching an `agy` turn or dead process: cancels open Desktop permission questions and elicitations,
@@ -27,6 +28,10 @@ function dropPendingPermissions(state: AcpSessionState, isModeChange = false): v
       withdrawCard(state, questionId, by);
     }
   }
+  // What waits to be asked is asked under the new mode, or refused with the cards.
+  if (!isModeChange) {
+    refuseHeld(state);
+  }
   // A mode change is inside the turn, whose calls stay closed; a turn's end leaves no card and no call.
   if (isModeChange) {
     state.approvedSessionPlaces.drop();
@@ -40,6 +45,9 @@ function dropPendingPermissions(state: AcpSessionState, isModeChange = false): v
  * is answered with the cancellation ACP asks for. A request with no card open is already answered: nothing changes.
  */
 function withdrawAgentRequest(state: AcpSessionState, requestId: JsonValue): void {
+  if (refuseHeld(state, (ask) => ask.requestId === requestId)) {
+    return;
+  }
   for (const [questionId, pending] of state.pendingPermissions.entries()) {
     const isAgents = pending.kind === "permission" || pending.kind === "elicitation";
     if (isAgents && pending.agyRequestId === requestId) {
@@ -139,6 +147,8 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   }
   if (state.isFinalizingTurn) {
     state.pendingDeadConnection = connection;
+    // Nobody waits for the answers any more, and Desktop would read a question from an `agy` that is gone.
+    refuseHeld(state);
     return;
   }
   state.deps.writeLine(

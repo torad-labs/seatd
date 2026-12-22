@@ -133,10 +133,11 @@ function isCancelledBeforeRetry(input: LateOwn, retry: PromptGiven): boolean {
   );
 }
 
+/** Whether an `agy`, this one or one before it, let go of the opener unread before `own` gave it again. */
 function wasGivenBack(facts: PromptFacts, own: PromptGiven, opener: string): boolean {
   return facts.prompts.some(
     (prior) =>
-      prior.launch !== own.launch &&
+      prior.prompt < own.prompt &&
       prior.message === opener &&
       (facts.endings.get(prior.prompt) === "ended" || facts.endings.get(prior.prompt) === "cancelled") &&
       !facts.read.has(prior.prompt),
@@ -216,7 +217,7 @@ function lateSteerGroupOf(input: LateOwn, opener: string): LateSteerGroup | unde
 }
 
 /**
- * After an earlier `agy` let go of `opener`, the new agent cancelled that prompt or a steer that followed it.
+ * After `agy`, this one or one before it, let go of `opener`, that prompt given again or a steer after it was cancelled.
  * A later card close steered a refused steer back into the same turn before it settled: the
  * steer's prompt finished `done`, and the turn ended with `opener`'s success result. The model checker closed the
  * opener's turn when its prompt was cancelled, so it sees the re-given steer's turn as another message's result and its

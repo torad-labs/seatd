@@ -3,6 +3,7 @@ import { tellSessionState } from "./acp-desktop-state.service.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { TurnOutcome } from "./acp-interaction.types.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import type { PostTurnEvent } from "./acp-post-turn.types.ts";
 import { contextUsedOf } from "./acp-session-context.service.ts";
 import { writeSessionCursor } from "./acp-session-cursor.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
@@ -17,13 +18,6 @@ import { toolResultUpdateOf } from "./acp-wakeup.policy.ts";
  */
 
 const DEFAULT_UNSOLICITED_IDLE_MS = 4000;
-
-/** Post-turn ACP work or controls observed while the user turn finalized asynchronously. */
-type PostTurnEvent =
-  | { readonly kind: "update"; readonly update: JsonRecord }
-  | { readonly kind: "held_answered" | "asked" }
-  | { readonly kind: "interrupt"; readonly isCancelling: boolean }
-  | { readonly kind: "message_waiting"; readonly isWaiting: boolean };
 
 interface WakeupState {
   readonly session: AcpSessionState;
@@ -307,7 +301,7 @@ function createWakeupState(session: AcpSessionState): WakeupState {
   };
 }
 
-export type { PostTurnEvent, WakeupState };
+export type { WakeupState };
 export {
   armAcpIdleTimer,
   clearAcpIdleTimer,

@@ -35,6 +35,45 @@ test("seed 1122714166: withdrawing a card lets a refused steer finish the re-giv
   expect(unexcused(run)).toEqual([]);
 });
 
+/** One `agy` cancels a message by itself, and cancels it again, given back, as a steer comes that a card then turns away. */
+const GIVEN_BACK_TO_THE_SAME_AGY: readonly ModelOp[] = [
+  { kind: "user", priority: "later" },
+  { kind: "read", isCut: false },
+  { kind: "user" },
+  { kind: "finish", end: "cancelled" },
+  { kind: "user" },
+  { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+  { kind: "withdraw", pick: 0 },
+  { kind: "finish", end: "failed" },
+];
+
+test("seed -21572919: a refused steer finishes the turn of an opener given back to the same agy", async () => {
+  const run = await runModel(GIVEN_BACK_TO_THE_SAME_AGY, {
+    ...DEFAULT_FLAGS,
+    effort: "low",
+    agentVariant: "steer_cancelled",
+  });
+  const results = run.trace.flatMap((event) => {
+    if (event.kind !== "frame") {
+      return [];
+    }
+    return resultOf(event.line)?.uuid ?? [];
+  });
+  expect(results).toEqual(["user-1", "user-2"]);
+  expect(unexcused(run)).toEqual([]);
+  // The turn's only result is the one it is excused by: told twice, or not at all, it is a fault.
+  const last = run.trace.findLastIndex(
+    (event) => event.kind === "frame" && resultOf(event.line) !== undefined,
+  );
+  const [told] = run.trace.slice(last);
+  if (told === undefined) {
+    throw new Error("the run wrote no result");
+  }
+  for (const trace of [run.trace.toSpliced(last, 0, told), run.trace.toSpliced(last, 1)]) {
+    expect(unexcused({ trace, violations: violationsOf(trace, { isEnd: true }) })).not.toEqual([]);
+  }
+});
+
 test("a late retry cannot take a result naming a re-given steer instead of its opener", () => {
   const trace: TraceEvent[] = [
     { kind: "user", uuid: "start" },
