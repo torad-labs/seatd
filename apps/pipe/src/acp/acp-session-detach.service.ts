@@ -147,6 +147,8 @@ function detachDeadAcpSession(state: AcpSessionState, connection: AcpConnection)
   }
   if (state.isFinalizingTurn) {
     state.pendingDeadConnection = connection;
+    // Nobody waits for the answers any more, and Desktop would read a question from an `agy` that is gone.
+    refuseHeld(state);
     return;
   }
   state.deps.writeLine(

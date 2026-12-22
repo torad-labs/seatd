@@ -80,10 +80,12 @@ async function askedAsTurnEnds(ask: (world: HeldPollWorld) => void): Promise<Hel
   return world;
 }
 
-for (const { what, ask } of [
+const ASKS: readonly { readonly what: string; ask(world: HeldPollWorld): void }[] = [
   { what: "leave to run a call", ask: askLeave },
   { what: "a question", ask: askQuestion },
-]) {
+];
+
+for (const { what, ask } of ASKS) {
   test(`${what} asked as a turn ends is shown after the words before it`, async () => {
     const world = await askedAsTurnEnds(ask);
     expect(shown(world)).not.toContain(expect.stringContaining("card"));
@@ -111,6 +113,25 @@ for (const { what, ask } of [
   });
 }
 
+for (const { what, ask } of ASKS) {
+  test(`${what} asked after a Stop of the turn that runs is refused and never shown`, async () => {
+    const world = await startHeldPollReply("");
+    world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
+    await waitUntil(
+      () => findControlReply(world.harness.emitted, "stop-1") !== undefined,
+      "the Stop answered",
+    );
+    ask(world);
+    await waitUntil(() => answersOf(world).length === 1, "agy answered");
+    world.firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
+    world.wakeup.releasePoll();
+    world.stdin.end();
+    await world.running;
+    expect(shown(world).filter((line) => line.startsWith("card"))).toEqual([]);
+    expect(answersOf(world)).toHaveLength(1);
+  });
+}
+
 test("a Stop refuses what agy asked and was not shown yet, as it does an open card", async () => {
   const world = await askedAsTurnEnds(askLeave);
   world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
@@ -123,6 +144,37 @@ test("a Stop refuses what agy asked and was not shown yet, as it does an open ca
   expect(shown(world).filter((line) => line.startsWith("card"))).toEqual([]);
   expect(answersOf(world)).toHaveLength(1);
 });
+
+test("what a lost agy asked and was not shown yet is never shown", async () => {
+  const world = await askedAsTurnEnds(askLeave);
+  world.agy.closeIncoming();
+  await waitUntil(() => answersOf(world).length === 1, "agy answered");
+  world.wakeup.releasePoll();
+  await waitUntil(() => shown(world).includes(WORDS), "the words shown");
+  world.stdin.end();
+  world.firstPrompt.resolve({ kind: "result", result: { stopReason: "end_turn" } });
+  await world.running;
+  expect(shown(world).filter((line) => line.startsWith("card"))).toEqual([]);
+});
+
+for (const { what, ask } of ASKS) {
+  test(`${what} asked after a Stop, as the turn's end is written, is refused and never shown`, async () => {
+    const world = await askedAsTurnEnds(() => undefined);
+    world.stdin.push(controlLine("stop-1", { subtype: "interrupt" }));
+    await waitUntil(
+      () => findControlReply(world.harness.emitted, "stop-1") !== undefined,
+      "the Stop answered",
+    );
+    ask(world);
+    await waitUntil(() => answersOf(world).length === 1, "agy answered");
+    world.wakeup.releasePoll();
+    world.stdin.end();
+    world.firstPrompt.resolve({ kind: "result", result: { stopReason: "cancelled" } });
+    await world.running;
+    expect(shown(world).filter((line) => line.startsWith("card"))).toEqual([]);
+    expect(answersOf(world)).toHaveLength(1);
+  });
+}
 
 test("what agy says after it asked is shown after the card", async () => {
   const world = await askedAsTurnEnds(askLeave);

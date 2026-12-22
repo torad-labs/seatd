@@ -5,11 +5,21 @@ import type { WaitingAsk } from "./acp-session-state.types.ts";
  * What `agy` asks while a turn's end is being written. What it said just before is held until Desktop was told the turn
  * ended (`drainPostTurnEvents`), so the question waits with it, in the order `agy` sent them: drawn at once, its card
  * would stand before the words that lead to it. `agy` waits for an answer, so a question held here leaves in one of two
- * ways only: it is asked, or `agy` is told that nobody will answer it.
+ * ways only: it is asked, or `agy` is told that nobody will answer it. One that comes after a Stop, sent before `agy`
+ * read the cancel, is refused at once, as every card open at the Stop was.
  */
 
-/** Holds the question when a turn is ending. False when none is, and it is to be asked now. */
+/** Whether the person stopped the turn that is open, or whose end is being written. */
+function isTurnStopped(state: AcpSessionState): boolean {
+  return state.promptStop?.isStopped === true && (state.isTurnRunning || state.isFinalizingTurn);
+}
+
+/** Holds the question when a turn is ending, and refuses it after a Stop. False when it is to be asked now. */
 function holdAsk(state: AcpSessionState, ask: WaitingAsk): boolean {
+  if (isTurnStopped(state)) {
+    ask.refuse();
+    return true;
+  }
   if (!state.isFinalizingTurn || state.wakeup === undefined) {
     return false;
   }
