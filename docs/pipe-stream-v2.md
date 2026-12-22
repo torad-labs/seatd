@@ -79,10 +79,21 @@ change buffering or terminal detection. A caller that stops reading can backpres
 forwarding. A broken caller or a descendant keeping a descriptor open past the exit drain
 allowance can cause an explicit gap. Managed capture drains independently of caller stdio.
 
-The direct child's start and exit come from the actual spawn and wait. The tree is
-**partial** on Linux and macOS. The launcher additionally samples host process facts,
-checks PID lifetimes, and reports each observed descendant once when it starts and once when it is
-gone, with the resources it had used when readable. A program that does nothing adds nothing. A short-lived helper may never be sampled. Neither an
+The direct child's start and exit come from the actual spawn and wait, and carry the coverage
+**partial**. Every process below it is reported when it starts and when it ends, with its command,
+working directory, parent, how it ended and what it had used when that could be read. A process that
+becomes another program after it was reported gets one more `started` with the new command. An empty
+command means the process ended before anyone could read what it was. The frame says how it was seen:
+
+| `coverage` | How the process was seen |
+|---|---|
+| `events` | The host said so. On Linux (6.6 or later, outside a container) the kernel tells of every process, however short, with its exit code or signal. On macOS the kernel tells of each fork, program change and exit, and children are looked up when a fork is told of, at most 50 ms later, so one that ends sooner is missed. |
+| `sampled` | The launcher found it by looking every 250 ms, where the host tells nothing. Shorter ones are missed. |
+
+One listener in the daemon hears the whole machine and serves every launcher through the `processEvents` verb, so
+seats do not each pay for one. A launcher with no daemon listens itself, and one whose daemon is older samples. If the
+kernel reports that it had to drop events, or the daemon restarts, what runs is read again: what is gone is reported
+as ended with no code, and what came and went meanwhile is missed. Neither an
 empty snapshot nor an exit proves that no descendant survived. Handover therefore stays
 false without complete containment evidence.
 

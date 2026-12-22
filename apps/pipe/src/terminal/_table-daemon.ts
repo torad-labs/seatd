@@ -20,7 +20,7 @@ class TableDaemon implements TerminalDaemon {
   #answer<Value>(answer: Answer<Value>): Promise<Answer<Value>> {
     if (this.lost > 0) {
       this.lost -= 1;
-      return Promise.resolve({ kind: "unanswered" });
+      return Promise.resolve({ kind: "unanswered", reason: "the daemon is gone" });
     }
     return Promise.resolve(answer);
   }

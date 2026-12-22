@@ -53,6 +53,7 @@ async function launchWithStream(
       ...(isDesktop && { catalog: catalogBody(CATALOG) }),
       signals: deps.signals,
       processes: deps.processes,
+      processEvents: deps.openProcessEvents?.(asked.root),
       timer: deps.timer,
       cwd: deps.cwd,
       argv: [asked.command, ...asked.args],
@@ -73,9 +74,10 @@ async function launchWithStream(
   }
   let code: number | undefined;
   let events: ReturnType<typeof openPipeObservation> | undefined;
+  const mirror = mirrorLegacy(stream);
   try {
     if (asked.events !== undefined) {
-      events = openPipeObservation(asked.events, deps.signals, deps.timer, mirrorLegacy(stream));
+      events = openPipeObservation(asked.events, deps.signals, deps.timer, mirror);
     }
     let start = events?.start ?? stream.start;
     if (isDesktop) {
@@ -85,6 +87,7 @@ async function launchWithStream(
     return code;
   } finally {
     await closed(deps, () => events?.close(code));
+    await closed(deps, () => mirror.settled());
     await closed(deps, () => stream.close(code));
   }
 }

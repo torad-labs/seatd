@@ -77,7 +77,7 @@ class Replay {
     }
   }
   async process(frame: Extract<Frame, { kind: "process" }>): Promise<void> {
-    if (frame.coverage === "sampled") {
+    if (frame.coverage === "sampled" || frame.coverage === "events") {
       return;
     }
     const { adapter } = this;

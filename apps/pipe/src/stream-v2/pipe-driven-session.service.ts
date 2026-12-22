@@ -11,7 +11,7 @@ import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import type { OpenTranslatorResult } from "../translators-v2/pipe-translator.service.ts";
 import { LiveDriver } from "./pipe-live-driver.service.ts";
 import { nativeInput } from "./pipe-native-input.service.ts";
-import type { PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
+import type { PipeStreamV2Options, PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
 import { Translation } from "./pipe-translate.service.ts";
 import { followUsage } from "./pipe-usage.service.ts";
 
@@ -55,6 +55,7 @@ interface DrivenOptions {
   readonly episode: string;
   readonly argv: readonly string[];
   readonly isManaged: boolean;
+  readonly processEvents: PipeStreamV2Options["processEvents"];
 }
 const FAILED = 1;
 type Configured = DrivenOptions & {

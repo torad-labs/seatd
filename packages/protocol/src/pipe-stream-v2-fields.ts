@@ -43,7 +43,7 @@ function isProcessEvent(value: JsonValue | undefined): value is PipeProcessEvent
 }
 
 function isProcessCoverage(value: JsonValue | undefined): value is PipeProcessCoverage {
-  return value === "complete" || value === "sampled" || value === "partial";
+  return value === "complete" || value === "events" || value === "sampled" || value === "partial";
 }
 
 function isFactEvidence(value: JsonValue | undefined): value is PipeFactEvidence {

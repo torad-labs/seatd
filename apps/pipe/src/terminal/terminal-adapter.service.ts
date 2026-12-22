@@ -11,8 +11,10 @@ import { framed, recordOf } from "../adapters-v2/pipe-lines.policy.ts";
  * prompt here: those are for the person at the terminal.
  */
 
+const TERMINAL_ADAPTER = "terminal";
+
 const CATALOG: AdapterCatalog = {
-  adapter: "terminal",
+  adapter: TERMINAL_ADAPTER,
   revision: "1",
   interfaces: ["conversation@1"],
   evidenceKinds: ["protocol", "read", "transcript"],
@@ -182,4 +184,4 @@ function terminalAdapter(owner: string): PipeAdapter {
   return lineAdapter(CATALOG, (source) => new TerminalFacts(source, owner));
 }
 
-export { terminalAdapter };
+export { TERMINAL_ADAPTER, terminalAdapter };

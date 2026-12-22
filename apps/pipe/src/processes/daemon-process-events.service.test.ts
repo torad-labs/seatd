@@ -55,6 +55,7 @@ async function open(answers: Answers): Promise<ProcessEvents> {
     ask: answers.ask,
     root: LAUNCHER,
     timer: AT_ONCE,
+    closed: (): void => undefined,
     failed: (error: unknown): void => {
       throw error;
     },
@@ -88,6 +89,24 @@ test("only what descends from the program is told of, and what was there before 
   events.close();
 });
 
+test("a program that had ended before it was followed is told of whole, and not an earlier one of its pid", async () => {
+  const answers = new Answers([
+    reply("a", [
+      started(PROGRAM, LAUNCHER),
+      exited(PROGRAM),
+      started(PROGRAM, LAUNCHER),
+      started(TOOL, PROGRAM),
+      exited(TOOL),
+      exited(PROGRAM),
+    ]),
+  ]);
+  const events = await open(answers);
+  const heard: ProcessEvent[] = [];
+  events.follow(PROGRAM, (event) => heard.push(event));
+  expect(told(heard)).toEqual([`started ${TOOL}`, `exited ${TOOL}`, `exited ${PROGRAM}`]);
+  events.close();
+});
+
 test("after a daemon restarts, what is gone has ended and what is new has started", async () => {
   const answers = new Answers([
     reply("a", [started(PROGRAM, LAUNCHER), started(HELPER, PROGRAM)]),
@@ -110,6 +129,7 @@ test("a daemon that hears nothing of its host, or does not answer, gives no even
       ask,
       root: LAUNCHER,
       timer: AT_ONCE,
+      closed: (): void => undefined,
       failed: (): void => undefined,
     });
     expect(await events).toBeUndefined();

@@ -1,3 +1,4 @@
+import type { ProcessEvents } from "@seatd/host/process-events.port";
 import { PipeLineFramer } from "@seatd/protocol/pipe-line-framer";
 import type {
   PipeOutputFrameBody,
@@ -18,8 +19,8 @@ import {
   type TimeoutOutcome,
 } from "../pipe/pipe-stream-drain.service.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
+import { observeProcesses } from "../processes/observe-processes.service.ts";
 import type { PipeJournal } from "./pipe-journal.port.ts";
-import { observeProcesses } from "./pipe-process-samples.service.ts";
 
 /*
  * Per-child Pipe Stream v2 capture: frames stdout and stderr losslessly via `PipeLineFramer`,
@@ -44,6 +45,7 @@ interface StreamV2CaptureRun {
   readonly parentPid: number | null;
   readonly coverage?: PipeProcessCoverage;
   readonly processes?: PipeRunDeps["processes"];
+  readonly processEvents?: Promise<ProcessEvents | undefined> | undefined;
   generation: number;
 }
 
@@ -57,7 +59,7 @@ class ChildV2Capture {
   readonly #run: StreamV2CaptureRun;
   readonly #child: number;
   readonly #pid: number;
-  readonly #stopSampling: ReturnType<typeof observeProcesses>;
+  readonly #endObservation: ReturnType<typeof observeProcesses>;
   readonly #command: string;
   readonly #cwd: string;
   readonly #readers = new Map<PipeStreamV2Descriptor, OutputReader>();
@@ -68,6 +70,7 @@ class ChildV2Capture {
   readonly #finished = Promise.withResolvers<void>();
   readonly #isStdoutRelayed: boolean;
   #exit: ChildExit | undefined;
+  #isSettled = false;
 
   constructor(run: StreamV2CaptureRun, proc: CapturedV2Process, isStdoutRelayed: boolean) {
     this.#run = run;
@@ -78,7 +81,7 @@ class ChildV2Capture {
     run.generation += 1;
     this.#child = run.generation;
     run.pending.add(this);
-    this.#stopSampling = observeProcesses(run, proc.pid);
+    this.#endObservation = observeProcesses(run, proc.pid);
     this.#initDescriptor("stdout", proc.stdout, !isStdoutRelayed);
     this.#initDescriptor("stderr", proc.stderr, true);
     run.journal.append(
@@ -152,12 +155,17 @@ class ChildV2Capture {
   }
 
   #settle(): void {
-    if (this.#exit === undefined || this.#readers.size > 0) {
+    if (this.#exit === undefined || this.#readers.size > 0 || this.#isSettled) {
       return;
     }
+    this.#isSettled = true;
+    this.#recordEnd(this.#exit).catch(this.#finished.reject);
+  }
+
+  /** The program's end comes after all that is told of what it started. */
+  async #recordEnd({ code, signal }: ChildExit): Promise<void> {
+    const use = await this.#endObservation();
     if (this.#run.pending.delete(this)) {
-      const { code, signal } = this.#exit;
-      const use = this.#stopSampling();
       this.#run.journal.append(
         {
           kind: "process",

@@ -21,7 +21,8 @@ import { checkLivePipe } from "./stream-v2/pipe-live-check.service.ts";
 import { testRecording } from "./stream-v2/pipe-recording-test.adapter.ts";
 import { recoverCapture } from "./stream-v2/pipe-recovery.service.ts";
 import { readPipeStreamV2Command } from "./stream-v2/pipe-stream-v2-read.adapter.ts";
-import { runTerminal, TERMINAL_MODE_FLAG } from "./terminal/terminal-command.adapter.ts";
+import { runTerminal } from "./terminal/terminal-command.adapter.ts";
+import { TERMINAL_MODE_FLAG } from "./terminal/terminal-command.policy.ts";
 
 const SUBSCRIBE_ARGUMENTS = 2;
 const USAGE_EXIT = 2;
@@ -98,8 +99,8 @@ async function runPipeCommand(args: readonly string[]): Promise<number> {
     return await subscribeToPipe(args[1]);
   }
   if (args[0] === TERMINAL_MODE_FLAG) {
-    return await runTerminal(args.slice(1), () =>
-      pipeBindings.process.connectToDaemon({ env: Bun.env, rootFlag: undefined }),
+    return await runTerminal(args.slice(1), (root) =>
+      pipeBindings.process.connectToDaemon({ env: Bun.env, rootFlag: root }),
     );
   }
   const utility = await streamCommand(args);

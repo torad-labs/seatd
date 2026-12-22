@@ -3,8 +3,10 @@
  * whatever starts and ends between two looks (process-tree.ts), and what an agent runs is mostly that short.
  */
 
-type ProcessEvent =
-  /** `command` and `workDir` are null when it had ended, or changed, before they could be read. */
+type ProcessEvent = {
+  /** When it was heard, in ms since the epoch, where whoever passed it on says. */
+  readonly at?: number;
+} /** `command` and `workDir` are null when it had ended, or changed, before they could be read. */ & (
   | {
       readonly kind: "started";
       readonly pid: number;
@@ -25,7 +27,8 @@ type ProcessEvent =
       readonly pid: number;
       readonly code: number | null;
       readonly signal: number | null;
-    };
+    }
+);
 
 interface ProcessEvents {
   /**
@@ -38,6 +41,8 @@ interface ProcessEvents {
    * itself is not told of. The function it returns stops that.
    */
   follow(root: number, hear: (event: ProcessEvent) => void): () => void;
+  /** The caller waits for what has happened by now. Only a source that gathers events before it passes them on has it. */
+  hurry?(): void;
   close(): void;
 }
 

@@ -1,5 +1,6 @@
 import { isAdapterCatalog, isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import { isName } from "@seatd/protocol/pipe-interfaces-core";
+import { TERMINAL_ADAPTER, terminalAdapter } from "../terminal/terminal-adapter.service.ts";
 import { createAcpAdapter } from "./acp/acp-adapter.service.ts";
 import { isBridged } from "./bridged-program.policy.ts";
 import { claudeStreamAdapter } from "./claude-stream-adapter.service.ts";
@@ -20,6 +21,9 @@ async function openAdapter(
   }
   if (spec === "claude-stream" || isBridged(spec)) {
     return claudeStreamAdapter(owner, spec);
+  }
+  if (spec === TERMINAL_ADAPTER) {
+    return terminalAdapter(owner);
   }
   if (spec === "acp") {
     return createAcpAdapter({ owner, cwd: process.cwd() });

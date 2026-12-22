@@ -22,6 +22,6 @@ interface TerminalDaemon {
 type Answer<Value> =
   | { readonly kind: "answered"; readonly value: Value }
   | { readonly kind: "refused"; readonly reason: string }
-  | { readonly kind: "unanswered" };
+  | { readonly kind: "unanswered"; readonly reason: string };
 
 export type { Answer, TerminalDaemon, TerminalEvent, TerminalInput };

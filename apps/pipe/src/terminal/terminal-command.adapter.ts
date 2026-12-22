@@ -3,13 +3,13 @@ import { framed, Lines, recordOf } from "../adapters-v2/pipe-lines.policy.ts";
 import { SYSTEM_TIMER } from "../pipe/pipe-timer.service.ts";
 import { TerminalBridge } from "./terminal-bridge.service.ts";
 import type { TerminalEvent, TerminalInput } from "./terminal-bridge.types.ts";
+import { TERMINAL_MODE_FLAG, terminalLaunchOf } from "./terminal-command.policy.ts";
 import { type Connect, ConnectedTerminal } from "./terminal-daemon.service.ts";
 
-const TERMINAL_MODE_FLAG = "--terminal";
 /** The terminal's seat, by its session's: the daemon ends the one with the other (managed-terminal.service.ts). */
 const TERMINAL_SUFFIX = "-tty";
 const USAGE_EXIT = 2;
-const USAGE = `usage, inside a seat: seatd-pipe ${TERMINAL_MODE_FLAG} -- PROGRAM [ARGUMENTS]\n`;
+const USAGE = `usage, inside a seat: seatd-pipe ${TERMINAL_MODE_FLAG} [--root ROOT] -- PROGRAM [ARGUMENTS]\n`;
 
 /** This session's environment. The daemon drops what made it this session, since the terminal is a seat of its own. */
 function programEnvironment(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
@@ -51,26 +51,26 @@ function fail(reason: string): number {
 }
 
 /** `seatd-pipe --terminal -- PROGRAM ...`: runs a program in a terminal seat beside this one, for its launcher. */
-async function runTerminal(args: readonly string[], connect: Connect): Promise<number> {
-  const [separator, program, ...rest] = args;
+async function runTerminal(
+  args: readonly string[],
+  connectTo: (root: string | undefined) => ReturnType<Connect>,
+): Promise<number> {
+  const launch = terminalLaunchOf(args);
   const own = Bun.env[SEATD_VARIABLE.seat.current];
-  if (separator !== "--" || program === undefined || own === undefined) {
+  if (launch === undefined || own === undefined) {
     process.stderr.write(USAGE);
     return USAGE_EXIT;
   }
   const seat = `${own}${TERMINAL_SUFFIX}`;
-  const daemon = new ConnectedTerminal(connect, seat);
+  const daemon = new ConnectedTerminal(() => connectTo(launch.root), seat);
   const started = await daemon.start({
     seat,
-    argv: [program, ...rest],
+    argv: launch.argv,
     cwd: process.cwd(),
     env: programEnvironment(Bun.env),
   });
-  if (started.kind === "refused") {
+  if (started.kind !== "answered") {
     return fail(`the terminal did not start: ${started.reason}`);
-  }
-  if (started.kind === "unanswered") {
-    return fail("the terminal did not start: the daemon did not answer");
   }
   const bridge = new TerminalBridge(daemon, {
     timer: SYSTEM_TIMER,
@@ -86,4 +86,4 @@ async function runTerminal(args: readonly string[], connect: Connect): Promise<n
   return 0;
 }
 
-export { runTerminal, TERMINAL_MODE_FLAG };
+export { runTerminal };

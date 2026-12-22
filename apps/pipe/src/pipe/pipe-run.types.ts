@@ -1,6 +1,7 @@
 import type { SeatdClient } from "@seatd/client/seatd-client";
 import type { Membership } from "@seatd/host/containment-membership.port";
 import type { PathLease } from "@seatd/host/path-lease.port";
+import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { SelfCommand } from "@seatd/pipe-plan/local-plan";
 import type { PipeControlCommand, PipeControlOutcome } from "@seatd/protocol/pipe-control-wire";
@@ -124,6 +125,11 @@ export interface PipeRunDeps {
   /** Single-writer path lease for managed action sockets on `--stream-v2` directories. */
   readonly pathLease?: PathLease | undefined;
   readonly processes?: ProcessFacts | undefined;
+  /**
+   * The processes below this launcher as the host tells of them, through the daemon at `root` or, where none runs, by
+   * itself; undefined where neither can.
+   */
+  openProcessEvents?(root: string | undefined): Promise<ProcessEvents | undefined>;
   /** Binds the active relayed stdin inserter into the Stream v2 managed action driver. */
   namePipeSource?(seat: string): void;
   bindManagedRelay?(insert: (line: string, isCurrent?: () => boolean) => Promise<Insertion>): void;
@@ -153,6 +159,8 @@ export interface PipeRunDeps {
 export interface PipeHost
   extends Pick<PipeRunDeps, "launcher" | "membershipOf" | "signals" | "pathLease" | "processes"> {
   readonly linuxLauncherPid?: number;
+  /** The host's own events, for a launcher that no daemon tells. */
+  openProcessEvents?(): ProcessEvents | undefined;
 }
 
 /** One seat's registration while its program runs: the plan seatd answered, and the connection it is held on. */

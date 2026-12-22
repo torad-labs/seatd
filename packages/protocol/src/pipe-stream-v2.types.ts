@@ -9,7 +9,11 @@ type PipeStreamV2Kind = "output" | "process" | "fact" | "action" | "outcome" | "
 /** `snapshot` is only read: launchers before revision 2 of the recorder wrote what a process used several times a second. */
 type PipeProcessEventKind = "started" | "exited" | "snapshot";
 
-type PipeProcessCoverage = "complete" | "sampled" | "partial";
+/**
+ * `events`: a process below the program, told of by the host as it started and ended. `sampled`: one found by looking,
+ * where the host tells nothing. The program itself is `partial`: neither proves that nothing else ran.
+ */
+type PipeProcessCoverage = "complete" | "events" | "sampled" | "partial";
 
 type PipeFactEvidence = "protocol" | "transcript" | "process" | "inferred" | "read";
 

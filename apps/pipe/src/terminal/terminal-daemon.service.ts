@@ -24,7 +24,7 @@ function answerOf<Value, Read>(
   if (result.error.kind === "refused") {
     return { kind: "refused", reason: result.error.reason };
   }
-  return { kind: "unanswered" };
+  return { kind: "unanswered", reason: result.error.reason };
 }
 
 /** The daemon over the shared client, connected again whenever the connection is gone. */
@@ -44,7 +44,7 @@ class ConnectedTerminal implements TerminalDaemon {
       this.#client = undefined;
       const connected = await this.#connect();
       if (!connected.ok) {
-        return { kind: "unanswered" };
+        return { kind: "unanswered", reason: connected.error.reason };
       }
       this.#client = connected.value;
     }

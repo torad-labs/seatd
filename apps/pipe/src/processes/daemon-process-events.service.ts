@@ -1,5 +1,5 @@
 import type { ProcessEvent, ProcessEvents } from "@seatd/host/process-events.port";
-import type { ProcessEventsReply, ProcessEventsRequest, ToldProcess } from "@seatd/protocol/process-events";
+import type { ProcessEventsReply, ProcessEventsRequest } from "@seatd/protocol/process-events";
 import { type LoopStep, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { FollowedTree } from "./followed-tree.service.ts";
@@ -13,6 +13,9 @@ import { FollowedTree } from "./followed-tree.service.ts";
 const PAUSE_MS = 250;
 /** After an answer that did not come, as while the daemon restarts. */
 const RETRY_MS = 1000;
+
+/** What is kept to tell somebody who follows a process a moment after it began. */
+const KEPT = 4096;
 
 /** Asks once and waits for news; undefined when no answer came. */
 type Ask = (request: ProcessEventsRequest) => Promise<ProcessEventsReply | undefined>;
@@ -30,11 +33,18 @@ class DaemonProcessEvents implements ProcessEvents {
   readonly #ask: Ask;
   readonly #root: number;
   readonly #timer: PipeTimer;
+  readonly #onClosed: () => void;
   readonly #followed = new Set<FollowedTree>();
   readonly #known = new Map<number, Known>();
+  #recent: ProcessEvent[] = [];
   readonly #closed = new AbortController();
+  /** The pause it is in, if it is in one. */
+  #pausing: { end(): void } | undefined;
 
-  constructor(first: ProcessEventsReply, options: { ask: Ask; root: number; timer: PipeTimer }) {
+  constructor(
+    first: ProcessEventsReply,
+    options: { ask: Ask; root: number; timer: PipeTimer; closed(): void },
+  ) {
     this.coverage = "partial";
     if (first.coverage === "complete") {
       this.coverage = "complete";
@@ -42,6 +52,7 @@ class DaemonProcessEvents implements ProcessEvents {
     this.#ask = options.ask;
     this.#root = options.root;
     this.#timer = options.timer;
+    this.#onClosed = options.closed;
     this.#take(first, undefined);
   }
 
@@ -55,6 +66,10 @@ class DaemonProcessEvents implements ProcessEvents {
         ({ parent } = event);
       }
       this.#known.set(pid, { parent, command, workDir });
+    }
+    this.#recent.push(event);
+    if (this.#recent.length > 2 * KEPT) {
+      this.#recent = this.#recent.slice(-KEPT);
     }
     for (const followed of this.#followed) {
       followed.tell(event);
@@ -72,17 +87,19 @@ class DaemonProcessEvents implements ProcessEvents {
       }
     }
     for (const event of reply.events) {
-      this.#tell(eventOf(event));
+      this.#tell(event);
     }
   }
 
   #pause(milliseconds: number): Promise<void> {
     const { promise, resolve } = Promise.withResolvers<void>();
     const cancel = this.#timer.after(milliseconds, resolve);
-    this.#closed.signal.addEventListener("abort", () => {
-      cancel();
-      resolve();
-    });
+    this.#pausing = {
+      end: (): void => {
+        cancel();
+        resolve();
+      },
+    };
     return promise;
   }
 
@@ -102,26 +119,36 @@ class DaemonProcessEvents implements ProcessEvents {
     });
   }
 
+  /** All that was told since `root` began, or, when that is long ago, what is there now. A parent comes first in both. */
+  #since(root: number): readonly ProcessEvent[] {
+    const start = this.#recent.findLastIndex(({ kind, pid }) => kind === "started" && pid === root);
+    if (start >= 0) {
+      return this.#recent.slice(start);
+    }
+    return [...this.#known].map(([pid, known]): ProcessEvent => ({ kind: "started", pid, ...known }));
+  }
+
   follow(root: number, hear: Hear): () => void {
     const followed = new FollowedTree(root, hear);
     this.#followed.add(followed);
-    // In the order they were told of, so a parent comes before its children.
-    for (const [pid, known] of this.#known) {
-      followed.tell({ kind: "started", pid, ...known });
+    for (const event of this.#since(root)) {
+      followed.tell(event);
     }
     return (): void => {
       this.#followed.delete(followed);
     };
   }
 
+  hurry(): void {
+    this.#pausing?.end();
+  }
+
   close(): void {
     this.#closed.abort();
+    this.#pausing?.end();
     this.#followed.clear();
+    this.#onClosed();
   }
-}
-
-function eventOf({ at: _at, ...event }: ToldProcess): ProcessEvent {
-  return event;
 }
 
 /** The daemon's events for what is below `root`; undefined when it has none to tell or does not answer. */
@@ -130,6 +157,7 @@ async function daemonProcessEvents(options: {
   readonly root: number;
   readonly timer: PipeTimer;
   failed(error: unknown): void;
+  closed(): void;
 }): Promise<ProcessEvents | undefined> {
   const first = await options.ask({ root: options.root });
   if (first === undefined || first.coverage === "none") {

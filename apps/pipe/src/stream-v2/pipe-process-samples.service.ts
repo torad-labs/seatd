@@ -96,9 +96,9 @@ function retireGone(facts: ProcessFacts, tracked: Map<number, Tracked>, run: Sam
     }
   }
 }
-// No platform promises a complete fork/exit feed. Revalidate pid lifetimes
-// before publishing a sample and never infer an exit just from reparenting.
-function observeProcesses(run: Samples, pid: number): () => ProcessUse | undefined {
+// For a launcher the host tells nothing. Revalidate pid lifetimes before
+// publishing a sample and never infer an exit just from reparenting.
+function sampleProcesses(run: Samples, pid: number): () => ProcessUse | undefined {
   const { timer, processes } = run;
   const start = processes?.identity(pid);
   if (processes === undefined || start?.kind !== "known") {
@@ -130,4 +130,4 @@ function observeProcesses(run: Samples, pid: number): () => ProcessUse | undefin
   };
 }
 
-export { observeProcesses };
+export { sampleProcesses };
