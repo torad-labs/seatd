@@ -22,7 +22,7 @@ import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
  */
 
 const FIRST = "project-claude";
-const PICKED: readonly string[] = [FIRST, "project-claude-2", "project-claude-3"];
+const PICKED: string[] = [FIRST, "project-claude-2", "project-claude-3"];
 /** How long the test gives a launcher to ask for a seat it should not, after it has the name to ask for. */
 const LATE_SETTLE_MS = 100;
 const WITHOUT_SEAT = "the program runs without a seat";
