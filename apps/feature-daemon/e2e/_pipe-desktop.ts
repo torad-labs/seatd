@@ -1,3 +1,4 @@
+import { awaitValue } from "./_awaits.ts";
 import { childEnvironment } from "./_cli.ts";
 import type { FleetDaemon } from "./_fleet.ts";
 import { claudeTranscriptPath } from "./_harness.ts";
@@ -12,6 +13,7 @@ const PIPE_ENTRY = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.me
 const STAND_IN = Bun.fileURLToPath(new URL("./_pipe-claude.ts", import.meta.url));
 const DESKTOP_FIRST =
   '{"type":"control_request","request_id":"desktop-1","request":{"subtype":"initialize"}}';
+const START_TURN = '{"type":"stand_in","do":"startTurn"}';
 /** Owner may read, write and run it; the rest may read and run it. */
 const EXECUTABLE = "755";
 
@@ -105,6 +107,25 @@ async function transcriptRecords(path: string): Promise<readonly Readonly<Record
     .map((line) => JSON.parse(line));
 }
 
+/**
+ * Starts a turn of Desktop's own and waits until the session is in it. Desktop's line and a message from the inbox
+ * reach the session by two ways, so one sent before then can come first, find the session idle and never be held.
+ */
+async function startDesktopTurn(
+  daemon: Parameters<typeof awaitValue>[0],
+  desktop: DesktopSession,
+): Promise<void> {
+  await desktop.write(START_TURN);
+  await awaitValue(
+    daemon,
+    async (): Promise<true | undefined> => {
+      const records = await transcriptRecords(desktop.transcript);
+      return records.some((record) => record.type === "user") || undefined;
+    },
+    { what: "the turn Desktop started" },
+  );
+}
+
 /** The lines the stand-in read, in order, parsed, from what it wrote out. */
 function linesRead(stdout: string): readonly Readonly<Record<string, unknown>>[] {
   return stdout
@@ -128,4 +149,4 @@ function linesReadAt(
 }
 
 export type { DesktopSession };
-export { DESKTOP_FIRST, desktopSession, linesRead, linesReadAt, transcriptRecords };
+export { DESKTOP_FIRST, desktopSession, linesRead, linesReadAt, startDesktopTurn, transcriptRecords };
