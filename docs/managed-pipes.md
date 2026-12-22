@@ -81,7 +81,7 @@ nothing here applies: a lost session stays lost, and its receipt has no `restore
 **What brings it back.** Any end but three: its program finished, the launch was retired, or somebody stopped its seat
 (`seatd kill` or `stop`), also while it waits. A program has finished when it exits with code 0 by itself. So a
 program that exits with another code, a signal, a killed launcher and a reboot all bring it back, and so does a
-program program that exits with 0 because its launcher was told to stop, as when the host shuts down. In a [terminal
+program that exits with 0 because its launcher was told to stop, as when the host shuts down. In a [terminal
 session](#terminal-sessions) the program in the terminal counts, its `seatd done` ends the launch, and stopping
 `SEAT-tty` ends the launch too, unless the stop is limited to the episode label that the terminal carries, which is
 how the session itself ends it. A program that seatd reaches through a bridge of its own (the `codex` and `agy`
