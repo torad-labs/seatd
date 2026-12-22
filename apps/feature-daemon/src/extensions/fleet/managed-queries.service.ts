@@ -53,24 +53,16 @@ function lineage(ctx: Context, id: string): Reply {
 }
 async function lookup(ctx: Context, record: Registration, id: string): Promise<Reply> {
   const { io } = ctx.deps;
-  const { status } = record.receipt;
+  const { status, restore, child } = record.receipt;
   let receipt: ActionReceipt | null = null;
-  if (record.receipt.restore !== undefined && (record.scope === undefined || status === "reserved")) {
-    // This episode has no journal yet, and the ones before it have.
+  if (restore !== undefined && child === undefined && !io.hasJournal(record)) {
+    // Never registered: it has not begun, or failed before it could be sent anything. The ones before it may have been.
     return found(earlierReceipt(ctx, record, id));
   }
-  try {
-    if (status === "ready" || status === "registered") {
-      receipt = await io.exchange(record, { lookup: { sender: record.seat, id } });
-    } else {
-      receipt = io.history(record, id);
-    }
-  } catch (error) {
-    // An episode that failed early has no journal, which says nothing of the ones before it.
-    receipt = earlierReceipt(ctx, record, id);
-    if (receipt === null) {
-      throw error;
-    }
+  if (status === "ready" || status === "registered") {
+    receipt = await io.exchange(record, { lookup: { sender: record.seat, id } });
+  } else {
+    receipt = io.history(record, id);
   }
   return found(receipt ?? earlierReceipt(ctx, record, id));
 }

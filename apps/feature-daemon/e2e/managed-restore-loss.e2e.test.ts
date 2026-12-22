@@ -77,7 +77,7 @@ test(
 );
 
 test(
-  "a program that finished in a terminal has finished, however long what it left there takes to end",
+  "a program that finished in a terminal has finished, renamed or not, however long what it left there takes to end",
   async () => {
     const place = await home(cleanups);
     const { host } = await boot(cleanups, place);
@@ -86,7 +86,10 @@ test(
     const asked = launchOf(place, ["/bin/sh", "-c", leaving]);
     unwrap(await managed(host, { ...asked, template: { ...asked.template, adapter: "terminal" } }));
     const { source, episode } = await ready(host);
+    // At once: the launch may be ready before its terminal is there.
+    unwrap(await managed(host, { op: "progress", launchKey, episode }));
     await terminalPid(host);
+    unwrap(await host.seatRename(`${SEAT}-tty`, "renamed"));
     await Bun.write(go, "");
     const over = await once(host, (row) => row.source !== source || row.restore?.state === "ended");
     expect(over).toMatchObject({ source, restore: { reason: "its program finished" } });

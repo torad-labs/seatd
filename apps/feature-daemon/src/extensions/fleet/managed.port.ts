@@ -121,6 +121,8 @@ interface ManagedIo {
     readonly hasGroupedTerminal: boolean;
     readonly isRestored: boolean;
   }): Promise<string | undefined>;
+  /** Whether the episode's launcher has made its journal. */
+  hasJournal(record: Registration): boolean;
   /** What the launcher of a launch that comes back recorded of its program. */
   program(record: Registration): ProgramRecord | undefined;
   /** Takes the place of the episode's journal, so that a launcher which has not begun by now never starts its program. */

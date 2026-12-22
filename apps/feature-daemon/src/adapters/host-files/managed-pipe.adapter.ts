@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, statSync, watch } from "node:fs";
 import { isActionReceipt } from "@seatd/protocol/action-receipt";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
@@ -248,6 +248,7 @@ function managedFiles(options: {
   | "registration"
   | "program"
   | "fence"
+  | "hasJournal"
   | "credential"
   | "launcherPid"
   | "history"
@@ -269,6 +270,7 @@ function managedFiles(options: {
     registration,
     program,
     fence,
+    hasJournal: (record: Registration): boolean => existsSync(record.receipt.directory),
     credential,
     usage,
     watchUsage,

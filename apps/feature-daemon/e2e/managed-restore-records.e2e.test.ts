@@ -108,8 +108,7 @@ test(
     await followedBy(place, { status: "failed", restore, hasRun: true });
     const { host } = await boot(cleanups, place);
     expect(await applied(host)).toBe("applied");
-    // One that no episode knows is still not said to be unsent.
-    expect((await managed(host, { op: "lookup", launchKey, id: "other" })).ok).toBe(false);
+    expect(unwrap(await managed(host, { op: "lookup", launchKey, id: "other" })).receipt).toBeNull();
   },
   TEST_MS,
 );

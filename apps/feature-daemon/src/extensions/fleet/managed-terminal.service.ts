@@ -168,15 +168,12 @@ function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading
   return { ...UNREAD, ...turn };
 }
 
-/** The last run of the session's terminal, if it has one. */
+/** The last run of the session's terminal, if it has had one. By its label: a person may have renamed its seat. */
 function terminalRun(deps: Pick<ManagedDeps, "episodes">, record: Session): StoredEpisode | undefined {
   if (!hasTerminal(record)) {
     return;
   }
-  const last = deps.episodes.latestOf(terminalOf(record.seat));
-  if (last?.label === record.source) {
-    return last;
-  }
+  return deps.episodes.latestLabeled(record.source);
 }
 /** Whether the program of a session's terminal ended by itself and well. The bridge beside it cannot tell. */
 function hasTerminalFinished(deps: Pick<ManagedDeps, "episodes">, record: Session): boolean {

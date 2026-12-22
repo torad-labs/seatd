@@ -37,13 +37,18 @@ function isEnding(deps: ManagedDeps, record: Registration): boolean {
       (!summary.hasExited || summary.scope !== undefined))
   );
 }
-/** Whether the current episode's program is known to run, so that what it reports is not about a lost one. */
+/** Whether the current episode has not ended, as far as is known, so that what it reports is not about a lost one. */
 function isRunning(deps: ManagedDeps, record: Registration): boolean {
+  // The bridge starts the terminal, which may take longer than the launch.
+  const hasTerminalEnded =
+    hasTerminal(record) &&
+    !isTerminalLive(deps.features.seats, record) &&
+    terminalRun(deps, record) !== undefined;
   return (
     liveEpisode(deps, record) &&
     !OVER.has(record.receipt.status) &&
     deps.io.program(record)?.exit === undefined &&
-    (!hasTerminal(record) || isTerminalLive(deps.features.seats, record))
+    !hasTerminalEnded
   );
 }
 /** Whether the program in the session's terminal said Done, as a pipe seat cannot. Its stop may not have come. */
