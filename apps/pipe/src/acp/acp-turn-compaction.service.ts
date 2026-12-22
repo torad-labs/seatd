@@ -14,6 +14,10 @@ import { queueRawTranscriptLine } from "./acp-turn-transcript.service.ts";
  * transcript, where it would be a result with no call. A message opened after `agy` began compacting is one it still
  * holds: what the transcript has of it is written again after the boundary, where its results will follow. A model
  * resuming the transcript reads from the last boundary, and there no result is without its call.
+ *
+ * What is written again goes by a message id of its own. A reader that resumes joins to each message every line of the
+ * file with its id, also one before the boundary (Anthropic's Agent SDK does): under the first id the model would read
+ * the words and the call twice.
  */
 
 /** When `agy` began compacting, by the stamp it gave; now when it gave none. */
@@ -75,6 +79,16 @@ function endCompactingShown(state: DrawerState, outcome: "compacted" | "over"): 
   state.deps.writeLine(compactingStatusFrame(state.frameContext, outcome));
 }
 
+/** The open message is one `agy` still holds: the transcript has it after the boundary too, under an id of its own. */
+function writeOpenMessageAgain(state: DrawerState): void {
+  if (state.writtenBlocks === 0) {
+    return;
+  }
+  state.writtenBlocks = 0;
+  state.writtenMessageId = `msg_${state.deps.uuid()}`;
+  writeFinishedBlocks(state, null);
+}
+
 /** `agy` compacted: the transcript ends there too, with `agy`'s summary as the start of what follows. */
 function compactTranscript(state: DrawerState, compaction: Compaction): void {
   endCompactingShown(state, "compacted");
@@ -98,8 +112,7 @@ function compactTranscript(state: DrawerState, compaction: Compaction): void {
     });
   }
   state.parentUuid = summaryUuid;
-  state.writtenBlocks = 0;
-  writeFinishedBlocks(state, null);
+  writeOpenMessageAgain(state);
   state.deps.writeLine(compactBoundaryFrame(state.frameContext, compaction.preTokens));
 }
 

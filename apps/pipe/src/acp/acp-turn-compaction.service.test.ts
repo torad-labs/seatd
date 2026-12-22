@@ -14,7 +14,7 @@ import {
 import { updateEnvelope } from "./_acp-fake.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
-import { wireObject } from "./acp-json.policy.ts";
+import { recordField, wireObject } from "./acp-json.policy.ts";
 import { fullCheckpointSummaryOf, parseWakeupStepsFromChunk } from "./acp-wakeup.policy.ts";
 
 /*
@@ -122,6 +122,12 @@ test("what agy drew after it compacted follows the boundary when the compaction 
   expect(resumed.slice(1).map((line) => line.parentUuid)).toEqual(
     resumed.slice(0, -1).map((line) => line.uuid),
   );
+  // A reader that resumes takes in every line of the file with a message's id, so no line before the boundary has it.
+  const idsOf = (lines: readonly JsonRecord[]): unknown[] =>
+    lines.filter((line) => line.type === "assistant").map((line) => recordField(line, "message")?.id);
+  const [again, ...others] = new Set(idsOf(resumed));
+  expect(others).toEqual([]);
+  expect(idsOf(records.slice(0, boundaryAt))).not.toContain(again);
 });
 
 test("agy's CHECKPOINT line reads as a compaction with what it held before and whether its summary was cut", () => {

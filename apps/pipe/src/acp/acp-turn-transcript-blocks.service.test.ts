@@ -114,3 +114,29 @@ test("a call its turn ended without an answer to is still written once, and befo
   expect(writtenLines(world)).toEqual(["tool_use: cmd-1"]);
   expect(transcriptRecords(world)[answeredAt - 1]).toMatchObject({ type: "assistant" });
 });
+
+test("a turn stopped in the middle of a thought says so on its last line, after the words written before it", async () => {
+  const world = await startTurn();
+  await say(world, "Running them.");
+  think(world, "Which first?");
+  await endTurn(world, "cancelled");
+
+  expect(writtenLines(world)).toEqual(["text: Running them.", "thinking: Which first?"]);
+  const reasons = transcriptRecords(world)
+    .filter((line) => line.type === "assistant")
+    .map((line) => recordField(line, "message")?.stop_reason);
+  expect(reasons[0]).toBeNull();
+  expect(reasons[1]).toBeString();
+});
+
+test("a result that comes again after its message ended writes nothing more", async () => {
+  const world = await startTurn();
+  await runCommand(world, "cmd-1");
+  await finishCommand(world, "cmd-1");
+  await say(world, "It passed.");
+  await finishCommand(world, "cmd-1");
+  await endTurn(world);
+
+  expect(writtenLines(world)).toEqual(["tool_use: cmd-1", "text: It passed."]);
+  expect(transcriptRecords(world).filter((line) => isResultOf(line, "cmd-1"))).toHaveLength(1);
+});

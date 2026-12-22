@@ -55,6 +55,7 @@ function ensureMessage(state: DrawerState): void {
     return;
   }
   state.messageId = `msg_${state.deps.uuid()}`;
+  state.writtenMessageId = state.messageId;
   state.messageOpenedAt = state.deps.now();
   state.blockIndex = 0;
   state.messageBlocks = [];
@@ -73,13 +74,13 @@ function closeOpenBlock(state: DrawerState): void {
 }
 
 /**
- * Writes the open message's finished blocks to the transcript, a line for each under the message's id, as Claude Code
+ * Writes the open message's finished blocks to the transcript, a line for each under one message id, as Claude Code
  * does. A block is written when it is finished and not when the message is: a message with a tool call ends only with
  * the call's result, and whoever follows the transcript would see neither the call nor the words before it while the
  * tool runs. `stopReason` is null while it isn't known yet why the message will stop.
  */
 function writeFinishedBlocks(state: DrawerState, stopReason: string | null): void {
-  const { messageId: id, currentModel: model } = state;
+  const { writtenMessageId: id, currentModel: model } = state;
   if (id === undefined) {
     return;
   }
@@ -103,6 +104,7 @@ function closeMessage(state: DrawerState, stopReason: string): void {
   // The message Desktop is given goes by its last line in the transcript.
   const uuid = state.messageLineUuid ?? state.deps.uuid();
   state.messageId = undefined;
+  state.writtenMessageId = undefined;
   state.messageBlocks = [];
   for (const event of messageEndEvents(stopReason)) {
     emitStream(state, event);
@@ -187,6 +189,7 @@ function createDrawerState(
     isCompactingShown: false,
     currentModel: "",
     messageId: undefined,
+    writtenMessageId: undefined,
     blockIndex: 0,
     openBlock: undefined,
     messageBlocks: [],

@@ -99,6 +99,8 @@ interface DrawerState {
   isCompactingShown: boolean;
   currentModel: string;
   messageId: string | undefined;
+  /** The id the open message's lines have in the transcript: `messageId`, or its own after a compaction seen late. */
+  writtenMessageId: string | undefined;
   blockIndex: number;
   openBlock: OpenBlock | undefined;
   messageBlocks: JsonRecord[];
