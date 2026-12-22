@@ -12,7 +12,7 @@ const OPTIONS_END = "--";
 
 /**
  * `argv` with the marking command first inside the containment, before whatever else the wrapper runs on the way to
- * the program, so that `choom`, where the host has it, still answers for a program that cannot be run. Undefined
+ * the program, so that the last of those, `choom` or `taskset`, still answers for a program that cannot be run. Undefined
  * where the wrapper does not say where its own options end.
  */
 function markedArgvOf(

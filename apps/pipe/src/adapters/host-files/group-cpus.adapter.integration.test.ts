@@ -1,9 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { testsOn } from "@seatd/host/_platform-tests";
+import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { SEAT, SEAT_TOKEN } from "../../pipe/_pipe-scene.ts";
+import { standIn } from "../../pipe/_pipe-stand-in.ts";
 import { groupCpusCommand } from "./group-cpus.adapter.ts";
 
 const GROUP = "checks";
+/** The launcher as its caller starts it. */
+const PIPE = Bun.fileURLToPath(new URL("../../main.ts", import.meta.url));
 const TASKSET = "/usr/bin/taskset";
 /** A CPU no host here has. */
 const ABSENT_CPU = "8191";
@@ -55,6 +60,32 @@ function heldTo(command: readonly string[]): string {
   return ran.stdout.toString().trim();
 }
 
+/** The CPUs a program is held to when the launcher itself starts it, in a seat of the group, with `config`. */
+async function launchedHeldTo(config: string): Promise<string> {
+  const program = ["/bin/sed", "-n", "s/^Cpus_allowed_list:\\t//p", "/proc/self/status"];
+  // `env` stands for the wrapper that makes a capped seat's scope, which these tests need no user manager for.
+  const plan = { seat: SEAT, token: SEAT_TOKEN, argv: ["/usr/bin/env", "--", ...program], env: {} };
+  const pipeSpawn: JsonValue = { ok: true, result: plan };
+  const daemon = await standIn({ pipeSpawn });
+  try {
+    await Bun.write(`${daemon.root}/config/seatd/client.json`, config);
+    const seated = ["--root", daemon.root, "--name", SEAT, "--group", GROUP, "--"];
+    const launcher = Bun.spawn([process.execPath, PIPE, ...seated, ...program], {
+      env: Object.fromEntries([
+        ["PATH", Bun.env.PATH],
+        ["HOME", daemon.root],
+        ["XDG_CONFIG_HOME", `${daemon.root}/config`],
+      ]),
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "inherit",
+    });
+    return (await new Response(launcher.stdout).text()).trim();
+  } finally {
+    daemon.end();
+  }
+}
+
 /** One CPU this test may run on. */
 function ownCpu(): string {
   return FIRST_NUMBER.exec(heldTo([]))?.[0] ?? "";
@@ -68,6 +99,12 @@ testsOn("linux", () => {
       expect(lines).toEqual([]);
       expect(heldTo(command ?? [])).toBe(cpu);
       expect(heldTo([...(command ?? []), "/bin/sh", "-c", '"$@"', "sh"])).toBe(cpu);
+    });
+
+    test("hold a program the launcher starts", async () => {
+      const cpu = ownCpu();
+      expect(await launchedHeldTo(namingCpus(cpu))).toBe(cpu);
+      expect(await launchedHeldTo("{}")).toBe(heldTo([]));
     });
 
     test.each([
@@ -88,6 +125,13 @@ describe("a group's CPUs", () => {
     { what: "the file names none", config: '{"root":"/srv/seatd"}' },
   ])("are left alone with nothing said when $what", async ({ config }) => {
     expect(await askWith(config)).toEqual({ command: undefined, lines: [] });
+  });
+
+  test("are left alone, and one line says why, when taskset cannot be run at all", async () => {
+    // A taskset that went since it was found: the spawn itself fails, and the seat is already admitted.
+    const { command, lines } = await askWith(namingCpus("0"), { taskset: "/nonexistent/taskset" });
+    expect(command).toBeUndefined();
+    expect(lines).toEqual([expect.stringContaining("/nonexistent/taskset could not be run")]);
   });
 
   test("are left alone, and one line says so, on a host without taskset", async () => {

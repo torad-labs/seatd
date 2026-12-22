@@ -1805,7 +1805,7 @@ Selecting an [adapter or translator](pipe-adapters-v2.md) explicitly starts a st
 |---|---|---|
 | `--name NAME` | generated | Full seat name. |
 | `--program WORD` | program name | The program part of a generated name (does not change what runs). |
-| `--group GROUP` | ungrouped | Resource group. The program starts on the [CPUs named for it](deployment.md#cgroup-limits-and-seat-groups), if any. |
+| `--group GROUP` | ungrouped | Resource group. In a seat, without `--adapter` or `--translator`, the program starts on the [CPUs named for the group](deployment.md#cgroup-limits-and-seat-groups), if any. |
 | `--kind interactive\|worker` | `interactive` | Classification kind stored with the seat and surfaced in `list`, `status`, and `seatInfo`. |
 | `--ephemeral` | off | Marks the seat as short-lived (`ephemeral: true`) so `seatd list --exclude-ephemeral` hides it. |
 | `--tag KEY=VALUE` | none | Repeatable metadata tag (later values override earlier keys). Bounded to 16 entries, key `[A-Za-z0-9._:/-]{1,64}`, value 1–128 Unicode code points with no control characters or lone surrogates, and 256 UTF-8 bytes after `JSON.stringify(tags)`. |

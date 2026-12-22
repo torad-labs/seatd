@@ -51,6 +51,7 @@ On Linux, seatd also uses:
   that exits at once is told from a scope that could not be made. The mark goes in `$XDG_RUNTIME_DIR`, `$TMPDIR` or
   `/tmp`, the first that takes it. Without `flock`, or with none of those folders, `seatd-pipe` takes such an exit as
   the program's own, and never runs the program without a seat for it.
+- `taskset` from util-linux, for `seatd-pipe`, only where you name [a group's CPUs](#cgroup-limits-and-seat-groups).
 
 ## The two processes
 
@@ -739,8 +740,11 @@ group's programs the CPUs its quota is worth, name them in `~/.config/seatd/clie
 `seatd-pipe --group batch` then starts its program with that CPU affinity, through util-linux's `taskset`, and what
 the program starts inherits it. One that reads its affinity sizes itself to four. A nested group takes the CPUs of the nearest group named. `lscpu -e` shows
 which CPUs share a core; pick ones that do not. The file is read at each launch, so a change needs no restart and
-leaves running programs as they are. Where the CPUs cannot be set, the program starts on all of them and one line on
-standard error says why. Seats the daemon starts itself (`seat`, `spawn`, `declare`) and macOS do not use this setting.
+leaves running programs as they are. Where the CPUs cannot be set, the program starts without them and one line on
+standard error says why.
+
+The setting is for programs `seatd-pipe` starts in a capped seat. It does nothing for seats the daemon starts (`seat`,
+`spawn`, `seatd start`), managed launches, `seatd-pipe` with `--adapter` or `--translator`, uncapped seats, or macOS.
 
 On macOS, see [Login, sleep and containment](#login-sleep-and-containment): nothing is capped.
 
