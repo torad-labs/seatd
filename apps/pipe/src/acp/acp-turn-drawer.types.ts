@@ -102,6 +102,10 @@ interface DrawerState {
   blockIndex: number;
   openBlock: OpenBlock | undefined;
   messageBlocks: JsonRecord[];
+  /** How many of the open message's blocks the transcript holds. */
+  writtenBlocks: number;
+  /** The open message's last line in the transcript, once it has one. */
+  messageLineUuid: string | undefined;
   lastThinkingBeatAt: number;
 }
 

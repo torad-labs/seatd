@@ -58,6 +58,8 @@ function ensureMessage(state: DrawerState): void {
   state.messageOpenedAt = state.deps.now();
   state.blockIndex = 0;
   state.messageBlocks = [];
+  state.writtenBlocks = 0;
+  state.messageLineUuid = undefined;
   emitStream(state, messageStartEvent(state.messageId, state.currentModel));
 }
 
@@ -70,22 +72,43 @@ function closeOpenBlock(state: DrawerState): void {
   state.openBlock = undefined;
 }
 
+/**
+ * Writes the open message's finished blocks to the transcript, a line for each under the message's id, as Claude Code
+ * does. A block is written when it is finished and not when the message is: a message with a tool call ends only with
+ * the call's result, and whoever follows the transcript would see neither the call nor the words before it while the
+ * tool runs. `stopReason` is null while it isn't known yet why the message will stop.
+ */
+function writeFinishedBlocks(state: DrawerState, stopReason: string | null): void {
+  const { messageId: id, currentModel: model } = state;
+  if (id === undefined) {
+    return;
+  }
+  for (const block of state.messageBlocks.slice(state.writtenBlocks)) {
+    const uuid = state.deps.uuid();
+    const message = assistantMessageOf({ id, model, content: [block], stopReason });
+    recordTranscript(state, { kind: "assistant", uuid, message }, "assistant");
+    state.messageLineUuid = uuid;
+  }
+  state.writtenBlocks = state.messageBlocks.length;
+}
+
 function closeMessage(state: DrawerState, stopReason: string): void {
   if (state.messageId === undefined) {
     return;
   }
   closeOpenBlock(state);
+  writeFinishedBlocks(state, stopReason);
   const id = state.messageId;
   const blocks = state.messageBlocks;
+  // The message Desktop is given goes by its last line in the transcript.
+  const uuid = state.messageLineUuid ?? state.deps.uuid();
   state.messageId = undefined;
   state.messageBlocks = [];
   for (const event of messageEndEvents(stopReason)) {
     emitStream(state, event);
   }
-  const uuid = state.deps.uuid();
   const message = assistantMessageOf({ id, model: state.currentModel, content: blocks, stopReason });
   state.deps.writeLine(assistantFrame(state.deps.owner.sessionId, message, { uuid }));
-  recordTranscript(state, { kind: "assistant", uuid, message }, "assistant");
 }
 
 function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: string): void {
@@ -95,6 +118,7 @@ function appendChunk(state: DrawerState, kind: "text" | "thinking", chunk: strin
   ensureMessage(state);
   if (state.openBlock !== undefined && state.openBlock.kind !== kind) {
     closeOpenBlock(state);
+    writeFinishedBlocks(state, null);
   }
   if (state.openBlock === undefined) {
     const index = state.blockIndex;
@@ -127,6 +151,7 @@ function emitToolUse(state: DrawerState, toolCallId: string, card: ToolCard): bo
     emitStream(state, event);
   }
   state.messageBlocks.push({ type: "tool_use", id: toolCallId, name: tool, input });
+  writeFinishedBlocks(state, "tool_use");
   return true;
 }
 
@@ -165,8 +190,17 @@ function createDrawerState(
     blockIndex: 0,
     openBlock: undefined,
     messageBlocks: [],
+    writtenBlocks: 0,
+    messageLineUuid: undefined,
     lastThinkingBeatAt: 0,
   };
 }
 
-export { appendChunk, closeMessage, createDrawerState, emitBackgroundTasksSnapshot, emitToolUse };
+export {
+  appendChunk,
+  closeMessage,
+  createDrawerState,
+  emitBackgroundTasksSnapshot,
+  emitToolUse,
+  writeFinishedBlocks,
+};

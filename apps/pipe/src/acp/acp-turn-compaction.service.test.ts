@@ -101,23 +101,27 @@ test("a tool call still running when agy compacts is one agy no longer holds: th
   expect(records.filter((line) => line.subtype === "compact_boundary")).toHaveLength(1);
 });
 
-test("what agy drew after it compacted stays after the boundary when the compaction is seen late", async () => {
+test("what agy drew after it compacted follows the boundary when the compaction is seen late, though the transcript held it already", async () => {
   const world = await startTurn();
   await say(world, "Linux next.");
   await runCommand(world, "cmd-2");
+  await waitUntil(() => JSON.stringify(transcriptRecords(world)).includes('"id":"cmd-2"'));
   compact(world, 0);
   await finishCommand(world, "cmd-2");
   await endTurn(world);
 
   const records = transcriptRecords(world);
   const boundaryAt = indexWhere(records, (line) => line.subtype === "compact_boundary");
-  const callAt = indexWhere(records, (line) => JSON.stringify(line.message ?? {}).includes('"id":"cmd-2"'));
-  const resultAt = indexWhere(records, (line) => isResultOf(line, "cmd-2"));
-  expect(boundaryAt).toBeGreaterThanOrEqual(0);
-  expect(callAt).toBeGreaterThan(boundaryAt);
-  expect(resultAt).toBeGreaterThan(callAt);
-  expect(JSON.stringify(records[callAt]?.message)).toContain("Linux next.");
-  expect(records[callAt]).toMatchObject({ parentUuid: records[boundaryAt + 1]?.uuid });
+  // What a model resuming the transcript reads: the summary, then the words, the call and its result, in one chain.
+  const resumed = records.slice(boundaryAt + 1);
+  const [summary, words, call, result] = resumed;
+  expect(summary).toMatchObject({ isCompactSummary: true });
+  expect(JSON.stringify(words?.message)).toContain("Linux next.");
+  expect(JSON.stringify(call?.message)).toContain('"id":"cmd-2"');
+  expect(isResultOf(result ?? {}, "cmd-2")).toBe(true);
+  expect(resumed.slice(1).map((line) => line.parentUuid)).toEqual(
+    resumed.slice(0, -1).map((line) => line.uuid),
+  );
 });
 
 test("agy's CHECKPOINT line reads as a compaction with what it held before and whether its summary was cut", () => {
