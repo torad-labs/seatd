@@ -1,4 +1,5 @@
 import type { JsonRecord, JsonValue } from "./acp.types.ts";
+import { drawnCallOf } from "./acp-interaction-calls.policy.ts";
 import { recordField, stringField, wireObject } from "./acp-json.policy.ts";
 
 /*
@@ -41,7 +42,7 @@ function messageOf(id: string, payload: JsonRecord): AskedLine | undefined {
   return { line, isAnswered: false };
 }
 
-/** An answer to a card names the card, its call and exactly what the card showed. */
+/** An answer to a card names the card, its call by the id the card has it under, and exactly what the card showed. */
 function cardAnswerOf(payload: JsonRecord, decided: JsonRecord): AskedLine | undefined {
   const prompt = stringField(payload, "prompt");
   const call = stringField(payload, "call");
@@ -51,7 +52,7 @@ function cardAnswerOf(payload: JsonRecord, decided: JsonRecord): AskedLine | und
   const response = wireObject([
     ["subtype", "success"],
     ["request_id", prompt],
-    ["response", { ...wireObject([["toolUseID", call]]), ...decided }],
+    ["response", { ...wireObject([["toolUseID", drawnCallOf(call)]]), ...decided }],
   ]);
   return { line: { type: "control_response", response }, isAnswered: false };
 }

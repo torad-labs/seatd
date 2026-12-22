@@ -6,6 +6,7 @@ import type {
   PromptAsked,
   PromptOutcome,
 } from "./acp-interaction.types.ts";
+import { toldCallOf } from "./acp-interaction-calls.policy.ts";
 import { emit, settlePromptAs } from "./acp-interaction-facts.service.ts";
 import {
   admitInput,
@@ -80,6 +81,7 @@ function openPrompt(state: TraceState, connection: object, asked: PromptAsked): 
   }
   const turn = held.turn?.id;
   const input = structuredClone(asked.input);
+  const call = toldCallOf(held.generation, asked.call);
   state.prompts.set(asked.prompt, { native: asked.native, generation: held.generation, turn });
   emit(
     state,
@@ -89,6 +91,7 @@ function openPrompt(state: TraceState, connection: object, asked: PromptAsked): 
       kind: "prompt",
       status: "opened",
       ...asked,
+      call,
       input,
       turn,
     }),

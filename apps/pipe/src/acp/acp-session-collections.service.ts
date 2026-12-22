@@ -10,7 +10,6 @@ function createSessionCollections(): Pick<
   | "pendingMcpCalls"
   | "sdkManifests"
   | "relayedListings"
-  | "shownCalls"
   | "relayedInitializes"
 > {
   return {
@@ -19,7 +18,6 @@ function createSessionCollections(): Pick<
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),
     relayedListings: new Map(),
-    shownCalls: new Set(),
     relayedInitializes: new Map(),
   };
 }

@@ -74,8 +74,6 @@ interface AcpSessionState {
   readonly sdkManifests: Map<string, SdkMcpManifest>;
   externalHttpTargets?: ExternalHttpRoutes | undefined;
   previousExternalHttpTargets?: ExternalHttpRoutes | undefined;
-  /** The id each call was shown under, on every connection so far (`TurnDrawerDeps.shownCalls`). */
-  readonly shownCalls: Set<string>;
   /** What `agy` was last served of each relayed server's tools on this session's loopback, and when. */
   readonly relayedListings: Map<string, RelayedListing>;
   /** What each relayed server answered this `agy`'s `initialize` on the loopback, its `instructions` among it. */

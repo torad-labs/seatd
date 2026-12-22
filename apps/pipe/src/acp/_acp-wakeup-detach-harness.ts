@@ -52,7 +52,6 @@ function minimalSessionState(deps: AcpSessionDeps): AcpSessionState {
     pendingMcpCalls: new Map(),
     sdkManifests: new Map(),
     relayedListings: new Map(),
-    shownCalls: new Set(),
     relayedInitializes: new Map(),
     handedServers: [],
     queuedActions: createQueue(),

@@ -21,7 +21,7 @@ connections it is of, counted from 1. The trace reads no clock; whoever keeps a 
 | `turn` | `opened`, `ended` | A turn on one connection, opened by an input or by `agy` on its own (opener `null`), ended once with its outcome. |
 | `prompt` | `opened`, `settled` | A permission or a question `agy` asked (`native` is its request id) and Desktop was asked (`prompt` is that question's id), in the turn open when it was asked, or none between turns, with the call, the tool and the exact input an approval covers. |
 | `said` | `text`, `thinking` | A piece of what `agy` wrote, as it came. |
-| `tool` | `started`, `ended` | A call `agy` made, from its start to its one end. Its `call` is never used again in the session, though `agy` may use its own id for another call, on this connection or the next. |
+| `tool` | `started`, `ended` | A call `agy` made, from its start to its one end. Its `call` is never used again in the session, though `agy` may use its own id again: a call of a later connection has that connection's number at the end (`call-1_g2`). |
 | `task` | `started`, `ended` | Work that runs on beside the turns: a subagent, or a command `agy` no longer waits for. |
 | `used` | `turn` | What a turn that has ended used, and what went wrong in it. It follows the turn's end, because usage is read after it, and comes before the next message is given to `agy`. |
 

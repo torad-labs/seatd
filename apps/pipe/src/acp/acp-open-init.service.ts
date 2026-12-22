@@ -1,9 +1,9 @@
-import type { AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
+import type { AcpConnection, AcpSessionDeps, JsonRecord, TranscriptStore } from "./acp.types.ts";
 import { systemInitFrame } from "./acp-frames.policy.ts";
 import type { TurnOutput } from "./acp-interaction-work.types.ts";
 import { readMcpStatus } from "./acp-mcp-readback.service.ts";
 import type { McpWatch } from "./acp-mcp-status.types.ts";
-import type { Handshaken, OpenSessionOptions } from "./acp-open.types.ts";
+import type { OpenSessionOptions } from "./acp-open.types.ts";
 import type { CommandStopTarget } from "./acp-session-deps.types.ts";
 import { createTurnDrawer, type TurnDrawer } from "./acp-turn.service.ts";
 
@@ -49,19 +49,23 @@ async function emitSystemInit(
   );
 }
 
-/**
- * The drawer of the opened connection: its number names it in the log, its launch witness's bindings tie a task to its
- * call, and its launches are watched, never signalled, for a command whose turn was interrupted.
- */
 function drawerOf(
   deps: AcpSessionDeps,
   options: {
     readonly sessionId: string;
     readonly transcript: TranscriptStore;
-    readonly opened: Handshaken;
+    readonly parentSessionId: string;
+    readonly isResumedConversation: boolean;
+    /**
+     * The connection the drawer draws: its number names it in the log, its launch witness's bindings tie a task to
+     * its call, and its launches are watched, never signalled, for a command whose turn was interrupted.
+     */
+    readonly connection: Pick<AcpConnection, "generation" | "bindings" | "launches">;
+    /** What a drawn turn drew, for the session's interaction trace. */
+    onTurnOutput?(output: TurnOutput): void;
   },
 ): TurnDrawer {
-  const { connection, acpSessionId, resumeId, sessionOptions } = options.opened;
+  const { connection } = options;
   return createTurnDrawer({
     owner: {
       sessionId: options.sessionId,
@@ -78,16 +82,14 @@ function drawerOf(
       connection.launches?.watchCommand?.(target),
     stopSettleMs: deps.stopSettleMs,
     turnTimer: deps.turnTimer,
-    parentSessionId: acpSessionId,
+    parentSessionId: options.parentSessionId,
     subagentWatch: deps.subagentWatch,
-    // A conversation asked for again, by a replacement or a resume, may hold children that finished unseen.
-    isResumedConversation: resumeId !== undefined,
+    isResumedConversation: options.isResumedConversation,
     now: () => deps.now(),
     uuid: () => deps.uuid(),
     writeLine: (line: JsonRecord): void => deps.writeLine(line),
     log: (line: string): void => deps.log(line),
-    shownCalls: sessionOptions.shownCalls,
-    onTurnOutput: (output: TurnOutput): void => sessionOptions.onTurnOutput?.(connection, output),
+    onTurnOutput: options.onTurnOutput,
   });
 }
 

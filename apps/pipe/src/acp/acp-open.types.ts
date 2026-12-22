@@ -94,8 +94,6 @@ interface OpenSessionOptions {
   commands(acpSessionId: string): readonly AgyCommand[];
   skills?(): readonly string[];
   onConnection(connection: AcpConnection): void;
-  /** The ids calls were shown under on the session's connections (`TurnDrawerDeps.shownCalls`). */
-  readonly shownCalls?: Set<string> | undefined;
   /** What the drawer drew in a turn on `connection`, for the session's interaction trace. */
   onTurnOutput?(connection: AcpConnection, output: TurnOutput): void;
 }

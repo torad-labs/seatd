@@ -57,21 +57,23 @@ function reply(id: string, response: JsonRecord): JsonRecord {
 test("each action asks the session as Desktop would", async () => {
   const input = { command: "ls" };
   const card = { prompt: "card-1", call: "c1", input };
+  const ofCall = Object.fromEntries([["toolUseID", "c1"]]);
   const { asks, written } = wired();
   expect(
     await asks(
       { action: "u1", name: "input", payload: { text: "hi" } },
       { action: "s1", name: "interrupt", payload: { turn: "1:t1" } },
       { action: "y1", name: "permission", payload: { ...card, decision: "allow" } },
-      { action: "n1", name: "permission", payload: { ...card, decision: "deny" } },
+      { action: "n1", name: "permission", payload: { ...card, call: "c1_g2", decision: "deny" } },
       { action: "q1", name: "question", payload: { ...card, answers: { colour: "red" } } },
       { action: "m1", name: "set_mode", payload: { value: "plan" } },
     ),
   ).toMatchObject([
     { type: "user", uuid: "u1", message: { role: "user", content: "hi" } },
     withId("s1", { type: "control_request", request: { subtype: "interrupt" } }),
-    reply("card-1", { subtype: "success", response: { behavior: "allow", updatedInput: input } }),
-    reply("card-1", { subtype: "success", response: { behavior: "deny" } }),
+    reply("card-1", { subtype: "success", response: { ...ofCall, behavior: "allow", updatedInput: input } }),
+    // The card is told of its call's id on its own connection.
+    reply("card-1", { subtype: "success", response: { ...ofCall, behavior: "deny" } }),
     reply("card-1", { response: { updatedInput: { ...input, answers: { colour: "red" } } } }),
     withId("m1", { type: "control_request", request: { subtype: "set_permission_mode", mode: "plan" } }),
   ]);

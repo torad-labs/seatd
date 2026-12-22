@@ -1,4 +1,5 @@
 import type { FactHead } from "./acp-interaction.types.ts";
+import { toldCallOf } from "./acp-interaction-calls.policy.ts";
 import { emit } from "./acp-interaction-facts.service.ts";
 import type { BoundGeneration, TraceState } from "./acp-interaction-state.types.ts";
 import type { RunningTask, TaskEnding, TurnOutput, WorkFact } from "./acp-interaction-work.types.ts";
@@ -25,7 +26,8 @@ function say(state: TraceState, held: BoundGeneration, said: Told<"text" | "thin
 
 function startTool(state: TraceState, held: BoundGeneration, started: Told<"tool">): void {
   const { turn } = held;
-  const { call, tool, title, input } = started;
+  const { tool, title, input } = started;
+  const call = toldCallOf(held.generation, started.call);
   if (turn === undefined || state.calls.has(call)) {
     return;
   }
@@ -154,12 +156,12 @@ function noteUsed(state: TraceState, connection: object, used: Told<"used">): vo
   );
 }
 
-function noteToolResult(state: TraceState, result: Told<"tool-result">): void {
+function noteToolResult(state: TraceState, held: BoundGeneration, result: Told<"tool-result">): void {
   let outcome: "ok" | "error" = "ok";
   if (result.isError) {
     outcome = "error";
   }
-  endTool(state, result.call, { outcome, output: result.text });
+  endTool(state, toldCallOf(held.generation, result.call), { outcome, output: result.text });
 }
 
 /** What the drawer of a connection drew. A connection let go of says nothing more, but what its last turn used. */
@@ -188,7 +190,7 @@ function noteOn(
       startTool(state, held, output);
       break;
     case "tool-result":
-      noteToolResult(state, output);
+      noteToolResult(state, held, output);
       break;
     case "tasks":
       listTasks(state, held, output.running);
