@@ -160,6 +160,8 @@ function managedBridge(
           root,
           env,
           resolveAdapter: (program: string) => profileAdapter(options.config, program),
+          profileAdapter: (executable: string) =>
+            options.config.harnesses.profileOfLaunch({ executable, isShell: false })?.pipeAdapter,
         }),
         dispatchId: (work: string) => Bun.SHA256.hash(work, "hex"),
         env,

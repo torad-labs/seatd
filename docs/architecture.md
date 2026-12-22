@@ -401,6 +401,7 @@ single approval.
 | `packages/client/` | Bun/TypeScript client for wire protocol 1. |
 | `packages/holder-protocol/` | Frames and messages for the private daemon-to-holder socket. |
 | `packages/host/` | Host contracts and Linux/macOS adapters for host and process facts, containment membership, socket leases, and service readiness and watchdogs; also signal-number tables, and `files/private-file.ts`, the one whole-file private write and replace every app's host-files adapters use. |
+| `packages/pipe-adapter/` | What a TypeScript pipe adapter is written with: its types, the runner of the executable protocol and its build into one file. The daemon never loads an adapter. |
 | `packages/pipe-plan/` | Pure model-switch plan shared by the daemon and `seatd-pipe`. |
 | `packages/protocol/` | Client wire framing, verbs, error codes, capabilities and seatd root resolution. |
 | `packages/screen-engine/` | TypeScript bindings and the Rust rio-vt library for parsing and rendering terminal screens. |
@@ -625,7 +626,11 @@ Each external reader has a run, node and source cursor. It verifies the private 
 registration before reading, retains a digest rather than the raw external frame for replay
 conflicts, and commits selected events, cursor and graph together. Each managed attempt
 continues to validate unfiltered evidence. The [workflow translator](workflow-sdk.md#observing-pipes)
-projects facts separately, so a filter cannot turn an unrelated turn into a reply.
+projects facts separately, so a filter cannot turn an unrelated turn into a reply. A translator's own
+program runs outside the coordinator; its state and derived facts are committed with the frame they follow
+from, always as `inferred` evidence. A steer is authorized and recorded in the graph before it is sent, and only
+the journal can say it joined the turn. After each commit the coordinator acknowledges the frames of the
+sessions it launched, so their pipes may let go of them; it acknowledges no pipe it only observes.
 
 The scheduler rotates over active runs, independently of successful writes. A checked producer and
 its session verifier reserve both Fleet slots together. The verification slot moves to the exact

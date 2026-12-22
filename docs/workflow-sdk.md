@@ -60,6 +60,13 @@ export default workflow("publish", flow(
   explicitly `shared` workspace, versioned interfaces and actions. Input-driven
   sessions need at least `conversation@1` and `input`. Verification checks the
   declaration; the deployed adapter must actually supply these capabilities.
+  The adapter `"profile"` takes the one the program's
+  [harness profile](harness-profiles.md) names with `pipeAdapter`.
+- `steers` on an agent names the roles that may add to its running turn with
+  `seatd workflow steer`; `[]` lets only the host, and without it nobody may. The run
+  records each steer before sending it. Its reply is accepted only when every input
+  the turn took in is the step's own brief or one of those steers, so a message sent
+  around the workflow still fails the attempt, as does a steer whose fate is unknown.
 - `flow(...steps)` sequences fragments. Use ordinary TypeScript functions to
   make reusable fragments with distinct node IDs. `branch(predicate, { yes, no })`
   accepts a boolean read, `not(predicate)`, a gate's `.passed`, or a declared
@@ -130,7 +137,9 @@ An incomplete capture, wrong binding or closure before a match fails the attempt
 normal deadline, retry and intervention rules apply. Cancellation stops only the read.
 
 The optional workflow `translator` takes the union of exact `facts` names and versioned
-core `interfaces` (for example `task@1`). Use exact names for custom facts. An empty
+core `interfaces` (for example `task@1`). To select an interface somebody else publishes, also
+list what it promises: `contracts: { "torad/experiment@1": ["trialFinished"] }`. Its facts cannot
+be core or mandatory ones. Use exact names for other custom facts. An empty
 selector keeps only mandatory events: turn ends, prompts, failures and process exits.
 Without a translator, an observation also selects its named fact. With one, `check`
 rejects a wait excluded by that selection. Neither a selection nor an observed prompt
@@ -148,6 +157,34 @@ For offline cases supply `observation: { ndjson }` on the recorded observation f
 with the complete sealed v2 journal, and the exact expected event as `output`. An
 agent whose selected facts are read needs its bound `journal` recording. Test and
 replay do not open the observed directory or contact the program.
+
+### A translator program
+
+To wait for something no single fact says, give the translator a pinned reducer over the frames
+of each pipe the run reads:
+
+```ts
+translator: { derives: ["suiteGreen"], run: implementation("./suite.ts", "reduce") },
+```
+
+```ts
+import type { TranslatorAnswer, TranslatorStep } from "@seatd/workflow/plan";
+
+export function reduce({ state, frame }: TranslatorStep): TranslatorAnswer {
+  const green = frame.kind === "fact" && frame.name === "progress" ? Number(state ?? 0) + 1 : state;
+  return { state: green, facts: green === 3 ? [{ fact: "suiteGreen", payload: { runs: 3 } }] : [] };
+}
+```
+
+It is called once for each frame, in order, starting with the state `null`, and must be pure. Its state (at
+most 64 KiB) and what it published are committed with that frame's cursor, so a restart goes on
+from there. A derived fact has the evidence `inferred`: it can end an `observe`, and `pipeFacts` includes it,
+but it never proves that an input entered, a turn ended or a prompt opened. It cannot take the
+name of a core, mandatory or selected fact. A program that fails is asked again twice, for up to
+30 seconds each time, and then fails the attempt.
+
+A managed session's journal is acknowledged as the run commits it, under the consumer
+`workflow:RUN`. A pipe the run only observes is not, since its owner decides what to keep.
 
 ## Decisions and activities
 
@@ -257,6 +294,28 @@ As host, `seatd workflow case-event ID 0` reads the first committed opening or
 expiry. Use the returned cursor for the next event. With none available the call
 waits for a change or 20 seconds, returning the same cursor if nothing arrived.
 The cursor survives a restart.
+
+## Changing the plan of a running workflow
+
+`seatd workflow migrate ID PLAN --from DIGEST` moves a run to another plan while nothing is
+running in it. When steps were renamed or their results changed, say so in the new plan:
+
+```ts
+export default workflow("review", flow(/* … */), {
+  migrations: [{
+    from: "0f3a…",                                       // the digest of the plan the run has now
+    nodes: { write: "draft" },                           // old name: new name
+    outputs: { draft: { text: { from: "body" }, kind: { value: "note" } } },
+    counters: [{ node: "gate", outcome: "rejected", to: { node: "review", outcome: "rejected" } }],
+  }],
+});
+```
+
+`outputs` goes by the new names, and a field it does not list keeps its value. A bounded edge keeps the
+passes it has used under the step's new name; `counters` moves them elsewhere, or drops them with
+an edge that is gone, and never lowers them. The whole change is worked out on a copy and refused if a result
+does not fit, an answered or open question would have been about other values, a budget would be handed back or
+the translator differs. The run records what changed, by digest.
 
 ## Verification and cases
 

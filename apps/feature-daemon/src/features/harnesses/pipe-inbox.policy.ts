@@ -1,11 +1,10 @@
-import type { PipeHarnessMap } from "@seatd/pipe-plan";
-import type { PipeModelSwitch } from "@seatd/pipe-plan/model-switch";
 import { readPipeHarnessMap, readPipeModelSwitch, readPipeModelSwitches } from "@seatd/pipe-plan/profile";
 import { type Fields, isFields, optional, readFields, readTextList } from "@seatd/pipe-plan/profile-fields";
 import { err, ok, type Result } from "#kernel/result.ts";
+import type { HarnessProfile, PipeAdapterSpec } from "./harness.types.ts";
 import type { PipeInbox, PipeLineTemplate, PipeSlotValues } from "./pipe-inbox.types.ts";
 import { readRecords } from "./pipe-inbox-records.policy.ts";
-import { type PipeTurn, readPipeTurn } from "./pipe-turn.policy.ts";
+import { readPipeTurn } from "./pipe-turn.policy.ts";
 import { PIPE_INBOX_KEYS } from "./profile-keys.policy.ts";
 
 /*
@@ -150,25 +149,39 @@ function readBypassArgs(raw: unknown): Result<readonly string[], string> {
   return list;
 }
 
+/** The definition is `seatd-pipe`'s to check: a kind it learns must not need another daemon. */
+function readPipeAdapter(raw: unknown): Result<PipeAdapterSpec, string> {
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    return ok(raw);
+  }
+  if (isFields(raw) && typeof raw.kind === "string") {
+    return ok(raw);
+  }
+  return err("pipeAdapter must be an adapter's name or a definition with its kind");
+}
+
+type PipeSection =
+  | "pipeAdapter"
+  | "pipeTurn"
+  | "pipeUsage"
+  | "pipeInbox"
+  | "pipeModelSwitch"
+  | "pipeModelSwitches"
+  | "pipeHarnessMap"
+  | "bypassArgs";
+
 /**
  * What a pipe seat of the program takes from seatd: a person's own turn, its inbox's lines and records, and how the
  * launcher swaps the program when Desktop switches to a model another program serves.
  */
-function readPipeSections(profile: Fields): Result<
-  {
-    readonly pipeTurn: PipeTurn | undefined;
-    readonly pipeUsage: "turn" | undefined;
-    readonly pipeInbox: PipeInbox | undefined;
-    readonly pipeModelSwitch: PipeModelSwitch | undefined;
-    readonly pipeModelSwitches: readonly PipeModelSwitch[] | undefined;
-    readonly pipeHarnessMap: PipeHarnessMap | undefined;
-    readonly bypassArgs: readonly string[] | undefined;
-  },
-  string
-> {
+function readPipeSections(profile: Fields): Result<Pick<HarnessProfile, PipeSection>, string> {
   const pipeUsage = profile.pipeUsage ?? undefined;
   if (pipeUsage !== undefined && pipeUsage !== "turn") {
     return err("pipeUsage must be 'turn' or null");
+  }
+  const pipeAdapter = optional(profile.pipeAdapter, readPipeAdapter);
+  if (!pipeAdapter.ok) {
+    return pipeAdapter;
   }
   const pipeTurn = optional(profile.pipeTurn, readPipeTurn);
   if (!pipeTurn.ok) {
@@ -195,6 +208,7 @@ function readPipeSections(profile: Fields): Result<
     return bypassArgs;
   }
   return ok({
+    pipeAdapter: pipeAdapter.value,
     pipeUsage,
     pipeTurn: pipeTurn.value,
     pipeInbox: pipeInbox.value,
@@ -241,4 +255,5 @@ function pipeInboxLine(template: PipeLineTemplate, values: PipeSlotValues, isCor
   return JSON.stringify(filled(template, values));
 }
 
+export type { PipeSection };
 export { pipeInboxLine, readPipeInbox, readPipeSections };

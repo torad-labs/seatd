@@ -12,6 +12,7 @@ export const PROFILE_KEYS: readonly string[] = [
   "wakeText",
   "messageChannel",
   "messagePacing",
+  "pipeAdapter",
   "pipeUsage",
   "pipeTurn",
   "pipeInbox",

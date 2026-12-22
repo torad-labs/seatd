@@ -34,6 +34,7 @@
     },
     "wakeText": null,
     "messageChannel": "claudePeer",
+    "pipeAdapter": "claude-stream",
     "pipeUsage": "turn",
     "pipeTurn": {
       "type": "user",
@@ -344,6 +345,7 @@
   },
   {
     "provider": "codex",
+    "pipeAdapter": "codex",
     "screenState": {
       "placeholder": {
         "source": "^Ask Codex to do anything$",

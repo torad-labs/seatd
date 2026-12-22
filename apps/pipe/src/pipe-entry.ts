@@ -1,5 +1,6 @@
 import { ownBuildIdentity } from "@seatd/protocol/build-identity";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { buildAdapterCommand } from "./adapters/host-files/adapter-build.adapter.ts";
 import { findSource, listSources } from "./adapters/host-files/pipe-sources.adapter.ts";
 import { runCheckCommand } from "./check/check-command.adapter.ts";
 import { CHECK_RECORD_FLAG } from "./check/check-launch.policy.ts";
@@ -43,6 +44,9 @@ const SOURCE_PREFIX = 3;
 async function streamCommand(args: readonly string[]): Promise<number | undefined> {
   if ((args[0] === "adapter" || args[0] === "translator") && args[1] === "test") {
     return await testRecording(args);
+  }
+  if (args[0] === "adapter" && args[1] === "build") {
+    return await buildAdapterCommand(args.slice(2));
   }
   if (args[0] === "--sources-v2" || args[0] === "--recover-v2") {
     return sourceCommand(args);

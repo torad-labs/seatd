@@ -53,6 +53,7 @@
       "dependencies": {
         "@seatd/client": "workspace:*",
         "@seatd/host": "workspace:*",
+        "@seatd/pipe-adapter": "workspace:*",
         "@seatd/pipe-plan": "workspace:*",
         "@seatd/protocol": "workspace:*",
       },
@@ -112,6 +113,12 @@
     },
     "packages/host": {
       "name": "@seatd/host",
+    },
+    "packages/pipe-adapter": {
+      "name": "@seatd/pipe-adapter",
+      "dependencies": {
+        "@seatd/protocol": "workspace:*",
+      },
     },
     "packages/pipe-plan": {
       "name": "@seatd/pipe-plan",
@@ -267,6 +274,8 @@
     "@seatd/host": ["@seatd/host@workspace:packages/host"],
 
     "@seatd/pipe": ["@seatd/pipe@workspace:apps/pipe"],
+
+    "@seatd/pipe-adapter": ["@seatd/pipe-adapter@workspace:packages/pipe-adapter"],
 
     "@seatd/pipe-plan": ["@seatd/pipe-plan@workspace:packages/pipe-plan"],
 

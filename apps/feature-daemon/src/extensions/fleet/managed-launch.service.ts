@@ -86,7 +86,7 @@ function controlledLaunch(deps: ManagedDeps, store: TaskStore, record: Registrat
   };
 }
 async function start(deps: ManagedDeps, store: TaskStore, record: Registration): Promise<Registration> {
-  const problem = await deps.io.launcherProblem();
+  const problem = (await deps.io.launcherProblem()) ?? deps.io.adapterProblem(record);
   if (problem !== undefined) {
     return status(store, record, "failed", problem);
   }

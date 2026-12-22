@@ -16,7 +16,7 @@ interface WorkflowTranslator {
   readonly contracts?: Readonly<Record<string, readonly string[]>>;
   /** The names of the facts `artifact` may publish. Never a core fact's: a program's word is not evidence. */
   readonly derives?: readonly string[];
-  /** A pinned reducer over the pipe's frames, run once per committed batch of them. */
+  /** A pinned reducer over the frames of each pipe the run reads, called once for each. */
   readonly artifact?: Artifact;
 }
 

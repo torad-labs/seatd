@@ -80,6 +80,8 @@ interface ManagedIo {
   watchUsage(record: Registration, changed: (error?: unknown) => void): () => void;
   /** Why no managed session can start here, if none can. */
   launcherProblem(): Promise<string | undefined>;
+  /** Why the session cannot have the adapter it asks for, if it cannot. */
+  adapterProblem(record: Registration): string | undefined;
   /** What the launcher said last on its own account. */
   lastWords(record: Registration): string | undefined;
   prepare(record: Registration): void;

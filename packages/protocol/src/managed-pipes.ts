@@ -6,6 +6,9 @@ import { readPipeAction } from "./pipe-actions.ts";
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
 
+/** The adapter a template asks for to get the one its program's harness profile names (`pipeAdapter`). */
+const PROFILE_ADAPTER = "profile";
+
 interface ManagedTemplate extends JsonObject {
   readonly id: string;
   readonly cwd: string;
@@ -291,6 +294,7 @@ export {
   MANAGED_CAPABILITY,
   MANAGED_UNKNOWN_BUNDLE,
   MANAGED_UNKNOWN_LAUNCH,
+  PROFILE_ADAPTER,
   parseManagedRequest,
   readManagedReply,
 };

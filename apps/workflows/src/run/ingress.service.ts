@@ -1,7 +1,7 @@
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import type { Output } from "@seatd/workflow/plan";
+import { acknowledge } from "../adapters/host-files/pipe-cursor.adapter.ts";
 import { readFrames } from "../adapters/host-files/workflow-files.adapter.ts";
-import { acknowledge } from "../adapters/pipe-cursor.adapter.ts";
 import type { WorkflowStore } from "../adapters/sqlite/workflows.sqlite.ts";
 import { decodeReply, ReplacedTurn, turnEvidence } from "./acceptance.policy.ts";
 import { expire, fail, settle } from "./advance.machine.ts";

@@ -2,7 +2,9 @@ import { existsSync, statSync } from "node:fs";
 import { writePrivateFile } from "@seatd/host/files/private-file";
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { PROFILE_ADAPTER } from "@seatd/protocol/managed-pipes";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { PipeAdapterSpec } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import type { ManagedIo, Registration } from "../../extensions/fleet/managed.port.ts";
 import { readPrivateTail } from "./bounded-record.ts";
@@ -14,6 +16,22 @@ const OWNER_FILE = 0o600;
 const TAIL_BYTES = 65_536;
 const MAX_SAID = 500;
 
+/** The adapter a session asked for, as the launcher takes it: its own, or the one its program's profile names, if any. */
+function adapterOf(
+  record: Registration,
+  profileAdapter: (program: string) => PipeAdapterSpec | undefined,
+): string | undefined {
+  const { adapter, argv } = record.request.template;
+  if (adapter !== PROFILE_ADAPTER) {
+    return adapter;
+  }
+  const [program = ""] = argv;
+  const named = profileAdapter(program);
+  if (named === undefined || typeof named === "string") {
+    return named;
+  }
+  return JSON.stringify(named);
+}
 function adapterForLaunch(raw: string, resolve: (program: string) => string): string {
   if (!raw.trimStart().startsWith("{")) {
     return raw;
@@ -117,14 +135,23 @@ function persist(path: string, text: string): void {
 function start(
   record: Registration,
   spec: ProcessSpec,
-  options: { root: string; launcher: string; resolveAdapter(program: string): string },
+  options: {
+    root: string;
+    launcher: string;
+    resolveAdapter(program: string): string;
+    profileAdapter(program: string): PipeAdapterSpec | undefined;
+  },
 ): ReturnType<ManagedIo["start"]> {
   const { directory } = record.receipt;
   const { scope, owner } = spec;
   if (scope === undefined || !options.launcher.startsWith("/") || Bun.which(options.launcher) === null) {
     throw new Error("no supervised launcher");
   }
-  const adapter = adapterForLaunch(record.request.template.adapter, options.resolveAdapter);
+  const asked = adapterOf(record, options.profileAdapter);
+  if (asked === undefined) {
+    throw new Error("its profile names no adapter");
+  }
+  const adapter = adapterForLaunch(asked, options.resolveAdapter);
   // Keep the original credential outside the receipt, task and action journal. Adoption restores it.
   persist(`${directory}.seat`, owner.token);
   // A file, since the launcher may outlive this daemon and a pipe would not. It says little: what the program itself
@@ -166,4 +193,4 @@ function start(
   };
 }
 
-export { lastWords, launcherProblem, start };
+export { adapterOf, lastWords, launcherProblem, start };

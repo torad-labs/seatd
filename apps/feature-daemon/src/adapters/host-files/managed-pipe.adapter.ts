@@ -4,10 +4,11 @@ import type { JsonValue } from "@seatd/protocol/json-value.types";
 import { isActionReceipt } from "@seatd/protocol/managed-pipes";
 import type { ActionReceipt } from "@seatd/protocol/pipe-actions.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import type { PipeAdapterSpec } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import type { ManagedIo, Registration } from "../../extensions/fleet/managed.port.ts";
 import { readPrivateText as read, readBoundedJsonRecord } from "./bounded-record.ts";
-import { lastWords, launcherProblem, start } from "./managed-launcher.adapter.ts";
+import { adapterOf, lastWords, launcherProblem, start } from "./managed-launcher.adapter.ts";
 
 const MODE_RANGE = 0o1000;
 const OWNER_DIR = 0o700;
@@ -191,6 +192,7 @@ function watchUsage(record: Registration, changed: (error?: unknown) => void): (
 
 function managedFiles(options: {
   resolveAdapter(program: string): string;
+  profileAdapter(program: string): PipeAdapterSpec | undefined;
   root: string;
   env: Readonly<Record<string, string | undefined>>;
 }): Pick<
@@ -198,6 +200,7 @@ function managedFiles(options: {
   | "root"
   | "start"
   | "launcherProblem"
+  | "adapterProblem"
   | "lastWords"
   | "prepare"
   | "registration"
@@ -213,8 +216,13 @@ function managedFiles(options: {
     `${process.execPath.slice(0, process.execPath.lastIndexOf("/"))}/seatd-pipe`;
   return {
     root,
-    start: (record: Registration, spec: ProcessSpec) =>
-      start(record, spec, { root, launcher, resolveAdapter: options.resolveAdapter }),
+    start: (record: Registration, spec: ProcessSpec) => start(record, spec, { ...options, root, launcher }),
+    adapterProblem: (record: Registration): string | undefined => {
+      if (adapterOf(record, options.profileAdapter) === undefined) {
+        return `no harness profile names a pipeAdapter for ${record.request.template.argv[0]}`;
+      }
+      return undefined;
+    },
     launcherProblem: () => launcherProblem(launcher),
     lastWords,
     prepare,

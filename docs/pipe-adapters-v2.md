@@ -213,6 +213,40 @@ value per line otherwise. Profiles and their regular expressions are operator-co
 Descriptors support JSON Schema object type, required names and property types, with optional descriptions.
 Unsupported validation keywords are rejected.
 
+## Writing an adapter in TypeScript
+
+`@seatd/pipe-adapter` has the types and a runner for an executable adapter. The runner gives you whole
+lines, fills in each fact's id, generation and revision, checks it against your catalog, and puts the last
+facts of a replaced program before the next one's.
+
+```ts
+import { runAdapter } from "@seatd/pipe-adapter";
+
+await runAdapter({
+  catalog: {
+    adapter: "trainer", revision: "1", interfaces: ["progress@1"], evidenceKinds: ["process"],
+    facts: { progress: { type: "object" } }, actions: { pause: { type: "object" } },
+  },
+  open: (run) => ({
+    line(line) {
+      const loss = /^loss (\S+)/u.exec(line)?.[1];
+      if (loss !== undefined) run.fact("progress", { metric: "loss", value: Number(loss) }, { evidence: "process" });
+    },
+    act(action) { run.write({ command: action.name }); },
+  }),
+});
+```
+
+```sh
+seatd-pipe adapter build trainer.ts trainer.js
+```
+
+The build makes one file that needs nothing installed but `bun`; name it in the profile's
+`argv`: `["bun", "/path/to/trainer.js"]`. `act` may return an outcome, such as
+`{ outcome: "refused", reason: "…" }`; without one the action is `accepted`. `retire` is called when the
+program ends or is replaced. An error in `line` costs that line alone and is said on standard error.
+Standard output belongs to the protocol.
+
 ## Executable protocol
 
 Use `{"pipeAdapter":{"kind":"executable","argv":["/path/to/adapter","--option"]}}`. The external

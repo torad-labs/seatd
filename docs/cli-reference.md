@@ -1749,6 +1749,7 @@ seatd-pipe --sources-v2
 seatd-pipe --read-v2 (DIR | --source UUID) [--after SEQ | --range FROM:TO | --snapshot [SEQ]] [--translator NAME]
 seatd-pipe --recover-v2 DIR
 seatd-pipe adapter test PROFILE RECORDING [--conformance]
+seatd-pipe adapter build ADAPTER.ts OUT.js
 seatd-pipe translator test PROFILE RECORDING
 seatd-pipe --check --v2 NEW_DIR --adapter NAME [--translator NAME] -- PROGRAM [ARGS...]
 ```
@@ -2050,6 +2051,7 @@ seatd workflow run PLAN [--id ID]
 seatd workflow show ID
 seatd workflow list
 seatd workflow resolve ID CASE ANSWER_JSON
+seatd workflow steer ID EFFECT TEXT
 seatd workflow cancel ID
 seatd workflow migrate ID PLAN --from DIGEST
 ```
@@ -2075,7 +2077,10 @@ seatd workflow check plan.json
 **Live runs.** Start the [coordinator](deployment.md#workflow-coordinator) beside the daemon first. It
 stores runs in `workflows.sqlite` and listens on `workflows.sock` in the same root. Use a run's ID to
 inspect it, answer an open intervention, cancel it or migrate it to another plan at a quiescent boundary.
-Supply the exact plan digest you inspected with `--from`; a concurrent migration invalidates it.
+Supply the exact plan digest you inspected with `--from`; a concurrent migration invalidates it. The new
+plan says [how renamed steps and changed results are carried over](workflow-sdk.md#changing-the-plan-of-a-running-workflow).
+`steer` adds text to the turn a step is running, by the effect ID `show` gives. The step's `steers`
+must allow the role; the host may steer any step that has `steers`.
 Large responses are split into ordered, bounded frames from the same snapshot and reassembled by the client.
 For `resolve`, pass a JSON object as one argument, quoting it for your shell. The answer can give
 `outcome` and `output` explicitly, or an approval gate can take `'{"approved":true}'`.

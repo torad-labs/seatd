@@ -1,0 +1,12 @@
+{
+  "name": "@seatd/pipe-adapter",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@seatd/protocol": "workspace:*"
+  },
+  "exports": {
+    ".": "./src/pipe-adapter.ts",
+    "./compiler": "./src/adapter-compiler.adapter.ts"
+  }
+}
