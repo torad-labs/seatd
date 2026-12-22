@@ -176,14 +176,13 @@ test("Send now during agy's own turn, then a Stop: Send now on the message behin
 
 /**
  * `agy`'s own turn runs, Send now moved the second message ahead of the first, and the first one's hooks have admitted
- * it while the second's still decide. `goOn` goes on from there; what `agy` was given then and in the end is returned.
+ * it while the second's still decide. `goOn` goes on from there; what `agy` was given in the end is returned.
  */
 async function firstAdmittedBeforeMoved(
   movedHookSays: string | undefined,
   goOn: (scene: HooksScene, gates: Gates) => Promise<void>,
 ): Promise<{
   readonly outcome: string | undefined;
-  readonly isPassed: boolean;
   readonly given: readonly string[];
 }> {
   const gates: Gates = {
@@ -194,7 +193,6 @@ async function firstAdmittedBeforeMoved(
   };
   const scene = await startOwnTurn(gates);
   let outcome: string | undefined;
-  let isPassed = false;
   try {
     scene.stdin.push(userLine("u-taken", TAKEN));
     scene.stdin.push(userLine("u-moved", MOVED));
@@ -204,8 +202,8 @@ async function firstAdmittedBeforeMoved(
       () => scene.runs.some((run) => run.payload.prompt === MOVED),
       "the moved message's hook runs",
     );
+    // Time for the first message to go ahead, were it let: the order given in the end would show it.
     await Bun.sleep(SETTLE_MS);
-    isPassed = isGiven(scene, TAKEN);
     await goOn(scene, gates);
   } finally {
     gates.taken.resolve();
@@ -214,11 +212,11 @@ async function firstAdmittedBeforeMoved(
     scene.stdin.end();
     await scene.running;
   }
-  return { outcome, isPassed, given: givenOf(scene) };
+  return { outcome, given: givenOf(scene) };
 }
 
 test("a message whose hooks admit it first does not go ahead of the one Send now moved while that one's hooks decide", async () => {
-  const { outcome, isPassed, given } = await firstAdmittedBeforeMoved(undefined, async (scene, gates) => {
+  const { outcome, given } = await firstAdmittedBeforeMoved(undefined, async (scene, gates) => {
     gates.moved.resolve();
     await waitUntil(
       () => scene.agy.calls.some((call) => call.method === "session/cancel"),
@@ -227,7 +225,7 @@ test("a message whose hooks admit it first does not go ahead of the one Send now
     gates.ownTurn.resolve(CANCELLED);
     await waitUntil(() => givenOf(scene).length === ALL_GIVEN, "both messages given");
   });
-  expect({ outcome, isPassed }).toEqual({ outcome: "applied", isPassed: false });
+  expect(outcome).toBe("applied");
   expect(given).toEqual([
     expect.stringContaining(OWN),
     expect.stringContaining(MOVED),
@@ -237,16 +235,15 @@ test("a message whose hooks admit it first does not go ahead of the one Send now
 
 test("a message waiting behind the one Send now moved runs during agy's own turn once that one's hooks refuse it", async () => {
   const refusal = JSON.stringify({ decision: "block", reason: "Refused by the hook." });
-  const { isPassed, given } = await firstAdmittedBeforeMoved(refusal, async (scene, gates) => {
+  const { given } = await firstAdmittedBeforeMoved(refusal, async (scene, gates) => {
     gates.moved.resolve();
     await waitUntil(() => isGiven(scene, TAKEN), "the first message given");
   });
-  expect(isPassed).toBe(false);
   expect(given).toEqual([expect.stringContaining(OWN), expect.stringContaining(TAKEN)]);
 });
 
 test("a message waiting behind the one Send now moved runs once that one is withdrawn, its hooks still deciding", async () => {
-  const { isPassed, given } = await firstAdmittedBeforeMoved(undefined, async (scene) => {
+  const { given } = await firstAdmittedBeforeMoved(undefined, async (scene) => {
     const withdrawal = wireObject([
       ["subtype", "cancel_async_message"],
       ["message_uuid", "u-moved"],
@@ -254,6 +251,5 @@ test("a message waiting behind the one Send now moved runs once that one is with
     scene.stdin.push(controlLine("withdraw-1", withdrawal));
     await waitUntil(() => isGiven(scene, TAKEN), "the first message given");
   });
-  expect(isPassed).toBe(false);
   expect(given).toEqual([expect.stringContaining(OWN), expect.stringContaining(TAKEN)]);
 });

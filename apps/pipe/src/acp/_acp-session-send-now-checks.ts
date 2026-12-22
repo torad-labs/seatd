@@ -1,4 +1,11 @@
-import { answeredIdOf, echoedOf, resultOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
+import {
+  answeredIdOf,
+  echoedOf,
+  resultOf,
+  type Trace,
+  type TraceEvent,
+  withdrawnOf,
+} from "./_acp-model-trace.ts";
 import type { Violation } from "./_acp-session-invariants.ts";
 import { noteBarrier } from "./_acp-session-send-now-barriers.ts";
 import {
@@ -7,6 +14,7 @@ import {
   isWaiting,
   onApplied,
   onTooLate,
+  onWithdrawalAnswered,
   type Pressed,
   report,
   type SendNowWalk,
@@ -96,6 +104,7 @@ function onFrame(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind: 
   const id = answeredIdOf(event.line) ?? "";
   walk.unanswered.delete(id);
   walk.barriers.delete(id);
+  onWithdrawalAnswered(walk, id, withdrawnOf(event.line) !== undefined);
   const uuid = walk.asked.get(id);
   const outcome = stringField(recordField(recordField(event.line, "response"), "response"), "outcome");
   if (uuid !== undefined && outcome === "applied") {
@@ -206,7 +215,7 @@ function onControl(walk: SendNowWalk, event: Extract<TraceEvent, { readonly kind
   if (subtype === "interrupt") {
     onStop(walk);
   } else if (subtype === "cancel_async_message" && uuid !== undefined) {
-    walk.settled.add(uuid);
+    walk.withdrawing.set(event.id, uuid);
     if (uuid === walk.pressed?.uuid) {
       walk.pressed = undefined;
     }
@@ -282,6 +291,7 @@ function sendNowViolations(trace: Trace): readonly Violation[] {
     gives: new Map(),
     read: new Set(),
     settled: new Set(),
+    withdrawing: new Map(),
     unanswered: new Set(),
     isAgyOpen: false,
     hooked: new Set(),

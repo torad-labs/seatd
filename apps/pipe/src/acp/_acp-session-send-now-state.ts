@@ -55,6 +55,8 @@ interface SendNowWalk {
   readonly read: Set<string>;
   /** Messages that will not run as sent: answered, withdrawn, or waiting when a Stop came with no turn open. */
   readonly settled: Set<string>;
+  /** Withdrawals asked for and not answered yet, by request, with the message each names. */
+  readonly withdrawing: Map<string, string>;
   /** Requests Desktop sent that are not answered yet, Send now's own left out. */
   readonly unanswered: Set<string>;
   isAgyOpen: boolean;
@@ -91,8 +93,22 @@ function isNothingTaken(turn: OpenTurn): boolean {
   return turn.prompts.size > 0 && [...turn.prompts].every((prompt) => turn.refused.has(prompt));
 }
 
+/** Whether `message` will not run as sent, or may not, its withdrawal still to be answered. */
+function isSettled(walk: SendNowWalk, message: string): boolean {
+  return walk.settled.has(message) || [...walk.withdrawing.values()].includes(message);
+}
+
+/** A withdrawal answered `cancelled: true` settles its message. One refused takes nothing back: the message still runs. */
+function onWithdrawalAnswered(walk: SendNowWalk, id: string, isWithdrawn: boolean): void {
+  const uuid = walk.withdrawing.get(id);
+  walk.withdrawing.delete(id);
+  if (uuid !== undefined && isWithdrawn) {
+    walk.settled.add(uuid);
+  }
+}
+
 function isWaiting(walk: SendNowWalk, message: string): boolean {
-  return !(walk.given.has(message) || walk.settled.has(message));
+  return !(walk.given.has(message) || isSettled(walk, message));
 }
 
 function isLastGiveRefused(walk: SendNowWalk, message: string): boolean {
@@ -111,7 +127,7 @@ function isBarrierAtPress(walk: SendNowWalk, entry: PressEntry): boolean {
 
 /** Whether `entry` of the queue is a message that still runs: no Stop and no withdrawal reached it as Desktop pressed. */
 function isRunnableAtPress(walk: SendNowWalk, entry: PressEntry): boolean {
-  return typeof entry === "string" && !walk.settled.has(entry) && !isReachedAtPress(walk, entry);
+  return typeof entry === "string" && !isSettled(walk, entry) && !isReachedAtPress(walk, entry);
 }
 
 function isReachedAtPress({ atPress }: SendNowWalk, message: string): boolean {
@@ -129,7 +145,7 @@ function isBarredAtPress(walk: SendNowWalk, uuid: string): boolean {
 function onTooLate(walk: SendNowWalk, uuid: string): void {
   const isAhead = (message: string): boolean =>
     message === uuid ||
-    !(walk.shown.has(message) || walk.settled.has(message) || message === walk.open?.opener);
+    !(walk.shown.has(message) || isSettled(walk, message) || message === walk.open?.opener);
   const canBeTaken = walk.open === undefined && (!walk.isAgyOpen || walk.unanswered.size > 0);
   const waiting = isWaiting(walk, uuid) || isRefusedSteer(walk, uuid);
   if (!waiting || walk.hooked.has(uuid) || isReachedAtPress(walk, uuid)) {
@@ -155,7 +171,7 @@ function onTooLate(walk: SendNowWalk, uuid: string): void {
 function isRefusedSteer(walk: SendNowWalk, message: string): boolean {
   return (
     walk.shown.has(message) &&
-    !walk.settled.has(message) &&
+    !isSettled(walk, message) &&
     !walk.read.has(message) &&
     message !== walk.open?.opener &&
     isLastGiveRefused(walk, message)
@@ -229,6 +245,7 @@ export {
   type OpenTurn,
   onApplied,
   onTooLate,
+  onWithdrawalAnswered,
   type Pressed,
   report,
   type SendNowWalk,
