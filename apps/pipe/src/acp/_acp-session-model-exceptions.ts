@@ -150,7 +150,7 @@ async function runModel(
   flags?: Exception["flags"],
   sendNowRows?: AcpSessionDeps["sendNowRows"],
 ): Promise<{ readonly violations: readonly Violation[]; readonly trace: Trace }> {
-  const run = startModelRun(flags, sendNowRows);
+  const run = startModelRun(flags, { sendNowRows });
   const seen = new Map<string, Violation>();
   const note = (found: readonly Violation[]): void => {
     for (const violation of found) {

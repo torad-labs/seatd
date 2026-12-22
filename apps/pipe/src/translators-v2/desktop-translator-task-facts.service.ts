@@ -3,12 +3,30 @@ import type { DesktopHost } from "./desktop-translator.types.ts";
 import {
   backgroundTasksChangedFrame,
   type DesktopTaskRecord,
+  taskLostFrame,
   taskNotificationFrame,
   taskStartedFrame,
   taskTypeFor,
 } from "./desktop-translator-tasks.policy.ts";
 
 /* The program's background work, as Desktop's task panel is told of it. */
+
+function endFrame(
+  host: DesktopHost,
+  task: DesktopTaskRecord,
+  end: Extract<CoreFact, { readonly name: "taskEnded" }>["payload"]["status"],
+): string {
+  const uuid = host.nextUuid();
+  switch (end) {
+    case "succeeded":
+      return taskNotificationFrame(host.sessionId, task, { status: "completed", uuid });
+    case "failed":
+    case "stopped":
+      return taskNotificationFrame(host.sessionId, task, { status: end, uuid });
+    default:
+      return taskLostFrame(host.sessionId, task, { uuid });
+  }
+}
 
 function handleTaskFact(
   host: DesktopHost,
@@ -35,14 +53,8 @@ function handleTaskFact(
     return [];
   }
   host.tasks.delete(fact.payload.task);
-  let status: "completed" | "failed" | "stopped" = "stopped";
-  if (fact.payload.status === "succeeded") {
-    status = "completed";
-  } else if (fact.payload.status === "failed") {
-    status = "failed";
-  }
   return [
-    taskNotificationFrame(host.sessionId, existing, { status, uuid: host.nextUuid() }),
+    endFrame(host, existing, fact.payload.status),
     backgroundTasksChangedFrame(host.sessionId, [...host.tasks.values()], { uuid: host.nextUuid() }),
   ];
 }

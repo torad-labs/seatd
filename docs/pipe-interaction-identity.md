@@ -20,7 +20,7 @@ connections it is of, counted from 1. The trace reads no clock; whoever keeps a 
 | `input` | `admitted`, `dispatched`, `entered`, `absorbed`, `requeued`, `withdrawn`, `dropped`, `uncertain` | What became of one message, by its uuid: whether Desktop, the `seatd` inbox or a peer sent it, and whether the session had to give it a uuid because its line named none. |
 | `turn` | `opened`, `ended` | A turn on one connection, opened by an input or by `agy` on its own (opener `null`), ended once with its outcome. |
 | `prompt` | `opened`, `settled` | A permission or a question `agy` asked (`native` is its request id) and Desktop was asked (`prompt` is that question's id), in the turn open when it was asked, or none between turns, with the call, the tool and the exact input an approval covers. |
-| `said` | `text`, `thinking` | A piece of what `agy` wrote, as it came. |
+| `said` | `text`, `thinking`, `end` | A piece of what `agy` wrote, as it came. `end` has no text: the message those pieces are of is whole though no call or turn's end says so, as an attempt `agy` throws away is. |
 | `tool` | `started`, `ended` | A call `agy` made, from its start to its one end. Its `call` is never used again in the session, though `agy` may use its own id again: a call of a later connection has that connection's number at the end (`call-1_g2`). |
 | `task` | `started`, `ended` | Work that runs on beside the turns: a subagent, or a command `agy` no longer waits for. |
 | `used` | `turn` | What a turn that has ended used, and what went wrong in it. It follows the turn's end, because usage is read after it, and comes before the next message is given to `agy`. |
@@ -54,9 +54,11 @@ result line is not the reply, and stays empty.
 ### Generations
 
 A connection's late words, answers and asks reach nothing on the connection that replaced it, even when `agy` reuses
-a request id. A prompt still open when its connection is lost settles `lost`; the turn ends `lost`, and what was given
-into it and not confirmed becomes `uncertain`. When the bridge gives the message again to a new `agy`, that is a new
-turn on the new generation, which the message must enter again.
+a request id. A prompt still open when its connection is lost settles `lost`, and nothing the connection still says
+counts. The turn ends as the bridge decides: `lost`, and what was given into it and not confirmed becomes
+`uncertain`; or, when `agy` had done nothing with its message, `requeued`. The message is then given to a new `agy`:
+a new turn on the new generation, which it must enter again. If no `agy` can be opened for it, or it is stopped
+first, it ends `dropped` or `withdrawn`. Every message the bridge answers without a turn is settled so.
 
 ## The driver witness in a check run
 

@@ -64,8 +64,13 @@ hangs up at that, finishes its turn first. Only a managed launch keeps waiting f
 
 A program that tells what its model writes as it writes it does so with `said` (`conversation@1`): the turn,
 `text` or `thinking`, and the next piece. The turn's end still says what the reply was, so a reader that
-wants only that can ignore the pieces. They are not flushed to disk one by one, as the end is. A `usage` fact
-may name its `model`, the `limit` of what it measures and the tokens by kind (`parts`).
+wants only that can ignore the pieces. They are not flushed to disk one by one, as the end is. A piece with
+`isEnd` ends the message it is of: what the model writes next is another. A call, and the turn's end, need no
+such mark. A `usage` fact may name its `model`, the `limit` of what it measures and the tokens by kind
+(`parts`).
+
+A message is in one turn. A program that is lost before it did anything with it gives it back: `requeued`, also
+when it had `entered` or was `absorbed`, and its turn ends `requeued` too. The turn that runs it next answers it.
 
 `tool@1` reports the tool calls of a turn: `toolStarted` with the call's id, tool and input, and
 `toolEnded` with `ok`, `error` or `lost` and what the tool said. `task@1` is for what outlives the
@@ -134,7 +139,9 @@ The `acp` translator serves an editor; `desktop` synthesizes Desktop protocol fr
 call's id or an error refuses it. A call the program reports without its `input` is refused without a card, since
 nobody could see what they approve. What it shows for `agy` is held beside what the bridge shows by
 [the parity test](../apps/pipe/src/translators-v2/desktop-translator-parity.service.test.ts), whose lists are the
-differences left in the turns, cards, stops, settings and usage it covers. Beyond those, Desktop cannot move to it
+differences left in the turns, cards, stops, settings and usage it covers. That each message is answered alike, in any
+ordering of what Desktop, the person and `agy` do, is held by
+[the model test](../apps/pipe/src/translators-v2/desktop-translator-model.service.test.ts). Beyond those, Desktop cannot move to it
 before the adapter has what the section above says it lacks, and MCP status.
 The `filter` translator accepts one JSON client line like
 `{"id":"u1","name":"input","payload":{"text":"hello"}}`. A message that does nothing is answered

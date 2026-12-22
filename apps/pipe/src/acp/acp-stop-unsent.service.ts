@@ -87,9 +87,11 @@ function isAnsweredAsStopped(state: AcpSessionState, entry: QueuedUserAction): b
   const sessionId = state.live?.sessionId ?? state.resumeSessionId ?? state.earlySessionId;
   const context = { sessionId, uuid: (): string => state.deps.uuid() };
   if (entry.notRunReason !== undefined) {
+    state.interaction.settleInput(entry.uuid, { status: "dropped", reason: entry.notRunReason });
     state.deps.writeLine(errorResultFrame(context, entry.notRunReason, entry.uuid));
     return true;
   }
+  state.interaction.settleInput(entry.uuid, { status: "withdrawn", reason: "stopped" });
   state.deps.writeLine(
     resultFrame(context, {
       userMessageUuid: entry.uuid,

@@ -117,6 +117,7 @@ test("a turn's thoughts, words, call and result are told as they come, and what 
   }
   expect(work(scene).map(lineOf)).toEqual([
     "settings session",
+    "settings session",
     'thinking "Which folder?" turn-1',
     'text "Let me look." turn-1',
     "call call-1 Read turn-1",
@@ -153,7 +154,8 @@ test("a plan, a setting and a mode are told when agy says them, and a mode when 
     await closeScene(scene);
   }
   const notes = work(scene).filter((fact) => fact.kind === "plan" || fact.kind === "settings");
-  expect(notes.slice(1)).toMatchObject([
+  // The first two are what the session runs with, as it starts and as its `agy` is taken in.
+  expect(notes.slice(2)).toMatchObject([
     { kind: "plan", steps: [{ title: "Look", status: "pending" }] },
     { kind: "settings", status: "program", settings: { mode: "plan" } },
     { kind: "settings", status: "session", settings: { mode: "dontAsk" } },

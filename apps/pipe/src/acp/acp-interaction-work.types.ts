@@ -8,10 +8,13 @@ import type { TrackedTaskKind } from "./acp-task.types.ts";
  * it decides, and the same trace numbers it in the same order.
  */
 
-/** A piece of what `agy` wrote in its open turn, as it came. */
+/**
+ * A piece of what `agy` wrote in its open turn, as it came. `end`, with no text, when the message those pieces are of
+ * is whole though no call or turn's end says so, as an attempt thrown away is: what `agy` writes next is another.
+ */
 interface SaidFact extends FactHead {
   readonly kind: "said";
-  readonly status: "text" | "thinking";
+  readonly status: "text" | "thinking" | "end";
   readonly turn: string;
   readonly text: string;
 }
@@ -151,6 +154,8 @@ interface TaskEnding {
 /** What the drawer drew of a turn, and of the work beside it. */
 type TurnOutput =
   | { readonly kind: "text" | "thinking"; readonly text: string }
+  /** The open message was closed before a call or the turn's end closed it. */
+  | { readonly kind: "message-end" }
   /** A tool call begins: the turn's text before it was progress and not its reply. */
   | { readonly kind: "call" }
   | {
@@ -179,6 +184,7 @@ export type {
   RunningTask,
   SaidFact,
   SessionFact,
+  SettingsHeld,
   TaskEndedFact,
   TaskEnding,
   TaskOutcomeTold,

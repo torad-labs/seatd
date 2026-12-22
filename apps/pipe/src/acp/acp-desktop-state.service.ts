@@ -24,7 +24,10 @@ function sessionStateOf(state: AcpSessionState): SessionStateTold {
 }
 
 /** Tells Desktop the state the session is in now, on `live`'s session (the session's own unless given). */
-function tellSessionState(state: AcpSessionState, live: LiveSession | undefined = state.live): void {
+function tellSessionState(
+  state: AcpSessionState,
+  live: Pick<LiveSession, "sessionId"> | undefined = state.live,
+): void {
   if (live === undefined) {
     return;
   }
@@ -38,5 +41,20 @@ function tellSessionState(state: AcpSessionState, live: LiveSession | undefined 
   );
 }
 
+/**
+ * The action runner is done with a message. A turn that ended without a result, its message given back, left Desktop
+ * told it runs; that message may then be answered with no turn begun, as when no `agy` can be opened to run it, so what
+ * Desktop was told is put right here, `agy` open or not. While such a message still waits, its turn is open for Desktop.
+ */
+function tellStateAfterMessage(state: AcpSessionState): void {
+  const isOwedAgain = state.queuedActions.some(
+    (action) => action.kind === "user" && action.isHeldByAgy === true,
+  );
+  if (state.isClosed || state.toldSessionState === undefined || isOwedAgain) {
+    return;
+  }
+  tellSessionState(state, state.live ?? { sessionId: state.resumeSessionId ?? state.earlySessionId });
+}
+
 export type { SessionStateTold };
-export { tellSessionState };
+export { tellSessionState, tellStateAfterMessage };

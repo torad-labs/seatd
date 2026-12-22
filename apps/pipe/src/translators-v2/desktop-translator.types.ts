@@ -65,6 +65,8 @@ interface PendingControl {
   readonly requestedValue?: string;
 }
 
+type SessionStateTold = "idle" | "running" | "requires_action";
+
 /** What the translator knows of one Desktop session, for the parts that speak for it. */
 interface DesktopHost {
   readonly context: TranslatorSessionContext | undefined;
@@ -77,8 +79,8 @@ interface DesktopHost {
   readonly pendingControls: Map<string, PendingControl>;
   pendingClear: DesktopClearRequest | undefined;
   activeTurn: OpenTurn | undefined;
-  /** Desktop was told that the session waits for the person. */
-  isAwaitingPerson: boolean;
+  /** The state Desktop was last told the session is in. */
+  toldState: SessionStateTold;
   hasEmittedInit: boolean;
   model: string;
   /** The effort in force, once it is known. */
@@ -88,6 +90,8 @@ interface DesktopHost {
   contextTokens: number | undefined;
   /** How much context the model has, once it is known. */
   contextWindow: number | undefined;
+  /** The last of each running total the program told, by what it counts. */
+  readonly totals: Map<string, number>;
   /** What the last turn that ended used. */
   lastUse: TurnUse | undefined;
   /** When what is being told happened, by the stream's clock. */
@@ -105,4 +109,13 @@ interface DesktopHost {
   ): TranslatorAction;
 }
 
-export type { DesktopHost, DesktopSetting, LiveMessage, OpenPromptCard, OpenTurn, PendingControl, TurnUse };
+export type {
+  DesktopHost,
+  DesktopSetting,
+  LiveMessage,
+  OpenPromptCard,
+  OpenTurn,
+  PendingControl,
+  SessionStateTold,
+  TurnUse,
+};

@@ -63,9 +63,9 @@ async function finishPromptTurn(
   let hasClearedBusy = false;
   try {
     const settlement = settlePeerHandoff(state, live, { answer, original, uuid, handoff });
-    // An `agy` that ended lost its turn and every ask still open on it, before the cards close for Desktop.
+    // An `agy` that ended lost every ask still open on it, before the cards close for Desktop.
     if (answer.kind === "ended") {
-      state.interaction.retire(live.connection);
+      state.interaction.release(live.connection);
     }
     // Cards close while the turn is still open: Desktop is told it runs until the turn's result says it ended.
     dropCards(state);
@@ -136,6 +136,22 @@ async function reopenUnlessStopped(
   }
 }
 
+/** The turn of the lost `agy` ends with its messages given back: the `agy` opened in its place is given them again. */
+function giveBackLostTurn(
+  state: AcpSessionState,
+  lost: LiveSession,
+  given: { readonly entry: QueuedUserAction; readonly joined: readonly QueuedUserAction[] },
+): void {
+  for (const { uuid } of given.joined) {
+    state.interaction.requeue(uuid, "to be given again");
+  }
+  state.interaction.endTurn(lost.connection, {
+    opener: given.entry.uuid,
+    outcome: "requeued",
+    stopReason: undefined,
+  });
+}
+
 async function reviveAndResendPrompt(
   state: AcpSessionState,
   deadLive: LiveSession,
@@ -158,6 +174,7 @@ async function reviveAndResendPrompt(
   dropCards(state);
   endSteerableTurn(state);
   moveTurn(state, "lost");
+  giveBackLostTurn(state, deadLive, options);
   detachDeadAcpSession(state, deadLive.connection);
   const revived = await reopenUnlessStopped(state, options.entry);
   restorePromptContext(state, options.saved);

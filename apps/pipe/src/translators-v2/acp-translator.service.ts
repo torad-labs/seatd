@@ -9,7 +9,6 @@ import type {
 } from "@seatd/protocol/pipe-translators.types";
 import {
   acpConfigOptionsOf,
-  agentMessageChunkFrame,
   elicitationRpcFrame,
   jsonRpcError,
   jsonRpcResult,
@@ -19,6 +18,7 @@ import {
   taskFrame,
   taskUpdateFrame,
 } from "./acp-translator.policy.ts";
+import { answerTurn, answerUnrun } from "./acp-translator-answers.service.ts";
 import {
   type AcpClientHost,
   handleAcpClientRecord,
@@ -108,29 +108,6 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
       return emptyTranslatorOutput();
     }
     return handleAcpClientRecord(this, record);
-  }
-
-  onTurnEnded(fact: Extract<CoreFact, { readonly name: "turnEnded" }>): string[] {
-    const frames: string[] = [];
-    this.activeTurn = undefined;
-    if (fact.payload.status === "succeeded" && fact.payload.reply !== null && fact.payload.reply.length > 0) {
-      frames.push(agentMessageChunkFrame(this.sessionId, fact.payload.reply));
-    }
-    const { opener } = fact.payload;
-    if (opener !== null) {
-      const rpcId = this.pendingPrompts.get(opener);
-      if (rpcId !== undefined) {
-        this.pendingPrompts.delete(opener);
-        if (fact.payload.status === "succeeded") {
-          frames.push(jsonRpcResult(rpcId, { stopReason: "end_turn" }));
-        } else if (fact.payload.status === "interrupted") {
-          frames.push(jsonRpcResult(rpcId, { stopReason: "cancelled" }));
-        } else {
-          frames.push(jsonRpcError(rpcId, SERVER_ERROR_CODE, { message: fact.payload.status }));
-        }
-      }
-    }
-    return frames;
   }
 
   onPromptOpened(fact: Extract<CoreFact, { readonly name: "promptOpened" }>): string[] {
@@ -238,11 +215,13 @@ class AcpTranslatorState implements PipeTranslator, AcpClientHost {
     }
     const { fact } = event;
     switch (fact.name) {
+      case "input":
+        return { frames: answerUnrun(this, fact.payload), actions: [] };
       case "turnOpened":
         this.activeTurn = fact.payload.turn;
         return emptyTranslatorOutput();
       case "turnEnded":
-        return { frames: this.onTurnEnded(fact), actions: [] };
+        return { frames: answerTurn(this, fact.payload), actions: [] };
       case "promptOpened":
         return { frames: this.onPromptOpened(fact), actions: [] };
       case "promptSettled":

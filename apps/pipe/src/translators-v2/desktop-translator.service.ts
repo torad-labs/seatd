@@ -21,6 +21,7 @@ import type {
   OpenPromptCard,
   OpenTurn,
   PendingControl,
+  SessionStateTold,
   TurnUse,
 } from "./desktop-translator.types.ts";
 import { handleDesktopControlResponse, handlePromptFact } from "./desktop-translator-cards.service.ts";
@@ -28,6 +29,7 @@ import { handleDesktopControlRequest } from "./desktop-translator-controls.servi
 import { handleDesktopCoreFact } from "./desktop-translator-facts.service.ts";
 import { DesktopMessages } from "./desktop-translator-messages.service.ts";
 import { handleDesktopControlOutcome, refusePendingControls } from "./desktop-translator-outcomes.service.ts";
+import { noteSettings, UNSET } from "./desktop-translator-settings.service.ts";
 import { clearHandshakeFrames, type DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
 import { unrunMessageFrame } from "./desktop-translator-turn.policy.ts";
 import { endAbandoned, heldInterruptOf } from "./desktop-translator-turns.service.ts";
@@ -81,13 +83,14 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
   pendingClear: DesktopClearRequest | undefined;
   readonly messages = new DesktopMessages();
   readonly openCalls = new Set<string>();
-  isAwaitingPerson = false;
+  toldState: SessionStateTold = "idle";
   readonly openCards = new Map<string, OpenPromptCard>();
   readonly tasks = new Map<string, DesktopTaskRecord>();
   readonly pendingControls = new Map<string, PendingControl>();
   spendUsd = 0;
   contextTokens: number | undefined;
   contextWindow: number | undefined;
+  readonly totals = new Map<string, number>();
   lastUse: TurnUse | undefined;
   now = 0;
   live: LiveMessage | undefined;
@@ -95,9 +98,9 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
 
   constructor(options: DesktopTranslatorOptions = {}) {
     this.options = options;
-    this.model = options.model ?? "default";
+    this.model = options.model ?? UNSET;
     this.effort = options.effort;
-    this.permissionMode = options.permissionMode ?? "default";
+    this.permissionMode = options.permissionMode ?? UNSET;
     this.contextWindow = options.contextWindow;
   }
 
@@ -211,10 +214,14 @@ class DesktopTranslatorState implements PipeTranslator, DesktopHost {
       }
       return { frames: handleDesktopControlOutcome(this, event.receipt), actions: [] };
     }
-    if (event.kind !== "fact" || !isCoreFact(event.fact)) {
+    if (event.kind !== "fact") {
       return emptyTranslatorOutput();
     }
     const { fact } = event;
+    if (!isCoreFact(fact)) {
+      noteSettings(this, fact);
+      return emptyTranslatorOutput();
+    }
     this.now = event.at;
     if (fact.name === "promptOpened" || fact.name === "promptSettled") {
       return handlePromptFact(this, fact);

@@ -91,7 +91,7 @@ function shown(state: string): TraceEvent {
 }
 
 test("a Stop while Desktop is shown the session running is that turn's and owes none; once shown idle, it owes", () => {
-  const whileRunning = bothWays([OPENED, USER_1, shown("running"), ...stop("d-2")]);
+  const whileRunning = bothWays([OPENED, USER_1, shown("running"), ...stop("d-2"), shown("idle")]);
   const onceIdle = bothWays([OPENED, USER_1, shown("running"), shown("idle"), ...stop("d-2")]);
   expect([whileRunning, onceIdle]).toEqual([
     [[], []],

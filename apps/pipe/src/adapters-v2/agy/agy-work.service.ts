@@ -140,11 +140,12 @@ class AgyWork {
   used(fact: TurnUsedFact): void {
     const { billed, context, tokens, durationMs, window, model } = fact;
     const parts = { ...tokens };
+    const hasCount = (count: number | undefined): count is number => count !== undefined && count > 0;
     const about = {
       scope: `${this.turns.source.generation}:${fact.turn}`,
       ...(isName(model) && { model }),
     };
-    if (billed !== undefined && billed > 0) {
+    if (hasCount(billed)) {
       this.#use({
         ...about,
         quantity: billed,
@@ -154,7 +155,7 @@ class AgyWork {
         parts,
       });
     }
-    if (context !== undefined && context > 0) {
+    if (hasCount(context)) {
       this.#use({
         ...about,
         quantity: context,
@@ -172,6 +173,8 @@ class AgyWork {
       measurement: "time",
       mode: "incremental",
       provenance: "turn",
+      // Counts by kind that make up no total bill nobody, so they go with the one fact that is no count of tokens.
+      ...(!(hasCount(billed) || hasCount(context)) && Object.values(parts).some(hasCount) && { parts }),
     });
   }
 

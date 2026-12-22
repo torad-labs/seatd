@@ -12,7 +12,7 @@ import {
   toolUseEvents,
   writtenBlockOf,
 } from "../acp/acp-message-events.policy.ts";
-import type { DesktopHost, LiveMessage } from "./desktop-translator.types.ts";
+import type { DesktopHost, LiveMessage, OpenTurn } from "./desktop-translator.types.ts";
 import { framedWire } from "./translator-wire.policy.ts";
 
 /*
@@ -74,12 +74,35 @@ function closeLive(host: LiveHost, stopReason: string): string[] {
   ];
 }
 
+/** Closes the open message in the middle of its turn, which goes on. */
+function endMessage(host: LiveHost): string[] {
+  let stopReason = "pause_turn";
+  if (host.live?.blocks.some((block) => block.type === "tool_use") === true) {
+    stopReason = "tool_use";
+  }
+  return closeLive(host, stopReason);
+}
+
 function handleSaidFact(
   host: LiveHost,
-  { turn, kind, text }: Extract<CoreFact, { readonly name: "said" }>["payload"],
+  { turn, kind, text, isEnd = false }: Extract<CoreFact, { readonly name: "said" }>["payload"],
 ): string[] {
-  const { activeTurn } = host;
-  if (activeTurn?.turn !== turn || text.length === 0) {
+  if (host.activeTurn?.turn !== turn) {
+    return [];
+  }
+  const frames = write(host, host.activeTurn, { kind, text });
+  if (isEnd) {
+    frames.push(...endMessage(host));
+  }
+  return frames;
+}
+
+function write(
+  host: LiveHost,
+  turn: OpenTurn,
+  { kind, text }: { readonly kind: "text" | "thinking"; readonly text: string },
+): string[] {
+  if (text.length === 0) {
     return [];
   }
   const events: JsonRecord[] = [];
@@ -93,7 +116,7 @@ function handleSaidFact(
   events.push(blockDeltaEvent(live.blocks.length, kind, text));
   const frames = streamed(host, events);
   if (kind === "text") {
-    activeTurn.spoken += text;
+    turn.spoken += text;
   } else if (host.thinkingBeatAt === undefined || host.now - host.thinkingBeatAt >= THINKING_BEAT_MS) {
     host.thinkingBeatAt = host.now;
     frames.push(framedWire(thinkingTokensFrame(framesOf(host))));
