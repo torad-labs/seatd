@@ -1,4 +1,4 @@
-import type { TerminalTurnReading } from "@seatd/protocol/managed-pipes";
+import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { ManagedDeps } from "./task-store.port.ts";
@@ -23,8 +23,10 @@ function terminalOf(seat: SeatName): SeatName {
 
 const UNREAD: TerminalTurnReading = {
   state: "waiting",
+  at: null,
   isOpener: false,
   reply: null,
+  isInterrupted: false,
   others: [],
   reason: null,
   isUnsent: false,
@@ -64,14 +66,22 @@ function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading
   if (rules === undefined) {
     return unbound(`the harness profile of ${program} does not say how its transcript ends a turn`);
   }
-  // The transcript it was confirmed in is the one its turn is in, whatever session the program has begun since.
+  if (sent.state === "queued") {
+    return { ...UNREAD, state: "queued" };
+  }
   if (sent.claim === undefined) {
+    if (sent.state === "confirmed") {
+      return unbound("the message is too short to be told from others in the transcript");
+    }
     return UNREAD;
   }
-  return {
-    ...UNREAD,
-    ...deps.io.terminalTurn(sent.claim.path, { input: sent.text, from: sent.baselineBytes ?? 0, rules }),
-  };
+  // The transcript it was confirmed in is the one its turn is in, whatever session the program has begun since.
+  const { path, ordinal } = sent.claim;
+  const turn = deps.io.terminalTurn(path, { input: sent.text, ordinal, rules });
+  if (turn === undefined) {
+    return unbound("the transcript no longer holds the message");
+  }
+  return { ...UNREAD, ...turn };
 }
 
 export { TERMINAL_ADAPTER, terminalOf, terminalTurn };

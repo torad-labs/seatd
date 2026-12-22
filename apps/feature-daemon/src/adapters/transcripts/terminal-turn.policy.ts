@@ -1,7 +1,7 @@
-import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
+import type { TerminalTurnRules, TurnRecord } from "#features/harnesses/harness.types.ts";
 import { isRecordMatch } from "#kernel/record-rules.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
-import { extractAssistantText, extractUserText } from "./turn-extraction.policy.ts";
+import { extractAssistantText, extractUserText, turnIdOf } from "./turn-extraction.policy.ts";
 
 /*
  * What a program's own transcript says became of one input typed into its terminal: whether it is in the
@@ -9,20 +9,29 @@ import { extractAssistantText, extractUserText } from "./turn-extraction.policy.
  * says so. A quiet screen, an idle verdict or a prompt that came back is never the end of a turn.
  */
 
+interface Said {
+  /** The record that holds it, counted from the transcript's first. */
+  readonly at: number;
+  /** Normalized. */
+  readonly text: string;
+}
+
 interface TerminalTurn {
-  /** `waiting`: the input is not in the transcript yet. `running`: its turn has not ended. */
-  readonly state: "waiting" | "running" | "ended";
+  /** `running`: the turn has not ended. */
+  readonly state: "running" | "ended";
+  /** The input's own record. */
+  readonly at: number;
   /** Whether the input began the turn. One typed while the program was busy may join somebody else's. */
   readonly isOpener: boolean;
   /** The last thing the program said in the turn after the input; null when it said nothing. */
   readonly reply: string | null;
-  /** Every other input the turn took in with it or after it, in order, normalized. */
-  readonly others: readonly string[];
+  /** Whether somebody stopped the turn. */
+  readonly isInterrupted: boolean;
+  /** Every other input the turn took in with it or after it, in order. */
+  readonly others: readonly Said[];
 }
 
 type JsonRecord = Record<string, unknown>;
-
-const WAITING: TerminalTurn = { state: "waiting", isOpener: false, reply: null, others: [] };
 
 function recordOf(line: string): JsonRecord | undefined {
   try {
@@ -50,7 +59,7 @@ function saidIn(record: JsonRecord): string | undefined {
   return normalizeTranscriptText(text);
 }
 
-function matches(record: JsonRecord, rules: TerminalTurnRules["ended"]): boolean {
+function matches(record: JsonRecord, rules: readonly TurnRecord[]): boolean {
   return rules.some(({ match }) => isRecordMatch(record, match));
 }
 
@@ -91,60 +100,78 @@ class RunningTurn {
 }
 
 /** What an input's own record says besides it: words somebody added before it was sent, or an input sent with it. */
-function addedTo(record: JsonRecord | undefined, input: string): readonly string[] {
-  if (record === undefined) {
+function addedTo(record: JsonRecord, input: string, at: number): readonly Said[] {
+  const text = (saidIn(record) ?? "").replace(input, () => "").trim();
+  if (text.length === 0) {
     return [];
   }
-  const added = (saidIn(record) ?? "").replace(input, () => "").trim();
-  if (added.length === 0) {
-    return [];
-  }
-  return [added];
+  return [{ at, text }];
 }
 
-/** The turn after its input: one record more. */
-function followed(turn: TerminalTurn, record: JsonRecord): TerminalTurn {
-  const said = saidIn(record);
-  if (said !== undefined) {
-    return { ...turn, others: [...turn.others, said] };
+/** Whether a record repeats a turn of the user's that an earlier one holds: a queued message is written twice. */
+function isCopy(record: JsonRecord, seen: Set<string>): boolean {
+  const id = turnIdOf(record);
+  if (id === undefined) {
+    return false;
   }
-  if (record.isSidechain === true) {
-    return turn;
-  }
-  return { ...turn, reply: extractAssistantText(record) ?? turn.reply };
+  const isSeen = seen.has(id);
+  seen.add(id);
+  return isSeen;
+}
+
+/** The record of an input's occurrence, counted as its confirmation counted it (`transcript-scan.adapter.ts`). */
+function recordAt(
+  records: readonly JsonRecord[],
+  { text, ordinal }: { readonly text: string; readonly ordinal: number },
+): number | undefined {
+  const seen = new Set<string>();
+  const holders = [...records.keys()].filter((index) => {
+    const record = records[index];
+    const user = extractUserText(record);
+    return (
+      record !== undefined &&
+      user !== undefined &&
+      normalizeTranscriptText(user).includes(text) &&
+      !isCopy(record, seen)
+    );
+  });
+  return holders[ordinal - 1];
 }
 
 /**
- * The turn `input` is in. `before` are the whole lines there when it was sent and `since` those written after, so a text
- * sent twice is never found where it was first. `input` is normalized as the transcript's text is.
+ * The turn an input is in: `text`, normalized as the transcript's is, at the occurrence it was confirmed on. Undefined
+ * when the transcript no longer holds that occurrence, as one written afresh does not.
  */
 function terminalTurnIn(
-  transcript: { readonly before: readonly string[]; readonly since: readonly string[] },
-  input: string,
+  lines: readonly string[],
+  input: { readonly text: string; readonly ordinal: number },
   rules: TerminalTurnRules,
-): TerminalTurn {
-  const running = new RunningTurn(rules, recordsIn(transcript.before));
-  const records = recordsIn(transcript.since);
-  const entry = records.findIndex((record) => saidIn(record)?.includes(input) === true);
-  if (entry < 0) {
-    return WAITING;
+): TerminalTurn | undefined {
+  const records = recordsIn(lines);
+  const at = recordAt(records, input);
+  const own = records[at ?? records.length];
+  if (at === undefined || own === undefined) {
+    return undefined;
   }
-  for (const record of records.slice(0, entry)) {
-    running.add(record);
+  const seen = new Set<string>();
+  isCopy(own, seen);
+  const others = [...addedTo(own, input.text, at)];
+  let reply: string | null = null;
+  const before = new RunningTurn(rules, records.slice(0, at));
+  const turn = { at, isOpener: before.isUntold && own.type !== "attachment" };
+  for (const [index, record] of records.slice(at + 1).entries()) {
+    const end = rules.ended.find(({ match }) => isRecordMatch(record, match));
+    if (end !== undefined) {
+      return { ...turn, state: "ended", reply, isInterrupted: end.isInterrupted, others };
+    }
+    const text = saidIn(record);
+    if (text !== undefined && !isCopy(record, seen)) {
+      others.push({ at: at + 1 + index, text });
+    } else if (text === undefined && record.isSidechain !== true) {
+      reply = extractAssistantText(record) ?? reply;
+    }
   }
-  const isOpener = running.isUntold && records[entry]?.type !== "attachment";
-  const rest = records.slice(entry + 1);
-  const end = rest.findIndex((record) => matches(record, rules.ended));
-  const start: TerminalTurn = {
-    ...WAITING,
-    state: "running",
-    isOpener,
-    others: addedTo(records[entry], input),
-  };
-  if (end < 0) {
-    return rest.reduce(followed, start);
-  }
-  return { ...rest.slice(0, end).reduce(followed, start), state: "ended" };
+  return { ...turn, state: "running", reply, isInterrupted: false, others };
 }
 
 export type { TerminalTurn };

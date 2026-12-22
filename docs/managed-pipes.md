@@ -113,7 +113,8 @@ last words in `reason`; they are kept beside its directory in `DIRECTORY.stderr`
 
 A session whose template names the adapter `"terminal"` runs its program in a terminal instead of a pipe, so
 a person can take it over. The seat of the session holds a small bridge, and the program runs beside it in the
-terminal seat `SEAT-tty`: `seatd attach SEAT-tty` is all it takes to type there. Both end together.
+terminal seat `SEAT-tty`: `seatd attach SEAT-tty` is all it takes to type there. Both end together: a person
+who quits the program ends the session.
 
 ```ts
 template: {
@@ -132,7 +133,10 @@ last thing the program said.
   authorized: a workflow that needs a turn of its own inputs alone can see that this one is not.
 * An input waits while the program starts, shows a dialog or holds a person's draft. Nothing is typed over
   either, and it is offered again for as long as the session lives.
-* An input whose fate no transcript can tell is `uncertain`, and is never sent twice.
+* An input whose fate no transcript can tell is `uncertain`, and is never sent twice. One of fewer than four
+  characters always is, since it is inside too many others. As in any managed session, no further input goes in
+  after an uncertain one.
+* A turn that somebody stops at the terminal ends as `incomplete`, with no reply.
 * There is no `interrupt` and no prompt action. Those are for the person at the terminal.
 
 Codex must be started with `--no-daemon`. By default a server that all its windows share writes the

@@ -21,6 +21,8 @@ const TERMINAL = "writer-tty";
 const POLL_MS = 50;
 const THIRD = 3;
 const FOURTH = 4;
+/** Three facts for the first input, and the third for the next. */
+const SHORT_FATE = 6;
 /** The test waits for several turns, each read from a transcript that is looked at twice a second. */
 const TEST_MS = 60_000;
 
@@ -110,26 +112,50 @@ class TerminalSession {
   }
 }
 
+async function launched(): Promise<{ readonly host: SeatdClient; readonly row: Ready }> {
+  const place = await plainPlace("private");
+  cleanups.add(() => removePlace(place));
+  const program = await install(place);
+  const daemon = await bootPlainDaemon(place, SETTINGS);
+  cleanups.add(() => daemon.close());
+  const { host } = daemon;
+  const template = {
+    id: "scribe",
+    workspace: "shared",
+    cwd: place.home,
+    argv: [program],
+    adapter: "terminal",
+  } as const;
+  unwrap(await managed(host, { op: "launch", launchKey, session: "run-a:writer", seat: "writer", template }));
+  return { host, row: await ready(host) };
+}
+
+test(
+  "a session ends by itself once a person quits the program in its terminal",
+  async () => {
+    const { host, row } = await launched();
+    const session = new TerminalSession(host, row);
+    await session.say("first", "hello there");
+    expect(await session.fact("turnEnded", 1)).toMatchObject({ opener: "first", reply: "echo: hello there" });
+    // Too short for a transcript to tell it from others, so nothing is claimed of it, nor is it waited for.
+    await session.say("short", "yes");
+    expect(await session.fact("input", SHORT_FATE)).toEqual({ input: "short", status: "uncertain" });
+    await session.type("\u0004");
+    const until = Date.now() + DEADLINE;
+    let seats = unwrap(await host.list()).seats.length;
+    while (seats > 0 && Date.now() < until) {
+      await Bun.sleep(POLL_MS);
+      seats = unwrap(await host.list()).seats.length;
+    }
+    expect(seats).toBe(0);
+  },
+  TEST_MS,
+);
+
 test(
   "a session in a terminal reports its turns, a person can take it over, and its terminal ends with it",
   async () => {
-    const place = await plainPlace("private");
-    cleanups.add(() => removePlace(place));
-    const program = await install(place);
-    const daemon = await bootPlainDaemon(place, SETTINGS);
-    cleanups.add(() => daemon.close());
-    const { host } = daemon;
-    const template = {
-      id: "scribe",
-      workspace: "shared",
-      cwd: place.home,
-      argv: [program],
-      adapter: "terminal",
-    } as const;
-    unwrap(
-      await managed(host, { op: "launch", launchKey, session: "run-a:writer", seat: "writer", template }),
-    );
-    const row = await ready(host);
+    const { host, row } = await launched();
     const session = new TerminalSession(host, row);
 
     // Said before the program has drawn anything to type into.

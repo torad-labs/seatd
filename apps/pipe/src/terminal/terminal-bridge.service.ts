@@ -1,4 +1,4 @@
-import type { TerminalTurnReading } from "@seatd/protocol/managed-pipes";
+import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import { type LoopStep, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { Answer, TerminalDaemon, TerminalEvent, TerminalInput } from "./terminal-bridge.types.ts";
@@ -11,6 +11,8 @@ import type { Answer, TerminalDaemon, TerminalEvent, TerminalInput } from "./ter
 
 /** A transcript says nothing when it is written, so it is read this often while an input is out. */
 const LOOK_MS = 500;
+/** With nothing out, only the terminal's end is waited for, at every so many looks. */
+const IDLE_LOOKS = 4;
 
 interface Sent extends TerminalInput {
   readonly messageId: string;
@@ -18,9 +20,11 @@ interface Sent extends TerminalInput {
   readonly refusals: number;
 }
 
-/** Whether a text somebody said to the program is this input. Both are read with their whitespace collapsed. */
-function isOf(said: string, input: TerminalInput): boolean {
-  return said.includes(input.text.trim().replace(/\s+/gu, " "));
+type Said = TerminalTurnReading["others"][number];
+
+/** An input as a transcript's text is compared: with its whitespace collapsed. */
+function plain({ text }: TerminalInput): string {
+  return text.trim().replace(/\s+/gu, " ");
 }
 
 class TerminalBridge {
@@ -30,6 +34,7 @@ class TerminalBridge {
   readonly #waiting: Sent[] = [];
   #open: Sent | undefined;
   #others = 0;
+  #idleLooks = 0;
   /** Aborted once no more inputs come. */
   readonly #inputs = new AbortController();
 
@@ -93,15 +98,26 @@ class TerminalBridge {
     this.#inputs.abort();
   }
 
+  /** Until no more is to be followed, or the program has left its terminal and nothing more can be. */
   async follow(): Promise<void> {
     await runUntilDone(undefined, async (): Promise<LoopStep<undefined>> => {
-      if (this.#inputs.signal.aborted && this.isIdle) {
+      if (this.isIdle && (this.#inputs.signal.aborted || (await this.#isDeserted()))) {
         return { kind: "done" };
       }
       await this.look();
       await this.#pause();
       return { kind: "continue", next: undefined };
     });
+  }
+
+  async #isDeserted(): Promise<boolean> {
+    this.#idleLooks += 1;
+    if (this.#idleLooks < IDLE_LOOKS) {
+      return false;
+    }
+    this.#idleLooks = 0;
+    const alive = await this.#ask(() => this.#daemon.isAlive());
+    return this.isIdle && (alive.kind === "refused" || !alive.value);
   }
 
   /** Reads once what became of the turn that runs, or of the next input when none does. */
@@ -116,9 +132,9 @@ class TerminalBridge {
     } else if (this.#open === undefined && read.value.isUnsent && !this.#inputs.signal.aborted) {
       await this.#resend(subject);
     } else if (this.#open === undefined) {
-      this.#began(subject, read.value);
+      await this.#began(subject, read.value);
     } else {
-      this.#went(read.value);
+      await this.#went(read.value);
     }
   }
 
@@ -136,12 +152,12 @@ class TerminalBridge {
     }
   }
 
-  #began(subject: Sent, turn: TerminalTurnReading): void {
+  async #began(subject: Sent, turn: TerminalTurnReading): Promise<void> {
     if (turn.state === "unbound") {
       this.#lose(subject, turn.isUnsent);
       return;
     }
-    if (turn.state === "waiting") {
+    if (turn.state === "waiting" || turn.state === "queued") {
       return;
     }
     this.#waiting.shift();
@@ -152,23 +168,61 @@ class TerminalBridge {
     } else {
       this.#say({ event: "joined", input: subject.id });
     }
-    this.#went(turn);
+    await this.#went(turn);
   }
 
-  #went(turn: TerminalTurnReading): void {
-    for (const said of turn.others.slice(this.#others)) {
-      const index = this.#waiting.findIndex((input) => isOf(said, input));
-      const [steer] = this.#waiting.splice(index, Number(index >= 0));
-      if (steer === undefined) {
-        this.#say({ event: "person" });
-      } else {
-        this.#say({ event: "absorbed", input: steer.id });
-      }
+  /**
+   * Which waiting inputs a text said to the program holds: those whose own record it is. `isUnsure` when one that may
+   * have been typed has no record yet and could be it: the transcript will tell soon, and a guess could not be undone.
+   */
+  async #inputsIn(said: Said): Promise<{ readonly isUnsure: boolean; readonly inputs: readonly Sent[] }> {
+    const candidates = this.#waiting.filter((input) => said.text.includes(plain(input)));
+    const reads = await Promise.all(
+      candidates.map((input) => this.#ask(() => this.#daemon.turn(input.messageId))),
+    );
+    return {
+      isUnsure: reads.some((read) => read.kind === "answered" && read.value.state === "waiting"),
+      inputs: candidates.filter((_, index) => {
+        const read = reads[index];
+        return read?.kind === "answered" && read.value.at === said.at;
+      }),
+    };
+  }
+
+  /** Tells whose words a text was. False when that cannot be said yet. */
+  async #heard(said: Said): Promise<boolean> {
+    const { isUnsure, inputs } = await this.#inputsIn(said);
+    if (isUnsure) {
+      return false;
     }
-    this.#others = turn.others.length;
+    let left = said.text;
+    for (const input of inputs) {
+      left = left.replace(plain(input), () => "");
+      this.#waiting.splice(this.#waiting.indexOf(input), 1);
+      this.#say({ event: "absorbed", input: input.id });
+    }
+    if (left.trim().length > 0) {
+      this.#say({ event: "person" });
+    }
+    return true;
+  }
+
+  async #went(turn: TerminalTurnReading): Promise<void> {
+    const next = turn.others[this.#others];
+    if (next !== undefined) {
+      if (await this.#heard(next)) {
+        this.#others += 1;
+        await this.#went(turn);
+      }
+      return;
+    }
     if (turn.state === "ended" || turn.state === "unbound") {
       this.#open = undefined;
-      this.#say({ event: "ended", reply: turn.reply });
+      if (turn.isInterrupted) {
+        this.#say({ event: "ended", reply: null, isInterrupted: true });
+      } else {
+        this.#say({ event: "ended", reply: turn.reply });
+      }
     }
   }
 }

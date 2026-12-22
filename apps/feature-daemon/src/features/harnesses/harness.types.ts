@@ -37,9 +37,14 @@ export interface TurnRecord {
   readonly match: Readonly<Record<string, string>>;
 }
 
+export interface TurnEndRecord extends TurnRecord {
+  /** The turn was stopped, and what the program said last in it is no reply. */
+  readonly isInterrupted: boolean;
+}
+
 /** `terminalTurn`: the records that begin and end a turn, each known by its fields. */
 export interface TerminalTurnRules {
-  readonly ended: readonly TurnRecord[];
+  readonly ended: readonly TurnEndRecord[];
   /** What is written before this record in a turn is the program's own, however it is marked. */
   readonly opened?: readonly TurnRecord[] | undefined;
 }

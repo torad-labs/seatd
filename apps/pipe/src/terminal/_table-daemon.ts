@@ -1,10 +1,12 @@
-import type { TerminalTurnReading } from "@seatd/protocol/managed-pipes";
+import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { Answer, TerminalDaemon, TerminalInput } from "./terminal-bridge.types.ts";
 
 const WAITING: TerminalTurnReading = {
   state: "waiting",
+  at: null,
   isOpener: false,
   reply: null,
+  isInterrupted: false,
   others: [],
   reason: null,
   isUnsent: false,
@@ -16,6 +18,8 @@ class TableDaemon implements TerminalDaemon {
   readonly refused = new Set<string>();
   readonly sent: string[] = [];
   lost = 0;
+  /** For how many more looks the program is still there. */
+  leavesAfter = 0;
 
   #answer<Value>(answer: Answer<Value>): Promise<Answer<Value>> {
     if (this.lost > 0) {
@@ -31,6 +35,11 @@ class TableDaemon implements TerminalDaemon {
     }
     this.sent.push(input.id);
     return this.#answer({ kind: "answered", value: `m-${input.id}` });
+  }
+
+  isAlive(): Promise<Answer<boolean>> {
+    this.leavesAfter -= Number(this.leavesAfter > 0);
+    return this.#answer({ kind: "answered", value: this.leavesAfter > 0 });
   }
 
   turn(messageId: string): Promise<Answer<TerminalTurnReading>> {

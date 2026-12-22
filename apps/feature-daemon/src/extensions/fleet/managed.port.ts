@@ -1,13 +1,9 @@
 import type { ContainmentMembership } from "@seatd/host/containment-membership.port";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { JsonObject, JsonValue } from "@seatd/protocol/json-value.types";
-import type {
-  ManagedLaunch,
-  ManagedReply,
-  ManagedRequest,
-  TerminalTurnReading,
-} from "@seatd/protocol/managed-pipes";
+import type { ManagedLaunch, ManagedReply, ManagedRequest } from "@seatd/protocol/managed-pipes";
 import type { ActionKey, ActionReceipt, PipeAction } from "@seatd/protocol/pipe-actions.types";
+import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
@@ -92,8 +88,8 @@ interface ManagedIo {
   terminalRules(executable: string): TerminalTurnRules | undefined;
   terminalTurn(
     path: string,
-    query: { readonly input: string; readonly from: number; readonly rules: TerminalTurnRules },
-  ): Pick<TerminalTurnReading, "state" | "isOpener" | "reply" | "others">;
+    query: { readonly input: string; readonly ordinal: number; readonly rules: TerminalTurnRules },
+  ): Omit<TerminalTurnReading, "reason" | "isUnsent"> | undefined;
   /** What the launcher said last on its own account. */
   lastWords(record: Registration): string | undefined;
   prepare(record: Registration): void;

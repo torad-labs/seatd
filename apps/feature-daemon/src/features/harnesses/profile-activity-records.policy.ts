@@ -1,8 +1,13 @@
 import { isFields, optional, readFields, readText } from "@seatd/pipe-plan/profile-fields";
 import type { ActivityRecordRules } from "#kernel/activity-record.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
-import type { TerminalTurnRules, TurnRecord } from "./harness.types.ts";
-import { ACTIVITY_RECORD_KEYS, ACTIVITY_RULE_KEYS, TERMINAL_TURN_KEYS } from "./profile-keys.policy.ts";
+import type { TerminalTurnRules, TurnEndRecord, TurnRecord } from "./harness.types.ts";
+import {
+  ACTIVITY_RECORD_KEYS,
+  ACTIVITY_RULE_KEYS,
+  TERMINAL_TURN_KEYS,
+  TURN_END_KEYS,
+} from "./profile-keys.policy.ts";
 
 function readMatch(raw: unknown, at: string): Result<Readonly<Record<string, string>>, string> {
   if (!isFields(raw) || Object.keys(raw).length === 0) {
@@ -69,13 +74,37 @@ function readTurnRecords(raw: unknown, at: string): Result<readonly TurnRecord[]
   return ok(records);
 }
 
+function readTurnEnds(raw: unknown): Result<readonly TurnEndRecord[], string> {
+  const at = "terminalTurn.ended";
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return err(`${at} must be a nonempty list of records`);
+  }
+  const ends: TurnEndRecord[] = [];
+  for (const rawRule of raw) {
+    const rule = readFields(rawRule, { at: `${at}[]`, keys: TURN_END_KEYS });
+    if (!rule.ok) {
+      return rule;
+    }
+    const { interrupted = false } = rule.value;
+    if (typeof interrupted !== "boolean") {
+      return err(`${at}[].interrupted must be true or false`);
+    }
+    const match = readMatch(rule.value.match, `${at}[].match`);
+    if (!match.ok) {
+      return match;
+    }
+    ends.push({ match: match.value, isInterrupted: interrupted });
+  }
+  return ok(ends);
+}
+
 /** `terminalTurn`: at least one record must end a turn, or none of the program's ever would. */
 function readTerminalTurn(raw: unknown): Result<TerminalTurnRules, string> {
   const fields = readFields(raw, { at: "terminalTurn", keys: TERMINAL_TURN_KEYS });
   if (!fields.ok) {
     return fields;
   }
-  const ended = readTurnRecords(fields.value.ended, "terminalTurn.ended");
+  const ended = readTurnEnds(fields.value.ended);
   if (!ended.ok) {
     return ended;
   }

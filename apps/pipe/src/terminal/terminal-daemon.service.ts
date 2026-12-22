@@ -1,7 +1,7 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
 import { managed, type SeatdClient } from "@seatd/client/seatd-client";
-import type { TerminalTurnReading } from "@seatd/protocol/managed-pipes";
 import type { Result } from "@seatd/protocol/protocol-result";
+import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { Answer, TerminalDaemon, TerminalInput } from "./terminal-bridge.types.ts";
 
 type Connect = () => Promise<Result<SeatdClient, { readonly reason: string }>>;
@@ -82,6 +82,10 @@ class ConnectedTerminal implements TerminalDaemon {
     return this.#with(async (client) =>
       answerOf(await managed(client, { op: "terminalTurn", messageId }), (turn) => turn),
     );
+  }
+
+  isAlive(): Promise<Answer<boolean>> {
+    return this.#with(async (client) => answerOf(await client.alive(this.#seat), ({ isAlive }) => isAlive));
   }
 
   async stop(): Promise<void> {

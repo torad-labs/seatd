@@ -1,10 +1,21 @@
 import { expect, test } from "bun:test";
+import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
 import { terminalTurnIn } from "./terminal-turn.policy.ts";
 
-const CLAUDE = { ended: [{ match: { type: "system", subtype: "turn_duration" } }] };
-const CODEX = {
+const THIRD = 3;
+const STOPPED = "[Request interrupted by user]";
+const CLAUDE: TerminalTurnRules = {
+  ended: [
+    { match: { type: "system", subtype: "turn_duration" }, isInterrupted: false },
+    { match: { type: "user", "message.content.0.text": STOPPED }, isInterrupted: true },
+  ],
+};
+const CODEX: TerminalTurnRules = {
   opened: [{ match: { type: "turn_context" } }],
-  ended: [{ match: { type: "event_msg", "payload.type": "task_complete" } }],
+  ended: [
+    { match: { type: "event_msg", "payload.type": "task_complete" }, isInterrupted: false },
+    { match: { type: "event_msg", "payload.type": "turn_aborted" }, isInterrupted: true },
+  ],
 };
 
 function said(text: string, extra: object = {}): string {
@@ -19,25 +30,49 @@ function answered(text: string, extra: object = {}): string {
 }
 const END = JSON.stringify({ type: "system", subtype: "turn_duration" });
 
-function turnOf(since: readonly string[], input: string, before: readonly string[] = []): unknown {
-  return terminalTurnIn({ before, since }, input, CLAUDE);
+function turnOf(lines: readonly string[], text: string, ordinal = 1): ReturnType<typeof terminalTurnIn> {
+  return terminalTurnIn(lines, { text, ordinal }, CLAUDE);
 }
 
 test("a turn's reply is what the program said last before its record ends the turn", () => {
   const input = 'do {"id":"a"}';
   const lines = [answered("an older reply"), said(input), answered("first"), answered("done")];
-  expect(turnOf(lines.slice(0, 1), input)).toMatchObject({ state: "waiting" });
-  const running = { state: "running", isOpener: true, reply: "done", others: [] };
+  expect(turnOf(lines.slice(0, 1), input)).toBeUndefined();
+  const running = {
+    state: "running",
+    at: 1,
+    isOpener: true,
+    reply: "done",
+    isInterrupted: false,
+    others: [],
+  } as const;
   expect(turnOf(lines, input)).toEqual(running);
   const later = [...lines, END, said("later"), answered("not this")];
   expect(turnOf(later, input)).toEqual({ ...running, state: "ended" });
 });
 
-test("a text sent twice is read where it was sent last", () => {
-  const before = [said("continue"), answered("one"), END];
-  expect(turnOf([], "continue", before)).toMatchObject({ state: "waiting" });
-  const since = [said("continue"), answered("two"), END];
-  expect(turnOf(since, "continue", before)).toMatchObject({ isOpener: true, reply: "two" });
+test("a text sent twice is read at the occurrence it was confirmed on, and a copy of a record is no occurrence", () => {
+  const twice = [
+    said("continue", { uuid: "a" }),
+    answered("one"),
+    END,
+    said("continue", { uuid: "a" }),
+    said("continue", { uuid: "b" }),
+    answered("two"),
+    END,
+  ];
+  expect(turnOf(twice, "continue")).toMatchObject({ at: 0, reply: "one" });
+  expect(turnOf(twice, "continue", 2)).toMatchObject({ at: 4, reply: "two" });
+  expect(turnOf(twice, "continue", THIRD)).toBeUndefined();
+});
+
+test("a turn somebody stopped is told from one that was finished", () => {
+  const stopped = said("", { message: { role: "user", content: [{ type: "text", text: STOPPED }] } });
+  expect(turnOf([said("go"), answered("so far"), stopped, said("next")], "go")).toMatchObject({
+    state: "ended",
+    isInterrupted: true,
+    others: [],
+  });
 });
 
 test("what a person typed into the turn is told, and the program's own notes and helpers are not", () => {
@@ -54,9 +89,14 @@ test("what a person typed into the turn is told, and the program's own notes and
   ];
   expect(turnOf(lines, "go")).toEqual({
     state: "ended",
+    at: 0,
     isOpener: true,
     reply: null,
-    others: ["wait, stop", "a steer"],
+    isInterrupted: false,
+    others: [
+      { at: 4, text: "wait, stop" },
+      { at: 5, text: "a steer" },
+    ],
   });
   expect(turnOf(lines, "a steer")).toMatchObject({ isOpener: false });
 });
@@ -64,14 +104,19 @@ test("what a person typed into the turn is told, and the program's own notes and
 test("words added to an input before it was sent, and an input sent in one message with it, are told", () => {
   expect(turnOf([said("go and   end with plum"), answered("ok"), END], "go")).toMatchObject({
     isOpener: true,
-    others: ["and end with plum"],
+    others: [{ at: 0, text: "and end with plum" }],
   });
   const together = [said("first\nsecond"), said("third"), END];
-  expect(turnOf(together, "first")).toMatchObject({ others: ["second", "third"] });
+  expect(turnOf(together, "first")).toMatchObject({
+    others: [
+      { at: 0, text: "second" },
+      { at: 1, text: "third" },
+    ],
+  });
 });
 
 test("an input typed while a person's turn ran did not open it", () => {
-  expect(turnOf([said("go"), answered("ok"), END], "go", [said("mine first")])).toMatchObject({
+  expect(turnOf([said("mine first"), said("go"), answered("ok"), END], "go")).toMatchObject({
     state: "ended",
     isOpener: false,
   });
@@ -83,17 +128,21 @@ test("a Codex rollout ends its turn by its own record, and its instructions are 
       type: "response_item",
       payload: { type: "message", role, content: [{ type: "input_text", text }] },
     });
-  const since = [
+  const event = (type: string): string => JSON.stringify({ type: "event_msg", payload: { type } });
+  const lines = [
     message("user", "# AGENTS.md instructions"),
     JSON.stringify({ type: "turn_context", payload: {} }),
     message("user", "go"),
     message("assistant", "gone"),
-    JSON.stringify({ type: "event_msg", payload: { type: "task_complete" } }),
   ];
-  expect(terminalTurnIn({ before: [], since }, "go", CODEX)).toEqual({
-    state: "ended",
-    isOpener: true,
-    reply: "gone",
-    others: [],
+  const turn = { state: "ended", isOpener: true, reply: "gone", others: [] };
+  const input = { text: "go", ordinal: 1 };
+  expect(terminalTurnIn([...lines, event("task_complete")], input, CODEX)).toMatchObject({
+    ...turn,
+    isInterrupted: false,
+  });
+  expect(terminalTurnIn([...lines, event("turn_aborted")], input, CODEX)).toMatchObject({
+    ...turn,
+    isInterrupted: true,
   });
 });

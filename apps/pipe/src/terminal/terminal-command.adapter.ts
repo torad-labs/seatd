@@ -81,7 +81,8 @@ async function runTerminal(
   const stopping = Promise.withResolvers<void>();
   process.once("SIGTERM", stopping.resolve);
   process.once("SIGINT", stopping.resolve);
-  await Promise.race([Promise.all([sendAll(bridge), bridge.follow()]), stopping.promise]);
+  // Followed to its end once no more inputs come, or until the program leaves its terminal, which ends the session too.
+  await Promise.race([Promise.all([sendAll(bridge), stopping.promise]), bridge.follow(), stopping.promise]);
   await daemon.stop();
   return 0;
 }

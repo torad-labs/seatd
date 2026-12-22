@@ -33,6 +33,7 @@ export const PROFILE_KEYS: readonly string[] = [
   "screenState",
 ];
 export const TERMINAL_TURN_KEYS: readonly string[] = ["ended", "opened"];
+export const TURN_END_KEYS: readonly string[] = ["match", "interrupted"];
 export const PIPE_INBOX_KEYS: readonly string[] = [
   "message",
   "sendNow",

@@ -9,6 +9,7 @@ import { isJsonRecord } from "./json-shape.ts";
  */
 
 const PATH_SEPARATOR = ".";
+const LIST_PLACE = /^\d+$/u;
 
 /** One record rule, as the profile writes it. */
 interface RecordRule {
@@ -39,14 +40,17 @@ interface ToolUseRules {
   readonly inMessage?: readonly RecordRule[] | undefined;
 }
 
-/** The value at a field name, a dotted name reaching into objects. */
+/** The value at a field name, a dotted name reaching into objects, and by its number into a list. */
 function valueAt(record: unknown, field: string): unknown {
   let value: unknown = record;
   for (const part of field.split(PATH_SEPARATOR)) {
-    if (!isJsonRecord(value)) {
+    if (Array.isArray(value) && LIST_PLACE.test(part)) {
+      value = value[Number(part)];
+    } else if (isJsonRecord(value)) {
+      value = value[part];
+    } else {
       return undefined;
     }
-    value = value[part];
   }
   return value;
 }

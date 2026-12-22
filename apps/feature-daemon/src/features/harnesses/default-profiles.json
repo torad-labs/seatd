@@ -35,7 +35,19 @@
     "wakeText": null,
     "messageChannel": "claudePeer",
     "pipeAdapter": "claude-stream",
-    "terminalTurn": { "ended": [{ "match": { "type": "system", "subtype": "turn_duration" } }] },
+    "terminalTurn": {
+      "ended": [
+        { "match": { "type": "system", "subtype": "turn_duration" } },
+        {
+          "match": { "type": "user", "message.content.0.text": "[Request interrupted by user]" },
+          "interrupted": true
+        },
+        {
+          "match": { "type": "user", "message.content.0.text": "[Request interrupted by user for tool use]" },
+          "interrupted": true
+        }
+      ]
+    },
     "pipeUsage": "turn",
     "pipeTurn": {
       "type": "user",
@@ -351,7 +363,7 @@
       "opened": [{ "match": { "type": "turn_context" } }],
       "ended": [
         { "match": { "type": "event_msg", "payload.type": "task_complete" } },
-        { "match": { "type": "event_msg", "payload.type": "turn_aborted" } }
+        { "match": { "type": "event_msg", "payload.type": "turn_aborted" }, "interrupted": true }
       ]
     },
     "screenState": {

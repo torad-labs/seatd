@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { TerminalTurnReading } from "@seatd/protocol/managed-pipes";
 import { verifyInterfaceConformance } from "@seatd/protocol/pipe-conformance";
 import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
+import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import { TableDaemon, WAITING } from "./_table-daemon.ts";
 import { terminalAdapter } from "./terminal-adapter.service.ts";
@@ -98,14 +98,58 @@ test("a turn is told when the transcript shows it, and its reply when the transc
   expect(session.verdict()).toMatchObject({ ok: true });
 });
 
+const IDEA = { at: 1, text: "my own idea" };
+
 test("what a person typed is a contributor nobody authorized, and a steer sent here is the steer", async () => {
   const session = await new Session().start();
   await session.input("a", "go");
   await session.input("b", "mind   the tests");
-  await session.see("a", { others: ["my own idea"] });
-  await session.see("a", { state: "ended", reply: "ok", others: ["my own idea", "mind the tests"] });
+  session.daemon.turns.set("m-b", { ...RUNNING, at: 2, isOpener: false });
+  await session.see("a", { others: [IDEA] });
+  await session.see("a", { state: "ended", reply: "ok", others: [IDEA, { at: 2, text: "mind the tests" }] });
   expect(session.end()?.contributors).toEqual(["person:1:1", "b"]);
   expect(session.verdict()).toMatchObject({ ok: true });
+});
+
+test("a person's words that hold a steer are the person's, and the steer goes on to its own turn", async () => {
+  const session = await new Session().start();
+  await session.input("a", "go");
+  await session.input("b", "check logs");
+  session.daemon.turns.set("m-b", { ...WAITING, state: "queued" });
+  await session.see("a", { state: "ended", reply: "ok", others: [{ at: 1, text: "check logs later" }] });
+  expect(session.end()?.contributors).toEqual(["person:1:1"]);
+  await session.see("b", { state: "ended", at: 2, reply: "checked" });
+  expect(session.end()).toMatchObject({ opener: "b", contributors: [], reply: "checked" });
+  expect(session.verdict()).toMatchObject({ ok: true });
+});
+
+test("a turn is not told while a steer that was typed could be what was said in it", async () => {
+  const session = await new Session().start();
+  await session.input("a", "go");
+  await session.input("b", "check logs");
+  const turn = { state: "ended", reply: "ok", others: [{ at: 1, text: "check logs please" }] } as const;
+  await session.see("a", turn);
+  expect(session.end()).toBeUndefined();
+  session.daemon.turns.set("m-b", { ...RUNNING, at: 1, isOpener: false });
+  await session.see("a", turn);
+  // The word somebody added to it is somebody's.
+  expect(session.end()?.contributors).toEqual(["b", "person:1:1"]);
+  expect(session.verdict()).toMatchObject({ ok: true });
+});
+
+test("a turn stopped at the terminal has no reply, whatever was said in it", async () => {
+  const session = await new Session().start();
+  await session.input("a", "go");
+  await session.see("a", { state: "ended", reply: "so far", isInterrupted: true });
+  expect(session.end()).toMatchObject({ status: "incomplete", reply: null });
+  expect(session.verdict()).toMatchObject({ ok: true });
+});
+
+test("a session with nothing out ends when its program leaves the terminal", async () => {
+  const daemon = new TableDaemon();
+  daemon.leavesAfter = 2;
+  await new TerminalBridge(daemon, { timer: AT_ONCE, say: () => undefined }).follow();
+  expect(daemon.leavesAfter).toBe(0);
 });
 
 test("an input that joined a person's turn is absorbed, and that turn has no opener of ours", async () => {

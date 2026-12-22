@@ -1,7 +1,7 @@
 /*
  * A stand-in for a coding program at a terminal: an input box that it draws a while after it starts, a transcript it
  * keeps open, and one turn at a time. `hold` keeps its turn open until something more is said in it. The words it takes
- * the box away for, as a dialog does, are given back by any key.
+ * the box away for, as a dialog does, are given back by any key. Ctrl-D leaves it.
  */
 
 const COLUMNS = 80;
@@ -9,6 +9,7 @@ const START_MS = 700;
 const RULE = "─".repeat(COLUMNS);
 const PASTE_MARKS = ["\u001b[200~", "\u001b[201~"];
 const ENTER = "\r";
+const LEAVE = "\u0004";
 const QUESTION = "Pick one: 1. this 2. that";
 
 const folder = Bun.argv.at(-1) ?? "";
@@ -49,6 +50,9 @@ function take(text: string): void {
 }
 
 function typed(keys: string): void {
+  if (keys.includes(LEAVE)) {
+    process.exit(0);
+  }
   if (isAsking) {
     isAsking = false;
     return;

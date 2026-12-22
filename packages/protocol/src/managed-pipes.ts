@@ -6,6 +6,7 @@ import type { JsonObject, JsonValue } from "./json-value.types.ts";
 import { readPipeAction } from "./pipe-actions.ts";
 import type { ActionReceipt, PipeAction } from "./pipe-actions.types.ts";
 import { malformed, ok, type ParseResult } from "./protocol-result.ts";
+import { isTerminalTurn, type TerminalTurnReading } from "./terminal-turn.ts";
 
 /** The adapter a template asks for to get the one its program's harness profile names (`pipeAdapter`). */
 const PROFILE_ADAPTER = "profile";
@@ -62,18 +63,6 @@ type ManagedLaunch = Omit<Launch, "op" | "template"> & {
   readonly generation?: number;
   readonly child?: number;
 };
-/** What a program's transcript says became of a message typed into its terminal. */
-type TerminalTurnReading = Readonly<{
-  /** `unbound`: no record will ever say, and `reason` is why. `isUnsent`: the program was given nothing. */
-  state: "waiting" | "running" | "ended" | "unbound";
-  /** Whether the message began the turn, rather than joining one somebody else began. */
-  isOpener: boolean;
-  reply: string | null;
-  /** What else was said to the program in that turn, after the message. */
-  others: readonly string[];
-  reason: string | null;
-  isUnsent: boolean;
-}>;
 type Episode = Readonly<Record<"seat" | "episode", string>>;
 type Lineage = Episode & Partial<ManagedLaunch> & { readonly origin: string };
 type Bundle = Readonly<{ bundle: string; ids: readonly string[]; released: true | false }>;
@@ -246,18 +235,6 @@ function launch(row: JsonObject): boolean {
     (row.assignment === undefined || (isJsonObjectValue(row.assignment) && attempt(row.assignment)))
   );
 }
-const TURN_STATES: readonly unknown[] = ["waiting", "running", "ended", "unbound"];
-function isTerminalTurn(row: JsonObject): boolean {
-  return (
-    TURN_STATES.includes(row.state) &&
-    typeof row.isOpener === "boolean" &&
-    typeof row.isUnsent === "boolean" &&
-    (row.reason === null || typeof row.reason === "string") &&
-    (row.reply === null || typeof row.reply === "string") &&
-    Array.isArray(row.others) &&
-    row.others.every((other) => typeof other === "string")
-  );
-}
 function isReply<K extends Op>(op: K, row: JsonObject): row is JsonObject & ManagedReply<K> {
   switch (op) {
     case "launch":
@@ -287,7 +264,7 @@ function readManagedReply<K extends Op>(op: K, value: JsonValue): ParseResult<Ma
   return malformed("invalid managed pipe reply");
 }
 
-export type { ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate, TerminalTurnReading };
+export type { ManagedLaunch, ManagedReply, ManagedRequest, ManagedTemplate };
 export {
   MANAGED_CAPABILITY,
   MANAGED_UNKNOWN_BUNDLE,

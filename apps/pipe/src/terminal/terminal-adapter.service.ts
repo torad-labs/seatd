@@ -112,7 +112,7 @@ class TerminalFacts implements Protocol {
     return [this.#source.fact("input", { input, status }, { parents: [sent] })];
   }
 
-  #end(reply: string | null): AdapterFact[] {
+  #end(reply: string | null, detail?: string): AdapterFact[] {
     const open = this.#open;
     if (open === undefined) {
       return [];
@@ -126,7 +126,15 @@ class TerminalFacts implements Protocol {
     return [
       this.#source.fact(
         "turnEnded",
-        { turn, opener, contributors, unconfirmed: [], status, reply },
+        {
+          turn,
+          opener,
+          contributors,
+          unconfirmed: [],
+          status,
+          reply,
+          ...(detail !== undefined && { detail }),
+        },
         { parents: [id], evidence: "transcript" },
       ),
     ];
@@ -151,6 +159,9 @@ class TerminalFacts implements Protocol {
         return this.#gone(input, said.event);
       case "ended": {
         const { reply } = said;
+        if (said.isInterrupted === true) {
+          return this.#end(null, "the turn was interrupted at the terminal");
+        }
         if (typeof reply === "string") {
           return this.#end(reply);
         }
