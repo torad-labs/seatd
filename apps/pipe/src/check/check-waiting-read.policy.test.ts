@@ -212,6 +212,13 @@ test("an agent that answered such word before it read the message went on withou
   );
 });
 
+test("an agent that was given such word and never read the message fails", () => {
+  const answer = answerOf([...handedOver(), ...thoughtUntil(AT.lastThought), notice(STEP.read)]);
+
+  expect(answer.verdict).toBe("failed");
+  expect(verdicts(answer)[2]).toEqual(["read after the agent's last update", "failed"]);
+});
+
 test("a read that comes later than its bound after the agent's last update fails", () => {
   const lateRead = AT.lastThought + CHECK.bounds.readAfterUpdateMs + MS_PER_SECOND;
   const answer = answerOf([...handedOver(), ...thoughtUntil(AT.lastThought), read(lateRead), echo(lateRead)]);

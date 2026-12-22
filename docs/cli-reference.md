@@ -1928,12 +1928,12 @@ result, that is, within the turn.
 
 `mid-turn-thinking` sends its message 4 s into the thought the agent starts after its background command, and holds
 the order, never the thought's length: the message is given within `givenMs`; the agent's transcript shows it read
-as the step after the one it was in, with no step it started after the handover before it (word that a background
-command ended, which the check data's `notice` names, is no step of the agent's: agy writes all that waited for its
-step to end together, in the order it came); the read comes within
+as the step after the one it was in, with no step it started after the handover before it; the read comes within
 `readAfterUpdateMs` of the last thought, text or command the agent streamed before it; and Desktop is shown the
 message as taken in (its echo) no earlier than the read and within `echoMs` after it. The time from the
-send to the read is printed as information, with the step it waited behind.
+send to the read is printed as information, with the step it waited behind. What the agent is only told, such as
+that a background command ended, is no step of its own: agy writes all that waited for its step to end together, in
+the order it came. The check data's `notice` names those records.
 
 `held-at-stop` sends two messages 4 s into the same thought, each asking the agent to run `echo` with the message's own
 marker, and presses Stop 2 s later, before the agent reads them. It is judged by counts over the whole run, never by
