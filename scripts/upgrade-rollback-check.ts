@@ -5,7 +5,7 @@
  *   bun scripts/upgrade-rollback-check.ts --from DIR [--seats N]
  *
  * DIR is a checkout of the release, with its dependencies installed and its native library built. The release's
- * holder and daemon start first and launch N seats whose programs append each line they read to their own file.
+ * holder and daemon start first and launch N detached seats whose programs append each line they read to their own file.
  * Then, keeping the holder: the release daemon stops and this tree's daemon starts over the same root (the upgrade);
  * this tree's daemon stops and the release's starts again (the rollback); and this tree's starts once more. After
  * each step it checks that every seat still runs the process it had, and that its file reads every line written to it
@@ -17,7 +17,14 @@ import { createSeatdClient, type SeatdClient } from "../packages/client/src/seat
 import { DATABASE_SCHEMA } from "../packages/protocol/src/database-schema.ts";
 import { SEATD_VARIABLE } from "../packages/protocol/src/seatd-variables.ts";
 import { runCommand } from "./systemd-acceptance/systemd-scope-rig.ts";
-import { type Fleet, launch, seatsHold, textOf, until } from "./upgrade-rollback-seats.ts";
+import {
+  type Fleet,
+  launch,
+  loadBeforeHandover,
+  seatsHold,
+  textOf,
+  until,
+} from "./upgrade-rollback-seats.ts";
 
 const TRAILING_SLASH = /\/$/u;
 const HERE = Bun.fileURLToPath(new URL("..", import.meta.url)).replace(TRAILING_SLASH, "");
@@ -187,9 +194,11 @@ async function check(run: Run): Promise<readonly Step[]> {
     let host = await runDaemon(run, running, { tree: run.from, log: "daemon-release.log" });
     const fleet: Fleet = { pids: await launch(run, host), written: new Map() };
     await step(steps, "release daemon", () => seatsHold(run, host, { fleet, marker: "release" }));
+    await loadBeforeHandover(host, { fleet, marker: "release" });
     await endDaemon(running);
     host = await runDaemon(run, running, { tree: HERE, log: "daemon-upgraded.log" });
     await step(steps, "upgrade to this tree", () => seatsHold(run, host, { fleet, marker: "upgraded" }));
+    await loadBeforeHandover(host, { fleet, marker: "upgraded" });
     await endDaemon(running);
     await rollback(run, steps);
     host = await runDaemon(run, running, { tree: HERE, log: "daemon-again.log" });
