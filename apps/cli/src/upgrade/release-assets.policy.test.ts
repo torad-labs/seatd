@@ -3,6 +3,7 @@ import {
   archiveOf,
   checksumOf,
   libraryNameOf,
+  machinePlatformOf,
   releaseBaseOf,
   releaseFileUrl,
   releasePlatformOf,
@@ -32,6 +33,13 @@ describe("the files of a release", () => {
     });
     expect(libraryNameOf("darwin-arm64")).toBe("libseatd_screen.dylib");
     expect(libraryNameOf("linux-aarch64")).toBe("libseatd_screen.so");
+  });
+
+  test("an Intel build that Rosetta 2 translates is on a machine whose own archive is the arm64 one", () => {
+    const intel = { platform: "darwin", arch: "x64" };
+    expect(machinePlatformOf({ ...intel, isTranslated: true })).toBe("darwin-arm64");
+    expect(machinePlatformOf({ ...intel, isTranslated: false })).toBe("darwin-x86_64");
+    expect(machinePlatformOf({ platform: "linux", arch: "x64", isTranslated: false })).toBe("linux-x86_64");
   });
 
   test("files are under the base GitHub serves, or the one SEATD_RELEASE_URL names", () => {

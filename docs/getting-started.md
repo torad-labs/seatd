@@ -111,7 +111,8 @@ Build variations:
 - `scripts/build-pinned.sh [--archive NAME] [PROGRAM ...]` fetches the pinned Bun and Rust into `.toolchain/`
   (git-ignored), changes nothing else on the machine, and builds into `dist/rig-build/`. With `--archive` it also
   writes `dist/rig-archive/NAME.tar.gz` and its `.sha256`. It builds on Linux x86_64, Linux aarch64 and macOS
-  arm64.
+  arm64. In a shell that Rosetta 2 translates, where `uname -m` says `x86_64`, it still builds for Apple silicon;
+  `--arch darwin-x86_64` asks for an Intel build.
 
 ### Running from the source tree
 

@@ -11,6 +11,7 @@ import {
 } from "./pipe-exit-patience.service.ts";
 import { DEFAULT_DRAIN_GRACE_MS } from "./pipe-open-turn.service.ts";
 import type { RelaySink } from "./pipe-relay.types.ts";
+import { ProgramEnded } from "./pipe-relay-framing.policy.ts";
 import type { ChildExit, PipeRunDeps } from "./pipe-run.types.ts";
 import { createDrainTrigger, type DrainTrigger, type TimeoutOutcome } from "./pipe-stream-drain.service.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
@@ -149,8 +150,9 @@ class ChildCapture {
 
   /** Observe actual writes, including injections and replay. Bun closes a child's stdin when the
    * child exits, and a write then reaches no one, not even a descendant that kept the pipe. A write
-   * after the exit is passed on as it would be unobserved, to fail there, and never reported; one
-   * that was still going at the exit is reported as incomplete, never as data. */
+   * after the exit, or refused as the child ends, is passed on as it would be unobserved, to fail
+   * there, and never reported; one that was still going at the exit is reported as incomplete,
+   * never as data. */
   input(sink: RelaySink): RelaySink {
     return {
       write: async (bytes: Uint8Array): Promise<void> => {
@@ -167,7 +169,9 @@ class ChildCapture {
             this.incomplete("stdin");
           }
         } catch (error) {
-          this.incomplete("stdin");
+          if (!(error instanceof ProgramEnded)) {
+            this.incomplete("stdin");
+          }
           throw error;
         } finally {
           this.#writes -= 1;

@@ -87,6 +87,11 @@ export interface ProcessFacts {
    * thread still running, none, or a row the host would not show. A host that cannot tell leaves this out.
    */
   isExitedUnreaped?(pid: number): boolean;
+  /**
+   * True only where the host shows `pid` is a program for another processor that it translates: an Intel program on
+   * Apple silicon, under Rosetta 2. False proves nothing. A host that translates none leaves this out.
+   */
+  isTranslated?(pid: number): boolean;
   /** Its threads, each an opaque id, sorted: compared and counted, never read. A read of its own, as it costs more. */
   threads(pid: number): Read<readonly string[]>;
   /**

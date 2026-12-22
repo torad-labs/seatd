@@ -33,12 +33,14 @@ import {
   upgradeRefusal,
 } from "../upgrade/release-install.service.ts";
 import { compareReleaseVersions, parseReleaseVersion } from "../upgrade/release-version.policy.ts";
-import type { SwapName } from "../upgrade/swap-journal.policy.ts";
+import { moveOf, reasonToStay } from "../upgrade/stay-reason.policy.ts";
+import type { Placed } from "../upgrade/swap-journal.policy.ts";
 import { finishChange } from "../upgrade/upgrade-finish.service.ts";
 import {
   checkBlock,
   checkWire,
   noticeBlock,
+  type PlatformMove,
   recoveredBlock,
   recoveredWire,
   unchangedBlock,
@@ -53,12 +55,13 @@ import {
  */
 
 /**
- * What a test points elsewhere: the installed folder, the archive platform, where systemctl is and what says systemd
- * booted, and the host's processes and disk.
+ * What a test points elsewhere: the installed folder, the machine's archive platform and the one this build is of,
+ * where systemctl is and what says systemd booted, and the host's processes and disk.
  */
 interface UpgradeHost {
   readonly install?: OwnInstall | undefined;
   readonly platform?: string | undefined;
+  readonly builtPlatform?: string | undefined;
   readonly systemctlFolders?: readonly string[] | undefined;
   readonly systemdBooted?: string | undefined;
   readonly processes?: ProcessFacts | undefined;
@@ -70,23 +73,6 @@ interface UpgradeContext {
   readonly rootFlag: string | undefined;
   readonly report: ReportContext;
   readonly host?: UpgradeHost | undefined;
-}
-
-/** Why nothing needs doing to move to `target`, or undefined when it is a change; a rollback names none and always is. */
-function reasonToStay(mode: UpgradeMode, target: string | undefined): string | undefined {
-  const current = parseReleaseVersion(CLI_VERSION);
-  const wanted = parseReleaseVersion(target ?? "");
-  if (current === undefined || wanted === undefined) {
-    return undefined;
-  }
-  const order = compareReleaseVersions(wanted, current);
-  if (order === 0) {
-    return `seatd ${CLI_VERSION} is installed already`;
-  }
-  if (order < 0 && mode.kind === "latest") {
-    return `seatd ${CLI_VERSION} is newer than the latest release, ${target}; --to ${target} moves to it`;
-  }
-  return undefined;
 }
 
 /** `--check`: the current version, the latest, and whether the latest is newer. Nothing is downloaded but the answer. */
@@ -112,7 +98,11 @@ async function checkCommand(context: UpgradeContext): Promise<number> {
   const target = parseReleaseVersion(latest.value);
   const isNewer =
     current !== undefined && target !== undefined && compareReleaseVersions(target, current) > 0;
-  const check = { current: currentText, latest: latest.value, isNewer };
+  let move: PlatformMove | undefined;
+  if (installed.ok && recovered === undefined) {
+    move = moveOf(installed.value);
+  }
+  const check = { current: currentText, latest: latest.value, isNewer, move };
   if (!installed.ok && installed.error.error === "MANAGED_INSTALL") {
     return reportFailure(context.report, { failure: installed.error, result: checkWire(check) });
   }
@@ -183,7 +173,7 @@ async function replaceBuild(input: {
   readonly installed: Installed;
   readonly target: string | undefined;
   readonly context: UpgradeContext;
-}): Promise<Result<{ readonly to: string; readonly replaced: readonly SwapName[] }, CliFailure>> {
+}): Promise<Result<Placed, CliFailure>> {
   const { install, platform, disk } = input.installed;
   const staging = openStaging(install.folder);
   if (!staging.ok) {
@@ -207,7 +197,7 @@ async function replaceBuild(input: {
     if (!replaced.ok) {
       return replaced;
     }
-    return ok({ to: input.target, replaced: replaced.value });
+    return ok({ to: input.target, platform, replaced: replaced.value });
   } finally {
     // A swap cut off part way keeps its folder for the next run, which its journal names; any other is removed.
     if (!(await Bun.file(`${install.folder}/${JOURNAL_FILE}`).exists())) {
@@ -236,7 +226,7 @@ async function changeLocked(
   if (!target.ok) {
     return reportFailure(report, { failure: target.error });
   }
-  const stay = reasonToStay(mode, target.value);
+  const stay = reasonToStay(mode, { target: target.value, move: moveOf(installed) });
   if (stay !== undefined) {
     return reportSuccess(report, {
       wire: { changed: false, current: CLI_VERSION, target: target.value ?? null, reason: stay },
@@ -252,6 +242,7 @@ async function changeLocked(
   if (mode.kind === "rollback") {
     kind = "rolledBack";
   }
+  const { builtPlatform } = installed;
   using databases = databasesOf(installed, { rootFlag, env });
   return await finishChange(
     {
@@ -261,6 +252,7 @@ async function changeLocked(
       folder,
       previous: `${folder}/${PREVIOUS_FOLDER}`,
       replaced: changed.value.replaced,
+      move: moveOf({ builtPlatform, platform: changed.value.platform ?? builtPlatform }),
       executableName: MULTICALL_NAME,
       notice: installed.disk?.notice(),
     },

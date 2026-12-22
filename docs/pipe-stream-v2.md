@@ -118,8 +118,9 @@ proof. A `gap` says what is missing in its `reason` and `detail`:
 | `dropped` | Part of the journal was gone before a translator got to it, or the program, while it ran, did not take what was written to it. |
 | `torn-tail` | Recovery cut an unfinished last frame. |
 
-What is written to a program that has already ended leaves no gap and does not change its exit code. A
-message among it that its adapter had taken gets the outcome `uncertain`.
+What is written to a program that has already ended, or that closes its input as it ends, leaves no gap and
+does not change its exit code. A message among it that its adapter had taken gets the outcome `uncertain`. One
+the program ends in the middle of was written while it ran, and leaves the gap it always does.
 
 ## Files and disk
 
