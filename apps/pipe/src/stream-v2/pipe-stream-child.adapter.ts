@@ -1,8 +1,9 @@
 import type { PipeStreamV2Descriptor } from "@seatd/protocol/pipe-stream-v2.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import {
+  forwardToStderr,
+  forwardToStdout,
   writeStderrWithBackpressure,
-  writeStdoutWithBackpressure,
 } from "../pipe/pipe-output-writer.adapter.ts";
 import { childOf, sinkOf } from "../pipe/pipe-process.adapter.ts";
 import { createRelay, type Relay, type RelaySink } from "../pipe/pipe-relay.service.ts";
@@ -24,11 +25,11 @@ function forwardDescriptors(
     }
     forwardStream(capture, descriptor, readStreamWithDrain(capture.output(descriptor), { onChunk }));
   }
-  forward("stderr", writeStderrWithBackpressure);
+  forward("stderr", forwardToStderr);
   if (isRelayed) {
     return capture.output("stdout");
   }
-  forward("stdout", writeStdoutWithBackpressure);
+  forward("stdout", forwardToStdout);
   return undefined;
 }
 const STDERR_ENCODER = new TextEncoder();
