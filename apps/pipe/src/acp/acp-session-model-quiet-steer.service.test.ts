@@ -33,6 +33,22 @@ test("an own reply after the steer's read closes the open call even when its wor
   expect(desktopViewOf(found.trace.slice(0, at)).told).toBe("idle");
 });
 
+test("agy sends no late copy of a reply its transcript wrote after agy answered the prompt (seed -1526934263, shrunk)", async () => {
+  const found = await runQuietModel([
+    { kind: "user" },
+    { kind: "say", word: 0 },
+    { kind: "read" },
+    { kind: "user" },
+    { kind: "finish", end: "cancelled" },
+    { kind: "finish", end: "end_turn" },
+    { kind: "read" },
+    { kind: "reply" },
+    { kind: "quiet" },
+    { kind: "echo" },
+  ]);
+  expect(found.broken).toEqual([]);
+});
+
 test.each([
   [
     "the words of an ended turn a message was steered into",
