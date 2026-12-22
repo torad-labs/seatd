@@ -210,14 +210,14 @@ async function runMarked(
   const { child } = started;
   let signalTarget = (signal: string): void => child.signal(signal);
   deps.onSignal((signal) => signalTarget(signal));
+  const relayed = { ...input, child, planned, extraSuffix, isStdoutRelayed };
   if (plan.scope !== undefined && plan.argv[0] !== executable) {
     const arrival = await arrivalIn(deps, { child, scope: plan.scope });
     if (arrival.kind === "endedFirst") {
-      child.abandonOutput?.();
-      return await endedBeforeScope(deps, { client, plan, argv, mark }, arrival.exit);
+      return await endedBeforeScope(deps, { ...relayed, mark }, arrival.exit);
     }
   }
-  const attached = attachRelayedProgram(deps, { ...input, child, planned, extraSuffix, isStdoutRelayed });
+  const attached = attachRelayedProgram(deps, relayed);
   signalTarget = (signal: string): void => attached.program.signal(signal);
   return await runStarted(client, attached);
 }
