@@ -1497,7 +1497,7 @@ leaves open, a `next` line. Timestamps are milliseconds since the epoch. An unkn
 ### inbox
 
 ```
-seatd inbox send SEAT [--id KEY] [--from LABEL] [--now] [--wait] [TEXT... | -]
+seatd inbox send SEAT [--id KEY] [--from LABEL] [--program] [--now] [--wait] [TEXT... | -]
 seatd inbox pending SEAT
 seatd inbox cancel SEAT ID
 seatd inbox now SEAT ID
@@ -1510,7 +1510,8 @@ program). For a PTY it holds a whole prompt while a draft or a question on scree
 when the input box or turn state allows. It uses filesystem permissions, not a token. Help: `seatd inbox --help`.
 
 - **send**: `--id` defaults to a UUID, `--from` to `inbox` (both accept `=`). Words are joined; `-` or no words reads
-  stdin to EOF. Blank text is exit 2. The entire LF-delimited JSON request, including metadata, must fit in 65,536 UTF-8 bytes excluding the LF. Normally returns on `accepted`;
+  stdin to EOF. Blank text is exit 2. `--program` says a program wrote the message, not a person: a pipe seat's program
+  is told so where its profile says how, and a PTY seat is typed the same words either way. The entire LF-delimited JSON request, including metadata, must fit in 65,536 UTF-8 bytes excluding the LF. Normally returns on `accepted`;
   `--wait` returns on `entered` or an earlier final receipt (not on the agent's reply). `--now` requests promotion
   ahead of the running turn after acceptance; it can be refused while leaving the item queued.
 - **pending**: `count` counts non-final items; `messages` holds receipt records and can contain more entries.

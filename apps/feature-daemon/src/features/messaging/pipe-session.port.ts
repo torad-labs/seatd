@@ -32,7 +32,10 @@ export interface PipeSession {
   ): { readonly reason: string; readonly failureKind: "launcher-not-asking" } | undefined;
   targetSnapshot?(seat: SeatName): PipeTargetSnapshot;
   targetForGeneration?(seat: SeatName, generation: number): PipeTargetLookup;
-  /** Writes one message as a person's own turn under `uuid`; `isNow` sends it ahead of the running turn. */
+  /**
+   * Writes one message as a turn of its own under `uuid`; `isNow` sends it ahead of the running turn, and `isProgram`
+   * tells the program, where its profile says how, that no person wrote it.
+   */
   send(seat: SeatName, message: PipeMessageLine): Promise<PipeWrite>;
   /** Writes the program's request to take back the queued message of that uuid. */
   cancel(
@@ -63,6 +66,7 @@ export interface PipeMessageLine {
   readonly text: string;
   readonly uuid: string;
   readonly isNow: boolean;
+  readonly isProgram?: boolean | undefined;
   readonly target?: PipeTarget | undefined;
 }
 

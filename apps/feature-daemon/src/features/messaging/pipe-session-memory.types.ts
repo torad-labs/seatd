@@ -18,6 +18,7 @@ type WrittenLine =
       readonly text: string;
       readonly uuid: string;
       readonly isNow: boolean;
+      readonly isProgram?: boolean | undefined;
       readonly target?: PipeTarget | undefined;
     }
   | { readonly kind: "cancel"; readonly uuid: string }

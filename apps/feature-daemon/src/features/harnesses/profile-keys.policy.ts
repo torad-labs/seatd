@@ -37,6 +37,7 @@ export const TURN_END_KEYS: readonly string[] = ["match", "interrupted"];
 export const PIPE_INBOX_KEYS: readonly string[] = [
   "message",
   "sendNow",
+  "program",
   "cancel",
   "interrupt",
   "detach",

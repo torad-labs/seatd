@@ -70,6 +70,7 @@
         "priority": "now",
         "uuid": "{uuid}"
       },
+      "program": { "isSynthetic": true },
       "cancel": {
         "type": "control_request",
         "request_id": "{request}",

@@ -124,6 +124,7 @@ describe("the SQLite turn inbox's rows it did not write", () => {
     ["answers", "[1]"],
     ["seam", '{"kind":"terminal","nowOrder":0}'],
     ["seam", '{"kind":"pipe","uuid":"u","phase":"typing","isNow":false,"write":"none"}'],
+    ["seam", '{"kind":"pipe","uuid":"u","phase":"waiting","isNow":false,"isProgram":"yes","write":"none"}'],
     [
       "seam",
       '{"kind":"pipe","uuid":"u","phase":"waiting","isNow":false,"write":"none","mark":{"offset":"0"}}',

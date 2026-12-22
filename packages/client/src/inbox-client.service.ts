@@ -24,6 +24,8 @@ interface InboxTurnOptions {
   readonly id: string;
   readonly text: string;
   readonly from?: string | undefined;
+  /** A program wrote the text, not a person: the seat's program is told so, where its profile says how. */
+  readonly isProgram?: boolean | undefined;
   readonly isNow?: boolean | undefined;
   readonly isWaiting?: boolean | undefined;
 }
@@ -155,6 +157,7 @@ async function sendInboxTurn(
         id: options.id,
         text: options.text,
         ...(options.from !== undefined && { from: options.from }),
+        ...(options.isProgram === true && { program: true }),
       });
     },
     onLine: (answer: JsonObject): Result<InboxTurnResult, InboxClientFailure> | undefined =>

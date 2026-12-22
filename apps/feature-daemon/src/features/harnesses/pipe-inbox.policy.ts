@@ -12,7 +12,8 @@ import { PIPE_INBOX_KEYS } from "./profile-keys.policy.ts";
  * `pipeInbox` (34-seat-inbox.md section 14): what a pipe seat's inbox knows about its program, as profile data, so a
  * program that changes what it reads or writes needs only its profile. It names the lines seatd puts into the
  * program's input, each a JSON object whose string values `{text}`, `{uuid}`, `{request}` and `{toolUse}` take the
- * words, the message's uuid, seatd's request id and a running tool use's id; and the records of the program's
+ * words, the message's uuid, seatd's request id and a running tool use's id; `program`, what a message's line also
+ * holds when no person wrote it; and the records of the program's
  * transcript that say what became of a message: `started` (a turn of its own began on it), `absorbed` (the running
  * turn took it in), `dropped` (the program let it go unrun) and `queued` (its words wait in the program's queue);
  * `dequeued`, a record naming nothing that says a message left the queue, which ends a cancel's wait; and
@@ -77,7 +78,7 @@ function readOptionalLine(
 
 function readLines(
   fields: Fields,
-): Result<Pick<PipeInbox, "message" | "sendNow" | "cancel" | "interrupt" | "detach">, string> {
+): Result<Pick<PipeInbox, "message" | "sendNow" | "program" | "cancel" | "interrupt" | "detach">, string> {
   const message = readTemplate(fields.message, { at: "pipeInbox.message", slots: [TEXT_SLOT, UUID_SLOT] });
   if (!message.ok) {
     return message;
@@ -85,6 +86,10 @@ function readLines(
   const sendNow = readTemplate(fields.sendNow, { at: "pipeInbox.sendNow", slots: [TEXT_SLOT, UUID_SLOT] });
   if (!sendNow.ok) {
     return sendNow;
+  }
+  const program = readOptionalLine(fields.program, { at: "pipeInbox.program", slots: [] });
+  if (!program.ok) {
+    return program;
   }
   const cancel = readTemplate(fields.cancel, { at: "pipeInbox.cancel", slots: [UUID_SLOT, REQUEST_SLOT] });
   if (!cancel.ok) {
@@ -104,6 +109,7 @@ function readLines(
   return ok({
     message: message.value,
     sendNow: sendNow.value,
+    ...(program.value !== undefined && { program: program.value }),
     cancel: cancel.value,
     ...(interrupt.value !== undefined && { interrupt: interrupt.value }),
     ...(detach.value !== undefined && { detach: detach.value }),

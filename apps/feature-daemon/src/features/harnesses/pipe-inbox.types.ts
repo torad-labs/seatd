@@ -44,6 +44,11 @@ export interface PipeInbox {
   readonly message: PipeLineTemplate;
   /** The same message sent ahead of the running turn, under a new uuid: `{text}` and `{uuid}`. */
   readonly sendNow: PipeLineTemplate;
+  /**
+   * What `message` and `sendNow` also hold when a program wrote the message, so the program takes it for no person's
+   * words. It holds no slot, and never replaces a field of theirs. Absent: the program is not told.
+   */
+  readonly program?: PipeLineTemplate | undefined;
   /** Takes a queued message back by its uuid: `{uuid}` and `{request}`. */
   readonly cancel: PipeLineTemplate;
   /** Stops the running turn: `{request}`. Absent: seatd cannot stop the program's turns. */

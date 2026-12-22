@@ -10,8 +10,8 @@ const INBOX_USAGE_LINE: readonly [synopsis: string, summary: string] = [
 
 const INBOX_ACTIONS: readonly (readonly [synopsis: string, summary: string])[] = [
   [
-    "send <seat> [--id <key>] [--from <label>] [--now] [--wait] [<text...>|-]",
-    "enter a whole turn into the seat's box without clobbering drafts or dialogs; --now jumps ahead of the running turn; --wait blocks until the box takes the turn",
+    "send <seat> [--id <key>] [--from <label>] [--program] [--now] [--wait] [<text...>|-]",
+    "enter a whole turn into the seat's box without clobbering drafts or dialogs; --program says a program wrote it, not a person; --now jumps ahead of the running turn; --wait blocks until the box takes the turn",
   ],
   [
     "pending <seat>",

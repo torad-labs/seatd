@@ -67,11 +67,16 @@ async function write(
   }
 }
 
+/** A program's message goes in under the same line as a person's, with what the profile adds to say it is none. */
 function messageTemplate(inbox: PipeInbox, message: PipeMessageLine): PipeLineTemplate {
+  let template = inbox.message;
   if (message.isNow) {
-    return inbox.sendNow;
+    template = inbox.sendNow;
   }
-  return inbox.message;
+  if (message.isProgram === true) {
+    return { ...inbox.program, ...template };
+  }
+  return template;
 }
 
 function nothingRead(mark: PipeMark): PipeRead {

@@ -204,6 +204,8 @@ test.each([
   ],
   ["records with a kind missing", { ...ANOTHER_INBOX, records: { started: [], absorbed: [], dropped: [] } }],
   ["a detach with no place for the tool use", { ...ANOTHER_INBOX, detach: { stop: "{request}" } }],
+  ["a program's mark that takes the words", { ...ANOTHER_INBOX, program: { said: "{text}" } }],
+  ["a program's mark that is no object", { ...ANOTHER_INBOX, program: true }],
   ["a detach with no request id", { ...ANOTHER_INBOX, detach: { stop: "{toolUse}" } }],
   [
     "a rule that reads each item with nothing for the items to match",
