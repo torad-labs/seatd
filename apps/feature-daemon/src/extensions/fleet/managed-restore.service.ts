@@ -6,7 +6,7 @@ import type { ProgramRecord, Registration } from "./managed.port.ts";
 import { liveEpisode, save } from "./managed-observation.service.ts";
 import { launchDirectory } from "./managed-reservation.service.ts";
 import { afterLoss, begun, ended, isDue, type Loss, reserved, waiting } from "./managed-restore.policy.ts";
-import { endTerminal } from "./managed-terminal.service.ts";
+import { endTerminal, hasTerminalFinished } from "./managed-terminal.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 /*
@@ -37,13 +37,28 @@ function isEnding(deps: ManagedDeps, record: Registration): boolean {
   );
 }
 
-function howProgramEnded(exit: ProgramRecord["exit"]): string | undefined {
-  if (exit?.code !== undefined) {
-    return `its program exited with ${exit.code}`;
+/** Whether the program ended by itself and well, which is all that seatd takes for finished work. */
+function hasFinished(deps: ManagedDeps, record: Registration, program: ProgramRecord | undefined): boolean {
+  if (program?.exit === undefined || program.exit.isStopped) {
+    return false;
   }
+  if (program.isBridge) {
+    return hasTerminalFinished(deps, record);
+  }
+  return program.exit.code === 0;
+}
+function howProgramEnded(program: ProgramRecord | undefined): string | undefined {
+  const exit = program?.exit;
   if (exit?.signal !== undefined) {
     return `its program was ended by ${exit.signal}`;
   }
+  if (exit?.code === undefined) {
+    return;
+  }
+  if (exit.code === 0) {
+    return "its program was ended";
+  }
+  return `its program exited with ${exit.code}`;
 }
 
 function lostTo(reason: string): Loss {
@@ -64,18 +79,22 @@ function lossOf(deps: ManagedDeps, record: Registration): Loss {
   if (record.scope === undefined) {
     return unstarted(record);
   }
-  const exit = deps.io.program(record)?.exit;
-  if (exit?.code === 0) {
+  const program = deps.io.program(record);
+  if (hasFinished(deps, record, program)) {
     return { kind: "finished" };
   }
-  const id = parseSeatId(record.receipt.episode ?? "");
+  const { episode, status, reason } = record.receipt;
+  const id = parseSeatId(episode ?? "");
   if (id !== undefined && deps.episodes.get(id)?.terminal?.reason === "killed") {
     return { kind: "stopped" };
   }
   if (isOfEarlierBoot(deps, record)) {
     return lostTo("the host was restarted");
   }
-  return lostTo(howProgramEnded(exit) ?? "its launcher ended before its program");
+  if (status === "failed" && reason !== undefined) {
+    return lostTo(reason);
+  }
+  return lostTo(howProgramEnded(program) ?? "its launcher ended before its program");
 }
 
 /** Decides what a launch whose episode is over becomes. A launch that does not come back is left as it is. */
@@ -91,12 +110,10 @@ function judged(deps: ManagedDeps, store: TaskStore, record: Registration): Regi
   return withRestore(store, record, afterLoss(restore, lossOf(deps, record)));
 }
 
-/** Whether the launch is to be looked at again: it waits, or its lost episode is not over yet. */
-function isUnfinished({ receipt: { restore, status } }: Registration): boolean {
-  return (
-    restore?.state === "waiting" ||
-    (restore?.state === "armed" && (OVER.has(status) || status === "retiring"))
-  );
+/** Whether the launch is to be looked at again: it waits, or it is armed and this daemon holds no live episode of it. */
+function isUnfinished(deps: ManagedDeps, record: Registration): boolean {
+  const state = record.receipt.restore?.state;
+  return state === "waiting" || (state === "armed" && !liveEpisode(deps, record));
 }
 
 /** Whether this life of the pid may still run. Without its start, any process of the pid may be it. */
@@ -111,9 +128,16 @@ function mayRun(
   return now.kind !== "absent";
 }
 
+/** The program's process, while it may still be that one. */
+function runningProgram(deps: ManagedDeps, program: ProgramRecord | undefined): number | undefined {
+  const { pid, start, exit } = program ?? {};
+  if (pid !== undefined && exit === undefined && mayRun(deps, { pid, start })) {
+    return pid;
+  }
+}
 /** Ends what is left of a lost episode. Answers why something of it may still run, or nothing once none can. */
 async function remains(deps: ManagedDeps, record: Registration): Promise<string | undefined> {
-  const { scope, run } = record;
+  const { scope, run, start, pid: known } = record;
   const { io } = deps;
   if (scope === undefined || isOfEarlierBoot(deps, record)) {
     return;
@@ -121,27 +145,33 @@ async function remains(deps: ManagedDeps, record: Registration): Promise<string 
   if (run?.containment !== io.scopes.containment) {
     return "it was started under another service manager, which alone can say that it has ended";
   }
-  const pid = record.pid ?? io.launcherPid(record.receipt.directory);
-  if (pid === undefined) {
-    return "it is not known whether its launcher was started";
-  }
-  if (mayRun(deps, { pid, start: record.start })) {
-    return "its launcher may still be running";
+  if (known === undefined) {
+    // The daemon that started it did not live to say so. From here on, a launcher that has not begun never does.
+    io.fence(record);
   }
   if (!(await endTerminal(deps, record))) {
     return "its terminal is still ending";
   }
-  const program = io.program(record);
   // The program is the way to its own children where the host hides whose they are, but only while it is that program.
   let leader: number | undefined;
-  if (program?.start !== undefined && mayRun(deps, program)) {
-    leader = program.pid;
+  if (io.program(record)?.start !== undefined) {
+    leader = runningProgram(deps, io.program(record));
   }
   if ((await io.scopes.stop(scope, leader)) === "failed") {
     return "what it started could not be stopped";
   }
-  if (program !== undefined && program.exit === undefined && mayRun(deps, program)) {
+  const pid = known ?? io.launcherPid(record.receipt.directory);
+  if (pid !== undefined && mayRun(deps, { pid, start })) {
+    return "its launcher may still be running";
+  }
+  const program = io.program(record);
+  if (runningProgram(deps, program) !== undefined) {
     return "its program may still be running";
+  }
+  // systemd has ended whatever was in the scope. Session containment may not have seen a program nothing tells of.
+  const isUntold = program !== undefined && program.pid === undefined && program.exit === undefined;
+  if (isUntold && io.scopes.containment === "session") {
+    return "it is not known which process its program was";
   }
 }
 

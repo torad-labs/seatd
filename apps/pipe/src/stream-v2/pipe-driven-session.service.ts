@@ -6,7 +6,7 @@ import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
 import { createRelay } from "../pipe/pipe-relay.service.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { exitCodeOf } from "../pipe/pipe-relayed-run.service.ts";
-import type { PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
+import type { ChildExit, PipeChild, PipeRunDeps } from "../pipe/pipe-run.types.ts";
 import { readStreamWithDrain } from "../pipe/pipe-stream-drain.service.ts";
 import type { OpenTranslatorResult } from "../translators-v2/pipe-translator.service.ts";
 import { LiveDriver } from "./pipe-live-driver.service.ts";
@@ -57,6 +57,8 @@ interface DrivenOptions {
   readonly isManaged: boolean;
   /** Whether `program.json` says which process the program is, and how it ended once it has. */
   readonly isProgramRecorded: boolean;
+  /** Whether what is started is a bridge of seatd's own, whose exit says nothing of the program behind it. */
+  readonly isBridge: boolean;
   readonly processEvents: PipeStreamV2Options["processEvents"];
 }
 const FAILED = 1;
@@ -159,32 +161,57 @@ function saveCatalog({ adapter, directory, isManaged }: Configured, err: (line: 
   }
 }
 
+interface RecordedProgram {
+  readonly child: PipeChild;
+  readonly recorded: Promise<void> | undefined;
+}
 /**
- * Which process the program is, so that a daemon the launcher did not outlive can tell whether it still runs, and how it
- * ended: its own exit, not the launcher's, which may fail for reasons of its own.
+ * Starts the program and, for a session that may come back, writes down which process it is, so that a daemon the
+ * launcher did not outlive can tell whether it still runs, and how it ended: its own exit, not the launcher's, which may
+ * fail for reasons of its own. An exit after a signal to the launcher is one it was told to make, whatever its code.
  */
-function recordProgram(
+function startProgram(
   deps: PipeRunDeps,
-  { directory, isProgramRecorded }: DrivenOptions,
-  child: PipeChild,
-): Promise<void> | undefined {
+  { directory, isProgramRecorded, isBridge }: DrivenOptions,
+  start: () => PipeChild,
+): RecordedProgram {
   if (!isProgramRecorded) {
-    return undefined;
+    return { child: start(), recorded: undefined };
+  }
+  const path = `${directory}/program.json`;
+  // Said before it is started: a launcher killed right after that leaves a program nothing else tells of.
+  writePrivateJsonAtomic(path, { isBridge });
+  let child: PipeChild;
+  try {
+    child = start();
+  } catch (error) {
+    writePrivateJsonAtomic(path, { isBridge, exit: {} });
+    throw error;
   }
   const life = deps.processes?.identity(child.pid);
-  const program = { pid: child.pid, ...(life?.kind === "known" && { start: life.value.start }) };
-  const path = `${directory}/program.json`;
+  const program = { isBridge, pid: child.pid, ...(life?.kind === "known" && { start: life.value.start }) };
   writePrivateJsonAtomic(path, program);
-  return child.exited.then(({ code, signal }) => {
+  let ended: ChildExit | undefined;
+  let isStopped = false;
+  function writeEnd({ code, signal }: ChildExit): void {
+    const exit = { isStopped, ...(code !== undefined && { code }), ...(signal !== undefined && { signal }) };
     try {
-      writePrivateJsonAtomic(path, {
-        ...program,
-        exit: { ...(code !== undefined && { code }), ...(signal !== undefined && { signal }) },
-      });
+      writePrivateJsonAtomic(path, { ...program, exit });
     } catch (error) {
       deps.err(`seatd-pipe: how the program ended was not recorded: ${describeError(error)}`);
     }
+  }
+  deps.onSignal(() => {
+    isStopped = true;
+    if (ended !== undefined) {
+      writeEnd(ended);
+    }
   });
+  const recorded = child.exited.then((exit) => {
+    ended = exit;
+    writeEnd(exit);
+  });
+  return { child, recorded };
 }
 
 async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Configured): Promise<number> {
@@ -204,13 +231,13 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
   let recorded: Promise<void> | undefined;
   try {
     saveCatalog(options, deps.err);
-    child = stream.start(argv, {
+    const start = {
       cwd: deps.cwd,
       env: environment(deps.env),
       isRelayed: handlesInput(options),
       isStdoutRelayed: adapter !== undefined || opened !== undefined,
-    });
-    recorded = recordProgram(deps, options, child);
+    };
+    ({ child, recorded } = startProgram(deps, options, () => stream.start(argv, start)));
     if (opened !== undefined) {
       translation = new Translation(opened.session, stream, {
         err: deps.err,

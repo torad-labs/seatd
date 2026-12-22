@@ -2,7 +2,6 @@ import { managed } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
-import { until } from "./_holder-activity-rig.ts";
 import { applied, launchKey, ready, settle } from "./_managed-pipe.ts";
 import {
   after,
@@ -17,6 +16,7 @@ import {
   pidIn,
   rewrite,
   SEAT,
+  terminalPid,
 } from "./_managed-restore.ts";
 
 /* What brings a managed session back (docs/managed-pipes.md), and that no episode of it starts beside another. */
@@ -45,6 +45,9 @@ test(
     expect(await applied(host)).toBe("applied");
     expect(unwrap(await host.deliveryStatus(sent.messageId)).state).toBe("confirmed");
     expect(unwrap(await managed(host, { op: "lineage", episode }))).toMatchObject({ launchKey, source });
+    // The caller may not have heard what became of it. Asking again does not send it to the next episode.
+    const again = unwrap(await host.sendMessage({ seat: SEAT, text: "remember", idempotencyKey: "brief" }));
+    expect(again).toMatchObject({ messageId: sent.messageId, state: "confirmed" });
 
     // Progress of the lost episode is not this one's.
     expect((await managed(host, { op: "progress", launchKey, episode })).ok).toBe(false);
@@ -117,19 +120,10 @@ test(
     const asked = launchOf(place, ["/bin/sleep", "600"]);
     unwrap(await managed(host, { ...asked, template: { ...asked.template, adapter: "terminal" } }));
     const first = await ready(host);
-    async function terminalPid(last?: number): Promise<number> {
-      return await until(async () => {
-        const rows = unwrap(await host.list()).seats;
-        const pid = rows.find((row) => row.seat === `${SEAT}-tty` && !row.hasExited)?.pid;
-        if (typeof pid === "number" && pid !== last) {
-          return pid;
-        }
-      }, "the session's terminal");
-    }
-    const before = await terminalPid();
+    const before = await terminalPid(host);
     process.kill(await pidIn(first, "launcher.pid"), "SIGKILL");
     const second = await after(host, first);
-    await terminalPid(before);
+    await terminalPid(host, before);
     expect(isThere(before)).toBe(false);
     await settle(host, second.episode);
   },

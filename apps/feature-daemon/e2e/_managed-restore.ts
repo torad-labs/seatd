@@ -6,6 +6,7 @@ import { openFleetStore } from "#adapters/sqlite/fleet.sqlite.ts";
 import type { Registration } from "../src/extensions/fleet/managed.port.ts";
 import type { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
+import { until } from "./_holder-activity-rig.ts";
 import { DEADLINE, launchKey, type Ready, ready } from "./_managed-pipe.ts";
 import {
   bootPlainDaemon,
@@ -55,10 +56,10 @@ async function inspect(host: SeatdClient): Promise<ManagedLaunch> {
 }
 /** The launch once `isMet` holds of it. */
 async function once(host: SeatdClient, isMet: (row: ManagedLaunch) => boolean): Promise<ManagedLaunch> {
-  const until = Date.now() + DEADLINE;
+  const deadline = Date.now() + DEADLINE;
   let row = await inspect(host);
   while (!isMet(row)) {
-    if (Date.now() > until) {
+    if (Date.now() > deadline) {
       throw new Error(`the launch stayed as ${JSON.stringify(row)}`);
     }
     await Bun.sleep(STEP);
@@ -72,11 +73,11 @@ async function after(host: SeatdClient, last: ManagedLaunch): Promise<Ready> {
   return await ready(host);
 }
 async function pidIn(row: ManagedLaunch, name: "launcher.pid" | "program.json"): Promise<number> {
-  const saved: number | { readonly pid: number } = await Bun.file(`${row.directory}/${name}`).json();
-  if (typeof saved === "number") {
-    return saved;
+  const said: number | { readonly pid: number } = await Bun.file(`${row.directory}/${name}`).json();
+  if (typeof said === "number") {
+    return said;
   }
-  return saved.pid;
+  return said.pid;
 }
 function isThere(pid: number): boolean {
   try {
@@ -90,22 +91,40 @@ function isThere(pid: number): boolean {
   }
 }
 async function gone(pid: number): Promise<void> {
-  const until = Date.now() + DEADLINE;
+  const deadline = Date.now() + DEADLINE;
   while (isThere(pid)) {
-    if (Date.now() > until) {
+    if (Date.now() > deadline) {
       throw new Error(`process ${pid} did not end`);
     }
     await Bun.sleep(STEP);
   }
 }
-/** Changes the saved launch while no daemon runs. */
-function rewrite(place: PlainPlace, change: (record: Registration) => Registration): void {
+type Store = ReturnType<typeof openFleetStore>;
+function inStore<T>(place: PlainPlace, use: (store: Store, record: Registration) => T): T {
   using store = openFleetStore(`${place.root}/${ROOT_FILE.database}.fleet`);
   const record = store.launch(launchKey);
   if (record === undefined) {
     throw new Error("no saved launch");
   }
-  store.saveLaunch(change(record));
+  return use(store, record);
+}
+/** The launch as it is saved. Unlike `inspect`, this does not make the daemon look at it. */
+function saved(place: PlainPlace): Registration {
+  return inStore(place, (_store, record) => record);
+}
+/** Changes the saved launch while no daemon runs. */
+function rewrite(place: PlainPlace, change: (record: Registration) => Registration): void {
+  inStore(place, (store, record) => store.saveLaunch(change(record)));
+}
+/** The program in the session's terminal, once it is another one than `last`. */
+async function terminalPid(host: SeatdClient, last?: number): Promise<number> {
+  return await until(async () => {
+    const rows = unwrap(await host.list()).seats;
+    const pid = rows.find((row) => row.seat === `${SEAT}-tty` && !row.hasExited)?.pid;
+    if (typeof pid === "number" && pid !== last) {
+      return pid;
+    }
+  }, "the session's terminal");
 }
 
 /** Kills what runs of a session whose daemon is gone. */
@@ -122,6 +141,7 @@ export {
   boot,
   gone,
   home,
+  inStore,
   inspect,
   isThere,
   killed,
@@ -132,4 +152,6 @@ export {
   pidIn,
   rewrite,
   SEAT,
+  saved,
+  terminalPid,
 };

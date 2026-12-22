@@ -158,4 +158,15 @@ function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading
   return { ...UNREAD, ...turn };
 }
 
-export { endingTerminal, endTerminal, hasTerminal, terminalTurn };
+/** Whether the program of a session's terminal ended by itself and well. The bridge beside it cannot tell. */
+function hasTerminalFinished(deps: Pick<ManagedDeps, "episodes">, record: Session): boolean {
+  if (!hasTerminal(record)) {
+    return false;
+  }
+  const last = deps.episodes.latestOf(terminalOf(record.seat));
+  return (
+    last?.label === record.source && last.terminal?.reason === "natural" && last.terminal.exit?.code === 0
+  );
+}
+
+export { endingTerminal, endTerminal, hasTerminal, hasTerminalFinished, terminalOf, terminalTurn };

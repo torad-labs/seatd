@@ -44,13 +44,14 @@ function openings(base: ManagedDeps): Openings {
     });
   }
   const deps: LaunchDeps = { ...base, onEnded: restore };
-  function once(open: Open, store: TaskStore, record: Registration): Promise<Registration> {
-    const key = record.request.launchKey;
+  function once(open: Open, store: TaskStore, asked: Registration): Promise<Registration> {
+    const key = asked.request.launchKey;
     const prior = opening.get(key);
     if (prior !== undefined) {
       return prior;
     }
-    const pending = open(deps, store, record);
+    // As it is now: the caller may have read it before something it waited for.
+    const pending = open(deps, store, store.launch(key) ?? asked);
     const done = pending.finally(() => {
       opening.delete(key);
     });
@@ -89,7 +90,7 @@ function openings(base: ManagedDeps): Openings {
           if (seen.receipt.restore?.state === "waiting") {
             seen = await once(restarted, store, seen);
           }
-          return isUnfinished(seen);
+          return isUnfinished(base, seen);
         } catch (error) {
           busy(base, error);
           return true;

@@ -159,6 +159,16 @@ function continues(deps: ManagedDeps, record: Registration, pid: number): boolea
     previous.pid === pid
   );
 }
+/** How long a launcher that a daemon was starting as it died may take to say that it is there. */
+const BEGIN_MS = 10_000;
+/** A launch whose launcher has not said which process it is. One that comes back is given up once that takes too long. */
+function unbegun(deps: ManagedDeps, store: TaskStore, record: Registration): Registration {
+  const age = deps.now() - (record.run?.at ?? 0);
+  if (record.receipt.restore === undefined || (age >= 0 && age <= BEGIN_MS)) {
+    return record;
+  }
+  return status(store, record, "failed", "seatd stopped while it was being started");
+}
 async function adopt(deps: LaunchDeps, store: TaskStore, record: Registration): Promise<Registration> {
   const {
     features: { seats },
@@ -170,7 +180,7 @@ async function adopt(deps: LaunchDeps, store: TaskStore, record: Registration): 
   }
   const pid = record.pid ?? io.launcherPid(receipt.directory);
   if (pid === undefined) {
-    return record;
+    return unbegun(deps, store, record);
   }
   const life = io.facts.identity(pid);
   if (

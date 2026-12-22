@@ -213,4 +213,43 @@ function fleetReceipt(deps: ManagedDeps, task: FleetTask): FleetTask | undefined
   return { ...task, messageId, deliveryState: verdict(store, row).state };
 }
 
-export { accepted, deliveryStatus, dispatchKey, fleetReceipt, type Intent, replay };
+function messageIdOf(
+  io: Pick<ManagedDeps["io"], "dispatchId">,
+  { source }: Pick<Registration, "source">,
+  id: string,
+): string {
+  return `managed:${io.dispatchId(JSON.stringify([source, id]))}`;
+}
+/** What became of a keyed message that went to an episode the launch has lost since: it is never sent to the next one. */
+async function replayEarlier(ctx: Context, record: Registration, intent: Intent): Promise<Reply | undefined> {
+  const { idempotencyKey } = intent;
+  if (idempotencyKey === null || record.receipt.restore === undefined) {
+    return;
+  }
+  const sent = ctx.store.earlier(record.request.launchKey).flatMap(({ source }) => {
+    const messageId = messageIdOf(ctx.deps.io, { source }, idempotencyKey);
+    const prior = ctx.store.delivery(messageId);
+    if (prior === undefined) {
+      return [];
+    }
+    return [{ prior, asked: { ...intent, messageId, source } }];
+  });
+  const [last] = sent;
+  if (last === undefined) {
+    return;
+  }
+  return (
+    (await replay(ctx, last.asked, last.prior)) ?? refuse("managed delivery belongs to an earlier receiver")
+  );
+}
+
+export {
+  accepted,
+  deliveryStatus,
+  dispatchKey,
+  fleetReceipt,
+  type Intent,
+  messageIdOf,
+  replay,
+  replayEarlier,
+};

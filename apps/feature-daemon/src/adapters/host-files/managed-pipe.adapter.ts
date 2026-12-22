@@ -114,8 +114,9 @@ function exitOf(value: unknown): ProgramRecord["exit"] {
   if (!isJsonRecord(value)) {
     return;
   }
-  const { code, signal } = value;
+  const { code, signal, isStopped } = value;
   return {
+    isStopped: isStopped === true,
     ...(typeof code === "number" && { code }),
     ...(typeof signal === "string" && { signal }),
   };
@@ -129,16 +130,21 @@ function program(record: Registration): ProgramRecord | undefined {
     isExpectedFsError: (error: unknown) =>
       error instanceof Error && "code" in error && error.code === "ENOENT",
   });
-  const pid = saved?.pid;
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1) {
+  if (saved === undefined) {
     return;
   }
-  const exit = exitOf(saved?.exit);
+  const { pid, start: life } = saved;
+  const exit = exitOf(saved.exit);
   return {
-    pid,
-    ...(typeof saved?.start === "string" && { start: saved.start }),
+    isBridge: saved.isBridge === true,
+    ...(typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 && { pid }),
+    ...(typeof life === "string" && { start: life }),
     ...(exit !== undefined && { exit }),
   };
+}
+/** A launcher makes its journal's folder itself, before it starts anything, and refuses one that is there. */
+function fence(record: Registration): void {
+  mkdirSync(record.receipt.directory, { mode: OWNER_DIR, recursive: true });
 }
 
 function historicalReceipt(
@@ -241,6 +247,7 @@ function managedFiles(options: {
   | "prepare"
   | "registration"
   | "program"
+  | "fence"
   | "credential"
   | "launcherPid"
   | "history"
@@ -261,6 +268,7 @@ function managedFiles(options: {
     prepare,
     registration,
     program,
+    fence,
     credential,
     usage,
     watchUsage,

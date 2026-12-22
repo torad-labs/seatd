@@ -16,6 +16,7 @@ import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
 import { type EpisodeExtensions, NO_EPISODE_EXTENSIONS } from "#features/seats/episode-extensions.port.ts";
 import { judgeProvider } from "#features/seats/provider-trust.policy.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { FeatureServices, VerbExtensionFactory } from "#server/feature-ports.port.ts";
 import type { VerbExtension } from "#server/verb-extension.port.ts";
 import { memoryAttemptStore } from "../extensions/attempt-leases/attempt-lease-store.memory.ts";
@@ -165,10 +166,9 @@ function managedBridge(
 ): {
   managedOf(features: FeatureServices): ManagedService;
   recoverManaged(): Promise<void>;
-  managedMessage(input: ManagedMessage): ReturnType<ManagedService["message"]>;
+  readonly managed: Pick<ManagedService, "message" | "stopped">;
 } {
   const { observer, now, store } = bindings;
-  const { episodes } = base.storage;
   const terminalTurns = new TerminalTurns();
   let managed: ManagedService | undefined;
   function managedOf(features: FeatureServices): ManagedService {
@@ -178,7 +178,7 @@ function managedBridge(
       sizeRefusalOf,
       failureKindOf,
       store,
-      episodes,
+      episodes: base.storage.episodes,
       now,
       note: (kind: string, id: string): void => observer.feed.note({ kind, id, at: now() }),
       io: {
@@ -221,7 +221,10 @@ function managedBridge(
   return {
     managedOf,
     recoverManaged: () => managed?.recover() ?? Promise.resolve(),
-    managedMessage: (input: ManagedMessage) => managed?.message(input),
+    managed: {
+      message: (input: ManagedMessage) => managed?.message(input),
+      stopped: (seat: SeatName) => managed?.stopped(seat),
+    },
   };
 }
 
@@ -232,7 +235,7 @@ export function supervisionOf(
 ): {
   readonly observer: ReturnType<typeof createFleetObserver>;
   recoverManaged(): Promise<void>;
-  managedMessage(input: ManagedMessage): ReturnType<ManagedService["message"]>;
+  readonly managed: Pick<ManagedService, "message" | "stopped">;
   readonly onActivityReading: ReturnType<typeof createTaskSignals>["sink"]["onActivityReading"];
   readonly extensions: DaemonExtensions;
 } {
@@ -255,14 +258,14 @@ export function supervisionOf(
     ledger: () => store(false),
     onPrompts: sink.onPromptCounts,
   });
-  const { managedOf, recoverManaged, managedMessage } = managedBridge(base, options, {
+  const { managedOf, recoverManaged, managed } = managedBridge(base, options, {
     observer,
     now,
     store,
   });
   return {
     recoverManaged,
-    managedMessage,
+    managed,
     observer,
     onActivityReading: sink.onActivityReading,
     extensions:

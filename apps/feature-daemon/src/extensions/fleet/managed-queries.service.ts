@@ -54,13 +54,19 @@ function lineage(ctx: Context, id: string): Reply {
 async function lookup(ctx: Context, record: Registration, id: string): Promise<Reply> {
   const { io } = ctx.deps;
   const { status } = record.receipt;
-  let receipt: ActionReceipt | null;
+  let receipt: ActionReceipt | null = null;
+  if (record.receipt.restore !== undefined && (record.scope === undefined || status === "reserved")) {
+    // This episode has no journal yet, and the ones before it have.
+    return found(earlierReceipt(ctx, record, id));
+  }
   if (status === "ready" || status === "registered") {
     receipt = await io.exchange(record, { lookup: { sender: record.seat, id } });
   } else {
     receipt = io.history(record, id);
   }
-  receipt ??= earlierReceipt(ctx, record, id);
+  return found(receipt ?? earlierReceipt(ctx, record, id));
+}
+function found(receipt: ActionReceipt | null): Reply {
   if (receipt === null) {
     return ok({ receipt: null });
   }

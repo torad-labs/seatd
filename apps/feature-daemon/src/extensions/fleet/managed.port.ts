@@ -42,10 +42,13 @@ interface LaunchRun {
 }
 /** The program under a launcher, by the launcher's own record of it. */
 interface ProgramRecord {
-  readonly pid: number;
+  /** Absent from the moment before it was started until it is known which process it is. */
+  readonly pid?: number;
   readonly start?: string;
-  /** How it ended, once the launcher saw it end. */
-  readonly exit?: { readonly code?: number; readonly signal?: string };
+  /** A bridge of seatd's own stands in for the program, and its exit is not the program's. */
+  readonly isBridge: boolean;
+  /** How it ended, once the launcher saw it end. `isStopped`: after the launcher was told to stop. */
+  readonly exit?: { readonly code?: number; readonly signal?: string; readonly isStopped: boolean };
 }
 interface Reservation {
   readonly owner: string;
@@ -119,6 +122,8 @@ interface ManagedIo {
   }): Promise<string | undefined>;
   /** What the launcher of a launch that comes back recorded of its program. */
   program(record: Registration): ProgramRecord | undefined;
+  /** Takes the place of the episode's journal, so that a launcher which has not begun by now never starts its program. */
+  fence(record: Registration): void;
   /** The host's current boot, where the host tells. */
   bootId(): string | undefined;
   /** Whether the user's service manager is stopping as a whole, and would end anything started now. */

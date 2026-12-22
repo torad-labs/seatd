@@ -11,6 +11,7 @@ import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler
 import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatGroup } from "#kernel/seat-group.ts";
+import type { SeatName } from "#kernel/seat-name.ts";
 import type { ExtensionCall, ExtensionVerb, VerbExtension } from "#server/verb-extension.port.ts";
 import { isManager } from "./fleet-access.policy.ts";
 import type { Registration } from "./managed.port.ts";
@@ -18,12 +19,13 @@ import { assign, bundle } from "./managed-bundle.service.ts";
 import { fleetReceipt } from "./managed-delivery.service.ts";
 import { busy, intercept, message } from "./managed-dispatch.service.ts";
 import { retire } from "./managed-launch.service.ts";
-import { observe } from "./managed-observation.service.ts";
+import { liveEpisode, observe } from "./managed-observation.service.ts";
 import { type Ensure, openings } from "./managed-openings.service.ts";
 import { identify, lineage, lookup } from "./managed-queries.service.ts";
 import { managedRecord, reserveLaunch, sameLaunch } from "./managed-reservation.service.ts";
 import { progressed } from "./managed-restore.policy.ts";
 import { endRestoring, withRestore } from "./managed-restore.service.ts";
+import { endStopped, ownStops } from "./managed-stops.service.ts";
 import { terminalTurn } from "./managed-terminal.service.ts";
 import { createManagedUsage, type ManagedUsage } from "./managed-usage.service.ts";
 import {
@@ -48,13 +50,17 @@ function namesLaunch(ctx: Context, { launchKey, episode }: Fence): boolean {
     (record.receipt.episode === episode || byEpisode(ctx, episode)?.request.launchKey === launchKey)
   );
 }
-function progress({ store }: Context, record: Registration): Reply {
+function progress({ store, deps }: Context, record: Registration): Reply {
   const { restore } = record.receipt;
   if (restore === undefined) {
     return refuse("managed launch does not come back");
   }
   if (restore.state === "ended") {
     return refuse("managed launch has ended");
+  }
+  if (restore.state !== "armed" || !liveEpisode(deps, record)) {
+    // Taken from a program that fails each time, it would never let the count reach the limit.
+    return refuse("managed episode is over");
   }
   return ok(withRestore(store, record, progressed(restore)).receipt);
 }
@@ -195,7 +201,9 @@ function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promis
     },
   };
 }
-function createManaged(deps: ManagedDeps): ManagedService {
+function createManaged(base: ManagedDeps): ManagedService {
+  const { features, isOwn } = ownStops(base.features);
+  const deps: ManagedDeps = { ...base, features };
   const { ensure, restore, close } = openings(deps);
   const usage = createManagedUsage(deps);
   async function run(caller: Principal, request: ManagedRequest): Promise<Reply> {
@@ -250,6 +258,12 @@ function createManaged(deps: ManagedDeps): ManagedService {
     receipt: (task: FleetTask) => fleetReceipt(deps, task),
     intercept: (request: FleetRequest, caller: Principal) => intercept(deps, request, caller),
     message: (input: ManagedMessage) => message(deps, input),
+    stopped(seat: SeatName): void {
+      const store = deps.store(false);
+      if (store !== undefined && !isOwn()) {
+        endStopped(store, seat);
+      }
+    },
   };
 }
 interface ManagedService {
@@ -259,6 +273,8 @@ interface ManagedService {
   receipt(task: FleetTask): FleetTask | undefined;
   intercept(request: FleetRequest, caller: Principal): Promise<Reply> | undefined;
   message(input: ManagedMessage): Promise<Reply> | undefined;
+  /** Somebody is stopping this seat, whether or not anything runs in it now. */
+  stopped(seat: SeatName): void;
 }
 
 export { createManaged, type ManagedService };
