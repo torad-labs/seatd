@@ -1,3 +1,4 @@
+import { SCOPE_VARIABLES } from "@seatd/host/scope-variables";
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import { envDenylistOf, isDenied, isSeatdOwnKey, isSeatIdentityKey } from "@seatd/protocol/seatd-environment";
 import type { Environment } from "@seatd/protocol/variable-names";
@@ -30,7 +31,11 @@ const RAW: AdapterCatalog = {
 };
 type Opened = Extract<OpenTranslatorResult, { ok: true }>;
 
-function environment(env: Environment): Record<string, string> {
+/**
+ * The launcher's environment as its program gets it. `isPlaced`: with where the daemon placed the session as well, by
+ * which a later look finds a program that outlived its launcher, on a host that keeps no grouping of processes.
+ */
+function environment(env: Environment, isPlaced: boolean): Record<string, string> {
   const deny = envDenylistOf(env);
   if (!deny.ok) {
     throw new Error(deny.error);
@@ -38,11 +43,9 @@ function environment(env: Environment): Record<string, string> {
   return Object.fromEntries(
     Object.entries(env).filter((entry): entry is [string, string] => {
       const [name, value] = entry;
-      return (
-        value !== undefined &&
-        (!isSeatdOwnKey(name) || isSeatIdentityKey(name)) &&
-        !isDenied(name, deny.value)
-      );
+      const isKept =
+        !isSeatdOwnKey(name) || isSeatIdentityKey(name) || (isPlaced && SCOPE_VARIABLES.includes(name));
+      return value !== undefined && isKept && !isDenied(name, deny.value);
     }),
   );
 }
@@ -233,7 +236,7 @@ async function drive(deps: PipeRunDeps, stream: PipeStreamV2Session, options: Co
     saveCatalog(options, deps.err);
     const start = {
       cwd: deps.cwd,
-      env: environment(deps.env),
+      env: environment(deps.env, options.isProgramRecorded),
       isRelayed: handlesInput(options),
       isStdoutRelayed: adapter !== undefined || opened !== undefined,
     };

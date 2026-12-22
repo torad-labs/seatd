@@ -30,8 +30,10 @@ test(
   async () => {
     const place = await home(cleanups);
     const { host } = await boot(cleanups, place);
-    // It goes on without its input, so that only seatd ends it once its launcher is gone.
-    unwrap(await managed(host, launchOf(place, ["/bin/sh", "-c", "cat; exec sleep 600"])));
+    // It goes on without its input, so that only seatd ends it once its launcher is gone. No program of the system's:
+    // macOS hides the environment of those, and seatd takes them for the session's more readily.
+    const staying = "process.stdin.resume(); setInterval(() => undefined, 1000)";
+    unwrap(await managed(host, launchOf(place, [process.execPath, "-e", staying])));
     const first = await ready(host);
     expect(first.restore).toEqual({ state: "armed", starts: 1, limit: LIMIT });
     const sent = unwrap(await host.sendMessage({ seat: SEAT, text: "remember", idempotencyKey: "brief" }));

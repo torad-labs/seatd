@@ -7,7 +7,6 @@ import { launchKey, ready, settle } from "./_managed-pipe.ts";
 import {
   after,
   boot,
-  gone,
   home,
   killed,
   launchOf,
@@ -102,16 +101,22 @@ test(
   "stopping the seat of a session that waits, or its terminal, ends it, and late progress is refused",
   async () => {
     const place = await home(cleanups);
+    const daemon = await boot(cleanups, place);
+    unwrap(await managed(daemon.host, launchOf(place)));
+    const first = await ready(daemon.host);
+    await daemon.kill();
+    await killed(first);
+    // It waits for good: a live process under the launcher's pid may be the launcher for all that is known.
+    rewrite(place, ({ start: _start, ...record }) => ({
+      ...record,
+      pid: process.pid,
+      receipt: { ...record.receipt, status: "exited" },
+    }));
     const { host } = await boot(cleanups, place);
-    unwrap(await managed(host, launchOf(place)));
-    const first = await ready(host);
-    process.kill(await pidIn(first, "program.json"), "SIGKILL");
-    await gone(await pidIn(first, "launcher.pid"));
     await once(host, (row) => row.restore?.state === "waiting");
     expect((await managed(host, { op: "progress", launchKey, episode: first.episode })).ok).toBe(false);
     // Nothing runs in the seat, so the answer may be that there was nothing to stop.
     await host.kill(SEAT);
-    await Bun.sleep(PAST_FIRST_WAIT_MS);
     expect(saved(place).receipt).toMatchObject({
       source: first.source,
       restore: { state: "ended", starts: 1, reason: "its seat was stopped" },
