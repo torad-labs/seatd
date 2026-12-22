@@ -41,12 +41,17 @@ async function findLegacyProof(path: string): Promise<ProofFinding> {
   }
 }
 
+/** The installed client's config: where it is, and what it holds. */
+interface ClientConfig {
+  readonly path: string;
+  readonly config: unknown;
+}
+
 /**
- * The root the installed client's config names, `client.json` in `$XDG_CONFIG_HOME/seatd` (else `~/.config/seatd`):
- * undefined when neither base is absolute, the file is absent, or it has no `root`. Unreadable config and invalid
- * roots are refusals, so a command never connects to a root it was not meant to.
+ * The installed client's config, `client.json` in `$XDG_CONFIG_HOME/seatd` (else `~/.config/seatd`): undefined when
+ * neither base is absolute or the file is absent. One that cannot be read is a refusal.
  */
-async function configuredClientRoot(env: Environment): Promise<Result<string | undefined, RootRefusal>> {
+async function readClientConfig(env: Environment): Promise<Result<ClientConfig | undefined, RootRefusal>> {
   let directory = env.XDG_CONFIG_HOME;
   if (directory?.startsWith("/") !== true) {
     const home = env.HOME?.trim();
@@ -56,15 +61,29 @@ async function configuredClientRoot(env: Environment): Promise<Result<string | u
     directory = `${home}/.config`;
   }
   const path = `${directory}/seatd/client.json`;
-  let config: unknown;
   try {
-    config = JSON.parse(await Bun.file(path).text());
+    return ok({ path, config: JSON.parse(await Bun.file(path).text()) });
   } catch (error) {
     if (isMissingFile(error)) {
       return ok(undefined);
     }
     return err({ kind: "unreadableProof", path, reason: fileErrorCause(error) });
   }
+}
+
+/**
+ * The root the installed client's config names: undefined when there is no config, or it has no `root`. Unreadable
+ * config and invalid roots are refusals, so a command never connects to a root it was not meant to.
+ */
+async function configuredClientRoot(env: Environment): Promise<Result<string | undefined, RootRefusal>> {
+  const read = await readClientConfig(env);
+  if (!read.ok) {
+    return read;
+  }
+  if (read.value === undefined) {
+    return ok(undefined);
+  }
+  const { path, config } = read.value;
   if (typeof config !== "object" || config === null || !("root" in config)) {
     return ok(undefined);
   }
@@ -147,4 +166,4 @@ function fileErrorCause(error: unknown): string {
   return `${code}: ${message}`;
 }
 
-export { fileErrorCause, findRoot, isMissingFile, placeRoot };
+export { fileErrorCause, findRoot, isMissingFile, placeRoot, readClientConfig };
