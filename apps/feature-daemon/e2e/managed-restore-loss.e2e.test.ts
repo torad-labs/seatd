@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 import { managed } from "@seatd/client/seatd-client";
 import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { createCleanups } from "./_cleanups.ts";
@@ -120,7 +119,7 @@ test(
     const first = await ready(daemon.host);
     await daemon.kill();
     await killed(first);
-    await rm(first.directory, { recursive: true });
+    expect(await Bun.spawn(["rm", "-r", "--", first.directory]).exited).toBe(0);
     rewrite(place, ({ start: _start, pid: _pid, run, receipt, ...record }) => {
       const { episode: _episode, origin: _origin, generation: _generation, child: _child, ...rest } = receipt;
       return { ...record, run: { ...run, at: Date.now() }, receipt: { ...rest, status: "reserved" } };

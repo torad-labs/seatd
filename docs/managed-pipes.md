@@ -79,13 +79,14 @@ await managed(client, { op: "progress", launchKey, episode });
 nothing here applies: a lost session stays lost, and its receipt has no `restore`.
 
 **What brings it back.** Any end but three: its program finished, the launch was retired, or somebody stopped its seat
-(`seatd kill`, `stop` or `done`), also while it waits. A program has finished when it exits with code 0 by itself. So a
-program that exits with another code, a signal, a killed launcher and a reboot all bring it back, and so does a program
-that exits with 0 because its launcher was told to stop, as when the host shuts down. In a
-[terminal session](#terminal-sessions) the program in the terminal counts, and stopping `SEAT-tty` ends the launch too.
-A program that seatd reaches through a bridge of its own (the `codex` and `agy` adapters) never counts as finished: only
-`retire`, a stop or the limit ends such a launch. A launch whose very first start is refused is `failed`, as any launch
-is, and is not tried again.
+(`seatd kill`, `stop` or `done`), also while it waits. A program has finished when it exits with code 0 by itself. So
+a program that exits with another code, a signal, a killed launcher and a reboot all bring it back, and so does a
+program that exits with 0 because its launcher was told to stop, as when the host shuts down. In a [terminal
+session](#terminal-sessions) the program in the terminal counts, and stopping `SEAT-tty` ends the launch too, unless
+the stop is limited to the episode label that the terminal carries, which is how the session itself ends it. A program
+that seatd reaches through a bridge of its own (the `codex` and `agy` adapters) never counts as finished: only
+`retire`, a stop or the limit ends such a launch. A launch whose very first start is refused is `failed`, as any
+launch is, and is not tried again.
 
 **What comes back** is a new episode of the same launch: the same key, session, seat, owner, folder, arguments and
 [group](#groups), under the same caps of its own scope. An `isolated` workspace is the one it had, with what is in it.

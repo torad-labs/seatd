@@ -190,7 +190,7 @@ function messagingOf(deps: FleetDeps, transcripts: TranscriptLookup): MessagingS
 /** What the server asks of managed sessions, and tells them. */
 interface ManagedSeam {
   readonly message: NonNullable<MessagingVerbPorts["managedMessage"]>;
-  stopped(seat: SeatName): void;
+  stopped(stop: { readonly seat: SeatName; readonly label: string | undefined }): void;
 }
 
 /** What the fleet is built from: the base and the seats beneath it, and where the daemon will be. */

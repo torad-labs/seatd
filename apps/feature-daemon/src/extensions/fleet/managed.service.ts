@@ -11,7 +11,6 @@ import type { ManagedMessage } from "#features/messaging/messaging-verbs.handler
 import type { ClientPrincipal, Principal } from "#kernel/principal.ts";
 import { err, ok, type Result } from "#kernel/result.ts";
 import { parseSeatGroup } from "#kernel/seat-group.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
 import type { ExtensionCall, ExtensionVerb, VerbExtension } from "#server/verb-extension.port.ts";
 import { isManager } from "./fleet-access.policy.ts";
 import type { Registration } from "./managed.port.ts";
@@ -25,7 +24,7 @@ import { identify, lineage, lookup } from "./managed-queries.service.ts";
 import { managedRecord, reserveLaunch, sameLaunch } from "./managed-reservation.service.ts";
 import { progressed } from "./managed-restore.policy.ts";
 import { endRestoring, withRestore } from "./managed-restore.service.ts";
-import { endStopped, ownStops } from "./managed-stops.service.ts";
+import { endStopped, type SeatStop } from "./managed-stops.service.ts";
 import { terminalTurn } from "./managed-terminal.service.ts";
 import { createManagedUsage, type ManagedUsage } from "./managed-usage.service.ts";
 import {
@@ -201,9 +200,7 @@ function managedVerb(run: (caller: Principal, request: ManagedRequest) => Promis
     },
   };
 }
-function createManaged(base: ManagedDeps): ManagedService {
-  const { features, isOwn } = ownStops(base.features);
-  const deps: ManagedDeps = { ...base, features };
+function createManaged(deps: ManagedDeps): ManagedService {
   const { ensure, restore, close } = openings(deps);
   const usage = createManagedUsage(deps);
   async function run(caller: Principal, request: ManagedRequest): Promise<Reply> {
@@ -258,10 +255,10 @@ function createManaged(base: ManagedDeps): ManagedService {
     receipt: (task: FleetTask) => fleetReceipt(deps, task),
     intercept: (request: FleetRequest, caller: Principal) => intercept(deps, request, caller),
     message: (input: ManagedMessage) => message(deps, input),
-    stopped(seat: SeatName): void {
+    stopped(stop: SeatStop): void {
       const store = deps.store(false);
-      if (store !== undefined && !isOwn()) {
-        endStopped(store, seat);
+      if (store !== undefined) {
+        endStopped(store, stop);
       }
     },
   };
@@ -274,7 +271,7 @@ interface ManagedService {
   intercept(request: FleetRequest, caller: Principal): Promise<Reply> | undefined;
   message(input: ManagedMessage): Promise<Reply> | undefined;
   /** Somebody is stopping this seat, whether or not anything runs in it now. */
-  stopped(seat: SeatName): void;
+  stopped(stop: SeatStop): void;
 }
 
 export { createManaged, type ManagedService };

@@ -1,44 +1,34 @@
 import type { SeatName } from "#kernel/seat-name.ts";
+import type { Registration } from "./managed.port.ts";
 import { endRestoring } from "./managed-restore.service.ts";
 import { hasTerminal, terminalOf } from "./managed-terminal.service.ts";
-import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
+import type { TaskStore } from "./task-store.port.ts";
 
-type Features = ManagedDeps["features"];
+/** A stop of a seat, as the root tells of every one. */
+interface SeatStop {
+  readonly seat: SeatName;
+  /** The episode label the stop was limited to. */
+  readonly label: string | undefined;
+}
 
 /**
- * The seats as managed sessions stop them themselves. The root tells of every kill of a seat, at once and before it
- * answers, and one of these is no wish of anybody's that the session stay away.
+ * Whether a stop is meant for the session. Its terminal is stopped under the session's source by the session itself,
+ * whose bridge and daemon end one with the other: that says nothing of whether the session is wanted.
  */
-function ownStops(features: Features): { features: Features; isOwn(): boolean } {
-  const { seats } = features;
-  let depth = 0;
-  return {
-    isOwn: () => depth > 0,
-    features: {
-      ...features,
-      seats: {
-        ...seats,
-        kill(seat: SeatName, label?: string): ReturnType<typeof seats.kill> {
-          depth += 1;
-          try {
-            return seats.kill(seat, label);
-          } finally {
-            depth -= 1;
-          }
-        },
-      },
-    },
-  };
+function isMeantFor(record: Registration, { seat, label }: SeatStop): boolean {
+  if (record.seat === seat) {
+    return true;
+  }
+  return hasTerminal(record) && terminalOf(record.seat) === seat && label !== record.source;
 }
 
 /** Somebody stopped a seat. The launch it is the session of, or the session's terminal of, never comes back. */
-function endStopped(store: TaskStore, seat: SeatName): void {
+function endStopped(store: TaskStore, stop: SeatStop): void {
   for (const record of store.openLaunches()) {
-    const isOfIt = record.seat === seat || (hasTerminal(record) && terminalOf(record.seat) === seat);
-    if (record.receipt.restore !== undefined && isOfIt) {
+    if (record.receipt.restore !== undefined && isMeantFor(record, stop)) {
       endRestoring(store, record.request.launchKey, "its seat was stopped");
     }
   }
 }
 
-export { endStopped, ownStops };
+export { endStopped, type SeatStop };

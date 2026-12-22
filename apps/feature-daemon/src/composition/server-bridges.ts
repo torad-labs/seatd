@@ -113,7 +113,7 @@ function createServerSeats(
       }
       told.cancelRecovery?.(seat);
       // Unlike `cancelRecovery`, not told of a wait for a spawn: a launcher that says it has started waits for its own.
-      told.fleet.managed?.stopped(seat);
+      told.fleet.managed?.stopped({ seat, label: episodeLabel });
       return seats.kill(seat, episodeLabel);
     },
   };

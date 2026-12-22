@@ -16,7 +16,6 @@ import { sizeRefusalOf } from "#features/messaging/messaging-verbs.handler.ts";
 import { type EpisodeExtensions, NO_EPISODE_EXTENSIONS } from "#features/seats/episode-extensions.port.ts";
 import { judgeProvider } from "#features/seats/provider-trust.policy.ts";
 import type { EpisodeId } from "#kernel/episode-id.ts";
-import type { SeatName } from "#kernel/seat-name.ts";
 import type { FeatureServices, VerbExtensionFactory } from "#server/feature-ports.port.ts";
 import type { VerbExtension } from "#server/verb-extension.port.ts";
 import { memoryAttemptStore } from "../extensions/attempt-leases/attempt-lease-store.memory.ts";
@@ -223,7 +222,7 @@ function managedBridge(
     recoverManaged: () => managed?.recover() ?? Promise.resolve(),
     managed: {
       message: (input: ManagedMessage) => managed?.message(input),
-      stopped: (seat: SeatName) => managed?.stopped(seat),
+      stopped: (stop: Parameters<ManagedService["stopped"]>[0]) => managed?.stopped(stop),
     },
   };
 }

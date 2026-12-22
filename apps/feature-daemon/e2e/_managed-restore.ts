@@ -127,11 +127,13 @@ async function terminalPid(host: SeatdClient, last?: number): Promise<number> {
   }, "the session's terminal");
 }
 
-/** Kills what runs of a session whose daemon is gone. */
+/** Kills what runs of a session whose daemon is gone. A program that reads its input ends with its launcher. */
 async function killed(row: ManagedLaunch): Promise<void> {
   const pids = [await pidIn(row, "launcher.pid"), await pidIn(row, "program.json")];
   for (const pid of pids) {
-    process.kill(pid, "SIGKILL");
+    if (isThere(pid)) {
+      process.kill(pid, "SIGKILL");
+    }
     await gone(pid);
   }
 }
