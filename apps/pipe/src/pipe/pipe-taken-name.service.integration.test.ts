@@ -21,7 +21,8 @@ import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
  * caller gave is the caller's to change.
  */
 
-const PICKED = ["project-claude", "project-claude-2", "project-claude-3"];
+const FIRST = "project-claude";
+const PICKED: readonly string[] = [FIRST, "project-claude-2", "project-claude-3"];
 /** How long the test gives a launcher to ask for a seat it should not, after it has the name to ask for. */
 const LATE_SETTLE_MS = 100;
 const WITHOUT_SEAT = "the program runs without a seat";
@@ -55,7 +56,22 @@ describe("a seat's name that another launcher took in the same moment", () => {
     });
   });
 
-  test("is not replaced once the deadline has passed: the program runs already, and no seat is asked for", async () => {
+  test("is not changed when the caller gave it: the launcher says so once, and the program runs", async () => {
+    await inScene({ pipeSpawn: withTaken([SEAT]) }, async ({ daemon, host, deps, lines }) => {
+      const running = runPipe(argvFor(daemon.root), deps);
+      await until(() => host.started.length === 1, "the program started without a seat");
+      host.started[0]?.end({ code: PROGRAM_EXIT, signal: undefined });
+      expect(await running).toBe(PROGRAM_EXIT);
+      expect(lines).toEqual([
+        `seatd-pipe: seatd refused the seat ${SEAT}: seat already spawned: ${SEAT}; ${WITHOUT_SEAT}`,
+      ]);
+      expect(daemon.sent("pipeSpawn")).toHaveLength(1);
+    });
+  });
+});
+
+describe("a seat's name still sought when the admission deadline passes", () => {
+  test("asks for no seat: the program runs already", async () => {
     await inScene({ pipeSpawn: withTaken(PICKED.slice(0, 1)) }, async ({ daemon, host, deps, lines }) => {
       const nameFor = async (input: UnnamedSeat): Promise<string> => {
         if (input.refused.size > 0) {
@@ -75,16 +91,20 @@ describe("a seat's name that another launcher took in the same moment", () => {
     });
   });
 
-  test("is not changed when the caller gave it: the launcher says so once, and the program runs", async () => {
-    await inScene({ pipeSpawn: withTaken([SEAT]) }, async ({ daemon, host, deps, lines }) => {
-      const running = runPipe(argvFor(daemon.root), deps);
+  test("is not looked for again when seatd says after the deadline that it is taken", async () => {
+    await inScene({ pipeSpawn: "never" }, async ({ daemon, host, deps, lines }) => {
+      const nameFor = (input: UnnamedSeat): Promise<string> => freeSeatNameIn(deps.cwd, input);
+      const argv = ["--root", daemon.root, "--", PROGRAM, ...PROGRAM_ARGS];
+      const running = runPipe(argv, { ...deps, nameFor });
+      await until(() => daemon.sent("pipeSpawn").length === 1, "the admission asked for");
+      host.passDeadline();
       await until(() => host.started.length === 1, "the program started without a seat");
+      daemon.offer(withTaken(PICKED)({ seat: FIRST }));
+      await Bun.sleep(LATE_SETTLE_MS);
       host.started[0]?.end({ code: PROGRAM_EXIT, signal: undefined });
       expect(await running).toBe(PROGRAM_EXIT);
-      expect(lines).toEqual([
-        `seatd-pipe: seatd refused the seat ${SEAT}: seat already spawned: ${SEAT}; ${WITHOUT_SEAT}`,
-      ]);
-      expect(daemon.sent("pipeSpawn")).toHaveLength(1);
+      expect(daemon.sent("list")).toHaveLength(1);
+      expect(lines).toHaveLength(1);
     });
   });
 });

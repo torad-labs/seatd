@@ -107,7 +107,7 @@ async function planNamed(
     }),
     read: readPipeSpawnResult,
   });
-  if (options.name === undefined && isNameTaken(planned, seat)) {
+  if (options.name === undefined && isNameTaken(planned, seat) && !isLate()) {
     return await planNamed(deps, input, new Set([...refused, seat]));
   }
   if (isClassified(options) && !client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {
