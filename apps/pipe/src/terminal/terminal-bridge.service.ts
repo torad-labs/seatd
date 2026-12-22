@@ -11,8 +11,8 @@ import type { Answer, TerminalDaemon, TerminalEvent, TerminalInput } from "./ter
 
 /** A transcript says nothing when it is written, so it is read this often while an input is out. */
 const LOOK_MS = 500;
-/** With nothing out, only the terminal's end is waited for, at every so many looks. */
-const IDLE_LOOKS = 4;
+/** The terminal may end at any time, in a turn too, and is asked about at every so many looks. */
+const LOOKS_APART = 4;
 
 interface Sent extends TerminalInput {
   readonly messageId: string;
@@ -34,7 +34,9 @@ class TerminalBridge {
   readonly #waiting: Sent[] = [];
   #open: Sent | undefined;
   #others = 0;
-  #idleLooks = 0;
+  #looks = 0;
+  /** The program has left its terminal: nothing more is typed, and its transcript grows no more. */
+  #isOver: boolean;
   /** Aborted once no more inputs come. */
   readonly #inputs = new AbortController();
 
@@ -45,6 +47,7 @@ class TerminalBridge {
     this.#daemon = daemon;
     this.#timer = options.timer;
     this.#say = options.say;
+    this.#isOver = false;
   }
 
   get isIdle(): boolean {
@@ -101,7 +104,11 @@ class TerminalBridge {
   /** Until no more is to be followed, or the program has left its terminal and nothing more can be. */
   async follow(): Promise<void> {
     await runUntilDone(undefined, async (): Promise<LoopStep<undefined>> => {
-      if (this.isIdle && (this.#inputs.signal.aborted || (await this.#isDeserted()))) {
+      if (await this.#isDeserted()) {
+        await this.#settle();
+        return { kind: "done" };
+      }
+      if (this.isIdle && this.#inputs.signal.aborted) {
         return { kind: "done" };
       }
       await this.look();
@@ -111,13 +118,39 @@ class TerminalBridge {
   }
 
   async #isDeserted(): Promise<boolean> {
-    this.#idleLooks += 1;
-    if (this.#idleLooks < IDLE_LOOKS) {
+    this.#looks += 1;
+    if (this.#looks < LOOKS_APART) {
       return false;
     }
-    this.#idleLooks = 0;
+    this.#looks = 0;
     const alive = await this.#ask(() => this.#daemon.isAlive());
-    return this.isIdle && (alive.kind === "refused" || !alive.value);
+    return alive.kind === "refused" || !alive.value;
+  }
+
+  /** Reads what the transcript still says of what is out. What it leaves open then will never be told. */
+  async #settle(): Promise<void> {
+    this.#isOver = true;
+    await runUntilDone(undefined, async (): Promise<LoopStep<undefined>> => {
+      const subject = this.#open ?? this.#waiting[0];
+      if (subject === undefined) {
+        return { kind: "done" };
+      }
+      const before = this.#progress;
+      await this.look();
+      if (this.#progress === before) {
+        this.#lose(subject, false);
+      }
+      return { kind: "continue", next: undefined };
+    });
+  }
+
+  /** Changes whenever something is told, and only then. */
+  get #progress(): string {
+    return JSON.stringify([this.#open?.id, this.#others, this.#waiting.map(({ id }) => id)]);
+  }
+
+  get #mayResend(): boolean {
+    return !(this.#isOver || this.#inputs.signal.aborted);
   }
 
   /** Reads once what became of the turn that runs, or of the next input when none does. */
@@ -129,7 +162,7 @@ class TerminalBridge {
     const read = await this.#ask(() => this.#daemon.turn(subject.messageId));
     if (read.kind === "refused") {
       this.#lose(subject, false);
-    } else if (this.#open === undefined && read.value.isUnsent && !this.#inputs.signal.aborted) {
+    } else if (this.#open === undefined && read.value.isUnsent && this.#mayResend) {
       await this.#resend(subject);
     } else if (this.#open === undefined) {
       await this.#began(subject, read.value);

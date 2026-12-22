@@ -1,6 +1,6 @@
 import { fstatSync } from "node:fs";
+import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
-import type { TerminalTurn } from "./terminal-turn.policy.ts";
 import { TurnReading } from "./terminal-turn-reading.policy.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
 import { NEWLINE_BYTE, readRange, sameBytes, withDescriptor } from "./transcript-bytes.adapter.ts";
@@ -13,6 +13,18 @@ const MAX_TRANSCRIPT_BYTES: number = MAX_TRANSCRIPT_MIB * KIBIBYTE * KIBIBYTE;
 const MARK_BYTES = 256;
 /** Turns followed at once. One whose bridge is gone is never asked about again, and makes room. */
 const MAX_FOLLOWED = 64;
+
+type Read = Omit<TerminalTurnReading, "reason" | "isUnsent">;
+
+/** Its line is still being written. A delivery is confirmed as soon as the line can be read, before it ends. */
+const UNFINISHED: Read = {
+  state: "waiting",
+  at: null,
+  isOpener: false,
+  reply: null,
+  isInterrupted: false,
+  others: [],
+};
 
 interface Query {
   readonly input: string;
@@ -70,10 +82,10 @@ class TerminalTurns {
     return undefined;
   }
 
-  read(path: string, { input, ordinal, rules }: Query): TerminalTurn | undefined {
+  read(path: string, { input, ordinal, rules }: Query): Read | undefined {
     const text = normalizeTranscriptText(input);
     const key = JSON.stringify([path, ordinal, text]);
-    return withDescriptor(path, (descriptor: number): TerminalTurn | undefined => {
+    return withDescriptor(path, (descriptor: number): Read | undefined => {
       const { dev, ino, size } = fstatSync(descriptor);
       if (size > MAX_TRANSCRIPT_BYTES) {
         throw new Error("the transcript is past what is read for one turn");
@@ -88,8 +100,12 @@ class TerminalTurns {
       const followed = readOn(descriptor, from, size);
       const { turn } = followed.reading;
       this.#followed.delete(key);
-      if (turn?.state === "running") {
+      const isUnfinished = turn === undefined && size > followed.offset;
+      if (turn?.state === "running" || isUnfinished) {
         this.#keep(key, followed);
+      }
+      if (isUnfinished) {
+        return UNFINISHED;
       }
       return turn;
     });

@@ -1,15 +1,10 @@
 import type { ProcessEvents } from "@seatd/host/process-events.port";
 import type { ProcessFacts, ProcessUse } from "@seatd/host/process-facts.port";
 import type { PipeProcessFrameBody } from "@seatd/protocol/pipe-stream-v2.types";
-import { type PipeTimer, within } from "../pipe/pipe-timer.service.ts";
+import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
 import type { PipeJournal } from "../stream-v2/pipe-journal.port.ts";
 import { sampleProcesses } from "../stream-v2/pipe-process-samples.service.ts";
 import { ProcessRecorder } from "./process-recorder.service.ts";
-
-/** How long the host's events may take to open. A launcher without them looks for itself. */
-const OPEN_MS = 1000;
-/** How long a program waits to be started for them. A daemon answers in a few of these; one that hangs costs no more. */
-const WATCHED_MS = 250;
 
 type Opening = Promise<ProcessEvents | undefined> | undefined;
 
@@ -19,7 +14,7 @@ interface Observed {
   readonly generation: number;
   readonly signals: ReadonlyMap<string, number>;
   readonly processes?: ProcessFacts | undefined;
-  /** The host's events, being opened; none where nobody asked for them. */
+  /** The host's events, once it is known whether there are any; none where nobody asked for them. */
   readonly processEvents?: Opening;
 }
 
@@ -38,11 +33,11 @@ function observeProcesses(run: Observed, pid: number): End {
     return sampled(run, pid);
   }
   const begin = async (): Promise<End> => {
-    const opened = await within(timer, processEvents, { milliseconds: OPEN_MS });
-    if (opened.kind === "timeout" || opened.value === undefined) {
+    const events = await processEvents;
+    if (events === undefined) {
       return sampled(run, pid);
     }
-    const recorder = new ProcessRecorder(opened.value, pid, {
+    const recorder = new ProcessRecorder(events, pid, {
       timer,
       signals: run.signals,
       processes: run.processes,
@@ -59,20 +54,10 @@ function observeProcesses(run: Observed, pid: number): End {
   };
 }
 
-/**
- * Waits until what runs below this launcher is followed. A program started before that may have started and ended
- * something nobody was told of. The wait is short, and the events are used all the same when they open after it.
- */
-async function untilWatched(timer: PipeTimer, opening: Opening): Promise<void> {
-  if (opening !== undefined) {
-    await within(timer, opening, { milliseconds: WATCHED_MS });
-  }
-}
-
 /** Lets go of events that no stream took over, so that they do not go on for a launch that records nothing. */
 async function releaseEvents(opening: Opening): Promise<void> {
   const events = await opening;
   events?.close();
 }
 
-export { observeProcesses, releaseEvents, untilWatched };
+export { observeProcesses, releaseEvents };

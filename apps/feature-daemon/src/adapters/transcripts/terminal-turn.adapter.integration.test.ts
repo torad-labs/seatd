@@ -1,5 +1,14 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  mkdtempSync,
+  openSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
 import { TerminalTurns } from "./terminal-turn.adapter.ts";
@@ -9,6 +18,8 @@ const RULES: TerminalTurnRules = {
 };
 const END = `${JSON.stringify({ type: "system", subtype: "turn_duration" })}\n`;
 const QUERY = { input: "go", ordinal: 1, rules: RULES } as const;
+/** Past what is looked at again to know the file. */
+const LONG = 1000;
 let folder = "";
 
 beforeAll(() => {
@@ -59,4 +70,28 @@ test("a transcript written afresh is read from its beginning, whether replaced, 
   expect(turns.read(path, QUERY)).toMatchObject({ at: 2 });
   writeFileSync(path, said("nothing of the kind"));
   expect(turns.read(path, QUERY)).toBeUndefined();
+});
+
+test("an input whose line has no end yet is waited for, not given up", () => {
+  const path = `${folder}/unfinished.jsonl`;
+  const turns = new TerminalTurns();
+  writeFileSync(path, said("before") + said("go").trimEnd());
+  expect(turns.read(path, QUERY)).toMatchObject({ state: "waiting", at: null });
+  appendFileSync(path, "\n");
+  expect(turns.read(path, QUERY)).toMatchObject({ state: "running", at: 1 });
+});
+
+test("what was read of a running turn's transcript is not read again", () => {
+  const path = `${folder}/long.jsonl`;
+  const turns = new TerminalTurns();
+  const old = said("a message long enough to hold the end of a turn in its place");
+  writeFileSync(path, old + said("go") + answered("a long answer ".padEnd(LONG)));
+  expect(turns.read(path, QUERY)).toMatchObject({ at: 1, isOpener: false });
+  // Only a reader that begins again could see that the first line now ends a turn.
+  const descriptor = openSync(path, "r+");
+  writeSync(descriptor, `${END.trimEnd()}${" ".repeat(old.length - END.length)}\n`, 0);
+  closeSync(descriptor);
+  appendFileSync(path, answered("more"));
+  expect(turns.read(path, QUERY)).toMatchObject({ at: 1, isOpener: false, reply: "more" });
+  expect(new TerminalTurns().read(path, QUERY)).toMatchObject({ at: 1, isOpener: true });
 });

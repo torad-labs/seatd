@@ -67,7 +67,7 @@ export default workflow("publish", flow(
 - `steers` on an agent names the roles that may add to its running turn with
   `seatd workflow steer`; `[]` lets only the host, and without it nobody may. The run
   records each steer before sending it, and only for the turn that runs: one that comes after that turn is refused,
-  and so is one for a session whose adapter cannot add to a running turn (`acp`, `terminal`). Its reply is accepted only when every input
+  and so is one for a session whose adapter cannot add to a running turn (`codex`, `acp`, `terminal`). Its reply is accepted only when every input
   the turn took in is the step's own brief or one of those steers, so a message sent
   around the workflow still fails the attempt, as does a steer whose fate is unknown.
 - `flow(...steps)` sequences fragments. Use ordinary TypeScript functions to

@@ -4,7 +4,7 @@ import { isName } from "@seatd/protocol/pipe-interfaces-core";
 import { isOwnFrame, resultOwnerOfFrame } from "../pipe/pipe-open-turn.policy.ts";
 import { endsTurn, readResultFrame } from "../pipe/pipe-result.policy.ts";
 import { ClaudeCaller } from "./claude-caller.service.ts";
-import { CATALOG } from "./claude-catalog.policy.ts";
+import { CATALOG, catalogOf } from "./claude-catalog.policy.ts";
 import { assistantText, streamText } from "./claude-observations.policy.ts";
 import { ClaudeRequests, messageLine } from "./claude-requests.service.ts";
 import { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
@@ -289,7 +289,7 @@ function claudeStreamAdapter(owner: string, name = CATALOG.adapter): PipeAdapter
     throw new Error("missing owner");
   }
   const results = new Set<string>();
-  return lineAdapter({ ...CATALOG, adapter: name }, (source) => new ClaudeStream(source, owner, results));
+  return lineAdapter(catalogOf(name), (source) => new ClaudeStream(source, owner, results));
 }
 
 export { claudeStreamAdapter, claudeWire };

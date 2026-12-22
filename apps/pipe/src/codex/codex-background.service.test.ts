@@ -47,16 +47,18 @@ async function leftRunning(end: TerminalEnd = "ended", isNamedLast = false): Pro
     if (method === "turn/start") {
       return { kind: "result", result: { turn: { id: "turn-1" } } };
     }
+    if (method === "thread/backgroundTerminals/terminate" && end === "refused") {
+      notifyFrom(server, "item/completed", { item: { ...COMMAND, status: "completed", exitCode: 0 } });
+      return { kind: "result", result: { terminated: false } };
+    }
     return { kind: "result", result: { terminated: true } };
   });
   Object.assign(server.connection, {
     endTerminal: async (terminate: () => Promise<boolean>): Promise<TerminalEnd> => {
-      await terminate();
-      if (end === "refused") {
-        notifyFrom(server, "item/completed", { item: { ...COMMAND, status: "completed", exitCode: 0 } });
-      } else {
-        notifyFrom(server, "item/completed", { item: { ...COMMAND, status: "failed", exitCode: -1 } });
+      if (!(await terminate())) {
+        return "refused";
       }
+      notifyFrom(server, "item/completed", { item: { ...COMMAND, status: "failed", exitCode: -1 } });
       await Bun.sleep(1);
       return end;
     },

@@ -82,6 +82,8 @@ test("only an adapter that can add to a running turn is given an input for one",
   });
   const steer = given({ text: "more", turn: "t" });
   expect(canJoin(steer, claudeStreamAdapter("owner").catalog)).toBe(true);
+  expect(canJoin(steer, claudeStreamAdapter("owner", "agy").catalog)).toBe(true);
+  expect(canJoin(steer, claudeStreamAdapter("owner", "codex").catalog)).toBe(false);
   expect(canJoin(steer, ACP_CATALOG)).toBe(false);
   expect(canJoin(given({ text: "next" }), ACP_CATALOG)).toBe(true);
 });

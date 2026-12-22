@@ -152,6 +152,29 @@ test("a session with nothing out ends when its program leaves the terminal", asy
   expect(daemon.leavesAfter).toBe(0);
 });
 
+test("a program that dies in a turn ends the session, with what its transcript still says and no more", async () => {
+  const told: TerminalEvent[] = [];
+  const daemon = new TableDaemon();
+  daemon.leavesAfter = 2;
+  const bridge = new TerminalBridge(daemon, {
+    timer: AT_ONCE,
+    say: (event: TerminalEvent) => told.push(event),
+  });
+  daemon.turns.set("m-a", { ...WAITING, state: "ended", at: 1, isOpener: true, reply: "done" });
+  daemon.turns.set("m-b", { ...WAITING, state: "running", at: 2, isOpener: true, reply: "half" });
+  for (const id of ["a", "b", "c"]) {
+    await bridge.send({ id, text: `say ${id}` });
+  }
+  await bridge.follow();
+  expect(told).toEqual([
+    { event: "entered", input: "a" },
+    { event: "ended", reply: "done" },
+    { event: "entered", input: "b" },
+    { event: "ended", reply: null },
+    { event: "uncertain", input: "c" },
+  ]);
+});
+
 test("an input that joined a person's turn is absorbed, and that turn has no opener of ours", async () => {
   const session = await new Session().start();
   await session.input("a", "go");

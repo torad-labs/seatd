@@ -9,9 +9,15 @@ import {
 } from "@seatd/protocol/process-events";
 import type { Result } from "@seatd/protocol/protocol-result";
 import { WAIT_TIMEOUT_ARGUMENT } from "@seatd/protocol/waits";
-import type { PipeTimer } from "../pipe/pipe-timer.service.ts";
+import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
+import { type PipeTimer, within } from "../pipe/pipe-timer.service.ts";
 import { daemonProcessEvents } from "./daemon-process-events.service.ts";
 
+/**
+ * How long a program waits to be started for these events. A daemon answers in a few milliseconds, and one that hangs
+ * costs every launch this much once.
+ */
+const OPEN_MS = 1000;
 /** Well inside the time a reply may take, so an answer with no news comes before the connection is given up. */
 const WAIT_MS = 20_000;
 
@@ -41,6 +47,9 @@ class EventsConnection {
         return undefined;
       }
       this.#client = connected.value;
+      if (!this.#client.hasCapability(PROCESS_EVENTS_CAPABILITY)) {
+        throw new Error("the daemon that runs now tells of no processes");
+      }
     }
     const reply = await this.#client.call(PROCESS_EVENTS_VERB, {
       args: { ...request, [WAIT_TIMEOUT_ARGUMENT]: WAIT_MS },
@@ -58,7 +67,7 @@ class EventsConnection {
 }
 
 /** The events of what runs below this launcher, from the daemon, or from the host itself where no daemon runs. */
-async function openProcessEvents(deps: OpenDeps): Promise<ProcessEvents | undefined> {
+async function opened(deps: OpenDeps): Promise<ProcessEvents | undefined> {
   const connected = await deps.connect();
   if (!connected.ok) {
     return deps.own();
@@ -79,6 +88,24 @@ async function openProcessEvents(deps: OpenDeps): Promise<ProcessEvents | undefi
     connection.close();
   }
   return events;
+}
+
+/**
+ * Decides, before the program starts, how what runs below it is found out: by these events, or by looking. Events that
+ * open later are let go, since the program may have started and ended something by then that they never told of.
+ */
+async function openProcessEvents(deps: OpenDeps): Promise<ProcessEvents | undefined> {
+  const opening = opened(deps);
+  const events = await within(deps.timer, opening, { milliseconds: OPEN_MS });
+  if (events.kind !== "timeout") {
+    return events.value;
+  }
+  opening
+    .then((late) => late?.close())
+    .catch((error: unknown) =>
+      deps.err(`seatd-pipe: the daemon told of no processes: ${describeError(error)}`),
+    );
+  return undefined;
 }
 
 export { openProcessEvents };
