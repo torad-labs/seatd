@@ -1,4 +1,4 @@
-import type { Registration } from "./managed.port.ts";
+import type { ManagedRetry, Registration } from "./managed.port.ts";
 import { busy } from "./managed-dispatch.service.ts";
 import { current, type LaunchDeps, start } from "./managed-launch.service.ts";
 import { isUnfinished, judged, succession } from "./managed-restore.service.ts";
@@ -34,16 +34,39 @@ interface Openings {
   restore(): void;
   close(): void;
 }
+interface Comebacks {
+  /** Looks at the launch now, and again after growing waits while something is left to do for it. */
+  follow(key: string): void;
+  close(): void;
+}
+/** One retry for each launch, so that one which waits for long holds up no other. */
+function createComebacks(base: ManagedDeps, look: (key: string) => Promise<boolean>): Comebacks {
+  const retries = new Map<string, ManagedRetry>();
+  let isClosed = false;
+  return {
+    follow(key: string): void {
+      if (isClosed) {
+        return;
+      }
+      const retry = retries.get(key) ?? base.io.retrying(() => look(key));
+      retries.set(key, retry);
+      void retry.run().catch((error: unknown) => {
+        base.io.logger.error("restoring a managed session failed", { error });
+      });
+    },
+    close(): void {
+      isClosed = true;
+      for (const retry of retries.values()) {
+        retry.stop();
+      }
+    },
+  };
+}
 function openings(base: ManagedDeps): Openings {
   // Deduplicate launch and adoption only. A prompt answer or cancellation must be able to pass input.
   const opening = new Map<string, Promise<Registration>>();
-  const retry = base.io.retrying(() => restoreAll());
-  function restore(): void {
-    void retry.run().catch((error: unknown) => {
-      base.io.logger.error("restoring managed sessions failed", { error });
-    });
-  }
-  const deps: LaunchDeps = { ...base, onEnded: restore };
+  const comebacks = createComebacks(base, restoreOne);
+  const deps: LaunchDeps = { ...base, onEnded: comebacks.follow };
   function once(open: Open, store: TaskStore, asked: Registration): Promise<Registration> {
     const key = asked.request.launchKey;
     const prior = opening.get(key);
@@ -65,41 +88,43 @@ function openings(base: ManagedDeps): Openings {
     }
     const seen = await once(open, store, record);
     if (seen.receipt.restore?.state === "waiting" && record.receipt.restore?.state !== "waiting") {
-      restore();
+      comebacks.follow(record.request.launchKey);
     }
     return seen;
   }
-  /** One look at every launch that comes back. Answers whether one is still to be started, or to end. */
-  async function restoreAll(): Promise<boolean> {
+  /** One look at a launch that comes back. Answers whether it is still to be started, or to end. */
+  async function restoreOne(key: string): Promise<boolean> {
     const store = base.store(false);
-    if (store === undefined) {
-      return false;
-    }
-    const rows = store.openLaunches().filter(({ receipt }) => receipt.restore !== undefined);
-    if (rows.length === 0) {
+    const row = store?.launch(key);
+    if (store === undefined || row?.receipt.restore === undefined) {
       return false;
     }
     // Whatever were started now would end with the host's stop, and count as a start.
     if (await base.io.isHostStopping()) {
       return true;
     }
-    const left = await Promise.all(
-      rows.map(async (row) => {
-        try {
-          let seen = await once(followed, store, row);
-          if (seen.receipt.restore?.state === "waiting") {
-            seen = await once(restarted, store, seen);
-          }
-          return isUnfinished(base, seen);
-        } catch (error) {
-          busy(base, error);
-          return true;
-        }
-      }),
-    );
-    return left.includes(true);
+    try {
+      let seen = await once(followed, store, row);
+      if (seen.receipt.restore?.state === "waiting") {
+        seen = await once(restarted, store, seen);
+      }
+      return isUnfinished(base, seen);
+    } catch (error) {
+      busy(base, error);
+      return true;
+    }
   }
-  return { ensure, restore, close: retry.stop };
+  return {
+    ensure,
+    restore(): void {
+      for (const { request, receipt } of base.store(false)?.openLaunches() ?? []) {
+        if (receipt.restore !== undefined) {
+          comebacks.follow(request.launchKey);
+        }
+      }
+    },
+    close: comebacks.close,
+  };
 }
 
 export { type Ensure, openings };

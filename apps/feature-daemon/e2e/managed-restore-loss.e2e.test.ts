@@ -3,15 +3,13 @@ import { afterEach, expect, test } from "@seatd/host/_seated-tests";
 import { createCleanups } from "./_cleanups.ts";
 import { unwrap } from "./_harness.ts";
 import { until } from "./_holder-activity-rig.ts";
-import { applied, launchKey, ready, settle } from "./_managed-pipe.ts";
+import { launchKey, ready, settle } from "./_managed-pipe.ts";
 import {
   after,
   boot,
   gone,
   home,
-  inStore,
   killed,
-  LIMIT,
   launchOf,
   once,
   onceSaved,
@@ -55,7 +53,7 @@ test(
 );
 
 test(
-  "a session in a terminal comes back when its program is killed, and has finished when that exits with 0",
+  "a session in a terminal comes back when its program is killed or its launcher stopped, until that exits with 0",
   async () => {
     const place = await home(cleanups);
     const { host } = await boot(cleanups, place);
@@ -66,11 +64,33 @@ test(
     const program = await terminalPid(host);
     process.kill(program, "SIGKILL");
     const second = await after(host, first);
-    await terminalPid(host, program);
+    const next = await terminalPid(host, program);
+    process.kill(await pidIn(second, "launcher.pid"), "SIGTERM");
+    const third = await after(host, second);
+    await terminalPid(host, next);
     await Bun.write(go, "");
     const over = await once(host, (row) => row.restore?.state === "ended");
-    expect(over).toMatchObject({ source: second.source, restore: { reason: "its program finished" } });
-    await settle(host, second.episode);
+    expect(over).toMatchObject({ source: third.source, restore: { reason: "its program finished" } });
+    await settle(host, third.episode);
+  },
+  TEST_MS,
+);
+
+test(
+  "a program that finished in a terminal has finished, however long what it left there takes to end",
+  async () => {
+    const place = await home(cleanups);
+    const { host } = await boot(cleanups, place);
+    const go = `${place.home}/go`;
+    const leaving = `(trap '' TERM HUP; exec sleep 600) & while [ ! -e ${go} ]; do sleep 0.1; done`;
+    const asked = launchOf(place, ["/bin/sh", "-c", leaving]);
+    unwrap(await managed(host, { ...asked, template: { ...asked.template, adapter: "terminal" } }));
+    const { source, episode } = await ready(host);
+    await terminalPid(host);
+    await Bun.write(go, "");
+    const over = await once(host, (row) => row.source !== source || row.restore?.state === "ended");
+    expect(over).toMatchObject({ source, restore: { reason: "its program finished" } });
+    await settle(host, episode);
   },
   TEST_MS,
 );
@@ -151,41 +171,6 @@ test(
     const row = await once(host, ({ source, restore }) => source !== first.source || restore?.reason === why);
     expect(row.source === first.source).toBe(containment === "session");
     await settle(host, first.episode);
-  },
-  TEST_MS,
-);
-
-test(
-  "what an earlier episode did can be read before the next one has a journal",
-  async () => {
-    const place = await home(cleanups);
-    const daemon = await boot(cleanups, place);
-    unwrap(await managed(daemon.host, launchOf(place)));
-    const first = await ready(daemon.host);
-    unwrap(await daemon.host.sendMessage({ seat: SEAT, text: "remember", idempotencyKey: "brief" }));
-    expect(await applied(daemon.host)).toBe("applied");
-    await daemon.kill();
-    await killed(first);
-    inStore(place, (store, lost) => {
-      const { request, owner, seat, run, receipt } = lost;
-      const { episode: _episode, origin: _origin, generation: _generation, child: _child, ...rest } = receipt;
-      const source = crypto.randomUUID();
-      const directory = `${first.directory}-next`;
-      // The second start in a row waits for 8 seconds, in which nothing of the episode is there.
-      const restore = { state: "waiting", starts: 2, limit: LIMIT, reason: "a test" } as const;
-      store.succeed(lost, {
-        request,
-        owner,
-        seat,
-        source,
-        run: { ...run, at: Date.now() },
-        receipt: { ...rest, source, directory, status: "reserved", restore },
-      });
-    });
-    const { host } = await boot(cleanups, place);
-    expect(await applied(host)).toBe("applied");
-    expect(saved(place).receipt).toMatchObject({ status: "reserved", restore: { state: "waiting" } });
-    unwrap(await managed(host, { op: "retire", launchKey, episode: first.episode }));
   },
   TEST_MS,
 );

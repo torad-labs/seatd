@@ -1,12 +1,11 @@
-import type { ManagedLaunch } from "@seatd/protocol/managed-pipes";
 import type { ManagedRestore } from "@seatd/protocol/managed-restore.types";
 import type { ScopeName } from "#kernel/scope-name.ts";
-import { parseSeatId } from "#kernel/seat-id.ts";
 import type { ProgramRecord, Registration } from "./managed.port.ts";
+import { isEnding, isOfEarlierBoot, lossOf, OVER } from "./managed-loss.service.ts";
 import { liveEpisode, save } from "./managed-observation.service.ts";
 import { launchDirectory } from "./managed-reservation.service.ts";
-import { afterLoss, begun, ended, isDue, type Loss, reserved, waiting } from "./managed-restore.policy.ts";
-import { endTerminal, hasTerminalFinished } from "./managed-terminal.service.ts";
+import { afterLoss, begun, ended, isDue, reserved, waiting } from "./managed-restore.policy.ts";
+import { endTerminal } from "./managed-terminal.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 /*
@@ -14,89 +13,11 @@ import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
  * back"): how its episode ended, the proof that nothing of it still runs, and the episode that takes its place.
  */
 
-const OVER: ReadonlySet<ManagedLaunch["status"]> = new Set(["exited", "failed", "settled"]);
-
 function withRestore(store: TaskStore, record: Registration, restore: ManagedRestore): Registration {
   return save(store, { ...record, receipt: { ...record.receipt, restore } });
 }
 
-/** Whether the episode was started in another boot of the host, which nothing of it outlived. Unknown is no. */
-function isOfEarlierBoot(deps: ManagedDeps, { run, scope }: Registration): boolean {
-  const now = deps.io.bootId();
-  return scope !== undefined && run?.bootId !== undefined && now !== undefined && run.bootId !== now;
-}
-
-/** Whether the seat still has the episode's end to write, which says whether somebody stopped it. */
-function isEnding(deps: ManagedDeps, record: Registration): boolean {
-  const summary = deps.features.seats.summary(record.seat);
-  return (
-    liveEpisode(deps, record) ||
-    (summary !== undefined &&
-      summary.id === record.receipt.episode &&
-      (!summary.hasExited || summary.scope !== undefined))
-  );
-}
-
-/** Whether the program ended by itself and well, which is all that seatd takes for finished work. */
-function hasFinished(deps: ManagedDeps, record: Registration, program: ProgramRecord | undefined): boolean {
-  if (program?.exit === undefined || program.exit.isStopped) {
-    return false;
-  }
-  if (program.isBridge) {
-    return hasTerminalFinished(deps, record);
-  }
-  return program.exit.code === 0;
-}
-function howProgramEnded(program: ProgramRecord | undefined): string | undefined {
-  const exit = program?.exit;
-  if (exit?.signal !== undefined) {
-    return `its program was ended by ${exit.signal}`;
-  }
-  if (exit?.code === undefined) {
-    return;
-  }
-  if (exit.code === 0) {
-    return "its program was ended";
-  }
-  return `its program exited with ${exit.code}`;
-}
-
-function lostTo(reason: string): Loss {
-  return { kind: "lost", reason };
-}
-/** Why the launch has no process of its current episode: that one was never started. */
-function unstarted({ run, receipt: { status, reason } }: Registration): Loss {
-  if (status === "reserved") {
-    return lostTo("seatd stopped before it was started");
-  }
-  const refusal = reason ?? "it could not be started";
-  if (run === undefined) {
-    return { kind: "refused", reason: refusal };
-  }
-  return lostTo(refusal);
-}
-function lossOf(deps: ManagedDeps, record: Registration): Loss {
-  if (record.scope === undefined) {
-    return unstarted(record);
-  }
-  const program = deps.io.program(record);
-  if (hasFinished(deps, record, program)) {
-    return { kind: "finished" };
-  }
-  const { episode, status, reason } = record.receipt;
-  const id = parseSeatId(episode ?? "");
-  if (id !== undefined && deps.episodes.get(id)?.terminal?.reason === "killed") {
-    return { kind: "stopped" };
-  }
-  if (isOfEarlierBoot(deps, record)) {
-    return lostTo("the host was restarted");
-  }
-  if (status === "failed" && reason !== undefined) {
-    return lostTo(reason);
-  }
-  return lostTo(howProgramEnded(program) ?? "its launcher ended before its program");
-}
-
+const STILL_ENDING = "what is left of its last episode is still ending";
 /** Decides what a launch whose episode is over becomes. A launch that does not come back is left as it is. */
 function judged(deps: ManagedDeps, store: TaskStore, record: Registration): Registration {
   const { restore, status } = record.receipt;
@@ -104,8 +25,14 @@ function judged(deps: ManagedDeps, store: TaskStore, record: Registration): Regi
     return record;
   }
   const isUnstarted = status === "reserved" && record.scope === undefined;
-  if (!(isUnstarted || (OVER.has(status) && !isEnding(deps, record)))) {
+  if (!(isUnstarted || OVER.has(status))) {
     return record;
+  }
+  if (!isUnstarted && isEnding(deps, record)) {
+    if (restore.reason === STILL_ENDING) {
+      return record;
+    }
+    return withRestore(store, record, { ...restore, reason: STILL_ENDING });
   }
   return withRestore(store, record, afterLoss(restore, lossOf(deps, record)));
 }
@@ -242,10 +169,16 @@ async function succession(
   });
 }
 
+interface EnteringDeps {
+  now(): number;
+  readonly io: Pick<ManagedDeps["io"], "bootId"> & {
+    readonly scopes: Pick<ManagedDeps["io"]["scopes"], "containment">;
+  };
+}
 /** The launch as its episode is about to run in `scope`. A launch that was ended meanwhile is not started. */
 function entering(
-  deps: ManagedDeps,
-  store: TaskStore,
+  deps: EnteringDeps,
+  store: Pick<TaskStore, "launch">,
   { record, scope }: { readonly record: Registration; readonly scope: ScopeName },
 ): Registration {
   const { restore } = record.receipt;
@@ -278,4 +211,4 @@ function endRestoring(store: TaskStore, launchKey: string, reason: string): void
   }
 }
 
-export { endRestoring, entering, isOfEarlierBoot, isUnfinished, judged, succession, withRestore };
+export { endRestoring, entering, isUnfinished, judged, succession, withRestore };

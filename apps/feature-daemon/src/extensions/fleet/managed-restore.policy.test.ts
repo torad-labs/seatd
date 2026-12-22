@@ -20,6 +20,7 @@ test("a lost session waits to be started again, and one that finished, was stopp
   expect(afterLoss(ONCE, LOST)).toEqual({ ...ONCE, state: "waiting", reason: LOST.reason });
   expect(afterLoss(ONCE, { kind: "finished" }).state).toBe("ended");
   expect(afterLoss(ONCE, { kind: "stopped" }).state).toBe("ended");
+  expect(afterLoss(ONCE, { kind: "done" }).state).toBe("ended");
   expect(afterLoss(ARMED, { kind: "refused", reason: "no workspace" })).toMatchObject({
     state: "ended",
     reason: "no workspace",

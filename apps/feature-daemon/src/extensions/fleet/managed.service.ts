@@ -18,7 +18,8 @@ import { assign, bundle } from "./managed-bundle.service.ts";
 import { fleetReceipt } from "./managed-delivery.service.ts";
 import { busy, intercept, message } from "./managed-dispatch.service.ts";
 import { retire } from "./managed-launch.service.ts";
-import { liveEpisode, observe } from "./managed-observation.service.ts";
+import { isRunning } from "./managed-loss.service.ts";
+import { observe } from "./managed-observation.service.ts";
 import { type Ensure, openings } from "./managed-openings.service.ts";
 import { identify, lineage, lookup } from "./managed-queries.service.ts";
 import { managedRecord, reserveLaunch, sameLaunch } from "./managed-reservation.service.ts";
@@ -57,7 +58,7 @@ function progress({ store, deps }: Context, record: Registration): Reply {
   if (restore.state === "ended") {
     return refuse("managed launch has ended");
   }
-  if (restore.state !== "armed" || !liveEpisode(deps, record)) {
+  if (restore.state !== "armed" || !isRunning(deps, record)) {
     // Taken from a program that fails each time, it would never let the count reach the limit.
     return refuse("managed episode is over");
   }
@@ -255,12 +256,7 @@ function createManaged(deps: ManagedDeps): ManagedService {
     receipt: (task: FleetTask) => fleetReceipt(deps, task),
     intercept: (request: FleetRequest, caller: Principal) => intercept(deps, request, caller),
     message: (input: ManagedMessage) => message(deps, input),
-    stopped(stop: SeatStop): void {
-      const store = deps.store(false);
-      if (store !== undefined) {
-        endStopped(store, stop);
-      }
-    },
+    stopped: (stop: SeatStop) => endStopped(deps, stop),
   };
 }
 interface ManagedService {

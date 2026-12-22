@@ -59,10 +59,18 @@ async function lookup(ctx: Context, record: Registration, id: string): Promise<R
     // This episode has no journal yet, and the ones before it have.
     return found(earlierReceipt(ctx, record, id));
   }
-  if (status === "ready" || status === "registered") {
-    receipt = await io.exchange(record, { lookup: { sender: record.seat, id } });
-  } else {
-    receipt = io.history(record, id);
+  try {
+    if (status === "ready" || status === "registered") {
+      receipt = await io.exchange(record, { lookup: { sender: record.seat, id } });
+    } else {
+      receipt = io.history(record, id);
+    }
+  } catch (error) {
+    // An episode that failed early has no journal, which says nothing of the ones before it.
+    receipt = earlierReceipt(ctx, record, id);
+    if (receipt === null) {
+      throw error;
+    }
   }
   return found(receipt ?? earlierReceipt(ctx, record, id));
 }

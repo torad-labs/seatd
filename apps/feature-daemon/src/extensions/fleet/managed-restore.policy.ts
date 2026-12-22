@@ -21,6 +21,8 @@ type Loss =
   | { readonly kind: "finished" }
   /** Somebody stopped its seat. */
   | { readonly kind: "stopped" }
+  /** The session said Done. */
+  | { readonly kind: "done" }
   /** The launch's first start was refused before anything ran, as the launch's reply says. */
   | { readonly kind: "refused"; readonly reason: string }
   | { readonly kind: "lost"; readonly reason: string };
@@ -49,6 +51,8 @@ function afterLoss(restore: Restore, loss: Loss): Restore {
       return ended(restore, "its program finished");
     case "stopped":
       return ended(restore, "its seat was stopped");
+    case "done":
+      return ended(restore, "its session said Done");
     case "refused":
       return ended(restore, loss.reason);
     default:

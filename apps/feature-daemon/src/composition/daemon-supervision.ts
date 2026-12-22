@@ -32,6 +32,7 @@ import type { Containment } from "./containment.ts";
 import { type DaemonSlot, isDaemonReady, type RootBase } from "./daemon-base.ts";
 import type { DaemonConfig } from "./daemon-config.ts";
 import { adoptStep } from "./disposal-steps.ts";
+import { comebackFacts } from "./managed-comeback.ts";
 
 interface DaemonExtensions {
   readonly verbs: readonly VerbExtensionFactory[];
@@ -194,8 +195,7 @@ function managedBridge(
           terminalTurns.read(path, query),
         dispatchId: (work: string) => Bun.SHA256.hash(work, "hex"),
         env,
-        bootId: (): string | undefined => options.parts.bootId ?? base.host.machine.bootId(),
-        isHostStopping: () => options.containment.userManager.isStopping(),
+        ...comebackFacts(base, options),
         retrying: (attempt: () => Promise<boolean>) =>
           createRecoveryRetry({
             clock: base.clock,

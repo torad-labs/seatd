@@ -1,5 +1,6 @@
 import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
+import type { StoredEpisode } from "#features/seats/episode.repository.ts";
 import type { ProcessSpec, SeatLauncher, SeatProcess } from "#features/seats/seat-launcher.port.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
 import type { Registration } from "./managed.port.ts";
@@ -18,7 +19,7 @@ interface TerminalDeps {
   };
   readonly io: Pick<ManagedDeps["io"], "facts" | "logger">;
   /** Told once a session's launcher has ended, and its terminal with it. */
-  onEnded?(): void;
+  onEnded?(launchKey: string): void;
 }
 type Session = Pick<Registration, "seat" | "source" | "adapter" | "request">;
 
@@ -38,6 +39,21 @@ function hasTerminal({ adapter, request }: Session): boolean {
   return (adapter ?? request.template.adapter) === TERMINAL_ADAPTER;
 }
 
+type Summaries = Pick<ManagedDeps["features"]["seats"], "summary">;
+/** Whether nothing is left of the session's terminal. How its program ended is known only from then on. */
+function isTerminalGone(seats: Summaries, record: Session): boolean {
+  if (!hasTerminal(record)) {
+    return true;
+  }
+  const left = seats.summary(terminalOf(record.seat));
+  return left?.episodeLabel !== record.source || (left.hasExited && left.scope === undefined);
+}
+/** Whether the program of the session's terminal still runs, for a session that has one. */
+function isTerminalLive(seats: Summaries, record: Session): boolean {
+  const left = seats.summary(terminalOf(record.seat));
+  return left?.episodeLabel === record.source && !left.hasExited;
+}
+
 /**
  * Ends the terminal of a session, and says whether it is gone. A person may be attached to it still: it is the
  * session's all the same. A seat of that name that does not carry the session's source is somebody else's: the name
@@ -47,16 +63,10 @@ async function endTerminal({ features: { seats } }: TerminalDeps, record: Sessio
   if (!hasTerminal(record)) {
     return true;
   }
-  const { seat, source } = record;
-  const terminal = terminalOf(seat);
-  const isGone = (): boolean => {
-    const left = seats.summary(terminal);
-    return left?.episodeLabel !== source || (left.hasExited && left.scope === undefined);
-  };
-  if (!isGone()) {
-    await seats.kill(terminal, source);
+  if (!isTerminalGone(seats, record)) {
+    await seats.kill(terminalOf(record.seat), record.source);
   }
-  return isGone();
+  return isTerminalGone(seats, record);
 }
 
 async function endWith(
@@ -74,7 +84,7 @@ async function endWith(
     await deps.features.seats.awaitSpawns(terminalOf(record.seat));
   }
   await endTerminal(deps, record);
-  deps.onEnded?.();
+  deps.onEnded?.(record.request.launchKey);
 }
 
 /** `launcher`, for a session whose terminal is to end as soon as the launcher has, however that ended. */
@@ -158,15 +168,30 @@ function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading
   return { ...UNREAD, ...turn };
 }
 
-/** Whether the program of a session's terminal ended by itself and well. The bridge beside it cannot tell. */
-function hasTerminalFinished(deps: Pick<ManagedDeps, "episodes">, record: Session): boolean {
+/** The last run of the session's terminal, if it has one. */
+function terminalRun(deps: Pick<ManagedDeps, "episodes">, record: Session): StoredEpisode | undefined {
   if (!hasTerminal(record)) {
-    return false;
+    return;
   }
   const last = deps.episodes.latestOf(terminalOf(record.seat));
-  return (
-    last?.label === record.source && last.terminal?.reason === "natural" && last.terminal.exit?.code === 0
-  );
+  if (last?.label === record.source) {
+    return last;
+  }
+}
+/** Whether the program of a session's terminal ended by itself and well. The bridge beside it cannot tell. */
+function hasTerminalFinished(deps: Pick<ManagedDeps, "episodes">, record: Session): boolean {
+  const terminal = terminalRun(deps, record)?.terminal;
+  return terminal?.reason === "natural" && terminal.exit?.code === 0;
 }
 
-export { endingTerminal, endTerminal, hasTerminal, hasTerminalFinished, terminalOf, terminalTurn };
+export {
+  endingTerminal,
+  endTerminal,
+  hasTerminal,
+  hasTerminalFinished,
+  isTerminalGone,
+  isTerminalLive,
+  terminalOf,
+  terminalRun,
+  terminalTurn,
+};

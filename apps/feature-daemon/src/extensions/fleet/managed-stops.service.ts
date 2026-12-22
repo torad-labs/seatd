@@ -2,7 +2,7 @@ import type { SeatName } from "#kernel/seat-name.ts";
 import type { Registration } from "./managed.port.ts";
 import { endRestoring } from "./managed-restore.service.ts";
 import { hasTerminal, terminalOf } from "./managed-terminal.service.ts";
-import type { TaskStore } from "./task-store.port.ts";
+import type { ManagedDeps } from "./task-store.port.ts";
 
 /** A stop of a seat, as the root tells of every one. */
 interface SeatStop {
@@ -22,12 +22,20 @@ function isMeantFor(record: Registration, { seat, label }: SeatStop): boolean {
   return hasTerminal(record) && terminalOf(record.seat) === seat && label !== record.source;
 }
 
-/** Somebody stopped a seat. The launch it is the session of, or the session's terminal of, never comes back. */
-function endStopped(store: TaskStore, stop: SeatStop): void {
-  for (const record of store.openLaunches()) {
-    if (record.receipt.restore !== undefined && isMeantFor(record, stop)) {
-      endRestoring(store, record.request.launchKey, "its seat was stopped");
+/**
+ * Somebody stopped a seat. The launch it is the session of, or the session's terminal of, never comes back. The stop
+ * itself goes on whatever comes of this: a store that is unavailable keeps nobody from stopping a seat.
+ */
+function endStopped(deps: ManagedDeps, stop: SeatStop): void {
+  try {
+    const store = deps.store(false);
+    for (const record of store?.openLaunches() ?? []) {
+      if (store !== undefined && record.receipt.restore !== undefined && isMeantFor(record, stop)) {
+        endRestoring(store, record.request.launchKey, "its seat was stopped");
+      }
     }
+  } catch (error) {
+    deps.io.logger.error("a stopped managed session may come back", { seat: stop.seat, error });
   }
 }
 

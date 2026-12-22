@@ -30,7 +30,8 @@ test(
   async () => {
     const place = await home(cleanups);
     const { host } = await boot(cleanups, place);
-    unwrap(await managed(host, launchOf(place)));
+    // It goes on without its input, so that only seatd ends it once its launcher is gone.
+    unwrap(await managed(host, launchOf(place, ["/bin/sh", "-c", "cat; exec sleep 600"])));
     const first = await ready(host);
     expect(first.restore).toEqual({ state: "armed", starts: 1, limit: LIMIT });
     const sent = unwrap(await host.sendMessage({ seat: SEAT, text: "remember", idempotencyKey: "brief" }));

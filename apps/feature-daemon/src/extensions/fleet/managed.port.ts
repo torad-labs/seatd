@@ -7,6 +7,7 @@ import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
 import type { ProcessSpec } from "#features/seats/seat-launcher.port.ts";
 import type { SeatScopes } from "#features/seats/seat-scopes.port.ts";
+import type { EpisodeId } from "#kernel/episode-id.ts";
 import type { IdSource } from "#kernel/id-source.port.ts";
 import type { Logger } from "#kernel/logger.port.ts";
 import type { ClientPrincipal } from "#kernel/principal.ts";
@@ -124,6 +125,8 @@ interface ManagedIo {
   program(record: Registration): ProgramRecord | undefined;
   /** Takes the place of the episode's journal, so that a launcher which has not begun by now never starts its program. */
   fence(record: Registration): void;
+  /** Whether this run of a seat recorded its Done. */
+  isDone(run: EpisodeId): boolean;
   /** The host's current boot, where the host tells. */
   bootId(): string | undefined;
   /** Whether the user's service manager is stopping as a whole, and would end anything started now. */

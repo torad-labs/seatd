@@ -2,15 +2,16 @@ import type { ProcessSpec, SeatLauncher } from "#features/seats/seat-launcher.po
 import type { EpisodeId } from "#kernel/episode-id.ts";
 import { formatSeatId } from "#kernel/seat-id.ts";
 import type { Registration } from "./managed.port.ts";
+import { isOfEarlierBoot } from "./managed-loss.service.ts";
 import { liveEpisode, observe, save, status } from "./managed-observation.service.ts";
 import { spawnRequest } from "./managed-reservation.service.ts";
-import { entering, isOfEarlierBoot } from "./managed-restore.service.ts";
+import { entering } from "./managed-restore.service.ts";
 import { endingTerminal, endTerminal, hasTerminal } from "./managed-terminal.service.ts";
 import type { ManagedDeps, TaskStore } from "./task-store.port.ts";
 
 /** What starts and follows sessions, and says when one of them has ended. */
 interface LaunchDeps extends ManagedDeps {
-  onEnded(): void;
+  onEnded(launchKey: string): void;
 }
 
 function failureName(error: unknown): string {

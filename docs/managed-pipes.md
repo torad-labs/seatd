@@ -81,7 +81,7 @@ nothing here applies: a lost session stays lost, and its receipt has no `restore
 **What brings it back.** Any end but three: its program finished, the launch was retired, or somebody stopped its seat
 (`seatd kill`, `stop` or `done`), also while it waits. A program has finished when it exits with code 0 by itself. So
 a program that exits with another code, a signal, a killed launcher and a reboot all bring it back, and so does a
-program that exits with 0 because its launcher was told to stop, as when the host shuts down. In a [terminal
+program program that exits with 0 because its launcher was told to stop, as when the host shuts down. In a [terminal
 session](#terminal-sessions) the program in the terminal counts, and stopping `SEAT-tty` ends the launch too, unless
 the stop is limited to the episode label that the terminal carries, which is how the session itself ends it. A program
 that seatd reaches through a bridge of its own (the `codex` and `agy` adapters) never counts as finished: only
@@ -91,10 +91,10 @@ launch is, and is not tried again.
 **What comes back** is a new episode of the same launch: the same key, session, seat, owner, folder, arguments and
 [group](#groups), under the same caps of its own scope. An `isolated` workspace is the one it had, with what is in it.
 `episode`, `origin`, `source` and `directory` are new, so read them again before the next action. No input is carried
-over or sent again: `sendMessage` with a key that an earlier episode was sent answers what became of that one.
-`lookup`, `deliveryStatus` and `lineage` still answer for the earlier episodes, as long as their journals are kept.
-The caps that `groupSet` put on the group do not outlive the user manager: after a reboot, the session is in its group
-and the group has no caps until somebody sets them again.
+over or sent again: once the session is back, `sendMessage` with a key that an earlier episode was sent answers what
+became of that one. `lookup`, `deliveryStatus` and `lineage` still answer for the earlier episodes, as long as their
+journals are kept. The caps that `groupSet` put on the group do not outlive the user manager: after a reboot, the
+session is in its group and the group has no caps until somebody sets them again.
 
 **Never two at once.** An episode starts only once nothing of the one before it can still run. That is so when the
 host has booted since. In the same boot, its launcher has to be gone, what is left in its scope is ended, and so is
@@ -106,14 +106,14 @@ process its program is, the session waits there until the host boots again or th
 **When it stops.** The third loss in a row without progress ends it. The first start counts, and so does a start after
 a reboot. seatd cannot judge the work, so its owner reports `progress`, which sets the count to 0. Only the current
 episode is accepted, and only while it runs, so a late report about a lost one is refused. A start that comes soon
-after the one before waits first: 2 seconds, then 8. A start refused before anything ran, as on a full host, does not
-count. It is tried again after 1 second and then ever more slowly, up to every 30 seconds.
+after the one before waits first: at least 2 seconds, then at least 8. A start refused before anything ran, as on a
+full host, does not count. It is tried again after 1 second and then ever more slowly, up to every 30 seconds.
 
 `status` is about the current episode. Whether the session comes back is in the receipt's `restore`:
 
 | `state` | Meaning |
 |---|---|
-| `armed` | It comes back if it is lost. |
+| `armed` | It comes back if it is lost. A `reason` says that it is over and what is left of it is still ending. |
 | `waiting` | It is lost and will be started again. `reason` says how it was lost, or what the start waits for. |
 | `ended` | It never comes back. `reason` says why. |
 
@@ -122,7 +122,7 @@ count. It is tried again after 1 second and then ever more slowly, up to every 3
 
 **Ending it.** `retire` ends it for good, also while it waits or is being started. For such a launch alone, `retire`
 takes any of the launch's episodes, not only the current one: the caller may not have heard yet that the session came
-back.
+back. A launch that was lost before its receipt ever had an `episode` is ended with `seatd kill SEAT`.
 
 A launch that comes back takes no `assign`: a claim belongs to one episode. It needs a `seatd-pipe` from the same
 release, which records in the session's `program.json` which process the program is and how it ended.
