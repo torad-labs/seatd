@@ -1,17 +1,14 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
+import { isControlKind } from "@seatd/protocol/pipe-actions";
 import type { PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { isObject } from "@seatd/protocol/pipe-interfaces-catalog";
 import type { TranslatorAction, TranslatorOutput } from "@seatd/protocol/pipe-translators.types";
 
-const CONTROL_KINDS: ReadonlyMap<string, string> = new Map([
-  ["interrupt", "interrupt"],
+/** What a pipe calls an answer that an adapter names by what it answers. */
+const ANSWER_KINDS: ReadonlyMap<string, string> = new Map([
   ["permission", "answer_prompt"],
   ["question", "answer_question"],
-  ["answer_prompt", "answer_prompt"],
-  ["answer_question", "answer_question"],
-  ["cancel_work", "cancel_work"],
-  ["drain", "drain"],
 ]);
 
 const TARGET_ENTITY_KINDS: ReadonlySet<string> = new Set(["turn", "prompt", "task", "config", "session"]);
@@ -105,12 +102,10 @@ interface ActionBuildOptions {
 }
 
 function buildTranslatorAction(options: ActionBuildOptions): TranslatorAction {
-  const mappedControl = CONTROL_KINDS.get(options.name);
+  const kind = ANSWER_KINDS.get(options.name) ?? options.name;
   let lane: "ordinary" | "control" = "ordinary";
-  let kind = options.name;
-  if (mappedControl !== undefined) {
+  if (isControlKind(kind)) {
     lane = "control";
-    kind = mappedControl;
   }
   const pipeAction: PipeAction = {
     sender: options.actor,
