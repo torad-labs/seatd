@@ -47,11 +47,13 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
     verdict: "intended",
     why:
       "Agy answered the prompt of a steered message cancelled on its own, its transcript then showed it reading " +
-      "that prompt, and the turn that showed the message ended with an error result: agy exited, failed a later " +
-      "prompt, or was stopped. A read seen decides. Agy writes a read after it has answered the prompt it reads " +
-      "(measured, 1.5.17), so a late read is how a message is taken in, and whether agy acts on one after its own " +
-      "cancel has never been observed. Given again, it could run twice, which the person cannot take back. It is " +
-      "not lost in silence: Desktop shows it in a turn that says it failed, so the person can send it again.",
+      "that prompt, and the turn that showed the message ended with an error result. A read seen decides. Agy can " +
+      "write a read after it has answered the prompt it reads (measured, 1.5.17), so a late read is not by itself " +
+      "a kept copy. A copy agy kept at a Stop it reads and does not act on (1.5.32); whether it acts on one after " +
+      "its own cancel has never been observed. Given again, it could run twice, which the person cannot take back. " +
+      "One agy did not act on is shown in a turn that does not claim to be done, so they can send it again: it " +
+      "says it failed, or that it was interrupted, which Desktop reads as stopped, even when the person pressed " +
+      "no Stop and it was agy's own cancel that ended the turn.",
     cite: "noteSteerRead, settleSteersAtTurnEnd",
     holdsFor: isReadAfterOwnCancelThenFailed,
     minimal: [

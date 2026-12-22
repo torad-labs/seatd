@@ -131,33 +131,51 @@ function isLetGoByOwnCancel(trace: Trace, uuid: string | undefined): boolean {
   );
 }
 
+/** Whether `event` is a result closing a turn: one naming the message that opened it. */
+function isTurnResult(event: TraceEvent): boolean {
+  return event.kind === "frame" && (resultOf(event.line)?.uuid ?? null) !== null;
+}
+
+/**
+ * The result of the turn `own` was given in, and where it is in the trace, when it names that turn's opener: the
+ * message of the first prompt since the turn before it ended.
+ */
+function turnResultOf(
+  trace: Trace,
+  own: PromptGiven,
+): { readonly at: number; readonly isError: boolean } | undefined {
+  const givenAt = trace.findIndex((event) => event.kind === "prompt" && event.prompt === own.prompt);
+  const before = trace.slice(0, givenAt).findLastIndex(isTurnResult);
+  const opener = trace.slice(before + 1).find((event) => event.kind === "prompt");
+  const at = trace.findIndex((event, index) => index > givenAt && isTurnResult(event));
+  const closing = trace[at];
+  if (closing?.kind !== "frame") {
+    return undefined;
+  }
+  const result = resultOf(closing.line);
+  if (result === undefined || result.uuid !== opener?.message) {
+    return undefined;
+  }
+  return { at, isError: result.isError };
+}
+
 /**
  * `agy` let go of message `uuid` by cancelling its prompt on its own (`cancelledByAgyUnread`), its transcript then
- * showed the same `agy` reading that prompt, Desktop was shown the message at that read, and the turn that showed it
- * ended with an error result: the person is told the turn holding the message failed.
+ * showed the same `agy` reading that prompt, Desktop was shown the message at that read, inside the turn it was given
+ * in, and that turn ended with an error result, so it does not claim to have done the message.
  */
 function isReadAfterOwnCancelThenFailed(trace: Trace, uuid: string | undefined): boolean {
   return cancelledByAgyUnread(trace, promptFactsOf(trace), uuid).some((own) => {
     const readAt = trace.findIndex(
       (event) => event.kind === "read" && event.prompt === own.prompt && event.launch === own.launch,
     );
-    if (readAt === -1) {
+    const turn = turnResultOf(trace, own);
+    if (readAt === -1 || turn === undefined || !turn.isError) {
       return false;
     }
-    const after = trace.slice(readAt);
-    const shownAt = after.findIndex((event) => event.kind === "frame" && echoedOf(event.line) === uuid);
-    if (shownAt === -1) {
-      return false;
-    }
-    for (const event of after.slice(shownAt)) {
-      if (event.kind === "frame") {
-        const result = resultOf(event.line);
-        if (result !== undefined) {
-          return result.isError;
-        }
-      }
-    }
-    return false;
+    return trace
+      .slice(readAt, turn.at)
+      .some((event) => event.kind === "frame" && echoedOf(event.line) === uuid);
   });
 }
 
