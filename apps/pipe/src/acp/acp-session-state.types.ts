@@ -66,6 +66,8 @@ interface WakeupHooks {
   /** Reads what `agy` has written of the transcript now; resolves once it has. */
   reconcileNow(): Promise<void>;
   onInterrupt(): void;
+  /** `agy` asks the person something in this session over ACP, which sends it after all `agy` said before. */
+  onAgentAsk(): void;
 }
 
 /** The wakeup coordinator in full: the session's hooks, and what the live session and its updates give it. */
@@ -74,8 +76,6 @@ interface WakeupCoordinator extends WakeupHooks {
   detachLive?(): void;
   onTurnAcpUpdate(update: JsonRecord): void;
   onUnsolicitedAcpUpdate(update: JsonRecord): void;
-  /** `agy` asks the person something over ACP, which sends it after all `agy` said before. */
-  onAgentAsk(): void;
   /** The session is about to close: what was withheld as the start of a reply ACP owed is drawn while it still can be. */
   drawWithheld(): void;
   close(): void;

@@ -5,6 +5,7 @@ import { controlLine, updateEnvelope } from "./_acp-fake.ts";
 import { promptCalls, queueFollowUp, type SteerWorld, sessionStates, wasDrawn } from "./_acp-steer-scene.ts";
 import { waitUntil } from "./_acp-wait.ts";
 import type { JsonRecord } from "./acp.types.ts";
+import { recordField } from "./acp-json.policy.ts";
 
 /*
  * What ACP says after a person's turn ended at a reply the transcript drew before ACP's copy of its end was read
@@ -30,9 +31,10 @@ function thought(text: string): JsonRecord {
 }
 
 /** `agy` asks the person's leave to run a command, with no turn open. */
+const ASK_ID = 41;
 const ASK: JsonRecord = {
   jsonrpc: "2.0",
-  id: 41,
+  id: ASK_ID,
   method: "session/request_permission",
   params: {
     toolCall: { toolCallId: "ask-1", title: "run_command", kind: "execute", rawInput: { command: "ls" } },
@@ -214,6 +216,22 @@ test("while ACP owes a reply's end, it sends that end's first words and agy asks
     await askedAtRest(world);
     await answerHeld(world, "end_turn");
     expect(timesDrawnAlone(world, OWED_CHUNKS[0])).toBe(1);
+  } finally {
+    await closeTurn(world);
+  }
+});
+
+test("while ACP owes a reply's end, a question asked for another session, which is refused, does not end the wait: the owed end is not drawn again", async () => {
+  const { world, lines } = await openTurn();
+  try {
+    const end = await endedOwing(world, lines);
+    world.agy.emit({ ...ASK, params: { ...recordField(ASK, "params"), sessionId: "another-session" } });
+    await waitUntil(() => world.agy.replies.some((reply) => reply.id === ASK_ID), "the question refused");
+    for (const chunk of OWED_CHUNKS) {
+      world.agy.emit(said(chunk));
+    }
+    await quiet(world);
+    expect(shownSince(world, end)).toEqual(NOTHING_SHOWN);
   } finally {
     await closeTurn(world);
   }
