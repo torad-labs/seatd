@@ -46,10 +46,10 @@ function isRunning(deps: ManagedDeps, record: Registration): boolean {
     (!hasTerminal(record) || isTerminalLive(deps.features.seats, record))
   );
 }
-/** Whether the session said Done, in its own seat or in its terminal's. The stop that follows may not have come. */
+/** Whether the program in the session's terminal said Done, as a pipe seat cannot. Its stop may not have come. */
 function saidDone(deps: ManagedDeps, record: Registration): boolean {
-  const runs = [parseSeatId(record.receipt.episode ?? ""), terminalRun(deps, record)?.id];
-  return runs.some((run) => run !== undefined && deps.io.isDone(run));
+  const run = terminalRun(deps, record);
+  return run !== undefined && deps.io.isDone(run.id);
 }
 
 /** Whether the program ended by itself and well, which is all that seatd takes for finished work. */

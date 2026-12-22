@@ -32,7 +32,8 @@ test(
     const daemon = await boot(cleanups, place);
     const said = `${place.home}/token`;
     const telling = `printf %s "$SEATD_SEAT_TOKEN" > ${said}; exec sleep 600`;
-    unwrap(await managed(daemon.host, launchOf(place, ["/bin/sh", "-c", telling])));
+    const asked = launchOf(place, ["/bin/sh", "-c", telling]);
+    unwrap(await managed(daemon.host, { ...asked, template: { ...asked.template, adapter: "terminal" } }));
     const first = await ready(daemon.host);
     const token = await until(async () => {
       const file = Bun.file(said);
