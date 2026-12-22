@@ -177,17 +177,16 @@ async function unifiedCgroupOf(pid: number): Promise<string | undefined> {
   return line?.slice("0::".length);
 }
 
-/** This test's own cgroup, a seat's scope when the run is inside a seat. */
-const OWN_CGROUP: string | undefined = await unifiedCgroupOf(process.pid);
-
 /**
  * The scope of the seat a process is the first process of. It starts in its launcher's cgroup, which is this test's,
- * and moves into its own scope as `systemd-run` registers it, so this waits for the move.
+ * and moves into its own scope as `systemd-run` registers it, so this waits for the move. This test's cgroup is a seat's
+ * scope too when the run is inside a seat. Nothing here is read on import: macOS, which has no `/proc`, imports this.
  */
 async function cgroupOf(pid: number): Promise<string> {
+  const own = await unifiedCgroupOf(process.pid);
   return await until(async () => {
     const cgroup = await unifiedCgroupOf(pid);
-    if (cgroup !== OWN_CGROUP && cgroup?.split("/").at(-1)?.startsWith("seatd-spawn-") === true) {
+    if (cgroup !== own && cgroup?.split("/").at(-1)?.startsWith("seatd-spawn-") === true) {
       return cgroup;
     }
   }, `the seat scope of pid ${pid}`);
