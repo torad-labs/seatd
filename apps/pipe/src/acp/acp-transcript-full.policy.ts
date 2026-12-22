@@ -1,3 +1,4 @@
+import type { WakeupTranscriptStep } from "./acp.types.ts";
 import { numberField, parseJsonRecordLine, stringField } from "./acp-json.policy.ts";
 
 /*
@@ -27,4 +28,28 @@ function fullStepContentOf(
   return undefined;
 }
 
-export { fullStepContentOf };
+/** Replaces a cut transcript step's summary or content with its whole text from `transcript_full.jsonl` when present. */
+function wholeStepFromTail(step: WakeupTranscriptStep, fullTail: string): WakeupTranscriptStep {
+  if (step.stepIndex === undefined) {
+    return step;
+  }
+  if (step.kind === "checkpoint") {
+    const summary = fullStepContentOf(fullTail, { kind: "CHECKPOINT", stepIndex: step.stepIndex });
+    if (summary !== undefined) {
+      return { ...step, summary, isTruncated: false };
+    }
+  } else if (step.kind === "user_input") {
+    const content = fullStepContentOf(fullTail, { kind: "USER_INPUT", stepIndex: step.stepIndex });
+    if (content !== undefined) {
+      return { ...step, content, isTruncated: false };
+    }
+  } else if (step.kind === "tool_result") {
+    const content = fullStepContentOf(fullTail, { kind: "GENERIC", stepIndex: step.stepIndex });
+    if (content !== undefined) {
+      return { ...step, content, isTruncated: false };
+    }
+  }
+  return step;
+}
+
+export { fullStepContentOf, wholeStepFromTail };
