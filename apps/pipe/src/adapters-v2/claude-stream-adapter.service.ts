@@ -5,7 +5,7 @@ import { isOwnFrame, resultOwnerOfFrame } from "../pipe/pipe-open-turn.policy.ts
 import { endsTurn, readResultFrame } from "../pipe/pipe-result.policy.ts";
 import { ClaudeCaller } from "./claude-caller.service.ts";
 import { CATALOG, catalogOf } from "./claude-catalog.policy.ts";
-import { assistantText, streamText } from "./claude-observations.policy.ts";
+import { answeredBy, assistantText, isAnothersResult, streamText } from "./claude-observations.policy.ts";
 import { ClaudeRequests, messageLine } from "./claude-requests.service.ts";
 import { ClaudeSessionFacts } from "./claude-session-facts.service.ts";
 import { ClaudeTasks } from "./claude-tasks.service.ts";
@@ -156,7 +156,7 @@ class ClaudeStream implements Protocol {
     }
     const owner = resultOwnerOfFrame(frame);
     const facts: AdapterFact[] = [];
-    const isOthers = this.active !== undefined && owner !== undefined && owner !== this.active.opener;
+    const isOthers = this.active !== undefined && isAnothersResult(frame, this.active.opener);
     if (this.active === undefined) {
       facts.push(...this.bindResult(owner));
     }
@@ -191,7 +191,8 @@ class ClaudeStream implements Protocol {
     return [fact];
   }
   output(frame: Fields): AdapterFact[] {
-    const facts: AdapterFact[] = [];
+    // A program's message that starts a turn is not echoed: the lines that answer it are what names it.
+    const facts = answeredBy(frame).flatMap((input) => this.echo(input));
     if (this.active === undefined && this.pending.size === 0) {
       facts.push(this.begin(null, []));
     }

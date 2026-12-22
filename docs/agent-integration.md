@@ -740,6 +740,8 @@ own. A pipe seat's program is then told that no person wrote it: Claude Code giv
 source that is not the user, and records them so in its transcript, where they would otherwise read as something the
 person said and could be taken for their approval. Claude Code keeps no sender, so begin the text with who wrote it, as
 `[ci]` does. A PTY seat is typed the same words either way. `from` stays a label for seatd's own answers and log.
+An id sent again keeps what its first line said. A daemon older than this ignores the field and enters the message as
+the person's: one that knows it answers `{"v":1,"hello":true}` with `"rev":3` or higher.
 
 Item receipts include `accepted` (with `ahead`), `held` (with a reason), `entering`, `entered`, `returned`, and finals
 `settled`, `unconfirmed`, `uncertain`, `handled-at-desk`, `cancelled` and `refused`; not every item produces every
