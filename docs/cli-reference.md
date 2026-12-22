@@ -2080,7 +2080,7 @@ inspect it, answer an open intervention, cancel it or migrate it to another plan
 Supply the exact plan digest you inspected with `--from`; a concurrent migration invalidates it. The new
 plan says [how renamed steps and changed results are carried over](workflow-sdk.md#changing-the-plan-of-a-running-workflow).
 `steer` adds text to the turn a step is running, by the effect ID `show` gives. The step's `steers`
-must allow the role; the host may steer any step that has `steers`.
+must allow the role; the host may steer any step that has `steers`. A steer that comes after the turn has ended is refused.
 Large responses are split into ordered, bounded frames from the same snapshot and reassembled by the client.
 For `resolve`, pass a JSON object as one argument, quoting it for your shell. The answer can give
 `outcome` and `output` explicitly, or an approval gate can take `'{"approved":true}'`.

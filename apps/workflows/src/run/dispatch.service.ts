@@ -239,13 +239,20 @@ class ManagedDispatch {
     const run = this.store.read(runId);
     const effect = currentEffect(run, id);
     const entry = pendingSteer(effect);
-    if (entry === undefined || effect.deadline <= Date.now()) {
+    const { turn } = effect.proof;
+    if (entry === undefined || turn === undefined || effect.deadline <= Date.now()) {
       return;
     }
     const input = actionOf(run, effect);
     const { receipt } = await command(this.root, {
       ...input,
-      action: { ...input.action, id: entry.id, payload: { text: entry.text } },
+      action: {
+        ...input.action,
+        id: entry.id,
+        // The pipe looks again as it sends it: one that comes too late is refused, and begins no turn of its own.
+        payload: { text: entry.text, turn },
+        targetEntity: { kind: "turn", id: turn, expectedState: "open" },
+      },
     });
     if (
       receipt?.id !== entry.id ||

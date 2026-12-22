@@ -66,7 +66,8 @@ export default workflow("publish", flow(
   A turn a person spoke in is not the step's own, so its reply is not accepted and the attempt fails.
 - `steers` on an agent names the roles that may add to its running turn with
   `seatd workflow steer`; `[]` lets only the host, and without it nobody may. The run
-  records each steer before sending it. Its reply is accepted only when every input
+  records each steer before sending it, and only for the turn that runs: one that comes after that turn is refused,
+  and so is one for a session whose adapter cannot add to a running turn (`acp`, `terminal`). Its reply is accepted only when every input
   the turn took in is the step's own brief or one of those steers, so a message sent
   around the workflow still fails the attempt, as does a steer whose fate is unknown.
 - `flow(...steps)` sequences fragments. Use ordinary TypeScript functions to
@@ -318,7 +319,8 @@ export default workflow("review", flow(/* … */), {
 `outputs` goes by the new names, and a field it does not list keeps its value. A bounded edge keeps the
 passes it has used under the step's new name; `counters` moves them elsewhere, or drops them with
 an edge that is gone, and never lowers them. The whole change is worked out on a copy and refused if a result
-does not fit, an answered or open question would have been about other values, a budget would be handed back or
+does not fit, an answered or open question, a `decide` step or a failure somebody settled by hand would have been
+about other values, a budget would be handed back or
 the translator differs. The run records what changed, by digest.
 
 ## Verification and cases

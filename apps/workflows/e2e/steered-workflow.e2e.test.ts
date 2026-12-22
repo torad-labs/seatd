@@ -7,7 +7,7 @@ import { replayDirectory } from "../src/adapters/host-files/workflow-files.adapt
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { respond, verified } from "../src/control/commands.service.ts";
 import { Coordinator } from "../src/run/coordinator.service.ts";
-import type { Graph } from "../src/run/graph.types.ts";
+import type { Effect, Graph } from "../src/run/graph.types.ts";
 
 const LIMIT_MS = 30_000;
 const TICK_MS = 25;
@@ -89,6 +89,16 @@ async function passUntil(place: Place, isDone: (run: Graph) => boolean): Promise
   return passUntil(place, isDone);
 }
 
+/** How far the pipe was told the run has read its session, and how far the run's own store says it has. */
+async function acknowledged(
+  place: Place,
+  { source = "", journal = "" }: Effect,
+): Promise<{ readonly told: number; readonly read: number }> {
+  using store = new WorkflowStore(place.database);
+  const { [`workflow:${RUN}`]: mark } = await Bun.file(`${journal}/watermarks.json`).json();
+  return { told: Number(mark?.ackSeq), read: store.cursor(RUN, source).seq };
+}
+
 interface Command {
   readonly action: string;
   readonly plan?: WorkflowPlan;
@@ -128,13 +138,23 @@ test(
       const command = commander(place);
       await command({ action: "run", plan: await planAt(directory.path, home.home) });
       const open = await passUntil(place, (run) => run.effects[0]?.proof.turn !== undefined);
-      const [{ id: effect = "", journal = "" } = {}] = open.effects;
-      const { [`workflow:${RUN}`]: read } = await Bun.file(`${journal}/watermarks.json`).json();
-      expect(read).toBeDefined();
+      const [session] = open.effects;
+      if (session === undefined) {
+        throw new Error("the step has no session");
+      }
+      const { id: effect } = session;
+      const before = await acknowledged(place, session);
+      expect(before.told).toBe(before.read);
 
       const steer = { action: "steer", effect, text: "and quickly" };
       await expect(command({ ...steer, role: "stranger" })).rejects.toThrow("does not let you steer");
       await command({ ...steer, role: "lead" });
+      const hasEntered = ({ proof }: Effect): boolean =>
+        proof.steers?.some(({ entry }) => entry !== undefined) === true;
+      await passUntil(place, ({ effects }) => effects.some(hasEntered));
+      const after = await acknowledged(place, session);
+      expect(after.told).toBe(after.read);
+      expect(after.told).toBeGreaterThan(before.told);
       const ended = await passUntil(place, ({ cases }) => cases.length > 0);
 
       expect(ended.accepted[0]?.output).toEqual({ prompt: "proof", steer: "and quickly" });

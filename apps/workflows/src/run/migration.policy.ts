@@ -193,15 +193,30 @@ function checkEvidence(run: Graph, proposed: Graph, expected: (id: string) => Wo
   }
 }
 
-/** A question, open or answered, was about these values. They may have moved, never changed. */
+/** Whether a question that was put still asks the same. A step a person finished for its session is asked no more. */
+function asksTheSame(prior: WorkflowNode, node: WorkflowNode, isOpen: boolean): boolean {
+  if (isOpen || prior.kind === "human" || prior.kind === "decide") {
+    return digest(prior) === digest(node);
+  }
+  const outcomes = (step: WorkflowNode): readonly string[] => step.edges.map(({ outcome }) => outcome);
+  return digest(outcomes(prior)) === digest(outcomes(node));
+}
+
+/**
+ * A question, open or answered, was about these values, whoever answered it and whatever kind of step it was put for.
+ * They may have moved, never changed.
+ */
 function checkQuestions(run: Graph, proposed: Graph, expected: (id: string) => WorkflowNode): void {
-  for (const [index, step] of proposed.activations.entries()) {
-    const before = run.activations[index];
-    const node = nodeOf(proposed, step.node);
-    const isAnswered = step.phase === "accepted" && node.kind === "human";
-    if (before !== undefined && (step.phase === "waiting" || isAnswered)) {
+  const answered = new Set(
+    run.cases.filter(({ answer }) => answer !== undefined).map((entry) => entry.activation),
+  );
+  for (const [index, before] of run.activations.entries()) {
+    const step = proposed.activations[index];
+    const isOpen = before.phase === "waiting";
+    if (step !== undefined && (isOpen || answered.has(before.id))) {
+      const node = nodeOf(proposed, step.node);
       const inputs = readsOf(node).map((read) => readValue(proposed, structuredClone(step), read));
-      if (step.phase === "waiting" && digest(expected(before.node)) !== digest(node)) {
+      if (!asksTheSame(expected(before.node), node, isOpen)) {
         throw new Error("migration changes a frozen case");
       }
       if (digest(inputs) !== digest(before.inputs)) {

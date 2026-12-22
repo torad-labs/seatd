@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { WorkflowNode, WorkflowPlan } from "@seatd/workflow/plan";
 import { END, planOf, running, WAIT, worker } from "./_fixtures.ts";
-import { fence, resolveCase, settle } from "./advance.machine.ts";
+import { fail, fence, resolveCase, settle } from "./advance.machine.ts";
 import { stopRun } from "./graph.machine.ts";
 import type { Graph } from "./graph.types.ts";
 import { migrate } from "./migration.policy.ts";
@@ -166,4 +166,41 @@ test("a declared migration renames steps, reshapes outputs and carries spent bud
     at: 4,
   });
   expect(run.status).toBe("end");
+});
+
+test.each(["decide", "agent"] as const)("a case answered for a step of kind %p keeps its values", (kind) => {
+  const reads = [{ node: "work", field: "value" }];
+  const asked: Record<typeof kind, WorkflowNode> = {
+    decide: {
+      ...WAIT,
+      kind: "decide",
+      pool: [],
+      outcomes: ["accepted"],
+      reads,
+      edges: [{ outcome: "accepted", target: "hold" }],
+    },
+    agent: { ...worker("hold", "peer"), reads },
+  };
+  const plan = planOf({ work: worker("next"), next: asked[kind], hold: HOLD });
+  const run = running("answered", plan);
+  const first = run.effects.at(0);
+  settle(run, fence(run, first?.id ?? ""), { at: 1, result: ACCEPT, evidence: "receipt" });
+  for (let effect = run.effects.at(-1); effect !== first && effect?.state === "intended"; ) {
+    fail(run, fence(run, effect.id), { at: 2, reason: "lost", isUncertain: false });
+    effect = run.effects.at(-1);
+  }
+  const output = { decide: {}, agent: { value: "by hand" } }[kind];
+  const id = run.cases.at(-1)?.id ?? "";
+  resolveCase(run, id, { actor: { kind: "host" }, result: { outcome: "accepted", output }, at: 3 });
+  for (const effect of run.effects) {
+    effect.cleanup = "settled";
+  }
+  const from = run.digest;
+  const forged = { from, outputs: { work: { value: { value: "forged" } } } };
+  expect(() => migrate(run, { ...plan, migrations: [forged] }, { at: 4, digest: from })).toThrow("values");
+  const renamed = { ...asked[kind], edges: [{ outcome: "other", target: "hold" }] };
+  const other = { ...plan, nodes: { ...plan.nodes, next: renamed } };
+  expect(() => migrate(run, other, { at: 4, digest: from })).toThrow();
+  migrate(run, { ...plan, name: "edited" }, { at: 4, digest: from });
+  expect(run.migrations).toHaveLength(1);
 });
