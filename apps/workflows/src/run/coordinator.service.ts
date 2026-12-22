@@ -4,19 +4,13 @@ import { invoke } from "./artifact.adapter.ts";
 import { bundleOf } from "./capacity.policy.ts";
 import { ManagedDispatch, validate } from "./dispatch.service.ts";
 import type { Effect, Graph } from "./graph.types.ts";
-import { currentEffect, ingest } from "./ingress.service.ts";
+import { currentEffect, type Ingress } from "./ingress.service.ts";
 import { observe } from "./observe.service.ts";
 import { retiringOwner } from "./resolver.policy.ts";
+import { failureOf, RunningSessions } from "./running-sessions.service.ts";
 import { digest, nodeOf } from "./values.policy.ts";
 
 const CONCURRENCY = 16;
-
-function failureOf(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return "workflow effect failed";
-}
 
 function pending(effect: Effect): boolean {
   return (
@@ -36,9 +30,11 @@ class Coordinator {
   readonly faults = new Map<string, string>();
   nextRun = 0;
   readonly turns = new Map<string, number>();
+  readonly sessions: RunningSessions;
   isStopped: boolean;
-  constructor(store: WorkflowStore, root: string) {
+  constructor(store: WorkflowStore, root: string, quietMs?: number) {
     this.isStopped = false;
+    this.sessions = new RunningSessions(store, root, quietMs);
     this.managed = new ManagedDispatch(store, root);
     this.root = root;
     this.store = store;
@@ -87,6 +83,9 @@ class Coordinator {
       run = this.store.update(id, bundleOf);
     }
     for (const effect of run.effects) {
+      if (effect.state !== "actuated") {
+        this.sessions.forget(effect.id);
+      }
       if (effect.state === "uncertain" || effect.state === "revoked") {
         this.inFlight.get(effect.id)?.abort();
       }
@@ -139,9 +138,7 @@ class Coordinator {
       return;
     }
     if (original.state === "actuated") {
-      await ingest({ store: this.store, id, effect: original, root: this.root, signal });
-      await this.managed.answer(id, original.id);
-      await this.managed.steer(id, original.id);
+      await this.follow({ store: this.store, id, effect: original, root: this.root, signal });
       return;
     }
     const isNew = original.state === "intended";
@@ -172,6 +169,14 @@ class Coordinator {
       return;
     }
     await this.call(run, effect, signal);
+  }
+
+  /** Reads on in a running step's journal, then sends what waits to go in. */
+  async follow(ingress: Ingress): Promise<void> {
+    if (await this.sessions.read(ingress)) {
+      await this.managed.answer(ingress.id, ingress.effect.id);
+      await this.managed.steer(ingress.id, ingress.effect.id);
+    }
   }
 
   async call(run: Graph, effect: Effect, signal: AbortSignal): Promise<void> {

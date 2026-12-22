@@ -37,6 +37,8 @@ test(
   LIMIT_MS,
 );
 const LARGE = 150_000;
+/** More than one frame of the wire holds, as a plan with several programs does. */
+const PROGRAM_PADDING = 600_000;
 const CLIENT = Bun.fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
 async function asClient(root: string, ...args: string[]): Promise<number> {
@@ -159,7 +161,7 @@ test(
 );
 
 test(
-  "large protected results survive show and a committed cancellation without oversize frames",
+  "a plan and protected results larger than a frame survive run, show and a committed cancellation without oversize frames",
   async () => {
     const place = await plainPlace("private");
     const daemon = await bootPlainDaemon(place);
@@ -170,7 +172,8 @@ test(
       const executor = new Coordinator(store, root);
       using _server = serve(path, (payload, authenticated) => respond(executor, payload, authenticated));
       const proof = { id: "large", token: daemon.token };
-      const code = `await Bun.write(Bun.stdout, JSON.stringify({outcome:"accepted", output:{ok:"x".repeat(${LARGE})}}));`;
+      const code = `await Bun.write(Bun.stdout, JSON.stringify({outcome:"accepted", output:{ok:"x".repeat(${LARGE})}}));
+//${"-".repeat(PROGRAM_PADDING)}`;
       const gate = Object.values(gatedPlan().nodes).find(
         (node) => node.kind === "human" && node.protects.length > 0,
       );

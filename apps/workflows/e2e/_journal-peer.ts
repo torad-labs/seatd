@@ -31,7 +31,11 @@ function fail(error: unknown): void {
 function checkRecovery(request: { reason?: string; prompt: string }): void {
   if (
     process.argv.at(-1) === "resolve" &&
-    !(request.reason?.includes("build output already exists") && request.prompt.includes('"output":{'))
+    !(
+      request.reason?.includes("build output already exists") &&
+      request.prompt.includes('"output":{') &&
+      request.prompt.includes("cannot be run again")
+    )
   ) {
     throw new Error("missing failure diagnostic or resolver contract");
   }
@@ -49,6 +53,11 @@ function receive(line: string): void {
       throw new Error("expected a workflow brief");
     }
     checkRecovery(request);
+    if (process.argv.at(-1) === "hold") {
+      // Never answers. Whoever wants its launcher gone finds it here.
+      void Bun.write("launcher.pid", `${process.ppid}\n`).catch(fail);
+      return;
+    }
     if (process.argv.at(-1) !== "permission") {
       reply(id);
       return;

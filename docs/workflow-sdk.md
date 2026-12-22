@@ -22,7 +22,8 @@ seatd workflow test closeout.json "questions answered"
 would run yourself. Check reads the resulting JSON without importing project
 files or invoking activities. The bundled source and recorded cases are part
 of the plan, not secrets storage. A digest checks for mismatched bytes, not
-who approved a plan.
+who approved a plan. Build and check refuse a plan over 1 MiB of JSON, which no
+run takes. Every activity carries its own program, so a plan grows with its steps.
 
 ## Building a graph
 
@@ -275,9 +276,13 @@ resolver the original inputs, failure, node, attempt ID and journal location. Pa
 sharing a resolver wait for that session to retire within their own deadlines.
 A new session cannot launch until cleanup of the old attempt has settled.
 
-Reply with one JSON object: `{"action":"substitute","outcome":"accepted","output":{...}}`
-matching the node's contract, `{"action":"retry"}` after reconciling the effect,
-or `{"action":"abort"}`. Supply every field in `result` as an object in `output`, not a
+A resolver is asked to find why the attempt failed and to remove the cause itself when it can
+do so in its working folder. It is told when the step cannot be run again, and why. It replies
+with one JSON object: `{"action":"retry"}` once the cause is gone,
+`{"action":"substitute","outcome":"accepted","output":{...}}` matching the node's contract, or
+`{"action":"abort","reason":"..."}` when nothing it can change would let the run go on. The reason
+is the run's `reason` in `seatd workflow show`, and the resolver effect's when only a parallel arm
+gives up. Supply every field in `result` as an object in `output`, not a
 quoted string. The coordinator also accepts one action-first object surrounded by
 prose and unwraps one JSON-encoded output object. It never chooses between multiple
 objects. Result types, outcomes and required verification evidence are still checked.
@@ -293,7 +298,12 @@ A failed activity or decision reports its exit code. To include a short error ex
 in the durable case and resolver brief, set `diagnostic: "stderr"` **only** on programs
 whose stderr is safe to share. The coordinator takes up to 1,024 characters, collapses
 whitespace and withholds common credential markers. That filter is not a secret detector;
-leave the option unset for private output.
+leave the option unset for private output. In a plan with a resolver, `seatd workflow check`
+names the programs that leave it unset.
+
+A session that was killed outright, or lost with the power, writes no end to its journal. When a
+running step's journal has been quiet for two seconds, the coordinator asks the daemon about its
+session, and once that is gone and the rest of the journal is read, the step fails as uncertain.
 
 As host, `seatd workflow case-event ID 0` reads the first committed opening or
 expiry. Use the returned cursor for the next event. With none available the call

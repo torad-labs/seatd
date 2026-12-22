@@ -1,18 +1,22 @@
 import { expect, test } from "bun:test";
+import { existsSync, truncateSync } from "node:fs";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { WorkflowPlan } from "@seatd/workflow/plan";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
+import { untilSeenToEnd } from "../../pipe/src/pipe/_pipe-launcher-scene.adapter.ts";
 import { replayDirectory } from "../src/adapters/host-files/workflow-files.adapter.ts";
 import { WorkflowStore } from "../src/adapters/sqlite/workflows.sqlite.ts";
 import { verified } from "../src/control/commands.service.ts";
-import { planOf, WAIT } from "../src/run/_fixtures.ts";
+import { planOf, WAIT, worker } from "../src/run/_fixtures.ts";
 import { advance } from "../src/run/advance.machine.ts";
 import { Coordinator } from "../src/run/coordinator.service.ts";
 import { newRun } from "../src/run/graph.machine.ts";
 import type { Graph } from "../src/run/graph.types.ts";
 
+type SessionTemplate = WorkflowPlan["sessions"][string];
 const DEADLINE = 30_000;
 const TICK_MS = 25;
+const QUIET_MS = 100;
 const LAUNCHER = Bun.fileURLToPath(new URL("../../pipe/src/main.ts", import.meta.url));
 const CODE = 'console.error("build output already exists"); process.exitCode = 1;';
 const ANSWER = JSON.stringify({
@@ -20,6 +24,18 @@ const ANSWER = JSON.stringify({
   outcome: "accepted",
   output: JSON.stringify({ reply: "verified" }),
 });
+
+/** A program that speaks ACP and does as its last word says, with the answer before it. */
+function peer(cwd: string, answer: string, does: "resolve" | "hold" | "answer"): SessionTemplate {
+  return {
+    adapter: "acp",
+    workspace: "isolated",
+    cwd,
+    argv: [process.execPath, `${import.meta.dir}/_journal-peer.ts`, answer, does],
+    interfaces: ["conversation@1", "prompt@1"],
+    actions: ["input", "permission"],
+  };
+}
 
 function recoveryPlan(cwd: string): WorkflowPlan {
   const plan = planOf({
@@ -38,80 +54,115 @@ function recoveryPlan(cwd: string): WorkflowPlan {
   return verified({
     ...plan,
     resolver: { pool: ["peer"], attempts: 1, deadlineMs: DEADLINE },
-    sessions: {
-      peer: {
-        adapter: "acp",
-        workspace: "isolated",
-        cwd,
-        argv: [
-          process.execPath,
-          `${import.meta.dir}/_journal-peer.ts`,
-          `Inspection complete.\n${ANSWER}`,
-          "resolve",
-        ],
-        interfaces: ["conversation@1", "prompt@1"],
-        actions: ["input", "permission"],
-      },
-    },
+    sessions: { peer: peer(cwd, `Inspection complete.\n${ANSWER}`, "resolve") },
   });
 }
 
-async function complete(store: WorkflowStore, root: string): Promise<Graph> {
-  const coordinator = new Coordinator(store, root);
+/** Ticks until the run is as asked. A fault may pass, as the coordinator tries again; one that stays is told. */
+async function drive(coordinator: Coordinator, isThere: (run: Graph) => boolean): Promise<Graph> {
   const started = Date.now();
-  const done = Promise.withResolvers<Graph>();
-  const drive = async (): Promise<void> => {
+  let run = coordinator.store.read("recover");
+  while (!isThere(run)) {
+    if (Date.now() - started >= DEADLINE) {
+      throw new Error(`managed recovery did not settle: ${coordinator.faults.get(run.id) ?? "no fault"}`);
+    }
     coordinator.tick();
     await Promise.all(coordinator.tasks);
-    const run = store.read("recover");
-    const failure = coordinator.faults.get(run.id);
-    if (failure !== undefined) {
-      throw new Error(failure);
-    }
-    if (run.status !== "running" && run.effects.every((effect) => effect.cleanup !== "required")) {
-      done.resolve(run);
-      return;
-    }
-    if (Date.now() - started >= DEADLINE) {
-      throw new Error("managed recovery did not settle");
-    }
-    setTimeout(launch, TICK_MS);
-  };
-  function launch(): void {
-    void drive().catch((error: unknown) => done.reject(error));
+    await Bun.sleep(TICK_MS);
+    run = coordinator.store.read("recover");
   }
+  return run;
+}
+
+function isOver(run: Graph): boolean {
+  return run.status !== "running" && run.effects.every((effect) => effect.cleanup !== "required");
+}
+
+async function withRun(
+  planned: (home: string) => WorkflowPlan,
+  check: (coordinator: Coordinator) => Promise<void>,
+): Promise<void> {
+  const place = await plainPlace("private");
+  const daemon = await bootPlainDaemon(place, {
+    [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
+    [SEATD_VARIABLE.allowUncapped.current]: "1",
+  });
   try {
-    launch();
-    return await done.promise;
+    using dir = replayDirectory();
+    using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
+    const at = Date.now();
+    const run = newRun(planned(place.home), { id: "recover", at });
+    advance(run, at);
+    store.create(run);
+    const coordinator = new Coordinator(store, place.root, QUIET_MS);
+    try {
+      await check(coordinator);
+    } finally {
+      await coordinator.stop();
+    }
   } finally {
-    await coordinator.stop();
+    await daemon.close();
+    await removePlace(place);
   }
 }
 
 test(
   "a failed activity reaches a real managed resolver and accepts one checked reply without repeating work",
   async () => {
-    const place = await plainPlace("private");
-    const daemon = await bootPlainDaemon(place, {
-      [SEATD_VARIABLE.managedLauncher.current]: LAUNCHER,
-      [SEATD_VARIABLE.allowUncapped.current]: "1",
-    });
-    try {
-      using dir = replayDirectory();
-      using store = new WorkflowStore(`${dir.path}/workflows.sqlite`);
-      const at = Date.now();
-      const run = newRun(recoveryPlan(place.home), { id: "recover", at });
-      advance(run, at);
-      store.create(run);
-      const result = await complete(store, place.root);
+    await withRun(recoveryPlan, async (coordinator) => {
+      const result = await drive(coordinator, isOver);
       expect(result.effects.map((effect) => effect.kind)).toEqual(["activity", "escalation"]);
       expect(result.effects[0]?.reason).toContain("build output already exists");
       expect(result.status).toBe("end");
       expect(result.accepted).toMatchObject([{ output: { reply: "verified" } }]);
-    } finally {
-      await daemon.close();
-      await removePlace(place);
-    }
+    });
+  },
+  DEADLINE * 2,
+);
+
+const GAVE_UP = "the session was killed and left nothing to go on";
+
+/** One agent step that never answers, and a resolver that gives up and says why. */
+function killedPlan(cwd: string): WorkflowPlan {
+  return verified({
+    ...planOf({ work: { ...worker("done"), deadlineMs: DEADLINE * 10 } }),
+    resolver: { pool: ["peer"], attempts: 1, deadlineMs: DEADLINE },
+    sessions: {
+      worker: peer(cwd, "", "hold"),
+      peer: peer(cwd, JSON.stringify({ action: "abort", reason: GAVE_UP }), "answer"),
+    },
+  });
+}
+
+test.each([
+  { journal: "has no end", isCut: false, why: /ended without closing its journal(?!.*cannot be read)/u },
+  { journal: "lost what was already read", isCut: true, why: /ended without .* its journal cannot be read/u },
+])(
+  "a step fails as soon as its session is killed outright, though its journal $journal",
+  async ({ isCut, why }) => {
+    await withRun(killedPlan, async (coordinator) => {
+      const running = await drive(coordinator, (run) => {
+        const [first] = run.effects;
+        return first?.state === "actuated" && existsSync(`${first.workspace}/launcher.pid`);
+      });
+      const [step] = running.effects;
+      // The daemon is asked again and again meanwhile. A session that only thinks for long is left alone.
+      const quiet = Date.now() + QUIET_MS * 10;
+      expect((await drive(coordinator, () => Date.now() > quiet)).effects).toHaveLength(1);
+
+      const pid = Number(await Bun.file(`${step?.workspace}/launcher.pid`).text());
+      process.kill(pid, "SIGKILL");
+      if (isCut) {
+        await untilSeenToEnd(pid);
+        truncateSync(`${step?.journal}/journal.ndjson`, 1);
+      }
+      const result = await drive(coordinator, isOver);
+      expect(result.effects).toMatchObject([
+        { state: "uncertain", reason: expect.stringMatching(why) },
+        { kind: "escalation", reason: `the resolver gave up: ${GAVE_UP}` },
+      ]);
+      expect(result).toMatchObject({ status: "abort", reason: `the resolver gave up: ${GAVE_UP}` });
+    });
   },
   DEADLINE * 2,
 );
