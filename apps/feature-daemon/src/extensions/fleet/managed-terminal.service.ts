@@ -11,6 +11,15 @@ import type { ManagedDeps } from "./task-store.port.ts";
  * This says what became of what it typed, from the program's transcript alone, and ends the terminal with its session.
  */
 
+/** What ending a terminal takes of the daemon, and of the session it is of. */
+interface TerminalDeps {
+  readonly features: {
+    readonly seats: Pick<ManagedDeps["features"]["seats"], "awaitSpawns" | "kill" | "summary">;
+  };
+  readonly io: Pick<ManagedDeps["io"], "facts" | "logger">;
+}
+type Session = Pick<Registration, "seat" | "source" | "adapter" | "request">;
+
 const TERMINAL_ADAPTER = "terminal";
 const SUFFIX = "-tty";
 
@@ -23,7 +32,7 @@ function terminalOf(seat: SeatName): SeatName {
   return name.value;
 }
 
-function hasTerminal({ adapter, request }: Registration): boolean {
+function hasTerminal({ adapter, request }: Session): boolean {
   return (adapter ?? request.template.adapter) === TERMINAL_ADAPTER;
 }
 
@@ -32,7 +41,7 @@ function hasTerminal({ adapter, request }: Registration): boolean {
  * session's all the same. A seat of that name that does not carry the session's source is somebody else's: the name
  * is free again once a session is over.
  */
-async function endTerminal({ features: { seats } }: ManagedDeps, record: Registration): Promise<boolean> {
+async function endTerminal({ features: { seats } }: TerminalDeps, record: Session): Promise<boolean> {
   if (!hasTerminal(record)) {
     return true;
   }
@@ -49,8 +58,8 @@ async function endTerminal({ features: { seats } }: ManagedDeps, record: Registr
 }
 
 async function endWith(
-  deps: ManagedDeps,
-  record: Registration,
+  deps: TerminalDeps,
+  record: Session,
   launcher: Pick<SeatProcess, "pid" | "exited">,
 ): Promise<void> {
   await launcher.exited;
@@ -66,7 +75,7 @@ async function endWith(
 }
 
 /** `launcher`, for a session whose terminal is to end as soon as the launcher has, however that ended. */
-function endingTerminal(deps: ManagedDeps, record: Registration, launcher: SeatLauncher): SeatLauncher {
+function endingTerminal(deps: TerminalDeps, record: Session, launcher: SeatLauncher): SeatLauncher {
   return {
     async spawn(spec: ProcessSpec): ReturnType<SeatLauncher["spawn"]> {
       const started = await launcher.spawn(spec);

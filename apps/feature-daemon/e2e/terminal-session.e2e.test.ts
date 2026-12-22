@@ -120,6 +120,14 @@ class TerminalSession {
   }
 }
 
+/** Ends one process. A number that names none must fail here: 0 would be this test's whole group. */
+function killOne(pid: number | undefined): void {
+  if (pid === undefined || pid <= 1) {
+    throw new Error("the process to end was never seen");
+  }
+  process.kill(pid, "SIGKILL");
+}
+
 /** The first answer `look` gives about the seats there are. */
 async function firstOf<Value>(
   host: SeatdClient,
@@ -235,7 +243,7 @@ test(
     const bridge = (await session.frames()).find(
       ({ kind, event }) => kind === "process" && event === "started",
     );
-    process.kill(bridge?.pid ?? 0, "SIGKILL");
+    killOne(bridge?.pid);
     // Nobody has asked for the session to end yet.
     const until = Date.now() + DEADLINE;
     let isRunning = true;
@@ -251,7 +259,7 @@ test(
 );
 
 test(
-  "a terminal still starting when its session dies ends with it, and a later one of its name is left alone",
+  "a terminal ends with a session that dies as it starts, and a later one of its name is left alone",
   async () => {
     const { host, socketPath } = await asked();
     const launcher = await firstOf(host, (seats) => {
@@ -259,7 +267,7 @@ test(
         return seats.find(({ seat }) => seat === "writer")?.pid;
       }
     });
-    process.kill(launcher ?? 0, "SIGKILL");
+    killOne(launcher);
     const isOver = await firstOf(
       host,
       (seats) => seats.every(({ hasExited }) => hasExited === true) || undefined,

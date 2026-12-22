@@ -47,3 +47,19 @@ test("a turn whose earlier words were taken still has what it says itself", asyn
     { opener: "a", status: "succeeded", reply: "mine" },
   ]);
 });
+
+test("words a later input's turn took are not missed when the first one's turn says nothing", async () => {
+  const adapter = claudeStreamAdapter("owner");
+  await adapter.driver.initialize(1);
+  const hear = async (...frames: readonly Fields[]): Promise<readonly Fields[]> =>
+    (await observe(adapter, frames.map((frame) => `${JSON.stringify(frame)}\n`).join("")))
+      .filter(({ name }) => name === "turnEnded")
+      .map(({ payload }) => payload);
+  await adapter.driver.act(INPUT);
+  await hear(says("whose?"));
+  await adapter.driver.act({ ...INPUT, id: "b" });
+  expect(await hear({ ...ECHO, uuid: "b" }, done("b"), ECHO, done("a"))).toMatchObject([
+    { opener: "b", status: "incomplete" },
+    { opener: "a", status: "incomplete", reply: null },
+  ]);
+});

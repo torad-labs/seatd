@@ -92,8 +92,8 @@ class ClaudeStream implements Protocol {
     const fact = this.source.fact("turnOpened", { turn, opener }, { parents });
     const reply = this.unbound;
     this.unbound = undefined;
-    if (opener === null) {
-      this.robbed = new Set([...this.robbed, ...(reply?.candidates ?? [])]);
+    if (reply !== undefined && (opener === null || !reply.candidates.has(opener))) {
+      this.robbed = new Set([...this.robbed, ...reply.candidates]);
     }
     const isRobbed = opener !== null && this.robbed.delete(opener);
     this.active = openedTurn({ turn, opener, id: fact.id }, { reply, isAmbiguous, isRobbed });
