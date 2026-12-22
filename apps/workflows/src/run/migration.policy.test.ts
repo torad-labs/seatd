@@ -168,39 +168,53 @@ test("a declared migration renames steps, reshapes outputs and carries spent bud
   expect(run.status).toBe("end");
 });
 
-test.each(["decide", "agent"] as const)("a case answered for a step of kind %p keeps its values", (kind) => {
+type Asked = "decide" | "agent" | "pool";
+const VERDICTS = ["accepted", "declined"] as const;
+
+/** A step that reads what `work` gave, and whose verdict somebody or some session has given. */
+function verdict(kind: Asked, outcomes: readonly string[] = VERDICTS): WorkflowNode {
   const reads = [{ node: "work", field: "value" }];
-  const asked: Record<typeof kind, WorkflowNode> = {
-    decide: {
-      ...WAIT,
-      kind: "decide",
-      pool: [],
-      outcomes: ["accepted"],
-      reads,
-      edges: [{ outcome: "accepted", target: "hold" }],
-    },
-    agent: { ...worker("hold", "peer"), reads },
-  };
-  const plan = planOf({ work: worker("next"), next: asked[kind], hold: HOLD });
-  const run = running("answered", plan);
+  const edges = outcomes.map((outcome) => ({ outcome, target: "hold" }));
+  if (kind === "agent") {
+    return { ...worker("hold", "peer"), reads, edges };
+  }
+  const pool = { pool: ["peer"], decide: [] }[kind];
+  return { ...WAIT, kind: "decide", pool, outcomes, reads, edges };
+}
+
+function judged(kind: Asked, plan: WorkflowPlan): Graph {
+  const run = running("judged", plan);
   const first = run.effects.at(0);
   settle(run, fence(run, first?.id ?? ""), { at: 1, result: ACCEPT, evidence: "receipt" });
-  for (let effect = run.effects.at(-1); effect !== first && effect?.state === "intended"; ) {
-    fail(run, fence(run, effect.id), { at: 2, reason: "lost", isUncertain: false });
-    effect = run.effects.at(-1);
+  if (kind === "pool") {
+    const result = { outcome: "accepted", output: {} };
+    settle(run, fence(run, run.effects.at(-1)?.id ?? ""), { at: 2, result, evidence: "receipt" });
+  } else {
+    for (let effect = run.effects.at(-1); effect !== first && effect?.state === "intended"; ) {
+      fail(run, fence(run, effect.id), { at: 2, reason: "lost", isUncertain: false });
+      effect = run.effects.at(-1);
+    }
+    const output = { decide: {}, agent: { value: "by hand" } }[kind];
+    const id = run.cases.at(-1)?.id ?? "";
+    resolveCase(run, id, { actor: { kind: "host" }, result: { outcome: "accepted", output }, at: 3 });
   }
-  const output = { decide: {}, agent: { value: "by hand" } }[kind];
-  const id = run.cases.at(-1)?.id ?? "";
-  resolveCase(run, id, { actor: { kind: "host" }, result: { outcome: "accepted", output }, at: 3 });
   for (const effect of run.effects) {
     effect.cleanup = "settled";
   }
-  const from = run.digest;
-  const forged = { from, outputs: { work: { value: { value: "forged" } } } };
-  expect(() => migrate(run, { ...plan, migrations: [forged] }, { at: 4, digest: from })).toThrow("values");
-  const renamed = { ...asked[kind], edges: [{ outcome: "other", target: "hold" }] };
-  const other = { ...plan, nodes: { ...plan.nodes, next: renamed } };
-  expect(() => migrate(run, other, { at: 4, digest: from })).toThrow();
-  migrate(run, { ...plan, name: "edited" }, { at: 4, digest: from });
-  expect(run.migrations).toHaveLength(1);
-});
+  return run;
+}
+
+test.each(["decide", "agent", "pool"] as const)(
+  "a verdict of kind %p keeps its values and its question",
+  (kind) => {
+    const plan = planOf({ work: worker("next"), next: verdict(kind), hold: HOLD });
+    const run = judged(kind, plan);
+    const options = { at: 4, digest: run.digest };
+    const forged = { from: run.digest, outputs: { work: { value: { value: "forged" } } } };
+    expect(() => migrate(run, { ...plan, migrations: [forged] }, options)).toThrow("values");
+    const next = verdict(kind, ["accepted", "postponed"]);
+    expect(() => migrate(run, { ...plan, nodes: { ...plan.nodes, next } }, options)).toThrow("frozen case");
+    migrate(run, { ...plan, name: "edited" }, options);
+    expect(run.migrations).toHaveLength(1);
+  },
+);

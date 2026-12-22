@@ -89,7 +89,8 @@ async function answerOf(artifact: Artifact, request: unknown, options: Host): Pr
     if (options.heard !== undefined) {
       options.heard(chunk);
       clearTimeout(timer);
-      timer = setTimeout(abort, Math.min(options.deadline - Date.now(), PAUSE_MS));
+      // Never all the time there is, since what it has said must still be committed before the deadline.
+      timer = setTimeout(abort, Math.min((options.deadline - Date.now()) / 2, PAUSE_MS));
     }
   };
   try {

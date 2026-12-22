@@ -6,6 +6,9 @@ import { replayDirectory } from "../adapters/host-files/workflow-files.adapter.t
 import { derivedAt, type Translated, translate, translateRecording } from "./translate.service.ts";
 
 const LIMIT_MS = 30_000;
+/** Long enough for the program to start on a busy machine, and what is left of it when it first answers. */
+const LATE_MS = 5000;
+const LEFT_MS = 900;
 const GOOD = 3;
 const BACKLOG = 300;
 /** Each state is within its own limit, and all of them together are more than one answer may hold. */
@@ -14,6 +17,7 @@ const BIG = 60_000;
 const REDUCERS = `
 export function reduce({ state, frame }) {
   const count = Number(state ?? 0) + 1;
+  if (typeof frame.payload?.until === "number") while (Date.now() < frame.payload.until) {}
   if (frame.payload?.does === "crash") throw new Error("no");
   if (frame.payload?.does === "hang") while (true) {}
   if (frame.payload?.does === "lie") return { state: count, facts: [{ fact: "undeclared", payload: {} }] };
@@ -103,6 +107,18 @@ test.each(["crash", "hang", "lie"])(
   },
   LIMIT_MS,
 );
+
+test("what was read just before the deadline is given while there is still time to commit it", async () => {
+  const deadline = Date.now() + LATE_MS;
+  const first = { ...frame(1), payload: { until: deadline - LEFT_MS } };
+  const steps = await translate(
+    translators.get("reduce"),
+    { state: null, frames: [first, frame(2, "hang")] },
+    { root: place.path, deadline, signal: new AbortController().signal },
+  );
+  expect(steps).toHaveLength(1);
+  expect(Date.now()).toBeLessThan(deadline);
+});
 
 test("the frame it fails at fails the reading only when it is the next one, live and recorded", async () => {
   await expect(ask("reduce", upTo("crash").slice(GOOD), GOOD)).rejects.toThrow("invocation failed");

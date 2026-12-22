@@ -213,7 +213,9 @@ function checkQuestions(run: Graph, proposed: Graph, expected: (id: string) => W
   for (const [index, before] of run.activations.entries()) {
     const step = proposed.activations[index];
     const isOpen = before.phase === "waiting";
-    if (step !== undefined && (isOpen || answered.has(before.id))) {
+    // A session that decided closed the case without an answer in it, and its decision stands all the same.
+    const isDecided = before.phase === "accepted" && nodeOf(run, before.node).kind === "decide";
+    if (step !== undefined && (isOpen || isDecided || answered.has(before.id))) {
       const node = nodeOf(proposed, step.node);
       const inputs = readsOf(node).map((read) => readValue(proposed, structuredClone(step), read));
       if (!asksTheSame(expected(before.node), node, isOpen)) {
