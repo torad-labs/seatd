@@ -8,22 +8,28 @@ import type { DoctorCheck } from "./doctor.policy.ts";
 
 /** What Rosetta 2 translates of seatd here. */
 interface Translated {
-  /** This seatd, when it is translated: an installed build, or a run from source on an Intel Bun. */
-  readonly own: "built" | "source" | undefined;
-  /** How many other running seatd programs are: the daemon, the holder, pipes' launchers. */
-  readonly running: number;
+  /**
+   * This seatd, when it is translated, by what changes its build: `seatd upgrade`, the program that manages its folder,
+   * nothing of seatd's own for a copy outside an installed release, or the Bun that runs it from source.
+   */
+  readonly own: "installed" | "managed" | "loose" | "source" | undefined;
+  /** The other running seatd programs that are, by pid: a daemon, a holder, pipes' launchers. */
+  readonly running: readonly number[];
 }
 
 const OWN_STEP = {
-  built: "run seatd upgrade, which installs the Apple silicon build",
+  installed:
+    "run seatd upgrade, which installs the Apple silicon build of the latest release unless this one is newer",
+  managed: "have the program that installed this seatd install its Apple silicon build",
+  loose: "install the Apple silicon release in its place",
   source: "run it with the Apple silicon Bun",
 } as const;
 
-function programsText(running: number): string {
-  if (running === 1) {
-    return "1 running seatd program is an Intel one";
+function programsText(running: readonly number[]): string {
+  if (running.length === 1) {
+    return `1 running seatd program is an Intel one (pid ${running.join()})`;
   }
-  return `${running} running seatd programs are Intel ones`;
+  return `${running.length} running seatd programs are Intel ones (pids ${running.join(", ")})`;
 }
 
 /** The line, or undefined where nothing of seatd is translated. `restart` is the command that restarts the daemon. */
@@ -35,10 +41,12 @@ export function rosettaCheck(translated: Translated, restart: string): DoctorChe
     found.push("this seatd is an Intel build");
     steps.push(OWN_STEP[own]);
   }
-  if (running > 0) {
-    found.push(`${programsText(running)}, and so are the programs in its seats that are built for both`);
+  if (running.length > 0) {
+    found.push(
+      `${programsText(running)}, and a program in a seat of theirs that is built for both runs as Intel too`,
+    );
     steps.push(
-      `restart the daemon, which ends no seat while the holder runs: ${restart}; the holder and each pipe's launcher change at their own next start, and restarting the holder ends every seat it holds`,
+      `restart the daemon, which ends no seat while the holder runs: ${restart}; terminal seats, new ones included, still run as Intel until the holder restarts too, which ends every seat it holds, and a pipe seat until it is started again; a program of another root or install is restarted there`,
     );
   }
   if (found.length === 0) {

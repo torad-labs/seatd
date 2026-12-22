@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { pictureOf } from "../adapters/host-files/_install-tree.ts";
+import { buildScript, makeInstalled, pictureOf } from "../adapters/host-files/_install-tree.ts";
 import { CLI_VERSION } from "../cli/cli-version.ts";
 import {
   buildPicture,
@@ -47,6 +47,34 @@ for (const mode of [{ kind: "latest" }, { kind: "to", version: CLI_VERSION }] as
     expect(buildPicture(installed)).toEqual({ ...installedBuild(CLI_VERSION), ...keptAs(before) });
   });
 }
+
+test("putting a build of another platform back says so, though both are of one version", async () => {
+  const { home, installed } = newHome();
+  makeInstalled(`${installed}/.seatd-previous`, {
+    executable: buildScript(CLI_VERSION, { host: { platform: "darwin", arch: "x64" } }),
+    library: "the other platform's",
+  });
+
+  const done = await upgrade({
+    mode: { kind: "rollback" },
+    home,
+    installed,
+    base: "",
+    systemctl: `${home}/nowhere`,
+  });
+
+  expect(done).toMatchObject({
+    exitCode: 0,
+    reply: {
+      result: {
+        action: "rolledBack",
+        from: CLI_VERSION,
+        to: CLI_VERSION,
+        platform: { from: PLATFORM, to: OTHER },
+      },
+    },
+  });
+});
 
 test("a build of another platform is named by --check, which changes nothing", async () => {
   const { home, installed } = newHome();

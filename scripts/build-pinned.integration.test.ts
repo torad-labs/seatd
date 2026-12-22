@@ -5,7 +5,7 @@ import { TEST_TIMEOUT_MS } from "./test-timeout.ts";
 /*
  * scripts/build-pinned.sh on a Mac with Apple silicon, over stand-ins for the host's own programs: in a shell Rosetta 2
  * translates it builds the Mac's own programs, as it does in a native one, and builds Intel ones only when asked (issue
- * 541). A Bun an earlier run kept for the other architecture is not the one it builds with.
+ * 541). A Bun or a Rust an earlier run kept for the other architecture is not the one it builds with.
  */
 
 setDefaultTimeout(TEST_TIMEOUT_MS);
@@ -13,6 +13,9 @@ setDefaultTimeout(TEST_TIMEOUT_MS);
 const PINNED_BUILD = Bun.fileURLToPath(new URL("build-pinned.sh", import.meta.url));
 const VERSION = "1.4.5";
 const KEPT_BUN = `.toolchain/bun-${VERSION}/bin/bun`;
+const KEPT_CARGO = ".toolchain/cargo/bin/cargo";
+const KEPT_RUSTC = ".toolchain/cargo/bin/rustc";
+const LIBRARY = "packages/screen-engine/native/target/release/libseatd_screen.dylib";
 
 /** The kept Bun: it says what it is, and writes down each other command it is given, one argument a line. */
 function bunOf(arch: string): string {
@@ -35,22 +38,33 @@ const HOST = {
   "edge/curl": '#!/bin/sh\nfor last; do :; done\necho "asked for $last" >&2\nexit 22\n',
 };
 
-/** Runs the script in a shell of this kind, over a tree whose kept Bun is of `bun`'s architecture. */
+interface Built {
+  readonly stderr: string;
+  readonly exit: number;
+  readonly asked: readonly string[];
+  readonly isLibraryKept: boolean;
+}
+
+/** Runs the script in a shell of this kind, over a tree that keeps a Bun and a Rust of these architectures. */
 async function build(input: {
   readonly shell: "translated" | "native";
   readonly bun: "arm64" | "x64";
+  readonly rust?: "aarch64" | "x86_64";
   readonly words: readonly string[];
-}): Promise<{ readonly stderr: string; readonly exit: number; readonly asked: readonly string[] }> {
+}): Promise<Built> {
   return await withTree(
     {
       ...HOST,
       [KEPT_BUN]: bunOf(input.bun),
+      [KEPT_CARGO]: "#!/bin/sh\n",
+      [KEPT_RUSTC]: `#!/bin/sh\necho "host: ${input.rust ?? "aarch64"}-apple-darwin"\n`,
+      [LIBRARY]: "built by the kept Rust",
       ".tool-versions": `bun ${VERSION}\n`,
       "packages/screen-engine/native/rust-toolchain.toml": '[toolchain]\nchannel = "1.94.1"\n',
       asked: "",
     },
     async (tree) => {
-      await setUp(["chmod", "+x", KEPT_BUN, ...Object.keys(HOST)], { cwd: tree });
+      await setUp(["chmod", "+x", KEPT_BUN, KEPT_CARGO, KEPT_RUSTC, ...Object.keys(HOST)], { cwd: tree });
       const { stderr, exit } = await runToEnd(["bash", PINNED_BUILD, ...input.words], {
         cwd: tree,
         env: Object.fromEntries([
@@ -60,7 +74,7 @@ async function build(input: {
         ]),
       });
       const asked = (await Bun.file(`${tree}/asked`).text()).replaceAll(tree, "TREE").trim().split("\n");
-      return { stderr, exit, asked };
+      return { stderr, exit, asked, isLibraryKept: await Bun.file(`${tree}/${LIBRARY}`).exists() };
     },
   );
 }
@@ -105,5 +119,15 @@ describe("the pinned build on Apple silicon", () => {
     expect(exit).not.toBe(0);
     expect(stderr).toContain("bun-darwin-aarch64.zip");
     expect(asked).toEqual([""]);
+  });
+
+  test("a Rust kept by an earlier translated run is fetched again, and what it built is not used", async () => {
+    const own = await build({ shell: "native", bun: "arm64", rust: "aarch64", words: [] });
+    expect(own).toMatchObject({ exit: 0, isLibraryKept: true });
+
+    const intel = await build({ shell: "native", bun: "arm64", rust: "x86_64", words: [] });
+    expect(intel.exit).not.toBe(0);
+    expect(intel.stderr).toContain("asked for https://sh.rustup.rs");
+    expect(intel).toMatchObject({ asked: [""], isLibraryKept: false });
   });
 });

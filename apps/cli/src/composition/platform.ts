@@ -4,7 +4,7 @@ import { type HostPlatform, hostPlatformOf } from "@seatd/host/host-platform";
 import { createLinuxProcessFacts } from "@seatd/host/linux/process-facts.adapter";
 import type { ProcessFacts } from "@seatd/host/process-facts.port";
 import type { DiskFlush } from "../adapters/host-files/durable-files.adapter.ts";
-import { releasePlatformOf } from "../upgrade/release-assets.policy.ts";
+import { machinePlatformOf, releasePlatformOf } from "../upgrade/release-assets.policy.ts";
 
 /** The runtime's name for the platform, as `seatd version --json` reports it, whether or not seatd runs on it. */
 function hostPlatformName(): string {
@@ -21,20 +21,31 @@ function builtPlatform(): string | undefined {
   return releasePlatformOf(process.platform, process.arch);
 }
 
-/**
- * The platform a release archive names for this machine. It is this build's own, but for an Intel build on a Mac with
- * Apple silicon: Rosetta 2 tells the program it is on an Intel Mac, and the machine's own archive is the arm64 one.
- */
+/** The platform a release archive names for this machine, whichever build of seatd runs on it. */
 function releasePlatform(): string | undefined {
-  if (process.arch === "x64" && isTranslated()) {
-    return releasePlatformOf(process.platform, "arm64");
-  }
-  return builtPlatform();
+  const isTranslated = translationFacts()?.isTranslated?.(process.pid) === true;
+  return machinePlatformOf({ platform: process.platform, arch: process.arch, isTranslated });
 }
 
-/** Whether this process is an Intel program Rosetta 2 runs on Apple silicon. */
-function isTranslated(): boolean {
-  return hostPlatform() === "darwin" && processFacts()?.isTranslated?.(process.pid) === true;
+/**
+ * What says whether Rosetta 2 translates a process. Undefined off a Mac, and on a macOS whose processes this build cannot
+ * read: the daemon does not start there, and doctor and upgrade, which mend that, still have to run.
+ */
+function translationFacts(
+  platform: HostPlatform | undefined = hostPlatform(),
+  read: () => ProcessFacts = createDarwinProcessFacts,
+): ProcessFacts | undefined {
+  if (platform !== "darwin") {
+    return undefined;
+  }
+  try {
+    return read();
+  } catch (error: unknown) {
+    if (error instanceof Error) {
+      return undefined;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -74,4 +85,12 @@ function processFacts(): ProcessFacts | undefined {
   return undefined;
 }
 
-export { builtPlatform, diskFlush, hostPlatform, hostPlatformName, processFacts, releasePlatform };
+export {
+  builtPlatform,
+  diskFlush,
+  hostPlatform,
+  hostPlatformName,
+  processFacts,
+  releasePlatform,
+  translationFacts,
+};

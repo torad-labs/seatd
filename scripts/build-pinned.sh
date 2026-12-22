@@ -134,6 +134,16 @@ done
 if [ -n "$needs_rust" ]; then
   export RUSTUP_HOME=$tools/rustup
   export CARGO_HOME=$tools/cargo
+  # So does a Rust. build.ts goes by file times, so the library an Intel one built goes with it.
+  if [ "$host" = Darwin/arm64 ] && [ -x "$CARGO_HOME/bin/cargo" ]; then
+    case $("$CARGO_HOME/bin/rustc" -vV 2> /dev/null) in
+      *"host: aarch64-apple-darwin"*) ;;
+      *)
+        say "the kept Rust is not one for Apple silicon"
+        rm -rf "${tools:?}/rustup" "${tools:?}/cargo" "$tree/packages/screen-engine/native/target/release"
+        ;;
+    esac
+  fi
   if [ ! -x "$CARGO_HOME/bin/cargo" ]; then
     say "fetching Rust $rust_version"
     curl -fsSL https://sh.rustup.rs \

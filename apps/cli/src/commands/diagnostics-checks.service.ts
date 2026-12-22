@@ -17,10 +17,11 @@ import {
   restartDaemonCommand,
   withRemediation,
 } from "../cli/doctor-remediation.policy.ts";
-import { rosettaCheck } from "../cli/doctor-rosetta.policy.ts";
+import { rosettaCheck, type Translated } from "../cli/doctor-rosetta.policy.ts";
 import { failureOf, rootFailureOf } from "../cli/exit-codes.policy.ts";
 import { findToken } from "../cli/fleet-connection.adapter.ts";
 import { hostPlatform } from "../composition/platform.ts";
+import { installedOf } from "../upgrade/installed-folder.service.ts";
 import { daemonBuildsOf } from "./daemon-builds.service.ts";
 import { holderAnswers, installedServices, translatedHere, userBus } from "./diagnostics-host.adapter.ts";
 import { agentCheckLines } from "./doctor-agents.adapter.ts";
@@ -234,15 +235,30 @@ function installedFor(
   return installedServices(env);
 }
 
+/** What brings this seatd to another build: `seatd upgrade`, the program that manages its folder, or its own user. */
+function ownBuild(): Translated["own"] {
+  if (CLI_BUILD.kind === "source") {
+    return "source";
+  }
+  const installed = installedOf({});
+  if (installed.ok) {
+    return "installed";
+  }
+  if (installed.error.error === "MANAGED_INSTALL") {
+    return "managed";
+  }
+  return "loose";
+}
+
 /**
  * What Rosetta 2 translates here, said only where it translates some of seatd. An upgrade has just replaced the build
  * this seatd is of, so what this seatd is says nothing of the one installed.
  */
 function rosettaLines(isReplaced: boolean, restart: string): readonly DoctorCheck[] {
   const { isOwn, running } = translatedHere();
-  let own: "built" | "source" | undefined;
+  let own: Translated["own"];
   if (isOwn && !isReplaced) {
-    own = CLI_BUILD.kind;
+    own = ownBuild();
   }
   const found = rosettaCheck({ own, running }, restart);
   if (found === undefined) {

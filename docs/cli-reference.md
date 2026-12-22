@@ -2135,7 +2135,7 @@ Runs eight checks in order, then, for an installed `seatd`, the agent lines belo
 | `holder` | The terminal holder answers at `<root>/holder.sock`. It fails when neither it nor the daemon is running, and warns when the daemon answers without one (`SEATD_TERMINAL_HOLDER=off`). |
 | `systemd` | On Linux, this shell reaches the user's systemd, through which every seat's scope starts. An unreachable bus or a missing `systemd-run` warns; a Mac needs none. |
 | `build` | The daemon is this seatd's build, as its `builds` verb names it. An install replaces files, not running programs, so a daemon a restart missed, or one older than build identities, warns with the command that restarts it (no seat ends while the holder runs). The holder's build is said on the same line and never warned of: it keeps its build across daemon upgrades by design, and the daemon refuses a holder of another holder protocol at its welcome, so the holder it names always serves it. Builds run from source are not compared, and a daemon that lists `builds` but could not be asked is skipped with the reason, never taken for an older one. Commits are compared whole and shown by their first seven characters. |
-| `rosetta` | Only on a Mac with Apple silicon where Rosetta 2 translates some of seatd: whether this `seatd` is an Intel build, which `seatd upgrade` replaces, and how many of your running seatd programs are. It only warns. |
+| `rosetta` | Only on a Mac with Apple silicon where Rosetta 2 translates some of seatd: whether this `seatd` is an Intel build, and which of your running seatd programs are, by pid. It names the step that changes each, and only warns. |
 | `agent-check`, `pipe-builds` | Only for an installed `seatd` with `seatd-pipe` beside it: what that pipe's [agent checks](#agent-checks-seatd-pipe---check) found for the agent and build installed now, and whether running pipe sessions run a build replaced on disk. These lines only warn. |
 
 A check that depends on a failed one is `skipped`; a warning does not fail `doctor`. Each failing or warning check
@@ -2227,9 +2227,12 @@ beside it. A folder another program installed and updates, marked with `.managed
 **An Intel build on Apple silicon.** Rosetta 2 runs one there, more slowly, and a program in one of its seats that is
 built for both runs as Intel too. The archive fetched is the machine's own (`darwin-arm64`), whatever the build in
 place is of, so the version already installed is then a change and not "nothing to do". `--check`, and the change
-itself, say so under `platform` (`{"from":"darwin-x86_64","to":"darwin-arm64"}`), which is there only in this case. An
+itself, say so under `platform` (`{"from":"darwin-x86_64","to":"darwin-arm64"}`), as does a `--rollback` that puts the
+Intel build back; it is there only in this case. An
 Intel build newer than the latest release stays until a release catches up with it. Then restart the daemon by hand, as
-with any upgrade on macOS; `seatd doctor`'s `rosetta` line says what is still running as Intel.
+with any upgrade on macOS. That makes the daemon native, but the holder starts the terminal seats' programs, so new
+seats still run as Intel until it is restarted too, which ends every seat it holds; do that when none is in use.
+`seatd doctor`'s `rosetta` line says what is still running as Intel.
 
 **One run at a time.** A run takes the folder's lock (`.seatd-upgrade.lock`, an empty SQLite file whose lock the
 system drops when the process ends, however it ends) before it fetches anything; a second run while one holds it is

@@ -3,9 +3,9 @@ import { createProcessFactsMemory } from "@seatd/host/process-facts.memory";
 import { parseProcessStart } from "@seatd/host/process-start";
 import { translatedSeatdsIn } from "./diagnostics-host.adapter.ts";
 
-/* Which running programs doctor counts as an Intel seatd: this user's, seatd's own, and translated. */
+/* Which running programs doctor names as an Intel seatd: this user's, seatd's own, and translated. */
 
-test("counts this user's translated seatd programs, not itself, native ones, other programs or other users'", () => {
+test("names this user's translated seatd programs, not itself, native ones, other programs or other users'", () => {
   const processes = createProcessFactsMemory();
   const start = parseProcessStart("1000");
   if (start === undefined) {
@@ -40,5 +40,5 @@ test("counts this user's translated seatd programs, not itself, native ones, oth
   put(git, "git", { isTranslated: true });
   put(foreign, "seatd", { isTranslated: true, isOtherUser: true });
 
-  expect(translatedSeatdsIn(processes)).toBe(2);
+  expect(translatedSeatdsIn(processes)).toEqual([daemon, pipe]);
 });

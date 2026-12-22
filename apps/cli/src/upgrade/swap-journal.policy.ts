@@ -18,6 +18,13 @@ interface SwapName {
   readonly target?: string | undefined;
 }
 
+/** What a swap put in place: the build's version, the archive platform it is of where it says, and what it replaced. */
+interface Placed {
+  readonly to: string;
+  readonly platform: string | undefined;
+  readonly replaced: readonly SwapName[];
+}
+
 /** Placing names (a death is undone) or keeping the replaced build (a death is finished). */
 type SwapPhase = "placing" | "keeping";
 
@@ -167,5 +174,5 @@ function parseJournal(text: string): Result<SwapJournal, string> {
   return ok({ phase, staging, action, from, to, fromOpens, toOpens, names: plain });
 }
 
-export type { SwapDirection, SwapJournal, SwapName, SwapPhase };
+export type { Placed, SwapDirection, SwapJournal, SwapName, SwapPhase };
 export { directionOf, journalText, nextRunText, parseJournal };

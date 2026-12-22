@@ -34,7 +34,7 @@ import {
 } from "../upgrade/release-install.service.ts";
 import { compareReleaseVersions, parseReleaseVersion } from "../upgrade/release-version.policy.ts";
 import { moveOf, reasonToStay } from "../upgrade/stay-reason.policy.ts";
-import type { SwapName } from "../upgrade/swap-journal.policy.ts";
+import type { Placed } from "../upgrade/swap-journal.policy.ts";
 import { finishChange } from "../upgrade/upgrade-finish.service.ts";
 import {
   checkBlock,
@@ -173,7 +173,7 @@ async function replaceBuild(input: {
   readonly installed: Installed;
   readonly target: string | undefined;
   readonly context: UpgradeContext;
-}): Promise<Result<{ readonly to: string; readonly replaced: readonly SwapName[] }, CliFailure>> {
+}): Promise<Result<Placed, CliFailure>> {
   const { install, platform, disk } = input.installed;
   const staging = openStaging(install.folder);
   if (!staging.ok) {
@@ -197,7 +197,7 @@ async function replaceBuild(input: {
     if (!replaced.ok) {
       return replaced;
     }
-    return ok({ to: input.target, replaced: replaced.value });
+    return ok({ to: input.target, platform, replaced: replaced.value });
   } finally {
     // A swap cut off part way keeps its folder for the next run, which its journal names; any other is removed.
     if (!(await Bun.file(`${install.folder}/${JOURNAL_FILE}`).exists())) {
@@ -226,8 +226,7 @@ async function changeLocked(
   if (!target.ok) {
     return reportFailure(report, { failure: target.error });
   }
-  let move = moveOf(installed);
-  const stay = reasonToStay(mode, { target: target.value, move });
+  const stay = reasonToStay(mode, { target: target.value, move: moveOf(installed) });
   if (stay !== undefined) {
     return reportSuccess(report, {
       wire: { changed: false, current: CLI_VERSION, target: target.value ?? null, reason: stay },
@@ -242,8 +241,8 @@ async function changeLocked(
   let kind: "upgraded" | "rolledBack" = "upgraded";
   if (mode.kind === "rollback") {
     kind = "rolledBack";
-    move = undefined;
   }
+  const { builtPlatform } = installed;
   using databases = databasesOf(installed, { rootFlag, env });
   return await finishChange(
     {
@@ -253,7 +252,7 @@ async function changeLocked(
       folder,
       previous: `${folder}/${PREVIOUS_FOLDER}`,
       replaced: changed.value.replaced,
-      move,
+      move: moveOf({ builtPlatform, platform: changed.value.platform ?? builtPlatform }),
       executableName: MULTICALL_NAME,
       notice: installed.disk?.notice(),
     },
