@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { existsSync, truncateSync } from "node:fs";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
 import type { WorkflowPlan } from "@seatd/workflow/plan";
 import { bootPlainDaemon, plainPlace, removePlace } from "../../feature-daemon/e2e/_plain-daemon.ts";
@@ -59,10 +58,13 @@ function recoveryPlan(cwd: string): WorkflowPlan {
 }
 
 /** Ticks until the run is as asked. A fault may pass, as the coordinator tries again; one that stays is told. */
-async function drive(coordinator: Coordinator, isThere: (run: Graph) => boolean): Promise<Graph> {
+async function drive(
+  coordinator: Coordinator,
+  isThere: (run: Graph) => boolean | Promise<boolean>,
+): Promise<Graph> {
   const started = Date.now();
   let run = coordinator.store.read("recover");
-  while (!isThere(run)) {
+  while (!(await isThere(run))) {
     if (Date.now() - started >= DEADLINE) {
       throw new Error(`managed recovery did not settle: ${coordinator.faults.get(run.id) ?? "no fault"}`);
     }
@@ -141,9 +143,9 @@ test.each([
   "a step fails as soon as its session is killed outright, though its journal $journal",
   async ({ isCut, why }) => {
     await withRun(killedPlan, async (coordinator) => {
-      const running = await drive(coordinator, (run) => {
+      const running = await drive(coordinator, async (run) => {
         const [first] = run.effects;
-        return first?.state === "actuated" && existsSync(`${first.workspace}/launcher.pid`);
+        return first?.state === "actuated" && (await Bun.file(`${first.workspace}/launcher.pid`).exists());
       });
       const [step] = running.effects;
       // The daemon is asked again and again meanwhile. A session that only thinks for long is left alone.
@@ -154,7 +156,7 @@ test.each([
       process.kill(pid, "SIGKILL");
       if (isCut) {
         await untilSeenToEnd(pid);
-        truncateSync(`${step?.journal}/journal.ndjson`, 1);
+        await Bun.write(`${step?.journal}/journal.ndjson`, "{");
       }
       const result = await drive(coordinator, isOver);
       expect(result.effects).toMatchObject([
