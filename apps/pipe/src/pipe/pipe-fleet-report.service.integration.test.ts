@@ -53,7 +53,7 @@ test("Desktop sends only open prompt counts, unique turn totals and the measured
     child?.say(NEXT);
     child?.say(RESULT);
     child?.say(NEXT.replace("d746", "b746").replace('"output_tokens":2', '"output_tokens":-2'));
-    child?.say(ASK);
+    child?.say(ASK.replace('"ask"', '"ask-again"'));
     await until(() => latest()?.questions === 1, "the next prompt");
     const open = {
       ...native,
@@ -277,5 +277,22 @@ test("a daemon without fleet sees no meter even when a child asks and completes 
     await until(() => seen().includes(RESULT), "the result reached Desktop");
     expect(await finish()).toBe(0);
     expect(daemon.sent("fleetMeter")).toEqual([]);
+  });
+});
+
+test("what a bridge says for seatd alone is read and never shown to Desktop", async () => {
+  await inScene({ pipeSpawn: PLAN, fleetMeter: ACCEPTED }, async (scene) => {
+    const { finish, latest, seen } = launch(scene);
+    await until(() => latest()?.results === 0, "registered");
+    const [child] = scene.host.started;
+    const told = '{"type":"system","subtype":"seatd_told","seatd_settings":{"model":"other"}}';
+    const quoted = '{"type":"assistant","message":{"content":[{"type":"text","text":"\\"seatd_told\\""}]}}';
+    child?.say(told);
+    child?.say(quoted);
+    child?.say(RESULT);
+    await until(() => seen().includes(RESULT), "the result reached Desktop");
+    expect(seen()).toContain(quoted);
+    expect(seen()).not.toContain(told);
+    expect(await finish()).toBe(0);
   });
 });

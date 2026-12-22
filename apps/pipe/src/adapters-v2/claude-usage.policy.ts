@@ -1,4 +1,4 @@
-import { parsedSeatLine, recordOf } from "./pipe-open-turn.policy.ts";
+import { recordOf } from "../pipe/pipe-open-turn.policy.ts";
 
 interface Reading {
   readonly session: string;
@@ -52,6 +52,8 @@ function readingOf(frame: Readonly<Record<string, unknown>>): Reading | undefine
 
 interface TurnReading {
   readonly tokens: number | undefined;
+  /** Whether a bridge measured the tokens of the prompt itself, and the program's own counters were not read. */
+  readonly isPrompt: boolean;
   readonly current: Reading | undefined;
   readonly contextTokens: number | undefined;
 }
@@ -67,41 +69,34 @@ function promptTokensOf(frame: Readonly<Record<string, unknown>>): number | unde
   return tokensOf(frame);
 }
 
-const NO_READING: TurnReading = { tokens: undefined, current: undefined, contextTokens: undefined };
-
 /**
  * What an identified result says of its turn's spend. Whether the result ended a turn, and whether it was seen
- * before, is the turn watch's to say (`pipe-result.policy.ts`); nothing here decides it.
+ * before, is `pipe-result.policy.ts`'s to say; nothing here decides it.
  */
-function turnReadingOf(
-  frame: Readonly<Record<string, unknown>>,
-  source: { readonly isNative: boolean; readonly canMeterUsage: boolean },
-): TurnReading {
-  // The result settled one turn even when this profile makes no usage promises.
-  if (!source.canMeterUsage) {
-    return NO_READING;
-  }
-  // A profile may run a bridge directly rather than reach it through a model switch.
+function turnReadingOf(frame: Readonly<Record<string, unknown>>): TurnReading {
   const hasBridgeReading =
     frame.seatd_usage_source !== undefined ||
     frame.seatd_usage_tokens !== undefined ||
     frame.seatd_context_tokens !== undefined;
-  if (source.isNative && !hasBridgeReading) {
-    return { tokens: tokensOf(frame), current: readingOf(frame), contextTokens: undefined };
+  if (!hasBridgeReading) {
+    return {
+      tokens: tokensOf(frame),
+      isPrompt: false,
+      current: readingOf(frame),
+      contextTokens: undefined,
+    };
   }
-  const tokens = promptTokensOf(frame);
-  const contextTokens = positiveCount(frame.seatd_context_tokens);
-  return { tokens, current: undefined, contextTokens };
+  return {
+    tokens: promptTokensOf(frame),
+    isPrompt: true,
+    current: undefined,
+    contextTokens: positiveCount(frame.seatd_context_tokens),
+  };
 }
 
 /** A matched get_context_usage response measures the window, not its capacity or a turn's spend. */
-function contextOf(line: string): number | undefined {
-  const frame = parsedSeatLine(line);
-  if (frame === undefined) {
-    return undefined;
-  }
-  const reply = recordOf(frame, "response");
-  if (reply?.subtype !== "success") {
+function contextOf(reply: Readonly<Record<string, unknown>>): number | undefined {
+  if (reply.subtype !== "success") {
     return undefined;
   }
   return positiveCount(recordOf(reply, "response")?.totalTokens);

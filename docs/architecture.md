@@ -109,7 +109,9 @@ A result ends a turn once. A result marked a replay, a copy of one already seen 
 any case, from the running program or the one it replaced), a subagent's or sidechain's result and a line that is
 no JSON end no turn and dismiss no question. The launcher decides this on the decoded line, however the line is
 spelled, for every launch, with `fleet-v1` or without (`pipe-result.policy.ts`); the turn ledger hears first, then
-the open questions, and the fleet meter is told last what was decided and bills from it. It decides nothing. A
+the open questions. What the session has used is counted from the facts the same lines were read into, by the same
+rule and the same meter as a managed pipe's (`metering-v2`), and reported with the ledger's word on whether a turn
+is open (`pipe-fleet-report.service.ts`). A
 finished turn a program shows again, an echo the launch has seen before and then its earlier result, is history:
 it leaves no turn open, so replacing that program adds nothing for Desktop. An echo not seen before, or any sign
 of work after it, is a turn that runs, and an earlier result coming by again leaves it open.

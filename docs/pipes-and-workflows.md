@@ -532,7 +532,9 @@ and [managed workflow test](../apps/workflows/e2e/managed-workflow.e2e.test.ts) 
    responsibility, declarative and executable adapters, interfaces with trace conformance, the `desktop`, `acp`,
    `filter` and `passthrough` translators, fleet metering as its own consumer. Desktop moves to the new path only after
    the live check and the scene tests from the ACP fixes in flight now pass on it, and the protocol corpus shows the
-   same traffic. *Built (adapters, conformance, translators, and metering): [pipe-adapters-v2.md](pipe-adapters-v2.md),
+   same traffic. *Built: [pipe-adapters-v2.md](pipe-adapters-v2.md). Every program Desktop runs, bridged or not,
+   already speaks Desktop's protocol, so its lines pass through unchanged and the shared adapter reads them; the
+   `desktop` translator is for programs that do not. See
    `apps/pipe/src/adapters-v2/`, `apps/pipe/src/translators-v2/`, and `apps/pipe/src/metering-v2/`.*
 8. **The research loop** runs in observation mode beside its current engine, comparing decisions and receipts without
    duplicating effects; one run cuts over with a way back; then the old engine and interop pull request #36 go.

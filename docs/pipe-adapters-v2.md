@@ -5,7 +5,11 @@ a [managed pipe](managed-pipes.md) under daemon supervision. Desktop's default l
 observes the actual wire at each child of the relay, including replacements. The
 existing bridges keep their control, cancellation and session-switch responsibilities.
 A native stream already speaks Desktop's protocol: preserve its envelopes, UUIDs, optional
-blocks and control exchanges. For other protocols the `desktop` translator synthesizes
+blocks and control exchanges. Desktop's own lines are read too, on the program's side of the relay: its
+answer settles a prompt, a message the program gives back is `withdrawn`, and the reply to a request for the
+window's size is a `usage` fact. What the session has used is counted from these facts and from nothing else, also
+when the launch has no journal, and reported to the daemon for fleet accounting. Desktop never sees a frame a bridge
+writes for seatd alone (`seatd_told`). For other protocols the `desktop` translator synthesizes
 the supported frames from negotiated facts; it cannot invent native-only extensions.
 
 ## Running a driver
@@ -56,6 +60,20 @@ call that started it. A command in the foreground is a tool call and never a tas
 `detail` with what the program said of it. `agy` says that it could not go on, as when its quota is
 spent, in the text of a turn that ends like any other; the `agy` adapter reports that turn as failed.
 
+`claude-stream`, `agy` and `codex` also report these facts, which belong to no core interface:
+
+| Fact | Payload |
+|---|---|
+| `plan` | The whole plan each time it changes: `steps`, each with a `title` and a `status`, and the `turn`. |
+| `settings` | What changed of the model, effort and permission mode, and `from`: `session` for what the session was started with or told to use, `program` for what the program says it uses. |
+| `compaction` | `status` (`started`, `finished`, `failed`, or `abandoned` when the turn ended first) and the `turn`. |
+| `taskStopRefused` | The `task` and `action` of a stop that did not happen, and the program's reason in `detail`. |
+
+The action `stop_task` with `{"task":"…"}` stops one open task and leaves the turn alone. It is `applied` only
+when the program says that task was stopped, and `refused` when it says it cannot, or the task ends by itself first.
+A command `codex` leaves running after its turn is a task, and stopping it ends the processes it started. A workflow
+`agy` runs is a task of kind `workflow`; `agy` has no way to stop one alone, so that is refused.
+
 ### Managed contract
 
 The daemon invokes `seatd-pipe --managed-v2 NEW_DIR --name NAME --root ROOT -- PROGRAM ...`
@@ -85,7 +103,8 @@ exact decision; the delegate cannot choose a different call or decision. Use
 `interrupt` with the live turn target and `{"turn":"…"}`. A `drain` returns transport,
 settlement and handover independently. Partial process coverage prevents asserting
 handover. The private `usage.json` projection follows committed input, turn, prompt
-and usage facts. Attempts bind to work ID, or input ID when no work was supplied.
+and usage facts. Spend is a session's running total, so two totals share a `scope` only while nothing between
+them breaks the comparison, and only their difference is billed. Attempts bind to work ID, or input ID when no work was supplied.
 Metering never decides whether an input entered or a reply succeeded.
 
 ### Translators and checks

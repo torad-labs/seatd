@@ -6,6 +6,7 @@ import {
   validateMeterFact,
 } from "./fleet-meter.policy.ts";
 import type {
+  AttemptMeterTotals,
   BaselineKey,
   FleetMeterConsumer,
   FleetMeterOptions,
@@ -15,6 +16,7 @@ import type {
   SeatOwnerBinding,
 } from "./fleet-meter.types.ts";
 import {
+  attemptTotals,
   MeterOwnershipTable,
   turnKey,
   UNASSIGNED_OWNER,
@@ -190,6 +192,17 @@ class FleetMeterState implements FleetMeterConsumer {
     this.pushUsageRecord(fact, binding, delta);
   }
 
+  replaced(generation: number, at: number): void {
+    if (generation <= this.generation) {
+      return;
+    }
+    this.generation = generation;
+    for (const key of this.ownership.waitingTurns.keys()) {
+      this.ownership.bindTurn(key, UNASSIGNED_OWNER);
+    }
+    this.ownership.leaveProgram(at);
+  }
+
   consumeFact(fact: AdapterFact, at: number): boolean {
     if (this.seenFacts.has(fact.id)) {
       return false;
@@ -200,13 +213,7 @@ class FleetMeterState implements FleetMeterConsumer {
       return false;
     }
     this.seenFacts.add(fact.id);
-    if (fact.generation > this.generation) {
-      this.generation = fact.generation;
-      for (const key of this.ownership.waitingTurns.keys()) {
-        this.ownership.bindTurn(key, UNASSIGNED_OWNER);
-      }
-      this.ownership.closeOpenPrompts(at);
-    }
+    this.replaced(fact.generation, at);
     const core = validated.fact;
     if (core.name === "input" || core.name === "turnOpened" || core.name === "turnEnded") {
       this.applyTurnFact(core);
@@ -218,6 +225,14 @@ class FleetMeterState implements FleetMeterConsumer {
       this.applyUsageFact(core);
     }
     return true;
+  }
+
+  totalsOf(attemptId: string, at?: number): AttemptMeterTotals | undefined {
+    const attempt = this.ownership.attempts.get(attemptId);
+    if (attempt === undefined) {
+      return undefined;
+    }
+    return attemptTotals(attempt, at);
   }
 
   snapshot(at?: number): MeterSnapshot {

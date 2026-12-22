@@ -21,8 +21,13 @@ const METER_FACT_NAMES: ReadonlySet<string> = new Set([
   "usage",
 ]);
 
+/** Whether a fact of this name is one the meter reads. */
+function isMetered(name: string): boolean {
+  return METER_FACT_NAMES.has(name);
+}
+
 function isMeterCoreFact(fact: CoreFact): fact is MeterCoreFact {
-  return METER_FACT_NAMES.has(fact.name);
+  return isMetered(fact.name);
 }
 
 function validateUsageFact(fact: Extract<CoreFact, { readonly name: "usage" }>): MeterValidation {
@@ -101,4 +106,4 @@ function computeCumulativeDelta(
 }
 
 export type { CumulativeStep, MeterCoreFact, MeterValidation };
-export { baselineKeyString, computeCumulativeDelta, validateMeterFact };
+export { baselineKeyString, computeCumulativeDelta, isMetered, validateMeterFact };

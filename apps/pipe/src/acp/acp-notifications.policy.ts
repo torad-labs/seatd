@@ -1,3 +1,4 @@
+import { parsedSeatLine } from "../pipe/pipe-open-turn.policy.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { arrayField, isJsonRecord, stringField, wireObject } from "./acp-json.policy.ts";
 
@@ -26,9 +27,20 @@ function settingsField(settings: JsonRecord): JsonRecord {
   return wireObject([["seatd_settings", settings]]);
 }
 
-/** A frame that holds such fields alone, for what Desktop has never been shown. It draws nothing for it. */
+const TOLD = "seatd_told";
+
+/** A frame that holds such fields alone, for what Desktop has never been shown. */
 function toldFrame(sessionId: string, uuid: string, field: JsonRecord): JsonRecord {
-  return notificationFrame(sessionId, uuid, { subtype: "seatd_told", ...field });
+  return notificationFrame(sessionId, uuid, { subtype: TOLD, ...field });
+}
+
+/** Whether a line is such a frame. It has been read by the time it would reach Desktop, which has no use for it. */
+function isToldLine(line: string): boolean {
+  if (!line.includes(`"${TOLD}"`)) {
+    return false;
+  }
+  const frame = parsedSeatLine(line);
+  return frame?.type === "system" && frame.subtype === TOLD;
 }
 
 /** Session notices are not model output. They never start a turn or complete somebody else's task. */
@@ -131,6 +143,7 @@ function notificationFrame(sessionId: string, uuid: string, event: JsonRecord): 
 }
 
 export {
+  isToldLine,
   isWorkNoticeUpdate,
   notificationFrame,
   planField,

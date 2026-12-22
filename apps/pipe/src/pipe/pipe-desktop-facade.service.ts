@@ -1,5 +1,6 @@
 import { FLEET_CAPABILITY } from "@seatd/protocol/fleet";
 import { modelSwitchesOf } from "@seatd/protocol/verb-pipe-seat-results";
+import { isToldLine } from "../acp/acp-notifications.policy.ts";
 import {
   type ChildSeatClient,
   type ChildSeatSource,
@@ -10,7 +11,7 @@ import {
 import type { DesktopOutput, DesktopRecord } from "./pipe-desktop.port.ts";
 import { createDesktopCalls, type DesktopCalls } from "./pipe-desktop-calls.service.ts";
 import type { DesktopMcpChannel } from "./pipe-desktop-control.service.ts";
-import { createFleetMeter, type FleetMeter } from "./pipe-fleet-meter.service.ts";
+import { createFleetReport, type FleetReport } from "./pipe-fleet-report.service.ts";
 import { createModeWatch, launchModes, type ModeWatch } from "./pipe-mode-watch.service.ts";
 import { initialProgramOf, modelOfArgs } from "./pipe-model-switch.policy.ts";
 import type { ChildStartedOptions } from "./pipe-model-switch-swap.types.ts";
@@ -73,7 +74,7 @@ function buildDesktopFacade(input: {
   readonly gate: StartGate;
   readonly questions: QuestionTracker;
   readonly baseChildSeats: ChildSeatWatcher;
-  readonly meter: FleetMeter | undefined;
+  readonly fleet: FleetReport | undefined;
   readonly modes: ModeWatch;
 }): DesktopOutputFacade {
   const { desktop, stdout, openTurn, calls, gate, questions, baseChildSeats, modes } = input;
@@ -107,7 +108,7 @@ function buildDesktopFacade(input: {
         if (options !== undefined) {
           gate.onChildReplaced();
           questions.onChildReplaced();
-          input.meter?.onChildReplaced(options.isNative);
+          input.fleet?.onChildReplaced(options.isNative);
         }
         openTurn.attach(child, options);
       },
@@ -167,7 +168,7 @@ function startGateOf(input: {
 }
 
 function createDesktopOutputFacade(
-  deps: Pick<PipeRunDeps, "desktop" | "err" | "startRecords" | "now" | "sleep">,
+  deps: Pick<PipeRunDeps, "desktop" | "err" | "programFacts" | "startRecords" | "now" | "sleep">,
   registration: Registration,
   firstChild: PipeChild,
   extraSuffix: readonly string[],
@@ -177,21 +178,19 @@ function createDesktopOutputFacade(
   if (hostSession === undefined || desktop === undefined) {
     return undefined;
   }
-  let meter: FleetMeter | undefined;
-  if (registration.client?.hasCapability(FLEET_CAPABILITY) === true) {
-    meter = createFleetMeter(registration, deps);
+  let fleet: FleetReport | undefined;
+  if (deps.programFacts !== undefined && registration.client?.hasCapability(FLEET_CAPABILITY) === true) {
+    fleet = createFleetReport(registration, deps.programFacts, deps);
   }
   const stdout = createStdoutRelay(desktop.write, {
     onLine: (line: string): void => openTurn.onChildLine(line),
-    takeLine: (line: string): boolean => gate.takeChildLine(line),
+    takeLine: (line: string): boolean => isToldLine(line) || gate.takeChildLine(line),
     onError: deps.err,
   });
   const openTurn = createOpenTurnWatch(stdout, {
     frames: desktop.frames,
-    onTurn: meter?.onTurn,
-    onResult: meter?.onResult,
+    onTurn: fleet?.onTurn,
     onCurrentLine: (line: string, decoded?: DecodedChildLine): void => questions.onChildLine(line, decoded),
-    onUsage: meter?.onUsage,
   });
   const calls = createDesktopCalls({
     writeToDesktop: (line: string): void => stdout.insertLine(line),
@@ -207,7 +206,6 @@ function createDesktopOutputFacade(
   });
   const gate = startGateOf({ deps, hostSession, args, calls, openTurn, modes });
   const questions = createQuestionTracker({
-    onCount: meter?.onCount,
     bridge: desktop.startSession,
     frames: desktop.frames,
     stdout,
@@ -227,7 +225,7 @@ function createDesktopOutputFacade(
     gate,
     questions,
     baseChildSeats,
-    meter,
+    fleet,
     modes,
   });
 }

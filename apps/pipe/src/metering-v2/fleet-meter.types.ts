@@ -71,6 +71,9 @@ interface FleetMeterConsumer {
   seedBaseline(key: BaselineKey, value: number): void;
   recordTurnEntry(fact: AdapterFact): SeatOwnerBinding | undefined;
   consumeFact(fact: AdapterFact, at: number): boolean;
+  /** Another program runs: what the one before it still asked is over, and its window is not the new one's. */
+  replaced(generation: number, at: number): void;
+  totalsOf(attemptId: string, at?: number): AttemptMeterTotals | undefined;
   snapshot(at?: number): MeterSnapshot;
 }
 

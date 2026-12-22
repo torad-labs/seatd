@@ -27,6 +27,20 @@ async function closed(deps: PipeRunDeps, close: () => Promise<void> | undefined)
   }
 }
 
+function isDesktopLaunch(deps: PipeRunDeps): boolean {
+  return hostSessionOf(deps.env) !== undefined && deps.desktop !== undefined;
+}
+
+/** What a Desktop session has used is counted whether or not it is recorded. */
+function withoutJournal(launch: Launch): Launch {
+  return (asked: PipeOptions, deps: PipeRunDeps): Promise<number> => {
+    if (!isDesktopLaunch(deps)) {
+      return launch(asked, deps);
+    }
+    return launch(asked, { ...deps, ...observeDesktop(deps.start) });
+  };
+}
+
 interface Launches {
   readonly recorded: Launch;
   readonly unrecorded: Launch;
@@ -38,7 +52,7 @@ async function launchWithStream(
   deps: PipeRunDeps,
   launch: Launches,
 ): Promise<number> {
-  const isDesktop = hostSessionOf(deps.env) !== undefined && deps.desktop !== undefined;
+  const isDesktop = isDesktopLaunch(deps);
   let stream: ReturnType<typeof openPipeStreamV2>;
   try {
     if (deps.pathLease === undefined) {
@@ -79,11 +93,11 @@ async function launchWithStream(
     if (asked.events !== undefined) {
       events = openPipeObservation(asked.events, deps.signals, deps.timer, mirror);
     }
-    let start = events?.start ?? stream.start;
+    let observed: PipeRunDeps = { ...deps, start: events?.start ?? stream.start };
     if (isDesktop) {
-      start = observeDesktop(stream, start);
+      observed = { ...observed, ...observeDesktop(observed.start, stream) };
     }
-    code = await launch.recorded(asked, withManagedActions({ ...deps, start }, stream.actions));
+    code = await launch.recorded(asked, withManagedActions(observed, stream.actions));
     return code;
   } finally {
     await closed(deps, () => events?.close(code));
@@ -126,7 +140,12 @@ function isDriven(asked: PipeOptions): boolean {
 }
 
 /** Runs the program with a journal. Only an adapter or translator cannot do without one: it is what they write to. */
-async function launchRecorded(asked: PipeOptions, deps: PipeRunDeps, launch: Launches): Promise<number> {
+async function launchRecorded(
+  asked: PipeOptions,
+  deps: PipeRunDeps,
+  { recorded, unrecorded }: Launches,
+): Promise<number> {
+  const launch: Launches = { recorded, unrecorded: withoutJournal(unrecorded) };
   const source = crypto.randomUUID();
   const directory = journalDirectoryOf(asked, deps, source);
   if (directory === undefined) {

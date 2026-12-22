@@ -35,6 +35,24 @@ function waitDuration(attempt: MutableAttempt, at: number | undefined): number {
   return attempt.waitedMs + Math.max(0, at - attempt.waitingSince);
 }
 
+function attemptTotals(attempt: MutableAttempt, at: number | undefined): AttemptMeterTotals {
+  return {
+    attemptId: attempt.binding.attemptId,
+    owner: attempt.binding.owner,
+    ...(attempt.binding.workId !== undefined && { workId: attempt.binding.workId }),
+    turnsOpened: attempt.turnsOpened,
+    turnsEnded: attempt.turnsEnded,
+    tokens: attempt.tokens,
+    spendUsd: attempt.spendUsd,
+    timeMs: attempt.timeMs,
+    contextTokens: attempt.contextTokens,
+    openQuestions: attempt.openQuestions.size,
+    openApprovals: attempt.openApprovals.size,
+    humanWaitMs: waitDuration(attempt, at),
+    provenances: [...attempt.provenances],
+  };
+}
+
 class MeterOwnershipTable {
   readonly attempts = new Map<string, MutableAttempt>();
   readonly turnBindings = new Map<string, SeatOwnerBinding>();
@@ -193,8 +211,10 @@ class MeterOwnershipTable {
     return undefined;
   }
 
-  closeOpenPrompts(at: number): void {
+  /** Closes what the program that ran asked, and forgets the size of its window. */
+  leaveProgram(at: number): void {
     for (const attempt of this.attempts.values()) {
+      attempt.contextTokens = undefined;
       if (attempt.openQuestions.size + attempt.openApprovals.size > 0) {
         attempt.waitedMs = waitDuration(attempt, at);
         attempt.waitingSince = undefined;
@@ -208,28 +228,11 @@ class MeterOwnershipTable {
   snapshotAttempts(at: number | undefined): Readonly<Record<string, AttemptMeterTotals>> {
     const entries: [string, AttemptMeterTotals][] = [];
     for (const [id, attempt] of this.attempts) {
-      entries.push([
-        id,
-        {
-          attemptId: attempt.binding.attemptId,
-          owner: attempt.binding.owner,
-          ...(attempt.binding.workId !== undefined && { workId: attempt.binding.workId }),
-          turnsOpened: attempt.turnsOpened,
-          turnsEnded: attempt.turnsEnded,
-          tokens: attempt.tokens,
-          spendUsd: attempt.spendUsd,
-          timeMs: attempt.timeMs,
-          contextTokens: attempt.contextTokens,
-          openQuestions: attempt.openQuestions.size,
-          openApprovals: attempt.openApprovals.size,
-          humanWaitMs: waitDuration(attempt, at),
-          provenances: [...attempt.provenances],
-        },
-      ]);
+      entries.push([id, attemptTotals(attempt, at)]);
     }
     return Object.fromEntries(entries);
   }
 }
 
 export type { MutableAttempt };
-export { MeterOwnershipTable, turnKey, UNASSIGNED_OWNER, waitDuration };
+export { attemptTotals, MeterOwnershipTable, turnKey, UNASSIGNED_OWNER, waitDuration };
