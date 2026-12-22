@@ -20,16 +20,16 @@ const ZOMBIE = `$|=1; my $c = fork; if (!$c) { select(undef, undef, undef, ${ZOM
 const ZOMBIE_LED = `$|=1; my $l = fork; if (!$l) { setpgrp(0, 0); my $m = fork; if (!$m) { exec "sleep", "600" } print "$$ $m\\n"; exit 0 } sleep 600`;
 /** A shell in a session of its own that leaves a member running in its group and exits, to be reaped by Bun. */
 const REAPED_LED = "sleep 600 >/dev/null 2>&1 & echo $!";
-/** What the command sudo runs writes once it runs. */
-const STARTED = "started";
-const PID_LINE = /^\d+$/u;
+/** What the command sudo runs writes once it runs, and the shell's line of sudo's pid: sudo prints neither itself. */
+const STARTED = "seatd-test: the command runs";
+const SUDO_PID = /^seatd-test: sudo is (?<pid>\d+)$/u;
 /**
  * The same, its member sudo running a command as root, without a password, which says when it runs. Until then sudo
  * takes root's real user id and gives it back several times, and macOS refuses this user's signal each time it holds
  * it; a signal taken once says nothing of the next. The command ends by itself soon, as a SIGKILL of sudo would leave
  * it running.
  */
-const RUN_AS_ANOTHER_LED = `sudo -n sh -c 'echo ${STARTED}; exec sleep 30 >/dev/null' 2>/dev/null & echo $!`;
+const RUN_AS_ANOTHER_LED = `sudo -n sh -c 'echo "${STARTED}"; exec sleep 30 >/dev/null' 2>/dev/null & echo "seatd-test: sudo is $!"`;
 
 /** Whether this user may run a shell as root here without a password, as RUN_AS_ANOTHER_LED does, asked once. */
 const sudoHere: { isAllowed?: boolean } = {};
@@ -167,9 +167,9 @@ async function reapedLedIn(lab: Lab): Promise<LeftGroup> {
   return { pgid: shell.pid, member: watching };
 }
 
-/** The pid the shell wrote, once sudo's command has written that it runs; either may come first, among sudo's own. */
+/** Sudo's pid, once its command has written that it runs. The two lines come in either order, among sudo's own. */
 function startedPid(lines: readonly string[]): number | undefined {
-  const pid = lines.find((line) => PID_LINE.test(line));
+  const pid = lines.map((line) => SUDO_PID.exec(line)?.groups?.pid).find((digits) => digits !== undefined);
   if (pid === undefined || !lines.includes(STARTED)) {
     return undefined;
   }
