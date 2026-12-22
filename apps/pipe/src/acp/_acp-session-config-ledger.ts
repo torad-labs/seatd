@@ -1,7 +1,7 @@
 import { desktopOf, type Held, startingHeld } from "./_acp-model-config.ts";
 import type { ConfigEvent } from "./_acp-model-config-event.ts";
 import { answeredIdOf, type Trace, type TraceEvent } from "./_acp-model-trace.ts";
-import { isTeardownClose, openConfigTracker } from "./_acp-session-config-opens.ts";
+import { isCutOffOpening, isTeardownClose, openConfigTracker } from "./_acp-session-config-opens.ts";
 import type { JsonRecord } from "./acp.types.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 
@@ -48,7 +48,10 @@ interface PickerRequest {
   readonly startFailures: number[];
   /** An `agy` exited before answering its open between the request and its reply, giving no reason. */
   hasDiedOpening: boolean;
-  /** Desktop closed its input and the session closed `agy`'s connection before it answered the change. */
+  /**
+   * Desktop closed its input, and the session closed `agy`'s connection before it answered the change, or answered
+   * the change itself while the next `agy` was still being started.
+   */
   hasClosedBeforeAnswer: boolean;
 }
 
@@ -200,12 +203,14 @@ function onFrame(walk: Walk, line: JsonRecord, at: number): void {
     return;
   }
   const response = recordField(line, "response");
+  const error = stringField(response, "error") ?? "";
   walk.replies.push({
     ...request,
     isLaunchFlag: request.isLaunchFlag && !(walk.hasInitialized || walk.hasLaunched),
+    hasClosedBeforeAnswer: request.hasClosedBeforeAnswer || isCutOffOpening(walk, error),
     at,
     isSuccess: stringField(response, "subtype") === "success",
-    error: stringField(response, "error") ?? "",
+    error,
     body: recordField(response, "response"),
     holding: holdingOf(walk),
   });

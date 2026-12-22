@@ -13,6 +13,7 @@ import { type CanUseToolMcpMetadata, canUseToolMcpMetadataOf } from "./acp-mcp-c
 import { callFactsOf } from "./acp-permission-call.policy.ts";
 import { unpromptedAnswerOf } from "./acp-permission-mode.policy.ts";
 import { type RuleVerdict, ruleVerdictOf } from "./acp-permission-rules.policy.ts";
+import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import { detachDeadAcpSession, withdrawAgentRequest } from "./acp-session-detach.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import { handleNotification, isTurnUpdate } from "./acp-session-notices.service.ts";
@@ -186,7 +187,15 @@ function askDesktop(
       verdictOf(state, card, call) === "deny",
   });
   // Told before Desktop is asked: the prompt is open from here, in the turn open on this connection now.
-  state.interaction.openPrompt(live.connection, { prompt: questionId, native: JSON.stringify(request.id) });
+  state.interaction.openPrompt(
+    live.connection,
+    promptAskedOf(card, {
+      prompt: questionId,
+      native: JSON.stringify(request.id),
+      ask: "permission",
+      call: toolUseId,
+    }),
+  );
   tellSessionState(state, live);
   const isRuleAsk = rules?.shouldAsk === true || verdict === "ask";
   state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card, ...metadata, isRuleAsk }));

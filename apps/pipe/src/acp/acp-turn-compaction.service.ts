@@ -2,7 +2,8 @@ import { compactBoundaryFrame, compactingStatusFrame, compactionLinesOf } from "
 import type { Compaction } from "./acp-compaction.types.ts";
 import { describeError } from "./acp-error.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
-import { closeMessage, queueRawTranscriptLine } from "./acp-turn-stream.service.ts";
+import { closeMessage } from "./acp-turn-stream.service.ts";
+import { queueRawTranscriptLine } from "./acp-turn-transcript.service.ts";
 
 /*
  * Ends the Claude transcript where `agy` compacted its own context, so both hold the same conversation. The

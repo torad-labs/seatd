@@ -21,8 +21,17 @@ These explicit driver commands run standalone and negotiate before starting the 
 `codex` run the program behind the same bridge a Desktop session gets, so an agent behaves the same
 wherever it runs; name the program itself, and give it the options Claude Code would get, such as
 `--model`. What decides about the bridge goes before the program: `--agy-reads` and
-`--extra-settings`. Their output is Claude Code's stream, read as `claude-stream` reads it. `acp` is for any
-other agent that speaks the Agent Client Protocol: the command after `--` is the protocol program.
+`--extra-settings`. `acp` is for any other agent that speaks the Agent Client Protocol: the command
+after `--` is the protocol program.
+
+`codex` reads its bridge's output as Claude Code's stream, as `claude-stream` does. `agy` reads its
+bridge's own record of the session, the [interaction trace](pipe-interaction-identity.md): the bridge is
+started with `--acp-wire=record`, writes each fact of the trace as a JSON line, and reads each action as one
+(`{"action":"id","name":"set_model","payload":{"value":"…"}}`), answering a setting or a stop with
+`{"kind":"answer","action":"id","status":"done"}` or `"refused"` and a `detail`. Nothing it would draw for
+Desktop is written, so no fact is guessed from a drawing. The adapter does not report subagents' progress,
+compaction or the bridge's notices, cannot stop one task, and drops pictures from an `input`.
+
 Use
 `--stream-v2 NEW_DIR` to choose the journal. Omit the translator to get `filter`
 for a selected adapter. Without any selection, the ordinary launcher still registers
@@ -48,6 +57,11 @@ says so, it waits no longer than the end of the next turn, or than the client st
 hangs up all it sent goes in, and then the end of the input. A change of a setting is always waited
 for, since what follows is meant for it. An agent spoken to over a protocol, which
 hangs up at that, finishes its turn first. Only a managed launch keeps waiting for the proof.
+
+A program that tells what its model writes as it writes it does so with `said` (`conversation@1`): the turn,
+`text` or `thinking`, and the next piece. The turn's end still says what the reply was, so a reader that
+wants only that can ignore the pieces. They are not flushed to disk one by one, as the end is. A `usage` fact
+may name its `model`, the `limit` of what it measures and the tokens by kind (`parts`).
 
 `tool@1` reports the tool calls of a turn: `toolStarted` with the call's id, tool and input, and
 `toolEnded` with `ok`, `error` or `lost` and what the tool said. `task@1` is for what outlives the
@@ -96,8 +110,9 @@ The `acp` translator serves an editor; `desktop` synthesizes Desktop protocol fr
 `desktop` lets a call run only when Desktop approved exactly the call its card showed: an edited argument, another
 call's id or an error refuses it. A call the program reports without its `input` is refused without a card, since
 nobody could see what they approve. What it shows for `agy` is held beside what the bridge shows by
-[the parity test](../apps/pipe/src/translators-v2/desktop-translator-parity.service.test.ts), whose lists are the gaps
-left before Desktop can move to it.
+[the parity test](../apps/pipe/src/translators-v2/desktop-translator-parity.service.test.ts), whose lists are the
+differences left in the turns, cards, stops, settings and usage it covers. Beyond those, Desktop cannot move to it
+before the adapter has what the section above says it lacks, and MCP status.
 The `filter` translator accepts one JSON client line like
 `{"id":"u1","name":"input","payload":{"text":"hello"}}`. A message that does nothing is answered
 with `{"kind":"refused","id":"u1","name":"input","reason":"…"}`: one that is not such a line, names
@@ -109,8 +124,8 @@ not the journal. `passthrough` preserves native bytes. With a Claude stream adap
 it keeps the native user UUID and forwards the original line. All such a client writes goes in as it
 wrote it and in that order, also what cannot be recorded or adapted, and none of it waits for a word
 of the program: a client that speaks the protocol queues for itself. With any other adapter the
-client's bytes go in as they are. Only `acp` refuses `passthrough`, since both would speak the
-protocol; use the `acp` translator there.
+client's bytes go in as they are. `acp` and `agy` refuse `passthrough`, since both sides would speak to
+the program; use the `acp` or the `desktop` translator there.
 
 An executable translator uses `{"kind":"executable","argv":[...]}`. It emits its
 requirements first, then answers each numbered `open`, `stream`, `client`, `replace`

@@ -181,13 +181,14 @@ async function reportUnavailableTurn(
 ): Promise<void> {
   const { pending } = options;
   const sessionId = state.resumeSessionId ?? state.earlySessionId;
-  state.interaction.settleInput(entry.uuid, { status: "dropped", reason: "agy unavailable" });
+  const reason = state.unusableReason ?? "agy is unavailable";
+  state.interaction.settleInput(entry.uuid, { status: "dropped", reason });
   if (pending !== undefined) {
     state.steer.inboxPrompts.delete(entry.uuid);
     await persistInboxDrop(state, { live: undefined, uuid: entry.uuid, reason: "inbox_rejected" });
   }
   if (entry.peerDelivery !== undefined) {
-    entry.peerDelivery.drop(state.unusableReason ?? "agy is unavailable");
+    entry.peerDelivery.drop(reason);
     return;
   }
   if (!state.isClosed) {
@@ -195,7 +196,7 @@ async function reportUnavailableTurn(
       errorResultFrame(
         // The session the seat last ran, once one opened; until then the one it was started as.
         { sessionId, uuid: () => state.deps.uuid() },
-        state.unusableReason ?? "agy is unavailable",
+        reason,
         entry.uuid,
       ),
     );

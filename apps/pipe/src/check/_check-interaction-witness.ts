@@ -1,5 +1,7 @@
 import { createInteractionTrace, type InteractionTrace } from "../acp/acp-interaction.service.ts";
 import type { InteractionFact, TurnOutcome } from "../acp/acp-interaction.types.ts";
+import { isInteractionFact } from "../acp/acp-interaction-kinds.policy.ts";
+import type { SessionFact } from "../acp/acp-interaction-work.types.ts";
 import { wireObject } from "../acp/acp-json.policy.ts";
 import type { JsonRecord } from "../acp/acp-json.types.ts";
 import { witnessRecordOf } from "./check-interaction-record.policy.ts";
@@ -24,8 +26,10 @@ function witnessed(at: number, tell: (told: Told) => void): readonly Observation
   const facts: InteractionFact[] = [];
   const trace = createInteractionTrace({
     source: "session-1",
-    observe: (fact: InteractionFact): void => {
-      facts.push(fact);
+    observe: (fact: SessionFact): void => {
+      if (isInteractionFact(fact)) {
+        facts.push(fact);
+      }
     },
   });
   const connection = {};

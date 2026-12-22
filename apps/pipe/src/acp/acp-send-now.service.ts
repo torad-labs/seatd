@@ -281,7 +281,8 @@ function handleSendNowControl(state: AcpSessionState, requestId: string, request
       return { control: action.requestId };
     }),
     taken: takenMessageOf(state)?.uuid,
-    stopped: [...(state.stoppedMessages ?? []), ...state.cancellingMessageUuids.keys()],
+    stopped: [...(state.stoppedMessages ?? [])],
+    withdrawn: [...state.cancellingMessageUuids.keys()],
   });
   const waiting = waitingMessageOf(state, uuid);
   let taken = takenMessageOf(state);

@@ -164,7 +164,7 @@ class ClaudeStream implements Protocol {
       return [];
     }
     facts.push(...this.requests.clear("withdrawn"), ...this.tools.lost());
-    const end = this.finish(active, endingOf(frame, active, this.source.catalog.adapter));
+    const end = this.finish(active, endingOf(frame, active));
     return [...facts, end, ...usageOf(this.source, frame, end)];
   }
   acknowledge(response: unknown): AdapterFact[] {

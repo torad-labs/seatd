@@ -154,6 +154,21 @@ const CLOSE_REGRESSIONS: readonly Regression[] = [
     ],
     flags: { model: NEON, effort: undefined, isLostCopyRead: false, agentVariant: "steer_done" },
   },
+  {
+    name: "a change sent again as the session closes on an agy still being started is answered as cut off",
+    ops: [
+      USER,
+      { kind: "slow_open", isSlow: true },
+      TO_UNOFFERED,
+      TO_UNOFFERED,
+      { kind: "exit", isPromptFirst: false },
+      { kind: "control_again", pick: 0 },
+      CLOSE,
+      END_TURN,
+      { kind: "advance", milliseconds: 1000 },
+    ],
+    flags: { model: NEON, effort: "low", isLostCopyRead: false, agentVariant: "steer_done" },
+  },
 ];
 
 export { CLOSE_REGRESSIONS };

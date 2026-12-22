@@ -3,7 +3,8 @@ import { toolResultBlockOf, toolResultFrame } from "./acp-frames.policy.ts";
 import { hasBoundSubagentConversation } from "./acp-subagent-bindings.service.ts";
 import { conversationIdFromUpdate } from "./acp-subagent-transcript.policy.ts";
 import type { DrawerState } from "./acp-turn-drawer.types.ts";
-import { closeMessage, recordTranscript } from "./acp-turn-stream.service.ts";
+import { closeMessage } from "./acp-turn-stream.service.ts";
+import { recordTranscript } from "./acp-turn-transcript.service.ts";
 
 /*
  * A tool call's result as the turn drawer shows it (`acp-turn.service.ts`): drawn once for each call, and held back
@@ -19,6 +20,7 @@ function emitToolResultFrame(
     return;
   }
   state.settledToolUses.add(toolCallId);
+  state.deps.onTurnOutput?.({ kind: "tool-result", call: toolCallId, ...options });
   closeMessage(state, "tool_use");
   const content: readonly JsonValue[] = [toolResultBlockOf(toolCallId, options)];
   const uuid = state.deps.uuid();

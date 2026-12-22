@@ -1,6 +1,7 @@
 import type { TargetEntity } from "@seatd/protocol/pipe-actions.types";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import type { TranslatorAction } from "@seatd/protocol/pipe-translators.types";
+import type { JsonRecord, TurnUsage } from "../acp/acp.types.ts";
 import type { DesktopClearRequest } from "./desktop-translator.policy.ts";
 import type { DesktopMessages } from "./desktop-translator-messages.service.ts";
 import type { DesktopTaskRecord } from "./desktop-translator-tasks.policy.ts";
@@ -16,9 +17,27 @@ interface OpenPromptCard {
   readonly callFingerprint?: string | undefined;
 }
 
+/** What a turn used, as far as the program has told it. */
+interface TurnUse {
+  model: string | undefined;
+  counts: TurnUsage | undefined;
+  /** How much context its model has. */
+  window: number | undefined;
+  /** All the tokens it was billed. */
+  tokens: number | undefined;
+  durationMs: number | undefined;
+}
+
 /** The turn the program has open. */
 interface OpenTurn {
   readonly turn: string;
+  /** The fact that opened it. */
+  readonly fact: string;
+  readonly use: TurnUse;
+  /** What the model said since its last call, as Desktop was shown it while it was said. */
+  spoken: string;
+  /** How much of that it had said when it last took a message in: a reply to that message comes after it. */
+  spokenBefore: number;
   readonly opener: string | null;
   /** A Stop reached it. */
   isInterrupted: boolean;
@@ -28,9 +47,21 @@ interface OpenTurn {
   refusal: string | undefined;
 }
 
+/** The message the model is writing, as far as Desktop was shown it. */
+interface LiveMessage {
+  readonly id: string;
+  /** The blocks that are whole. */
+  readonly blocks: JsonRecord[];
+  /** The one being written after them. */
+  open: { readonly kind: "text" | "thinking"; text: string } | undefined;
+}
+
+/** A setting Desktop changes, by the action that changes it. */
+type DesktopSetting = "set_model" | "set_effort" | "set_mode";
+
 interface PendingControl {
   readonly requestId: string;
-  readonly subtype: "set_model" | "set_effort" | "clear" | "stop_task";
+  readonly subtype: DesktopSetting | "clear" | "stop_task";
   readonly requestedValue?: string;
 }
 
@@ -38,7 +69,6 @@ interface PendingControl {
 interface DesktopHost {
   readonly context: TranslatorSessionContext | undefined;
   readonly sessionId: string;
-  readonly contextWindow: number | undefined;
   readonly messages: DesktopMessages;
   readonly openCards: Map<string, OpenPromptCard>;
   /** The tool calls Desktop was shown that have no result yet. */
@@ -54,9 +84,17 @@ interface DesktopHost {
   /** The effort in force, once it is known. */
   effort: string | undefined;
   permissionMode: string;
-  tokens: number;
   spendUsd: number;
   contextTokens: number | undefined;
+  /** How much context the model has, once it is known. */
+  contextWindow: number | undefined;
+  /** What the last turn that ended used. */
+  lastUse: TurnUse | undefined;
+  /** When what is being told happened, by the stream's clock. */
+  now: number;
+  live: LiveMessage | undefined;
+  /** When Desktop was last told that the model thinks. */
+  thinkingBeatAt: number | undefined;
   nextUuid(): string;
   nextActionId(prefix: string): string;
   hasAction(actionName: string): boolean;
@@ -67,4 +105,4 @@ interface DesktopHost {
   ): TranslatorAction;
 }
 
-export type { DesktopHost, OpenPromptCard, OpenTurn, PendingControl };
+export type { DesktopHost, DesktopSetting, LiveMessage, OpenPromptCard, OpenTurn, PendingControl, TurnUse };

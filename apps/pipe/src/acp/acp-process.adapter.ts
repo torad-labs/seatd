@@ -38,6 +38,7 @@ import type { PeerEnv, PeerInbox, PeerInboxOptions } from "./acp-peer.types.ts";
 import { openAcpPeerInbox } from "./acp-peer-inbox.service.ts";
 import { canNamePeerSocket } from "./acp-peer-record.policy.ts";
 import { readLauncherIdentity, startedWitnessesOf } from "./acp-process-witnesses.adapter.ts";
+import { recordWireOf } from "./acp-record-wire.service.ts";
 import { runAcpSession } from "./acp-session.service.ts";
 import { createSessionRecordStore } from "./acp-session-record.adapter.ts";
 import { type AcpShutdownSignals, acpShutdownSignals } from "./acp-shutdown-signals.adapter.ts";
@@ -46,7 +47,7 @@ import { resolveFallbackClaudeVersion } from "./acp-version.adapter.ts";
 
 /*
  * Bun-native process adapter for `seatd-pipe --acp`: wires a configurable ACP subprocess (`agy acp` by default, or
- * any `--acp-bin` agent) to `runAcpSession` from `process.stdin` to `process.stdout`.
+ * any `--acp-bin` agent) to `runAcpSession` from `process.stdin` to `process.stdout`, for Desktop or for an adapter.
  */
 
 /** Where an `agy` conversation's metadata is kept as it was before its dead bridge servers were taken out. */
@@ -230,7 +231,14 @@ async function runAcpProcess(
     signals.cleanup.add((): void => registration?.close());
   }
   const deps = await createAcpProcessDeps({ bridge, launch, cwd, agy, witnesses, registration, ...host });
-  await runAcpSession(edgesBehind({ ...deps, observeInteraction }, launcher), linesOfBytes(process.stdin), {
+  let edges = edgesBehind({ ...deps, observeInteraction }, launcher);
+  let lines: AsyncIterable<string> = linesOfBytes(process.stdin);
+  if (bridge.isRecorded === true) {
+    const wire = recordWireOf(edges);
+    edges = wire.deps;
+    lines = wire.read(lines);
+  }
+  await runAcpSession(edges, lines, {
     shutdown: Promise.race([signals.requested, launcher.closing]),
     onPart: signals.cleanup.add,
   });

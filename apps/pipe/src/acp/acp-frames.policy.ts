@@ -3,6 +3,7 @@ import { hasNonZeroUsage } from "./acp-control.policy.ts";
 import { wireObject } from "./acp-json.policy.ts";
 import { DECLARED_FEATURE_NAMES } from "./acp-request-decisions.policy.ts";
 import { STOPPED_REASON, stoppedResultFieldsOf } from "./acp-stop-reason.policy.ts";
+import { modelUsageOf, usageCountsOf } from "./acp-usage-fields.policy.ts";
 
 /*
  * Turn and session stream-json frames for `seatd-pipe --acp`: `system init`, `user` replay, `stream_event`,
@@ -132,23 +133,6 @@ function endingOf(end: TurnEnd): {
 }
 
 function resultFrame(context: FrameContext, end: TurnEnd): JsonRecord {
-  const usage = wireObject([
-    ["input_tokens", end.usage.inputTokens],
-    ["output_tokens", end.usage.outputTokens],
-    ["cache_creation_input_tokens", end.usage.cacheCreationInputTokens],
-    ["cache_read_input_tokens", end.usage.cacheReadInputTokens],
-  ]);
-  const modelUsage = {
-    [end.model]: wireObject([
-      ["inputTokens", end.usage.inputTokens],
-      ["outputTokens", end.usage.outputTokens],
-      ["cacheReadInputTokens", end.usage.cacheReadInputTokens],
-      ["cacheCreationInputTokens", end.usage.cacheCreationInputTokens],
-      ["webSearchRequests", 0],
-      ["costUSD", 0],
-      ["contextWindow", end.window],
-    ]),
-  };
   let { contextTokens } = end;
   if (contextTokens !== undefined && (!Number.isSafeInteger(contextTokens) || contextTokens <= 0)) {
     contextTokens = undefined;
@@ -173,11 +157,11 @@ function resultFrame(context: FrameContext, end: TurnEnd): JsonRecord {
     ["stop_reason", end.stopReason ?? null],
     ["terminal_reason", terminalReason],
     ["total_cost_usd", 0],
-    ["usage", usage],
+    ["usage", usageCountsOf(end.usage)],
     ["seatd_usage_source", promptSource],
     ["seatd_usage_tokens", end.promptTokens],
     ["seatd_context_tokens", contextTokens],
-    ["modelUsage", modelUsage],
+    ["modelUsage", modelUsageOf(end.model, end.usage, end.window)],
     ["permission_denials", []],
     ["uuid", context.uuid()],
     ["session_id", context.sessionId],
@@ -247,17 +231,7 @@ function sessionUsageResponse(
     options.usage.cacheCreationInputTokens > 0;
   let modelUsage: JsonRecord = {};
   if (hasUsage && options.model.length > 0) {
-    modelUsage = {
-      [options.model]: wireObject([
-        ["inputTokens", options.usage.inputTokens],
-        ["outputTokens", options.usage.outputTokens],
-        ["cacheReadInputTokens", options.usage.cacheReadInputTokens],
-        ["cacheCreationInputTokens", options.usage.cacheCreationInputTokens],
-        ["webSearchRequests", 0],
-        ["costUSD", 0],
-        ["contextWindow", options.contextWindow],
-      ]),
-    };
+    modelUsage = modelUsageOf(options.model, options.usage, options.contextWindow);
   }
   return {
     type: "control_response",

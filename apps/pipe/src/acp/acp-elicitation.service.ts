@@ -14,6 +14,7 @@ import {
 } from "./acp-elicitation-answers.policy.ts";
 import { recordField, stringField } from "./acp-json.policy.ts";
 import type { LiveSession } from "./acp-open.service.ts";
+import { promptAskedOf } from "./acp-prompt-asked.policy.ts";
 import { putBackInQueue } from "./acp-scheduler.service.ts";
 import type { AcpSessionState } from "./acp-session-mcp.service.ts";
 import type { InboxPrompt, QueuedUserAction } from "./acp-turn-steer.types.ts";
@@ -66,7 +67,7 @@ function emitElicitationBatch(
     return;
   }
   const batchToolUseId = batchToolUseIdOf(next.plan, next.batchIndex);
-  live.drawer.presentToolCard(batchToolUseId, card);
+  const toolUseId = live.drawer.presentToolCard(batchToolUseId, card);
   const questionId = state.deps.uuid();
   const pending: PendingElicitation = {
     kind: "elicitation",
@@ -74,12 +75,22 @@ function emitElicitationBatch(
     plan: next.plan,
     batchIndex: next.batchIndex,
     batchToolUseId,
+    toolUseId,
     content: next.content,
     summaries: next.summaries,
   };
   openCard(state, questionId, pending);
+  state.interaction.openPrompt(
+    live.connection,
+    promptAskedOf(card, {
+      prompt: questionId,
+      native: JSON.stringify(next.agyRequestId),
+      ask: "question",
+      call: toolUseId,
+    }),
+  );
   tellSessionState(state, live);
-  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId: batchToolUseId, card }));
+  state.deps.writeLine(canUseToolRequest(questionId, { toolUseId, card }));
 }
 
 /** Handles an incoming `elicitation/create` JSON-RPC request from `agy acp`. */
@@ -148,21 +159,23 @@ function finishElicitationAccept(
 /** Settles one `AskUserQuestion` `control_response` batch, advancing to the next batch or answering `agy`. */
 function settleElicitationResponse(
   state: AcpSessionState,
-  pending: PendingElicitation,
-  response: JsonRecord,
+  questionId: string,
+  answered: { readonly pending: PendingElicitation; readonly response: JsonRecord },
 ): void {
   const { live } = state;
+  const { pending, response } = answered;
   if (live === undefined) {
     return;
   }
   const body = recordField(response, "response");
   // An answer naming another question's card is not this one's.
-  const toolUseId = stringField(body, "toolUseID");
+  const answeredFor = stringField(body, "toolUseID");
   const isAllowed =
     stringField(response, "subtype") === "success" &&
     stringField(body, "behavior") === "allow" &&
-    (toolUseId === undefined || toolUseId === pending.batchToolUseId);
+    (answeredFor === undefined || answeredFor === pending.toolUseId);
   if (!isAllowed) {
+    state.interaction.settlePrompt(questionId, "denied");
     declinePendingElicitation(live, pending);
     return;
   }
@@ -173,9 +186,12 @@ function settleElicitationResponse(
   }
   const parsed = parseElicitationBatchAnswer(batch, recordField(body, "updatedInput"));
   if (!parsed.isComplete) {
+    state.interaction.settlePrompt(questionId, "denied");
     declinePendingElicitation(live, pending);
     return;
   }
+  // Before the next questions are asked: `agy` asked them all in one request.
+  state.interaction.settlePrompt(questionId, "answered");
   const mergedContent: Record<string, JsonValue> = { ...pending.content, ...parsed.content };
   const mergedSummaries = [...pending.summaries, ...parsed.summaries];
   const batchResult = formatAskUserQuestionResult(parsed.summaries);

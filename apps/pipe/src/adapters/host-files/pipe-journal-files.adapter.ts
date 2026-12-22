@@ -21,6 +21,8 @@ const APPEND_FLAGS: number =
   constants.O_WRONLY + constants.O_APPEND + constants.O_NOFOLLOW + constants.O_NONBLOCK;
 const SEGMENT_BYTES = 16_777_216;
 const UNSYNCED: ReadonlySet<PipeStreamV2Body["kind"]> = new Set(["output", "process"]);
+/** What a model writes comes in many small pieces, and the turn's end, which is synced, says what they came to. */
+const UNSYNCED_FACT = "said";
 
 function messageOf(error: unknown): string {
   if (error instanceof Error) {
@@ -61,7 +63,7 @@ interface WriteFailure {
 function writeFrameBytes(
   store: LiveJournalStore,
   bytes: Uint8Array,
-  kind: PipeStreamV2Body["kind"],
+  frame: PipeStreamV2Body,
 ): WriteFailure | undefined {
   if (store.isFdClosed) {
     return { reason: "the journal file is closed", isPersistent: true };
@@ -71,7 +73,7 @@ function writeFrameBytes(
       filePath: store.paths.journalFile,
       writeChunk: (slice: Uint8Array): number => writeSync(store.fd, slice),
     });
-    if (!UNSYNCED.has(kind)) {
+    if (!(UNSYNCED.has(frame.kind) || (frame.kind === "fact" && frame.fact === UNSYNCED_FACT))) {
       fsyncSync(store.fd);
     }
     return undefined;

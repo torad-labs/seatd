@@ -2,9 +2,12 @@ import type { PromptEnding, TraceEvent } from "./_acp-model-trace.ts";
 import type { Invariant, Violation } from "./_acp-session-invariants.ts";
 import { type Barrier, isWaitingAt } from "./_acp-session-send-now-barriers.ts";
 import type { createAgyActivity } from "./_acp-session-stop-checks.ts";
+import type { PressQueue } from "./acp-send-now.types.ts";
 
 const INVARIANT: Invariant = "a Send now answered applied takes effect in the turn it was pressed in";
 const TOO_LATE = "it was answered too late while it was the next message to run";
+
+type PressEntry = PressQueue["queue"][number];
 
 interface OpenTurn {
   readonly opener: string;
@@ -63,7 +66,7 @@ interface SendNowWalk {
   /** Messages whose UserPromptSubmit hooks are deciding. */
   readonly deciding: Set<string>;
   /** Raw queue order while answering the current press, when recorded. */
-  atPress?: Extract<TraceEvent, { readonly kind: "control" }>["atPress"];
+  atPress?: PressQueue | undefined;
   /** Send now requests by id, with the message each names. */
   readonly asked: Map<string, string>;
   readonly agy: ReturnType<typeof createAgyActivity>;
@@ -97,23 +100,30 @@ function isLastGiveRefused(walk: SendNowWalk, message: string): boolean {
   return last !== undefined && walk.endings.get(last) === "refused";
 }
 
-/** A waiting message before a still queued change the press may not cross. */
-function isBarredAtPress(walk: SendNowWalk, uuid: string): boolean {
-  let ahead = false;
-  for (const entry of walk.atPress?.queue ?? []) {
-    if (entry === uuid) {
-      break;
-    }
-    if (typeof entry === "string") {
-      ahead ||= !walk.settled.has(entry);
-    } else {
-      const barrier = walk.barriers.get(entry.control);
-      if (ahead && barrier !== undefined && isWaitingAt(barrier, walk.at)) {
-        return true;
-      }
-    }
+/** What a Send now may not pass: a change still queued, or a message a Stop reached, whose result comes first. */
+function isBarrierAtPress(walk: SendNowWalk, entry: PressEntry): boolean {
+  if (typeof entry === "string") {
+    return walk.atPress?.stopped.includes(entry) === true;
   }
-  return false;
+  const barrier = walk.barriers.get(entry.control);
+  return barrier !== undefined && isWaitingAt(barrier, walk.at);
+}
+
+/** Whether `entry` of the queue is a message that still runs: no Stop and no withdrawal reached it as Desktop pressed. */
+function isRunnableAtPress(walk: SendNowWalk, entry: PressEntry): boolean {
+  return typeof entry === "string" && !walk.settled.has(entry) && !isReachedAtPress(walk, entry);
+}
+
+function isReachedAtPress({ atPress }: SendNowWalk, message: string): boolean {
+  return atPress?.stopped.includes(message) === true || atPress?.withdrawn.includes(message) === true;
+}
+
+/** A message that will run waits before something the press may not pass. */
+function isBarredAtPress(walk: SendNowWalk, uuid: string): boolean {
+  const queue = walk.atPress?.queue ?? [];
+  const before = queue.slice(0, Math.max(0, queue.indexOf(uuid)));
+  const barrier = before.findLastIndex((entry) => isBarrierAtPress(walk, entry));
+  return before.slice(0, barrier + 1).some((entry) => isRunnableAtPress(walk, entry));
 }
 
 function onTooLate(walk: SendNowWalk, uuid: string): void {
@@ -122,7 +132,7 @@ function onTooLate(walk: SendNowWalk, uuid: string): void {
     !(walk.shown.has(message) || walk.settled.has(message) || message === walk.open?.opener);
   const canBeTaken = walk.open === undefined && (!walk.isAgyOpen || walk.unanswered.size > 0);
   const waiting = isWaiting(walk, uuid) || isRefusedSteer(walk, uuid);
-  if (!waiting || walk.hooked.has(uuid) || walk.atPress?.stopped.includes(uuid)) {
+  if (!waiting || walk.hooked.has(uuid) || isReachedAtPress(walk, uuid)) {
     return;
   }
   if (walk.atPress?.queue.includes(uuid) === true) {

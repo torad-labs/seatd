@@ -58,6 +58,13 @@ interface PromptIdentity {
   kind: "permission" | "question";
 }
 
+interface TokenParts {
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cacheWritten: number;
+}
+
 interface CorePayloads {
   processStarted: { process: string; parent: string | null };
   processExited: { process: string; code: number };
@@ -75,6 +82,8 @@ interface CorePayloads {
     /** What the program said of a turn that did not succeed. */
     detail?: string;
   };
+  /** A piece of what the model writes in its turn, as it comes. The turn's end says what its reply was. */
+  said: { turn: string; kind: "text" | "thinking"; text: string };
   interruptAcknowledged: { turn: string };
   promptOpened: PromptIdentity & {
     owner: string;
@@ -108,6 +117,11 @@ interface CorePayloads {
     mode: "cumulative" | "incremental" | "snapshot";
     measurement: "context" | "spend" | "tokens" | "time";
     provenance: string;
+    model?: string;
+    /** The most there can be, such as the size of the model's context. */
+    limit?: number;
+    /** Tokens by kind. A quantity may count more than these. */
+    parts?: TokenParts;
   };
   queue: { action: string; status: "queued" | "removed" };
   drain: { barrier: "transport" | "settlement" | "handover" };
@@ -127,4 +141,5 @@ export type {
   Fields,
   InterfaceName,
   PayloadSchema,
+  TokenParts,
 };

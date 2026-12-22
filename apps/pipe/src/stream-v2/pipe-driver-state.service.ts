@@ -1,11 +1,17 @@
 import { isJsonObjectValue } from "@seatd/protocol/field-readers";
 import type { PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
-import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
-import { isCoreFact } from "@seatd/protocol/pipe-interfaces-core";
+import type { AdapterFact, Fields } from "@seatd/protocol/pipe-interfaces.types";
+import { isCoreFact, isName } from "@seatd/protocol/pipe-interfaces-core";
 import { configKey } from "../actions-v2/config-tickets.machine.ts";
 import type { DrainState } from "../actions-v2/drain-barriers.machine.ts";
 import type { CurrentEntity } from "../actions-v2/pipe-capability.policy.ts";
 import type { StreamV2ManagedActions } from "./pipe-stream-v2-actions.service.ts";
+
+/** What the program said of an input, and why when it gave a reason. */
+interface InputWord {
+  readonly status: string;
+  readonly reason?: string | undefined;
+}
 
 // One active generation. An unresolved ordinary action fences its lane, but never the
 // stream of replies or the control lane. A protocol write is not evidence of entry.
@@ -16,7 +22,7 @@ class DriverState {
   readonly interrupts = new Map<string, PipeAction[]>();
   /** Actions whose write is under way, and what was said of them since. */
   readonly writing = new Set<string>();
-  readonly said = new Map<string, string>();
+  readonly said = new Map<string, InputWord>();
   readonly generation: number;
   readonly hasConversation: boolean;
   readonly hasSession: boolean;
@@ -107,17 +113,18 @@ class DriverState {
   /** That write is over. What was said of its inputs meanwhile holds only if they went in. */
   endWrite(inputs: readonly string[], isWritten: boolean): void {
     for (const input of inputs) {
-      const status = this.said.get(input);
+      const word = this.said.get(input);
       this.said.delete(input);
-      if (this.writing.delete(input) && isWritten && status !== undefined) {
-        this.confirm(input, status);
+      if (this.writing.delete(input) && isWritten && word !== undefined) {
+        this.confirm(input, word);
       }
     }
   }
 
-  confirm(input: string, status: string): void {
+  confirm(input: string, word: InputWord): void {
+    const { status, reason } = word;
     if (this.writing.has(input)) {
-      this.said.set(input, status);
+      this.said.set(input, word);
       return;
     }
     const action = this.dispatched.get(input);
@@ -135,12 +142,12 @@ class DriverState {
         id,
         generation: this.generation,
         outcome: "refused",
-        detail: status,
+        detail: reason ?? status,
       });
     }
   }
 
-  session(status: unknown): void {
+  session({ status, detail }: Fields): void {
     if (status !== "failed" && status !== "ready") {
       return;
     }
@@ -159,6 +166,7 @@ class DriverState {
         id: action.id,
         generation: this.generation,
         outcome,
+        ...(outcome === "refused" && isName(detail) && { detail }),
       });
     }
     this.ready();
@@ -184,14 +192,14 @@ class DriverState {
       return;
     }
     if (fact.name === "session") {
-      this.session(fact.payload.status);
+      this.session(fact.payload);
     }
     if (!isCoreFact(fact)) {
       return;
     }
     switch (fact.name) {
       case "input":
-        this.confirm(fact.payload.input, fact.payload.status);
+        this.confirm(fact.payload.input, fact.payload);
         break;
       case "turnOpened":
         this.entities.set(`turn:${fact.payload.turn}`, {
