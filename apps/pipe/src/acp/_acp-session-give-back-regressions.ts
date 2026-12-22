@@ -250,6 +250,24 @@ const GIVE_BACK_SEQUENCES: readonly Regression[] = [
     ],
     flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "queue" },
   },
+  {
+    // The same with the ask read before agy cancels, so its whole card is drawn before the message is given again.
+    name:
+      "a message given again in a turn Desktop was shown a whole card of is not resent when agy exits, though it " +
+      "drew nothing since",
+    ops: [
+      { kind: "user" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "exit", isPromptFirst: false },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: false },
+      { kind: "finish", end: "cancelled" },
+      { kind: "read", isCut: false },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "queue" },
+  },
 ];
 
 const GIVE_BACK_REGRESSIONS = bothWays(GIVE_BACK_SEQUENCES);

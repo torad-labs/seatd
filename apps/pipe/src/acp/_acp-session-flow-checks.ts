@@ -79,7 +79,10 @@ function onPrompt(state: FlowState, event: Extract<TraceEvent, { readonly kind: 
     state.lost.add(event.prompt);
   }
   if (state.open === undefined) {
-    state.open = { opener: message, prompts: [], closed: undefined, hasShownWork: false };
+    // A turn given back with no result is still open for Desktop, with what it was shown of it.
+    const last = state.turns.at(-1);
+    const isShown = last?.opener === message && last.closed === undefined && last.hasShownWork;
+    state.open = { opener: message, prompts: [], closed: undefined, hasShownWork: isShown };
     state.turns.push(state.open);
   }
   for (const carried of [message, ...(event.joined ?? [])]) {
