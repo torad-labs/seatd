@@ -1,6 +1,6 @@
 import type { ClientFailure } from "@seatd/client/client-failure";
 import { managed, type SeatdClient } from "@seatd/client/seatd-client";
-import type { Result } from "@seatd/protocol/protocol-result";
+import { err, type Result } from "@seatd/protocol/protocol-result";
 import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { Answer, TerminalDaemon, TerminalInput } from "./terminal-bridge.types.ts";
 
@@ -32,23 +32,44 @@ class ConnectedTerminal implements TerminalDaemon {
   readonly #connect: Connect;
   readonly #seat: string;
   #client: SeatdClient | undefined;
+  /** The one connection being made, for everybody who asks meanwhile. */
+  #connecting: ReturnType<Connect> | undefined;
+  #isStopped: boolean;
 
   constructor(connect: Connect, seat: string) {
     this.#connect = connect;
     this.#seat = seat;
+    this.#isStopped = false;
+  }
+
+  async #connected(): ReturnType<Connect> {
+    const connected = await this.#connect().finally(() => {
+      this.#connecting = undefined;
+    });
+    if (!connected.ok) {
+      return connected;
+    }
+    if (this.#isStopped) {
+      connected.value.close();
+      return err({ reason: "the terminal has been stopped" });
+    }
+    this.#client = connected.value;
+    return connected;
   }
 
   async #with<Value>(call: (client: SeatdClient) => Promise<Answer<Value>>): Promise<Answer<Value>> {
-    if (this.#client === undefined || this.#client.failure !== undefined) {
-      this.#client?.close();
+    let client = this.#client;
+    if (client === undefined || client.failure !== undefined) {
+      client?.close();
       this.#client = undefined;
-      const connected = await this.#connect();
+      this.#connecting ??= this.#connected();
+      const connected = await this.#connecting;
       if (!connected.ok) {
         return { kind: "unanswered", reason: connected.error.reason };
       }
-      this.#client = connected.value;
+      client = connected.value;
     }
-    return await call(this.#client);
+    return await call(client);
   }
 
   start(program: TerminalProgram): Promise<Answer<undefined>> {
@@ -90,6 +111,7 @@ class ConnectedTerminal implements TerminalDaemon {
 
   async stop(): Promise<void> {
     await this.#with(async (client) => answerOf(await client.kill(this.#seat), () => undefined));
+    this.#isStopped = true;
     this.#client?.close();
   }
 }

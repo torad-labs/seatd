@@ -27,6 +27,7 @@ const SHORT_FATE = 6;
 const TEST_MS = 60_000;
 
 const PROFILE = {
+  pipeAdapter: "terminal",
   provider: "scribe",
   executable: "scribe",
   inputBox: { rule: "─", prompt: "❯", indent: 2, placeholder: { source: "^$", flags: "u" } },
@@ -36,6 +37,8 @@ const PROFILE = {
 interface Fact {
   readonly kind: string;
   readonly fact?: string;
+  readonly event?: string;
+  readonly pid?: number;
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
@@ -78,12 +81,16 @@ class TerminalSession {
     unwrap(await this.#host.write({ seat: TERMINAL, bytes }));
   }
 
-  async facts(name: string): Promise<readonly Fact["payload"][]> {
+  async frames(): Promise<readonly Fact[]> {
     const text = await Bun.file(`${this.#row.directory}/journal.ndjson`).text();
     return text
       .split("\n")
       .filter((line) => line.length > 0)
-      .map((line): Fact => JSON.parse(line))
+      .map((line): Fact => JSON.parse(line));
+  }
+
+  async facts(name: string): Promise<readonly Fact["payload"][]> {
+    return (await this.frames())
       .filter(({ kind, fact }) => kind === "fact" && fact === name)
       .map(({ payload }) => payload);
   }
@@ -112,7 +119,7 @@ class TerminalSession {
   }
 }
 
-async function launched(): Promise<{ readonly host: SeatdClient; readonly row: Ready }> {
+async function launched(adapter = "terminal"): Promise<{ readonly host: SeatdClient; readonly row: Ready }> {
   const place = await plainPlace("private");
   cleanups.add(() => removePlace(place));
   const program = await install(place);
@@ -124,7 +131,7 @@ async function launched(): Promise<{ readonly host: SeatdClient; readonly row: R
     workspace: "shared",
     cwd: place.home,
     argv: [program],
-    adapter: "terminal",
+    adapter,
   } as const;
   unwrap(await managed(host, { op: "launch", launchKey, session: "run-a:writer", seat: "writer", template }));
   return { host, row: await ready(host) };
@@ -189,6 +196,23 @@ test(
       reply: "echo: carry on",
     });
 
+    await settle(host, row.episode);
+    expect(unwrap(await host.list()).seats.map(({ seat }) => seat)).toEqual([]);
+  },
+  TEST_MS,
+);
+
+test(
+  "a terminal its program's profile chose ends with its session, though the bridge between them died",
+  async () => {
+    const { host, row } = await launched("profile");
+    const session = new TerminalSession(host, row);
+    await session.say("first", "hello there");
+    expect(await session.fact("turnEnded", 1)).toMatchObject({ opener: "first", status: "succeeded" });
+    const bridge = (await session.frames()).find(
+      ({ kind, event }) => kind === "process" && event === "started",
+    );
+    process.kill(bridge?.pid ?? 0, "SIGKILL");
     await settle(host, row.episode);
     expect(unwrap(await host.list()).seats.map(({ seat }) => seat)).toEqual([]);
   },

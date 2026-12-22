@@ -60,11 +60,18 @@ class KqueueListener implements ProcessEvents {
   /** Follows what is below `pid`, and again whatever a new one started before the kernel was asked about it. */
   #look(pid: number): void {
     this.#followers.scan(pid);
-    for (const next of this.#followers.pids) {
-      if (!this.#asked.has(next)) {
+    // Asking about one looks below it again, and what that finds has to be asked about too.
+    let unasked = this.#unasked();
+    while (unasked.length > 0) {
+      for (const next of unasked) {
         this.#ask(next);
       }
+      unasked = this.#unasked();
     }
+  }
+
+  #unasked(): readonly number[] {
+    return this.#followers.pids.filter((pid) => !this.#asked.has(pid));
   }
 
   #ask(pid: number): void {

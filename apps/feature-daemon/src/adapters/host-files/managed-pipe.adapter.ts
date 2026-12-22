@@ -200,7 +200,7 @@ function managedFiles(options: {
   | "root"
   | "start"
   | "launcherProblem"
-  | "adapterProblem"
+  | "adapterOf"
   | "lastWords"
   | "prepare"
   | "registration"
@@ -217,12 +217,7 @@ function managedFiles(options: {
   return {
     root,
     start: (record: Registration, spec: ProcessSpec) => start(record, spec, { ...options, root, launcher }),
-    adapterProblem: (record: Registration): string | undefined => {
-      if (adapterOf(record, options.profileAdapter) === undefined) {
-        return `no harness profile names a pipeAdapter for ${record.request.template.argv[0]}`;
-      }
-      return undefined;
-    },
+    adapterOf: (record: Registration): string | undefined => adapterOf(record, options.profileAdapter),
     launcherProblem: () => launcherProblem(launcher),
     lastWords,
     prepare,

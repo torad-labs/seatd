@@ -1,6 +1,7 @@
 import type { TerminalTurnReading } from "@seatd/protocol/terminal-turn";
 import type { StoredDelivery } from "#features/messaging/delivery.types.ts";
 import { parseSeatName, type SeatName } from "#kernel/seat-name.ts";
+import type { Registration } from "./managed.port.ts";
 import type { ManagedDeps } from "./task-store.port.ts";
 
 /*
@@ -19,6 +20,26 @@ function terminalOf(seat: SeatName): SeatName {
     throw new Error("the session's name leaves no room for its terminal's");
   }
   return name.value;
+}
+
+/**
+ * Ends the terminal of a session, and says whether it is gone. A person may be attached to it still: it is the
+ * session's all the same. A seat of that name that somebody else started is not.
+ */
+async function endTerminal(
+  { features: { seats } }: ManagedDeps,
+  { seat, adapter, request }: Registration,
+): Promise<boolean> {
+  if ((adapter ?? request.template.adapter) !== TERMINAL_ADAPTER) {
+    return true;
+  }
+  const terminal = terminalOf(seat);
+  if (seats.summary(terminal)?.launch?.requester !== `seat:${seat}`) {
+    return true;
+  }
+  await seats.kill(terminal);
+  const left = seats.summary(terminal);
+  return left === undefined || (left.hasExited && left.scope === undefined);
 }
 
 const UNREAD: TerminalTurnReading = {
@@ -84,4 +105,4 @@ function terminalTurn(deps: ManagedDeps, messageId: string): TerminalTurnReading
   return { ...UNREAD, ...turn };
 }
 
-export { TERMINAL_ADAPTER, terminalOf, terminalTurn };
+export { endTerminal, terminalTurn };

@@ -20,6 +20,8 @@ interface Registration {
   readonly seat: SeatName;
   readonly source: string;
   readonly receipt: ManagedLaunch;
+  /** The adapter the launcher was given, once it was: what a profile named then, whatever the profile says since. */
+  readonly adapter?: string;
   readonly scope?: ScopeName;
   readonly pid?: number;
   readonly start?: string;
@@ -82,8 +84,8 @@ interface ManagedIo {
   watchUsage(record: Registration, changed: (error?: unknown) => void): () => void;
   /** Why no managed session can start here, if none can. */
   launcherProblem(): Promise<string | undefined>;
-  /** Why the session cannot have the adapter it asks for, if it cannot. */
-  adapterProblem(record: Registration): string | undefined;
+  /** The adapter the session asks for: its own, or the one its program's profile names, if any. */
+  adapterOf(record: Registration): string | undefined;
   /** How the transcript of the program at `executable` ends a turn, when its harness profile says. */
   terminalRules(executable: string): TerminalTurnRules | undefined;
   terminalTurn(

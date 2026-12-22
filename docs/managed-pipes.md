@@ -114,7 +114,8 @@ last words in `reason`; they are kept beside its directory in `DIRECTORY.stderr`
 A session whose template names the adapter `"terminal"` runs its program in a terminal instead of a pipe, so
 a person can take it over. The seat of the session holds a small bridge, and the program runs beside it in the
 terminal seat `SEAT-tty`: `seatd attach SEAT-tty` is all it takes to type there. Both end together: a person
-who quits the program ends the session.
+who quits the program ends the session, and the terminal ends with a session whose bridge died. That holds as well when
+the template says `"profile"` and the program's profile names `terminal`.
 
 ```ts
 template: {

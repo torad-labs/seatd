@@ -18,11 +18,35 @@ interface LegacyMirror {
   /** Once every program that ended is recorded as ended, with all it started. */
   settled(): Promise<void>;
 }
+/** The ends still being recorded, and the first that failed. One recorded is let go of at once. */
+class Endings {
+  readonly #open = new Set<Promise<void>>();
+  readonly #failures: unknown[] = [];
+
+  add(end: Promise<void>): void {
+    const settled = end
+      .catch((error: unknown) => {
+        this.#failures.push(error);
+      })
+      .finally(() => {
+        this.#open.delete(settled);
+      });
+    this.#open.add(settled);
+  }
+
+  async settled(): Promise<void> {
+    await Promise.all(this.#open);
+    if (this.#failures.length > 0) {
+      throw this.#failures[0];
+    }
+  }
+}
+
 // Mirror the same byte reads without changing v1's chunks, sequence or lifetime.
 function mirrorLegacy(stream: PipeStreamV2Session): LegacyMirror {
   const { actions } = stream;
   const children = new Map<number, ReturnType<typeof start>>();
-  const ending = new Set<Promise<void>>();
+  const ending = new Endings();
   return {
     source: actions.source,
     attach(generation: number, program: Parameters<typeof start>[1]): () => void {
@@ -35,7 +59,7 @@ function mirrorLegacy(stream: PipeStreamV2Session): LegacyMirror {
       }
     },
     async settled(): Promise<void> {
-      await Promise.all(ending);
+      await ending.settled();
     },
   };
 }
@@ -46,7 +70,7 @@ function start(
   context: {
     stream: PipeStreamV2Session;
     children: Map<number, (event: PipeEventBody) => void>;
-    ending: Set<Promise<void>>;
+    ending: Endings;
   },
 ): (event: PipeEventBody) => void {
   const {

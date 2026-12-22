@@ -139,7 +139,6 @@ function start(
     root: string;
     launcher: string;
     resolveAdapter(program: string): string;
-    profileAdapter(program: string): PipeAdapterSpec | undefined;
   },
 ): ReturnType<ManagedIo["start"]> {
   const { directory } = record.receipt;
@@ -147,11 +146,7 @@ function start(
   if (scope === undefined || !options.launcher.startsWith("/") || Bun.which(options.launcher) === null) {
     throw new Error("no supervised launcher");
   }
-  const asked = adapterOf(record, options.profileAdapter);
-  if (asked === undefined) {
-    throw new Error("its profile names no adapter");
-  }
-  const adapter = adapterForLaunch(asked, options.resolveAdapter);
+  const adapter = adapterForLaunch(record.adapter ?? record.request.template.adapter, options.resolveAdapter);
   // Keep the original credential outside the receipt, task and action journal. Adoption restores it.
   persist(`${directory}.seat`, owner.token);
   // A file, since the launcher may outlive this daemon and a pipe would not. It says little: what the program itself

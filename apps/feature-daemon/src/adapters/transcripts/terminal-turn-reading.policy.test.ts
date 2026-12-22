@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { TerminalTurnRules } from "#features/harnesses/harness.types.ts";
-import { terminalTurnIn } from "./terminal-turn.policy.ts";
+import type { TerminalTurn } from "./terminal-turn.policy.ts";
+import { TurnReading } from "./terminal-turn-reading.policy.ts";
 
 const THIRD = 3;
 const STOPPED = "[Request interrupted by user]";
@@ -30,8 +31,20 @@ function answered(text: string, extra: object = {}): string {
 }
 const END = JSON.stringify({ type: "system", subtype: "turn_duration" });
 
-function turnOf(lines: readonly string[], text: string, ordinal = 1): ReturnType<typeof terminalTurnIn> {
-  return terminalTurnIn(lines, { text, ordinal }, CLAUDE);
+function read(
+  lines: readonly string[],
+  asked: ConstructorParameters<typeof TurnReading>[0],
+  rules: TerminalTurnRules,
+): TerminalTurn | undefined {
+  const reading = new TurnReading(asked, rules);
+  for (const line of lines) {
+    reading.add(line);
+  }
+  return reading.turn;
+}
+
+function turnOf(lines: readonly string[], text: string, ordinal = 1): TerminalTurn | undefined {
+  return read(lines, { text, ordinal }, CLAUDE);
 }
 
 test("a turn's reply is what the program said last before its record ends the turn", () => {
@@ -137,11 +150,11 @@ test("a Codex rollout ends its turn by its own record, and its instructions are 
   ];
   const turn = { state: "ended", isOpener: true, reply: "gone", others: [] };
   const input = { text: "go", ordinal: 1 };
-  expect(terminalTurnIn([...lines, event("task_complete")], input, CODEX)).toMatchObject({
+  expect(read([...lines, event("task_complete")], input, CODEX)).toMatchObject({
     ...turn,
     isInterrupted: false,
   });
-  expect(terminalTurnIn([...lines, event("turn_aborted")], input, CODEX)).toMatchObject({
+  expect(read([...lines, event("turn_aborted")], input, CODEX)).toMatchObject({
     ...turn,
     isInterrupted: true,
   });

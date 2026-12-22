@@ -31,6 +31,17 @@ interface Followed {
   expiry: TimerId | undefined;
 }
 
+/** Waits for the watch's next event or the end of the wait, and leaves nothing behind in the watch. */
+async function nextEvent(watch: ProcessWatch, waits: ExtensionWaits): Promise<void> {
+  const told = Promise.withResolvers<void>();
+  const leave = watch.onEvent(told.resolve);
+  try {
+    await Promise.race([told.promise, waits.ended()]);
+  } finally {
+    leave();
+  }
+}
+
 class ProcessWatches {
   readonly #deps: ProcessEventsDeps;
   readonly #roots = new Map<number, Followed>();
@@ -96,7 +107,7 @@ class ProcessWatches {
     this.#keep(followed);
     // A new watch is answered at once, so its caller knows what there is before anything happens.
     if (cursor === watch.next && request.watch === watch.id) {
-      await Promise.race([watch.changed, waits.ended()]);
+      await nextEvent(watch, waits);
     }
     const events = watch.after(cursor) ?? [];
     if (this.#roots.get(request.root) === followed) {

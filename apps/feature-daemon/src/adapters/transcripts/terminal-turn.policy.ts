@@ -1,7 +1,7 @@
 import type { TerminalTurnRules, TurnRecord } from "#features/harnesses/harness.types.ts";
 import { isRecordMatch } from "#kernel/record-rules.ts";
 import { normalizeTranscriptText } from "./transcript.policy.ts";
-import { extractAssistantText, extractUserText, turnIdOf } from "./turn-extraction.policy.ts";
+import { extractUserText, turnIdOf } from "./turn-extraction.policy.ts";
 
 /*
  * What a program's own transcript says became of one input typed into its terminal: whether it is in the
@@ -63,22 +63,15 @@ function matches(record: JsonRecord, rules: readonly TurnRecord[]): boolean {
   return rules.some(({ match }) => isRecordMatch(record, match));
 }
 
-function recordsIn(lines: readonly string[]): readonly JsonRecord[] {
-  return lines.map(recordOf).filter((read) => read !== undefined);
-}
-
 /** What the turn that runs at the end of some records has been told so far. */
 class RunningTurn {
   readonly #rules: TerminalTurnRules;
   #said = 0;
   #isOpened: boolean;
 
-  constructor(rules: TerminalTurnRules, before: readonly JsonRecord[]) {
+  constructor(rules: TerminalTurnRules) {
     this.#rules = rules;
     this.#isOpened = false;
-    for (const record of before) {
-      this.add(record);
-    }
   }
 
   get isUntold(): boolean {
@@ -119,60 +112,5 @@ function isCopy(record: JsonRecord, seen: Set<string>): boolean {
   return isSeen;
 }
 
-/** The record of an input's occurrence, counted as its confirmation counted it (`transcript-scan.adapter.ts`). */
-function recordAt(
-  records: readonly JsonRecord[],
-  { text, ordinal }: { readonly text: string; readonly ordinal: number },
-): number | undefined {
-  const seen = new Set<string>();
-  const holders = [...records.keys()].filter((index) => {
-    const record = records[index];
-    const user = extractUserText(record);
-    return (
-      record !== undefined &&
-      user !== undefined &&
-      normalizeTranscriptText(user).includes(text) &&
-      !isCopy(record, seen)
-    );
-  });
-  return holders[ordinal - 1];
-}
-
-/**
- * The turn an input is in: `text`, normalized as the transcript's is, at the occurrence it was confirmed on. Undefined
- * when the transcript no longer holds that occurrence, as one written afresh does not.
- */
-function terminalTurnIn(
-  lines: readonly string[],
-  input: { readonly text: string; readonly ordinal: number },
-  rules: TerminalTurnRules,
-): TerminalTurn | undefined {
-  const records = recordsIn(lines);
-  const at = recordAt(records, input);
-  const own = records[at ?? records.length];
-  if (at === undefined || own === undefined) {
-    return undefined;
-  }
-  const seen = new Set<string>();
-  isCopy(own, seen);
-  const others = [...addedTo(own, input.text, at)];
-  let reply: string | null = null;
-  const before = new RunningTurn(rules, records.slice(0, at));
-  const turn = { at, isOpener: before.isUntold && own.type !== "attachment" };
-  for (const [index, record] of records.slice(at + 1).entries()) {
-    const end = rules.ended.find(({ match }) => isRecordMatch(record, match));
-    if (end !== undefined) {
-      return { ...turn, state: "ended", reply, isInterrupted: end.isInterrupted, others };
-    }
-    const text = saidIn(record);
-    if (text !== undefined && !isCopy(record, seen)) {
-      others.push({ at: at + 1 + index, text });
-    } else if (text === undefined && record.isSidechain !== true) {
-      reply = extractAssistantText(record) ?? reply;
-    }
-  }
-  return { ...turn, state: "running", reply, isInterrupted: false, others };
-}
-
-export type { TerminalTurn };
-export { terminalTurnIn };
+export type { JsonRecord, Said, TerminalTurn };
+export { addedTo, isCopy, RunningTurn, recordOf, saidIn };

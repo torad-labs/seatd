@@ -13,7 +13,7 @@ class ProcessWatch {
   #first = 0;
   #there = 0;
   #limit = Number.POSITIVE_INFINITY;
-  #changed = Promise.withResolvers<void>();
+  readonly #waiting = new Set<() => void>();
 
   constructor(id: string) {
     this.id = id;
@@ -34,9 +34,12 @@ class ProcessWatch {
     this.#limit = this.#there + KEPT;
   }
 
-  /** Resolves at the next event. */
-  get changed(): Promise<void> {
-    return this.#changed.promise;
+  /** Calls `hear` at each event, until what this gives back is called. */
+  onEvent(hear: () => void): () => void {
+    this.#waiting.add(hear);
+    return (): void => {
+      this.#waiting.delete(hear);
+    };
   }
 
   add(event: ToldProcess): void {
@@ -45,8 +48,9 @@ class ProcessWatch {
       this.#kept.shift();
       this.#first += 1;
     }
-    this.#changed.resolve();
-    this.#changed = Promise.withResolvers<void>();
+    for (const hear of this.#waiting) {
+      hear();
+    }
   }
 
   /** What came after, or undefined when some of it is no longer kept. */

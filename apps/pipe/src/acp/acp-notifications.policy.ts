@@ -100,8 +100,27 @@ function configSettingsOf(update: JsonRecord): JsonRecord {
   );
 }
 
-function withField(event: JsonRecord | undefined, field: JsonRecord): JsonRecord | undefined {
-  return event && { ...event, ...field };
+/** A notice with the fields it stands for. Where there is nothing to draw, as of a plan now empty, the fields go alone. */
+function withField(event: JsonRecord | undefined, field: JsonRecord | undefined): JsonRecord | undefined {
+  if (field === undefined) {
+    return event;
+  }
+  return { ...(event ?? { subtype: TOLD }), ...field };
+}
+
+function planOf(update: JsonRecord): JsonRecord | undefined {
+  if (!Array.isArray(update.entries)) {
+    return undefined;
+  }
+  return planField(planStepsOf(update));
+}
+
+function configOf(update: JsonRecord): JsonRecord | undefined {
+  const settings = configSettingsOf(update);
+  if (Object.keys(settings).length === 0) {
+    return undefined;
+  }
+  return settingsField(settings);
 }
 
 /** Only display fields cross protocols. A notification cannot grant privileges or introduce a control frame. */
@@ -115,7 +134,7 @@ function sessionNoticeOf(update: JsonRecord): JsonRecord | undefined {
       return undefined;
     }
     case "plan":
-      return withField(notice(planText(update)), planField(planStepsOf(update)));
+      return withField(notice(planText(update)), planOf(update));
     case "current_mode_update": {
       const mode = stringField(update, "currentModeId");
       // Multiple Desktop restrictions use the same upstream mode. A notice cannot change them.
@@ -125,7 +144,7 @@ function sessionNoticeOf(update: JsonRecord): JsonRecord | undefined {
       return undefined;
     }
     case "config_option_update":
-      return withField(notice(configText(update)), settingsField(configSettingsOf(update)));
+      return withField(notice(configText(update)), configOf(update));
     default:
       return notice(stringField(update, "message") ?? stringField(update, "text"));
   }
