@@ -91,6 +91,10 @@ async function planNamed(
   const { options, executable, client, isLate } = input;
   const program = options.program ?? lastOf(executable);
   const seat = options.name ?? (await deps.nameFor({ program, client, refused }));
+  // When the deadline passed while the name was looked for, the program already runs, and no seat is asked for.
+  if (isLate()) {
+    return undefined;
+  }
   const planned = await client.call("pipeSpawn", {
     args: pipeSpawnArgumentsOf({
       ...placementOf(input),
@@ -103,7 +107,7 @@ async function planNamed(
     }),
     read: readPipeSpawnResult,
   });
-  if (options.name === undefined && isNameTaken(planned, seat) && !isLate()) {
+  if (options.name === undefined && isNameTaken(planned, seat)) {
     return await planNamed(deps, input, new Set([...refused, seat]));
   }
   if (isClassified(options) && !client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {

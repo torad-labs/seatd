@@ -22,6 +22,8 @@ import { freeSeatNameIn, type UnnamedSeat } from "./pipe-seat-name.service.ts";
  */
 
 const PICKED = ["project-claude", "project-claude-2", "project-claude-3"];
+/** How long the test gives a launcher to ask for a seat it should not, after it has the name to ask for. */
+const LATE_SETTLE_MS = 100;
 const WITHOUT_SEAT = "the program runs without a seat";
 
 /** A seatd whose other seats hold `names`, though its list does not show them yet. */
@@ -50,6 +52,26 @@ describe("a seat's name that another launcher took in the same moment", () => {
       expect(daemon.sent("pipeSpawn").map((args) => args.seat)).toEqual(PICKED);
       expect(daemon.reports().map((report) => report.kind)).toEqual(["started", "exited"]);
       expect(lines.filter((line) => line.includes(WITHOUT_SEAT))).toEqual([]);
+    });
+  });
+
+  test("is not replaced once the deadline has passed: the program runs already, and no seat is asked for", async () => {
+    await inScene({ pipeSpawn: withTaken(PICKED.slice(0, 1)) }, async ({ daemon, host, deps, lines }) => {
+      const nameFor = async (input: UnnamedSeat): Promise<string> => {
+        if (input.refused.size > 0) {
+          host.passDeadline();
+          await until(() => host.started.length === 1, "the program started without a seat");
+        }
+        return await freeSeatNameIn(deps.cwd, input);
+      };
+      const argv = ["--root", daemon.root, "--", PROGRAM, ...PROGRAM_ARGS];
+      const running = runPipe(argv, { ...deps, nameFor });
+      await until(() => daemon.sent("list").length === 2, "the second name looked for");
+      await Bun.sleep(LATE_SETTLE_MS);
+      host.started[0]?.end({ code: PROGRAM_EXIT, signal: undefined });
+      expect(await running).toBe(PROGRAM_EXIT);
+      expect(daemon.sent("pipeSpawn").map((args) => args.seat)).toEqual(PICKED.slice(0, 1));
+      expect(lines).toHaveLength(1);
     });
   });
 
