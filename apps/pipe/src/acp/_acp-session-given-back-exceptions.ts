@@ -1,6 +1,10 @@
 import { DEFAULT_FLAGS } from "./_acp-model-config.ts";
 import type { Exception } from "./_acp-session-config-exceptions.ts";
-import { isGivenBackSpent, isLetGoByOwnCancel } from "./_acp-session-model-conditions.ts";
+import {
+  isGivenBackSpent,
+  isLetGoByOwnCancel,
+  isReadAfterOwnCancelThenFailed,
+} from "./_acp-session-model-conditions.ts";
 import {
   isLateSteerJoinedUnread,
   isLetGoBySteerDoneThenOwnCancel,
@@ -10,7 +14,7 @@ import {
  * The known violations of a message given back to `agy` with no read of it seen, judged
  * (`_acp-session-model-exceptions.ts` says how an exception is read). With no read seen, a message is given again, but
  * to the same `agy` only once without a read of its own seen since (`givenBack`); past that it is answered in place of
- * a third give (`answerSpent`). A prompt `agy` cancelled on its own, read after, gives it once, as main does.
+ * a third give (`answerSpent`). A prompt `agy` cancelled on its own, read after, gives it once: its read is seen.
  */
 
 const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
@@ -36,6 +40,34 @@ const GIVEN_BACK_EXCEPTIONS: readonly Exception[] = [
       { kind: "finish", end: "cancelled" },
     ],
     flags: { ...DEFAULT_FLAGS, effort: "low" },
+  },
+  {
+    invariant: "a message agy let go of unread is given to agy again",
+    subject: "a message agy held only as the copy it kept, which it reads and does not act on",
+    verdict: "intended",
+    why:
+      "Agy answered the prompt of a steered message cancelled on its own, its transcript then showed it reading " +
+      "that prompt, and the turn that showed the message ended with an error result. A read seen decides. Agy can " +
+      "write a read after it has answered the prompt it reads (measured, 1.5.17), so a late read is not by itself " +
+      "a kept copy. A copy agy kept at a Stop it reads and does not act on (1.5.32); whether it acts on one after " +
+      "its own cancel has never been observed. Given again, it could run twice, which the person cannot take back. " +
+      "One agy did not act on is shown in a turn that does not claim to be done, so they can send it again: it " +
+      "says it failed, or that it was interrupted, which Desktop reads as stopped, even when the person pressed " +
+      "no Stop and it was agy's own cancel that ended the turn.",
+    cite: "noteSteerRead, settleSteersAtTurnEnd",
+    holdsFor: isReadAfterOwnCancelThenFailed,
+    minimal: [
+      { kind: "user", priority: "later" },
+      { kind: "read", isCut: false },
+      { kind: "user" },
+      { kind: "user" },
+      { kind: "ask", method: "session/request_permission", isIdReused: false, isUnread: true },
+      { kind: "withdraw", pick: 0 },
+      { kind: "finish", end: "failed" },
+      { kind: "read", isCut: false },
+      { kind: "exit", isPromptFirst: false },
+    ],
+    flags: { ...DEFAULT_FLAGS, effort: undefined, agentVariant: "steer_cancelled" },
   },
   {
     invariant: "a message agy let go of unread is given to agy again",
