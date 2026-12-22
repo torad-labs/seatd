@@ -269,16 +269,18 @@ test("a live message that is not whole, or names another block, is a difference,
     return [frame];
   });
   expect(pieces).toHaveLength(2);
-  // A later piece that is not what the first was.
-  const mistyped = whole.map((frame) => {
-    if (frame !== pieces[1]) {
-      return frame;
-    }
-    return {
-      ...frame,
-      event: { ...recordField(frame, "event"), delta: { type: "other_delta", text: "files." } },
-    };
-  });
-  expect(framesApart(whole, mistyped).gaps).not.toEqual([]);
+  // A later piece that is not what the first was, or that holds its text elsewhere.
+  for (const delta of [
+    { type: "other_delta", text: "files." },
+    { type: "text_delta", thinking: "files." },
+  ]) {
+    const mistyped = whole.map((frame) => {
+      if (frame !== pieces[1]) {
+        return frame;
+      }
+      return { ...frame, event: { ...recordField(frame, "event"), delta } };
+    });
+    expect(framesApart(whole, mistyped).gaps).not.toEqual([]);
+  }
   expect(framesApart(whole, joined)).toEqual({ gaps: [], fields: [] });
 });

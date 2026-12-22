@@ -112,7 +112,8 @@ function eventIn(frame: JsonRecord): { readonly shown: Shown; readonly text: str
     return { shown: { line: at, fields: frame }, text: undefined };
   }
   const { [field]: text, ...rest } = delta;
-  return { shown: { line: at, fields: { ...frame, event: { ...event, delta: rest } } }, text: word(text) };
+  const fields = { ...frame, event: { ...event, delta: rest } };
+  return { shown: { line: `${at} ${field}`, fields }, text: word(text) };
 }
 
 function shownIn(frame: JsonRecord): readonly Shown[] {
