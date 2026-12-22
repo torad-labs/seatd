@@ -42,7 +42,7 @@ test("a recording in several files is tested like one in a single file", async (
 
 test("reading on after more than there ever was says so", async () => {
   await inFolder(async (root) => {
-    expect((await pipe(["--stream-v2", `${root}/run`, "--", "/bin/true"])).code).toBe(0);
+    expect((await pipe(["--stream-v2", `${root}/run`, "--", "/bin/sh", "-c", ":"])).code).toBe(0);
     const last = String(framesOf(`${root}/run`).length);
     const atEnd = await pipe(["--read-v2", `${root}/run`, "--after", last]);
     expect(atEnd).toEqual({ code: 0, said: [], stderr: "" });

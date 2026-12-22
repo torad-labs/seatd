@@ -12,7 +12,7 @@ import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { readStreamWithDrain, runUntilDone } from "../pipe/pipe-stream-drain.service.ts";
 import type { ClientRefusal, TranslatorSession } from "../translators-v2/pipe-translator.port.ts";
 import { eventOf } from "./pipe-frame-event.policy.ts";
-import { type FrameRange, framesOf } from "./pipe-frame-range.service.ts";
+import { FrameRange } from "./pipe-frame-range.service.ts";
 import type { PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
 
 const encoder = new TextEncoder();
@@ -138,7 +138,7 @@ class Translation {
     });
   }
   forward(range: FrameRange, catalog: AdapterCatalog): Promise<void> {
-    const frames = framesOf(this.stream.journal, range);
+    const frames = range.framesIn(this.stream.journal);
     return runUntilDone(frames.next(), async (read) => {
       if (read.done === true) {
         return { kind: "done" };
@@ -165,7 +165,7 @@ class Translation {
     const { seq } = frame;
     let range = this.pending;
     if (range === undefined) {
-      const begun: FrameRange = { first: seq, last: seq, unsaved: [] };
+      const begun = new FrameRange(seq);
       this.enqueue(() => {
         if (this.pending === begun) {
           this.pending = undefined;
@@ -177,7 +177,7 @@ class Translation {
     }
     range.last = seq;
     if (this.stream.journal.health().kind !== "active") {
-      range.unsaved.push(frame);
+      range.hold(frame);
     }
   }
   start(catalog: AdapterCatalog, initial: TranslatorOutput): void {

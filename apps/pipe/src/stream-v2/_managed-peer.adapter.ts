@@ -21,6 +21,14 @@ function update(text: string): void {
   });
 }
 let pending: unknown;
+const TURN_MS = 200;
+/** Takes a while over each turn, and is gone at the end of its input as `agy` is, whatever it was doing. */
+function lingeringTurn(id: unknown): void {
+  setTimeout(() => write({ id, result: { stopReason: "end_turn" } }), TURN_MS);
+}
+if (gate === "turns") {
+  process.stdin.on("end", () => process.exit(0));
+}
 function acp(line: string): void {
   const { method, id, params, result } = JSON.parse(line);
   if (method === "initialize") {
@@ -45,12 +53,12 @@ function acp(line: string): void {
           options: [{ kind: "allow_once", optionId: "yes" }],
         },
       });
+    } else if (gate === "turns") {
+      lingeringTurn(id);
     } else {
       write({ id, result: { stopReason: "end_turn" } });
-      if (gate !== "turns") {
-        process.exitCode = 0;
-        process.stdin.pause();
-      }
+      process.exitCode = 0;
+      process.stdin.pause();
     }
   } else if (id === request && result.outcome.optionId === "yes") {
     update(" approved");

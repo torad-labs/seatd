@@ -90,8 +90,8 @@ function commitFrame(store: LiveJournalStore, { frame, bytes }: MadeFrame): Writ
   return failure;
 }
 
-/** A program that matters more than its record goes on: live readers get the frame, and the next write says so. */
-function publishUnsaved(store: LiveJournalStore, made: MadeFrame, reason: string): void {
+/** A program that matters more than its record goes on: live readers get the frame, and the next write says so. Gives the frame as they got it. */
+function publishUnsaved(store: LiveJournalStore, made: MadeFrame, reason: string): PipeStreamV2Frame {
   const { bytes } = made;
   let { frame } = made;
   if (frame.kind === "closed") {
@@ -111,6 +111,7 @@ function publishUnsaved(store: LiveJournalStore, made: MadeFrame, reason: string
   if (isFirst) {
     trimToBudget(store);
   }
+  return frame;
 }
 
 function writeOneStoreFrame(
@@ -141,8 +142,7 @@ function writeOneStoreFrame(
     return { ok: true, frame };
   }
   if (isBestEffort(store)) {
-    publishUnsaved(store, made, failure.reason);
-    return { ok: true, frame };
+    return { ok: true, frame: publishUnsaved(store, made, failure.reason) };
   }
   applyStoreTransition(
     store,

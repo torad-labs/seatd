@@ -53,7 +53,8 @@ async function untilSampled(path: string, exited: Promise<number>): Promise<void
   const interval = 25;
   const deadline = 10_000;
   const check = (): void => {
-    if (existsSync(path)) {
+    // The receipt is written after the file is there.
+    if (existsSync(`${dirname(path)}/identity.json`)) {
       const frames = openPipeJournalReader(dirname(path)).reader.after(0);
       if (frames.some((frame) => frame.kind === "process" && frame.coverage === "sampled")) {
         seen.resolve();

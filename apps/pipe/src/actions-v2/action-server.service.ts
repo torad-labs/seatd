@@ -14,12 +14,11 @@ import {
   replaceGeneration,
   retire,
 } from "./action-ledger.machine.ts";
-import type { ActionLedger } from "./action-ledger.port.ts";
 import { selectAction } from "./action-queue.machine.ts";
-import type { ActionDriver, ActionReply, DaemonBridge } from "./action-server.port.ts";
+import type { ActionDriver, ActionPorts, ActionReply, DaemonBridge } from "./action-server.port.ts";
 import { configKey, configuration } from "./config-tickets.machine.ts";
 import { inspectDrain } from "./drain-barriers.service.ts";
-import type { LaunchReceipt } from "./managed-launch.service.ts";
+import { currentPipe, type LaunchReceipt } from "./managed-launch.service.ts";
 import {
   type Authority,
   type CurrentEntity,
@@ -31,25 +30,11 @@ import {
   targetRefusal,
 } from "./pipe-capability.policy.ts";
 
-interface ActionPorts {
-  readonly journal: ActionLedger;
-  readonly driver: ActionDriver;
-  canPublish?(action: PipeAction, generation: number): boolean;
-  publish(receipt: ActionReceipt, admitted?: PipeAction): void;
-  fault(cause: unknown): void;
-}
 function live(driver: ActionDriver, action: PipeAction): CurrentEntity | undefined {
   if (action.targetEntity === undefined) {
     return undefined;
   }
   return driver.entity(action.targetEntity);
-}
-function currentPipe(launch: LaunchReceipt): PipeIdentity {
-  const { registration, status } = launch;
-  if (registration === undefined || (status !== "registered" && status !== "ready")) {
-    throw new Error("managed seat is not registered");
-  }
-  return { source: registration.source, child: registration.child, generation: registration.generation };
 }
 class ActionServer {
   readonly #ports: ActionPorts;
@@ -57,6 +42,8 @@ class ActionServer {
   #ledger: Ledger;
   #authority: Authority;
   #isReady: boolean;
+  /** Why nothing is taken any more. */
+  #retirement: string | undefined;
   readonly #lifetime = new AbortController();
   #ownerToken: string = crypto.randomUUID();
   constructor(launch: LaunchReceipt, ports: ActionPorts) {
@@ -142,6 +129,10 @@ class ActionServer {
       this.#pump();
     }
   }
+  /** Looks again at what waits, once the driver no longer holds the lane for something. */
+  resume(): void {
+    this.#pump();
+  }
   replace(pipe: PipeIdentity): void {
     const next = replaceGeneration(this.#ledger, pipe);
     if (next === this.#ledger) {
@@ -155,8 +146,10 @@ class ActionServer {
   close(): void {
     this.#lifetime.abort();
   }
-  retire(): void {
-    this.#commit(retire(this.#ledger));
+  /** Refuses what waits and all that comes, with the reason. What was given to the driver can still be confirmed. */
+  retire(detail?: string): void {
+    this.#retirement = detail;
+    this.#commit(retire(this.#ledger, detail));
   }
   configuration(key: Parameters<typeof configuration>[1]): ReturnType<typeof configuration> {
     return configuration(
@@ -210,6 +203,7 @@ class ActionServer {
       fingerprint: fingerprint(action),
       refusal,
       grant,
+      retirement: this.#retirement,
       ...(action.kind === "cancel_work" && { activity: this.#ports.driver.activity() }),
     });
     this.#commit(result.ledger);
@@ -241,10 +235,13 @@ class ActionServer {
     if (this.#lifetime.signal.aborted) {
       return;
     }
-    let row = selectAction(this.#ledger, this.#isReady);
+    const { driver } = this.#ports;
+    const next = (): Entry | undefined =>
+      selectAction(this.#ledger, this.#isReady, (action) => driver.holdsLane?.(action) !== false);
+    let row = next();
     while (row !== undefined && !this.#lifetime.signal.aborted) {
       this.#start(row);
-      row = selectAction(this.#ledger, this.#isReady);
+      row = next();
     }
   }
   #start(row: Entry): void {
@@ -295,5 +292,4 @@ class ActionServer {
   }
 }
 
-export type { ActionPorts };
 export { ActionServer };

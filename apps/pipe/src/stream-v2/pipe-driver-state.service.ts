@@ -22,6 +22,10 @@ class DriverState {
     return this.readiness.signal.aborted;
   }
 
+  get hasOpenTurn(): boolean {
+    return [...this.entities.values()].some((entity) => entity.kind === "turn");
+  }
+
   constructor(actions: StreamV2ManagedActions, hasConversation: boolean) {
     this.actions = actions;
     this.generation = actions.driver.generation;
@@ -168,7 +172,6 @@ class DriverState {
       case "turnEnded":
         this.entities.delete(`turn:${fact.payload.turn}`);
         this.settleInterrupts(fact.payload.turn, fact.payload.status);
-
         break;
       case "taskStarted":
         this.entities.set(`task:${fact.payload.task}`, {

@@ -1,54 +1,73 @@
 /*
- * The lines of a native client, kept as the bytes it wrote: a client that already speaks the program's own protocol
- * is not to find its lines written another way.
+ * The lines of a native client, as the bytes it wrote: a client that already speaks the program's own protocol is not
+ * to find its lines written another way, and one of any length goes through.
  */
 
-/** The longest line there is. Past it a client is told, and memory is kept. */
-const MAX_LINE_BYTES = 67_108_864;
+/** The longest line that is held to be looked at. What a longer one says is not looked at. */
+const MAX_HELD_BYTES = 33_554_432;
 const LF = 0x0a;
+const NOTHING = new Uint8Array(0);
 
-/** A client's lines as the bytes they came in, each with its ending. One that never seems to end is passed over. */
+/** A whole line, or the next part of one that is too long to hold. */
+interface Piece {
+  readonly bytes: Uint8Array;
+  readonly isPart: boolean;
+  /** Whether its line ends with it. */
+  readonly isEnd: boolean;
+}
+
 class ByteLines {
-  skipped = 0;
   #parts: Uint8Array[] = [];
   #length = 0;
+  #isLong: boolean;
 
-  push(chunk: Uint8Array): Uint8Array[] {
-    const lines: Uint8Array[] = [];
+  constructor() {
+    this.#isLong = false;
+  }
+
+  push(chunk: Uint8Array): Piece[] {
+    const pieces: Piece[] = [];
     let start = 0;
     for (let end = chunk.indexOf(LF); end !== -1; end = chunk.indexOf(LF, start)) {
-      this.#add(chunk.subarray(start, end + 1));
-      lines.push(...this.rest());
+      this.#hold(chunk.subarray(start, end + 1));
+      pieces.push(this.#take(true));
       start = end + 1;
     }
-    this.#add(chunk.subarray(start));
-    return lines;
+    this.#hold(chunk.subarray(start));
+    if (this.#isLong && this.#length > 0) {
+      pieces.push(this.#take(false));
+    }
+    return pieces;
   }
 
-  /** What is held now, as the line it is: none when nothing is, or when it grew too long. */
-  rest(): Uint8Array[] {
-    const parts = this.#parts;
-    const isTooLong = this.#length > MAX_LINE_BYTES;
+  /** What is left when the client has nothing more to say. */
+  rest(): Piece[] {
+    if (this.#length === 0 && !this.#isLong) {
+      return [];
+    }
+    return [this.#take(true)];
+  }
+
+  #hold(part: Uint8Array): void {
+    if (part.byteLength > 0) {
+      this.#parts.push(part);
+      this.#length += part.byteLength;
+      this.#isLong ||= this.#length > MAX_HELD_BYTES;
+    }
+  }
+
+  #take(isEnd: boolean): Piece {
+    let bytes = NOTHING;
+    if (this.#parts.length > 0) {
+      bytes = new Uint8Array(Bun.concatArrayBuffers(this.#parts));
+    }
+    const isPart = this.#isLong;
     this.#parts = [];
     this.#length = 0;
-    if (isTooLong) {
-      this.skipped += 1;
-      return [];
-    }
-    if (parts.length === 0) {
-      return [];
-    }
-    return [new Uint8Array(Bun.concatArrayBuffers(parts))];
-  }
-
-  #add(part: Uint8Array): void {
-    this.#length += part.byteLength;
-    if (this.#length > MAX_LINE_BYTES) {
-      this.#parts = [];
-    } else if (part.byteLength > 0) {
-      this.#parts.push(part);
-    }
+    this.#isLong = isPart && !isEnd;
+    return { bytes, isPart, isEnd };
   }
 }
 
+export type { Piece };
 export { ByteLines };

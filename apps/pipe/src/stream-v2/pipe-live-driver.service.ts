@@ -1,5 +1,4 @@
 import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
-import type { AdapterFact } from "@seatd/protocol/pipe-interfaces.types";
 import type { PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import type { ActionDriver } from "../actions-v2/action-server.port.ts";
 import type { RpcAdapter } from "../adapters-v2/acp/rpc-adapter.service.ts";
@@ -9,8 +8,7 @@ import { textReader } from "../adapters-v2/pipe-lines.policy.ts";
 import type { RelaySink } from "../pipe/pipe-relay.types.ts";
 import { describeError } from "../pipe/pipe-relay-framing.policy.ts";
 import { driverAction, trackable } from "./pipe-driver-action.policy.ts";
-import { DriverState } from "./pipe-driver-state.service.ts";
-import { NativeLines } from "./pipe-native-lines.service.ts";
+import { DriverFacts } from "./pipe-driver-facts.service.ts";
 import { ProgramWriter } from "./pipe-program-writer.service.ts";
 import type { PipeStreamV2Session } from "./pipe-stream-v2.service.ts";
 
@@ -22,32 +20,30 @@ function asRpc(adapter: PipeAdapter): adapter is RpcAdapter {
 // Serialize individual adapter transitions, never whole turns. The output reader and the socket share this lane. What
 // a transition wants written goes to the program in the same order, but nobody in the lane waits for it: a program may
 // want its output read before it reads any more input.
-class LiveDriver extends DriverState implements ActionDriver {
+class LiveDriver extends DriverFacts implements ActionDriver {
   readonly adapter: PipeAdapter;
-  readonly stream: PipeStreamV2Session;
-  readonly nativeLines = new NativeLines();
   readonly decoder = textReader();
   readonly pid: string;
   readonly fail: (error: unknown) => void;
-  readonly isManaged: boolean;
   /** Why the adapter reads the program no more. The program goes on, and its output is still recorded. */
   stopped: string | undefined;
+  isRetired: boolean;
   tail = Promise.resolve();
   readonly writer: ProgramWriter;
-  /** Inputs the adapter took and has not handed to the program. */
-  readonly undispatched = new Set<string>();
   constructor(
     adapter: PipeAdapter,
     stream: PipeStreamV2Session,
     options: { input: RelaySink; pid: number; isManaged: boolean; fail(error: unknown): void },
   ) {
-    super(stream.actions, adapter.catalog.interfaces.includes("conversation@1"));
+    super(stream, {
+      hasConversation: adapter.catalog.interfaces.includes("conversation@1"),
+      isManaged: options.isManaged,
+    });
     this.adapter = adapter;
-    this.stream = stream;
+    this.isRetired = false;
     this.writer = new ProgramWriter(options.input);
     this.pid = String(options.pid);
     this.fail = options.fail;
-    this.isManaged = options.isManaged;
   }
 
   run<T>(step: () => Promise<T>): Promise<T> {
@@ -76,13 +72,7 @@ class LiveDriver extends DriverState implements ActionDriver {
       this.fail(error);
       return;
     }
-    this.release();
-  }
-
-  /** Nothing waits any longer for what will not come: what is sent now is refused, with the reason. */
-  release(): void {
-    this.undispatched.clear();
-    this.ready();
+    this.retire(`the adapter stopped: ${this.stopped}`);
   }
 
   /** The program may be done with its input and still have much to say, so its output is read on. */
@@ -91,34 +81,33 @@ class LiveDriver extends DriverState implements ActionDriver {
       this.stop(error);
       return;
     }
-    if (this.stopped === undefined) {
+    const detail = describeError(error);
+    if (this.stopped === undefined && !this.isRetired) {
       this.stream.publish(
-        { kind: "gap", reason: "dropped", stream: "stdin", detail: describeError(error) },
+        { kind: "gap", reason: "dropped", stream: "stdin", detail },
         { child: this.generation },
       );
-      this.release();
     }
+    this.retire(detail);
   }
 
-  publish(facts: readonly AdapterFact[]): void {
-    if (!this.stream.publishAdapterFacts(facts, { child: this.generation })) {
-      throw new Error("could not publish adapter evidence");
-    }
-    for (const fact of facts) {
-      this.record(fact);
-      this.noteDispatch(fact);
-    }
-  }
-
-  noteDispatch({ name, payload }: AdapterFact): void {
-    if (name !== "input" || typeof payload.input !== "string") {
+  /** Nothing can be asked of the program any more: whoever waits for that hears why, and so does whoever comes. */
+  retire(reason: string): void {
+    if (this.isRetired) {
       return;
     }
-    if (payload.status === "accepted" || payload.status === "requeued") {
-      this.undispatched.add(payload.input);
-    } else {
-      this.undispatched.delete(payload.input);
+    this.isRetired = true;
+    this.undispatched.clear();
+    this.actions.receiver?.server.retire(reason);
+    // What a native client wrote was never the adapter's to hold back.
+    for (const [id, line] of this.lane.native) {
+      this.lane.native.delete(id);
+      void this.writer.write(line).catch((error: unknown) => this.unwritten(error));
     }
+  }
+
+  holdsLane(action: PipeAction): boolean {
+    return this.lane.isHeldBy(action);
   }
 
   apply(result: DriverResult): void {
@@ -127,16 +116,6 @@ class LiveDriver extends DriverState implements ActionDriver {
     }
     this.report(result);
     void this.writer.writeLines(result.input).catch((error: unknown) => this.unwritten(error));
-  }
-
-  report(result: DriverResult): void {
-    this.publish(result.facts);
-    if (result.unread !== undefined) {
-      this.stream.publish(
-        { kind: "gap", reason: "unreadable", stream: "stdout", detail: result.unread },
-        { child: this.generation },
-      );
-    }
   }
 
   /** Starts the adapter. One that cannot is no reason to end a program that only it reads. */
@@ -186,6 +165,7 @@ class LiveDriver extends DriverState implements ActionDriver {
     try {
       await step.written;
     } catch (error) {
+      this.unwritten(error);
       // Some of it may have gone in, so nobody can say that it did not.
       return { outcome: "uncertain", detail: `the program did not take it all: ${describeError(error)}` };
     }
@@ -196,27 +176,30 @@ class LiveDriver extends DriverState implements ActionDriver {
   async act(
     action: PipeAction,
   ): Promise<{ readonly outcome: Application; readonly written?: Promise<void> }> {
+    const native = this.lane.takeNative(action);
+    /** The adapter's no is not the program's: what a native client wrote goes in all the same. */
+    const refuse = (detail: string): Awaited<ReturnType<LiveDriver["act"]>> => {
+      if (native === undefined) {
+        return { outcome: { outcome: "refused", detail } };
+      }
+      return { outcome: { outcome: "uncertain", detail }, written: this.writer.write(native) };
+    };
     const request = driverAction(action, this.generation, this.actions.owner);
     const unready = this.unready();
     if (request === undefined || unready !== undefined) {
-      const detail = unready ?? "the action's payload or target does not fit it";
-      return { outcome: { outcome: "refused", detail } };
+      return refuse(unready ?? "the action's payload or target does not fit it");
     }
     let result: DriverResult;
     try {
       result = await this.adapter.driver.act(request);
     } catch (error) {
       this.stop(error);
-      return { outcome: { outcome: "refused", detail: describeError(error) } };
+      return refuse(describeError(error));
     }
     if (result.outcome === "refused") {
-      return { outcome: { outcome: "refused", detail: result.reason ?? "driver refused action" } };
+      return refuse(result.reason ?? "driver refused action");
     }
     const waitsForEvidence = trackable(action, result) && this.track(action);
-    let native: Uint8Array | undefined;
-    if (action.kind === "input" && action.sender === this.actions.owner) {
-      native = this.nativeLines.take(action.id);
-    }
     // The facts go first: the program may answer before the write is done, and its facts follow from these.
     this.report(result);
     let written: Promise<void>;
@@ -254,15 +237,30 @@ class LiveDriver extends DriverState implements ActionDriver {
     });
   }
 
+  // An agent behind a protocol hangs up at the end of its input, so it finishes its turn first.
+  hasAllInput(): boolean {
+    if (this.isRetired) {
+      return true;
+    }
+    const isSent = this.actions.receiver?.server.hasQueuedActions !== true && this.undispatched.size === 0;
+    return this.isReady && isSent && !(asRpc(this.adapter) && this.hasOpenTurn);
+  }
+
+  /** Ends the program's input once it has all of it: a client may be gone before the program was even ready. */
   async endClientInput(): Promise<void> {
-    // A client can send its entire script and EOF before the handshake.
-    // Do not close the agent's input ahead of the last queued write.
+    this.lane.isClientGone = true;
+    this.actions.receiver?.server.resume();
     const done = Promise.withResolvers<void>();
     const check = (): void => {
-      const isSent = this.actions.receiver?.server.hasQueuedActions !== true && this.undispatched.size === 0;
-      if (this.isReady && isSent) {
-        done.resolve();
-      }
+      // What is under way in the lane may still have something for the program, or start what does.
+      const { tail } = this;
+      void tail.then(() => {
+        if (tail !== this.tail) {
+          check();
+        } else if (this.hasAllInput()) {
+          done.resolve();
+        }
+      }, done.reject);
     };
     const watch = this.stream.journal.subscribe(
       { kind: "after", cursorSeq: this.stream.journal.identity().lastSeq },
@@ -280,7 +278,6 @@ class LiveDriver extends DriverState implements ActionDriver {
     check();
     try {
       await done.promise;
-      await this.tail;
       await this.writer.end();
     } finally {
       watch.unsubscribe();

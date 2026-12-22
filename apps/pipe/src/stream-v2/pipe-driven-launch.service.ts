@@ -1,5 +1,6 @@
 import type { AdapterCatalog } from "@seatd/protocol/pipe-interfaces.types";
 import { SEATD_VARIABLE } from "@seatd/protocol/seatd-variables";
+import { isManagedName } from "../adapters/host-files/pipe-journal-retention.adapter.ts";
 import { sourceRoot } from "../adapters/host-files/pipe-sources.adapter.ts";
 import { bridgedCommand, isBridged } from "../adapters-v2/bridged-program.policy.ts";
 import type { PipeAdapter } from "../adapters-v2/pipe-adapter.port.ts";
@@ -136,8 +137,10 @@ function drivenOptions(
     episode = env[SEATD_VARIABLE.managedEpisode.current] ?? source;
   }
   let folder: DrivenOptions["folder"] = "sources";
-  if (isManaged) {
+  if (isManaged && isManagedName(details.directory)) {
     folder = "managed";
+  } else if (isManaged) {
+    folder = "asked";
   } else if (asked.streamV2 !== undefined) {
     folder = "asked";
   }

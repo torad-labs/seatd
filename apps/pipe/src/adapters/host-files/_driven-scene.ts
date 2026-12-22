@@ -34,10 +34,32 @@ interface Ran {
   readonly stderr: string;
 }
 
-async function pipe(args: readonly string[], input = "", home?: string): Promise<Ran> {
+/** A client that sends all it has at once and hangs up only after something. */
+function lingering(input: string, until: () => Promise<unknown>): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    async start(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
+      controller.enqueue(new TextEncoder().encode(input));
+      await until();
+      controller.close();
+    },
+  });
+}
+
+function sentBy(input: string | ReadableStream<Uint8Array>): Blob | ReadableStream<Uint8Array> {
+  if (typeof input === "string") {
+    return new Blob([input]);
+  }
+  return input;
+}
+
+async function pipe(
+  args: readonly string[],
+  input: string | ReadableStream<Uint8Array> = "",
+  home?: string,
+): Promise<Ran> {
   const proc = Bun.spawn([process.execPath, ENTRY, ...args], {
     env: { ...env, ...(home !== undefined && Object.fromEntries([["HOME", home]])) },
-    stdin: new Blob([input]),
+    stdin: sentBy(input),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -66,4 +88,4 @@ function ofKind(ran: Ran, kind: string): (JsonObject | undefined)[] {
   return ran.said.filter((event) => event?.kind === kind);
 }
 
-export { CATALOG, inFolder, ofKind, pipe, RUNNER };
+export { CATALOG, inFolder, lingering, ofKind, pipe, RUNNER };

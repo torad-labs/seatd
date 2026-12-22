@@ -1,5 +1,6 @@
 import type { JsonValue } from "@seatd/protocol/json-value.types";
 import type { ActionReceipt, PipeAction, TargetEntity } from "@seatd/protocol/pipe-actions.types";
+import type { ActionLedger } from "./action-ledger.port.ts";
 import type { DrainState } from "./drain-barriers.machine.ts";
 import type { CurrentEntity } from "./pipe-capability.policy.ts";
 
@@ -8,6 +9,8 @@ interface ActionDriver {
   // ownership of the entire frame synchronously, before awaiting its result.
   entity(target: TargetEntity): CurrentEntity | undefined;
   activity(): DrainState;
+  /** Whether what comes after this action waits until the program is known to have taken it. */
+  holdsLane?(action: PipeAction): boolean;
   actuate(action: PipeAction): Promise<{
     outcome: "applied" | "entered" | "refused" | "uncertain";
     detail?: string;
@@ -20,4 +23,12 @@ interface DaemonBridge {
   pipeControl(request: JsonValue): ActionReply;
 }
 
-export type { ActionDriver, ActionReply, DaemonBridge };
+interface ActionPorts {
+  readonly journal: ActionLedger;
+  readonly driver: ActionDriver;
+  canPublish?(action: PipeAction, generation: number): boolean;
+  publish(receipt: ActionReceipt, admitted?: PipeAction): void;
+  fault(cause: unknown): void;
+}
+
+export type { ActionDriver, ActionPorts, ActionReply, DaemonBridge };

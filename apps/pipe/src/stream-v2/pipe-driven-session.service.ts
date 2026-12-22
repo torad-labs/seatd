@@ -83,6 +83,15 @@ async function endClientInput(driver: LiveDriver | undefined, live: PipeChild): 
   }
   await driver.endClientInput();
 }
+/** The client can no longer be read. The program is told that no more comes, and goes on. */
+function loseInput({ live, stream, deps }: Link, error: unknown): void {
+  const detail = describeError(error);
+  stream.publish({ kind: "gap", reason: "stream-incomplete", stream: "stdin", detail });
+  void Promise.resolve(live.input?.end()).catch((failure: unknown) => {
+    deps.err(`seatd-pipe: the program's input was not closed: ${describeError(failure)}`);
+  });
+}
+
 async function session(link: Link, options: Configured): Promise<number> {
   const { live, stream, deps, translation, fail } = link;
   const { adapter, isManaged } = options;
@@ -101,14 +110,13 @@ async function session(link: Link, options: Configured): Promise<number> {
     if (driver === undefined) {
       stream.actions.bindRelayInsert(createRelay(live.input).insertManaged);
     }
+    let giving: Promise<void>;
     if (driver !== undefined && translation.session.name === "passthrough") {
-      void nativeInput(deps.callerInput(), driver, deps.err).catch(fail);
+      giving = nativeInput(deps.callerInput(), driver, deps.err);
     } else {
-      void translation
-        .client(deps.callerInput())
-        .then(() => endClientInput(driver, live), fail)
-        .catch(fail);
+      giving = translation.client(deps.callerInput()).then(() => endClientInput(driver, live));
     }
+    void giving.catch((error: unknown) => loseInput(link, error));
   }
   const { output } = live;
   let read = Promise.resolve();

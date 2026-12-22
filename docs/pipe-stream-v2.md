@@ -35,7 +35,8 @@ under real trusted ancestors, with room for `/stream-v2.sock` and `/actions.sock
 directory is the handle instead of the automatic registry. A directory that cannot be made this way
 is refused before the program starts. When the launcher's own folder takes no journal, a program
 without an adapter runs without one, and a program with one is recorded in the system's temporary
-folder; both say so on stderr. The managed launcher's storage
+folder, and refused with the reason only when that takes none either; all of it is said on stderr.
+The managed launcher's storage
 is chosen by the daemon. Obtain its directory and source from the authenticated launch
 receipt. The daemon binds the actual seat episode to this source; the launcher uses the
 preallocated source as its registration episode when that is what the daemon supplies.

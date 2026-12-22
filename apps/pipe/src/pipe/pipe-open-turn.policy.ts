@@ -55,7 +55,7 @@ type SeatLine =
     }
   | { readonly kind: "cancel"; readonly requestId: string }
   | { readonly kind: "sessionState"; readonly state: "running" | "idle" }
-  | { readonly kind: "message"; readonly uuid: string; readonly isOver: boolean }
+  | { readonly kind: "message"; readonly uuid: string; readonly state: "waiting" | "begun" | "over" }
   | { readonly kind: "other" };
 
 const OTHER: SeatLine = { kind: "other" };
@@ -182,7 +182,13 @@ function messageStateOf(record: Readonly<Record<string, unknown>>): SeatLine {
   if (uuid === undefined || state === undefined) {
     return OTHER;
   }
-  return { kind: "message", uuid, isOver: state === "completed" || state === "cancelled" };
+  if (state === "completed" || state === "cancelled") {
+    return { kind: "message", uuid, state: "over" };
+  }
+  if (state === "started") {
+    return { kind: "message", uuid, state: "begun" };
+  }
+  return { kind: "message", uuid, state: "waiting" };
 }
 
 /** Classifies one already-decoded top-level frame using the single own-frame rule across all child stdout readers. */

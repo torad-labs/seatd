@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import { verifyInterfaceConformance } from "@seatd/protocol/pipe-conformance";
 import { PEER_PATH } from "./_stdio-peer.adapter.ts";
 import { executableAdapter } from "./executable-adapter.adapter.ts";
+import { HelperProcess } from "./helper-process.adapter.ts";
 import { adapterContract, failureOf } from "./pipe-adapter.contract.ts";
 
+const MORE_THAN_A_PIPE = 1_000_000;
 const peer: string[] = [process.execPath, PEER_PATH];
 adapterContract("executable", {
   open: () => executableAdapter({ argv: peer }),
@@ -58,4 +60,23 @@ test("an adapter that never answers is given up, with what it last said", async 
     "the adapter failed: no answer within 300 ms; it last said: waiting for a lock",
   );
   expect(await failureOf(adapter.driver.initialize(1))).toBe("the adapter is not running");
+});
+
+test("an adapter that stops reading is given up like one that stops answering", async () => {
+  const catalog = {
+    adapter: "deaf",
+    revision: "1",
+    interfaces: [],
+    facts: {},
+    actions: {},
+    evidenceKinds: [],
+  };
+  const script = `echo '${JSON.stringify(catalog)}'; exec sleep 20`;
+  const helper = new HelperProcess({ what: "adapter", argv: ["/bin/sh", "-c", script], timeoutMs: 300 });
+  await helper.introduction((value) => value);
+  const more = "x".repeat(MORE_THAN_A_PIPE);
+  expect(await failureOf(helper.exchange({ more }, (value) => value))).toBe(
+    "the adapter failed: no answer within 300 ms",
+  );
+  expect(helper.isClosed).toBe(true);
 });

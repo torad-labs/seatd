@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, rmSync, statfsSync } from "node:fs";
 import type { PathLease } from "@seatd/host/path-lease.port";
+import { launchJournal } from "./pipe-action-ledger.adapter.ts";
 import { readIdentityReceiptSync } from "./pipe-journal-dir.adapter.ts";
 
 /*
@@ -39,33 +40,28 @@ interface StoredJournal {
   readonly changedAt: number;
 }
 
-function isGone(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT";
+/** Whether a journal's directory is named as the daemon names them. Anybody else's is in a folder of their own. */
+function isManagedName(directory: string): boolean {
+  return MANAGED.test(directory.slice(directory.lastIndexOf("/") + 1));
 }
 
-/** What a folder holds, if it is a journal's: only those have a receipt that names their source. */
-function storedAt(directory: string): StoredJournal | undefined {
-  try {
-    if (readIdentityReceiptSync(`${directory}/identity.json`) === undefined) {
-      return undefined;
+/** The place a launch was registered for, or nothing when none is on record. */
+function registeredScopeOf(directory: string): string | undefined {
+  return launchJournal(directory).load()?.value.registration?.scope;
+}
+
+/** The bytes in a folder, and when any of it last changed. */
+function heldAt(directory: string): StoredJournal {
+  let bytes = 0;
+  let changedAt = 0;
+  for (const name of readdirSync(directory)) {
+    const stat = lstatSync(`${directory}/${name}`, { throwIfNoEntry: false });
+    if (stat?.isFile() === true) {
+      bytes += stat.size;
+      changedAt = Math.max(changedAt, stat.mtimeMs);
     }
-    let bytes = 0;
-    let changedAt = 0;
-    for (const name of readdirSync(directory)) {
-      const stat = lstatSync(`${directory}/${name}`, { throwIfNoEntry: false });
-      if (stat?.isFile() === true) {
-        bytes += stat.size;
-        changedAt = Math.max(changedAt, stat.mtimeMs);
-      }
-    }
-    return { directory, bytes, changedAt };
-  } catch (error: unknown) {
-    // Another launcher keeps the same budget and may have removed it.
-    if (isGone(error)) {
-      return undefined;
-    }
-    throw error;
   }
+  return { directory, bytes, changedAt };
 }
 
 class JournalRetention {
@@ -77,6 +73,34 @@ class JournalRetention {
     this.#options = options;
     this.#root = options.directory.slice(0, options.directory.lastIndexOf("/"));
     this.#names = NAMES[options.folder];
+  }
+
+  /**
+   * What a folder holds, if it is a journal the keeper of this one made there. A name and a receipt are not enough,
+   * since a copy has them too: the receipt has to be for this very place.
+   */
+  #storedAt(directory: string): StoredJournal | undefined {
+    try {
+      const identity = readIdentityReceiptSync(`${directory}/identity.json`);
+      const isOwn = directory === this.#options.directory;
+      if (identity === undefined || !(isOwn || this.#isMadeHere(directory, identity.source))) {
+        return undefined;
+      }
+      return heldAt(directory);
+    } catch (error: unknown) {
+      if (error instanceof Error) {
+        // Another launcher may have removed it, or it is damaged. Either way it is not known to be ours to remove.
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  #isMadeHere(directory: string, source: string): boolean {
+    if (this.#options.folder === "sources") {
+      return directory === `${this.#root}/${source}`;
+    }
+    return registeredScopeOf(directory) === directory;
   }
 
   #budget(held: number): number {
@@ -107,32 +131,39 @@ class JournalRetention {
     if (!held.ok) {
       return false;
     }
-    const journal = storedAt(directory);
-    if (journal === undefined || !this.#isOver(journal)) {
-      held.value.release();
-      return false;
+    let isRemoved = false;
+    try {
+      const journal = this.#storedAt(directory);
+      if (journal !== undefined && this.#isOver(journal)) {
+        rmSync(directory, { recursive: true, force: true });
+        isRemoved = true;
+      }
+    } finally {
+      if (isRemoved) {
+        held.value.retire();
+      } else {
+        held.value.release();
+      }
     }
-    rmSync(directory, { recursive: true, force: true });
-    if (this.#options.folder === "managed") {
+    if (isRemoved && this.#options.folder === "managed") {
       // What the daemon kept beside it, which nobody needs without it.
       rmSync(`${directory}.seat`, { force: true });
       rmSync(`${directory}.stderr`, { force: true });
     }
-    held.value.retire();
-    return true;
+    return isRemoved;
   }
 
   /** Removes the oldest ended journals while all of them hold too much, and says how much this one may keep. */
   sweep(): number {
     const { directory } = this.#options;
-    const own = storedAt(directory);
+    const own = this.#storedAt(directory);
     if (this.#names === undefined) {
       return this.#budget(own?.bytes ?? 0);
     }
     const names = this.#names;
     const stored = readdirSync(this.#root)
       .filter((name) => names.test(name))
-      .map((name) => storedAt(`${this.#root}/${name}`))
+      .map((name) => this.#storedAt(`${this.#root}/${name}`))
       .filter((journal) => journal !== undefined);
     let held = stored.reduce((sum, journal) => sum + journal.bytes, 0);
     const budget = this.#budget(held);
@@ -155,4 +186,4 @@ class JournalRetention {
 }
 
 export type { RetentionOptions };
-export { JournalRetention };
+export { isManagedName, JournalRetention };

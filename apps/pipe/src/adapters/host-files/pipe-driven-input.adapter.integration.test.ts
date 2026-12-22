@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { Fields } from "@seatd/protocol/pipe-interfaces.types";
 import { CATALOG, inFolder, ofKind, pipe, RUNNER } from "./_driven-scene.ts";
 import { framesOf } from "./_managed-launch.ts";
+import { openPipeJournalReader } from "./pipe-journal-reader.adapter.ts";
 
 /* What a client sends a program goes in, in order and in full, or the client hears why it did not. */
 
@@ -59,6 +60,8 @@ test("an adapter that will not start leaves the program alone, and whoever write
     expect(ofKind(ran, "refused")).toMatchObject([
       { id: "one", reason: expect.stringContaining("the adapter stopped") },
     ]);
+    // Nobody is told that it is ready to be driven.
+    expect(openPipeJournalReader(`${root}/run`).reader.identity().driverGeneration).toBe(0);
   });
 });
 

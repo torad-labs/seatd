@@ -61,7 +61,7 @@ are significant. The journal stores grant constraints and exact payloads, never 
 | --- | --- |
 | New sender and id | Commit admission or refusal before replying. The admission sequence is also the configuration ticket. |
 | Same sender and id | Return the saved receipt. A different fingerprint returns `id_conflict` without changing the original. |
-| Accepted ordinary action | Wait for readiness and any earlier unresolved write. `send_now` can pass messages within its own configuration interval. |
+| Accepted ordinary action | Wait for readiness and for any earlier unresolved write the driver still holds the lane for (`holdsLane`). `send_now` can pass messages within its own configuration interval. |
 | Accepted control | Pass ordinary work. Drain samples all three barriers. Cancellation fences the work and abandons its queued rows atomically. |
 | Eligible action | Recheck the live target and grant. Commit `uncertain` before calling the driver. A crash on either side of the call requires evidence. |
 | Matching driver evidence | Record entry, application or refusal. A setting needs application or refusal. More specific failure evidence can refine the same ticket. |

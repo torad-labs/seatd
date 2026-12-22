@@ -1,0 +1,44 @@
+import type { PipeAction } from "@seatd/protocol/pipe-actions.types";
+
+/*
+ * When the next message may go in. It waits for the program's word on the one before it, so that what a turn answers
+ * is known. Where that word may never come, nobody is kept waiting for it.
+ */
+
+class InputLane {
+  readonly owner: string;
+  /** Whether the client speaks the program's own protocol. It queues for itself, so none of its messages waits here. */
+  isNative: boolean;
+  /** Whether the client has hung up. All it sent goes in, and then the end does. */
+  isClientGone: boolean;
+  /** Inputs the program never spoke of though a turn has ended since. Some programs never do. */
+  readonly unanswered = new Set<string>();
+  /** Messages of a native client as it wrote them, from when they are taken until they are written. */
+  readonly native = new Map<string, Uint8Array>();
+  constructor(owner: string) {
+    this.owner = owner;
+    this.isNative = false;
+    this.isClientGone = false;
+  }
+
+  #isNativeInput({ kind, sender }: PipeAction): boolean {
+    return this.isNative && kind === "input" && sender === this.owner;
+  }
+
+  /** Whether what comes after an action waits for the program's word on it. */
+  isHeldBy(action: PipeAction): boolean {
+    return !(this.#isNativeInput(action) || this.isClientGone || this.unanswered.has(action.id));
+  }
+
+  /** The native client's own bytes for an action, if it is one of its messages. */
+  takeNative(action: PipeAction): Uint8Array | undefined {
+    if (!this.#isNativeInput(action)) {
+      return undefined;
+    }
+    const line = this.native.get(action.id);
+    this.native.delete(action.id);
+    return line;
+  }
+}
+
+export { InputLane };

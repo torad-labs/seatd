@@ -5,8 +5,8 @@ import { readPipeAction } from "@seatd/protocol/pipe-actions";
 import { actionJournal, launchJournal } from "../adapters/host-files/pipe-action-ledger.adapter.ts";
 import { openActionSocket } from "../adapters/host-files/pipe-action-socket.adapter.ts";
 import type { ActionLedger } from "./action-ledger.port.ts";
-import type { ActionReply, DaemonBridge } from "./action-server.port.ts";
-import { type ActionPorts, ActionServer } from "./action-server.service.ts";
+import type { ActionPorts, ActionReply, DaemonBridge } from "./action-server.port.ts";
+import { ActionServer } from "./action-server.service.ts";
 import { type Registration, reportLaunch, sameRegistration } from "./managed-launch.service.ts";
 
 interface ManagedActions extends Disposable {

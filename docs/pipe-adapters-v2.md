@@ -39,9 +39,14 @@ an `unreadable` gap says how many there were and why the last one was not read, 
 An adapter that stops, or will not start, leaves an `adapter-stopped` gap, and the program runs to its
 own end without it; only a managed program is ended, since nothing could act on it any more. A
 program that reads no more input leaves a `dropped` gap and is read on. In both cases what a client
-sends from then on is refused, with the reason. Up to 64 MiB wait for a program that is slow to read. A
-translator that stops is said on stderr, the program gets the end of its input, and a launch whose program succeeded exits
-1, because its caller did not read everything.
+sends from then on is refused, with the reason. A translator that stops is said on stderr, the
+program gets the end of its input, and a launch whose program succeeded exits 1, because its caller
+did not read everything.
+
+A message waits until the program is known to have taken the one before it. Where the program never
+says so, it waits no longer than the end of the next turn, or than the client stays: once the client
+hangs up all it sent goes in, and then the end of the input. An agent spoken to over a protocol, which
+hangs up at that, finishes its turn first. Only a managed launch keeps waiting for the proof.
 
 `tool@1` reports the tool calls of a turn: `toolStarted` with the call's id, tool and input, and
 `toolEnded` with `ok`, `error` or `lost` and what the tool said. `task@1` is for what outlives the
@@ -93,7 +98,9 @@ another action, or was not admitted. The `filter` client also gets process event
 `facts`, `interfaces`, `actions`, `requiredInterfaces`, `requiredActions`,
 `shouldForwardOutput` and `shouldForwardOutcomes`. Filtering changes the projection,
 not the journal. `passthrough` preserves native bytes. With a Claude stream adapter
-it keeps the native user UUID and forwards the original line.
+it keeps the native user UUID and forwards the original line. All such a client writes goes in as it
+wrote it and in that order, also what cannot be recorded or adapted, and none of it waits for a word
+of the program: a client that speaks the protocol queues for itself.
 
 An executable translator uses `{"kind":"executable","argv":[...]}`. It emits its
 requirements first, then answers each numbered `open`, `stream`, `client`, `replace`

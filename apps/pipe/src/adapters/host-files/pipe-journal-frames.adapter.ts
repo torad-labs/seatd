@@ -109,20 +109,26 @@ class JournalFrames {
     return createOwnedSync(this.#pathOf(FIRST_SEGMENT), flags);
   }
 
+  #mustFollow(frame: PipeStreamV2Frame, segment: JournalSegment): void {
+    const expected = this.last?.seq ?? segment.firstSeq - 1;
+    if (
+      (this.source !== undefined && frame.source !== this.source) ||
+      !followsSequence(frame, expected) ||
+      this.last?.kind === "closed"
+    ) {
+      throw new Error("journal source, sequence or closure conflict");
+    }
+  }
+
   /** Reads every kept frame once, checks that they are one journal's, and marks where they are. */
   scan(): ScannedJournal {
     this.#segments.push(...journalSegmentsOf(readdirSync(this.directory)));
+    // Earlier files may be gone, and cursors count them still.
+    this.#end = this.#segments[0]?.base ?? 0;
     for (const [index, segment] of this.#segments.entries()) {
       const path = this.#pathOf(segment);
       for (const { frame, end } of framesOfFile(path, 0)) {
-        const expected = this.last?.seq ?? segment.firstSeq - 1;
-        if (
-          (this.source !== undefined && frame.source !== this.source) ||
-          !followsSequence(frame, expected) ||
-          this.last?.kind === "closed"
-        ) {
-          throw new Error("journal source, sequence or closure conflict");
-        }
+        this.#mustFollow(frame, segment);
         this.committed(frame, segment.base + end - this.#end);
       }
       const total = sizeOf(path);

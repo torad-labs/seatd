@@ -1,13 +1,15 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import type { HeldPathLease, PathLease } from "@seatd/host/path-lease.port";
 import { err, ok } from "@seatd/host/result";
 import { CHILD, inFolder, TEXT } from "./_journal-scene.ts";
+import { launchJournal } from "./pipe-action-ledger.adapter.ts";
 import { JournalRetention, type RetentionOptions } from "./pipe-journal-retention.adapter.ts";
 import { openPipeJournalFiles } from "./pipe-journal-store.adapter.ts";
 
 const SECOND_MS = 1000;
 const DAY_MS = 86_400_000;
+const THREE_DAYS_MS = 259_200_000;
 const PRIVATE = 0o700;
 const BUDGET = 3000;
 const REPEATS = 5;
@@ -25,9 +27,20 @@ function leasesHeldFor(live: ReadonlySet<string>): PathLease {
   return { take, begin: take };
 }
 
+/** What a launcher puts on record of the pipe a journal is of. */
+function register(directory: string, source: string): void {
+  launchJournal(directory).commit(0, {
+    request: { launchKey: source, session: source, declaration: "d", cwd: "/", argv: ["-"], owner: "host" },
+    status: "registered",
+    registration: { source, generation: 1, child: 1, episode: source, scope: directory },
+  });
+}
+
 /** Ends a journal in a folder of its own, some time ago. */
 function endedJournal(directory: string, agoMs: number): string {
-  const opened = openPipeJournalFiles({ directory });
+  const source = directory.slice(directory.lastIndexOf("/") + 1);
+  const opened = openPipeJournalFiles({ directory, source });
+  register(directory, source);
   const text = `${TEXT.repeat(REPEATS)}\n`;
   opened.journal.append({ kind: "output", descriptor: "stdout", text }, CHILD);
   opened.journal.seal(0);
@@ -79,11 +92,14 @@ test("only what this folder's keeper made can go, whatever else is in there", as
     for (const beside of [".seat", ".stderr"]) {
       writeFileSync(gone + beside, "");
     }
+    // A copy has the name, the receipt and the age, and is somebody's all the same.
+    const copy = `${root}/m-copy`;
+    cpSync(gone, copy, { recursive: true, preserveTimestamps: true });
     const recent = endedJournal(`${root}/m-recent`, SECOND_MS);
     const own = endedJournal(`${root}/m-own`, 0);
     sweep(own, "managed", FREE);
     const left = readdirSync(root).map((name) => `${root}/${name}`);
-    expect(left.toSorted()).toEqual([backup, foreign, kept, own, recent].toSorted());
+    expect(left.toSorted()).toEqual([backup, copy, foreign, kept, own, recent].toSorted());
   });
 });
 
@@ -106,5 +122,26 @@ test("a journal that somebody took up again in the meantime stays", async () => 
     };
     sweep(own, "managed", { take, begin: take });
     expect(existsSync(old)).toBe(true);
+  });
+});
+
+test("a damaged journal is passed over and free for others, and the ones after it still go", async () => {
+  await inFolder((root) => {
+    const own = endedJournal(`${root}/m-own`, 0);
+    const damaged = endedJournal(`${root}/m-damaged`, THREE_DAYS_MS);
+    const old = endedJournal(`${root}/m-old`, 2 * DAY_MS);
+    const ended: string[] = [];
+    const held: HeldPathLease = {
+      release: () => ended.push("released"),
+      retire: () => ended.push("retired"),
+    };
+    // It is damaged only once its lease is taken.
+    const take: PathLease["take"] = (): ReturnType<PathLease["take"]> => {
+      writeFileSync(`${damaged}/launch-1`, "{");
+      return ok(held);
+    };
+    sweep(own, "managed", { take, begin: take });
+    expect(ended).toEqual(["released", "retired"]);
+    expect([existsSync(damaged), existsSync(old)]).toEqual([true, false]);
   });
 });

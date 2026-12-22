@@ -1,4 +1,4 @@
-import { closeSync, existsSync, rmSync } from "node:fs";
+import { closeSync, rmSync } from "node:fs";
 import type { PipeStreamV2Body, PipeStreamV2Frame } from "@seatd/protocol/pipe-stream-v2.types";
 import { applyIdentityPatch, createIdentityMapping } from "../../stream-v2/pipe-identity.policy.ts";
 import type {
@@ -19,32 +19,52 @@ import {
   syncStoreIdentity,
 } from "./pipe-journal-facade.adapter.ts";
 import { APPEND_FLAGS, truncateTailSync } from "./pipe-journal-files.adapter.ts";
-import { loadJournalDiskState, stateFromJournalFrames } from "./pipe-journal-reader.adapter.ts";
+import {
+  type LoadedJournalDisk,
+  loadJournalDiskState,
+  stateFromJournalFrames,
+} from "./pipe-journal-reader.adapter.ts";
 
 /*
  * Opens a durable journal directory: a new one, or one a launcher left. Reopening detects a torn tail, truncates at
  * the last whole valid frame, and commits an explicit `gap` frame.
  */
 
-/** A new journal that could not be begun leaves nothing behind. */
-function beginStore(options: FileJournalOptions, clock: () => number): ReturnType<typeof initStore> {
-  const isThere = existsSync(options.directory);
+function initStore(
+  options: FileJournalOptions,
+  clock: () => number,
+): { readonly store: LiveJournalStore; readonly truncatedBytes: number } {
+  const isExisting = options.isExisting === true;
+  const loaded = loadJournalDiskState(options.directory, isExisting);
   try {
-    return initStore(options, clock);
+    return beginStore(options, clock, loaded);
   } catch (error) {
-    if (!isThere) {
+    if (!isExisting) {
+      // It was made just now by this call, and could not be begun, so nothing of it is left behind.
       rmSync(options.directory, { recursive: true, force: true });
     }
     throw error;
   }
 }
 
-function initStore(
+/** The file to write to, which ends with its last whole frame. */
+function openActive({ frames, scanned }: LoadedJournalDisk, isExisting: boolean): number {
+  if (!isExisting) {
+    return frames.begin(APPEND_FLAGS);
+  }
+  const fd = frames.reopen(APPEND_FLAGS);
+  if (scanned.truncatedBytes > 0) {
+    truncateTailSync(fd, frames.activeBytes);
+  }
+  return fd;
+}
+
+function beginStore(
   options: FileJournalOptions,
   clock: () => number,
+  loaded: LoadedJournalDisk,
 ): { readonly store: LiveJournalStore; readonly truncatedBytes: number } {
-  const isExisting = options.isExisting === true;
-  const { paths, receipt, frames, scanned, watermarks } = loadJournalDiskState(options.directory, isExisting);
+  const { paths, receipt, frames, scanned, watermarks } = loaded;
   const source = options.source ?? receipt?.source ?? frames.source ?? crypto.randomUUID();
   if (
     (frames.source !== undefined && frames.source !== source) ||
@@ -55,15 +75,7 @@ function initStore(
   if (scanned.hasUnknownLine) {
     throw new Error("the journal holds a line that is no frame this seatd-pipe knows; it is left as it is");
   }
-  let fd: number;
-  if (isExisting) {
-    fd = frames.reopen(APPEND_FLAGS);
-    if (scanned.truncatedBytes > 0) {
-      truncateTailSync(fd, frames.activeBytes);
-    }
-  } else {
-    fd = frames.begin(APPEND_FLAGS);
-  }
+  const fd = openActive(loaded, options.isExisting === true);
   // Live readers may have seen frames the disk never got. Their sequences are not used again.
   frames.resumeAfter(
     Math.max(receipt?.lastSeq ?? 0, ...Object.values(watermarks).map((watermark) => watermark.ackSeq)),
@@ -94,14 +106,19 @@ function initStore(
     isClosed: false,
     isReceiptStale: false,
   };
-  writeIdentityReceiptSync(paths.identityFile, store.identity);
+  try {
+    writeIdentityReceiptSync(paths.identityFile, store.identity);
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
   return { store, truncatedBytes: scanned.truncatedBytes };
 }
 
 /** Creates a new durable journal directory (or reopens an existing one with torn-tail recovery). */
 function openPipeJournalFiles(options: FileJournalOptions): OpenedFileJournal {
   const clock = options.now ?? ((): number => Date.now());
-  const { store, truncatedBytes } = beginStore(options, clock);
+  const { store, truncatedBytes } = initStore(options, clock);
   let gapFrame: PipeStreamV2Frame | undefined;
   if (truncatedBytes > 0 && !isTerminalStoreState(store.state)) {
     const gap = appendToStore(
