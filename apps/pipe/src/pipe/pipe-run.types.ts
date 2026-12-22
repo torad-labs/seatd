@@ -13,6 +13,7 @@ import type { PipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
 import type { LauncherIdentity } from "../acp/acp-launcher-identity.policy.ts";
 import type { DesktopOutput } from "./pipe-desktop.port.ts";
 import type { Insertion, RelayOptions, RelaySink } from "./pipe-relay.types.ts";
+import type { UnnamedSeat } from "./pipe-seat-name.service.ts";
 import type { StartRecordStore } from "./pipe-start-records.port.ts";
 import type { PipeTimer } from "./pipe-timer.service.ts";
 
@@ -138,8 +139,8 @@ export interface PipeRunDeps {
   callerInput(): AsyncIterable<Uint8Array>;
   /** The command's absolute path, from the folder for a path and the PATH for a bare name; undefined when none. */
   resolve(command: string): string | undefined;
-  /** The name a seat gets that was not given one, free among the seats `client` lists. */
-  nameFor(input: { readonly program: string; readonly client: SeatdClient }): Promise<string>;
+  /** The name a seat gets that was not given one, free among the seats seatd lists and the names it refused. */
+  nameFor(input: UnnamedSeat): Promise<string>;
   /** Hands each signal the launcher is sent, that would end it, to `forward`. */
   onSignal(forward: (signal: string) => void): void;
   /**
