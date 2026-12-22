@@ -32,8 +32,8 @@ class ProcessFollowers {
   readonly #members = new Map<number, Member>();
 
   /**
-   * `ask` is for a host that tells only of processes it was asked about. It is called for each one before anything is
-   * read of it, so that whatever it does after it was read is told.
+   * `ask` is for a host that tells only of processes it was asked about. It is called for each one before its command
+   * is read, so that whatever it becomes after that is told.
    */
   constructor(
     facts: ProcessFacts,

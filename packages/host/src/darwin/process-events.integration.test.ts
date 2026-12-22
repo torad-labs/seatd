@@ -89,17 +89,20 @@ test("a process that becomes another program just after it was read is told of a
     },
   });
   const commands: (string | null)[] = [];
-  events?.follow(process.pid, (event) => {
-    if (event.pid === shell.pid && event.kind !== "exited") {
-      commands.push(event.command);
+  try {
+    events?.follow(process.pid, (event) => {
+      if (event.pid === shell.pid && event.kind !== "exited") {
+        commands.push(event.command);
+      }
+    });
+    const deadline = performance.now() + TELL_MS;
+    while (commands.at(-1) !== "sleep" && performance.now() < deadline) {
+      await Bun.sleep(LOOK_MS);
     }
-  });
-  const deadline = performance.now() + TELL_MS;
-  while (commands.at(-1) !== "sleep" && performance.now() < deadline) {
-    await Bun.sleep(LOOK_MS);
+    expect(commands).toHaveLength(2);
+    expect(commands.at(-1)).toBe("sleep");
+  } finally {
+    shell.kill("SIGKILL");
+    events?.close();
   }
-  expect(commands).toHaveLength(2);
-  expect(commands.at(-1)).toBe("sleep");
-  shell.kill("SIGKILL");
-  events?.close();
 });
