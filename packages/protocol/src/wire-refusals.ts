@@ -3,6 +3,11 @@ import type { WireFailure } from "./protocol-result.ts";
 /** The radix the wire writes a screen hash in. */
 const HEX_RADIX = 16;
 
+/** The one text for a seat's name that is taken, which a launcher that picked the name itself reads to pick again. */
+function alreadyLiveFailure(seat: string): WireFailure {
+  return { code: "SPAWN_FAILED", reason: `seat already spawned: ${seat}` };
+}
+
 /**
  * A refusal a seat launch can meet, which `spawn` and the lifecycle verbs that spawn from a declaration
  * answer alike, so a full host or an untrusted provider reads the same whichever verb met it.
@@ -19,6 +24,12 @@ export type LaunchRefusal =
   /** A cap the launch asked of its seat that this host's containment cannot hold. */
   | { readonly kind: "capNotHeld"; readonly reason: string };
 
+/** Whether a launch was refused because another seat holds the name `seat`. */
+export function isNameTakenRefusal(refusal: { error: string; reason: string }, seat: string): boolean {
+  const taken = alreadyLiveFailure(seat);
+  return refusal.error === taken.code && refusal.reason === taken.reason;
+}
+
 export function launchRefusalOf(failure: LaunchRefusal): WireFailure {
   switch (failure.kind) {
     // `server/Dispatch.kt:620`.
@@ -26,7 +37,7 @@ export function launchRefusalOf(failure: LaunchRefusal): WireFailure {
       return { code: "BACKEND_DENIED", reason: "daemon shutting down" };
     // `server/Dispatch.kt:547`.
     case "alreadyLive":
-      return { code: "SPAWN_FAILED", reason: `seat already spawned: ${failure.seat}` };
+      return alreadyLiveFailure(failure.seat);
     // The port's text: the legacy has no episode-label check; episodes add it.
     case "labelTaken":
       return { code: "SPAWN_FAILED", reason: `episode label already in use: ${failure.label}` };

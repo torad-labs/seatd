@@ -1,11 +1,18 @@
+import type { ClientFailure } from "@seatd/client/client-failure";
 import type { SeatdClient } from "@seatd/client/seatd-client";
-import { SEAT_CLASSIFICATION_CAPABILITY } from "@seatd/protocol/seat-classification";
+import type { Result } from "@seatd/protocol/protocol-result";
+import {
+  SEAT_CLASSIFICATION_CAPABILITY,
+  type SeatClassificationInput,
+} from "@seatd/protocol/seat-classification";
+import type { SeatPlacement } from "@seatd/protocol/seat-placement";
 import {
   PIPE_SEATS_CAPABILITY,
   PIPE_SWAP_REPORTS_CAPABILITY,
   pipeSpawnArgumentsOf,
 } from "@seatd/protocol/verb-pipe-seat";
 import { type PipeSpawnResult, readPipeSpawnResult } from "@seatd/protocol/verb-pipe-seat-results";
+import { isNameTakenRefusal } from "@seatd/protocol/wire-refusals";
 import { report } from "./pipe-exit-report.service.ts";
 import { hostSessionOf } from "./pipe-host-session.policy.ts";
 import type { PipeOptions } from "./pipe-options.policy.ts";
@@ -16,6 +23,9 @@ import type { PipeRunDeps } from "./pipe-run.types.ts";
  * When `seatd` cannot admit a seat, returns undefined so the caller's program still runs unseated, and the launcher
  * says why in one plain line on its error output. It says it once: the deadline's line is the only one when seatd
  * answers after the program has started without a seat.
+ *
+ * A name the launcher picked itself may be taken by another launcher that picked it in the same moment: it then picks
+ * another and asks again, until the deadline. A name the caller gave is asked for once.
  */
 
 /** How long seatd has to admit the seat before the program runs without one. */
@@ -44,42 +54,46 @@ function lastOf(path: string): string {
   return path.split("/").findLast((part) => part.length > 0) ?? path;
 }
 
-async function planOn(
+/** An admission under way: what it is for, the connection it is asked on, and whether the deadline has passed. */
+interface Admitting extends AdmitInput {
+  readonly client: SeatdClient;
+  isLate(): boolean;
+}
+
+function isClassified(options: PipeOptions): boolean {
+  return options.kind !== undefined || options.isEphemeral === true || options.tags !== undefined;
+}
+
+/** Where the seat is put and what it is for, as far as this seatd takes it. */
+function placementOf({ options, client }: Admitting): SeatPlacement & SeatClassificationInput {
+  const placement = { ...(options.group !== undefined && { group: options.group }) };
+  if (!client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {
+    return placement;
+  }
+  return {
+    ...placement,
+    ...(options.kind !== undefined && { kind: options.kind }),
+    ...(options.isEphemeral === true && { isEphemeral: true }),
+    ...(options.tags !== undefined && { tags: options.tags }),
+  };
+}
+
+function isNameTaken(planned: Result<PipeSpawnResult, ClientFailure>, seat: string): boolean {
+  return !planned.ok && planned.error.kind === "refused" && isNameTakenRefusal(planned.error, seat);
+}
+
+/** Asks for the seat by its name, and by another when the launcher picked it and another seat has it by now. */
+async function planNamed(
   deps: PipeRunDeps,
-  input: AdmitInput & { readonly client: SeatdClient; isLate(): boolean },
+  input: Admitting,
+  refused: ReadonlySet<string>,
 ): Promise<PipeSpawnResult | undefined> {
   const { options, executable, client, isLate } = input;
-  if (!client.hasCapability(PIPE_SEATS_CAPABILITY)) {
-    sayUnseated(deps, { isLate, because: "this seatd runs no pipe seats" });
-    return undefined;
-  }
-  if (!client.hasCapability(PIPE_SWAP_REPORTS_CAPABILITY)) {
-    sayUnseated(deps, { isLate, because: "this seatd takes no swap reports" });
-    return undefined;
-  }
-  const seat =
-    options.name ?? (await deps.nameFor({ program: options.program ?? lastOf(executable), client }));
-  let placement = {};
-  if (options.group !== undefined) {
-    placement = { group: options.group };
-  }
-  const hasClassification =
-    options.kind !== undefined || options.isEphemeral === true || options.tags !== undefined;
-  if (hasClassification && !client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {
-    deps.err(
-      `seatd-pipe: this seatd does not advertise ${SEAT_CLASSIFICATION_CAPABILITY}; omitting --kind/--ephemeral/--tag for seat ${seat}`,
-    );
-  } else if (hasClassification) {
-    placement = {
-      ...placement,
-      ...(options.kind !== undefined && { kind: options.kind }),
-      ...(options.isEphemeral === true && { isEphemeral: true }),
-      ...(options.tags !== undefined && { tags: options.tags }),
-    };
-  }
+  const program = options.program ?? lastOf(executable);
+  const seat = options.name ?? (await deps.nameFor({ program, client, refused }));
   const planned = await client.call("pipeSpawn", {
     args: pipeSpawnArgumentsOf({
-      ...placement,
+      ...placementOf(input),
       seat,
       provider: executable,
       workDir: deps.cwd,
@@ -89,11 +103,32 @@ async function planOn(
     }),
     read: readPipeSpawnResult,
   });
-  if (!planned.ok) {
-    sayUnseated(deps, { isLate, because: `seatd refused the seat ${seat}: ${planned.error.reason}` });
+  if (options.name === undefined && isNameTaken(planned, seat) && !isLate()) {
+    return await planNamed(deps, input, new Set([...refused, seat]));
+  }
+  if (isClassified(options) && !client.hasCapability(SEAT_CLASSIFICATION_CAPABILITY)) {
+    deps.err(
+      `seatd-pipe: this seatd does not advertise ${SEAT_CLASSIFICATION_CAPABILITY}; omitting --kind/--ephemeral/--tag for seat ${seat}`,
+    );
+  }
+  if (planned.ok) {
+    return planned.value;
+  }
+  sayUnseated(deps, { isLate, because: `seatd refused the seat ${seat}: ${planned.error.reason}` });
+  return undefined;
+}
+
+async function planOn(deps: PipeRunDeps, input: Admitting): Promise<PipeSpawnResult | undefined> {
+  const { client, isLate } = input;
+  if (!client.hasCapability(PIPE_SEATS_CAPABILITY)) {
+    sayUnseated(deps, { isLate, because: "this seatd runs no pipe seats" });
     return undefined;
   }
-  return planned.value;
+  if (!client.hasCapability(PIPE_SWAP_REPORTS_CAPABILITY)) {
+    sayUnseated(deps, { isLate, because: "this seatd takes no swap reports" });
+    return undefined;
+  }
+  return await planNamed(deps, input, new Set());
 }
 
 async function admitSeat(

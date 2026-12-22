@@ -1784,6 +1784,7 @@ plan can wrap the command or add arguments. If `--kind`, `--ephemeral`, or `--ta
 does not advertise `seat-classification`, `seatd-pipe` logs a warning to stderr and omits those fields so the program
 still runs.
 
+- A generated name that another seat took in the same moment is replaced by the next free one. A `--name` is not.
 - If admission fails or no plan arrives within 5 seconds, a warning goes to stderr and the program starts
   **unseated**. If the start report is refused, the already-started child runs on unseated.
 - The seated child's environment is yours minus `SEATD_*`, `TORAD_FLEET_*` and old seat-identity variables, plus the

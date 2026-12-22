@@ -77,8 +77,8 @@ interface Request {
 
 /** How one daemon answers: `pipeSpawn` and `identify` as the scenario says, the rest as a daemon up and empty does. */
 interface Script {
-  /** The plan, or `never` to leave the request unanswered, as a daemon stuck under load does. */
-  readonly pipeSpawn: JsonValue | "never";
+  /** The plan, one by what was asked, or `never` to leave the request unanswered, as a daemon stuck under load does. */
+  readonly pipeSpawn: JsonValue | "never" | ((asked: JsonObject) => JsonValue);
   readonly routes?: { current: JsonObject[] };
   readonly identify?: JsonValue;
   /** Advertise fleet and answer its meter, or hold it like a stalled daemon. */
@@ -154,6 +154,9 @@ function answerTo(request: Request, script: Script): JsonValue | "never" {
     case "pipeModelSwitches":
       return { ok: true, result: { modelSwitches: script.routes?.current ?? [] } };
     case "pipeSpawn":
+      if (typeof script.pipeSpawn === "function") {
+        return script.pipeSpawn(request.args);
+      }
       return script.pipeSpawn;
     case "identify":
       return script.identify ?? UNKNOWN_TOKEN;
