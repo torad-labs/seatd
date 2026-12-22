@@ -58,22 +58,31 @@ function childTests(open: () => ProcessEvents): void {
   });
 
   test("a process that was already there is told of, and what it starts outlives it", async () => {
-    const child = Bun.spawn(["sh", "-c", "read line; sleep 0.5"], { cwd: "/", stdin: "pipe" });
+    // Not `sh`, which on macOS starts as a launcher and then becomes the shell it chooses. The `:` keeps bash from
+    // becoming its last command, so `cat` is a child, and it lasts until its input closes. It reads no startup file.
+    const child = Bun.spawn(["bash", "--norc", "-p", "-c", "read line; cat; :"], { cwd: "/", stdin: "pipe" });
     const events = open();
-    const heard: ProcessEvent[] = [];
-    events.follow(process.pid, (event) => heard.push(event));
-    expect(startOf(heard, child.pid)).toMatchObject({ parent: process.pid, command: "sh", workDir: "/" });
-    child.stdin.write("go\n");
-    child.stdin.flush();
-    const isBelow = (event: ProcessEvent): boolean => event.kind === "started" && event.parent === child.pid;
-    await told(heard, (all) => all.some(isBelow));
-    child.kill("SIGKILL");
-    await child.exited;
-    const below = heard.find(isBelow)?.pid ?? 0;
-    await told(heard, (all) => hasExited(all, below));
-    const ended = heard.filter(({ kind }) => kind === "exited").map(({ pid }) => pid);
-    expect(ended.filter((pid) => pid === child.pid || pid === below)).toEqual([child.pid, below]);
-    events.close();
+    try {
+      const heard: ProcessEvent[] = [];
+      events.follow(process.pid, (event) => heard.push(event));
+      expect(startOf(heard, child.pid)).toMatchObject({ parent: process.pid, command: "bash", workDir: "/" });
+      child.stdin.write("go\n");
+      child.stdin.flush();
+      const isBelow = (event: ProcessEvent): boolean =>
+        event.kind === "started" && event.parent === child.pid;
+      await told(heard, (all) => all.some(isBelow));
+      child.kill("SIGKILL");
+      await child.exited;
+      child.stdin.end();
+      const below = heard.find(isBelow)?.pid ?? 0;
+      await told(heard, (all) => hasExited(all, below));
+      const ended = heard.filter(({ kind }) => kind === "exited").map(({ pid }) => pid);
+      expect(ended.filter((pid) => pid === child.pid || pid === below)).toEqual([child.pid, below]);
+    } finally {
+      child.kill("SIGKILL");
+      child.stdin.end();
+      events.close();
+    }
   });
 }
 
