@@ -4,6 +4,8 @@
  */
 
 import type { SeatdClient } from "../packages/client/src/seatd-client.ts";
+import { SPAWN_DETACHED_CAPABILITY } from "../packages/protocol/src/spawn-options.ts";
+import { readSpawnResult } from "../packages/protocol/src/verb-results-spawn.ts";
 
 const WAIT_MS = 20_000;
 const POLL_MS = 50;
@@ -69,14 +71,23 @@ export async function textOf(path: string): Promise<string> {
 
 export async function launch(run: SeatsHome, host: SeatdClient): Promise<Map<string, number>> {
   const program = 'stty -echo; while IFS= read -r line; do printf "%s\\n" "$line" >> "$1"; done';
+  // Through v0.2.0, closing a non-detached spawner recorded a fault even though
+  // the holder kept its PTY. Exercise the CLI's persistent launch, not that case.
+  if (!host.hello.capabilities.includes(SPAWN_DETACHED_CAPABILITY)) {
+    throw new Error("release daemon does not support detached seats");
+  }
   const seats = Array.from({ length: run.seats }, (_, index) => seatAt(index));
   const pids = await Promise.all(
     seats.map(async (seat) => {
-      const spawned = await host.spawn({
-        seat,
-        provider: "/bin/sh",
-        extraArgs: ["-c", program, "sh", linesFile(run, seat)],
-        workDir: `${run.home}/work`,
+      const spawned = await host.call("spawn", {
+        read: readSpawnResult,
+        args: {
+          detached: true,
+          seat,
+          provider: "/bin/sh",
+          extraArgs: ["-c", program, "sh", linesFile(run, seat)],
+          workDir: `${run.home}/work`,
+        },
       });
       if (!spawned.ok) {
         throw new Error(`Could not launch ${seat}: ${JSON.stringify(spawned.error)}`);
@@ -96,6 +107,21 @@ export async function launch(run: SeatsHome, host: SeatdClient): Promise<Map<str
 export interface Fleet {
   readonly pids: ReadonlyMap<string, number>;
   readonly written: Map<string, string[]>;
+}
+
+/** A burst handed to every PTY just before disconnect. Check these writes only on the next daemon. */
+export async function loadBeforeHandover(host: SeatdClient, fleet: Fleet, marker: string): Promise<void> {
+  const linesPerSeat = 32;
+  await Promise.all(
+    [...fleet.pids.keys()].map(async (seat) => {
+      const lines = Array.from({ length: linesPerSeat }, (_, index) => `${marker}-load-${seat}-${index}`);
+      const answer = await host.write({ seat, bytes: lines.join(NEWLINE) + NEWLINE });
+      if (!answer.ok) {
+        throw new Error(`${seat} refused the handover load: ${answer.error.reason}`);
+      }
+      fleet.written.set(seat, [...(fleet.written.get(seat) ?? []), ...lines]);
+    }),
+  );
 }
 
 /** Every seat answers with the process it had, and its file reads every line written to it so far, once each. */
