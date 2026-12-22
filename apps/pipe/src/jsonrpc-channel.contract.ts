@@ -141,6 +141,18 @@ function exitTests(open: OpenChannel): void {
     connection.close();
   });
 
+  test("a write refused by a child that closed its stdin cuts off nothing the child still says", async () => {
+    const { connection, child } = opened(open);
+    const answer = connection.request("final/ask", {});
+    await childHasRead(child, 1);
+    child.closeStdin();
+    connection.notify("late/tell", {});
+    await Bun.sleep(PAUSE_MS);
+    child.answer("final/ask", { last: true });
+    expect(await settled(answer, "final/ask")).toEqual({ kind: "result", result: { last: true } });
+    connection.close();
+  });
+
   test("closing ends a pending request and the incoming stream at once, stops the child, and refuses what follows", async () => {
     const { connection, child } = opened(open);
     const pending = connection.request("pending/ask", {});

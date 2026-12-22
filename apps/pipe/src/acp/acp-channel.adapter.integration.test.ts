@@ -4,6 +4,7 @@ import { openOwnedConnection } from "./_acp-owned-connection.ts";
 import { endOwned } from "./_acp-owned-processes.ts";
 import { parseClaudeArgs } from "./acp-args.policy.ts";
 import { parseAcpBridgeConfig } from "./acp-bridge-config.policy.ts";
+import { createAcpChannel } from "./acp-channel.adapter.ts";
 import { errorCode } from "./acp-error.policy.ts";
 import { numberField, recordField } from "./acp-json.policy.ts";
 
@@ -157,6 +158,27 @@ test("settles pending RPCs after child exit even when a leaked grandchild holds 
     connection?.close();
     killIfRunning(grandchildPid);
   }
+});
+
+test("a write once the agent's exit is seen is refused, and what the agent left to be said is still read", async () => {
+  // What it leaves behind speaks once the agent's stdin is closed, which is when its exit is seen.
+  const last = `printf '{"jsonrpc":"2.0","method":"last"}\\n'`;
+  const proc = Bun.spawn({
+    cmd: ["/bin/sh", "-c", `exec 3<&0; { cat <&3 > /dev/null; ${last}; } & exit 0`],
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const connection = createAcpChannel(proc);
+  await proc.exited;
+
+  expect(connection.notify("session/cancel", { sessionId: "s" })).toBe(false);
+  const said: unknown[] = [];
+  for await (const message of connection.incoming()) {
+    said.push(message.method);
+  }
+  expect(said).toEqual(["last"]);
+  connection.close();
 });
 
 test("close settles pending RPCs immediately even when the child traps SIGTERM", async () => {

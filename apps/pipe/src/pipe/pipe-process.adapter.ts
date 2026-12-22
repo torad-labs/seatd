@@ -21,18 +21,42 @@ import { startMarkDirPrefixesOf } from "./pipe-start-mark.policy.ts";
 import { releaseSystemdScope } from "./pipe-systemd-scope.adapter.ts";
 import { SYSTEM_TIMER } from "./pipe-timer.service.ts";
 
+/** A program lets go of its input a moment before its end is seen, and how long that moment may last. */
+const ENDING_MS = 250;
+type InputEnd = Pick<Bun.Subprocess<"pipe">, "stdin" | "exitCode" | "signalCode" | "exited">;
+
+function hasEnded(child: InputEnd): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
 /** The write end of a relayed program's input, flushed at every write so nothing waits in the launcher. */
-function sinkOf(child: Pick<Bun.Subprocess<"pipe">, "stdin" | "exitCode" | "signalCode">): RelaySink {
+function sinkOf(child: InputEnd): RelaySink {
   const { stdin } = child;
   return {
     // Either can reject once the program closed its input (EPIPE): both are awaited, so the relay hears it.
     write: async (bytes: Uint8Array): Promise<void> => {
       // Bun closes the input of a program it has seen end, and then takes what is written as written.
-      if (child.exitCode !== null || child.signalCode !== null) {
+      if (hasEnded(child)) {
         throw new ProgramEnded("the program has ended");
       }
-      await stdin.write(bytes);
-      await stdin.flush();
+      let isGoingIn = false;
+      try {
+        const written = stdin.write(bytes);
+        isGoingIn = Bun.peek.status(written) === "pending";
+        await written;
+        const flushed = stdin.flush();
+        isGoingIn = Bun.peek.status(flushed) === "pending";
+        await flushed;
+      } catch (error: unknown) {
+        // What had begun to go in is the program's to miss. What was refused at once is not, if it was ending.
+        if (!isGoingIn) {
+          await Promise.race([child.exited, Bun.sleep(ENDING_MS)]);
+        }
+        if (!isGoingIn && hasEnded(child)) {
+          throw new ProgramEnded("the program has ended", { cause: error });
+        }
+        throw error;
+      }
     },
     end: async (): Promise<void> => {
       await stdin.end();

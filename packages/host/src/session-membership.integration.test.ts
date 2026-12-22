@@ -48,6 +48,16 @@ function orphaning(scope: string): string {
 }
 const WRITTEN_PID = /pid (?<pid>\d+)/gu;
 
+async function untilRunning(pid: number, command: string): Promise<void> {
+  for (;;) {
+    const read = facts.fact(pid);
+    if (read.kind === "known" && read.value.command === command) {
+      return;
+    }
+    await Bun.sleep(1);
+  }
+}
+
 test("a leader orphaned on the terminal of what started it is swept alone, without the others on it", async () => {
   const id = "seatd-spawn-session-orphan-0000.scope";
   let written = "";
@@ -67,6 +77,8 @@ test("a leader orphaned on the terminal of what started it is swept alone, witho
     const [neighbor = 0, leader = 0] = [...written.matchAll(WRITTEN_PID)].map((match) =>
       Number(match.groups?.pid),
     );
+    // Until the forked shell has become the sleep, its environment is still the shell's, without the scope.
+    await untilRunning(leader, "sleep");
     const orphan = facts.fact(leader);
     const shared = facts.fact(neighbor);
     expect(orphan.kind === "known" && shared.kind === "known").toBe(true);
